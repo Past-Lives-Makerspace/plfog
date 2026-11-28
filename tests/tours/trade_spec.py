@@ -300,6 +300,30 @@ def describe_decline_and_withdraw():
             answer_trade(booked, accept=True, key=key, answerer=dayzie)
 
 
+def describe_withdraw_by_the_sender_or_an_admin():
+    def it_lets_the_admin_who_offered_a_guideless_tour_withdraw_it(
+        admin: Member, dayzie: Member, booked: TourBooking, committed
+    ):
+        TourBooking.objects.filter(pk=booked.pk).update(guide=None)
+        booked.refresh_from_db()
+        key = _offer(booked, dayzie, admin, committed)
+        assert booked.trade_asker_id is None
+        with pytest.raises(NotYourTradeError):
+            withdraw_trade(booked, key=key, asker=dayzie)
+        with committed():
+            withdraw_trade(booked, key=key, asker=admin)
+        booked.refresh_from_db()
+        assert not booked.has_open_trade
+        assert _bells(dayzie) == ["Tour trade offered", "Tour trade withdrawn"]
+
+    def it_lets_any_admin_withdraw_by_post(guide: Member, dayzie: Member, admin: Member, booked: TourBooking):
+        key = offer_trade(booked, to=dayzie, actor=_user(guide)).trade_key
+        response = signed_in(admin).post(_url("booking_trade_withdraw", booked), {"trade": key}, **HTMX)
+        assert _flashes(response) == [f"You withdrew the trade of Sam Rivera's tour on {short_when(FOUR)}."]
+        booked.refresh_from_db()
+        assert not booked.has_open_trade
+
+
 def describe_trade_back_and_on():
     def it_trades_back_to_the_first_guide_and_on_to_a_third(
         guide: Member, dayzie: Member, third: Member, booked: TourBooking, committed

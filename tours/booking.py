@@ -812,7 +812,8 @@ def _asker(locked: TourBooking) -> Member | None:
     return locked.guide or by_member
 
 
-def guide_name_of(member: Member) -> str:
+def _guide_name_of(member: Member) -> str:
+    """The member's first name, as guides read it in a trade notice."""
     from tours.notify import guide_first_name
 
     return guide_first_name(member)
@@ -863,7 +864,7 @@ def answer_trade(
         if locked.trade_answerer_id != answerer.pk:
             raise NotYourTradeError
         asker = _asker(locked)
-        name = guide_name_of(answerer)
+        name = _guide_name_of(answerer)
         taker = cast("Member", locked.trade_to)
         kind = locked.trade_kind
         previous_guide = locked.guide
@@ -901,12 +902,17 @@ def _after_trade(booking: TourBooking, previous_guide: Member | None, key: str) 
     )
 
 
-def withdraw_trade(booking: TourBooking, *, key: str, asker: Member, now: datetime | None = None) -> TourBooking:
+def withdraw_trade(
+    booking: TourBooking, *, key: str, asker: Member, is_admin: bool = False, now: datetime | None = None
+) -> TourBooking:
     """Whoever made a trade takes it back before it is answered (#1308); the guide it waited on is told.
+
+    The tour's guide for an offer, the taker for a take, whoever sent the offer (an admin's offer on a
+    tour with no guide has no guide to withdraw it), or any admin (``is_admin``, the view's actual role).
 
     Raises:
         TradeRefusedError: the trade was already answered, withdrawn or replaced, or the tour was cancelled or started.
-        NotYourTradeError: ``asker`` did not make it (the tour's guide for an offer, the taker for a take).
+        NotYourTradeError: ``asker`` is none of those.
     """
     moment = now or timezone.now()
     with transaction.atomic():
@@ -916,12 +922,13 @@ def withdraw_trade(booking: TourBooking, *, key: str, asker: Member, now: dateti
         refusal = locked.trade_refusal(key, moment)
         if refusal:
             raise TradeRefusedError(TRADE_REFUSALS[refusal])
-        if locked.trade_asker_id != asker.pk:
+        made_it = asker.user_id is not None and locked.trade_by_id == asker.user_id
+        if not (is_admin or made_it or locked.trade_asker_id == asker.pk):
             raise NotYourTradeError
         waiting_on = _waiting_on(locked)
         locked.drop_trade()
         locked.save(update_fields=list(TourBooking.TRADE_FIELDS))
-        _tell_after_commit(locked, "withdrawn", waiting_on, guide_name_of(asker))
+        _tell_after_commit(locked, "withdrawn", waiting_on, _guide_name_of(asker))
     return locked
 
 

@@ -995,10 +995,12 @@ def tour_booking_trade_answer(request: HttpRequest, pk: int) -> HttpResponse:
 @tour_guide_access_required
 @require_POST
 def tour_booking_trade_withdraw(request: HttpRequest, pk: int) -> HttpResponse:
-    """Withdraw (#1308): whoever made the open trade takes it back (403 for anyone else)."""
+    """Withdraw (#1308): whoever made the open trade, or an admin, takes it back (403 for anyone else)."""
     booking = get_object_or_404(TourBooking.objects.select_related("guide"), pk=pk)
     try:
-        withdrawn = withdraw_trade(booking, key=request.POST.get("trade", ""), asker=_viewer(request))
+        withdrawn = withdraw_trade(
+            booking, key=request.POST.get("trade", ""), asker=_viewer(request), is_admin=_is_admin(request)
+        )
     except NotYourTradeError as exc:
         raise PermissionDenied("Only whoever made this trade can withdraw it.") from exc
     except TradeRefusedError as exc:
