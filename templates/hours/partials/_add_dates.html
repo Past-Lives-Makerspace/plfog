@@ -5,7 +5,7 @@ for all of them. One post, all or nothing (hours.views.dates_add); a refused sav
 fields and each problem named with its date. Context: add_dates (hours.forms.AddDatesForm), add_dates_calendar, target.
 {% endcomment %}
 {{ add_dates_calendar|json_script:"hours-dates-config" }}
-<button type="button" class="pl-btn pl-btn--secondary pl-btn--sm pl-tours-panel__add" x-show="!open"{% if add_dates_open %} x-cloak{% endif %} @click="open = true" data-guidance-target="tours.add-dates" data-hours-dates-add>+ Add Dates</button>
+<div class="pl-tours-panel__add pl-hours-list-actions" x-show="!open"{% if add_dates_open %} x-cloak{% endif %}><button type="button" class="pl-btn pl-btn--secondary pl-btn--sm" @click="open = true" data-guidance-target="tours.add-dates" data-hours-dates-add>+ Add Dates</button>{% include "hours/partials/_open_all_button.html" %}</div>
 <form method="post" action="{% url 'hours:dates_add' %}" class="hub-form pl-tours-dates" x-show="open"{% if not add_dates_open %} x-cloak{% endif %} data-hours-dates-panel>
   {% csrf_token %}
   <input type="hidden" name="member" value="{{ target.pk }}">
