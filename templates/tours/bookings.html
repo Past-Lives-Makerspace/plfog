@@ -22,7 +22,7 @@ is_filtered, base_params, notes_open (a booking pk to open Notes on), notes_next
 {% include "tours/partials/_page_top.html" %}
 
 {% url 'tours:past' as past_url %}{% url 'tours:upcoming' as upcoming_url %}
-<div class="hub-card pl-tours-table-card" data-tours-list="{{ tab }}">
+<div id="tour-list" class="hub-card pl-tours-table-card" data-tours-list="{{ tab }}">
   <div class="pl-tours-table-card__head" data-tours-filter>
     {% if chips %}
     <div class="pl-equip-chips pl-tours-table-card__chips" role="group" aria-label="Which tours">
