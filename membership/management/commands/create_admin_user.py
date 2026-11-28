@@ -1,14 +1,21 @@
-"""One-shot management command to invite a user and immediately grant them admin role."""
+"""One-shot management command to invite a user and immediately grant them admin role.
+
+The role goes through :meth:`Member.set_fog_role`, so ``--by`` (a fog admin with a login account)
+is named in each "Granted Admin" permission row (#1361). On a fresh install with no admin yet,
+``--by`` may be left out to make exactly one first admin (:meth:`Member.become_first_admin`),
+whose row reads as their own doing. Once any admin exists, ``--by`` is required.
+"""
 
 from __future__ import annotations
 
 from typing import Any
 
-from django.core.management.base import BaseCommand, CommandParser
+from django.core.management.base import BaseCommand, CommandError, CommandParser
 
 from allauth.account.models import EmailAddress
 
 from core.models import Invite
+from membership.management.by_option import add_by_argument, resolve_by
 from membership.models import Member
 
 
@@ -19,10 +26,20 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser: CommandParser) -> None:
         parser.add_argument("emails", nargs="+", type=str, help="Email addresses to invite as admin.")
+        add_by_argument(parser, required=False)
 
     def handle(self, *args: Any, **options: Any) -> None:
+        by_member: Member | None = None
+        if options["by"] is not None:
+            by_member, _by = resolve_by(options["by"])
+            if not by_member.is_fog_admin:
+                raise CommandError(f"--by {options['by']} is not an admin, so cannot make admins.")
+        elif Member.objects.filter(fog_role=Member.FogRole.ADMIN).exists():
+            raise CommandError("--by is required: an admin already exists, so an admin makes the next one.")
+        elif len(options["emails"]) != 1:
+            raise CommandError("With no admin yet and no --by, name exactly one email: the first admin.")
         for email in options["emails"]:
-            self._process(email)
+            self._process(email, by_member)
 
     def _find_member(self, email: str) -> Member | None:
         """Look up a Member by pre-signup email or linked allauth EmailAddress."""
@@ -37,7 +54,7 @@ class Command(BaseCommand):
             pass
         return None
 
-    def _process(self, email: str) -> None:
+    def _process(self, email: str, by_member: Member | None) -> None:
         existing = self._find_member(email)
 
         if existing is None:
@@ -66,8 +83,9 @@ class Command(BaseCommand):
             return
 
         old_role = member.fog_role
-        member.fog_role = Member.FogRole.ADMIN
-        member.save(update_fields=["fog_role"])
-        member.sync_user_permissions()
+        if by_member is None:
+            member.become_first_admin()
+        else:
+            member.set_fog_role(Member.FogRole.ADMIN, changed_by=by_member)
 
         self.stdout.write(self.style.SUCCESS(f"  {email} — fog_role: {old_role} → {member.fog_role}"))

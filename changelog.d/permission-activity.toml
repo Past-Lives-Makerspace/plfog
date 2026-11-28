@@ -1,0 +1,11 @@
+bump = "minor"
+date = "2026-11-28"
+audience = ["admins"]
+feature = "admin.site-activity"
+guidance = "link"
+title = "Every permission change shows in the activity log"
+changes = [
+  "When anyone turns a permission on or off, the Activity feed and the leadership activity channel on Discord get one line saying what changed, for whom and who did it.",
+  "That covers each admin permission, Instructor, Admin, Class Reviewer, guild leads and guild staff roles, including members who make themselves an Instructor or a Tour Guide.",
+  "The Activity feed's Category filter has a new Permissions choice that lists them all together.",
+]

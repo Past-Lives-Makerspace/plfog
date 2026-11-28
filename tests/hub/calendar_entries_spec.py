@@ -39,6 +39,7 @@ from tests.membership.factories import (
     OrientationSlotFactory,
     OrientationTypeFactory,
 )
+from tests.membership.factories import acting_admin
 
 
 def describe_google_calendar_subscribe_url():
@@ -263,7 +264,7 @@ def describe_guild_calendar_entries():
         declined = OrientationSlotFactory(guild=guild, orienter=old_lead)
         OrientationBookingFactory(slot=declined, status=OrientationBooking.Status.DECLINED)
         open_slot = OrientationSlotFactory(guild=guild, orienter=old_lead)
-        guild.assign_lead(MemberFactory())
+        guild.assign_lead(MemberFactory(), changed_by=acting_admin())
         fetch_from, fetch_to = _window()
 
         shown = [

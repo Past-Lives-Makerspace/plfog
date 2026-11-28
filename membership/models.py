@@ -8,7 +8,7 @@ import os
 import re
 import secrets
 from collections import Counter, defaultdict
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date as date_type
 from datetime import datetime as datetime_type
@@ -1164,6 +1164,39 @@ class Member(models.Model):
         return first if first and "@" not in first else f"Member #{self.pk}"
 
     @property
+    def activity_url(self) -> str:
+        """The member's admin edit page, on its Permissions tab, for the activity log's link (#1361)."""
+        return f"{reverse('hub_admin_member_edit', args=[self.pk])}?tab=permissions"
+
+    def describe_activity(self, activity: SiteActivity) -> ActivityLine:
+        """The Activity Feed's line for a row about this member.
+
+        A permission row (#1361) says what changed and for whom, worded from its payload
+        (:func:`membership.permission_grants.change_headline`); any other row reads its kind's
+        label, as it did before.
+        """
+        return self._activity_line(activity, lambda member: member.staff_label)
+
+    def describe_activity_log(self, activity: SiteActivity) -> ActivityLine:
+        """:meth:`describe_activity` for the Discord activity log: every member by preferred name only (#1330)."""
+        return self._activity_line(activity, lambda member: member.activity_log_name)
+
+    def _activity_line(self, activity: SiteActivity, name_of: Callable[[Member], str]) -> ActivityLine:
+        """The line for a row about this member, naming each member it mentions with ``name_of``."""
+        from membership.permission_grants import change_headline, replaced_member
+
+        if activity.kind not in (SiteActivity.Kind.PERMISSION_GRANTED, SiteActivity.Kind.PERMISSION_REMOVED):
+            return ActivityLine(headline=activity.get_kind_display())
+        replaced = replaced_member(activity)
+        replaced_name = name_of(replaced) if replaced is not None else ""
+        # Their own doing with no account yet to be the actor (the first admin): name them.
+        own_doing = activity.actor_id is None and activity.payload.get("self_serve")
+        return ActivityLine(
+            headline=change_headline(activity.payload, name_of(self), replaced_name),
+            actor_name=name_of(self) if own_doing else "",
+        )
+
+    @property
     def staff_label(self) -> str:
         """How staff screens name this member: "Wren (Quinn Ashdown)", or the one name there is."""
         return member_label(self.preferred_name, self.full_legal_name)
@@ -1765,15 +1798,20 @@ class Member(models.Model):
         """
         return self.admin_capabilities.filter(capability=capability).exists()
 
-    def sync_admin_capabilities(self, capabilities: list[str], *, granted_by: "User | None" = None) -> None:
+    def sync_admin_capabilities(
+        self, capabilities: list[str], *, granted_by: "User | None" = None, log_activity: bool = True
+    ) -> None:
         """Reconcile this member's admin capabilities to exactly ``capabilities``.
 
         Grants each newly-checked capability (recording ``granted_by`` for audit) and
         revokes each unchecked one, leaving unchanged grants untouched. Idempotent — the
         admin member-edit form calls it with the posted checkbox set on every save. Each newly
         granted capability sends its own "You have been granted" email (#1163), unless it is their own.
+        Each capability granted or removed writes its own permission row, naming ``granted_by``
+        (#1361), unless ``log_activity`` is off: account deletion's sweep, whose own
+        "Deleted account" row stands for it.
         """
-        from membership.permission_grants import record
+        from membership.permission_grants import GRANTED, REMOVED, log_change, record
 
         desired = set(capabilities)
         current = set(self.admin_capabilities.values_list("capability", flat=True))
@@ -1785,10 +1823,17 @@ class Member(models.Model):
         for capability in added:
             self.admin_capabilities.create(capability=capability, granted_by=granted_by)
         record(self, added, granted_by=granted_by)
+        if log_activity:
+            for capability in added:
+                log_change(self, capability, GRANTED, by=granted_by)
+            for capability in [c for c in AdminCapability.Capability.values if c in to_remove]:
+                log_change(self, capability, REMOVED, by=granted_by)
         if AdminCapability.Capability.TOUR_GUIDE in to_remove | set(added):
             self.reconcile_discord_roles()
 
-    def set_admin_capability(self, capability: str, enabled: bool, *, granted_by: "User | None" = None) -> None:
+    def set_admin_capability(
+        self, capability: str, enabled: bool, *, granted_by: "User | None" = None, self_serve: bool = False
+    ) -> None:
         """Grant or revoke a single :class:`AdminCapability` on this member.
 
         A capability is a scoped admin duty (approve classes, spaces, discount codes,
@@ -1805,23 +1850,31 @@ class Member(models.Model):
                 (idempotent: revoking an absent grant is a no-op).
             granted_by: The user performing the grant, recorded for audit. Applied
                 only when a new grant row is created.
+            self_serve: The member granted it themself on a page made for that (Become a Tour
+                Guide, #1278): the grant email still goes, worded as their own doing, and the
+                permission row says they made themselves one.
+
+        A grant or revoke that changes something writes one permission row naming
+        ``granted_by`` (#1361); a no-op writes none.
 
         Raises:
             ValueError: If ``capability`` is not a known ``AdminCapability.Capability``.
         """
+        from membership.permission_grants import GRANTED, REMOVED, log_change, record
+
         if capability not in AdminCapability.Capability.values:
             raise ValueError(f"Unknown admin capability: {capability!r}")
         if enabled:
-            from membership.permission_grants import record
-
             _row, created = self.admin_capabilities.get_or_create(
                 capability=capability, defaults={"granted_by": granted_by}
             )
             if not created:
                 return
-            record(self, [capability], granted_by=granted_by)
+            record(self, [capability], granted_by=granted_by, self_serve=self_serve)
+            log_change(self, capability, GRANTED, by=granted_by, self_serve=self_serve)
         elif self.admin_capabilities.filter(capability=capability).delete()[0]:
             PermissionSetup.withdraw(self, [capability])
+            log_change(self, capability, REMOVED, by=granted_by)
         else:
             return
         if capability == AdminCapability.Capability.TOUR_GUIDE:
@@ -2017,24 +2070,16 @@ class Member(models.Model):
     def grant_teaching(self, *, granted_by: "Member | None") -> None:
         """Unlock the teaching portal for this member.
 
-        Idempotent: granting an already-unlocked member is a no-op (no duplicate
-        activity row, original timestamp kept). ``granted_by=None`` covers a
-        superuser acting without a linked Member (emergency access); the
-        activity row is then system-attributed. The email that says what teaching
-        opens is :meth:`grant_instructor`'s, through ``permission_grants.record``.
+        Idempotent: granting an already-unlocked member is a no-op (original timestamp
+        kept). ``granted_by=None`` covers a superuser acting without a linked Member
+        (emergency access). The email that says what teaching opens, and the permission
+        row (#1361), are :meth:`grant_instructor`'s: this is half of that permission.
         """
-        from core.models import SiteActivity
-
         if self.instructor_oriented_at is not None:
             return
         self.instructor_oriented_at = timezone.now()
         self.save(update_fields=["instructor_oriented_at"])
         self.reconcile_discord_roles()
-        SiteActivity.log(
-            SiteActivity.Kind.TEACHING_GRANTED,
-            actor=granted_by.user if granted_by is not None else None,
-            target=self,
-        )
         self._turn_on_instructor_emails(granted_by.user if granted_by is not None else None)
 
     def revoke_teaching(self, *, revoked_by: "Member | None") -> None:
@@ -2044,21 +2089,15 @@ class Member(models.Model):
         keep their status, registrations, and emails; the member simply can't enter
         the teach portal or create new classes until it is on again, by an admin or by
         the member themself on Host a Class (:meth:`become_instructor`, #1295).
-        Idempotent: revoking an already-locked member is a no-op (no log).
+        Idempotent: revoking an already-locked member is a no-op. The permission row
+        (#1361) is :meth:`revoke_instructor`'s.
         """
-        from core.models import SiteActivity
-
         if self.instructor_oriented_at is None:
             return
         self.instructor_oriented_at = None
         self.save(update_fields=["instructor_oriented_at"])
         self.reconcile_discord_roles()
         PermissionSetup.withdraw(self, [AdminCapability.INSTRUCTOR])  # the Instructor badge goes with it (#1167)
-        SiteActivity.log(
-            SiteActivity.Kind.TEACHING_REVOKED,
-            actor=revoked_by.user if revoked_by is not None else None,
-            target=self,
-        )
 
     def ensure_instructor_slug(self) -> bool:
         """Mint the public instructor page slug (``instructor_slug``) if this member has none.
@@ -2106,41 +2145,39 @@ class Member(models.Model):
         "Turning it off removes both (existing classes are untouched)."
     )
 
-    def grant_instructor(self, *, granted_by: "Member | None", self_serve: bool = False) -> None:
+    def grant_instructor(self, *, by: "User", self_serve: bool = False) -> None:
         """Make this member a public instructor: a bio page (``instructor_slug``) + teaching access.
 
         The single "Instructor" permission unifies the two grants. Mints a unique slug from
         their name if they don't already have one (the public instructor page), then unlocks
-        the teaching portal via :meth:`grant_teaching`. Idempotent. A member who already
-        completed the instructor orientation just gains the bio page, and that page going live
-        is still audited: ``grant_teaching`` no-ops when teaching was already unlocked, so the
-        slug mint logs its own ``SiteActivity`` here rather than going unrecorded.
+        the teaching portal via :meth:`grant_teaching`. Idempotent. Either half turning on is the
+        permission granted: one permission row naming ``by``, the account that turned it on
+        (#1361), none when they already had both. ``by`` is required so no row is ever unattributed.
 
         Turning it on emails the member what it does (#1163). ``self_serve`` is the member
         choosing it themself on Host a Class (#1295, :meth:`become_instructor`), which sends that
         email too, worded as their own doing; a grant from their own edit page or View As sends none.
         """
-        from core.models import SiteActivity
-        from membership.permission_grants import record
+        from membership.permission_grants import GRANTED, log_change, record
 
-        already_teaching = self.instructor_oriented_at is not None
-        was_instructor = already_teaching and self.is_instructor
-        minted = self.ensure_instructor_slug()
-        self.grant_teaching(granted_by=granted_by)  # logs TEACHING_GRANTED unless already unlocked
+        was_instructor = self.instructor_oriented_at is not None and self.is_instructor
+        self.ensure_instructor_slug()
+        self.grant_teaching(granted_by=Member.objects.filter(user=by).first())
         if not was_instructor:
-            record(
-                self,
-                [AdminCapability.INSTRUCTOR],
-                granted_by=granted_by.user if granted_by is not None else None,
-                self_serve=self_serve,
-            )
-        if minted and already_teaching:
-            # The teaching half no-op'd, but the public page just went live; record it.
-            SiteActivity.log(
-                SiteActivity.Kind.TEACHING_GRANTED,
-                actor=granted_by.user if granted_by is not None else None,
-                target=self,
-            )
+            record(self, [AdminCapability.INSTRUCTOR], granted_by=by, self_serve=self_serve)
+            log_change(self, AdminCapability.INSTRUCTOR, GRANTED, by=by, self_serve=self_serve)
+
+    def log_instructor_page_published(self, publisher: "User | None") -> None:
+        """The Granted Instructor row for a page a class's first publish minted (#1361).
+
+        The member could already teach, so the page completes the Instructor permission. The row
+        names whoever published. A publish with no person in it (an approval whose decider has no
+        account) writes nothing: crediting the instructor would say they did it themself.
+        """
+        from membership.permission_grants import GRANTED, log_change
+
+        if publisher is not None:
+            log_change(self, AdminCapability.INSTRUCTOR, GRANTED, by=publisher)
 
     def become_instructor(self) -> bool:
         """Turn teaching on for this member themself, the confirm at the end of Host a Class's tutorial (#1295).
@@ -2149,18 +2186,17 @@ class Member(models.Model):
         member raises), and one whose teaching an admin turned off may turn it on again. The grant
         goes through :meth:`grant_instructor` with the member as granter, so the public page, the
         grant email (worded as their own doing), the Discord Instructors role and the instructor
-        emails follow as they do for an admin's grant. Admins hear nothing; the Activity Log gets
-        "Made themselves an Instructor". The member row is locked first, so a second press sends
-        nothing twice. Every class they make still goes through class review.
+        emails follow as they do for an admin's grant. Admins hear nothing by email; the one
+        permission row (#1361) says "Mel made themselves an Instructor". The member row is locked
+        first, so a second press sends nothing twice. Every class they make still goes through
+        class review.
 
         Returns:
             True when this turned teaching on; False when they could already teach, and nothing changed.
 
         Raises:
-            ValueError: The member is not active.
+            ValueError: The member is not active, or has no login account to credit.
         """
-        from core.models import SiteActivity
-
         with transaction.atomic():
             locked = Member.objects.select_for_update().get(pk=self.pk)
             if locked.status != self.Status.ACTIVE:
@@ -2168,36 +2204,33 @@ class Member(models.Model):
             if locked.can_create_classes:
                 self.instructor_oriented_at = locked.instructor_oriented_at
                 return False
-            locked.grant_instructor(granted_by=locked, self_serve=True)
-            SiteActivity.log(SiteActivity.Kind.INSTRUCTOR_SELF_SERVE, actor=locked.user, target=locked)
+            if locked.user is None:
+                raise ValueError(f"Member {self.pk} has no login account and cannot become an instructor")
+            locked.grant_instructor(by=locked.user, self_serve=True)
         self.instructor_oriented_at = locked.instructor_oriented_at
         self.instructor_slug = locked.instructor_slug
         return True
 
-    def revoke_instructor(self, *, revoked_by: "Member | None") -> None:
+    def revoke_instructor(self, *, by: "User") -> None:
         """Remove the instructor permission: clears the public bio page AND locks teaching.
 
         The public instructor page (``instructor_slug``) is removed and the teaching portal is
         locked via :meth:`revoke_teaching`. Existing classes are untouched (they keep their
-        status, registrations, and emails). Idempotent. When teaching was already locked,
-        ``revoke_teaching`` no-ops, so the page removal logs its own ``SiteActivity`` here.
+        status, registrations, and emails). Idempotent. Either half turning off is the permission
+        removed: one permission row naming ``by``, the account that turned it off (#1361), none
+        when they had neither.
         """
-        from core.models import SiteActivity
+        from membership.permission_grants import REMOVED, log_change
 
-        was_teaching = self.instructor_oriented_at is not None
-        had_slug = bool(self.instructor_slug)
-        if had_slug:
+        had_either = self.instructor_oriented_at is not None or bool(self.instructor_slug)
+        if self.instructor_slug:
             self.instructor_slug = ""
             self.save(update_fields=["instructor_slug"])
             # Their page made them an instructor even with teaching locked (#1270).
             self.reconcile_discord_roles()
-        self.revoke_teaching(revoked_by=revoked_by)  # logs TEACHING_REVOKED unless already locked
-        if had_slug and not was_teaching:
-            SiteActivity.log(
-                SiteActivity.Kind.TEACHING_REVOKED,
-                actor=revoked_by.user if revoked_by is not None else None,
-                target=self,
-            )
+        self.revoke_teaching(revoked_by=Member.objects.filter(user=by).first())
+        if had_either:
+            log_change(self, AdminCapability.INSTRUCTOR, REMOVED, by=by)
 
     def completed_orientation_type_ids(self, orientation_types: Iterable[OrientationType] | None = None) -> set[int]:
         """Pks of every orientation type this member has completed, by booking or by admin record.
@@ -2318,14 +2351,15 @@ class Member(models.Model):
                 field they changed wins, so the role writes no status: a guest set to Active
                 stays Active instead of the pre-selected Guest role making them Former (#654).
             granted_by: Who saved the role. A member newly made Admin by someone else is
-                emailed what it opens (#1163).
+                emailed what it opens (#1163). Admin turned on or off, and Instructor turned on
+                by the Instructor token, each write a permission row naming them (#1361).
         """
         valid = {c.value for c in self.FogRole} | {self.ADMIN_ROLE_INSTRUCTOR, self.ADMIN_ROLE_GUEST}
         if picked_role not in valid:
             raise ValueError(f"Invalid admin role token: {picked_role!r}")
 
-        unlocked_via_promotion = False
-        made_admin = picked_role == self.FogRole.ADMIN and self.fog_role != self.FogRole.ADMIN
+        made_instructor = False
+        was_admin = self.fog_role == self.FogRole.ADMIN
         if picked_role == self.ADMIN_ROLE_INSTRUCTOR:
             self.fog_role = self.FogRole.MEMBER
             if not keep_status:
@@ -2333,6 +2367,7 @@ class Member(models.Model):
             # ``ensure_instructor_slug`` saves the slug column itself; the ``save()`` below
             # then persists the role and status (and the unlock, when it applies).
             if self.ensure_instructor_slug():
+                made_instructor = True
                 # First-time promotion implies the teaching unlock (Spec D §5) — an
                 # explicit "make them an Instructor" must not strand them at the
                 # orientation redirect. Scoped to this slug-minting branch ON
@@ -2342,7 +2377,6 @@ class Member(models.Model):
                 # access on any routine member edit.
                 if self.instructor_oriented_at is None:
                     self.instructor_oriented_at = timezone.now()
-                    unlocked_via_promotion = True
         elif picked_role == self.ADMIN_ROLE_GUEST:
             self.fog_role = self.FogRole.MEMBER
             # The edit page pre-selects Guest for every member who is not active and saves the
@@ -2353,20 +2387,20 @@ class Member(models.Model):
             self.fog_role = picked_role
         self.save()
         self.withdraw_admin_setup_unless_admin()
-        if made_admin:
-            from membership.permission_grants import record
+        self._record_role_change(was_admin=was_admin, made_instructor=made_instructor, granted_by=granted_by)
 
+    def _record_role_change(self, *, was_admin: bool, made_instructor: bool, granted_by: "User | None") -> None:
+        """After :meth:`apply_admin_role`: the Admin grant email (#1163) and a permission row per change (#1361)."""
+        from membership.permission_grants import GRANTED, REMOVED, log_change, record
+
+        is_admin = self.fog_role == self.FogRole.ADMIN
+        if is_admin and not was_admin:
             record(self, [AdminCapability.ADMIN_ROLE], granted_by=granted_by)
-        if unlocked_via_promotion:
-            from core.models import SiteActivity
-
-            # System-attributed row (actor=None) — the method has no actor parameter.
-            SiteActivity.log(
-                SiteActivity.Kind.TEACHING_GRANTED,
-                actor=None,
-                target=self,
-                payload={"via": "instructor_promotion"},
-            )
+            log_change(self, AdminCapability.ADMIN_ROLE, GRANTED, by=granted_by)
+        elif was_admin and not is_admin:
+            log_change(self, AdminCapability.ADMIN_ROLE, REMOVED, by=granted_by)
+        if made_instructor:
+            log_change(self, AdminCapability.INSTRUCTOR, GRANTED, by=granted_by)
 
     def set_fog_role(self, new_role: str, *, changed_by: Member) -> None:
         """Change this member's fog_role with permission checks.
@@ -2378,7 +2412,8 @@ class Member(models.Model):
             changed_by: The Member performing the change.
 
         Raises:
-            PermissionError: If the caller lacks permission.
+            PermissionError: If the caller lacks permission, or has no login account to name in
+                the permission row (#1361).
             ValueError: If the role value is invalid.
         """
         if new_role not in {c.value for c in self.FogRole}:
@@ -2386,11 +2421,43 @@ class Member(models.Model):
 
         if not changed_by.is_fog_admin:
             raise PermissionError("Only admins can change roles.")
+        if changed_by.user is None:
+            raise PermissionError("An admin with no login account cannot change roles.")
 
+        from membership.permission_grants import GRANTED, REMOVED, log_change
+
+        was_admin = self.fog_role == self.FogRole.ADMIN
         self.fog_role = new_role
         self.save(update_fields=["fog_role"])
         self.sync_user_permissions()
         self.withdraw_admin_setup_unless_admin()
+        if was_admin != (new_role == self.FogRole.ADMIN):
+            # Admin turned on or off writes its permission row (#1361); member to member writes none.
+            log_change(self, AdminCapability.ADMIN_ROLE, REMOVED if was_admin else GRANTED, by=changed_by.user)
+
+    def become_first_admin(self) -> None:
+        """Make this member the site's first admin, on a fresh install with none yet (#1361).
+
+        ``create_admin_user`` without ``--by``: with no admin there is nobody else to credit, so
+        the Granted Admin row is their own doing ("Mel made themselves an Admin"), naming them
+        even before they have an account. Syncs ``is_staff`` as :meth:`set_fog_role` does.
+
+        Raises:
+            PermissionError: An admin already exists; that admin makes the next one.
+        """
+        from membership.permission_grants import GRANTED, log_change
+
+        from core.models import SiteConfiguration
+
+        with transaction.atomic():
+            # Two bootstraps at once must not both pass the check: they queue on the settings row.
+            SiteConfiguration.objects.select_for_update().filter(pk=SiteConfiguration.load().pk).first()
+            if Member.objects.filter(fog_role=self.FogRole.ADMIN).exists():
+                raise PermissionError("An admin already exists, so a new admin must be made by one.")
+            self.fog_role = self.FogRole.ADMIN
+            self.save(update_fields=["fog_role"])
+            self.sync_user_permissions()
+            log_change(self, AdminCapability.ADMIN_ROLE, GRANTED, by=self.user, self_serve=True)
 
     def withdraw_class_reviewer_unless_reviewing(self) -> None:
         """Once no guild has them as a Class Reviewer, the Class Reviewer badge goes and setup reopens (#1167)."""
@@ -3628,7 +3695,7 @@ class Guild(HeroCropMixin, models.Model):
             grouped.append((members[member_id], rows))
         return grouped
 
-    def assign_lead(self, member: Member) -> list[str]:
+    def assign_lead(self, member: Member, *, changed_by: User) -> list[str]:
         """Set ``member`` as this guild's lead (``Guild.guild_lead``), replacing any current lead.
 
         The single assignment path shared by the ``set_guild_lead`` management command and the
@@ -3639,7 +3706,8 @@ class Guild(HeroCropMixin, models.Model):
         comes after) restores every time, and the nightly ``retire_stale_orientor_hours`` job retires
         them if they are still off staff by then. The assignment always succeeds; advisory conditions
         (the member can't log in yet, or isn't Active) are returned as warning strings for the
-        caller to surface (CLI output, web messages).
+        caller to surface (CLI output, web messages). A new lead writes one permission row naming
+        ``changed_by`` and the lead they replaced (#1361); assigning the sitting lead writes none.
 
         Raises:
             ValueError: If ``member`` is None — use the management command's ``--clear`` to
@@ -3647,11 +3715,14 @@ class Guild(HeroCropMixin, models.Model):
         """
         if member is None:
             raise ValueError("A member is required to assign a guild lead.")
+        from membership.permission_grants import GRANTED, GUILD_LEAD, log_change
         from membership.staff_onboarding import record_grant
 
         previous = self.guild_lead
         self.guild_lead = member
         self.save(update_fields=["guild_lead"])
+        if previous != member:
+            log_change(member, GUILD_LEAD, GRANTED, by=changed_by, guild=self, replaced=previous)
         from core.events.discord_leadership_directory import directory_on_commit
         from core.events.discord_leadership_roles import reconcile_on_commit
 
@@ -3738,19 +3809,25 @@ class Guild(HeroCropMixin, models.Model):
         """Turn Class Reviewer on or off for every staff row ``member`` holds on this guild.
 
         Turning it on for someone who was not reviewing here emails them what it does (#1163),
-        unless ``granted_by`` is the member themself; turning it off sends nothing. Returns how
-        many rows the member holds here, so a caller can refuse a member who is not on this
-        guild's staff.
+        unless ``granted_by`` is the member themself; turning it off sends nothing. Either way a
+        change to whether they review here (:meth:`reviews_classes`, read before and after) writes
+        one permission row naming ``granted_by`` and this guild (#1361). Setting it to what it
+        already was writes none, and so does the switch on a lead's own staff row: a lead always
+        reviews. Returns how many rows the member holds here, so a caller can refuse a member who
+        is not on this guild's staff.
         """
-        rows = self.staff_memberships.filter(member=member)
-        newly_on = on and self.guild_lead_id != member.pk and not rows.filter(can_review_classes=True).exists()
-        held = rows.update(can_review_classes=on)
+        from membership.permission_grants import GRANTED, REMOVED, log_change, record
+
+        reviewed = self.reviews_classes(member)
+        held = self.staff_memberships.filter(member=member).update(can_review_classes=on)
         if not on:
             member.withdraw_class_reviewer_unless_reviewing()
-        if newly_on and held:
-            from membership.permission_grants import record
-
+        reviews = self.reviews_classes(member)
+        if reviews and not reviewed:
             record(member, [AdminCapability.CLASS_REVIEWER], granted_by=granted_by, guild=self)
+            log_change(member, AdminCapability.CLASS_REVIEWER, GRANTED, by=granted_by, guild=self)
+        elif reviewed and not reviews:
+            log_change(member, AdminCapability.CLASS_REVIEWER, REMOVED, by=granted_by, guild=self)
         return held
 
     def add_staff(
@@ -3769,6 +3846,8 @@ class Guild(HeroCropMixin, models.Model):
         turned on, and anyone else gets a row titled "Class Reviewer". ``class_reviewer`` sets
         every row they hold here (:meth:`set_class_reviewer`), so the switch reads one state
         per person. Their first role on this guild sends the Guild Staff Tools welcome (#1076).
+        A row added writes one permission row naming ``granted_by``, the guild and its title, and
+        Class Reviewer turned on writes its own (#1361).
 
         Args:
             member: Who joins the staff.
@@ -3789,6 +3868,7 @@ class Guild(HeroCropMixin, models.Model):
         problem = GuildStaffMembership.title_problem(self, member, role, custom_title, class_reviewer=class_reviewer)
         if problem:
             raise ValueError(problem)
+        from membership.permission_grants import GRANTED, GUILD_STAFF, log_change
         from membership.staff_onboarding import record_grant
 
         with transaction.atomic():
@@ -3803,6 +3883,7 @@ class Guild(HeroCropMixin, models.Model):
             staff = GuildStaffMembership.objects.create(
                 guild=self, member=member, role=role, custom_title=custom_title, can_review_classes=reviews
             )
+            log_change(member, GUILD_STAFF, GRANTED, by=granted_by, guild=self, title=staff.display_title)
             if class_reviewer:
                 self.set_class_reviewer(member, True, granted_by=granted_by)
                 staff.can_review_classes = True  # the update above wrote the row, not this instance
@@ -3816,11 +3897,14 @@ class Guild(HeroCropMixin, models.Model):
                 record_grant(member, self)
         return staff
 
-    def remove_staff(self, staff: GuildStaffMembership) -> int:
+    def remove_staff(self, staff: GuildStaffMembership, *, changed_by: User) -> int:
         """Delete one staff row, retiring the member's orienter hours if it was their last role here.
 
         Shared by the Staff tab and the member edit page (#968). A member can hold several rows
-        (Treasurer and Orientor); dropping one keeps their hours.
+        (Treasurer and Orientor); dropping one keeps their hours. The row removed writes one
+        permission row naming ``changed_by``, the guild and its title, and when it took away their
+        Class Reviewer here (:meth:`reviews_classes` before and after; a lead always reviews), that
+        removal writes its own (#1361).
 
         Returns:
             How many upcoming booked orientation slots they still hold here (0 when they stay on).
@@ -3830,8 +3914,15 @@ class Guild(HeroCropMixin, models.Model):
         """
         if staff.guild_id != self.pk:
             raise ValueError(f"That staff row is not on {self.name}.")
+        from membership.permission_grants import GUILD_STAFF, REMOVED, log_change
+
         member = staff.member
+        title = staff.display_title
+        reviewed = self.reviews_classes(member)
         staff.delete()
+        log_change(member, GUILD_STAFF, REMOVED, by=changed_by, guild=self, title=title)
+        if reviewed and not self.reviews_classes(member):
+            log_change(member, AdminCapability.CLASS_REVIEWER, REMOVED, by=changed_by, guild=self)
         member.withdraw_class_reviewer_unless_reviewing()
         from core.events.discord_leadership_roles import reconcile_on_commit
 
@@ -3845,17 +3936,22 @@ class Guild(HeroCropMixin, models.Model):
         _removed, booked_remaining = orientations.retire_orienter(self, member)
         return booked_remaining
 
-    def clear_lead(self) -> Member | None:
+    def clear_lead(self, *, changed_by: User) -> Member | None:
         """Remove this guild's lead (``guild_lead`` to None) and return who it was.
 
         The web counterpart of ``set_guild_lead --clear``: the FK goes and staff rows stay. As with
         :meth:`assign_lead`, the previous lead's orientation times stop being offered unless they are
         on this guild's staff, and the nightly job retires them if they still are not (#1129).
+        Clearing a lead writes one permission row naming ``changed_by`` (#1361); clearing a guild
+        with no lead writes none.
         """
+        from membership.permission_grants import GUILD_LEAD, REMOVED, log_change
+
         previous = self.guild_lead
         self.guild_lead = None
         self.save(update_fields=["guild_lead"])
         if previous is not None:
+            log_change(previous, GUILD_LEAD, REMOVED, by=changed_by, guild=self)
             from core.events.discord_leadership_directory import directory_on_commit
             from core.events.discord_leadership_roles import reconcile_on_commit
 

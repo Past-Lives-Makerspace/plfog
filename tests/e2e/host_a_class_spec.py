@@ -192,6 +192,6 @@ def describe_host_a_class():
 
         member.refresh_from_db()
         assert member.can_create_classes
-        assert SiteActivity.objects.filter(kind=SiteActivity.Kind.INSTRUCTOR_SELF_SERVE, actor=member.user).count() == 1
+        assert SiteActivity.objects.filter(kind=SiteActivity.Kind.PERMISSION_GRANTED, actor=member.user).count() == 1
         page.goto(f"{live_server.url}{reverse('classes:teach_class_create')}")
         assert page.url.endswith(reverse("classes:teach_class_create"))

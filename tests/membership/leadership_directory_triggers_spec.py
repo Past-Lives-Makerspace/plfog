@@ -28,6 +28,7 @@ from tests.membership.factories import (
     LeadershipTabFactory,
     MemberFactory,
 )
+from tests.membership.factories import acting_admin
 
 pytestmark = pytest.mark.django_db
 
@@ -119,10 +120,10 @@ def describe_guild_changes():
     def it_syncs_on_a_lead_assigned_or_cleared(django_capture_on_commit_callbacks):
         guild, member = _settled(django_capture_on_commit_callbacks, lambda: (GuildFactory(), MemberFactory()))
         with django_capture_on_commit_callbacks(execute=True) as callbacks:
-            guild.assign_lead(member)
+            guild.assign_lead(member, changed_by=acting_admin())
         assert _syncs(callbacks) == 1
         with django_capture_on_commit_callbacks() as callbacks:
-            guild.clear_lead()
+            guild.clear_lead(changed_by=acting_admin())
         assert _syncs(callbacks) == 1
 
     def it_syncs_on_a_co_lead_added_retitled_or_removed(django_capture_on_commit_callbacks):
@@ -137,7 +138,7 @@ def describe_guild_changes():
             staff.retitle(GuildStaffMembership.Role.CO_LEAD, "")
         assert _syncs(callbacks) == 1
         with django_capture_on_commit_callbacks() as callbacks:
-            guild.remove_staff(staff)
+            guild.remove_staff(staff, changed_by=acting_admin())
         assert _syncs(callbacks) == 1
 
     def it_does_not_sync_for_a_staff_role_the_post_does_not_show(django_capture_on_commit_callbacks):

@@ -22,6 +22,7 @@ from core.events.discord_leadership_roles import _ReconcileWhenCommitted
 from membership import staff_onboarding
 from membership.models import Guild, GuildStaffMembership, GuildStaffOnboardingEvent, Member
 from tests.membership.factories import GuildFactory, MemberFactory, MembershipPlanFactory
+from tests.membership.factories import acting_admin
 
 pytestmark = pytest.mark.django_db
 
@@ -52,7 +53,7 @@ def describe_a_new_lead():
     def it_logs_the_grant_and_emails_the_tools_and_rules_after_commit(guild: Guild, django_capture_on_commit_callbacks):
         member = _member("quillon")
         with django_capture_on_commit_callbacks(execute=True):
-            guild.assign_lead(member)
+            guild.assign_lead(member, changed_by=acting_admin())
 
         assert [g.guild for g in _grants(member)] == [guild]
         [email] = mail.outbox
@@ -68,25 +69,26 @@ def describe_a_new_lead():
     def it_sends_nothing_until_the_grant_commits(guild: Guild, django_capture_on_commit_callbacks):
         member = _member("quillon")
         with django_capture_on_commit_callbacks(execute=False) as callbacks:
-            guild.assign_lead(member)
+            guild.assign_lead(member, changed_by=acting_admin())
         assert mail.outbox == []
-        # The others are the Discord leadership role reconcile (#1148) and the directory post sync (#1149).
+        # The others are the Discord leadership role reconcile (#1148), the directory post sync (#1149)
+        # and the permission row's activity log post (#1361).
         discord = (_ReconcileWhenCommitted, _SyncWhenCommitted)
-        assert len([cb for cb in callbacks if not isinstance(cb, discord)]) == 1
+        assert len([cb for cb in callbacks if not isinstance(cb, discord)]) == 2
 
     def it_emails_a_lead_who_has_no_account_yet_at_their_staged_address(
         guild: Guild, django_capture_on_commit_callbacks
     ):
         member = MemberFactory(_pre_signup_email="unlinked-lead@example.com")
         with django_capture_on_commit_callbacks(execute=True):
-            guild.assign_lead(member)
+            guild.assign_lead(member, changed_by=acting_admin())
         assert [e.to for e in mail.outbox] == [["unlinked-lead@example.com"]]
 
     def it_sends_nothing_for_the_same_lead_again(guild: Guild, django_capture_on_commit_callbacks):
         member = _member("quillon")
         with django_capture_on_commit_callbacks(execute=True):
-            guild.assign_lead(member)
-            guild.assign_lead(member)
+            guild.assign_lead(member, changed_by=acting_admin())
+            guild.assign_lead(member, changed_by=acting_admin())
         assert len(_grants(member)) == 1
         assert len(mail.outbox) == 1
 
@@ -94,7 +96,7 @@ def describe_a_new_lead():
         member = _member("quillon")
         with django_capture_on_commit_callbacks(execute=True):
             guild.add_staff(member, role=GuildStaffMembership.Role.TREASURER)
-            guild.assign_lead(member)
+            guild.assign_lead(member, changed_by=acting_admin())
         assert len(_grants(member)) == 1
 
 
@@ -157,7 +159,7 @@ def describe_the_step_the_hub_owes():
 
     def it_owes_the_rules_then_the_tour_then_nothing(guild: Guild):
         member = _member("orrin")
-        guild.assign_lead(member)
+        guild.assign_lead(member, changed_by=acting_admin())
         member.refresh_from_db()
         assert member.staff_onboarding_step == Step.RULES
 
@@ -174,7 +176,7 @@ def describe_the_step_the_hub_owes():
 
     def it_keeps_offering_the_onboarding_tour_after_another_walkthrough(guild: Guild):
         member = _member("orrin")
-        guild.assign_lead(member)
+        guild.assign_lead(member, changed_by=acting_admin())
         member.refresh_from_db()
         staff_onboarding.confirm_rules(member)
         staff_onboarding.record_tour_choice(member, "member-welcome", taken=True)
@@ -190,7 +192,7 @@ def describe_the_step_the_hub_owes():
 
     def it_does_not_ask_for_the_rules_again_on_a_second_guild(guild: Guild):
         member = _member("orrin")
-        guild.assign_lead(member)
+        guild.assign_lead(member, changed_by=acting_admin())
         member.refresh_from_db()
         staff_onboarding.confirm_rules(member)
         staff_onboarding.record_tour_choice(member, staff_onboarding.ONBOARDING_TOUR, taken=True)
@@ -244,7 +246,7 @@ def describe_welcome_existing_guild_staff():
     def it_skips_someone_a_grant_already_welcomed(guild: Guild, django_capture_on_commit_callbacks):
         member = _member("tobin")
         with django_capture_on_commit_callbacks(execute=True):
-            guild.assign_lead(member)
+            guild.assign_lead(member, changed_by=acting_admin())
             call_command("welcome_existing_guild_staff", stdout=StringIO())
         assert len(mail.outbox) == 1
 

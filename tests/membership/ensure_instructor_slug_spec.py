@@ -10,6 +10,7 @@ from classes.models import ClassOffering
 from core.models import SiteActivity
 from membership.models import Member
 from tests.membership.factories import MemberFactory, MembershipPlanFactory
+from tests.membership.factories import acting_admin
 
 pytestmark = pytest.mark.django_db
 
@@ -126,20 +127,19 @@ def describe_minting_on_first_publish():
 
 def describe_admin_paths_still_mint_through_the_shared_helper():
     def it_grant_instructor_mints_and_unlocks_exactly_as_before():
-        granter = MemberFactory(full_legal_name="Granter")
         member = MemberFactory(full_legal_name="New Teacher", instructor_oriented_at=None)
-        member.grant_instructor(granted_by=granter)
+        member.grant_instructor(by=acting_admin())
         member.refresh_from_db()
         assert member.instructor_slug == "new-teacher"
         assert member.instructor_oriented_at is not None
-        assert SiteActivity.objects.filter(kind=SiteActivity.Kind.TEACHING_GRANTED).count() == 1
+        assert SiteActivity.objects.filter(kind=SiteActivity.Kind.PERMISSION_GRANTED).count() == 1
 
     def it_grant_instructor_logs_the_page_going_live_for_an_already_teaching_member():
         member = MemberFactory(full_legal_name="Already Teaching", instructor_oriented_at=timezone.now())
-        member.grant_instructor(granted_by=None)
+        member.grant_instructor(by=acting_admin())
         member.refresh_from_db()
         assert member.instructor_slug == "already-teaching"
-        assert SiteActivity.objects.filter(kind=SiteActivity.Kind.TEACHING_GRANTED).count() == 1
+        assert SiteActivity.objects.filter(kind=SiteActivity.Kind.PERMISSION_GRANTED).count() == 1
 
     def it_apply_admin_role_mints_and_unlocks_on_first_promotion():
         member = MemberFactory(full_legal_name="Promoted Person", instructor_oriented_at=None)

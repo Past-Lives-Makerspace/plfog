@@ -24,6 +24,7 @@ from membership.models import (
     cubby_price_problems,
 )
 from tests.membership.factories import CubbyFactory, GuildFactory, MembershipPlanFactory, ShelfUnitFactory
+from tests.membership.factories import acting_admin
 
 pytestmark = pytest.mark.django_db
 
@@ -229,7 +230,7 @@ def describe_cubby_payee():
         row = GuildStaffMembership.objects.create(guild=guild, member=staff, role="treasurer")
         guild.cubby_payee = staff
         guild.save()
-        guild.remove_staff(row)
+        guild.remove_staff(row, changed_by=acting_admin())
         guild.refresh_from_db()
         assert guild.cubby_payee is None
 
@@ -240,7 +241,7 @@ def describe_cubby_payee():
         GuildStaffMembership.objects.create(guild=guild, member=staff, role="secretary")
         guild.cubby_payee = staff
         guild.save()
-        guild.remove_staff(first)
+        guild.remove_staff(first, changed_by=acting_admin())
         guild.refresh_from_db()
         assert guild.cubby_payee == staff
 
@@ -249,19 +250,19 @@ def describe_cubby_payee():
         guild = GuildFactory(cubby_payee=staff)
         GuildStaffMembership.objects.create(guild=guild, member=staff, role="treasurer")
         row = GuildStaffMembership.objects.create(guild=guild, member=other, role="secretary")
-        guild.remove_staff(row)
+        guild.remove_staff(row, changed_by=acting_admin())
         guild.refresh_from_db()
         assert guild.cubby_payee == staff
 
     def it_clears_when_the_lead_paid_is_replaced_or_cleared():
         old, new = _member("old lead"), _member("new lead")
         guild = GuildFactory(guild_lead=old, cubby_payee=old)
-        guild.assign_lead(new)
+        guild.assign_lead(new, changed_by=acting_admin())
         guild.refresh_from_db()
         assert guild.cubby_payee is None
         guild.cubby_payee = new
         guild.save()
-        guild.clear_lead()
+        guild.clear_lead(changed_by=acting_admin())
         guild.refresh_from_db()
         assert guild.cubby_payee is None
 
@@ -288,8 +289,8 @@ def describe_cubby_payee():
 
     def it_assigns_and_clears_a_lead_on_a_guild_with_none():
         guild = GuildFactory()
-        assert guild.clear_lead() is None
-        guild.assign_lead(_member("first lead"))
+        assert guild.clear_lead(changed_by=acting_admin()) is None
+        guild.assign_lead(_member("first lead"), changed_by=acting_admin())
         assert guild.guild_lead is not None
 
 

@@ -672,6 +672,7 @@ def site_activity(request: HttpRequest) -> HttpResponse:
     from core.services.email_queue import DigestQueue, sent_digests
     from classes.models import Registration
     from membership.models import EquipmentReservation, OrientationBooking, SpaceRequest
+    from membership.permission_grants import prime_replaced
 
     # The tab lands inside an Alpine expression, where the browser decodes Django's escaping
     # before Alpine evaluates it, so only a known tab name may reach the template.
@@ -704,6 +705,8 @@ def site_activity(request: HttpRequest) -> HttpResponse:
         )
     )
     feed_page = Paginator(activities, 50).get_page(request.GET.get("page"))
+    # A lead row names the lead it replaced; one query reads them all for the page (#1361).
+    prime_replaced(feed_page)
 
     email_filters = EmailLogFilterForm(request.GET)
     emails = email_filters.filter(TransactionalEmailLog.objects.all())
