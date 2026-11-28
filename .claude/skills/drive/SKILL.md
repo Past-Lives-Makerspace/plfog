@@ -170,9 +170,19 @@ Its first output is the plan, posted as a comment on the issue, one screen:
 
   Files   classes/{models,views,forms}.py, templates/classes/review.html, classes/spec/
   Change  Status gains RETURNED. Choices only, no DDL.
+  Size    ~250 lines of code, ~300 of specs: one PR
   Risk    the 14 in review rows must not be stranded
   Won't   guild lane, email template rewrite
 ```
+
+**The plan sizes the diff, and that is where a split happens.** `Size` estimates the changed lines of
+code and, apart, of specs, counted the way the `description` check counts them (migrations, docs,
+fragments and lock files are free). Over about 400 lines of code, the plan names the parts instead:
+`Parts   1/3 model and admin queue · 2/3 member page · 3/3 email`, each about 400 lines of code or fewer
+and each shippable on its own. The engineer builds part 1 only, and the next `/drive <n>` resumes at the
+next part. A split decided here costs one line; found at the PR, it costs a rebuild or a stacked
+branch, and stacked branches have stranded CI and left issues open (#1279). A plan that names parts
+is not risky for that alone, so it does not wait for Jo unless the risk trigger fires.
 
 **Gate, only when the ticket is risky:** post the plan and wait for Jo. Otherwise post it and keep going.
 
@@ -238,7 +248,8 @@ multi call commands like `gh pr create` fail almost every time without it.
    internal fragment, `link` for a feature members can find once told (register its key in
    `core/guidance.py` if it is new, and name it as `feature` in the fragment with the `audience` list),
    `clip` or `tour` only when the PR ships that material. The check fails the body when the two differ.
-   Aim under 400 changed lines of code; a bigger ticket ships as parts ("#412, part 1 of 2"). Only the
+   The plan's `Size` line already set the parts; a part that grew past about 400 lines of code says so in
+   the status block rather than splitting at the PR. Specs do not count toward the 400. Only the
    last part closes the ticket ("Closes #412, part 2 of 2"): GitHub closes it on any merged PR that says
    `Closes`, and a last part without it leaves the ticket open after the work ships, as #514 did to #505.
 

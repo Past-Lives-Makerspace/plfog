@@ -118,8 +118,9 @@ TOUR_GUIDE_SETUP = PermissionSetupSpec(
             why="Your tours land on your calendar, and any time it shows you busy is not offered to visitors. "
             "You never double book yourself.",
             email_line="Connect your Google Calendar (optional)",
-            action_label="Connect on My Hours",
-            action_url_name="hours:my_hours",
+            action_label="Connect Google Calendar",
+            action_url_name="tours:google_connect",
+            action_leaves_site=True,
             how=(
                 "Each booked tour becomes an event titled with the visitor's name and party size.",
                 "Busy times are read about every 15 minutes. A tour already booked is never taken away; "
@@ -139,6 +140,7 @@ TOUR_GUIDE_SETUP = PermissionSetupSpec(
             email_line="Set your tour hours",
             action_label="Set Your Hours",
             action_url_name="hours:my_hours",
+            action_anchor="every-week",
             how=(
                 "Each window is carved into back to back tours of the length you choose, each with 1 to 50 seats.",
                 "Away for a while? Add Days Off on My Hours. Your hours offer nothing on those days.",
@@ -175,6 +177,7 @@ TOUR_GUIDE_SETUP = PermissionSetupSpec(
             email_line="Give your first tour",
             action_label="Open the Past Tab",
             action_url_name="tours:past",
+            action_anchor="tour-list",
             guide_section="A Tour Day",
         ),
     ),

@@ -397,3 +397,54 @@ def describe_send_class_review_decision():
         assert len(mail.outbox) == 1
         assert "declined" in mail.outbox[0].subject.lower()
         assert Notification.objects.filter(user=inst_user).count() == 0
+
+
+def describe_the_reviewer_note_in_the_decision_email():
+    """#1352: a note left on an approval reaches the instructor, as a bounce's always did."""
+
+    def _decided(decision: str, notes: str, status: str) -> ClassApproval:
+        user = UserFactory(username=f"note-{decision}@example.com", email=f"note-{decision}@example.com")
+        instructor = InstructorFactory(user=user, full_legal_name="Note Inst", instructor_slug=f"note-{decision}")
+        offering = ClassOfferingFactory(instructor=instructor, status=status)
+        return ClassApproval.objects.create(
+            class_offering=offering, role=ClassApproval.Role.GUILD_LEAD, decision=decision, notes=notes
+        )
+
+    def _bodies() -> tuple[str, str]:
+        sent = mail.outbox[0]
+        return sent.body, sent.alternatives[0][0]
+
+    def it_puts_an_approval_note_in_both_bodies_once(db):
+        note = "Bring your own hoops to the first session."
+        row = _decided(ClassApproval.Decision.APPROVED, note, ClassOffering.Status.PUBLISHED)
+
+        send_class_review_decision(row.class_offering, row)
+
+        text, html = _bodies()
+        assert mail.outbox[0].subject.endswith("is live!")
+        assert text.count(note) == 1
+        assert "Reviewer notes:" in text
+        assert html.count(note) == 1
+        assert "Reviewer notes" in html
+        assert "write to them in the class's Messages" in text
+        assert "write to them in the class's Messages" in html
+
+    def it_shows_no_note_block_on_an_approval_without_notes(db):
+        row = _decided(ClassApproval.Decision.APPROVED, "", ClassOffering.Status.PUBLISHED)
+
+        send_class_review_decision(row.class_offering, row)
+
+        text, html = _bodies()
+        assert "Reviewer notes" not in text
+        assert "Reviewer notes" not in html
+        assert "Messages" not in text
+
+    def it_still_shows_a_changes_requested_note_once_in_each_body(db):
+        note = "Please add a materials list."
+        row = _decided(ClassApproval.Decision.CHANGES_REQUESTED, note, ClassOffering.Status.DRAFT)
+
+        send_class_review_decision(row.class_offering, row)
+
+        text, html = _bodies()
+        assert text.count(note) == 1
+        assert html.count(note) == 1

@@ -1117,6 +1117,21 @@ STRUCTURAL_EMAILS: list[GalleryEmail] = [
         context_builder="tour_guide_trade_context",
     ),
     GalleryEmail(
+        key="tour_guide_checked_in",
+        name="Your tour is here (guide)",
+        section="Guilds & Orientations",
+        renderer=Renderer.SHELL_TEMPLATE,
+        trigger_note=(
+            "Sent (with a bell and push) to the tour's guide when the visitor checks in at the front desk kiosk, or to the admins when the tour has no guide (#1362). Once per booking."
+        ),
+        edit_pointer=_tpl("tours/emails", "guide_checked_in"),
+        audience="The tour's guide, or the admins when it has none.",
+        event_keys=frozenset({"tour.checked_in"}),
+        text_template="tours/emails/guide_checked_in.txt",
+        html_template="tours/emails/guide_checked_in.html",
+        context_builder="tour_guide_checked_in_context",
+    ),
+    GalleryEmail(
         key="tour_visitor_new_guide",
         name="Tour has a new guide (visitor)",
         section="Guilds & Orientations",
