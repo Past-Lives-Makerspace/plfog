@@ -2,7 +2,8 @@ bump = "minor"
 date = "2026-11-28"
 audience = ["members", "orientors"]
 feature = "hours.my-hours"
-guidance = "link"
+guidance = "shots"
+target = "hours.open-all"
 requests = [42]
 title = "My Hours opens a kind on all your hours at once"
 changes = [
@@ -11,3 +12,12 @@ changes = [
   "Unticking one orientation and switching another to Any time in the window now saves in one go, instead of refusing with an overlap with your own hours.",
   "When Any time in the window shares hours with another orientation, the message names which one to untick, or says to pick Fixed start times.",
 ]
+
+[[shots]]
+caption = "On My Hours, press Open All Hours To under Every Week or Available On."
+
+[[shots]]
+caption = "Each kind you give shows how many of your sets offer it. Press Open on N More to tick it on the rest."
+
+[[shots]]
+caption = "Every set now offers it with its usual settings. A set it cannot go in is named with the reason."

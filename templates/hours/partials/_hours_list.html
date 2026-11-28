@@ -37,7 +37,7 @@ Context: target, summaries (hours.page.HoursSet by set id), kind_css, open_kinds
     <template data-formset-template>
       {% include "hours/partials/_hours_set.html" with form=formset.empty_form summary=None open=True %}
     </template>
-    <div class="pl-tours-panel__add pl-hours-list-actions"><button type="button" class="pl-btn pl-btn--secondary pl-btn--sm" data-hours-add data-formset-add>+ Add Hours</button>{% include "hours/partials/_open_all_button.html" %}</div>
+    <div class="pl-tours-panel__add pl-hours-list-actions"><button type="button" class="pl-btn pl-btn--secondary pl-btn--sm" data-hours-add data-formset-add>+ Add Hours</button>{% include "hours/partials/_open_all_button.html" with open_all_target=True %}</div>
     {% endif %}
     {# Without the script nothing saves itself: the one Save posts every row. #}
     <noscript><button type="submit" class="pl-btn pl-btn--primary pl-btn--sm pl-btn--spaced">Save</button></noscript>

@@ -167,7 +167,8 @@ def describe_the_page():
         _guild(person, "Ceramics Guild")
         _hours(person, _key())
         html = signed_in(person).get(reverse("hours:my_hours")).content.decode()
-        assert html.count("data-hours-open-all>") == 2
+        assert html.count(">Open All Hours To</button>") == 2
+        assert html.count('data-guidance-target="hours.open-all"') == 1
         assert 'data-hours-open-all-kind="tours"' in html
         assert "On 1 of 1 set<" in html and "On every set" in html
         assert "On 0 of 1 set<" in html and "Open on 1 More" in html

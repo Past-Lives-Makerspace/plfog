@@ -1,2 +1,2 @@
-{# Open All Hours To (#1354) beside each list's add button, once the person has a set and gives a kind; opens hours-open-all. #}
-{% if open_kinds and open_kinds.0.total %}<button type="button" class="pl-btn pl-btn--secondary pl-btn--sm" @click="$dispatch('open-modal', 'hours-open-all')" data-hours-open-all>Open All Hours To</button>{% endif %}
+{# Open All Hours To (#1354) beside each list's add button, once the person has a set and gives a kind; opens hours-open-all; open_all_target marks the first for What's New. #}
+{% if open_kinds and open_kinds.0.total %}<button type="button" class="pl-btn pl-btn--secondary pl-btn--sm" @click="$dispatch('open-modal', 'hours-open-all')" data-hours-open-all{% if open_all_target %} data-guidance-target="hours.open-all"{% endif %}>Open All Hours To</button>{% endif %}
