@@ -1,13 +1,9 @@
-{# templates/hub/_guild_gallery.html — gallery grid + lightbox #}
-<div x-data="{ open: false, src: '' }">
-  <div class="pl-guild-gallery">
-    {% for img in gallery_images %}
-    <button type="button" class="pl-guild-gallery__item" data-src="{{ img.image.url }}" @click="src = $el.dataset.src; open = true">
-      <img src="{{ img.image.url }}" alt="{{ img.alt_text }}" loading="lazy">
-    </button>
-    {% endfor %}
-  </div>
-  <div class="pl-guild-lightbox" x-show="open" x-cloak @click="open = false" @keydown.escape.window="open = false">
-    <img :src="src" alt="">
-  </div>
+{# templates/hub/_guild_gallery.html: the gallery grid; a photo opens the shared photo viewer (components/photo_viewer.html, #1364) on the whole gallery. #}
+{% load photo_viewer %}
+<div class="pl-guild-gallery">
+  {% for img in gallery_images %}
+  <button type="button" class="pl-guild-gallery__item" {% photo_viewer gallery_images forloop.counter0 %} aria-label="Open photo {{ forloop.counter }} full screen">
+    <img src="{{ img.image.url }}" alt="{{ img.alt_text }}" loading="lazy">
+  </button>
+  {% endfor %}
 </div>

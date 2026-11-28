@@ -1,0 +1,7 @@
+{% comment %}
+The magnifier that opens the photo viewer (#1364, components.css .pl-photo-zoom). With zoom_label it
+is the button itself and carries viewer, the attributes from {% photo_viewer ... as viewer %}: for a
+photo whose own tap already does something (a kiln tile's tick). Without, a decorative badge on a
+photo that is itself the viewer's button. zoom_class adds a class for the page's own placement.
+{% endcomment %}
+{% if zoom_label %}<button type="button" class="pl-photo-zoom{% if zoom_class %} {{ zoom_class }}{% endif %}" {{ viewer }} aria-label="{{ zoom_label }}" data-photo-zoom>{% else %}<span class="pl-photo-zoom{% if zoom_class %} {{ zoom_class }}{% endif %}" aria-hidden="true">{% endif %}<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.9-3.9"/><path d="M11 8v6"/><path d="M8 11h6"/></svg>{% if zoom_label %}</button>{% else %}</span>{% endif %}

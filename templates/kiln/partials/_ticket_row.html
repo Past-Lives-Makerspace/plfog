@@ -1,4 +1,4 @@
-{# One ticket on My Tickets (#691). A draft is one big link to finish it; any other ticket links its title and offers "Make another like this". Expects ticket. #}
+{# One ticket on My Tickets (#691). A draft is one big link to finish it; any other ticket links its title, its cover opens the photo viewer (#1364), and it offers "Make another like this". Expects ticket. #}
 {% if ticket.status == "draft" %}
 <a href="{% url 'kiln:edit' ticket.pk %}" class="pl-kiln-row pl-kiln-row--draft" data-ticket="{{ ticket.pk }}">
     {% include "kiln/partials/_cover.html" %}
@@ -8,7 +8,7 @@
 </a>
 {% else %}
 <div class="pl-kiln-row" data-ticket="{{ ticket.pk }}">
-    {% include "kiln/partials/_cover.html" %}
+    {% include "kiln/partials/_cover.html" with zoom=True %}
     <span class="pl-kiln-row__top"><a href="{% url 'kiln:detail' ticket.pk %}" class="pl-kiln-row__title">Ticket {{ ticket.pk }} · {{ ticket.summary }}</a></span>
     <span class="pl-kiln-row__sub">{% with glazes=ticket.glaze_lines %}{% if glazes %}{{ glazes|join:" · " }}{% else %}{{ ticket.clay_label }}{% endif %}{% endwith %}{% if ticket.size_label %} · {{ ticket.size_label }}{% endif %}<br>{% include "kiln/partials/_status_badge.html" %}{% if ticket.status == "submitted" and ticket.submitted_at %} since {{ ticket.submitted_at|date:"D, M j" }}{% endif %}</span>
     <span class="pl-kiln-row__extras">

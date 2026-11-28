@@ -16,6 +16,7 @@ import re
 from typing import Any
 
 import pytest
+from django.conf import settings
 from django.contrib.auth.models import User
 from django.test import Client
 from django.urls import reverse
@@ -83,6 +84,7 @@ def admin_lead(client: Client) -> Member:
     member.save(update_fields=["fog_role", "instructor_oriented_at"])
     member.sync_user_permissions()
     GuildFactory(guild_lead=member, show_cubbies_tab=True)
+    GuildFactory(slug=settings.KILN_GUILD_SLUG, name="Ceramics Guild")  # guild.kiln-tickets lives on its page
     ClassOfferingFactory(instructor=member)
     client.login(username="lead", password="pass")
     return member

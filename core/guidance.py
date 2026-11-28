@@ -104,6 +104,13 @@ def _staffed_guild_pk(member: Member) -> dict[str, Any]:
     return {"pk": _a_guild(member, staffed_only=True).pk}
 
 
+def _kiln_guild_slug(member: Member) -> dict[str, Any]:
+    """The guild that runs the kiln, whichever guilds ``member`` is in: its page holds everyone's Kiln Tickets tab."""
+    from django.conf import settings
+
+    return {"slug": settings.KILN_GUILD_SLUG}
+
+
 def _guild_tab(key: str, title: str, tab: str, steps: tuple[str, ...], **extra: Any) -> Guidance:
     """A feature that is one tab of the guild page."""
     return Guidance(
@@ -272,6 +279,19 @@ _GUIDANCE_LIST = (
             "Tap an open cubby to rent it: pick what you pay each month, at or above the guild's minimum.",
             "Your Cubby shows your next charge and lets you change your amount, update your card or cancel.",
             "When every cubby is taken, press Notify Me When One Opens to join the waitlist.",
+        ),
+    ),
+    # Kiln Tickets (#691): the kiln guild's Kiln Tickets tab; a ticket's photos open full screen (#1364).
+    Guidance(
+        key="guild.kiln-tickets",
+        title="Kiln Tickets",
+        url_name="hub_guild_detail",
+        url_kwargs=_kiln_guild_slug,
+        query={"tab": "kiln"},
+        steps=(
+            "Open the Ceramics Guild's page and press the Kiln Tickets tab.",
+            "Press New ticket for each piece or set of matching pieces, add its photos and answer the questions.",
+            "Tap a ticket's photo to see it full screen, with arrows through its other photos.",
         ),
     ),
     Guidance(
