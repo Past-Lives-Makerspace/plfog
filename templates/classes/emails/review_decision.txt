@@ -5,7 +5,12 @@
 {% review_pipeline_text offering %}
 {% if fully_approved %}Your class is approved and is now live on the website's public Classes page.
 
-View public page:
+{% if approval.notes %}Reviewer notes:
+{{ approval.notes }}
+
+To reply to the reviewer, write to them in the class's Messages.
+
+{% endif %}View public page:
 {{ public_url }}
 {% elif approval.decision == 'changes_requested' %}{{ approval.get_role_display }} reviewed your class and asked for changes before approving. The class is back in Draft so you can edit and resubmit. To ask the reviewer anything first, write to them in the class's Messages; you do not need to resubmit.
 

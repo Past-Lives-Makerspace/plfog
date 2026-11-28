@@ -1,0 +1,9 @@
+bump = "patch"
+date = "2026-11-28"
+audience = ["instructors"]
+title = "A reviewer's note on your approved class now reaches you"
+changes = [
+  "When a reviewer approves your class and leaves a note, the \"Your class is live!\" email now shows that note.",
+  "To reply, write to the reviewer in the class's Messages.",
+]
+requests = [43]
