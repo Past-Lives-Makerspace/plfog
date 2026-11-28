@@ -1,6 +1,7 @@
 bump = "patch"
 date = "2026-11-28"
 audience = ["members"]
+feature = "tours.get-set-up"
 guidance = "none"
 title = "Get Set Up's Connect Google Calendar button connects your calendar"
 changes = [
