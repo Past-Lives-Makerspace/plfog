@@ -275,10 +275,44 @@ def describe_counted_lines():
                 "7\t1\ttemplates/classes/detail.html",
             ]
         )
-        assert script.counted_lines(numstat) == 23
+        assert script.counted_lines(numstat) == (23, 0)
+
+    def it_counts_specs_apart_from_code(script):
+        numstat = "\n".join(
+            [
+                "10\t5\tclasses/models.py",
+                "30\t2\tclasses/spec/models/review_spec.py",
+                "40\t0\ttests/e2e/review_spec.py",
+                "6\t0\ttests/factories.py",
+                "4\t0\tconftest.py",
+                "2\t0\tcore/test_helpers_spec_fixture.py",
+            ]
+        )
+        assert script.counted_lines(numstat) == (15, 84)
 
     def it_is_zero_for_no_changes(script):
-        assert script.counted_lines("") == 0
+        assert script.counted_lines("") == (0, 0)
+
+
+def describe_is_spec():
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "tests/scripts/check_pr_description_spec.py",
+            "tests/factories.py",
+            "classes/spec/views/teach_why_spec.py",
+            "hub/spec/conftest.py",
+            "conftest.py",
+            "billing/payouts_spec.py",
+            "core/test_tasks.py",
+        ],
+    )
+    def it_is_true_for_specs_and_their_support(script, path: str):
+        assert script.is_spec(path)
+
+    @pytest.mark.parametrize("path", ["classes/models.py", "static/js/spec_runner.js", "hub/specials.py"])
+    def it_is_false_for_code(script, path: str):
+        assert not script.is_spec(path)
 
 
 def describe_main():
@@ -433,8 +467,22 @@ def describe_main():
         env.setattr(script, "_git", _fake_git(changed="classes/models.py", numstat="300\t101\tclasses/models.py"))
         script.main()
         out = capsys.readouterr().out
-        assert "::warning::401 changed lines" in out
+        assert "::warning::401 changed lines of code (plus 0 of specs)" in out
         assert "PR description OK" in out
+
+    def it_does_not_warn_when_specs_carry_the_size(script, env, capsys):
+        numstat = "300\t0\tclasses/models.py\n500\t0\tclasses/spec/models/review_spec.py"
+        env.setattr(script, "_git", _fake_git(changed="classes/models.py", numstat=numstat))
+        script.main()
+        out = capsys.readouterr().out
+        assert "::warning::" not in out
+        assert "300 changed lines of code, 500 of specs" in out
+
+    def it_reports_the_specs_beside_an_oversized_diff(script, env, capsys):
+        numstat = "450\t0\tclasses/models.py\n120\t0\ttests/classes/review_spec.py"
+        env.setattr(script, "_git", _fake_git(changed="classes/models.py", numstat=numstat))
+        script.main()
+        assert "::warning::450 changed lines of code (plus 120 of specs)" in capsys.readouterr().out
 
     def it_stops_when_git_fails(script, env, monkeypatch):
         class _Failed:
