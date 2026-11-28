@@ -452,15 +452,10 @@ def describe_a_first_publish():
         ClassOfferingFactory(instructor=teacher)._stamp_published(felix.user)  # the page exists: no second row
         assert _lines() == ["Granted Instructor to Pemberly · Felixar"]
 
-    def it_names_the_instructor_themself_when_nobody_published():
+    def it_writes_nothing_when_nobody_published():
+        # Crediting the instructor would say they made themselves one, when a reviewer approved it.
         teacher = _teacher()
         ClassOfferingFactory(instructor=teacher)._stamp_published(None)
-        assert _lines() == ["Pemberly made themselves an Instructor · Pemberly"]
-
-    def it_writes_nothing_with_nobody_to_name():
-        teacher = MemberFactory(instructor_oriented_at=timezone.now())
-        ClassOfferingFactory(instructor=teacher)._stamp_published(None)
-        assert teacher.user is None
         assert _rows() == []
 
 

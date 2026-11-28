@@ -2171,15 +2171,13 @@ class Member(models.Model):
         """The Granted Instructor row for a page a class's first publish minted (#1361).
 
         The member could already teach, so the page completes the Instructor permission. The row
-        names whoever published; a publish with no person in it names the instructor themself,
-        as their own doing. An instructor with no account and no publisher has nobody to name,
-        so nothing is written.
+        names whoever published. A publish with no person in it (an approval whose decider has no
+        account) writes nothing: crediting the instructor would say they did it themself.
         """
         from membership.permission_grants import GRANTED, log_change
 
-        by = publisher or self.user
-        if by is not None:
-            log_change(self, AdminCapability.INSTRUCTOR, GRANTED, by=by, self_serve=publisher is None)
+        if publisher is not None:
+            log_change(self, AdminCapability.INSTRUCTOR, GRANTED, by=publisher)
 
     def become_instructor(self) -> bool:
         """Turn teaching on for this member themself, the confirm at the end of Host a Class's tutorial (#1295).
@@ -2449,12 +2447,17 @@ class Member(models.Model):
         """
         from membership.permission_grants import GRANTED, log_change
 
-        if Member.objects.filter(fog_role=self.FogRole.ADMIN).exists():
-            raise PermissionError("An admin already exists, so a new admin must be made by one.")
-        self.fog_role = self.FogRole.ADMIN
-        self.save(update_fields=["fog_role"])
-        self.sync_user_permissions()
-        log_change(self, AdminCapability.ADMIN_ROLE, GRANTED, by=self.user, self_serve=True)
+        from core.models import SiteConfiguration
+
+        with transaction.atomic():
+            # Two bootstraps at once must not both pass the check: they queue on the settings row.
+            SiteConfiguration.objects.select_for_update().filter(pk=SiteConfiguration.load().pk).first()
+            if Member.objects.filter(fog_role=self.FogRole.ADMIN).exists():
+                raise PermissionError("An admin already exists, so a new admin must be made by one.")
+            self.fog_role = self.FogRole.ADMIN
+            self.save(update_fields=["fog_role"])
+            self.sync_user_permissions()
+            log_change(self, AdminCapability.ADMIN_ROLE, GRANTED, by=self.user, self_serve=True)
 
     def withdraw_class_reviewer_unless_reviewing(self) -> None:
         """Once no guild has them as a Class Reviewer, the Class Reviewer badge goes and setup reopens (#1167)."""
