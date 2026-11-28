@@ -15,6 +15,7 @@ from tests.membership.factories import (
     MemberFactory,
     MembershipPlanFactory,
     SpaceFactory,
+    UserFactory,
 )
 
 # ---------------------------------------------------------------------------
@@ -987,9 +988,16 @@ def describe_member_fog_roles():
             member = MemberFactory(user=None, fog_role=Member.FogRole.ADMIN)
             member.sync_user_permissions()  # Should not raise
 
+    def _admin_with_login() -> Member:
+        """An admin who can change roles: set_fog_role refuses one with no login account (#1361)."""
+        admin = UserFactory().member
+        admin.fog_role = Member.FogRole.ADMIN
+        admin.save(update_fields=["fog_role"])
+        return admin
+
     def describe_set_fog_role():
         def it_allows_admin_to_set_any_role():
-            admin = MemberFactory(fog_role=Member.FogRole.ADMIN)
+            admin = _admin_with_login()
             target = MemberFactory(fog_role=Member.FogRole.MEMBER)
 
             target.set_fog_role(Member.FogRole.ADMIN, changed_by=admin)
@@ -998,7 +1006,7 @@ def describe_member_fog_roles():
             assert target.fog_role == Member.FogRole.ADMIN
 
         def it_allows_admin_to_demote_an_admin():
-            admin = MemberFactory(fog_role=Member.FogRole.ADMIN)
+            admin = _admin_with_login()
             target = MemberFactory(fog_role=Member.FogRole.ADMIN)
 
             target.set_fog_role(Member.FogRole.MEMBER, changed_by=admin)
@@ -1041,7 +1049,7 @@ def describe_member_fog_roles():
         def it_syncs_user_permissions_after_change():
             user = User.objects.create_user(username="sync_target", email="sync@example.com", password="pass")
             target = user.member
-            admin = MemberFactory(fog_role=Member.FogRole.ADMIN)
+            admin = _admin_with_login()
 
             target.set_fog_role(Member.FogRole.ADMIN, changed_by=admin)
 
