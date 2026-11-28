@@ -1488,7 +1488,9 @@ def describe_the_receipts_report():
             f'href="{_url("ledger_receipts", hub)}" class="pl-hq-lg__btn pl-hq-lg__btn--ghost" data-hq-lg-receipts-link>Download receipts report</a>'
             in body
         )
-        assert "Sushuma" not in body
+        # The page itself, never the changelog modal every hub page carries, whose entries may name her.
+        main = body[body.index('<main id="main-content"') : body.index("</main>")]
+        assert "Sushuma" not in main
 
     def it_runs_a_fixed_number_of_queries_however_many_receipts(hub, kegs, lee_client):
         def _count() -> int:
