@@ -1,0 +1,9 @@
+bump = "minor"
+date = "2026-11-28"
+audience = ["guild-staff"]
+requests = [46]
+title = "Put a kiln ticket back in the queue without a message"
+changes = [
+  "On Unload, untick a piece that was not fired and pick It was not fired. Put it back in the queue, no message.",
+  "You skip What happened and the note, and its maker is not notified. The ticket keeps its place in the queue for the next firing.",
+]
