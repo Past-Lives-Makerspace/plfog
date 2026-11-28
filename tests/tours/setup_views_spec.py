@@ -11,6 +11,7 @@ Names are factory strings no changelog could contain (STANDARDS.md section 8).
 from __future__ import annotations
 
 import json
+import re
 from datetime import timedelta
 
 import pytest
@@ -102,6 +103,84 @@ def describe_the_card_on_the_tours_page():
         assert 'class="pl-perm-done__num">5<' in content
         assert tour_setup.TOUR_GUIDE_SETUP.celebration in _flashes(response)
         assert tour_setup.TOUR_GUIDE_SETUP.celebration not in _flashes(client.get(UPCOMING))
+
+
+MY_HOURS = reverse("hours:my_hours")
+PAST = reverse("tours:past")
+CONNECT = reverse("tours:google_connect")
+
+
+def _step_html(content: str, key: str) -> str:
+    """The open step ``key``, from its row to the next step (#1353)."""
+    match = re.search(
+        rf'data-setup-step="{key}" data-setup-open>(.*?)(?=data-setup-step=|</div>\s*<p class="pl-onboarding__progress)',
+        content,
+        re.S,
+    )
+    assert match is not None, key
+    return match.group(1)
+
+
+def _action(content: str, key: str) -> str:
+    """The href of open step ``key``'s primary button."""
+    match = re.search(
+        r'<a href="([^"]*)" class="pl-btn pl-btn--primary pl-btn--sm"([^>]*) data-setup-action>',
+        _step_html(content, key),
+    )
+    assert match is not None, key
+    return match.group(1) + "|" + match.group(2)
+
+
+def describe_the_step_buttons_never_reload_their_page():
+    @pytest.mark.parametrize("url", [MY_HOURS, UPCOMING])
+    def it_starts_the_google_connect_from_the_calendar_step(guide: Member, google_on: None, url: str):
+        content = signed_in(guide).get(url).content.decode()
+        href, attrs = _action(content, tour_setup.CALENDAR).split("|")
+        assert href == CONNECT
+        assert href != MY_HOURS
+        assert 'hx-boost="false"' in attrs
+        assert ">Connect Google Calendar</a>" in _step_html(content, tour_setup.CALENDAR)
+        assert "Connect on My Hours" not in content
+
+    def it_goes_to_google_from_the_button(guide: Member, google_on: None):
+        content = signed_in(guide).get(MY_HOURS).content.decode()
+        href = _action(content, tour_setup.CALENDAR).split("|")[0]
+        response = signed_in(guide).get(href)
+        assert response.status_code == 302
+        assert response["Location"].startswith("https://accounts.google.com/")
+
+    def it_keeps_the_calendar_step_unavailable_with_no_link_without_google(guide: Member):
+        content = signed_in(guide).get(MY_HOURS).content.decode()
+        assert "Not available yet: Google sign in is not set up here" in content
+        assert CONNECT not in content.split("pl-onboarding__progress")[0]
+
+    def it_jumps_to_every_week_from_set_your_hours_on_my_hours(guide: Member):
+        content = signed_in(guide).get(MY_HOURS).content.decode()
+        assert _action(content, tour_setup.HOURS) == "#every-week|"
+        assert 'id="every-week"' in content
+
+    def it_opens_my_hours_from_set_your_hours_on_the_tours_page(guide: Member):
+        content = signed_in(guide).get(UPCOMING).content.decode()
+        assert _action(content, tour_setup.HOURS) == f"{MY_HOURS}|"
+
+    def it_jumps_to_the_tour_list_from_open_the_past_tab_on_the_past_tab(guide: Member):
+        _ready_but_first_tour(guide)
+        content = signed_in(guide).get(PAST).content.decode()
+        assert _action(content, tour_setup.FIRST_TOUR) == "#tour-list|"
+        assert 'id="tour-list"' in content
+
+    def it_opens_the_past_tab_from_upcoming(guide: Member):
+        _ready_but_first_tour(guide)
+        content = signed_in(guide).get(UPCOMING).content.decode()
+        assert _action(content, tour_setup.FIRST_TOUR) == f"{PAST}|"
+
+    def it_jumps_from_a_done_step_row_on_its_own_page(guide: Member):
+        _ready_but_first_tour(guide)
+        content = signed_in(guide).get(MY_HOURS).content.decode()
+        assert (
+            '<a href="#every-week" class="pl-onboarding-step pl-onboarding-step--done" data-setup-step="hours">'
+            in content
+        )
 
 
 def describe_the_folded_card_after_an_admin_takes_the_badge():

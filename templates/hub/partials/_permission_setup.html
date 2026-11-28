@@ -66,7 +66,7 @@ back on after a button), tab (the page's tab, so the Guide tab leaves out Open t
         {% endif %}
         {% if view.step.action_label %}
         <div class="pl-perm-step__actions">
-          <a href="{{ view.step.action_url }}" class="pl-btn pl-btn--primary pl-btn--sm">{{ view.step.action_label }}</a>
+          <a href="{% if view.step.action_anchor and view.step.action_url == request.path %}#{{ view.step.action_anchor }}{% else %}{{ view.step.action_url }}{% endif %}" class="pl-btn pl-btn--primary pl-btn--sm"{% if view.step.action_leaves_site %} hx-boost="false"{% endif %} data-setup-action>{{ view.step.action_label }}</a>
           {% if view.step.optional %}
           <form method="post" action="{% url 'hub_permission_setup_skip' spec.permission %}">
             {% csrf_token %}
@@ -105,7 +105,7 @@ back on after a button), tab (the page's tab, so the Guide tab leaves out Open t
       </div>
     </div>
     {% elif view.step.action_url and not view.unavailable %}
-    <a href="{{ view.step.action_url }}" class="pl-onboarding-step{% if view.done or view.skipped %} pl-onboarding-step--done{% endif %}" data-setup-step="{{ view.step.key }}">
+    <a href="{% if view.step.action_anchor and view.step.action_url == request.path %}#{{ view.step.action_anchor }}{% else %}{{ view.step.action_url }}{% endif %}" class="pl-onboarding-step{% if view.done or view.skipped %} pl-onboarding-step--done{% endif %}"{% if view.step.action_leaves_site %} hx-boost="false"{% endif %} data-setup-step="{{ view.step.key }}">
       {% include "hub/partials/_permission_setup_status.html" with done=view.done %}
       <span class="pl-onboarding-step__body">
         <span class="pl-onboarding-step__label">{{ view.step.title }}{% if view.step.optional and not view.done %} <span class="pl-onboarding-step__tag">Optional</span>{% endif %}</span>
