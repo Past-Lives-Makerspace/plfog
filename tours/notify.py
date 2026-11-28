@@ -17,8 +17,8 @@ in ``templates/tours/emails/`` (:func:`core.events.senders.emit_with_email_shell
 - ``tour.trade``: a trade between guides (#1308): offered to you, a guide asked to take your tour, or
   your offer or ask was answered or withdrawn (:func:`tell_trade`). Once one is accepted the visitor
   gets ``tour.visitor_update``'s new guide email (:func:`send_new_guide_email`), an FYI only.
-- ``tour.checked_in``: the visitor checked in at the front desk kiosk (#950), bell and push only
-  ("Your 4:00 tour is here").
+- ``tour.checked_in``: the visitor checked in at the front desk kiosk (#950), email, bell and push
+  ("Your 4:00 tour is here"; email since #1362).
 - ``tour.note_added``: a note on a booking (#1274), a bell to the tour's guide and the note's
   other writers; a note sent to the visitor is ``tour.visitor_update`` ("A message about your tour").
 
@@ -689,19 +689,25 @@ def send_new_guide_email(booking: TourBooking, *, trade_key: str) -> None:
 
 
 def tell_guide_checked_in(booking: TourBooking) -> None:
-    """Ping the tour's guide (or the admins when it has none) that the visitor is at the front desk (#950).
+    """Tell the tour's guide (or the admins when it has none) that the visitor is at the front desk (#950).
 
-    Bell and push only, "Your 4:00 tour is here", or for the admins of a tour with no guide "A 4:00
-    tour is here (no guide)". The period is the booking, so a second check in never pings twice.
+    Email, bell and push (email since #1362, feedback request 44), "Your 4:00 tour is here", or for the
+    admins of a tour with no guide "A 4:00 tour is here (no guide)". The email names the visitor, the
+    party and the time and opens the tour's row on Upcoming. The period is the booking, so a second
+    check in never sends twice.
     """
     local = timezone.localtime(booking.starts_at)
     title = f"Your {local:%-I:%M} tour is here" if booking.guide else f"A {local:%-I:%M} tour is here (no guide)"
-    emit(
+    emit_with_email_shell(
         GUIDE_CHECKED_IN_EVENT,
         target=booking,
         context={"guide": booking.guide},
-        title=title,
-        body=f"{booking.visitor_name}, {_people(booking)}, checked in at the front desk.",
+        subject=title,
+        text_template="tours/emails/guide_checked_in.txt",
+        html_template="tours/emails/guide_checked_in.html",
+        template_context=guide_context(booking, title=title, request_url=request_url(booking)),
+        in_app_title=title,
+        in_app_body=f"{booking.visitor_name}, {_people(booking)}, checked in at the front desk.",
         url=reverse("tours:upcoming"),
         period=f"tour:{booking.pk}:checked_in",
     )

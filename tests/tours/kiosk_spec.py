@@ -8,13 +8,14 @@ from html import unescape
 from typing import Any
 
 import pytest
+from django.core import mail
 from django.core.cache import cache
 from django.test import Client, RequestFactory
 from django.http import HttpResponse
 from django.urls import reverse
 from django.utils import timezone
 
-from core.models import EventDelivery, Notification, UserProfile
+from core.models import EventDelivery, Notification, NotificationPreference, UserProfile
 from membership.models import Member
 from tests.membership.factories import MemberFactory
 from tests.tours.conftest import make_guide, signed_in
@@ -206,6 +207,54 @@ def describe_check_in_tour():
             check_in_tour(booking)
         bell = Notification.objects.get(user=admin.user, trigger="tour.checked_in")
         assert bell.title == "A 4:00 tour is here (no guide)"
+
+    def it_emails_the_guide_once_with_who_is_here_and_a_link_to_the_tour(
+        guide: Member, django_capture_on_commit_callbacks: Any
+    ):
+        guide = _with_guide_user(guide)
+        assert guide.user is not None
+        booking = _today_booking(guide, 16, party_size=3, visitor_name="Sam Rivera")
+        mail.outbox.clear()
+        with django_capture_on_commit_callbacks(execute=True):
+            check_in_tour(booking)
+        with django_capture_on_commit_callbacks(execute=True):
+            check_in_tour(booking)
+        [email] = [m for m in mail.outbox if m.to == [guide.user.email]]
+        assert email.subject == "Your 4:00 tour is here"
+        text = str(email.body)
+        assert "Sam Rivera checked in at the front desk and is waiting for you." in text
+        assert "Party: 3 people" in text
+        assert "at 4:00 PM" in text
+        assert f"{reverse('tours:upcoming')}#tour-booking-{booking.pk}" in text
+        html = str(email.alternatives[0][0])
+        assert f"#tour-booking-{booking.pk}" in html and "Open the Tour" in html
+        assert EventDelivery.objects.filter(event_key="tour.checked_in", channel="email").count() == 1
+
+    def it_emails_the_admins_for_a_tour_with_no_guide(django_capture_on_commit_callbacks: Any):
+        admin = _with_guide_user(MemberFactory(fog_role=Member.FogRole.ADMIN))
+        assert admin.user is not None
+        booking = TourBookingFactory(guide=None, starts_at=local(_today(), 16))
+        mail.outbox.clear()
+        with django_capture_on_commit_callbacks(execute=True):
+            check_in_tour(booking)
+        [email] = [m for m in mail.outbox if m.to == [admin.user.email]]
+        assert email.subject == "A 4:00 tour is here (no guide)"
+        assert "is waiting for a guide." in str(email.body)
+
+    def it_keeps_the_bell_but_sends_no_email_to_a_guide_who_turned_it_off(
+        guide: Member, django_capture_on_commit_callbacks: Any
+    ):
+        guide = _with_guide_user(guide)
+        assert guide.user is not None
+        NotificationPreference.objects.create(
+            user=guide.user, event_key="tour.checked_in", channel="email", enabled=False
+        )
+        booking = _today_booking(guide, 16)
+        mail.outbox.clear()
+        with django_capture_on_commit_callbacks(execute=True):
+            check_in_tour(booking)
+        assert not [m for m in mail.outbox if m.to == [guide.user.email]]
+        assert Notification.objects.filter(user=guide.user, trigger="tour.checked_in").count() == 1
 
     def it_never_marks_attended_or_stamps_the_completed_tour(guide: Member):
         visitor = _with_guide_user(MemberFactory())
