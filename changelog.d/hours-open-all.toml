@@ -1,0 +1,13 @@
+bump = "minor"
+date = "2026-11-28"
+audience = ["members", "orientors"]
+feature = "hours.my-hours"
+guidance = "link"
+requests = [42]
+title = "My Hours opens a kind on all your hours at once"
+changes = [
+  "On My Hours, Open All Hours To ticks Tours or one of your orientations on every set of hours you have, Every Week and Available On, with its usual settings.",
+  "A set it cannot go in is skipped and named, with the reason.",
+  "Unticking one orientation and switching another to Any time in the window now saves in one go, instead of refusing with an overlap with your own hours.",
+  "When Any time in the window shares hours with another orientation, the message names which one to untick, or says to pick Fixed start times.",
+]

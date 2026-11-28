@@ -72,6 +72,7 @@ picker (?member=), which names each person's Google Calendar state; ?add=YYYY-MM
 {% endif %}
 {% include "hours/partials/_hours_list.html" with formset=weekly_formset list="weekly" title="Every Week" intro="Hours that repeat. Tick what each set of hours is open to; every change saves as you make it." empty="No hours that repeat yet." %}
 {% include "hours/partials/_hours_list.html" with formset=dated_formset list="dated" title="Available On" intro="Free on certain days only? Pick the dates on the calendar, set the hours once and tick what they are open to." empty="No dates coming up." %}
+{% if open_kinds and open_kinds.0.total %}{% include "components/modal.html" with modal_id="hours-open-all" modal_title="Open All Hours To" modal_size="md" modal_body_include="hours/partials/_open_all.html" %}{% endif %}
 {% include "components/confirm_modal.html" with confirm_id="hours-set-delete" confirm_title="Delete these hours?" confirm_message="Nothing new can be booked in them, for any kind. Bookings already made stay booked." confirm_button_text="Delete" confirm_js="window.dispatchEvent(new CustomEvent('pl-guild-autosave-delete'))" %}
 
 <section id="days-off" class="hub-card pl-tours-panel pl-tours-days-off" data-hours-days-off>

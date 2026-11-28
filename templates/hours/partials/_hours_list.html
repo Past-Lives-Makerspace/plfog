@@ -7,7 +7,7 @@ hours-set-delete confirm. Every Week adds a row with + Add Hours; Available On a
 (hours/partials/_add_dates.html), one post, all or nothing.
 
 Parameters: formset (hours.forms.HoursSetFormSet), list ("weekly" or "dated"), title, intro, empty.
-Context: target, summaries (hours.page.HoursSet by set id), kind_css, add_dates and its calendar for Available On.
+Context: target, summaries (hours.page.HoursSet by set id), kind_css, open_kinds, add_dates and its calendar for Available On.
 {% endcomment %}
 <section{% if list == "dated" %} id="available-on" data-guidance-target="tours.available-on"{% endif %} class="hub-card pl-tours-panel" data-hours-{{ list }}{% if list == "dated" %} x-data="plTourDates('hours-dates-config', {{ add_dates_open|yesno:'true,false' }})"{% endif %}>
   <form id="hours-{{ list }}-form" method="post" action="{% url 'hours:save' %}" class="hub-form" data-autosave data-autosave-key="{{ list }}" data-formset="{{ formset.prefix }}" data-formset-required="{{ formset.empty_form|required_fields }}" data-autosave-confirm="hours-set-delete">
@@ -37,7 +37,7 @@ Context: target, summaries (hours.page.HoursSet by set id), kind_css, add_dates 
     <template data-formset-template>
       {% include "hours/partials/_hours_set.html" with form=formset.empty_form summary=None open=True %}
     </template>
-    <div class="pl-tours-panel__add"><button type="button" class="pl-btn pl-btn--secondary pl-btn--sm" data-hours-add data-formset-add>+ Add Hours</button></div>
+    <div class="pl-tours-panel__add pl-hours-list-actions"><button type="button" class="pl-btn pl-btn--secondary pl-btn--sm" data-hours-add data-formset-add>+ Add Hours</button>{% include "hours/partials/_open_all_button.html" %}</div>
     {% endif %}
     {# Without the script nothing saves itself: the one Save posts every row. #}
     <noscript><button type="submit" class="pl-btn pl-btn--primary pl-btn--sm pl-btn--spaced">Save</button></noscript>
