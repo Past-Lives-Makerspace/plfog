@@ -6,7 +6,9 @@ Problem / Solution / Impact / Verification skeleton, and at most 300 words. It a
 that changes what members see (templates, CSS, front-end JS) without showing a screenshot,
 shows one by a link that would not render, or commits an image under ``mockups/`` (screenshots
 go to R2 through ``scripts/upload_screenshot.py``), and warns, without failing, when more than
-400 lines of code change.
+400 lines of code change. Specs are counted apart and reported beside it: with branch coverage at
+98% a PR's specs are often as long as its code, and counting them hid the PRs that are big
+(61 of the 100 merged before 2026-11-28 warned; 35 had more than 400 lines outside specs).
 
 A split issue closes on its last part, never before. GitHub closes an issue when any merged PR
 carries a closing keyword for it, so the Problem section of the last part must say ``Closes #N`` and
@@ -48,6 +50,8 @@ _PICTURE_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg")
 #: Changed lines here are generated or not code (nor is any ``.md``), so they do not count toward the size target.
 _UNCOUNTED_PREFIXES = ("changelog.d/", "changelog/", "mockups/", "static/help/")
 _UNCOUNTED_NAMES = ("uv.lock", "package-lock.json", "poetry.lock")
+#: Where specs and their fixtures live: the top level ``tests/`` tree and each app's ``spec/``.
+_SPEC_DIRS = ("tests/",)
 
 _COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 _LINK_TARGET = re.compile(r"\]\([^)]*\)")
@@ -225,17 +229,28 @@ def committed_pictures(added: list[str]) -> list[str]:
     return [path for path in added if path.startswith("mockups/") and path.lower().endswith(_PICTURE_SUFFIXES)]
 
 
-def counted_lines(numstat: str) -> int:
-    """Changed lines of code from ``git diff --numstat``, skipping binaries and generated files."""
-    total = 0
+def is_spec(path: str) -> bool:
+    """Whether a changed file is a spec or spec support: under ``tests/``, an app's ``spec/``, or named like one."""
+    name = path.rsplit("/", 1)[-1]
+    if path.startswith(_SPEC_DIRS) or "/spec/" in f"/{path}" or name == "conftest.py":
+        return True
+    return name.endswith("_spec.py") or name.startswith("test_")
+
+
+def counted_lines(numstat: str) -> tuple[int, int]:
+    """Changed lines of code and of specs from ``git diff --numstat``, skipping binaries and generated files."""
+    code = specs = 0
     for line in numstat.splitlines():
         added, deleted, path = line.split("\t", 2)
         if added == "-" or "/migrations/" in f"/{path}" or path.startswith(_UNCOUNTED_PREFIXES):
             continue
         if path.rsplit("/", 1)[-1] in _UNCOUNTED_NAMES or path.endswith(".md"):
             continue
-        total += int(added) + int(deleted)
-    return total
+        if is_spec(path):
+            specs += int(added) + int(deleted)
+        else:
+            code += int(added) + int(deleted)
+    return code, specs
 
 
 def _git(*args: str) -> str:
@@ -275,16 +290,16 @@ def main() -> None:
     if mismatch:
         errors.append(mismatch)
 
-    lines = counted_lines(_git("diff", "--numstat", span))
+    lines, spec_lines = counted_lines(_git("diff", "--numstat", span))
     if lines > TARGET_LINES:
         print(
-            f"::warning::{lines} changed lines of code; aim for {TARGET_LINES} or fewer. "
-            "Split big work into parts of one issue."
+            f"::warning::{lines} changed lines of code (plus {spec_lines} of specs); aim for {TARGET_LINES} "
+            "or fewer. Split big work into parts of one issue."
         )
 
     if errors:
         sys.exit("The PR description does not follow CONTRIBUTING.md:\n\n- " + "\n- ".join(errors))
-    print(f"PR description OK: {word_count(body)} words, {lines} changed lines of code.")
+    print(f"PR description OK: {word_count(body)} words, {lines} changed lines of code, {spec_lines} of specs.")
 
 
 if __name__ == "__main__":

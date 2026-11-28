@@ -18,7 +18,7 @@ from django.apps import apps as django_apps
 from django.utils import timezone
 
 from membership.models import AdminCapability, LeadershipBadge, PermissionSetup, WikiPage
-from membership.permission_setup import SetupState, spec_for
+from membership.permission_setup import SetupState, specs, spec_for
 from membership.services.provisioning import provision_user_for_member
 from tests.membership.factories import MemberFactory
 from tests.tours.conftest import make_guide
@@ -69,6 +69,32 @@ def describe_spec_for():
 
     def it_finds_a_step_by_key():
         assert tour_setup.TOUR_GUIDE_SETUP.step(tour_setup.LEARN).got_it is True
+
+
+def describe_step_buttons():
+    def it_gives_every_step_that_points_at_a_page_hosting_its_card_an_anchor():
+        """A button to the page it is on only reloads it (#1353): such a step jumps to an anchor instead."""
+        from django.urls import reverse
+
+        extra_hosts = {
+            AdminCapability.Capability.TOUR_GUIDE: {
+                reverse(name)
+                for name in ("tours:upcoming", "tours:past", "tours:guide", "tours:settings", "hours:my_hours")
+            }
+        }
+        for permission, spec in specs().items():
+            hosts = {spec.page_url.split("?")[0], *extra_hosts.get(permission, set())}
+            for step in spec.steps:
+                if step.action_url in hosts:
+                    assert step.action_anchor, (permission, step.key)
+
+    def it_sends_the_calendar_step_to_google_unboosted():
+        from django.urls import reverse
+
+        step = tour_setup.TOUR_GUIDE_SETUP.step(tour_setup.CALENDAR)
+        assert step.action_url == reverse("tours:google_connect")
+        assert step.action_label == "Connect Google Calendar"
+        assert step.action_leaves_site
 
 
 def describe_SetupState_load():

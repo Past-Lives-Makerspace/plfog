@@ -1,0 +1,26 @@
+{% load hub_tags %}
+{% comment %}
+Open All Hours To on My Hours (#1354): the modal body. Each kind the person gives, with how many of their sets offer it,
+and one Open on All per kind that posts to hours:open_all. Every set that lacks it opens it with its usual settings; a set
+it cannot go in is skipped and named in the message after. Context: open_kinds (hours.open_all.OpenKind), kind_css, target, is_self.
+{% endcomment %}
+<p class="pl-form-note pl-hours-open-all__intro">Tick one kind on every set of {% if is_self %}your{% else %}{{ target.staff_label }}'s{% endif %} hours at once, Every Week and Available On. Each set opens it with its usual settings: an orientation on Fixed start times with its first orientation and seats, tours with the usual length and seats. Change any one set after with Edit.</p>
+<ul class="pl-hours-open-all" data-hours-open-all-kinds>
+  {% for kind in open_kinds %}
+  <li class="pl-hours-open-all__row pl-kind {% if kind.key == 'tours' %}pl-kind--tours{% else %}{{ kind_css|get_item:kind.key }}{% endif %}" data-hours-open-all-kind="{{ kind.key }}">
+    <span class="pl-hours-open-all__name"><span class="pl-hours-offer__dot"></span>{{ kind.label }}</span>
+    <span class="hub-text-muted pl-hours-open-all__count">On {{ kind.offered }} of {{ kind.total }} set{{ kind.total|pluralize }}</span>
+    {% if kind.missing %}
+    <form method="post" action="{% url 'hours:open_all' %}" class="pl-hours-open-all__form">
+      {% csrf_token %}
+      <input type="hidden" name="member" value="{{ target.pk }}">
+      <input type="hidden" name="kind" value="{{ kind.key }}">
+      <button type="submit" class="pl-btn pl-btn--secondary pl-btn--sm" data-hours-open-all-submit>Open on {{ kind.missing }} More</button>
+    </form>
+    {% else %}
+    <span class="pl-hours-open-all__done">On every set</span>
+    {% endif %}
+  </li>
+  {% endfor %}
+</ul>
+<p class="pl-form-note pl-hours-open-all__note">A set where it cannot go, such as one on Any time in the window, is skipped and named. Bookings already made stay as they are.</p>

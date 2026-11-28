@@ -47,6 +47,11 @@ class SetupStep:
     action_url_name: str = ""
     #: A query string for the action's page, e.g. "?status=needs_review" for a filter chip.
     action_query: str = ""
+    #: The id of the part of the action's page that does the step. On that page itself the button
+    #: jumps there instead of reloading it (Set Your Hours on My Hours).
+    action_anchor: str = ""
+    #: The action leaves the site (Google's sign in), so the button is a full page load, never boosted.
+    action_leaves_site: bool = False
     #: The bullets inside the open step; reading steps show them in the body, others in a disclosure.
     how: tuple[str, ...] = ()
     how_title: str = "How It Works"

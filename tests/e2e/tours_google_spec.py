@@ -222,3 +222,33 @@ def describe_google_calendar_on_my_hours():
         card.get_by_text("cora@gmail.com").wait_for()
         assert card.locator("[data-hours-gcal-disconnect]").count() == 0
         _capture(page, "admin-picker")
+
+
+def describe_get_set_up_on_my_hours():
+    def it_connects_from_the_setup_step_instead_of_reloading(live_server, page, login_via_code, google_stub):
+        """The Get Set Up card's calendar step starts the Google connect itself (#1353), never a reload of My Hours."""
+        guide = _guide()
+        login_via_code(GUIDE_EMAIL)
+        page.set_viewport_size(DESKTOP)
+        my_hours = reverse("hours:my_hours")
+        page.goto(f"{live_server.url}{my_hours}")
+        step = page.locator('[data-setup-step="calendar"][data-setup-open]')
+        button = step.get_by_role("link", name="Connect Google Calendar")
+        assert button.get_attribute("href") == reverse("tours:google_connect")
+        if shots := os.environ.get("CAPTURE_1353_DIR"):
+            Path(shots).mkdir(parents=True, exist_ok=True)
+            for theme in ("light", "dark"):
+                page.evaluate(
+                    "(t) => t === 'light' ? document.documentElement.setAttribute('data-theme', 'light') : document.documentElement.removeAttribute('data-theme')",
+                    theme,
+                )
+                page.wait_for_timeout(400)
+                page.locator('[data-permission-setup="tour_guide"]').screenshot(
+                    path=str(Path(shots) / f"1353-setup-{theme}.png")
+                )
+
+        with page.expect_navigation(url=f"**{my_hours}"):
+            button.click()
+        page.locator('[data-hours-gcal="connected"]').get_by_text(GUIDE_EMAIL).wait_for()
+        assert TourCalendarConnection.objects.filter(guide=guide).exists()
+        page.locator('[data-setup-step="calendar"]').get_by_text(f"Done · {GUIDE_EMAIL}").wait_for()

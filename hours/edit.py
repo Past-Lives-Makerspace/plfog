@@ -34,6 +34,8 @@ if TYPE_CHECKING:
     from membership.models import Member
 
 TOURS = "tours"
+#: The rule an open window keeps (#532); the refusal goes on to name the way out (#1354).
+OPEN_ALONE = "Any time in the window needs these hours to itself."
 #: Where a problem with the set's own time lands, apart from any one kind.
 TIME = "time"
 #: Fields of a kind row that are the set's time: an error on one of them is the time's.
@@ -165,6 +167,8 @@ class HoursEdit:
     def __post_init__(self) -> None:
         self._tour_row = self.hours.tour_hours.first() if self.hours is not None else None
         self._built: list[tuple[OrientationOffer, OrientationAvailability]] = []
+        #: The owners :meth:`save` wrote a row of, each to generate again.
+        self.touched: list[Owner] = []
 
     # --- Reading --------------------------------------------------------------------------------
 
@@ -226,7 +230,9 @@ class HoursEdit:
                 add(TOURS, None, f"These hours overlap your tours {_when(other)}. You give one tour at a time.")
 
     def _check_orientations(self, on: list[OrientationOffer], add: Any) -> None:
-        siblings = frozenset(offer.rule.pk for offer in on if offer.rule is not None)
+        # Every saved row of this set is checked as posted, not as stored: one ticked off in this
+        # edit is still active in the database until save() pauses it, and must not clash (#1354).
+        siblings = frozenset(offer.rule.pk for offer in self.orientations if offer.rule is not None)
         self._built = []
         for offer in on:
             rule = self._rule_built(offer)
@@ -234,9 +240,11 @@ class HoursEdit:
             self._check_row(rule, offer.key, add, exclude=["hours", "orienter", "guild", "location"])
             self._built.append((offer, rule))
         if len(on) > 1:
-            for offer, rule in self._built:
-                if rule.is_open:
-                    add(offer.key, "booking_style", "Any time in the window needs these hours to itself.")
+            first_open = next((offer for offer, rule in self._built if rule.is_open), None)
+            if first_open is not None:
+                # Said once, on the first window, naming what to untick (#1354).
+                others = and_list(list(dict.fromkeys(o.owner.label for o in on if o is not first_open)))
+                add(first_open.key, "booking_style", f"{OPEN_ALONE} Untick {others} here, or pick Fixed start times.")
 
     def _check_time(self, add: Any) -> None:
         key = self.key
@@ -264,8 +272,11 @@ class HoursEdit:
 
     # --- Writing --------------------------------------------------------------------------------
 
-    def save(self) -> Hours:
+    def save(self, *, generate: bool = True) -> Hours:
         """Write the edit (after :meth:`problems` came back empty, under the person's lock) and return its set.
+
+        ``generate=False`` leaves generating each owner touched to the caller (:attr:`touched` names
+        them), for one edit of many that generates once at the end (``hours.open_all``).
 
         Raises:
             ValueError: when :meth:`problems` was not asked first, or found something.
@@ -288,8 +299,10 @@ class HoursEdit:
                 rule.is_active = False
                 rule.save()
                 touched[offer.owner.key] = offer.owner
-        for owner in touched.values():
-            orientations.generate_slots(guild=owner.guild, equipment=owner.equipment)
+        self.touched = list(touched.values())
+        if generate:
+            for owner in self.touched:
+                orientations.generate_slots(guild=owner.guild, equipment=owner.equipment)
         return Hours.objects.get(member=self.member, **self.key._asdict())
 
     def _write_kept(self, touched: dict[str, Owner]) -> TourHours | None:
@@ -342,3 +355,10 @@ def _when(row: TourHours) -> str:
         day: date = row.date
         return f"on {day:%a, %b} {day.day}, {row.times_label}"
     return f"on {row.get_weekday_display()}s, {row.times_label}"
+
+
+def and_list(words: list[str]) -> str:
+    """``A``, ``A and B``, ``A, B and C``."""
+    if len(words) < 2:
+        return "".join(words)
+    return f"{', '.join(words[:-1])} and {words[-1]}"

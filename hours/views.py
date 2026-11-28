@@ -28,10 +28,11 @@ from django.utils import timezone
 from django.views.decorators.http import require_POST
 
 from hours.days_off import DayOffForm, remove_day_off, still_booked
-from hours.edit import gives_tours, held_owners
+from hours.edit import and_list, gives_tours, held_owners
 from hours.follow import lock_person
 from hours.forms import MAX_DATES_AHEAD, AddDatesForm, Context, HoursSetFormSet, hours_formset
 from hours.models import DayOff, Hours
+from hours import open_all
 from hours.page import KIND_CLASSES, TOURS_KEY, MyHours, hours_people_q
 from hub.autosave import autosave_refused, autosave_saved, wants_autosave
 from hub.calendar_pages import calendar_nav_params
@@ -217,6 +218,7 @@ def _render(
             else None,
             "notice_form": TourNoticeForm(instance=TourGuideSettings.objects.filter(guide=target).first()),
             "gcal_configured": google.is_configured(),
+            "open_kinds": open_all.kinds(target, gives_tours=context.gives_tours, owners=context.owners),
             **(_tour_guide_setup(request, viewer) if is_self else {"setup": None}),
         },
     )
@@ -341,4 +343,38 @@ def day_off_delete(request: HttpRequest, pk: int) -> HttpResponse:
         lock_person(target.pk)
         remove_day_off(day_off)
     messages.success(request, "Day off deleted. Those days are offered again.")
+    return redirect(_page_url(request, target))
+
+
+@hours_access_required
+@require_POST
+def open_all_save(request: HttpRequest) -> HttpResponse:
+    """Open All Hours To (#1354): the posted ``kind`` on every set of the person's hours that lacks it.
+
+    Only a kind the person gives (``open_all.kinds``); anything else is a 403. Under the person's
+    lock. Back to the page with how many sets opened and each skipped set with its reason.
+    """
+    target = _target(request, request.POST.get("member", ""))
+    context = _context(target)
+    with transaction.atomic():
+        lock_person(target.pk)
+        found = {
+            kind.key: kind for kind in open_all.kinds(target, gives_tours=context.gives_tours, owners=context.owners)
+        }
+        kind = found.get(request.POST.get("kind", ""))
+        if kind is None:
+            raise PermissionDenied("Only a kind these hours may offer can be opened on them.")
+        result = open_all.open_all(target, kind, defaults=context.defaults)
+    if result.opened:
+        sets = "set" if result.opened == 1 else "sets"
+        messages.success(request, f"{result.label} opened on {result.opened} {sets} of hours.")
+    elif not result.skipped:
+        messages.info(request, f"Every set of hours already offers {result.label}.")
+    if result.skipped:
+        count = len(result.skipped)
+        by_reason: dict[str, list[str]] = {}
+        for where, why in result.skipped:
+            by_reason.setdefault(why, []).append(where)
+        named = " ".join(f"{and_list(wheres)}: {why}" for why, wheres in by_reason.items())
+        messages.warning(request, f"{result.label} not opened on {count} set{'' if count == 1 else 's'}. {named}")
     return redirect(_page_url(request, target))

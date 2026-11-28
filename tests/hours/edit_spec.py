@@ -73,6 +73,14 @@ def _orientor(**kwargs: Any) -> tuple[Member, Owner]:
     return person, Owner(owner_key(guild.pk, None), guild, None)
 
 
+def _second_owner(person: Member, name: str) -> Owner:
+    """Another guild ``person`` leads, with one active orientation."""
+    guild = GuildFactory(name=name, guild_lead=person)
+    GuildOrientationSettingsFactory(guild=guild)
+    OrientationTypeFactory(guild=guild, name=f"{name} Intro")
+    return Owner(owner_key(guild.pk, None), guild, None)
+
+
 def _offer(owner: Owner, **kwargs: Any) -> OrientationOffer:
     values: dict[str, Any] = {"on": True, "orientation_type": owner.types().first()}
     values.update(kwargs)
@@ -386,7 +394,60 @@ def describe_HoursEdit():
                 _offer(owner, orientation_type=other),
             ]
             problems = HoursEdit(person, None, _key(), None, offers).problems()
-            assert problems[owner.key]["booking_style"] == ["Any time in the window needs these hours to itself."]
+            assert problems[owner.key]["booking_style"] == [
+                f"Any time in the window needs these hours to itself. Untick {owner.label} here, "
+                "or pick Fixed start times."
+            ]
+
+        def it_names_the_other_orientations_once_when_two_windows_share_hours():
+            person, ceramics = _orientor()
+            printing = _second_owner(person, "Printmaking Guild")
+            offers = [
+                _offer(ceramics, booking_style=OPEN, orientation_type=None),
+                _offer(printing, booking_style=OPEN, orientation_type=None),
+            ]
+            problems = HoursEdit(person, None, _key(), None, offers).problems()
+            assert problems == {
+                ceramics.key: {
+                    "booking_style": [
+                        "Any time in the window needs these hours to itself. "
+                        "Untick Printmaking Guild orientations here, or pick Fixed start times."
+                    ]
+                }
+            }
+
+        def it_names_two_others_with_and():
+            person, ceramics = _orientor()
+            printing = _second_owner(person, "Printmaking Guild")
+            wood = _second_owner(person, "Wood Guild")
+            offers = [_offer(printing), _offer(ceramics, booking_style=OPEN, orientation_type=None), _offer(wood)]
+            problems = HoursEdit(person, None, _key(), None, offers).problems()
+            assert problems[ceramics.key]["booking_style"] == [
+                "Any time in the window needs these hours to itself. "
+                "Untick Printmaking Guild orientations and Wood Guild orientations here, or pick Fixed start times."
+            ]
+
+        def it_opens_a_window_while_unticking_its_set_mate_in_one_save():
+            # #1354: the row being unticked is still active in the database while the window is checked.
+            person, ceramics = _orientor()
+            printing = _second_owner(person, "Printmaking Guild")
+            hours = _save(HoursEdit(person, None, _key(), None, [_offer(ceramics), _offer(printing)]))
+            first = OrientationAvailability.objects.get(guild=ceramics.guild)
+            second = OrientationAvailability.objects.get(guild=printing.guild)
+            edit = HoursEdit(
+                person,
+                hours,
+                _key(),
+                None,
+                [_offer(ceramics, rule=first, on=False), _offer(printing, rule=second, booking_style=OPEN)],
+            )
+            assert edit.problems() == {}
+            _save(edit)
+            first.refresh_from_db()
+            second.refresh_from_db()
+            assert first.is_active is False
+            assert second.is_open and second.is_active
+            assert second.windows.exists()
 
         def it_refuses_to_save_with_problems():
             person, _ = _orientor()

@@ -1,0 +1,10 @@
+bump = "patch"
+date = "2026-11-28"
+audience = ["members"]
+feature = "tours.get-set-up"
+guidance = "none"
+title = "Get Set Up's Connect Google Calendar button connects your calendar"
+changes = [
+  "On My Hours and the Tours page, the Get Set Up card's Connect Google Calendar button now takes you straight to Google, instead of reloading My Hours.",
+  "On a page a setup step already points to, its button now jumps to the part of the page that does it, such as Every Week on My Hours.",
+]
