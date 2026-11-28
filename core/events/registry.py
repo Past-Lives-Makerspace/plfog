@@ -1701,15 +1701,16 @@ _NEW_EVENTS: list[EventType] = [
         activity_kind=None,
     ),
     # tour.checked_in: the visitor checked in at the front desk kiosk (#950). The tour's guide,
-    # or the admins when it has none, like tour.booked. Bell and push only: the guide is in the
-    # building and needs it now, never in an email read later.
+    # or the admins when it has none, like tour.booked. Email, bell and push: a guide whose push
+    # is off or missed still hears the visitor is waiting (Felix, feedback request 44, #1362).
+    # The email is the structural shell in templates/tours/emails/guide_checked_in.*.
     EventType(
         key=TOUR_CHECKED_IN,
         label="Your tour is here",
         description="A visitor checked in at the front desk for one of your facility tours.",
         category="Tours",
         recipient=Recipients.TOUR_GUIDES,
-        channels=(_IN_APP_ON,),
+        channels=(_IN_APP_ON, _EMAIL_ON),
         activity_kind=None,
     ),
     # tour.note_added: a Tour Guide or an admin wrote a note on a booking (#1274). Goes to the tour's

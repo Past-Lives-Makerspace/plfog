@@ -1,0 +1,22 @@
+{% extends "membership/emails/_base.html" %}
+{% comment %}
+The visitor checked in at the front desk kiosk (#950, email since #1362; tours.notify.tell_guide_checked_in).
+To the tour's guide, or the admins when it has none. Context: guide_context plus title and request_url.
+{% endcomment %}
+{% block content %}
+<p style="margin: 0 0 16px; font-size: 18px; font-weight: 700; color: #33424f;">{{ title }}</p>
+<p style="margin: 0 0 8px; font-size: 14px; color: #33424f; line-height: 1.6;"><strong>{{ booking.visitor_name }}</strong> checked in at the front desk and is waiting for {% if booking.guide %}you{% else %}a guide{% endif %}.</p>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin: 8px 0 16px;">
+<tr>
+<td style="padding: 12px 0; border-top: 1px solid rgba(13, 72, 118, 0.12);">
+    <span style="font-size: 12px; color: #55697a; text-transform: uppercase; letter-spacing: 0.08em;">Tour</span><br>
+    <span style="font-size: 14px; color: #33424f;">{{ when }}</span><br><br>
+    <span style="font-size: 12px; color: #55697a; text-transform: uppercase; letter-spacing: 0.08em;">Party</span><br>
+    <span style="font-size: 14px; color: #33424f;">{{ people }}</span>
+</td>
+</tr>
+</table>
+<div style="text-align: center; margin: 24px 0 0;">
+    <a href="{{ request_url }}" style="display: inline-block; padding: 12px 32px; background-color: #0d4876; color: #FFFFFF; font-size: 14px; font-weight: 700; text-decoration: none; border-radius: 6px;">Open the Tour</a>
+</div>
+{% endblock %}

@@ -1243,6 +1243,20 @@ def tour_guide_trade_context(data: SampleData) -> dict[str, Any]:
     }
 
 
+def tour_guide_checked_in_context(data: SampleData) -> dict[str, Any]:
+    """Mirrors ``tours.notify.tell_guide_checked_in`` (#1362): the visitor checked in at the kiosk."""
+    from django.utils import timezone
+
+    from tours.notify import guide_context, request_url
+
+    booking = _tour_booking(data)
+    title = f"Your {timezone.localtime(booking.starts_at):%-I:%M} tour is here"
+    return {
+        "subject": title,
+        "template_context": guide_context(booking, title=title, request_url=request_url(booking)),
+    }
+
+
 def tour_visitor_new_guide_context(data: SampleData) -> dict[str, Any]:
     """Mirrors ``tours.notify.send_new_guide_email`` (#1308)."""
     from tours.notify import guide_first_name, visitor_context

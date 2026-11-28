@@ -1,0 +1,12 @@
+bump = "minor"
+date = "2026-11-28"
+audience = ["members", "admins"]
+feature = "account.notifications"
+guidance = "link"
+title = "Tour Guides get an email when their visitor checks in"
+changes = [
+  "When your visitor checks in at the front desk, you now get an email as well as the app notification.",
+  "It says who is here, how many people and the tour time, with a button that opens the tour.",
+  "Turn the email off under User Settings, Notifications, in \"Your tour is here\".",
+]
+requests = [44]

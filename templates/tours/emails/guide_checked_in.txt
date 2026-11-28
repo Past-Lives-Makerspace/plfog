@@ -1,0 +1,9 @@
+{% autoescape off %}{{ title }}
+
+{{ booking.visitor_name }} checked in at the front desk and is waiting for {% if booking.guide %}you{% else %}a guide{% endif %}.
+
+  Tour: {{ when }}
+  Party: {{ people }}
+
+Open the tour: {{ request_url }}
+{% include "membership/emails/_footer.txt" %}{% endautoescape %}
