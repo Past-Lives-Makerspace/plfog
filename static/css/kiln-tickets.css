@@ -378,6 +378,11 @@ a.pl-kiln-row__title { color: var(--hub-link); text-decoration: none; }
 .pl-kiln-gallery__main:focus-visible, .pl-kiln-row__photo--zoom:focus-visible, .pl-kiln-unload__photo--zoom:focus-visible, .pl-kiln-msg__photo:focus-visible { outline: 3px solid var(--hub-blue); outline-offset: 2px; }
 .pl-kiln-tile__photo .pl-kiln-tile__zoom { left: 0.45rem; top: 0.45rem; right: auto; bottom: auto; width: 34px; height: 34px; border-width: 2px; border-color: #F4EFDD; background: rgba(10, 11, 16, 0.45); }
 .pl-kiln-unload__photo { position: relative; }
+/* Unload's photo is 72px and a tap on it unticks the row, as it always has: the magnifier stays in
+   the corner, its tap target 34px, so the middle of the photo still ticks and unticks. */
+.pl-kiln-unload__photo .pl-photo-zoom { right: 3px; bottom: 3px; width: 26px; height: 26px; }
+.pl-kiln-unload__photo .pl-photo-zoom svg { width: 14px; height: 14px; }
+.pl-kiln-unload__photo button.pl-photo-zoom::before { inset: -4px; }
 /* A firing's row: the photo opens the viewer and the words are the link to the ticket, side by side. */
 .pl-kiln-unload__main--split { grid-template-columns: 72px 1fr; cursor: default; }
 @media (min-width: 769px) { .pl-kiln-unload__main--split { grid-template-columns: 96px 1fr; } }

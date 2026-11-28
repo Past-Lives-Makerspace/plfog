@@ -25,6 +25,7 @@ from playwright.sync_api import Page, expect
 
 from core.models import SiteConfiguration
 from kiln.models import ClayOption, KilnTicket
+from kiln.services import load_kiln
 from tests.e2e.guidance import shoot
 from tests.membership.factories import GuildFactory, GuildStaffMembershipFactory, MemberFactory, MembershipPlanFactory
 
@@ -193,3 +194,12 @@ def describe_the_kiln_photo_viewer():
             expect(page.locator(VIEWER)).to_be_visible()
             expect(page.locator("[data-photo-viewer-img]")).to_have_js_property("complete", True)
             _capture(page, "1364-viewer-desktop")
+            # Unload's smaller corner magnifier, so a tap on the middle of the photo still unticks the row.
+            crew = get_user_model().objects.get(username=CREW_EMAIL).member
+            firing = load_kiln(firing_type="glaze", ticket_pks=[ticket.pk], by=crew).firing
+            assert firing is not None
+            page.set_viewport_size(PHONE)
+            page.goto(f"{live_server.url}{reverse('kiln:unload', args=[firing.pk])}")
+            _wait_for_photo(page, ".pl-kiln-unload__photo img")
+            expect(page.locator(".hub-sidebar")).not_to_be_in_viewport()  # the drawer has finished sliding away
+            _capture(page, "1364-unload-row-phone")

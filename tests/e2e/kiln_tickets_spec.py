@@ -353,20 +353,19 @@ def describe_loading_the_kiln():
         thread = page.locator("[data-kiln-thread]")
         expect(thread).to_contain_text("They are on the middle shelf.")
         expect(thread).to_contain_text("Kiln crew")
-        # The maker sees the crew's photo under the message, and a tap opens it full size.
+        # The maker sees the crew's photo under the message, and a tap opens it full size (#1364).
         photo = thread.locator("[data-kiln-reply-photo]")
-        expect(photo.locator("img")).to_have_attribute("alt", "Photo from Dana Reyes")
+        expect(photo).to_have_attribute("aria-label", "See the photo from Dana Reyes full screen")
         expect(photo.locator("img")).to_have_js_property("complete", True)
         assert photo.locator("img").evaluate("img => img.naturalWidth") > 0
         expect(page.locator(".hub-sidebar")).not_to_be_in_viewport()  # the drawer has finished sliding away
         photo.scroll_into_view_if_needed()
         _capture_both_themes(page, "kiln-tickets-1026-thread-photo-phone")
-        with page.context.expect_page() as opened:
-            photo.click()
-        full = opened.value
-        full.wait_for_load_state()
-        assert full.url.endswith(sent.image.url)
-        full.close()
+        photo.click()  # the photo viewer, in the page, never a new tab out of the app
+        viewer = page.locator("[data-photo-viewer-box]")
+        expect(viewer.locator("[data-photo-viewer-img]")).to_have_attribute("src", sent.image.url)
+        page.keyboard.press("Escape")
+        expect(viewer).to_be_hidden()
         page.get_by_label("Reply to the crew").fill("Thank you! Can't wait to see them.")
         thread.get_by_role("button", name="Send").click()
         expect(page.locator("[data-kiln-thread] .pl-kiln-msg")).to_have_count(2)
