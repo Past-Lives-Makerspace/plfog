@@ -102,7 +102,8 @@ A criterion is the builder's target and the reviewer's rubric, so it names the s
             stay empty.
 
 The body is as long as the criteria need and no longer. A big ask is fine: the ticket says how it ships
-as parts ("part 1 of 3"), each under about 400 changed lines.
+as parts ("part 1 of 3"), each under about 400 changed lines of code, specs not counted. `/drive`'s
+plan settles the final split; the ticket's is the first guess.
 
 ## 5. Classify and size
 
