@@ -3,6 +3,13 @@
 Deeply nested input was slow under the old sanitizer. Each input here is generated to the
 size limit a form or autosave accepts (``RICH_TEXT_MAX_CHARS``), and each call must finish
 well inside a request.
+
+Each call is timed as the CPU time of its own thread with the coverage tracer paused, so what is
+measured is the work the code does, not what CI adds to it (#1347). CI's specs run on Python 3.13,
+where branch coverage traces every line in C at about twice the cost, and each runner shares its
+cores among xdist workers; together those put one call anywhere from 1.5 to 5.0 seconds of wall
+time across a single night's run. The spec's own calls cover no product line that the rest of the
+suite does not, so pausing the tracer leaves the coverage gate untouched.
 """
 
 from __future__ import annotations
@@ -10,6 +17,7 @@ from __future__ import annotations
 import time
 from collections.abc import Callable
 
+import coverage
 import pytest
 
 from core import html_sanitize
@@ -17,10 +25,24 @@ from core.html_sanitize import RICH_TEXT_MAX_CHARS
 from core.linkify import linkify
 from membership import markdown
 
-# Locally each call takes a fraction of a second. CI's test job runs under coverage and the
-# mutation plugin, which put the deep inputs at 2.0 to 2.6 seconds, so the budget allows for
-# that and still fails the quadratic blowup this spec exists to catch.
+# Each call takes at most about half a second of CPU locally. The blowups this spec exists to
+# catch ran for 100 seconds and more, so the budget leaves room for a slower runner and still
+# fails any of them.
 LIMIT_SECONDS = 5.0
+
+
+def _cpu_seconds(call: Callable[[], object]) -> float:
+    """The CPU seconds this thread spends in ``call``, with any running coverage tracer paused."""
+    tracer = coverage.Coverage.current()
+    if tracer is not None:
+        tracer.stop()
+    try:
+        started = time.thread_time()
+        call()
+        return time.thread_time() - started
+    finally:
+        if tracer is not None:
+            tracer.start()
 
 
 def _fill(head: str, unit: str) -> str:
@@ -99,21 +121,19 @@ def describe_rich_text_entry_points():
     @pytest.mark.parametrize("shape", sorted(INPUTS))
     @pytest.mark.parametrize("entry_point", sorted(ENTRY_POINTS))
     def it_finishes_well_inside_a_request(entry_point: str, shape: str):
-        started = time.perf_counter()
-        ENTRY_POINTS[entry_point](INPUTS[shape])
-        assert time.perf_counter() - started < LIMIT_SECONDS
+        assert _cpu_seconds(lambda: ENTRY_POINTS[entry_point](INPUTS[shape])) < LIMIT_SECONDS
 
     @pytest.mark.parametrize("shape", sorted(WIKI_HTML_INPUTS))
     @pytest.mark.parametrize("entry_point", WIKI_HTML_ENTRY_POINTS)
     def it_rewrites_hostile_wiki_html_well_inside_a_request(entry_point: str, shape: str):
         assert RICH_TEXT_MAX_CHARS - 64 < len(WIKI_HTML_INPUTS[shape]) <= RICH_TEXT_MAX_CHARS
-        started = time.perf_counter()
-        ENTRY_POINTS[entry_point](WIKI_HTML_INPUTS[shape])
-        assert time.perf_counter() - started < LIMIT_SECONDS
+        assert _cpu_seconds(lambda: ENTRY_POINTS[entry_point](WIKI_HTML_INPUTS[shape])) < LIMIT_SECONDS
 
     @pytest.mark.parametrize("shape", sorted(WIKI_TEXT_INPUTS))
     def it_saves_and_renders_hostile_wiki_text_well_inside_a_request(shape: str):
         assert RICH_TEXT_MAX_CHARS - 64 < len(WIKI_TEXT_INPUTS[shape]) <= RICH_TEXT_MAX_CHARS
-        started = time.perf_counter()
-        markdown.render_wiki_content(markdown.sanitize_wiki_submission(WIKI_TEXT_INPUTS[shape]))
-        assert time.perf_counter() - started < LIMIT_SECONDS
+        source = WIKI_TEXT_INPUTS[shape]
+        assert (
+            _cpu_seconds(lambda: markdown.render_wiki_content(markdown.sanitize_wiki_submission(source)))
+            < LIMIT_SECONDS
+        )
