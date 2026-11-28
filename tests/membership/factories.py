@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import itertools
 from datetime import date, time, timedelta
 from decimal import Decimal
 
@@ -1133,3 +1134,20 @@ class WikiSearchMissFactory(factory.django.DjangoModelFactory):
     query = factory.Sequence(lambda n: f"missing thing {n}")
     query_normalized = factory.LazyAttribute(lambda o: normalize_wiki_ask(o.query))
     member = factory.SubFactory(MemberFactory)
+
+
+_actor_numbers = itertools.count(1)
+
+
+def acting_admin(*, with_member: bool = True) -> User:
+    """An account that makes a permission change in a spec: the methods that log one require it (#1361).
+
+    ``with_member=False`` is a superuser with no member record, which the grant email words as
+    "An admin".
+    """
+    number = next(_actor_numbers)
+    user = User.objects.create_user(username=f"acting-admin-{number}", email=f"acting-admin-{number}@example.com")
+    if not with_member:
+        Member.objects.filter(user=user).delete()
+        user.refresh_from_db()
+    return user

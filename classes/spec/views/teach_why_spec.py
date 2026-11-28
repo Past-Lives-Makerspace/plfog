@@ -544,7 +544,7 @@ def describe_teach_become_instructor():
         client, member = _signed_in("become-again@example.com")
         client.post(BECOME)
         member.refresh_from_db()
-        member.revoke_instructor(revoked_by=admin)
+        member.revoke_instructor(by=admin.user)
         assert client.get(reverse("classes:teach_class_create"))["Location"] == OVERVIEW
         assert CONFIRM_BUTTON in client.get(WHY).content.decode()
         assert client.post(BECOME)["Location"] == OVERVIEW

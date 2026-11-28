@@ -74,6 +74,9 @@ def become_tour_guide(member: Member) -> bool:
 
     Returns:
         True when this made them a Tour Guide; False when they already were, and nothing changed.
+
+    Raises:
+        ValueError: The member has no login account to name in the permission row (#1361).
     """
     from membership.models import Member, PermissionSetup
 
@@ -82,6 +85,8 @@ def become_tour_guide(member: Member) -> bool:
         Member.objects.select_for_update().only("pk").get(pk=member.pk)
         if member.has_admin_capability(capability):
             return False
+        if member.user is None:
+            raise ValueError(f"Member {member.pk} has no login account and cannot become a Tour Guide")
         member.set_admin_capability(capability, True, granted_by=member.user, self_serve=True)
         PermissionSetup.for_member(member, capability).mark_read(LEARN)
     return True

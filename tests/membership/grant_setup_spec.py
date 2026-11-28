@@ -26,6 +26,7 @@ from membership.permission_setup import SetupState, spec_for
 from membership.services.provisioning import provision_user_for_member
 from tests.billing.factories import PaymentRefundFactory
 from tests.membership.factories import GuildFactory, GuildStaffMembershipFactory, MemberFactory
+from tests.membership.factories import acting_admin
 
 pytestmark = pytest.mark.django_db
 
@@ -50,7 +51,7 @@ def _member(name: str = "Odalys Fennimore", **fields: object) -> Member:
 
 def _teacher() -> Member:
     member = _member()
-    member.grant_instructor(granted_by=None)
+    member.grant_instructor(by=acting_admin())
     member.refresh_from_db()
     return member
 
@@ -152,7 +153,7 @@ def describe_instructor():
         member = _teacher()
         PermissionSetup.for_member(member, SetupPermission.INSTRUCTOR).finish()
         assert _has_badge(member, SetupPermission.INSTRUCTOR)
-        member.revoke_instructor(revoked_by=None)
+        member.revoke_instructor(by=acting_admin())
         assert not _has_badge(member, SetupPermission.INSTRUCTOR)
         assert PermissionSetup.for_member(member, SetupPermission.INSTRUCTOR).completed_at is None
 
@@ -215,7 +216,7 @@ def describe_class_reviewer():
         PermissionSetup.for_member(member, SetupPermission.CLASS_REVIEWER).finish()
         first.set_class_reviewer(member, False)
         assert _has_badge(member, SetupPermission.CLASS_REVIEWER)
-        second.remove_staff(second.staff_memberships.get(member=member))
+        second.remove_staff(second.staff_memberships.get(member=member), changed_by=acting_admin())
         assert not _has_badge(member, SetupPermission.CLASS_REVIEWER)
 
 
@@ -355,7 +356,9 @@ def describe_other_revoke_paths():
         admin.fog_role = Member.FogRole.ADMIN
         admin.save(update_fields=["fog_role"])
         PermissionSetup.for_member(admin, SetupPermission.ADMIN_ROLE).finish()
-        call_command("set_fog_role", "halvard-1167@example.com", Member.FogRole.MEMBER)
+        by = acting_admin()
+        Member.objects.filter(user=by).update(fog_role=Member.FogRole.ADMIN)
+        call_command("set_fog_role", "halvard-1167@example.com", Member.FogRole.MEMBER, "--by", by.email)
         assert not _has_badge(admin, SetupPermission.ADMIN_ROLE)
 
 

@@ -17,6 +17,7 @@ from core.events import preferences
 from core.events.registry import Channel
 from core.models import NotificationPreference
 from membership.models import Member
+from tests.membership.factories import acting_admin
 
 pytestmark = pytest.mark.django_db
 
@@ -52,11 +53,11 @@ def describe_becoming_an_instructor():
 
     def it_leaves_a_switch_the_instructor_turns_off_afterwards():
         member = _member("ni_after")
-        member.grant_instructor(granted_by=None)
+        member.grant_instructor(by=acting_admin())
         NotificationPreference.objects.filter(user=member.user, event_key="instructor_class_approved").update(
             enabled=False
         )
-        member.grant_instructor(granted_by=None)  # already teaching: a no-op
+        member.grant_instructor(by=acting_admin())  # already teaching: a no-op
         assert not _wants(member)
 
 

@@ -18,7 +18,7 @@ on or off, removals and guild leads and staff included, writes one row naming wh
 from __future__ import annotations
 
 import uuid
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from typing import TYPE_CHECKING, Any
 
 from django.tasks import task
@@ -30,6 +30,7 @@ from core.urls_util import member_absolute_url
 if TYPE_CHECKING:
     from django.contrib.auth.models import User
 
+    from core.models import SiteActivity
     from membership.models import GuidePage, Guild, Member, PermissionGuide
 
 PERMISSION_GRANTED_EVENT = "permission.granted"
@@ -94,6 +95,42 @@ def log_change(
     if replaced is not None:
         payload["replaced_id"] = replaced.pk
     SiteActivity.log(kinds[change], actor=by, target=member, payload=payload)
+
+
+#: Where :func:`prime_replaced` leaves a feed page's replaced leads on each row it read.
+_REPLACED_ATTR = "_permission_replaced"
+
+
+def prime_replaced(rows: Iterable[SiteActivity]) -> None:
+    """Read every replaced lead a page of rows names in one query, so wording them costs none more.
+
+    A lead row names the lead it replaced by ``replaced_id`` (no name sits in the payload after
+    an account is deleted); without this, each such row on the Activity Feed would read its own.
+    Rows of other kinds carry the same empty lookup and never use it.
+    """
+    from membership.models import Member
+
+    rows = list(rows)
+    members = Member.objects.in_bulk({row.payload["replaced_id"] for row in rows if "replaced_id" in row.payload})
+    for row in rows:
+        setattr(row, _REPLACED_ATTR, members)
+
+
+def replaced_member(activity: SiteActivity) -> Member | None:
+    """The lead a lead row replaced, or None when it replaced nobody or that member is gone.
+
+    Read from :func:`prime_replaced`'s lookup when the row has one, else with one query (a
+    single row, as the Discord post words it).
+    """
+    from membership.models import Member
+
+    replaced_id = activity.payload.get("replaced_id")
+    if replaced_id is None:
+        return None
+    primed: dict[int, Member] | None = getattr(activity, _REPLACED_ATTR, None)
+    if primed is None:
+        return Member.objects.filter(pk=replaced_id).first()
+    return primed.get(replaced_id)
 
 
 def change_headline(payload: dict[str, Any], member_name: str, replaced_name: str = "") -> str:

@@ -2776,10 +2776,11 @@ class ClassOffering(HeroCropMixin, models.Model):
         # The public instructor page goes live with the first published class, for every
         # listed instructor (#686), but only while the member still holds teaching access: a
         # revoked instructor whose class an admin publishes never gets a page re-minted behind
-        # an admin's back.
+        # an admin's back. A page minted here completes the Instructor permission, so it writes
+        # its Granted row (#1361), naming whoever published.
         for member in self.instructor_list:
-            if member.can_create_classes:
-                member.ensure_instructor_slug()
+            if member.can_create_classes and member.ensure_instructor_slug():
+                member.log_instructor_page_published(actor)
 
     def cancel(self, actor: "User | None", reason: str) -> None:
         """Cancel a live class: the member-facing event. Everyone registered is told why.

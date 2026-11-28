@@ -17,6 +17,7 @@ from django.utils import timezone
 
 from core.models import SiteActivity
 from membership.models import Member
+from tests.membership.factories import acting_admin
 
 pytestmark = pytest.mark.django_db
 
@@ -50,7 +51,7 @@ def _teaching_url(member: Member) -> str:
 def describe_grant_and_revoke_instructor_models():
     def it_grants_a_bio_page_and_teaching(db):
         target = _target_member()
-        target.grant_instructor(granted_by=None)
+        target.grant_instructor(by=acting_admin())
         target.refresh_from_db()
         assert target.is_instructor  # a public instructor slug was minted
         assert target.can_create_classes  # teaching unlocked
@@ -59,31 +60,31 @@ def describe_grant_and_revoke_instructor_models():
         # A member who completed the instructor orientation (teaching, no bio) gains the page.
         target = _target_member(instructor_oriented_at=timezone.now())
         assert not target.is_instructor
-        target.grant_instructor(granted_by=None)
+        target.grant_instructor(by=acting_admin())
         target.refresh_from_db()
         assert target.is_instructor
 
     def it_revoke_clears_both_the_bio_and_teaching(db):
         target = _target_member(instructor_oriented_at=timezone.now(), instructor_slug="target-member")
-        target.revoke_instructor(revoked_by=None)
+        target.revoke_instructor(by=acting_admin())
         target.refresh_from_db()
         assert not target.is_instructor
         assert not target.can_create_classes
 
     def it_logs_exactly_once_on_a_fresh_grant(db):
         target = _target_member()
-        target.grant_instructor(granted_by=None)
+        target.grant_instructor(by=acting_admin())
         assert SiteActivity.objects.filter(kind=SiteActivity.Kind.PERMISSION_GRANTED, target_id=target.pk).count() == 1
 
     def it_logs_the_page_grant_for_an_already_oriented_member(db):
         # The teaching half no-ops (already oriented), but the public page going live is audited.
         target = _target_member(instructor_oriented_at=timezone.now())
-        target.grant_instructor(granted_by=None)
+        target.grant_instructor(by=acting_admin())
         assert SiteActivity.objects.filter(kind=SiteActivity.Kind.PERMISSION_GRANTED, target_id=target.pk).count() == 1
 
     def it_logs_the_page_removal_when_teaching_was_already_off(db):
         target = _target_member(instructor_slug="target-member")  # bio page, but never had teaching
-        target.revoke_instructor(revoked_by=None)
+        target.revoke_instructor(by=acting_admin())
         assert SiteActivity.objects.filter(kind=SiteActivity.Kind.PERMISSION_REMOVED, target_id=target.pk).count() == 1
 
 

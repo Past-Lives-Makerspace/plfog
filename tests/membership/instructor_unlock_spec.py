@@ -272,7 +272,7 @@ def describe_become_instructor():
         admin = _linked_member("become-revoker")
         member = _linked_member("become-again")
         member.become_instructor()
-        member.revoke_instructor(revoked_by=admin)
+        member.revoke_instructor(by=admin.user)
         member.refresh_from_db()
         with django_capture_on_commit_callbacks(execute=True):
             assert member.become_instructor() is True

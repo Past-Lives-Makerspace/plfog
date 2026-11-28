@@ -467,7 +467,7 @@ def describe_view_as_instructor_set_endpoint():
 
     def it_lets_an_admin_revoke_their_own_instructor_permission(client):
         user, member = _make_user_member(Member.FogRole.ADMIN, username="inst_revoke")
-        member.grant_instructor(granted_by=member)
+        member.grant_instructor(by=member.user)
         client.login(username=user.username, password="p")
 
         response = client.post(
@@ -601,7 +601,7 @@ def describe_instructor_toggle_in_hub_template():
 
     def it_renders_the_toggles_checked_for_permissions_the_admin_holds(client):
         user, member = _make_user_member(Member.FogRole.ADMIN, username="tmpl_inst_checked")
-        member.grant_instructor(granted_by=member)
+        member.grant_instructor(by=member.user)
         member.admin_capabilities.create(capability="class_approver")
         client.login(username=user.username, password="p")
 

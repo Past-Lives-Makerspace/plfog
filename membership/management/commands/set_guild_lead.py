@@ -15,6 +15,7 @@ from typing import Any
 
 from django.core.management.base import BaseCommand, CommandError, CommandParser
 
+from membership.management.by_option import add_by_argument, find_member, resolve_by
 from membership.models import Guild, Member
 
 
@@ -26,15 +27,11 @@ class Command(BaseCommand):
         group = parser.add_mutually_exclusive_group(required=True)
         group.add_argument("--member", help="Email of the member to set as the guild's lead.")
         group.add_argument("--clear", action="store_true", help="Remove the guild's current lead.")
-        parser.add_argument(
-            "--by", required=True, help="Email of the admin making the change, named in the activity log."
-        )
+        add_by_argument(parser)
 
     def handle(self, *args: Any, **options: Any) -> None:
         guild = self._resolve_guild(options["guild"])
-        by = self._resolve_member(options["by"]).user
-        if by is None:
-            raise CommandError(f"{options['by']} has no login account, so the change cannot be credited to them.")
+        _by_member, by = resolve_by(options["by"])
 
         if options["clear"]:
             previous = guild.clear_lead(changed_by=by)
@@ -73,10 +70,7 @@ class Command(BaseCommand):
             raise CommandError(f"No guild named '{ref}'.")
 
     def _resolve_member(self, email: str) -> Member:
-        member = (
-            Member.objects.filter(user__email__iexact=email).first()
-            or Member.objects.filter(_pre_signup_email__iexact=email).first()
-        )
+        member = find_member(email)
         if member is None:
             raise CommandError(f"No member found with email '{email}'.")
         return member

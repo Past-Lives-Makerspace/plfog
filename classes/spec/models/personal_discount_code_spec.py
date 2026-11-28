@@ -32,6 +32,7 @@ from classes.models import (
 from core.models import SiteConfiguration
 from membership.models import Member
 from tests.membership.factories import MemberFactory
+from tests.membership.factories import acting_admin
 
 pytestmark = pytest.mark.django_db
 
@@ -393,7 +394,7 @@ def describe_granting_teaching_makes_the_code():
 
     def it_makes_one_on_grant_instructor():
         member = _locked()
-        member.grant_instructor(granted_by=None)
+        member.grant_instructor(by=acting_admin())
         assert len(_personal(member)) == 1
 
     def it_makes_one_when_an_admin_promotes_the_member_to_instructor():
@@ -411,7 +412,7 @@ def describe_granting_teaching_makes_the_code():
         member = _locked()
         member.grant_teaching(granted_by=None)
         member.grant_teaching(granted_by=None)
-        member.grant_instructor(granted_by=None)
+        member.grant_instructor(by=acting_admin())
         assert DiscountCode.objects.filter(instructor=member).count() == 1
 
     def it_makes_no_second_code_when_revoked_and_granted_again():

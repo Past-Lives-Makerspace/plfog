@@ -2118,11 +2118,14 @@ class ActivityLine:
         note: A note the member or staff attached, or "".
         actor_unrecorded: A person acted but the row was written before the log kept who, so the
             feed says "Not recorded" rather than "System".
+        actor_name: Who acted when the row has no actor account to name: a member who did it
+            themself before they had one (the first admin of a fresh install, #1361). "" otherwise.
     """
 
     headline: str
     note: str = ""
     actor_unrecorded: bool = False
+    actor_name: str = ""
 
 
 class SiteActivity(models.Model):
@@ -2279,15 +2282,18 @@ class SiteActivity(models.Model):
 
         The actor's member name first, then their account name, then their email. A
         guest checkout reaches the log from the Stripe webhook with no actor, so a row
-        targeting a registration falls back to the registrant's own name.
+        targeting a registration falls back to the registrant's own name. Last, the name the
+        target's wording gives (:attr:`ActivityLine.actor_name`), for a member's own doing
+        before they had an account.
         """
         if self.actor is not None:
             member = getattr(self.actor, "member", None)
             if member is not None and member.staff_label:
                 return str(member.staff_label)
             return str(self.actor.get_full_name() or self.actor.email)
-        roster_name = getattr(self.target, "roster_name", "")
-        return str(roster_name)
+        if roster_name := getattr(self.target, "roster_name", ""):
+            return str(roster_name)
+        return self.line.actor_name
 
     @cached_property
     def line(self) -> ActivityLine:
@@ -2300,7 +2306,10 @@ class SiteActivity(models.Model):
         line = describe(self) if describe is not None else ActivityLine(headline=self.get_kind_display())
         if not line.note and self.payload.get("note"):
             return ActivityLine(
-                headline=line.headline, note=str(self.payload["note"]), actor_unrecorded=line.actor_unrecorded
+                headline=line.headline,
+                note=str(self.payload["note"]),
+                actor_unrecorded=line.actor_unrecorded,
+                actor_name=line.actor_name,
             )
         return line
 

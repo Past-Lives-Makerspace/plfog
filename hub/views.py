@@ -9008,9 +9008,9 @@ def view_as_instructor_set(request: HttpRequest) -> JsonResponse:
         return JsonResponse({"error": "No member on this account."}, status=403)
 
     if enabled:
-        member.grant_instructor(granted_by=member)
+        member.grant_instructor(by=cast(User, request.user))
     else:
-        member.revoke_instructor(revoked_by=member)
+        member.revoke_instructor(by=cast(User, request.user))
 
     return JsonResponse({"ok": True, "enabled": enabled})
 
@@ -9539,15 +9539,15 @@ def admin_member_teaching_set(request: HttpRequest, pk: int) -> HttpResponse:
     action = request.POST.get("action", "")
     if action not in ("grant", "revoke"):
         return HttpResponseBadRequest("Unknown action.")
-    assert request.user.is_authenticated  # fog_admin_required guarantees a real User
-    # None = a superuser acting without a linked Member (emergency access).
-    admin_member = Member.objects.filter(user=request.user).first()
+    # The account that pressed it is named in the permission row (#1361), a superuser with no
+    # member record included.
+    admin = cast(User, request.user)
     display = member.staff_label or member.full_legal_name or f"member #{member.pk}"
     if action == "grant":
-        member.grant_instructor(granted_by=admin_member)
+        member.grant_instructor(by=admin)
         messages.success(request, f"Made {display} an instructor (public page + teaching access).")
     else:
-        member.revoke_instructor(revoked_by=admin_member)
+        member.revoke_instructor(by=admin)
         messages.success(request, f"Removed instructor access for {display}.")
     return redirect(f"{reverse('hub_admin_member_edit', args=[member.pk])}?tab=permissions")
 

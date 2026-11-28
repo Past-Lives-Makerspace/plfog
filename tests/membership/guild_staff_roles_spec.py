@@ -12,6 +12,7 @@ import pytest
 
 from membership.models import Guild, GuildRoles, GuildStaffMembership, Member
 from tests.membership.factories import GuildFactory, GuildStaffMembershipFactory, MemberFactory
+from tests.membership.factories import acting_admin
 
 pytestmark = pytest.mark.django_db
 
@@ -103,7 +104,7 @@ def describe_remove_staff():
         guild, member = GuildFactory(), MemberFactory()
         keep = GuildStaffMembershipFactory(guild=guild, member=member, role=Role.ORIENTER)
         drop = GuildStaffMembershipFactory(guild=guild, member=member, role=Role.TREASURER)
-        assert guild.remove_staff(drop) == 0
+        assert guild.remove_staff(drop, changed_by=acting_admin()) == 0
         assert list(guild.staff_memberships.filter(member=member)) == [keep]
 
     def it_retires_orienter_hours_on_the_last_row(monkeypatch):
@@ -118,14 +119,14 @@ def describe_remove_staff():
             return (0, 2)
 
         monkeypatch.setattr(orientations, "retire_orienter", fake_retire)
-        assert guild.remove_staff(row) == 2
+        assert guild.remove_staff(row, changed_by=acting_admin()) == 2
         assert seen == [(guild, member)]
         assert not guild.staff_memberships.exists()
 
     def it_refuses_a_row_from_another_guild():
         row = GuildStaffMembershipFactory(role=Role.TREASURER)
         with pytest.raises(ValueError, match="not on"):
-            GuildFactory().remove_staff(row)
+            GuildFactory().remove_staff(row, changed_by=acting_admin())
         assert GuildStaffMembership.objects.filter(pk=row.pk).exists()
 
 
@@ -134,7 +135,7 @@ def describe_clear_lead():
         lead = MemberFactory()
         guild = GuildFactory(guild_lead=lead)
         GuildStaffMembershipFactory(guild=guild, member=lead, role=Role.TREASURER)
-        assert guild.clear_lead() == lead
+        assert guild.clear_lead(changed_by=acting_admin()) == lead
         guild.refresh_from_db()
         assert guild.guild_lead is None
         assert guild.staff_memberships.filter(member=lead).exists()

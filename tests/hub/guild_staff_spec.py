@@ -21,6 +21,7 @@ from tests.membership.factories import (
     MembershipPlanFactory,
     OrientationAvailabilityFactory,
 )
+from tests.membership.factories import acting_admin
 
 pytestmark = pytest.mark.django_db
 
@@ -378,7 +379,7 @@ def describe_guild_lead_set():
         assert notice in [str(m) for m in response.context["messages"]]
 
         GuildStaffMembershipFactory(guild=guild, member=old, role=Role.ORIENTER)
-        guild.assign_lead(old)  # back as lead, still on staff
+        guild.assign_lead(old, changed_by=acting_admin())  # back as lead, still on staff
         response = client.post(url, {"member": _member_user("gl_hidden_newer").member.pk}, follow=True)
         assert not any("orientation times are hidden" in str(m) for m in response.context["messages"])
 

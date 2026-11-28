@@ -16,15 +16,27 @@ import httpx
 import pytest
 import respx
 from django.contrib.auth.models import User
+from django.core.management import call_command
+from django.core.management.base import CommandError
+from django.db import connection
 from django.test import Client
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
+from django.utils import timezone
 
+from classes.factories import ClassOfferingFactory
 from core.activity_log import activity_message
 from core.models import SiteActivity, SiteConfiguration
 from membership import permission_grants
 from membership.models import AdminCapability, Guild, GuildStaffMembership, Member
 from membership.services.account_deletion import delete_own_account
-from tests.membership.factories import GuildFactory, GuildStaffMembershipFactory, MembershipPlanFactory
+from tests.membership.factories import (
+    GuildFactory,
+    GuildStaffMembershipFactory,
+    MemberFactory,
+    MembershipPlanFactory,
+    acting_admin,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -145,13 +157,13 @@ def describe_instructor():
 
     def it_logs_one_row_when_only_the_page_half_was_missing(felix: Member, mel: Member):
         mel.grant_teaching(granted_by=felix)
-        mel.grant_instructor(granted_by=felix)
+        mel.grant_instructor(by=felix.user)
         assert _lines() == ["Granted Instructor to Melisande · Felixar"]
 
     def it_logs_one_row_when_only_the_page_half_was_left(felix: Member, mel: Member):
         mel.instructor_slug = "melisande-page"
         mel.save(update_fields=["instructor_slug"])
-        mel.revoke_instructor(revoked_by=felix)
+        mel.revoke_instructor(by=felix.user)
         assert _lines() == ["Removed Instructor from Melisande · Felixar"]
 
     def it_words_host_a_class_as_the_members_own_doing(mel: Member):
@@ -372,3 +384,104 @@ def describe_the_discord_post():
         assert content.startswith(f"{line} · <")
         assert content.endswith(link)
         assert "Quillwhistle" not in content
+
+
+def describe_every_row_names_a_person():
+    def it_names_a_superuser_with_no_member_record_on_the_teaching_toggle(client: Client, mel: Member):
+        root = acting_admin(with_member=False)
+        root.is_staff = root.is_superuser = True
+        root.set_password(PASSWORD)
+        root.save()
+        client.login(username=root.username, password=PASSWORD)
+        url = reverse("hub_admin_member_teaching", args=[mel.pk])
+        client.post(url, {"action": "grant"})
+        client.post(url, {"action": "revoke"})
+        assert [row.actor for row in _rows()] == [root, root]
+        assert {row.by for row in _rows()} == {root.email}
+
+    def it_refuses_set_fog_role_from_an_admin_with_no_account(mel: Member):
+        unlinked = MemberFactory(fog_role=Member.FogRole.ADMIN)
+        with pytest.raises(PermissionError, match="no login account"):
+            mel.set_fog_role(Member.FogRole.ADMIN, changed_by=unlinked)
+        assert _rows() == []
+
+    def it_refuses_self_serve_for_a_member_with_no_account():
+        from tours.setup import become_tour_guide
+
+        member = MemberFactory(status=Member.Status.ACTIVE)
+        with pytest.raises(ValueError, match="no login account"):
+            member.become_instructor()
+        with pytest.raises(ValueError, match="no login account"):
+            become_tour_guide(member)
+        assert _rows() == []
+
+    def it_refuses_a_command_run_by_an_unknown_email(mel: Member):
+        GuildFactory(name="Unknown Loom")
+        with pytest.raises(CommandError, match="No member found with email 'ghost-admin@example.com'"):
+            call_command("set_guild_lead", guild="Unknown Loom", member=mel.primary_email, by="ghost-admin@example.com")
+
+
+def describe_a_lead_always_reviews():
+    def it_logs_nothing_when_a_leads_own_staff_row_switches(felix: Member, mel: Member):
+        guild = GuildFactory(name="Leadwood Shop", guild_lead=mel)
+        GuildStaffMembershipFactory(guild=guild, member=mel, role=GuildStaffMembership.Role.SECRETARY)
+        guild.set_class_reviewer(mel, True, granted_by=felix.user)
+        guild.set_class_reviewer(mel, False, granted_by=felix.user)
+        assert _rows() == []
+
+    def it_logs_only_the_staff_row_when_a_leads_reviewing_row_goes(felix: Member, mel: Member):
+        guild = GuildFactory(name="Leadwood Shop", guild_lead=mel)
+        staff = GuildStaffMembershipFactory(
+            guild=guild, member=mel, role=GuildStaffMembership.Role.SECRETARY, can_review_classes=True
+        )
+        guild.remove_staff(staff, changed_by=felix.user)
+        assert _lines() == ["Removed Melisande as Secretary of Leadwood Shop · Felixar"]
+
+
+def describe_a_first_publish():
+    def _teacher() -> Member:
+        teacher = _person("pubteacher", "Pemberly")
+        teacher.instructor_oriented_at = timezone.now()
+        teacher.save(update_fields=["instructor_oriented_at"])
+        return teacher
+
+    def it_logs_the_page_completing_instructor_naming_the_publisher(felix: Member):
+        teacher = _teacher()
+        offering = ClassOfferingFactory(instructor=teacher)
+        offering._stamp_published(felix.user)
+        ClassOfferingFactory(instructor=teacher)._stamp_published(felix.user)  # the page exists: no second row
+        assert _lines() == ["Granted Instructor to Pemberly · Felixar"]
+
+    def it_names_the_instructor_themself_when_nobody_published():
+        teacher = _teacher()
+        ClassOfferingFactory(instructor=teacher)._stamp_published(None)
+        assert _lines() == ["Pemberly made themselves an Instructor · Pemberly"]
+
+    def it_writes_nothing_with_nobody_to_name():
+        teacher = MemberFactory(instructor_oriented_at=timezone.now())
+        ClassOfferingFactory(instructor=teacher)._stamp_published(None)
+        assert teacher.user is None
+        assert _rows() == []
+
+
+def describe_the_feed_page():
+    def it_reads_replaced_leads_in_a_fixed_number_of_queries(admin_client: Client, felix: Member):
+        def lead_change(n: int) -> None:
+            old = _person(f"oldlead{n}", f"Oldlead{n}")
+            guild = GuildFactory(name=f"Feed Guild {n}", guild_lead=old)
+            guild.assign_lead(_person(f"newlead{n}", f"Newlead{n}"), changed_by=felix.user)
+
+        def queries() -> int:
+            with CaptureQueriesContext(connection) as captured:
+                response = admin_client.get(reverse("manage_activity"))
+            assert response.status_code == 200
+            return len(captured)
+
+        lead_change(1)
+        queries()  # the first request warms caches no row adds to
+        one = queries()
+        for n in (2, 3, 4):
+            lead_change(n)
+        content = admin_client.get(reverse("manage_activity")).content.decode()
+        assert "(replacing Oldlead4" in content
+        assert queries() == one
