@@ -27,6 +27,7 @@ from tests.membership.factories import (
     LeadershipListingFactory,
     LeadershipTabFactory,
     MemberFactory,
+    UserFactory,
 )
 
 pytestmark = pytest.mark.django_db
@@ -91,10 +92,13 @@ def describe_guild_lead():
         assert _queued(callbacks) == []
 
     def it_is_reached_by_the_set_guild_lead_command(django_capture_on_commit_callbacks):
+        admin = UserFactory().member
         new = MemberFactory()
         guild = GuildFactory(name="Wood Command")
         with django_capture_on_commit_callbacks() as callbacks:
-            call_command("set_guild_lead", "--guild", str(guild.pk), "--member", new.primary_email)
+            call_command(
+                "set_guild_lead", "--guild", str(guild.pk), "--member", new.primary_email, "--by", admin.primary_email
+            )
         assert _queued(callbacks) == [new.pk]
 
     def it_queues_nothing_when_the_save_rolls_back(django_capture_on_commit_callbacks):

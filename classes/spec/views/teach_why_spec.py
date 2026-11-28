@@ -21,6 +21,7 @@ from django.core import mail
 from django.test import Client
 from django.urls import NoReverseMatch, reverse
 from django.utils import timezone
+from django.utils.html import escape
 
 from classes.factories import ClassOfferingFactory, UserFactory
 from classes.models import ClassOffering, ClassSettings
@@ -480,9 +481,7 @@ def describe_teach_become_instructor():
         assert [str(message) for message in client.get(OVERVIEW).context["messages"]] == [ALREADY_INSTRUCTOR_MESSAGE]
         assert ALREADY_INSTRUCTOR_MESSAGE == "You can already host classes."
         assert len(_granted_emails()) == 1
-        assert (
-            SiteActivity.objects.filter(kind=SiteActivity.Kind.INSTRUCTOR_SELF_SERVE, target_id=member.pk).count() == 1
-        )
+        assert SiteActivity.objects.filter(kind=SiteActivity.Kind.PERMISSION_GRANTED, target_id=member.pk).count() == 1
 
     def it_logs_the_activity_row_and_rings_no_admin_bell(db, django_capture_on_commit_callbacks):
         admin_client, admin = _signed_in("become-watcher@example.com")
@@ -493,10 +492,12 @@ def describe_teach_become_instructor():
         client, member = _signed_in("become-logged@example.com")
         with django_capture_on_commit_callbacks(execute=True):
             client.post(BECOME)
-        [row] = SiteActivity.objects.filter(kind=SiteActivity.Kind.INSTRUCTOR_SELF_SERVE)
+        # One permission row worded as their own doing, and none of the old self serve kind (#1361).
+        [row] = SiteActivity.objects.filter(kind=SiteActivity.Kind.PERMISSION_GRANTED)
         assert (row.actor, row.target) == (member.user, member)
+        assert not SiteActivity.objects.filter(kind=SiteActivity.Kind.INSTRUCTOR_SELF_SERVE).exists()
         feed = admin_client.get(reverse("manage_activity")).content.decode()
-        assert '<div class="hub-member-name">Made themselves an Instructor</div>' in feed
+        assert f'<div class="hub-member-name">{escape(member.staff_label)} made themselves an Instructor</div>' in feed
         assert not Notification.objects.filter(user=admin.user).exists()
         assert [email.to for email in mail.outbox] == [[member.primary_email]]
 

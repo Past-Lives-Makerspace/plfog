@@ -63,11 +63,11 @@ def become_tour_guide(member: Member) -> bool:
 
     The grant goes through :meth:`Member.set_admin_capability`, the path an admin's grant on the
     Permissions tab takes, so whatever follows a grant there follows this one. The row records the
-    member as its own granter, which is what marks it self serve; the "You have been granted" email
-    (#1163) goes anyway, worded as their own doing (``permission_grants.record(self_serve=True)``).
-    The tutorial covered A Tour Day, so Learn How a Tour Day Goes is done. Admins hear nothing (Felix);
-    the Activity Log gets its own line, "Made themselves a Tour Guide". The member row is locked
-    first, so a second press sends nothing twice.
+    member as its own granter, and ``self_serve`` marks it: the "You have been granted" email
+    (#1163) goes anyway, worded as their own doing, and the one permission row (#1361) reads
+    "Mel made themselves a Tour Guide". The tutorial covered A Tour Day, so Learn How a Tour Day
+    Goes is done. Admins hear nothing by email (Felix). The member row is locked first, so a second
+    press sends nothing twice.
 
     Args:
         member: an active member, whom the view has already checked.
@@ -75,8 +75,6 @@ def become_tour_guide(member: Member) -> bool:
     Returns:
         True when this made them a Tour Guide; False when they already were, and nothing changed.
     """
-    from core.models import SiteActivity
-    from membership import permission_grants
     from membership.models import Member, PermissionSetup
 
     capability = AdminCapability.Capability.TOUR_GUIDE
@@ -84,10 +82,8 @@ def become_tour_guide(member: Member) -> bool:
         Member.objects.select_for_update().only("pk").get(pk=member.pk)
         if member.has_admin_capability(capability):
             return False
-        member.set_admin_capability(capability, True, granted_by=member.user)
-        permission_grants.record(member, [capability], granted_by=member.user, self_serve=True)
+        member.set_admin_capability(capability, True, granted_by=member.user, self_serve=True)
         PermissionSetup.for_member(member, capability).mark_read(LEARN)
-        SiteActivity.log(SiteActivity.Kind.TOUR_GUIDE_SELF_SERVE, actor=member.user, target=member)
     return True
 
 

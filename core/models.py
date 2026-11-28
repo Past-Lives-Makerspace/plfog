@@ -2216,6 +2216,12 @@ class SiteActivity(models.Model):
         RESERVATION_DECLINED = "reservation_declined", "Reservation declined"
         RESERVATION_CANCELLED = "reservation_cancelled", "Reservation cancelled"
         RESERVATION_HAPPENED = "reservation_happened", "Reservation happened"
+        # A permission turned on or off (#1361): a capability, Instructor, Admin, Class Reviewer, a
+        # guild lead or a guild staff role, one row per permission, written only through
+        # membership.permission_grants.log_change. They replace TEACHING_GRANTED, TEACHING_REVOKED
+        # and the two self serve kinds above, which keep their labels for the rows already written.
+        PERMISSION_GRANTED = "permission_granted", "Permission granted"
+        PERMISSION_REMOVED = "permission_removed", "Permission removed"
 
     actor = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -2402,7 +2408,6 @@ SITE_ACTIVITY_CATEGORIES: dict[str, tuple[str, tuple[SiteActivity.Kind, ...]]] =
             _Kind.INVITE_ACCEPTED,
             _Kind.MEMBER_SIGNUP,
             _Kind.ACCOUNT_DELETED,
-            _Kind.TOUR_GUIDE_SELF_SERVE,
         ),
     ),
     "voting": (
@@ -2422,10 +2427,20 @@ SITE_ACTIVITY_CATEGORIES: dict[str, tuple[str, tuple[SiteActivity.Kind, ...]]] =
             _Kind.INSTRUCTOR_ORIENTED,
             _Kind.TEACHING_APPLIED,
             _Kind.TEACHING_APPLICATION_DECLINED,
+            _Kind.TEACHING_INQUIRY_ADDED,
+        ),
+    ),
+    # Every permission turned on or off (#1361), with the older kinds that recorded some of them,
+    # so a row from before sits beside the new ones.
+    "permissions": (
+        "Permissions",
+        (
+            _Kind.PERMISSION_GRANTED,
+            _Kind.PERMISSION_REMOVED,
             _Kind.TEACHING_GRANTED,
             _Kind.TEACHING_REVOKED,
-            _Kind.TEACHING_INQUIRY_ADDED,
             _Kind.INSTRUCTOR_SELF_SERVE,
+            _Kind.TOUR_GUIDE_SELF_SERVE,
         ),
     ),
     "orientations": (
@@ -2507,6 +2522,8 @@ ACTIVITY_LOG_KINDS: frozenset[SiteActivity.Kind] = frozenset(
         _Kind.CLASS_CANCELLED,
         _Kind.CLASS_REGISTERED,
         _Kind.CLASS_REGISTRATION_CANCELLED,
+        _Kind.PERMISSION_GRANTED,
+        _Kind.PERMISSION_REMOVED,
     }
 )
 del _Kind

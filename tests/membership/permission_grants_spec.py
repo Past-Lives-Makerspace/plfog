@@ -364,7 +364,7 @@ def describe_the_queue():
         with django_capture_on_commit_callbacks(execute=False) as callbacks:
             pell.sync_admin_capabilities([Cap.REFUNDS, Cap.WEBMASTER], granted_by=granter.user)
         assert _granted_emails() == []
-        assert len(callbacks) == 2  # one task per permission
+        assert len(callbacks) == 4  # one email task and one activity log post per permission
 
     def it_is_safe_to_run_twice(granter: Member, pell: Member):
         args = (pell.pk, Cap.REFUNDS, granter.user.pk, None, "batch-wren-1")

@@ -38,6 +38,7 @@ from tests.membership.factories import (
     OrientationBookingFactory,
     OrientationSlotFactory,
     OrientationTypeFactory,
+    UserFactory,
 )
 
 pytestmark = pytest.mark.django_db
@@ -190,7 +191,10 @@ def describe_replacing_or_clearing_a_lead():
         old_lead = MemberFactory()
         guild = _guild(old_lead)
         _rule, slots = _hours(guild, old_lead)
-        call_command("set_guild_lead", "--guild", str(guild.pk), "--clear", stdout=StringIO())
+        admin = UserFactory().member
+        call_command(
+            "set_guild_lead", "--guild", str(guild.pk), "--clear", "--by", admin.primary_email, stdout=StringIO()
+        )
         assert not _bookable_pks() & {slot.pk for slot in slots}
 
 

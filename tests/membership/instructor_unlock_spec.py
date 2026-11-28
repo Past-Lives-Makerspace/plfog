@@ -19,7 +19,7 @@ from django.utils import timezone
 
 from classes.factories import ClassOfferingFactory
 from classes.models import ClassOffering, Registration
-from core.models import Notification, SiteActivity
+from core.models import SITE_ACTIVITY_CATEGORIES, Notification, SiteActivity
 from membership.models import AdminCapability, Member
 from tests.membership.factories import MemberFactory
 
@@ -49,14 +49,16 @@ def describe_Member_can_create_classes():
 
 
 def describe_grant_teaching():
-    def it_sets_the_timestamp_and_logs_with_the_admin_actor():
+    def it_sets_the_timestamp_and_leaves_the_permission_row_to_grant_instructor():
         admin = _linked_member("grant-admin")
         member = MemberFactory()
         member.grant_teaching(granted_by=admin)
         member.refresh_from_db()
         assert member.instructor_oriented_at is not None
-        row = SiteActivity.objects.get(kind=SiteActivity.Kind.TEACHING_GRANTED)
-        assert row.actor == admin.user
+        # Teaching is half of the Instructor permission; its row is grant_instructor's (#1361).
+        assert not SiteActivity.objects.filter(
+            kind__in=[SiteActivity.Kind.TEACHING_GRANTED, SiteActivity.Kind.PERMISSION_GRANTED]
+        ).exists()
 
     def it_is_a_no_op_when_already_unlocked():
         admin = _linked_member("grant-admin2")
@@ -76,14 +78,15 @@ def describe_grant_teaching():
 
 
 def describe_revoke_teaching():
-    def it_clears_the_timestamp_and_logs_with_the_admin_actor():
+    def it_clears_the_timestamp_and_leaves_the_permission_row_to_revoke_instructor():
         admin = _linked_member("revoke-admin")
         member = MemberFactory(instructor_oriented_at=timezone.now())
         member.revoke_teaching(revoked_by=admin)
         member.refresh_from_db()
         assert member.instructor_oriented_at is None
-        row = SiteActivity.objects.get(kind=SiteActivity.Kind.TEACHING_REVOKED)
-        assert row.actor == admin.user
+        assert not SiteActivity.objects.filter(
+            kind__in=[SiteActivity.Kind.TEACHING_REVOKED, SiteActivity.Kind.PERMISSION_REMOVED]
+        ).exists()
 
     def it_is_a_no_op_with_no_log_when_already_locked():
         admin = _linked_member("revoke-admin2")
@@ -112,14 +115,17 @@ def describe_revoke_teaching():
 
 def describe_apply_admin_role():
     def it_unlocks_teaching_on_a_first_time_instructor_promotion():
+        admin = _linked_member("promote-admin")
         member = MemberFactory(full_legal_name="Fresh Teacher")
-        member.apply_admin_role("instructor")
+        member.apply_admin_role("instructor", granted_by=admin.user)
         member.refresh_from_db()
         assert member.instructor_slug
         assert member.instructor_oriented_at is not None
-        row = SiteActivity.objects.get(kind=SiteActivity.Kind.TEACHING_GRANTED)
-        assert row.actor is None
-        assert row.payload == {"via": "instructor_promotion"}
+        # One Instructor row naming who saved the role, never an actor-less one (#1361).
+        row = SiteActivity.objects.get(kind=SiteActivity.Kind.PERMISSION_GRANTED)
+        assert row.actor == admin.user
+        assert row.payload == {"grant": "instructor", "change": "granted"}
+        assert not SiteActivity.objects.filter(kind=SiteActivity.Kind.TEACHING_GRANTED).exists()
 
     def it_does_not_regrant_a_revoked_instructor_on_a_routine_member_edit_save():
         # The loophole walk: promote → revoke → the plain member-edit save path.
@@ -137,7 +143,7 @@ def describe_apply_admin_role():
         member.apply_admin_role("instructor")  # what admin_member_edit does on any save
         member.refresh_from_db()
         assert member.instructor_oriented_at is None
-        assert SiteActivity.objects.filter(kind=SiteActivity.Kind.TEACHING_GRANTED).count() == 1
+        assert SiteActivity.objects.filter(kind=SiteActivity.Kind.PERMISSION_GRANTED).count() == 1
 
     def it_keeps_the_unlock_when_demoting_an_instructor():
         member = MemberFactory(full_legal_name="Demoted Teacher")
@@ -212,7 +218,7 @@ def describe_become_instructor():
         member.refresh_from_db()
         assert member.instructor_oriented_at is not None
         assert member.instructor_slug  # the public instructor page, as an admin's grant gives
-        granted = SiteActivity.objects.get(kind=SiteActivity.Kind.TEACHING_GRANTED)
+        granted = SiteActivity.objects.get(kind=SiteActivity.Kind.PERMISSION_GRANTED)
         assert granted.actor == member.user
 
     def it_sends_the_grant_email_once_worded_as_their_own_doing(django_capture_on_commit_callbacks):
@@ -226,7 +232,7 @@ def describe_become_instructor():
         assert email.to == [member.primary_email]
         assert "You turned this on yourself" in email.body
 
-    def it_logs_made_themselves_an_instructor_and_tells_no_admin(django_capture_on_commit_callbacks):
+    def it_logs_one_row_made_themselves_an_instructor_and_tells_no_admin(django_capture_on_commit_callbacks):
         admin = _linked_member("become-admin")
         admin.fog_role = Member.FogRole.ADMIN
         admin.save(update_fields=["fog_role"])
@@ -234,9 +240,12 @@ def describe_become_instructor():
         member = _linked_member("become-logged")
         with django_capture_on_commit_callbacks(execute=True):
             member.become_instructor()
-        [row] = SiteActivity.objects.filter(kind=SiteActivity.Kind.INSTRUCTOR_SELF_SERVE)
-        assert (row.actor, row.target) == (member.user, member)
-        assert row.line.headline == "Made themselves an Instructor"
+        # One permission row, worded as their own doing, and no second row of an old kind (#1361).
+        _label, permission_kinds = SITE_ACTIVITY_CATEGORIES["permissions"]
+        [row] = SiteActivity.objects.filter(kind__in=permission_kinds)
+        assert (row.kind, row.actor, row.target) == (SiteActivity.Kind.PERMISSION_GRANTED, member.user, member)
+        assert row.payload == {"grant": "instructor", "change": "granted", "self_serve": True}
+        assert row.line.headline == f"{member.staff_label} made themselves an Instructor"
         assert not Notification.objects.filter(user=admin.user).exists()
         assert all(email.to == [member.primary_email] for email in mail.outbox)
 
@@ -248,7 +257,7 @@ def describe_become_instructor():
         with django_capture_on_commit_callbacks(execute=True):
             assert stale.become_instructor() is False
         assert stale.instructor_oriented_at == stamp
-        assert not SiteActivity.objects.filter(kind=SiteActivity.Kind.INSTRUCTOR_SELF_SERVE).exists()
+        assert not SiteActivity.objects.filter(kind=SiteActivity.Kind.PERMISSION_GRANTED).exists()
         assert _granted_emails() == []
 
     @pytest.mark.parametrize("status", [Member.Status.GUEST, Member.Status.FORMER, Member.Status.INVITED])
@@ -269,4 +278,8 @@ def describe_become_instructor():
             assert member.become_instructor() is True
         member.refresh_from_db()
         assert member.can_create_classes
-        assert SiteActivity.objects.filter(kind=SiteActivity.Kind.INSTRUCTOR_SELF_SERVE).count() == 2
+        assert (
+            SiteActivity.objects.filter(kind=SiteActivity.Kind.PERMISSION_GRANTED, payload__self_serve=True).count()
+            == 2
+        )
+        assert SiteActivity.objects.filter(kind=SiteActivity.Kind.PERMISSION_REMOVED).count() == 1

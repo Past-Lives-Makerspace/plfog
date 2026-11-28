@@ -26,6 +26,7 @@ def describe_site_activity_categories():
             "Accounts and sign in",
             "Voting",
             "Classes and teaching",
+            "Permissions",
             "Orientations",
             "Money",
             "Guilds and announcements",
