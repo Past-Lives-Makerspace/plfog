@@ -130,6 +130,18 @@ _GUIDANCE_LIST = (
             "Press Open it on an entry to go to that feature.",
         ),
     ),
+    # Home's Admin tab (#1360): the dashboard admins land on, a tab of Home rather than a page of its own.
+    Guidance(
+        key="home.admin",
+        title="Admin Dashboard",
+        url_name="hub_home",
+        query={"tab": "admin"},
+        steps=(
+            "On Home, the Admin tab opens first for admins; My Home is one tab over.",
+            "Pick Last 7 Days, Last 30 Days, Last 90 Days or Custom to change the period the tiles and cards cover.",
+            "Read Permission Changes, System Health, New Members and Latest Activity, or press Download CSV to save it all.",
+        ),
+    ),
     Guidance(
         key="home.door-code",
         title="Door Code",

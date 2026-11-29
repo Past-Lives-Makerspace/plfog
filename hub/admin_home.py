@@ -368,7 +368,7 @@ def _permission_lines(rng: DateRange, permissions: PermissionFilter, limit: int 
     prime_replaced(page)
     lines = []
     for row in page:
-        change = str(row.payload.get("change", ""))
+        change = str(row.payload["change"])
         lines.append(
             PermissionLine(
                 when=row.created_at,
