@@ -744,7 +744,8 @@ def _back_url(request: HttpRequest, fallback: str = "tours:upcoming") -> str:
         current, allowed_hosts={request.get_host()}, require_https=request.is_secure()
     )
     if same_site and parts.path == reverse("hub_home"):
-        return parts.path
+        # Keep the Home tab (#1360): an admin acting from My Home stays on it, not the Admin tab.
+        return f"{parts.path}?{parts.query}" if parts.query else parts.path
     if same_site and parts.path.startswith(reverse("tours:upcoming")):
         return f"{parts.path}?{parts.query}" if parts.query else parts.path
     return reverse(fallback)

@@ -156,6 +156,13 @@ def describe_answering_from_home():
         assert "is declined. We emailed them." in home
         assert f'data-tour-request="{pending.pk}"' not in home
 
+    def it_keeps_the_home_tab_it_was_answered_from(guide: Member, pending: TourBooking):
+        # #1360: an admin's Home opens on the Admin tab, so My Home's ?tab=mine rides back.
+        client = signed_in(guide)
+        headers = {"HTTP_HX_REQUEST": "true", "HTTP_HX_CURRENT_URL": f"http://testserver{HOME}?tab=mine"}
+        response = client.post(reverse("tours:booking_confirm", args=[pending.pk]), **headers)
+        assert (response.status_code, response["HX-Redirect"]) == (204, f"{HOME}?tab=mine")
+
     def it_returns_to_the_tours_page_from_another_sites_home(guide: Member, pending: TourBooking):
         headers = {"HTTP_HX_REQUEST": "true", "HTTP_HX_CURRENT_URL": f"https://elsewhere.example{HOME}"}
         response = signed_in(guide).post(reverse("tours:booking_confirm", args=[pending.pk]), **headers)

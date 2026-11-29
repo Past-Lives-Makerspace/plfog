@@ -1,0 +1,10 @@
+{# Home's tab row (#1360): Admin for an admin (first, the default), then My Home; #1359 adds Guild Officers as one more link. Included only with two or more tabs (home_has_tabs). #}
+{% load tab_picker %}
+<div class="pl-home-tabs" data-home-tabs>
+{% tab_picker "Home" %}
+<nav class="pl-tabs" aria-label="Home">
+    {% if "admin" in home_tabs %}<a href="{% url 'hub_home' %}?tab=admin" class="vote-tab{% if home_tab == 'admin' %} vote-tab--active{% endif %}"{% if home_tab == 'admin' %} aria-current="page"{% endif %} data-home-tab="admin">Admin</a>{% endif %}
+    <a href="{% url 'hub_home' %}?tab=mine" class="vote-tab{% if home_tab == 'mine' %} vote-tab--active{% endif %}"{% if home_tab == 'mine' %} aria-current="page"{% endif %} data-home-tab="mine">My Home</a>
+</nav>
+{% endtab_picker %}
+</div>

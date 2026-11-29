@@ -20,6 +20,39 @@ from core.models import SITE_ACTIVITY_CATEGORIES, SiteActivity
 EventGroup = tuple[str, list[tuple[str, str]]]
 
 
+def feed_queryset() -> QuerySet[SiteActivity]:
+    """Every row the feed shows, newest first, with what each row's wording reads fetched alongside.
+
+    The feed names each row's person (``SiteActivity.who``): the actor's member, or a registration
+    target's registrant, so both come with the rows. An orientation booking or space request words
+    its own row (``SiteActivity.line``), so each comes with what that reads: its member and
+    orientation, its thread for a request's note, its space; a reservation its member and
+    equipment, a seat its class (#1330). The Activity Feed and Home's Admin tab (#1360) both read it.
+    """
+    from django.contrib.contenttypes.prefetch import GenericPrefetch
+
+    from classes.models import Registration
+    from membership.models import EquipmentReservation, OrientationBooking, SpaceRequest
+
+    return (
+        SiteActivity.objects.exclude(SiteActivity.stray_rows())
+        .select_related("actor__member", "target_ct", "email_log")
+        .prefetch_related(
+            GenericPrefetch(
+                "target",
+                [
+                    OrientationBooking.objects.select_related(
+                        "member", "orientation_type__guild", "orientation_type__equipment"
+                    ).prefetch_related("messages"),
+                    SpaceRequest.objects.select_related("requester", "space"),
+                    EquipmentReservation.objects.select_related("member", "equipment"),
+                    Registration.objects.select_related("class_offering"),
+                ],
+            )
+        )
+    )
+
+
 class ActivityFeedFilterForm(forms.Form):
     """The Activity Feed's filter row: category, event, person and a Pacific date range.
 

@@ -30,6 +30,8 @@ from tests.membership.factories import GuildFactory, MembershipPlanFactory
 pytestmark = pytest.mark.django_db
 
 HOME = reverse("hub_home")
+# An admin's Home opens on the Admin tab (#1360); the Door Code lives on My Home.
+MY_HOME = f"{HOME}?tab=mine"
 SAVE = reverse("hub_admin_door_code")
 FAKE_CODE = "4242#"
 BOX = b"data-door-code-box"
@@ -89,7 +91,7 @@ def describe_an_active_member():
         _set_code(by=_setter())
         _login(client, "doormember")
 
-        content = client.get(HOME).content
+        content = client.get(MY_HOME).content
 
         assert content.count(CODE_MARKUP) == 2
         assert content.count(b"data-door-code-changed>Changed Oct 3, 2026</p>") == 1
@@ -99,7 +101,7 @@ def describe_an_active_member():
         _set_code(by=_setter())
         _login(client, "doormember")
 
-        content = client.get(HOME).content
+        content = client.get(MY_HOME).content
 
         assert CHANGE not in content
         assert b'id="door-code-change-title"' not in content
@@ -111,7 +113,7 @@ def describe_an_active_member():
         user = _login(client, "doorlead_sees")
         GuildFactory(guild_lead=user.member)
 
-        content = client.get(HOME).content
+        content = client.get(MY_HOME).content
 
         assert content.count(CODE_MARKUP) == 2
         assert CHANGE not in content
@@ -119,7 +121,7 @@ def describe_an_active_member():
     def it_sees_no_door_code_while_no_code_is_set(client: Client):
         _login(client, "doormember")
 
-        content = client.get(HOME).content
+        content = client.get(MY_HOME).content
 
         assert BOX not in content
         assert b"data-door-code-empty" not in content
@@ -130,7 +132,7 @@ def describe_an_active_member():
         config.save()
         _login(client, "doormember")
 
-        content = client.get(HOME).content
+        content = client.get(MY_HOME).content
 
         assert CODE_MARKUP in content
         assert b"data-door-code-changed" not in content
@@ -141,7 +143,7 @@ def describe_an_admin():
         _set_code(by=_setter())
         _admin(client)
 
-        content = client.get(HOME).content
+        content = client.get(MY_HOME).content
 
         assert CODE_MARKUP in content
         assert CHANGE in content
@@ -157,14 +159,14 @@ def describe_an_admin():
         setter.delete()
         _admin(client)
 
-        content = client.get(HOME).content
+        content = client.get(MY_HOME).content
 
         assert b"data-door-code-changed>Changed Oct 3, 2026</p>" in content
 
     def it_sees_both_boxes_with_a_prompt_while_no_code_is_set(client: Client):
         _admin(client)
 
-        content = client.get(HOME).content
+        content = client.get(MY_HOME).content
 
         assert content.count(BOX) == 2
         assert content.count(b"data-door-code-empty>No code set yet.</p>") == 2
@@ -176,7 +178,7 @@ def describe_an_admin():
         user = _login(client, "doorsuper")
         User.objects.filter(pk=user.pk).update(is_superuser=True, is_staff=True)
 
-        content = client.get(HOME).content
+        content = client.get(MY_HOME).content
 
         assert CHANGE in content
 
@@ -186,7 +188,7 @@ def describe_an_admin():
             _admin(client)
             _preview(client, "member")
 
-            content = client.get(HOME).content
+            content = client.get(MY_HOME).content
 
             assert CODE_MARKUP in content
             assert CHANGE not in content
@@ -197,7 +199,7 @@ def describe_an_admin():
             _admin(client)
             _preview(client, "guest")
 
-            content = client.get(HOME).content
+            content = client.get(MY_HOME).content
 
             assert BOX not in content
             assert FAKE_CODE.encode() not in content
@@ -207,7 +209,7 @@ def describe_an_admin():
             _admin(client)
             _preview(client, "admin")
 
-            assert CHANGE in client.get(HOME).content
+            assert CHANGE in client.get(MY_HOME).content
 
 
 def _element(content: str, marker: str) -> str:
@@ -237,7 +239,7 @@ def describe_the_two_boxes():
         _set_code()
         _login(client, "doorbox")
 
-        box = _box(client.get(HOME).content.decode(), variant)
+        box = _box(client.get(MY_HOME).content.decode(), variant)
 
         assert 'x-data="{ open: false }"' in box.split(">", 1)[0]
         code = _element(box, "data-door-code>")
@@ -254,7 +256,7 @@ def describe_the_two_boxes():
         _set_code()
         _login(client, "doorbox")
 
-        toggle = _element(_box(client.get(HOME).content.decode(), variant), "data-door-code-toggle")
+        toggle = _element(_box(client.get(MY_HOME).content.decode(), variant), "data-door-code-toggle")
 
         assert toggle.startswith("<button")
         assert 'aria-expanded="false"' in toggle
@@ -267,7 +269,7 @@ def describe_the_two_boxes():
         _set_code()
         _login(client, "doorbox")
 
-        content = client.get(HOME).content.decode()
+        content = client.get(MY_HOME).content.decode()
 
         assert content.count('id="door-code-value-chip"') == 1
         assert content.count('id="door-code-value-card"') == 1
@@ -276,7 +278,7 @@ def describe_the_two_boxes():
         _set_code()
         _login(client, "doorbox")
 
-        content = client.get(HOME).content.decode()
+        content = client.get(MY_HOME).content.decode()
 
         row = _element(content, "data-home-utility")
         left = _element(row, 'class="pl-home-utility__left"')
@@ -293,7 +295,7 @@ def describe_the_two_boxes():
     def it_keeps_show_me_around_in_the_row_without_a_door_code(client: Client):
         _login(client, "doorbox")
 
-        row = _element(client.get(HOME).content.decode(), "data-home-utility")
+        row = _element(client.get(MY_HOME).content.decode(), "data-home-utility")
 
         assert '<a href="?tour=member-welcome" class="hub-btn hub-btn--sm">Show Me Around</a>' in row
         assert "data-door-code" not in row
@@ -302,7 +304,7 @@ def describe_the_two_boxes():
         _set_code()
         _login(client, "doorbox")
 
-        content = client.get(HOME).content.decode()
+        content = client.get(MY_HOME).content.decode()
 
         quicklinks = _element(content, 'class="pl-quicklinks"')
         assert "door-code" not in quicklinks
@@ -314,7 +316,7 @@ def describe_the_two_boxes():
         _set_code(by=_setter())
         _admin(client)
 
-        box = _box(client.get(HOME).content.decode(), variant)
+        box = _box(client.get(MY_HOME).content.decode(), variant)
 
         assert "data-door-code-edit>Change</button>" in box
         assert "@click=\"$dispatch('open-modal', 'door-code-change')\"" in box
@@ -324,7 +326,7 @@ def describe_the_two_boxes():
     def it_shows_an_admin_no_code_set_yet_with_set_code_in_each(client: Client, variant: str):
         _admin(client)
 
-        box = _box(client.get(HOME).content.decode(), variant)
+        box = _box(client.get(MY_HOME).content.decode(), variant)
 
         assert "data-door-code-empty>No code set yet.</p>" in box
         assert "data-door-code-edit>Set Code</button>" in box
@@ -334,7 +336,7 @@ def describe_the_two_boxes():
         _set_code()
         _admin(client)
 
-        content = client.get(HOME).content.decode()
+        content = client.get(MY_HOME).content.decode()
 
         assert content.count('id="door-code-change-title"') == 1
         assert content.count("data-door-code-form") == 1
@@ -345,7 +347,7 @@ def describe_home_caching():
         _set_code()
         _login(client, "doorcache")
 
-        response = client.get(HOME)
+        response = client.get(MY_HOME)
 
         directives = {part.strip() for part in response["Cache-Control"].split(",")}
         assert {"private", "no-store"} <= directives
@@ -355,7 +357,7 @@ def describe_home_caching():
         Member.objects.filter(user=user).delete()
         client.login(username="doorcacheorphan", password="pass")
 
-        response = client.get(HOME)
+        response = client.get(MY_HOME)
 
         directives = {part.strip() for part in response["Cache-Control"].split(",")}
         assert {"private", "no-store"} <= directives
@@ -368,7 +370,7 @@ def describe_who_never_sees_the_code():
         Member.objects.filter(user=user).delete()
         client.login(username="doororphan", password="pass")
 
-        response = client.get(HOME)
+        response = client.get(MY_HOME)
 
         assert response.status_code == 200
         assert FAKE_CODE.encode() not in response.content
@@ -382,7 +384,7 @@ def describe_who_never_sees_the_code():
         _set_code()
         _login(client, f"door{status}", status=status)
 
-        response = client.get(HOME, follow=True)
+        response = client.get(MY_HOME, follow=True)
 
         assert FAKE_CODE.encode() not in response.content
         assert BOX not in response.content
@@ -394,7 +396,7 @@ def describe_who_never_sees_the_code():
         config.save()
         _login(client, f"door{status}", status=status)
 
-        response = client.get(HOME)
+        response = client.get(MY_HOME)
 
         assert response.status_code == 200
         assert b"Welcome back" in response.content
@@ -411,7 +413,7 @@ def describe_saving_a_new_code():
         response = client.post(SAVE, {"door_code": FAKE_CODE})
 
         assert response.status_code == 302
-        assert response["Location"] == HOME
+        assert response["Location"] == MY_HOME
         config = SiteConfiguration.load()
         assert config.door_code == FAKE_CODE
         assert config.door_code_changed_by == admin
@@ -421,13 +423,13 @@ def describe_saving_a_new_code():
 
         member_client = Client()
         _login(member_client, "doorreader")
-        assert CODE_MARKUP in member_client.get(HOME).content
+        assert CODE_MARKUP in member_client.get(MY_HOME).content
 
     def it_shows_admins_the_name_of_the_admin_who_saved(client: Client):
         _admin(client)
 
         client.post(SAVE, {"door_code": FAKE_CODE})
-        content = client.get(HOME).content
+        content = client.get(MY_HOME).content
 
         assert b" by Zorblax Admin</p>" in content
 
@@ -448,7 +450,7 @@ def describe_saving_a_new_code():
     def it_puts_no_html_maxlength_on_the_input(client: Client):
         _admin(client)
 
-        content = client.get(HOME).content.decode()
+        content = client.get(MY_HOME).content.decode()
 
         start = content.index('name="door_code"')
         tag = content[content.rindex("<input", 0, start) : content.index(">", start)]
@@ -504,7 +506,7 @@ def describe_saving_a_new_code():
             response = client.post(SAVE, {"door_code": value})
 
             assert response.status_code == 302
-            assert response["Location"] == HOME
+            assert response["Location"] == MY_HOME
             assert [str(m) for m in get_messages(response.wsgi_request)] == [BLANK_MESSAGE]
             assert BLANK_MESSAGE == "Enter a door code."
             assert SiteConfiguration.load().door_code == "1111#"
