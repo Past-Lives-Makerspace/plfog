@@ -87,9 +87,9 @@ def next_council_meeting(now: datetime) -> NextCouncilMeeting | None:
     from hub.calendar_entries import google_calendar_event_url
 
     for meeting in Meeting.objects.for_scope(None).upcoming().select_related("event"):
-        ends = meeting.ends_at or meeting.starts_at
-        if meeting.scheduled_time is not None and ends is not None and ends < now:
-            continue  # earlier today, already over
+        # Over once its end time passes; one with no end time stays up for the rest of its day.
+        if meeting.scheduled_time is not None and meeting.ends_at is not None and meeting.ends_at < now:
+            continue
         event = meeting.event
         if event is None or event.moderation_state != CommunityEvent.ModerationState.PUBLISHED:
             return NextCouncilMeeting(meeting=meeting, when=when_label(meeting), google_event_url="", ics_url="")

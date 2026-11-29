@@ -223,6 +223,12 @@ def describe_next_council_meeting():
         found = next_council_meeting(noon)
         assert found is not None and found.meeting == later
 
+    def it_keeps_a_started_meeting_with_no_end_time_for_the_rest_of_its_day():
+        today = timezone.localdate()
+        meeting = MeetingFactory(guild=None, scheduled_date=today, scheduled_time=time(18, 30), scheduled_end_time=None)
+        found = next_council_meeting(timezone.make_aware(datetime.combine(today, time(18, 45))))
+        assert found is not None and found.meeting == meeting
+
     def it_keeps_an_untimed_meeting_dated_today():
         today = timezone.localdate()
         meeting = MeetingFactory(guild=None, scheduled_date=today, scheduled_time=None)
@@ -280,7 +286,7 @@ def describe_council_meeting_notes():
         html = _home(client)
         assert html.count("data-council-note=") == NOTES_ON_HOME
         assert (
-            f'href="{reverse("hub_council_notes")}" data-council-notes-all>All council notes ({NOTES_ON_HOME + 2}) →<'
+            f'href="{reverse("hub_council_notes")}" data-council-notes-all>All Council Notes ({NOTES_ON_HOME + 2}) →<'
             in html
         )
 

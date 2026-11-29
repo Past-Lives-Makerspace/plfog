@@ -39,7 +39,7 @@
             <p class="hub-text-muted pl-officer-notes__empty" data-council-notes-empty>No council notes yet. Post the notes from the last Council Meeting so every officer can catch up.</p>
             {% endfor %}
             {% if council_notes_more %}
-            <p class="pl-card-link pl-officer-notes__all"><a href="{% url 'hub_council_notes' %}" data-council-notes-all>All council notes ({{ council_notes_total }}) →</a></p>
+            <p class="pl-card-link pl-officer-notes__all"><a href="{% url 'hub_council_notes' %}" data-council-notes-all>All Council Notes ({{ council_notes_total }}) →</a></p>
             {% endif %}
         </div>
     </details>
