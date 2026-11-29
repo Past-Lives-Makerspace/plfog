@@ -538,7 +538,9 @@ def unload_kiln(
     (:class:`FiringAlreadyUnloaded`) with nothing written and nothing sent. Every ticket of
     the firing still in the kiln is fired unless it is in ``exceptions``; an exception is
     fired with its note, or goes back to the queue (status In the queue, firing cleared, so
-    the maker can edit it again). Each note is saved on the ticket's thread as a crew reply
+    the maker can edit it again; ``submitted_at`` is kept, and so is its place in the queue). One
+    sent back quietly (:attr:`ExceptionNote.quiet`, #1369) goes back the same way with no note and
+    no notice: its maker is told nothing about it. Each note is saved on the ticket's thread as a crew reply
     that carries the firing, what happened and the outcome. It does not send a message
     notification of its own: the maker reads it in the one ready for pickup notice
     (:func:`_notify_makers`), sent after the transaction commits.
@@ -588,7 +590,8 @@ def unload_kiln(
                 status=KilnTicket.Status.SUBMITTED, firing=None, updated_at=now
             )
             replies: list[KilnReply] = []
-            for n in notes:
+            # A quiet one went back through the same update above, with no reply and no notice (#1369).
+            for n in (n for n in notes if not n.quiet):
                 # The note takes the photo already stored for it, if any (an unticked piece's only).
                 reply = photos.pop(n.ticket_pk, None) or KilnReply()
                 reply.ticket_id = n.ticket_pk
@@ -602,7 +605,9 @@ def unload_kiln(
             firing.unloaded_by = by
             firing.unloaded_at = now
             firing.save(update_fields=["unloaded_by", "unloaded_at"])
-    notified = _notify_makers(firing, [t.pk for t in tickets], {r.ticket_id: r for r in replies}, by)
+    quiet = {n.ticket_pk for n in notes if n.quiet}
+    told = [t.pk for t in tickets if t.pk not in quiet]
+    notified = _notify_makers(firing, told, {r.ticket_id: r for r in replies}, by)
     # A photo for a ticket no longer in the firing (deleted or moved meanwhile) has no note to go
     # on. The unload has committed and the makers are told, so a storage error here is logged,
     # never raised (on_commit runs it at once, robust, outside a transaction).

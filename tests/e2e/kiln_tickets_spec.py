@@ -445,7 +445,7 @@ def describe_unloading_the_kiln():
             row.get_by_label("Message to Ben Carter").fill(
                 "Hi Ben, your vase cracked near the base before the glaze matured. It goes in the next glaze firing."
             )
-            row.locator("label.pl-radio-option", has_text="Put it back in the queue").click()
+            row.locator("label.pl-radio-option", has_text="Put it back in the queue and send my message").click()
             summary = page.locator("[data-kiln-unload-summary]")
             expect(summary).to_contain_text("1 ready, 1 note")
             expect(summary).to_contain_text(f"Ben Carter gets your note, and ticket {vase.pk} goes back to the queue.")

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -13,7 +14,7 @@ from django.utils import timezone
 
 from core.events.registry import KILN_CREW_REPLIED, KILN_READY_FOR_PICKUP
 from core.models import Notification, PushSubscription
-from kiln.forms import ExceptionNote
+from kiln.forms import BACK_QUIETLY, ExceptionNote
 from kiln.models import KilnFiring, KilnReply, KilnTicket
 from kiln.services import FiringAlreadyUnloaded, PickupNotice, load_kiln, unload_kiln
 from membership.models import Member
@@ -449,3 +450,114 @@ def describe_the_ticket_after_the_unload():
         history = maker_client.get(reverse("kiln:mine"), follow=True).context["kiln_home"].history
 
         assert history == [_fresh(early), _fresh(late)]
+
+
+def _quiet(ticket: KilnTicket) -> ExceptionNote:
+    return ExceptionNote(ticket_pk=ticket.pk, what_happened="", note="", outcome=BACK_QUIETLY)
+
+
+def describe_a_quiet_return_to_the_queue():
+    """#1369: an unticked piece that was simply not fired goes back with no note and no notice."""
+
+    def it_goes_back_to_its_old_place_in_the_queue_like_any_return(crew, maker, make_member, kiln_guild):
+        now = timezone.now()
+        before, quiet, after = (_waiting(make_member()) for _ in range(3))
+        for minutes, ticket in ((30, before), (20, quiet), (10, after)):
+            KilnTicket.objects.filter(pk=ticket.pk).update(submitted_at=now - timedelta(minutes=minutes))
+        submitted_at = _fresh(quiet).submitted_at
+        firing = _loaded(crew, quiet)
+
+        result = unload_kiln(firing_pk=firing.pk, exceptions={quiet.pk: _quiet(quiet)}, by=crew)
+
+        fresh = _fresh(quiet)
+        assert (fresh.status, fresh.firing, fresh.fired_at) == (Status.SUBMITTED, None, None)
+        assert fresh.is_editable and fresh.submitted_at == submitted_at
+        assert list(KilnTicket.objects.waiting()) == [_fresh(before), fresh, _fresh(after)]
+        assert (result.fired, result.returned, result.notified) == (0, 1, 0)
+        assert (
+            result.message
+            == f"{firing.name} is unloaded: 0 tickets ready for pickup, 1 back in the queue. 0 makers notified."
+        )
+
+    def it_saves_no_note_and_tells_its_maker_nothing(crew, maker, kiln_guild, pushed):
+        ticket = _waiting(maker)
+        firing = _loaded(crew, ticket)
+        PushSubscription.objects.create(user=maker.user, endpoint="https://push/maker", p256dh="k", auth="a")
+
+        unload_kiln(firing_pk=firing.pk, exceptions={ticket.pk: _quiet(ticket)}, by=crew)
+
+        assert not KilnReply.objects.exists()
+        assert Notification.objects.filter(user=maker.user).count() == 0
+        assert mail.outbox == []
+        pushed.assert_not_called()
+
+    def it_leaves_the_quiet_piece_out_of_the_makers_one_notice(crew, maker, kiln_guild):
+        out, quiet = _waiting(maker), _waiting(maker)
+        firing = _loaded(crew, out, quiet)
+
+        unload_kiln(firing_pk=firing.pk, exceptions={quiet.pk: _quiet(quiet)}, by=crew)
+
+        bells = _bells(maker)
+        assert len(bells) == 1 and len(mail.outbox) == 1
+        assert bells[0].title == "Your piece is ready for pickup"
+        assert bells[0].body == f"Ticket {out.pk} came out of {firing.name}. It is on the pickup shelf."
+        assert f"Ticket {quiet.pk}" not in mail.outbox[0].body
+        assert _fresh(out).status == Status.FIRED and _fresh(quiet).status == Status.SUBMITTED
+
+    def it_still_sends_the_other_unticked_pieces_notes(crew, maker, make_member, kiln_guild):
+        other = make_member()
+        quiet, noted = _waiting(maker), _waiting(other)
+        firing = _loaded(crew, quiet, noted)
+
+        unload_kiln(
+            firing_pk=firing.pk,
+            exceptions={quiet.pk: _quiet(quiet), noted.pk: _note(noted, Outcome.BACK_TO_QUEUE)},
+            by=crew,
+        )
+
+        assert KilnReply.objects.get().ticket_id == noted.pk
+        assert _bells(maker) == [] and len(_bells(other)) == 1
+
+    def it_is_offered_on_the_unload_page_after_the_two_choices(crew, crew_client, maker, kiln_guild):
+        firing = _loaded(crew, _waiting(maker))
+
+        body = crew_client.get(reverse("kiln:unload", args=[firing.pk])).content.decode()
+
+        assert body.count('value="back_quietly"') == 1
+        assert body.index("send my message.") < body.index("It was not fired. Put it back in the queue, no message.")
+
+    def it_needs_no_what_and_no_note_from_the_page(crew, crew_client, maker, make_member, kiln_guild):
+        out, quiet = _waiting(make_member()), _waiting(maker)
+        firing = _loaded(crew, out, quiet)
+
+        response = crew_client.post(
+            reverse("kiln:unload", args=[firing.pk]),
+            {
+                "fired": [out.pk],
+                f"next-{quiet.pk}": BACK_QUIETLY,
+                # Typed before the quiet choice was picked: ignored, never sent.
+                f"what-{quiet.pk}": "not_a_choice",
+                f"note-{quiet.pk}": "x" * 2001,
+            },
+            follow=True,
+        )
+
+        assert response.redirect_chain[-1][0] == reverse("kiln:log")
+        assert "1 back in the queue" in [str(m) for m in response.context["messages"]][0]
+        assert _fresh(quiet).status == Status.SUBMITTED
+        assert not KilnReply.objects.exists()
+        assert _bells(maker) == []
+
+    def it_keeps_the_quiet_choice_picked_when_another_row_needs_an_answer(crew, crew_client, maker, kiln_guild):
+        quiet, unanswered = _waiting(maker), _waiting(maker)
+        firing = _loaded(crew, quiet, unanswered)
+
+        response = crew_client.post(reverse("kiln:unload", args=[firing.pk]), {f"next-{quiet.pk}": BACK_QUIETLY})
+
+        assert response.status_code == 200
+        rows = {row.ticket.pk: row for row in response.context["form"].rows}
+        assert rows[quiet.pk].quiet and not rows[unanswered.pk].quiet
+        body = response.content.decode()
+        assert f"Say what happened to ticket {unanswered.pk}." in body
+        assert f"Say what happened to ticket {quiet.pk}." not in body
+        assert _fresh(quiet).status == Status.LOADED

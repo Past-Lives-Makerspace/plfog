@@ -398,9 +398,18 @@ class ManualFlagForm(ToastForm):
     )
 
 
+# The unload's third answer for an unticked piece (#1369): back to the queue with no note and no
+# notice. A form choice only, never a KilnReply.Outcome, because no reply is ever saved with it.
+BACK_QUIETLY = "back_quietly"
+UNLOAD_NEXT_CHOICES = [*KilnReply.Outcome.choices, (BACK_QUIETLY, "Back to the queue, no message")]
+
+
 @dataclass(frozen=True)
 class ExceptionNote:
-    """A piece the crew unticked at the unload: what happened, the note to its maker, and where it goes."""
+    """A piece the crew unticked at the unload: what happened, the note to its maker, and where it goes.
+
+    A quiet one (``outcome`` is :data:`BACK_QUIETLY`) carries no what happened, no note and no photo.
+    """
 
     ticket_pk: int
     what_happened: str
@@ -409,8 +418,13 @@ class ExceptionNote:
     photo: UploadedFile | None = None
 
     @property
+    def quiet(self) -> bool:
+        """Back to the queue with no message: no reply is saved and its maker is not told."""
+        return self.outcome == BACK_QUIETLY
+
+    @property
     def back_to_queue(self) -> bool:
-        return self.outcome == KilnReply.Outcome.BACK_TO_QUEUE
+        return self.outcome in (KilnReply.Outcome.BACK_TO_QUEUE, BACK_QUIETLY)
 
 
 @dataclass(frozen=True)
@@ -425,6 +439,11 @@ class UnloadRow:
     photo: BoundField
     photo_dropped: bool = False
 
+    @property
+    def quiet(self) -> bool:
+        """The crew picked back to the queue with no message, so the page hides the note."""
+        return str(self.next.value()) == BACK_QUIETLY
+
 
 class UnloadForm(ToastForm):
     """Mark fired and notify: every ticket in the firing comes out ticked unless the crew unticks it.
@@ -433,6 +452,7 @@ class UnloadForm(ToastForm):
     ``what-<pk>`` (what happened), ``note-<pk>`` (the message to its maker) and ``next-<pk>``
     (fired with the note, or back to the queue), and may carry one ``photo-<pk>`` (#1026).
     The fields of a ticked ticket are ignored, its photo too, even one that would not pass.
+    So are what, note and photo of one sent back quietly (``next-<pk>`` is :data:`BACK_QUIETLY`, #1369).
 
     Args:
         tickets: The firing's tickets, in page order.
@@ -469,7 +489,7 @@ class UnloadForm(ToastForm):
                 error_messages={"max_length": "Keep the note under 2000 characters."},
             )
             self.fields[f"next-{ticket.pk}"] = forms.ChoiceField(
-                choices=KilnReply.Outcome.choices,
+                choices=UNLOAD_NEXT_CHOICES,
                 required=False,
                 initial=KilnReply.Outcome.FIRED,
                 widget=forms.RadioSelect,
@@ -530,6 +550,12 @@ class UnloadForm(ToastForm):
                 self.errors.pop(f"photo-{pk}", None)
                 cleaned.pop(f"photo-{pk}", None)
                 continue
+            if cleaned.get(f"next-{pk}") == BACK_QUIETLY:
+                # Nothing is sent, so whatever was typed or picked before choosing it is ignored.
+                for name in (f"what-{pk}", f"note-{pk}", f"photo-{pk}"):
+                    self.errors.pop(name, None)
+                    cleaned.pop(name, None)
+                continue
             self._check_photo(pk, cleaned)
             if not cleaned.get(f"what-{pk}"):
                 self.add_error(f"what-{pk}", f"Say what happened to ticket {pk}.")
@@ -552,17 +578,19 @@ class UnloadForm(ToastForm):
     def exception_notes(self) -> dict[int, ExceptionNote]:
         """The unticked tickets by pk, once the form is valid."""
         ticked = set(self.cleaned_data["fired"])
-        return {
-            t.pk: ExceptionNote(
-                ticket_pk=t.pk,
-                what_happened=self.cleaned_data[f"what-{t.pk}"],
-                note=self.cleaned_data[f"note-{t.pk}"].strip(),
-                outcome=self.cleaned_data[f"next-{t.pk}"],
-                photo=self.cleaned_data[f"photo-{t.pk}"],
-            )
-            for t in self.tickets
-            if t.pk not in ticked
-        }
+        return {t.pk: self._exception_note(t.pk) for t in self.tickets if t.pk not in ticked}
+
+    def _exception_note(self, pk: int) -> ExceptionNote:
+        outcome = self.cleaned_data[f"next-{pk}"]
+        if outcome == BACK_QUIETLY:
+            return ExceptionNote(ticket_pk=pk, what_happened="", note="", outcome=outcome)
+        return ExceptionNote(
+            ticket_pk=pk,
+            what_happened=self.cleaned_data[f"what-{pk}"],
+            note=self.cleaned_data[f"note-{pk}"].strip(),
+            outcome=outcome,
+            photo=self.cleaned_data[f"photo-{pk}"],
+        )
 
 
 # ---- the crew's Reports tab (#1234) ----------------------------------------------------
