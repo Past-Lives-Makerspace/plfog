@@ -6589,7 +6589,10 @@ class RegistrationQuerySet(models.QuerySet["Registration"]):
         return self._with_succeeded_refund_cents().exclude(_DEMO_MONEY)
 
     def with_pre_cms(self) -> "RegistrationQuerySet":
-        """Annotate ``is_pre_cms``: True for a signup the old class site took and was paid for there (#1003).
+        """Annotate ``is_pre_cms``: True for a signup the old class site's import wrote (#1003).
+
+        The check is the import marker alone; payment is not checked, since the import wrote every
+        such signup as paid.
 
         The line is drawn per signup, not per class: the 2026-09-30 import stamped each imported
         signup with a ``registration_created`` activity row whose payload names the old site and
@@ -6606,7 +6609,7 @@ class RegistrationQuerySet(models.QuerySet["Registration"]):
         return self.annotate(is_pre_cms=Exists(marker))
 
     def pre_cms(self) -> "RegistrationQuerySet":
-        """Signups the old class site took and was paid for (``with_pre_cms``): never in a plfog total or payout."""
+        """Signups the old class site's import wrote (``with_pre_cms``): never in a plfog total or payout."""
         return self.with_pre_cms().filter(Q(is_pre_cms=True))
 
     def without_pre_cms(self) -> "RegistrationQuerySet":

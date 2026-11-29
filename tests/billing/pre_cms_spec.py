@@ -25,6 +25,7 @@ from billing.reconciliation import (
     owed_lines,
     registration_payouts,
     result_from_snapshot,
+    stream_reconciliation_csv,
 )
 from billing.scope import PaymentsScope
 from classes.factories import ClassOfferingFactory, ClassSessionFactory, RegistrationFactory
@@ -228,6 +229,22 @@ def describe_reconciliation():
             assert result.grand_total_cents == 5000
             assert (result.pre_cms_count, result.pre_cms_total_cents, result.omitted_count) == (1, 10000, 0)
 
+        def it_lists_an_imported_line_once_in_the_scoped_csv_under_the_pre_cms_section():
+            instructor = _instructor()
+            offering = _offering(instructor)
+            _signup(offering, imported=True, payer="Oldpayer")
+            _signup(offering, imported=False, payer="Newpayer", amount=5000)
+            scope = PaymentsScope(everything=False, instructor_id=instructor.pk, member_id=instructor.pk)
+            result = scope.scope_reconciliation(build_reconciliation(window=OCTOBER, adjustments={}))
+            body = b"".join(stream_reconciliation_csv(result, scoped=True).streaming_content).decode()
+            rows = list(csv.reader(body.splitlines()))
+            old_rows = [row for row in rows if "Oldpayer Payer" in row]
+            assert len(old_rows) == 1
+            assert old_rows[0][1] == "Drupal / pre-CMS"
+            transactions = rows.index(["Transactions"])
+            assert "Oldpayer Payer" not in {row[2] for row in rows[transactions:] if len(row) > 2}
+            assert any("Newpayer Payer" in row for row in rows[transactions:])
+
 
 def describe_reconciliation_pages():
     def it_badges_the_line_and_shows_the_subtotal_below_the_grand_total(client: Client):
@@ -242,6 +259,33 @@ def describe_reconciliation_pages():
         assert 'data-line-payout-state="pre_cms"' in page
         # Only the plfog signup's owed share offers Mark paid.
         assert page.count("data-recon-mark-paid") == 1
+
+    def it_leaves_imported_signups_out_of_payouts_needing_attention(client: Client):
+        offering = _offering(_instructor())
+        _owed_row(_signup(offering, imported=True, payer="Failed"), status=Payout.Status.FAILED)
+        _owed_row(
+            _signup(offering, imported=True, payer="Given"),
+            owed_reason=Payout.OwedReason.TRANSFER_FAILED,
+        )
+        assert not Payout.objects.needs_attention().exists()
+        page = _admin(client).get(reverse("billing_admin_reconciliation_table"), OCTOBER_QUERY).content.decode()
+        assert "data-payouts-attention" not in page
+        # A plfog signup's failed transfer is still flagged.
+        plfog = _owed_row(_signup(offering, imported=False, payer="Plfog"), status=Payout.Status.FAILED)
+        assert list(Payout.objects.needs_attention()) == [plfog]
+
+    def it_refuses_to_undo_paid_by_hand_on_an_imported_signup(client: Client):
+        reg = _signup(_offering(_instructor()), imported=True)
+        admin = _admin(client)
+        row = _owed_row(reg, paid_by_hand_at=NOW - timedelta(days=1), paid_by_hand_by=User.objects.get())
+        before = _frozen(row)
+        response = admin.post(reverse("billing_reconciliation_undo_paid", args=["class", reg.pk]))
+        assert response.status_code == 204
+        assert "not owed" in response.headers["HX-Trigger"]
+        assert _frozen(row) == before
+        with pytest.raises(ShareNotOwedError):
+            payouts.undo_paid_by_hand("class", reg.pk)
+        assert _frozen(row) == before
 
     def it_lists_the_imported_signup_and_its_subtotal_on_the_print_view(client: Client):
         _signup(_offering(_instructor()), imported=True, payer="Oldpayer")

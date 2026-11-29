@@ -2300,7 +2300,11 @@ class PayoutQuerySet(models.QuerySet["Payout"]):
         """What the Reconciliation tab flags: transfers Stripe rejected, still retrying or given up.
 
         A given up share the treasurer marked paid by hand (#1249) is settled, so it is not flagged.
+        Nor is a row on an old class site signup (#1003): that share is Not owed, so nothing about it
+        needs the treasurer.
         """
+        from classes.models import Registration
+
         return self.filter(
             Q(status=Payout.Status.FAILED)
             | Q(
@@ -2309,7 +2313,7 @@ class PayoutQuerySet(models.QuerySet["Payout"]):
                 paid_by_hand_at__isnull=True,
             )
             | Q(status=Payout.Status.PENDING, failure_reason=PAYOUT_LOOKUP_UNREACHABLE)
-        )
+        ).exclude(registration__in=Registration.objects.pre_cms())
 
 
 class Payout(models.Model):

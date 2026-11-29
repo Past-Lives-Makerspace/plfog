@@ -1254,11 +1254,22 @@ def undo_paid_by_hand(source_kind: str, source_pk: int) -> None:
 
     Raises:
         Payout.DoesNotExist: the line has no recorded share.
+        ShareNotOwedError: the line is an old class site signup (#1003), whose share is Not owed,
+            so it is never put in Owed now, as it is never marked paid by hand.
         ValueError: its share is not marked paid by hand.
         KeyError: ``source_kind`` is not a producer line kind.
     """
+    from classes.models import Registration
+
     with transaction.atomic():
         payout = Payout.objects.select_for_update(of=("self",)).get(**{_SOURCE_FIELDS[source_kind]: source_pk})
+        if (
+            payout.registration_id is not None
+            and Registration.objects.pre_cms().filter(pk=payout.registration_id).exists()
+        ):
+            raise ShareNotOwedError(
+                "A share of a signup paid on the old class site is not owed, so nothing was changed."
+            )
         payout.undo_paid_by_hand()
 
 

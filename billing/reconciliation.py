@@ -1582,9 +1582,10 @@ def _scoped_line_rows(result: ReconciliationResult, writer: Any) -> Iterator[str
 
     Written under the recipient rows after a blank row, so the CSV carries everything the page does:
     the lines, the lines paid earlier that fell due in these dates under their own heading, and Your
-    Share, which sums the lines as the page's tile does.
+    Share, which sums the lines as the page's tile does. An old class site signup (#1003) is left out
+    here: ``_pre_cms_rows`` lists it once, labelled, under its own section.
     """
-    sections = [("Transactions", result.lines)]
+    sections = [("Transactions", [line for line in result.lines if not line.pre_cms])]
     if result.due_earlier_lines:
         sections.append(("Paid Earlier, Fell Due in These Dates", result.due_earlier_lines))
     for title, lines in sections:
