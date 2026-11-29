@@ -17,6 +17,7 @@ from django.http import HttpRequest, HttpResponse
 from django.utils import timezone
 from django.utils.cache import patch_cache_control
 
+from classes.exports import _neutralise_formula
 from hub.admin_home import (
     CSV_HEADERS,
     PERMISSION_FILTERS,
@@ -65,5 +66,6 @@ def home_admin_csv(request: HttpRequest) -> HttpResponse:
     patch_cache_control(response, private=True, no_store=True)
     writer = csv.writer(response)
     writer.writerow(CSV_HEADERS)
-    writer.writerows(csv_rows(home))
+    # Names are what members typed: a cell a spreadsheet would run as a formula opens as text.
+    writer.writerows([_neutralise_formula(cell) for cell in row] for row in csv_rows(home))
     return response

@@ -8399,7 +8399,8 @@ def home(request: HttpRequest) -> HttpResponse:
     member = _get_member(request)
     tabs = home_tabs(request)
     tab = request.GET.get("tab", "")
-    home_tab = tab if tab in tabs else tabs[0]
+    # A tour (?tour=, Show Me Around and Help's Guided Tours) points at My Home's blocks, which the Admin tab lacks.
+    home_tab = "mine" if request.GET.get("tour") else (tab if tab in tabs else tabs[0])
     # The Spotlight messages ticker (#889, #935) shows to everyone who sees Home, linked to a membership or not.
     ctx = {
         **_get_hub_context(request),

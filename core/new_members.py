@@ -222,6 +222,7 @@ def new_member_rows_between(
     never_only: bool,
     now: datetime,
     airtable_only: bool = True,
+    limit: int | None = None,
 ) -> list[NewMemberRow]:
     """Members created from ``since`` up to (not including) ``until``, newest first, in a fixed number of queries.
 
@@ -232,6 +233,7 @@ def new_member_rows_between(
         now: The current time.
         airtable_only: Keep only members the Airtable pull brought in (the New Members tab). Home's
             Admin tab (#1360) lists every new member, so its card matches its New Members tile.
+        limit: The newest this many, or None for all of them.
     """
     from allauth.account.models import EmailAddress
 
@@ -256,6 +258,8 @@ def new_member_rows_between(
     )
     if never_only:
         members = members.filter(Q(user__isnull=True) | Q(user__last_login__isnull=True))
+    if limit is not None:
+        members = members[:limit]
     addressed = [(member, member.primary_email) for member in members]
     invites = _latest_login_invites(email for _member, email in addressed if email)
     taken = _addresses_owned_elsewhere(_provisioning_address(member) for member, _email in addressed)

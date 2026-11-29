@@ -24,6 +24,7 @@ from hub.admin_home import (
     dates_label,
     greeting,
     is_late,
+    trim_verb,
     versus_label,
 )
 from hub.growth import LAUNCH
@@ -117,6 +118,14 @@ def _every_job_ran(now: datetime | None = None) -> None:
         )
 
 
+def _syncs_on(settings: Any) -> None:
+    """Both event pushes on: Google needs the server's switch as well as Site Settings'."""
+    settings.GOOGLE_CALENDAR_SYNC_ENABLED = True
+    config = SiteConfiguration.load()
+    config.google_calendar_sync_enabled = config.discord_events_sync_enabled = True
+    config.save()
+
+
 def _health(html: str, key: str) -> tuple[str, str]:
     """A health row's state and its text."""
     row = _between(html, f'data-health="{key}"', "</li>")
@@ -173,6 +182,15 @@ def describe_the_tab_row():
             html = _home(client, query)
             assert "data-admin-home" not in html and "data-home-tab" not in html
 
+    def it_opens_my_home_for_a_tour(client: Client, admin: Member):
+        # The member tour's steps are My Home's blocks (core/tours.py's entry URL, Show Me Around).
+        html = _home(client, "?tour=member-welcome")
+        assert "data-admin-home" not in html and 'aria-current="page" data-home-tab="mine"' in html
+
+    def it_leaves_show_me_around_off_the_admin_tab(client: Client, admin: Member):
+        assert "?tour=member-welcome" not in _between(_home(client), "data-home-utility", "data-home-tabs")
+        assert 'href="?tour=member-welcome"' in _home(client, "?tab=mine")
+
     def it_falls_back_to_the_default_tab_for_an_unknown_one(client: Client, admin: Member):
         assert "data-admin-home" in _home(client, "?tab=nonsense")
 
@@ -224,7 +242,7 @@ def describe_the_period():
             "1",
         ]
         assert "Zyrtle" in _between(html, "data-admin-new-members", "</table>")
-        assert "Granted Tour Guide to" in _between(html, "data-admin-permission-lines", "</ul>")
+        assert "</span>Tour Guide to" in _between(html, "data-admin-permission-lines", "</ul>")
         # The same days, a week later, hold none of it.
         later = f"?tab=admin&range=custom&date_from={start + timedelta(days=7)}&date_to={start + timedelta(days=10)}"
         assert _value(_home(client, later), "new_members") == "0"
@@ -345,8 +363,11 @@ def describe_the_permission_changes_card():
     def it_lists_the_rows_newest_first_with_who_did_it(client: Client, changes: Member):
         lines = _between(_home(client), "data-admin-permission-lines", "</ul>")
         assert lines.index("made themselves a Tour Guide") < lines.index("as lead of Ceramics")
-        assert lines.index("as lead of Ceramics") < lines.index("Granted Billing Administrator to")
+        assert lines.index("as lead of Ceramics") < lines.index("Billing Administrator to")
         assert "by Felix" in lines
+        # The tag says Granted or Removed; the line never says it twice (Felix, #1360).
+        assert "Granted</span>Granted" not in lines and "Removed</span>Removed" not in lines
+        assert "Removed</span>Removed Mel" not in lines and "</span>Mel Mason as lead of Ceramics" in lines
         # Their own choice names nobody else.
         own = _between(lines, 'data-permission-change="granted">', "</li>")
         assert "made themselves" in own and "by " not in own
@@ -377,16 +398,28 @@ def describe_the_permission_changes_card():
         assert _between(html, "data-admin-permission-lines", "</ul>").count("<li") == 10
         assert "Showing the newest 10 of 12." in html
 
+    @pytest.mark.parametrize(
+        ("headline", "change", "trimmed"),
+        [
+            ("Granted Tour Guide to Robin", "granted", "Tour Guide to Robin"),
+            ("Removed Admin from Taylor", "removed", "Admin from Taylor"),
+            ("Made Jay lead of Ceramics", "granted", "Made Jay lead of Ceramics"),
+            ("Added Sam to Jewelry staff as Treasurer", "granted", "Added Sam to Jewelry staff as Treasurer"),
+            ("Mel made themselves a Tour Guide", "granted", "Mel made themselves a Tour Guide"),
+            ("Granted Tour Guide to Robin", "", "Granted Tour Guide to Robin"),
+        ],
+    )
+    def it_drops_only_the_verb_the_tag_says(headline: str, change: str, trimmed: str):
+        assert trim_verb(headline, change) == trimmed
+
     def it_links_the_activity_feed_filtered_to_permissions(client: Client, admin: Member):
         assert f'href="{reverse("manage_activity")}?category=permissions"' in _home(client)
 
 
 def describe_system_health():
-    def it_reads_ok_on_every_row_when_nothing_is_wrong(client: Client, admin: Member):
+    def it_reads_ok_on_every_row_when_nothing_is_wrong(client: Client, admin: Member, settings: Any):
         _every_job_ran()
-        config = SiteConfiguration.load()
-        config.google_calendar_sync_enabled = config.discord_events_sync_enabled = True
-        config.save()
+        _syncs_on(settings)
         html = _home(client)
         for key in ("tasks", "emails", "jobs", "google", "discord", "airtable"):
             assert _health(html, key)[0] == "ok", key
@@ -412,6 +445,29 @@ def describe_system_health():
         task("READY")
         task("READY")
         assert _health(_home(client), "tasks") == ("problem", "1 failed in 24 hours · 2 waiting")
+
+    def it_turns_red_on_check_task_queues_rule(client: Client, admin: Member):
+        from django_tasks_db.models import DBTaskResult
+
+        hours_ago = timezone.now() - timedelta(hours=2)
+        late = DBTaskResult.objects.create(
+            task_path="core.tasks.anything",
+            args_kwargs={"args": [], "kwargs": {}},
+            backend_name="default",
+            status="READY",
+        )
+        DBTaskResult.objects.filter(pk=late.pk).update(enqueued_at=hours_ago)
+        DBTaskResult.objects.create(
+            task_path="core.tasks.other",
+            args_kwargs={"args": [], "kwargs": {}},
+            backend_name="default",
+            status="RUNNING",
+            started_at=hours_ago,
+        )
+        assert _health(_home(client), "tasks") == (
+            "problem",
+            "1 due over an hour ago · 1 running over an hour · 1 waiting",
+        )
 
     def it_counts_failed_sends_in_the_last_24_hours(client: Client, admin: Member):
         def email(status: str, hours_ago: int) -> None:
@@ -450,32 +506,42 @@ def describe_system_health():
         assert _health(html, "google") == ("off", "Off")
         assert _health(html, "discord") == ("off", "Off")
 
-    def it_counts_events_with_a_sync_error_and_waiting_to_push(client: Client, admin: Member):
-        config = SiteConfiguration.load()
-        config.google_calendar_sync_enabled = config.discord_events_sync_enabled = True
-        config.save()
+    def it_counts_events_with_a_sync_error_and_waiting_too_long(client: Client, admin: Member, settings: Any):
+        _syncs_on(settings)
         failed, waiting, other = CommunityEventFactory(), CommunityEventFactory(), CommunityEventFactory()
+        old = timezone.now() - timedelta(minutes=20)
         CommunityEvent.objects.filter(pk=failed.pk).update(
             sync_state=CommunityEvent.SyncState.FAILED, sync_error="Google said no"
         )
-        CommunityEvent.objects.filter(pk=waiting.pk).update(sync_state=CommunityEvent.SyncState.PENDING, sync_error="")
+        CommunityEvent.objects.filter(pk=waiting.pk).update(
+            sync_state=CommunityEvent.SyncState.PENDING, sync_error="", updated_at=old
+        )
         CommunityEvent.objects.filter(pk=other.pk).update(sync_state=CommunityEvent.SyncState.SYNCED, sync_error="")
         CommunityEvent.objects.update(discord_sync_state=CommunityEvent.SyncState.SYNCED, discord_sync_error="")
         CommunityEvent.objects.filter(pk=other.pk).update(discord_sync_state=CommunityEvent.SyncState.FAILED)
         html = _home(client)
-        assert _health(html, "google") == ("problem", "1 event with a sync error · 1 event waiting to push")
+        assert _health(html, "google") == ("problem", "1 event with a sync error · 1 event waiting over 15 minutes")
         assert _health(html, "discord") == ("problem", "1 event with a sync error")
 
-    def it_says_waiting_alone_when_nothing_failed(client: Client, admin: Member):
-        config = SiteConfiguration.load()
-        config.discord_events_sync_enabled = True
-        config.save()
-        for _ in range(2):
+    def it_keeps_a_push_in_flight_green(client: Client, admin: Member, settings: Any):
+        _syncs_on(settings)
+        CommunityEvent.objects.update(sync_state=CommunityEvent.SyncState.SYNCED)
+        for minutes in (2, 20):
             event = CommunityEventFactory()
             CommunityEvent.objects.filter(pk=event.pk).update(
-                discord_sync_state=CommunityEvent.SyncState.PENDING, discord_sync_error=""
+                discord_sync_state=CommunityEvent.SyncState.PENDING,
+                discord_sync_error="",
+                updated_at=timezone.now() - timedelta(minutes=minutes),
             )
-        assert _health(_home(client), "discord") == ("problem", "2 events waiting to push")
+        html = _home(client)
+        assert _health(html, "discord") == ("problem", "1 event waiting over 15 minutes")
+        CommunityEvent.objects.filter(updated_at__lt=timezone.now() - timedelta(minutes=10)).delete()
+        assert _health(_home(client), "discord") == ("ok", "OK · on, 1 pushing now")
+
+    def it_reads_google_off_without_the_servers_switch(client: Client, admin: Member, settings: Any):
+        _syncs_on(settings)
+        settings.GOOGLE_CALENDAR_SYNC_ENABLED = False
+        assert _health(_home(client), "google") == ("off", "Off")
 
     @pytest.mark.parametrize(
         ("status", "hours_ago", "starts"),
@@ -499,6 +565,10 @@ def describe_system_health():
 
     def it_flags_an_airtable_pull_that_never_ran(client: Client, admin: Member):
         assert _health(_home(client), "airtable") == ("problem", "Never ran")
+
+    def it_reads_a_paused_airtable_pull_as_paused(client: Client, admin: Member):
+        ScheduledJobState.objects.set_enabled("airtable_pull", False)
+        assert _health(_home(client), "airtable") == ("off", "Paused")
 
 
 def describe_is_late():
@@ -603,10 +673,20 @@ def describe_the_csv():
         assert tiles["Permission Changes"][4].endswith("; 12 granted, 0 removed")
         sections = [row[0] for row in rows]
         assert sections.count("Permission Changes") == 12  # every row, not the card's ten
+        assert all(not row[2].startswith("Granted ") for row in rows if row[0] == "Permission Changes")
         assert sections.count("System Health") == 6
         (new_member,) = [row for row in rows if row[0] == "New Members" and row[2] == "Mellow (Mel Mason)"]
         assert new_member[3] == "Not yet"
         assert any(row[0] == "Latest Activity" and row[2] == "Joined a guild" for row in rows)
+
+    def it_opens_a_formula_in_a_name_as_text(client: Client, admin: Member):
+        sneaky = MemberFactory(preferred_name="", full_legal_name='=HYPERLINK("http://evil.example","x")')
+        _stamp(sneaky, "created_at", _noon(1))
+        _permission(sneaky, GRANTED, by=admin.user, when=_noon(1))
+        rows = _rows(client.get(CSV_URL))
+        names = [row[2] for row in rows if row[0] in ("New Members", "Permission Changes")]
+        assert '\'=HYPERLINK("http://evil.example","x")' in names
+        assert not any(cell.startswith(("=", "+", "-", "@")) for row in rows for cell in row)
 
     def it_links_the_csv_for_the_period_on_the_page(client: Client, admin: Member):
         html = _home(client, "?range=90")

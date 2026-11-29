@@ -319,8 +319,9 @@
         <button type="button" class="pl-btn pl-btn--ghost pl-btn--sm pl-poll-home__toggle" aria-expanded="true" aria-controls="home-poll-body" onclick="window.plHomePoll.toggle(this.closest('[data-poll-home]'))" data-poll-toggle><span data-poll-toggle-label>Hide</span><svg aria-hidden="true" viewBox="0 0 16 16" width="14" height="14"><path d="M3.5 10 8 5.5 12.5 10" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
     </div>
     <div class="pl-poll-home__body" id="home-poll-body" data-poll-body>
+        {# A plain vote lands back on My Home, where this card is, not an admin's Admin tab (#1360). #}
         {% url 'hub_home' as home_url %}
-        {% include "polls/partials/_poll_card.html" with card=home_poll variant="home" next_url=home_url %}
+        {% include "polls/partials/_poll_card.html" with card=home_poll variant="home" next_url=home_url|add:"?tab=mine" %}
         <a href="{% url 'polls:index' %}" class="pl-home-block__more pl-poll-home__more" data-poll-past-link>See Past Polls →</a>
     </div>
 </section>

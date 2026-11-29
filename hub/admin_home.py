@@ -310,9 +310,18 @@ def _metric_tile(key: str, slot: int, icon: str, rng: DateRange) -> Tile:
     return Tile(key, slot, icon, metric.label, counts["now"], _change(counts, rng))
 
 
+def _span(rng: DateRange) -> Q:
+    """Rows from the first day either range counts to the period's last: an index range, so no count scans every row ever."""
+    from hub.growth import _midnight
+
+    first = rng.previous.start if rng.previous is not None else rng.start
+    return Q(created_at__gte=_midnight(first), created_at__lt=_midnight(rng.end + timedelta(days=1)))
+
+
 def _sign_in_tile(rng: DateRange) -> Tile:
     """Distinct people with a LOGIN row in each range: two sign ins by one member count once. One query."""
-    counts = SiteActivity.objects.filter(kind=SiteActivity.Kind.LOGIN, actor__isnull=False).aggregate(
+    rows = SiteActivity.objects.filter(_span(rng), kind=SiteActivity.Kind.LOGIN, actor__isnull=False)
+    counts = rows.aggregate(
         **{name: Count("actor", distinct=True, filter=r.q("created_at")) for name, r in _ranges(rng).items()}
     )
     return Tile("signed_in", 2, "login", "Members Signed In", counts["now"], _change(counts, rng))
@@ -320,7 +329,7 @@ def _sign_in_tile(rng: DateRange) -> Tile:
 
 def _permission_counts(rng: DateRange) -> dict[str, int]:
     """Granted and removed rows in the period, and all of them in the period before. One query."""
-    rows = SiteActivity.objects.filter(kind__in=_PERMISSION_KINDS)
+    rows = SiteActivity.objects.filter(_span(rng), kind__in=_PERMISSION_KINDS)
     window = rng.q("created_at")
     counts: dict[str, Any] = {
         "granted": Count("pk", filter=window & Q(kind=SiteActivity.Kind.PERMISSION_GRANTED)),
@@ -357,15 +366,28 @@ def _permission_lines(rng: DateRange, permissions: PermissionFilter, limit: int 
     rows = feed_queryset().filter(rng.q("created_at"), kind__in=kinds).order_by("-created_at", "-pk")
     page = list(rows[:limit] if limit is not None else rows)
     prime_replaced(page)
-    return [
-        PermissionLine(
-            when=row.created_at,
-            change=str(row.payload.get("change", "")),
-            headline=row.line.headline,
-            by="" if row.payload.get("self_serve") else row.by,
+    lines = []
+    for row in page:
+        change = str(row.payload.get("change", ""))
+        lines.append(
+            PermissionLine(
+                when=row.created_at,
+                change=change,
+                headline=trim_verb(row.line.headline, change),
+                by="" if row.payload.get("self_serve") else row.by,
+            )
         )
-        for row in page
-    ]
+    return lines
+
+
+def trim_verb(headline: str, change: str) -> str:
+    """The headline without the verb its Granted or Removed tag already says (Felix): "Tour Guide to Robin".
+
+    Only a headline that opens with that very word loses it; "Made Jay lead of Ceramics", "Added Sam to
+    Jewelry staff" and "Mel made themselves a Tour Guide" keep their wording.
+    """
+    verb = {"granted": "Granted", "removed": "Removed"}.get(change, "")
+    return headline.removeprefix(f"{verb} ") if verb else headline
 
 
 def _activity_lines(rng: DateRange, limit: int) -> list[ActivityLine]:
@@ -383,14 +405,16 @@ def _new_members(rng: DateRange, now: datetime, limit: int | None) -> tuple[list
     from core.new_members import new_member_rows_between
     from hub.growth import _midnight
 
-    rows = new_member_rows_between(
-        _midnight(rng.start), _midnight(rng.end + timedelta(days=1)), never_only=False, now=now, airtable_only=False
-    )
-    shown = rows[:limit] if limit is not None else rows
+    from membership.models import Member
+
+    since, until = _midnight(rng.start), _midnight(rng.end + timedelta(days=1))
+    # The same rows the tile counts (growth's new_members, every Member by created_at), so the two agree.
+    total = Member.objects.filter(created_at__gte=since, created_at__lt=until).count()
+    rows = new_member_rows_between(since, until, never_only=False, now=now, airtable_only=False, limit=limit)
     return [
         NewMemberLine(name=row.member.staff_label, joined=row.member.created_at, signed_in=row.last_login is not None)
-        for row in shown
-    ], len(rows)
+        for row in rows
+    ], total
 
 
 # ---------------------------------------------------------------------------
@@ -426,13 +450,22 @@ def _task_queue_row(now: datetime) -> HealthRow:
 
     from core.scheduled_jobs import failed_tasks_path
 
+    from core.tasks import stuck_task_counts
+
     failed = DBTaskResult.objects.failed().filter(finished_at__gte=now - timedelta(hours=24)).count()
     waiting = DBTaskResult.objects.ready().count()
-    waiting_text = f"{waiting:,} waiting"
+    # check_task_queue's own rule, so this row and the job that alerts never disagree.
+    stuck_waiting, stuck_running = stuck_task_counts(now)
+    problems = []
     if failed:
-        return HealthRow(
-            "tasks", "Task queue", False, f"{failed:,} failed in 24 hours · {waiting_text}", failed_tasks_path()
-        )
+        problems.append(f"{failed:,} failed in 24 hours")
+    if stuck_waiting:
+        problems.append(f"{stuck_waiting:,} due over an hour ago")
+    if stuck_running:
+        problems.append(f"{stuck_running:,} running over an hour")
+    waiting_text = f"{waiting:,} waiting"
+    if problems:
+        return HealthRow("tasks", "Task queue", False, " · ".join([*problems, waiting_text]), failed_tasks_path())
     return HealthRow("tasks", "Task queue", True, f"OK · {waiting_text}", failed_tasks_path())
 
 
@@ -460,10 +493,10 @@ def _enabled_jobs() -> list[tuple[ScheduledJob, str]]:
     return [(job, job.cadence_from(cadences)) for job in SCHEDULED_JOBS if states.get(job.key, job.default_enabled)]
 
 
-def _jobs_row(runs: dict[str, ScheduledTaskRun], now: datetime) -> HealthRow:
+def _jobs_row(jobs: list[tuple[ScheduledJob, str]], runs: dict[str, ScheduledTaskRun], now: datetime) -> HealthRow:
     from core.scheduled_jobs import automations_path
 
-    late = [job.name for job, cadence in _enabled_jobs() if is_late(runs.get(job.key), cadence, now)]
+    late = [job.name for job, cadence in jobs if is_late(runs.get(job.key), cadence, now)]
     if not late:
         return HealthRow("jobs", "Scheduled jobs", True, "OK · all ran on time", automations_path())
     names = ", ".join(late[:_LATE_NAMES_SHOWN])
@@ -471,8 +504,12 @@ def _jobs_row(runs: dict[str, ScheduledTaskRun], now: datetime) -> HealthRow:
     return HealthRow("jobs", "Scheduled jobs", False, f"{len(late)} late: {names}{more}", automations_path())
 
 
-def _sync_row(key: str, label: str, on: bool, pending: Any) -> HealthRow:
-    """A push switch and its retry set: events with a sync error, and events waiting to push."""
+#: A push waits this long before its row turns red: a save pushes on commit, so a fresh PENDING is a push in flight.
+PUSH_STALE_AFTER = timedelta(minutes=15)
+
+
+def _sync_row(key: str, label: str, on: bool, pending: Any, now: datetime) -> HealthRow:
+    """A push switch and its retry set: events with a sync error, and events left waiting to push."""
     from membership.models import CommunityEvent
 
     url = reverse("hub_admin_events")
@@ -481,23 +518,32 @@ def _sync_row(key: str, label: str, on: bool, pending: Any) -> HealthRow:
     state = "sync_state" if key == "google" else "discord_sync_state"
     error = "sync_error" if key == "google" else "discord_sync_error"
     failed = Q(**{state: CommunityEvent.SyncState.FAILED}) | ~Q(**{error: ""})
-    counts = pending.aggregate(failed=Count("pk", filter=failed), waiting=Count("pk", filter=~failed))
+    stale = Q(updated_at__lt=now - PUSH_STALE_AFTER)
+    counts = pending.aggregate(
+        failed=Count("pk", filter=failed),
+        stale=Count("pk", filter=~failed & stale),
+        fresh=Count("pk", filter=~failed & ~stale),
+    )
     parts = []
     if counts["failed"]:
         parts.append(_plural(counts["failed"], "event with a sync error", "events with a sync error"))
-    if counts["waiting"]:
-        parts.append(_plural(counts["waiting"], "event waiting to push", "events waiting to push"))
-    if not parts:
-        return HealthRow(key, label, True, "OK · on, nothing waiting", url)
-    return HealthRow(key, label, False, " · ".join(parts), url)
+    if counts["stale"]:
+        parts.append(_plural(counts["stale"], "event waiting over 15 minutes", "events waiting over 15 minutes"))
+    if parts:
+        return HealthRow(key, label, False, " · ".join(parts), url)
+    if counts["fresh"]:
+        return HealthRow(key, label, True, f"OK · on, {counts['fresh']:,} pushing now", url)
+    return HealthRow(key, label, True, "OK · on, nothing waiting", url)
 
 
-def _airtable_row(runs: dict[str, ScheduledTaskRun], now: datetime) -> HealthRow:
+def _airtable_row(runs: dict[str, ScheduledTaskRun], now: datetime, *, enabled: bool) -> HealthRow:
     from core.new_members import AIRTABLE_PULL_JOB, local_when
     from core.scheduled_jobs import automations_path
 
     run = runs.get(AIRTABLE_PULL_JOB)
     url = automations_path()
+    if not enabled:
+        return HealthRow("airtable", "Airtable pull", True, "Paused", url, off=True)
     if run is None:
         return HealthRow("airtable", "Airtable pull", False, "Never ran", url)
     when = local_when(run.started_at)
@@ -515,22 +561,26 @@ def system_health(now: datetime) -> list[HealthRow]:
     from core.models import ScheduledTaskRun, SiteConfiguration
     from membership.models import CommunityEvent
 
+    from core.new_members import AIRTABLE_PULL_JOB
+    from hub.views import _google_sync_enabled
+
     runs = ScheduledTaskRun.objects.latest_per_task()
     config = SiteConfiguration.load()
+    jobs = _enabled_jobs()
     return [
         _task_queue_row(now),
         _email_row(now),
-        _jobs_row(runs, now),
-        _sync_row(
-            "google", "Google Calendar sync", config.google_calendar_sync_enabled, CommunityEvent.objects.needs_push()
-        ),
+        _jobs_row(jobs, runs, now),
+        # On only when it really pushes: the server's switch and Site Settings' both (the badges' own rule).
+        _sync_row("google", "Google Calendar sync", _google_sync_enabled(), CommunityEvent.objects.needs_push(), now),
         _sync_row(
             "discord",
             "Discord event sync",
             config.discord_events_sync_enabled,
             CommunityEvent.objects.needs_discord_push(),
+            now,
         ),
-        _airtable_row(runs, now),
+        _airtable_row(runs, now, enabled=any(job.key == AIRTABLE_PULL_JOB for job, _cadence in jobs)),
     ]
 
 

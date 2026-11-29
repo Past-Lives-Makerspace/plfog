@@ -19,14 +19,10 @@ from datetime import timedelta
 from typing import Any
 
 from django.core.management.base import BaseCommand, CommandError
-from django.db.models import Case, F, When
-from django.db.models.functions import Greatest
 from django.utils import timezone
-from django_tasks_db.models import DBTaskResult, get_date_max
 
-from core.tasks import abandon_stuck_tasks, alert_unreported_failures
+from core.tasks import abandon_stuck_tasks, alert_unreported_failures, stuck_task_counts
 
-STUCK_AFTER = timedelta(hours=1)
 FAILURES_LOOK_BACK = timedelta(days=1)
 
 
@@ -42,21 +38,7 @@ class Command(BaseCommand):
         if alerted:
             self.stdout.write(f"Checked the failure alert for {', '.join(alerted)}.")
 
-        cutoff = now - STUCK_AFTER
-        # Due when enqueued, or at run_after for a delayed task; the package stores "no delay"
-        # as a far future run_after, which must not count.
-        waiting = (
-            DBTaskResult.objects.ready()
-            .annotate(
-                due_at=Case(
-                    When(run_after=get_date_max(), then=F("enqueued_at")),
-                    default=Greatest("enqueued_at", "run_after"),
-                )
-            )
-            .filter(due_at__lt=cutoff)
-            .count()
-        )
-        running = DBTaskResult.objects.running().filter(started_at__lt=cutoff).count()
+        waiting, running = stuck_task_counts(now)
         problems = []
         if waiting:
             problems.append(f"{waiting} background task(s) waited over an hour; is the db_worker service running?")
