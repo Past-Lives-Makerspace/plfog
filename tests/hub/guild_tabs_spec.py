@@ -186,6 +186,10 @@ def describe_guild_gallery_tab():
         # The tab button and its own panel are both present.
         assert b">Gallery</button>" in body
         assert b"section === 'gallery'" in body
+        # A photo opens the shared photo viewer (#1364), drawn once by hub/base.html; the old lightbox is gone.
+        image = GuildImage.objects.get(guild=guild)
+        assert f'data-photo-viewer="[&quot;{image.image.url}&quot;]" data-photo-index="0"'.encode() in body
+        assert body.count(b"data-photo-viewer-box") == 1 and b"pl-guild-lightbox" not in body
 
     def it_omits_the_gallery_tab_and_panel_when_no_images(client: Client):
         _member("g2")

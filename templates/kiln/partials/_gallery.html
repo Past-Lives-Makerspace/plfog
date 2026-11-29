@@ -1,12 +1,17 @@
-{# A ticket's photos: the cover large, the others as a strip that swaps it. Expects ticket and photos. #}
+{% comment %}
+A ticket's photos: the cover large, the others as a strip that swaps it. Expects ticket and photos.
+Tapping the large photo opens the shared photo viewer (#1364) on whichever photo it shows, full size,
+with Previous and Next through every photo; a strip tap moves the viewer's start index with it.
+{% endcomment %}
+{% load photo_viewer %}
 {% if photos %}
 {% with cover=ticket.cover_photo %}
 <div class="hub-card" x-data="{ main: '{{ cover.image.url|escapejs }}' }">
-    <div class="pl-kiln-gallery__main"><img :src="main" src="{{ cover.image.url }}" alt="Photo of ticket {{ ticket.pk }}"></div>
+    <button type="button" class="pl-kiln-gallery__main" x-ref="main" {% photo_viewer photos cover %} aria-label="Open the photo full screen" data-kiln-gallery-main><img :src="main" src="{{ cover.image.url }}" alt="Photo of ticket {{ ticket.pk }}">{% include "components/photo_zoom.html" %}</button>
     {% if photos|length > 1 %}
     <div class="pl-kiln-gallery__strip">
         {% for photo in photos %}
-        <button type="button" @click="main = '{{ photo.image.url|escapejs }}'" :aria-current="main === '{{ photo.image.url|escapejs }}' ? 'true' : 'false'" aria-label="Photo {{ forloop.counter }}{% if photo.is_cover %}, cover{% endif %}"><img src="{{ photo.tile.url }}" alt=""></button>
+        <button type="button" @click="main = '{{ photo.image.url|escapejs }}'; $refs.main.dataset.photoIndex = '{{ forloop.counter0 }}'" :aria-current="main === '{{ photo.image.url|escapejs }}' ? 'true' : 'false'" aria-label="Photo {{ forloop.counter }}{% if photo.is_cover %}, cover{% endif %}"><img src="{{ photo.tile.url }}" alt=""></button>
         {% endfor %}
     </div>
     {% endif %}

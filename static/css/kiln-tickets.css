@@ -304,8 +304,6 @@ a.pl-kiln-row__title { color: var(--hub-link); text-decoration: none; }
    the thread. */
 .pl-kiln-unload__photo img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .pl-kiln-unload__main:has(input:focus-visible) { outline: 3px solid var(--hub-blue); outline-offset: 2px; border-radius: 10px; }
-.pl-kiln-unload__main--link { grid-template-columns: 72px 1fr; color: var(--hub-text); text-decoration: none; }
-@media (min-width: 769px) { .pl-kiln-unload__main--link { grid-template-columns: 96px 1fr; } }
 .pl-kiln-unload__note { display: block; margin-top: 0.35rem; font-size: 0.85rem; line-height: 1.45; }
 .pl-kiln-except .pl-kiln-q__label { margin: 0.75rem 0 0.5rem; }
 .pl-kiln-actionbar__line { display: block; }
@@ -364,3 +362,29 @@ a.pl-kiln-row__title { color: var(--hub-link); text-decoration: none; }
 .pl-kiln-photopick .pl-kiln-q__hint { display: block; margin-top: 0.5rem; }
 .pl-kiln-photopick .pl-field-error { margin-top: 0.5rem; }
 .pl-kiln-photopick .pl-field-error[hidden] { display: none; }
+
+/* ---- Photos open the photo viewer (#1364, components.css .pl-photo-viewer) ----
+   A photo that is itself the viewer's button (the detail page's large photo, a My Tickets cover, a
+   firing row's photo, a message photo) loses the button chrome and wears the magnifier badge. Where
+   a tap on the photo already ticks something (Load the Kiln, Unload), the magnifier is the button. */
+.pl-kiln-gallery__main, .pl-kiln-row__photo--zoom, .pl-kiln-unload__photo--zoom, .pl-kiln-msg__photo { position: relative; display: block; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: zoom-in; }
+.pl-kiln-gallery__main { width: 100%; }
+.pl-kiln-gallery__main .pl-photo-zoom { right: 0.6rem; bottom: 0.6rem; width: 40px; height: 40px; }
+.pl-kiln-gallery__main .pl-photo-zoom svg { width: 22px; height: 22px; }
+.pl-kiln-row__photo--zoom img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.pl-photo-zoom--sm { right: 0.25rem; bottom: 0.25rem; width: 24px; height: 24px; }
+.pl-photo-zoom--sm svg { width: 14px; height: 14px; }
+.pl-kiln-msg__photo { border: 1px solid var(--hub-border-strong); }
+.pl-kiln-gallery__main:focus-visible, .pl-kiln-row__photo--zoom:focus-visible, .pl-kiln-unload__photo--zoom:focus-visible, .pl-kiln-msg__photo:focus-visible { outline: 3px solid var(--hub-blue); outline-offset: 2px; }
+.pl-kiln-tile__photo .pl-kiln-tile__zoom { left: 0.45rem; top: 0.45rem; right: auto; bottom: auto; width: 34px; height: 34px; border-width: 2px; border-color: #F4EFDD; background: rgba(10, 11, 16, 0.45); }
+.pl-kiln-unload__photo { position: relative; }
+/* Unload's photo is 72px and a tap on it unticks the row, as it always has: the magnifier stays in
+   the corner, its tap target 34px, so the middle of the photo still ticks and unticks. */
+.pl-kiln-unload__photo .pl-photo-zoom { right: 3px; bottom: 3px; width: 26px; height: 26px; }
+.pl-kiln-unload__photo .pl-photo-zoom svg { width: 14px; height: 14px; }
+.pl-kiln-unload__photo button.pl-photo-zoom::before { inset: -4px; }
+/* A firing's row: the photo opens the viewer and the words are the link to the ticket, side by side. */
+.pl-kiln-unload__main--split { grid-template-columns: 72px 1fr; cursor: default; }
+@media (min-width: 769px) { .pl-kiln-unload__main--split { grid-template-columns: 96px 1fr; } }
+.pl-kiln-unload__main--link { display: block; align-self: stretch; padding: 0.25rem 0; color: var(--hub-text); text-decoration: none; }
+.pl-kiln-unload__main--link:focus-visible { outline: 3px solid var(--hub-blue); outline-offset: 2px; border-radius: 6px; }

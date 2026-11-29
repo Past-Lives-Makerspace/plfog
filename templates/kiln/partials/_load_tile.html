@@ -1,8 +1,10 @@
 {% comment %}
 One waiting ticket on Load the Kiln (#691): a big tap target. The whole tile is the label of its
 checkbox; a ticked tile shows a check and the word Loaded, never color alone. A tile of the other
-firing type is disabled. Expects ticket and firing_type (the server's first choice).
+firing type is disabled. The magnifier on the photo opens the photo viewer on the ticket's photos
+(#1364); a button inside the label never ticks the box. Expects ticket and firing_type.
 {% endcomment %}
+{% load photo_viewer %}
 {% with flags=ticket.open_flags cover=ticket.cover_photo %}
 <label class="pl-kiln-tile{% if flags.0.is_loud %} pl-kiln-tile--loud{% elif flags %} pl-kiln-tile--flagged{% endif %}" data-tile data-ticket="{{ ticket.pk }}" data-type="{{ ticket.firing_type }}"
        x-show="(show === 'all' || show === '{{ ticket.firing_type }}') && (!flaggedOnly || {{ flags|yesno:'true,false' }})">
@@ -15,6 +17,7 @@ firing type is disabled. Expects ticket and firing_type (the server's first choi
         <span class="pl-kiln-tile__qty">{{ ticket.pieces_label }}</span>
         {% with count=ticket.photos.all|length %}{% if count > 1 %}<span class="pl-kiln-tile__dots" aria-label="{{ count }} photos">{% for photo in ticket.photos.all|slice:":5" %}<i></i>{% endfor %}</span>{% endif %}{% endwith %}
         <span class="pl-kiln-tile__check" aria-hidden="true"><svg class="pl-kiln-ico"><use href="#kiln-i-check"/></svg></span>
+        {% if cover %}{% photo_viewer ticket.photos.all cover as viewer %}{% with pk_text=ticket.pk|stringformat:"s" %}{% include "components/photo_zoom.html" with zoom_label="See the photos of ticket "|add:pk_text|add:" full screen" zoom_class="pl-kiln-tile__zoom" %}{% endwith %}{% endif %}
     </span>
     <span class="pl-kiln-tile__body">
         <span class="pl-kiln-tile__who">{{ ticket.maker_name }}{% if ticket.maker_type == "student" %} · {{ ticket.get_maker_type_display }}{% endif %}</span>
