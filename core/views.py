@@ -10,7 +10,6 @@ from django.contrib.admin.views.decorators import staff_member_required
 from django.contrib.auth import login
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.models import User
-from django.contrib.contenttypes.prefetch import GenericPrefetch
 from django.core.paginator import Paginator
 from django.db.models import Q
 from django.http import Http404, HttpRequest, HttpResponse, HttpResponseRedirect, JsonResponse
@@ -37,7 +36,7 @@ from allauth.account.internal.stagekit import clear_login
 
 from .forms import FindAccountForm, NewsletterSignupForm
 from .member_lockout import lockout_message, lockout_reason
-from .models import FcmDevice, PushSubscription, SiteActivity, TransactionalEmailLog
+from .models import FcmDevice, PushSubscription, TransactionalEmailLog
 
 logger = logging.getLogger(__name__)
 
@@ -663,15 +662,14 @@ _ACTIVITY_TAB_FOR_TARGET = {"activity.email-search": "emails", "activity.new-mem
 @staff_member_required
 def site_activity(request: HttpRequest) -> HttpResponse:
     """Staff dashboard: a site-wide event feed, an email audit log, the Email Queue (#894) and New Members (#1115)."""
-    from core.activity_feed_filters import ActivityFeedFilterForm
+    from core.activity_feed_filters import ActivityFeedFilterForm, feed_queryset
     from core.activity_feed_filters import count_line as feed_count_line
     from core.email_log_filters import EmailLogFilterForm, count_line, type_choices
     from core.new_members import NewMembersFilterForm, look_up, new_member_rows
     from core.new_members import count_line as new_members_count_line
     from core.new_members import empty_message as new_members_empty_message
     from core.services.email_queue import DigestQueue, sent_digests
-    from classes.models import Registration
-    from membership.models import EquipmentReservation, OrientationBooking, SpaceRequest
+    from membership.permission_grants import prime_replaced
 
     # The tab lands inside an Alpine expression, where the browser decodes Django's escaping
     # before Alpine evaluates it, so only a known tab name may reach the template.
@@ -681,29 +679,10 @@ def site_activity(request: HttpRequest) -> HttpResponse:
     now = timezone.now()
 
     feed_filters = ActivityFeedFilterForm(request.GET)
-    # The feed names each row's person (SiteActivity.who): the actor's member, or a
-    # registration target's registrant, so both are fetched with the page. An orientation
-    # booking or space request words its own row (SiteActivity.line), so each comes with what
-    # that reads: its member and orientation, its thread for a request's note, its space; a
-    # reservation its member and equipment, a seat its class (#1330).
-    activities = feed_filters.filter(
-        SiteActivity.objects.exclude(SiteActivity.stray_rows()).select_related(
-            "actor__member", "target_ct", "email_log"
-        )
-    ).prefetch_related(
-        GenericPrefetch(
-            "target",
-            [
-                OrientationBooking.objects.select_related(
-                    "member", "orientation_type__guild", "orientation_type__equipment"
-                ).prefetch_related("messages"),
-                SpaceRequest.objects.select_related("requester", "space"),
-                EquipmentReservation.objects.select_related("member", "equipment"),
-                Registration.objects.select_related("class_offering"),
-            ],
-        )
-    )
+    activities = feed_filters.filter(feed_queryset())
     feed_page = Paginator(activities, 50).get_page(request.GET.get("page"))
+    # A lead row names the lead it replaced; one query reads them all for the page (#1361).
+    prime_replaced(feed_page)
 
     email_filters = EmailLogFilterForm(request.GET)
     emails = email_filters.filter(TransactionalEmailLog.objects.all())

@@ -397,7 +397,7 @@ def describe_hub_home_view():
             user.member.save(update_fields=["fog_role"])
             client.login(username="admhome", password="pass")
 
-            response = client.get(reverse("hub_home"))
+            response = client.get(reverse("hub_home") + "?tab=mine")
 
             content = response.content.decode()
             assert '<span class="pl-quicklink__label">Admin Tools' in content

@@ -18,6 +18,7 @@ from django.contrib.auth.models import User
 from django.core import mail
 from django.test import Client, RequestFactory
 from django.urls import reverse
+from django.utils.html import escape
 
 from core.models import Notification, SiteActivity
 from hub.context_processors import _tours_nav
@@ -182,7 +183,7 @@ def describe_become_a_tour_guide():
     def it_grants_through_the_path_an_admins_grant_takes(plain: Member):
         with patch.object(Member, "set_admin_capability", autospec=True, wraps=Member.set_admin_capability) as grant:
             signed_in(plain).post(BECOME)
-        grant.assert_called_once_with(plain, TOUR_GUIDE, True, granted_by=plain.user)
+        grant.assert_called_once_with(plain, TOUR_GUIDE, True, granted_by=plain.user, self_serve=True)
 
     def it_changes_nothing_on_a_second_press(plain: Member, django_capture_on_commit_callbacks):
         client = signed_in(plain)
@@ -224,12 +225,15 @@ def describe_become_a_tour_guide():
         admin.sync_user_permissions()  # an admin's account is staff, which the Activity page asks for
         with django_capture_on_commit_callbacks(execute=True):
             signed_in(plain).post(BECOME)
-        [row] = SiteActivity.objects.filter(kind=SiteActivity.Kind.TOUR_GUIDE_SELF_SERVE)
+        # One permission row worded as their own doing, and none of the old self serve kind (#1361).
+        [row] = SiteActivity.objects.filter(kind=SiteActivity.Kind.PERMISSION_GRANTED)
         assert (row.actor, row.target) == (plain.user, plain)
-        assert row.line.headline == "Made themselves a Tour Guide"
+        assert row.payload == {"grant": TOUR_GUIDE, "change": "granted", "self_serve": True}
+        assert row.line.headline == f"{plain.staff_label} made themselves a Tour Guide"
         assert row.by == plain.staff_label
+        assert not SiteActivity.objects.filter(kind=SiteActivity.Kind.TOUR_GUIDE_SELF_SERVE).exists()
         feed = admin_client.get(reverse("manage_activity")).content.decode()
-        assert '<div class="hub-member-name">Made themselves a Tour Guide</div>' in feed
+        assert f'<div class="hub-member-name">{escape(plain.staff_label)} made themselves a Tour Guide</div>' in feed
         assert not Notification.objects.filter(user=admin.user).exists()
         assert [email.to for email in mail.outbox] == [[plain.primary_email]]
 
@@ -240,7 +244,7 @@ def describe_become_a_tour_guide():
             client.post(BECOME)
         messages = [str(message) for message in client.get(MY_HOURS).context["messages"]]
         assert messages == [ALREADY_GUIDE_MESSAGE]
-        assert not SiteActivity.objects.filter(kind=SiteActivity.Kind.TOUR_GUIDE_SELF_SERVE).exists()
+        assert not SiteActivity.objects.filter(kind=SiteActivity.Kind.PERMISSION_GRANTED).exists()
 
     def it_answers_only_a_post(plain: Member):
         assert signed_in(plain).get(BECOME).status_code == 405

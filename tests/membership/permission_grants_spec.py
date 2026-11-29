@@ -26,6 +26,7 @@ from core.models import Notification, TransactionalEmailLog
 from membership import permission_grants
 from membership.models import AdminCapability, GuildStaffMembership, Member
 from tests.membership.factories import GuildFactory, GuildStaffMembershipFactory, MemberFactory, MembershipPlanFactory
+from tests.membership.factories import acting_admin
 
 pytestmark = pytest.mark.django_db
 
@@ -136,7 +137,7 @@ def describe_admin_capabilities():
 def describe_instructor():
     def it_emails_a_member_who_never_applied(granter: Member, pell: Member, django_capture_on_commit_callbacks):
         with django_capture_on_commit_callbacks(execute=True):
-            pell.grant_instructor(granted_by=granter)
+            pell.grant_instructor(by=granter.user)
         [email] = _granted_emails()
         assert email.subject == "You have been granted Instructor"
         assert reverse("classes:teach_overview") in _html(email)
@@ -150,17 +151,17 @@ def describe_instructor():
         pell.teaching_applied_at = timezone.now()
         pell.save(update_fields=["teaching_applied_at"])
         with django_capture_on_commit_callbacks(execute=True):
-            pell.grant_instructor(granted_by=granter)
+            pell.grant_instructor(by=granter.user)
         [email] = _granted_emails()
         assert email.subject == "You have been granted Instructor"
 
     def it_sends_nothing_to_an_instructor_already_on_or_to_yourself(
         granter: Member, pell: Member, django_capture_on_commit_callbacks
     ):
-        pell.grant_instructor(granted_by=granter)
+        pell.grant_instructor(by=granter.user)
         with django_capture_on_commit_callbacks(execute=True):
-            pell.grant_instructor(granted_by=granter)
-            granter.grant_instructor(granted_by=granter)
+            pell.grant_instructor(by=granter.user)
+            granter.grant_instructor(by=granter.user)
         assert _granted_emails() == []
 
     def it_emails_from_the_instructor_toggle(admin_client: Client, pell: Member, django_capture_on_commit_callbacks):
@@ -332,7 +333,7 @@ def describe_the_email():
 
     def it_names_an_admin_when_the_granter_has_no_member_record(pell: Member, django_capture_on_commit_callbacks):
         with django_capture_on_commit_callbacks(execute=True):
-            pell.grant_instructor(granted_by=None)
+            pell.grant_instructor(by=acting_admin(with_member=False))
         [email] = _granted_emails()
         assert "An admin turned this on for you" in email.body
         assert "don't hesitate to ask an admin." in email.body
@@ -364,7 +365,7 @@ def describe_the_queue():
         with django_capture_on_commit_callbacks(execute=False) as callbacks:
             pell.sync_admin_capabilities([Cap.REFUNDS, Cap.WEBMASTER], granted_by=granter.user)
         assert _granted_emails() == []
-        assert len(callbacks) == 2  # one task per permission
+        assert len(callbacks) == 4  # one email task and one activity log post per permission
 
     def it_is_safe_to_run_twice(granter: Member, pell: Member):
         args = (pell.pk, Cap.REFUNDS, granter.user.pk, None, "batch-wren-1")

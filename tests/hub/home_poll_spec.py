@@ -42,7 +42,8 @@ def describe_the_poll_card():
         assert "Zorblax on home?" in block
         assert f'hx-post="{reverse("polls:vote", args=[poll.pk])}"' in block
         assert '<input type="hidden" name="variant" value="home">' in block
-        assert f'<input type="hidden" name="next" value="{HOME}">' in block
+        # A plain vote lands on My Home, never an admin's Admin tab (#1360).
+        assert f'<input type="hidden" name="next" value="{HOME}?tab=mine">' in block
         assert f'href="{PAST_POLLS}"' in block
 
     def it_shows_the_counts_and_the_members_answer_once_voted(member_client: Client):

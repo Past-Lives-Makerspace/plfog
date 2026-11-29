@@ -100,6 +100,6 @@ that the lead gets in through Guild Officers once named, and members through the
 
 ## Later, not now
 
-When Felix names a lead: `manage.py set_guild_lead --guild <pk> --member <email>`; the portal gives
+When Felix names a lead: `manage.py set_guild_lead --guild <pk> --member <email> --by <admin email>`; the portal gives
 them Guild Officers. When the guild goes public: flip Visible on the Basic tab and add a `Member` allow
 on the channel if everyone should read it.

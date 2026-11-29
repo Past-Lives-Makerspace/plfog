@@ -38,7 +38,9 @@ from tests.membership.factories import (
     OrientationBookingFactory,
     OrientationSlotFactory,
     OrientationTypeFactory,
+    UserFactory,
 )
+from tests.membership.factories import acting_admin
 
 pytestmark = pytest.mark.django_db
 
@@ -114,7 +116,7 @@ def describe_replacing_or_clearing_a_lead():
         rule, slots = _hours(guild, old_lead)
         window = OrientationAvailabilityBlockFactory(guild=guild, orienter=old_lead)
 
-        guild.assign_lead(MemberFactory())
+        guild.assign_lead(MemberFactory(), changed_by=acting_admin())
 
         assert OrientationAvailability.objects.filter(pk=rule.pk).exists()
         assert OrientationSlot.objects.filter(pk__in=[slot.pk for slot in slots]).count() == len(slots)
@@ -129,7 +131,7 @@ def describe_replacing_or_clearing_a_lead():
         with pytest.raises(ValueError):
             guild.add_staff(old_lead, role=GuildStaffMembership.Role.ORIENTER)
 
-        guild.assign_lead(MemberFactory())
+        guild.assign_lead(MemberFactory(), changed_by=acting_admin())
         guild.add_staff(old_lead, role=GuildStaffMembership.Role.ORIENTER)
         orientations.retire_stale_orientor_hours()
 
@@ -143,7 +145,7 @@ def describe_replacing_or_clearing_a_lead():
         booked = slots[0]
         OrientationBookingFactory(slot=booked)
         manual = _manual_slot(guild, old_lead)
-        guild.assign_lead(MemberFactory())
+        guild.assign_lead(MemberFactory(), changed_by=acting_admin())
 
         orientations.retire_stale_orientor_hours()
 
@@ -159,7 +161,7 @@ def describe_replacing_or_clearing_a_lead():
         elsewhere = _guild(old_lead)
         tool_rule = _tool_hours(EquipmentFactory(guild=guild), old_lead)
         kept_rule, _slots = _hours(elsewhere, old_lead)
-        guild.assign_lead(MemberFactory())
+        guild.assign_lead(MemberFactory(), changed_by=acting_admin())
 
         orientations.retire_stale_orientor_hours()
 
@@ -175,8 +177,8 @@ def describe_replacing_or_clearing_a_lead():
         _staff(other, stays)
         kept, _kept_slots = _hours(other, stays)
 
-        assert guild.clear_lead() == gone
-        other.clear_lead()
+        assert guild.clear_lead(changed_by=acting_admin()) == gone
+        other.clear_lead(changed_by=acting_admin())
         assert not _bookable_pks() & {slot.pk for slot in slots}
         orientations.retire_stale_orientor_hours()
 
@@ -184,13 +186,16 @@ def describe_replacing_or_clearing_a_lead():
         assert OrientationAvailability.objects.filter(pk=kept.pk).exists()
 
     def it_clears_a_guild_with_no_lead_quietly():
-        assert _guild().clear_lead() is None
+        assert _guild().clear_lead(changed_by=acting_admin()) is None
 
     def it_hides_the_times_through_the_set_guild_lead_command():
         old_lead = MemberFactory()
         guild = _guild(old_lead)
         _rule, slots = _hours(guild, old_lead)
-        call_command("set_guild_lead", "--guild", str(guild.pk), "--clear", stdout=StringIO())
+        admin = UserFactory().member
+        call_command(
+            "set_guild_lead", "--guild", str(guild.pk), "--clear", "--by", admin.primary_email, stdout=StringIO()
+        )
         assert not _bookable_pks() & {slot.pk for slot in slots}
 
 
@@ -506,21 +511,21 @@ def describe_hidden_times_notice():
         guild = _guild(gone)
         OrientationAvailabilityFactory(guild=guild, orienter=gone)
         new = MemberFactory()
-        guild.assign_lead(new)
+        guild.assign_lead(new, changed_by=acting_admin())
         assert guild.hidden_times_notice(gone, new) == LINE
 
     def it_names_a_cleared_lead_with_an_upcoming_posted_time_here():
         gone = _gone_lead()
         guild = _guild(gone)
         _manual_slot(guild, gone)
-        guild.clear_lead()
+        guild.clear_lead(changed_by=acting_admin())
         assert guild.hidden_times_notice(gone, None) == LINE
 
     def it_names_a_lead_with_an_upcoming_open_window_here():
         gone = _gone_lead()
         guild = _guild(gone)
         OrientationAvailabilityBlockFactory(guild=guild, orienter=gone, orienter_on_staff=False)
-        guild.clear_lead()
+        guild.clear_lead(changed_by=acting_admin())
         assert guild.hidden_times_notice(gone, None) == LINE
 
     def it_says_nothing_for_a_lead_with_no_times_here():
@@ -536,7 +541,7 @@ def describe_hidden_times_notice():
         cancelled.mark_cancelled()
         window = OrientationAvailabilityBlockFactory(guild=guild, orienter=gone, orienter_on_staff=False)
         window.cancel()
-        guild.clear_lead()
+        guild.clear_lead(changed_by=acting_admin())
         assert guild.hidden_times_notice(gone, None) == ""
 
     def it_says_nothing_when_they_stay_on_staff_or_nothing_changed():
@@ -546,5 +551,5 @@ def describe_hidden_times_notice():
         assert guild.hidden_times_notice(None, gone) == ""
         assert guild.hidden_times_notice(gone, gone) == ""
         _staff(guild, gone)
-        guild.assign_lead(MemberFactory())
+        guild.assign_lead(MemberFactory(), changed_by=acting_admin())
         assert guild.hidden_times_notice(gone, guild.guild_lead) == ""

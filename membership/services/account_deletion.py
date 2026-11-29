@@ -85,7 +85,8 @@ def delete_own_account(member: "Member") -> None:
         directory_on_commit()
         # Who gets paid for cubbies (#977) is only ever the lead or staff they just stopped being.
         Guild.all_objects.filter(cubby_payee=member).update(cubby_payee=None)
-        member.sync_admin_capabilities([])
+        # The "Deleted account" row stands for the capabilities this takes away (#1361).
+        member.sync_admin_capabilities([], log_activity=False)
 
         # Clear device/notification state (FK is to User).
         PushSubscription.objects.filter(user=user).delete()

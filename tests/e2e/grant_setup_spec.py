@@ -128,7 +128,7 @@ def describe_grant_get_set_up():
         admin = _person("admin-1167c@example.com", "Ines Calloway", fog_role=Member.FogRole.ADMIN)
         for capability in (Cap.DISCOUNT_APPROVER, Cap.REFUNDS, Cap.WEBMASTER):
             admin.admin_capabilities.create(capability=capability)
-        admin.grant_instructor(granted_by=None)
+        admin.grant_instructor(by=admin.user)
         login_via_code("admin-1167c@example.com")
 
         page.goto(f"{live_server.url}{reverse('hub_user_settings')}?tab=notifications")

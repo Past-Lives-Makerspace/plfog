@@ -183,10 +183,11 @@ def describe_equipment_index():
             _login(client, "eq_fg")
             woodshop = GuildFactory(name="Woodshop")
             EquipmentFactory(name="Table Saw", guild=woodshop)
-            EquipmentFactory(name="Kiln", guild=GuildFactory(name="Ceramics"))
+            # A name no changelog line carries: every hub page renders the changelog, and a fragment may say "kiln".
+            EquipmentFactory(name="Skutt Kiln 1027", guild=GuildFactory(name="Ceramics"))
             response = client.get(reverse("hub_equipment_index"), {"guild": woodshop.slug})
             assert b"Table Saw" in response.content
-            assert b"Kiln" not in response.content
+            assert b"Skutt Kiln 1027" not in response.content
 
         def it_filters_standalone(client: Client):
             _login(client, "eq_fs")
@@ -218,10 +219,10 @@ def describe_equipment_index():
         def it_searches_by_name(client: Client):
             _login(client, "eq_fq")
             EquipmentFactory(name="Table Saw")
-            EquipmentFactory(name="Kiln")
+            EquipmentFactory(name="Skutt Kiln 1027")  # a name no changelog line carries, as above
             response = client.get(reverse("hub_equipment_index"), {"q": "saw"})
             assert b"Table Saw" in response.content
-            assert b"Kiln" not in response.content
+            assert b"Skutt Kiln 1027" not in response.content
 
         def it_shows_the_filtered_empty_state_with_a_clear_link(client: Client):
             _login(client, "eq_fe")

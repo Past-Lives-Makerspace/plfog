@@ -1,5 +1,5 @@
 {% extends "hub/base.html" %}
-{% load static %}
+{% load static photo_viewer %}
 {% block title %}Unload {{ firing.name }}{% endblock %}
 
 {% block extra_head %}
@@ -20,7 +20,8 @@ a note to its maker and the choice of fired with the note or back to the queue. 
 that panel and writes the action bar's summary of who gets which note; the server checks every
 unticked row (kiln.forms.UnloadForm) and does the unload under a lock (kiln.services.unload_kiln).
 An unticked row's note may carry one photo (#1026), so the form is multipart and not boosted; a
-ticked row's photo is ignored.
+ticked row's photo is ignored. The magnifier on a row's photo opens the photo viewer (#1364) and,
+being a button inside the label, never changes the tick.
 {% endcomment %}
 <form method="post" action="{% url 'kiln:unload' firing.pk %}" enctype="multipart/form-data" hx-boost="false" data-kiln-unload
       x-data="{ ready: 0, notes: 0, quiet: 0, lines: [],
@@ -69,7 +70,7 @@ ticked row's photo is ignored.
             <input type="hidden" name="shown" value="{{ ticket.pk }}">
             <label class="pl-kiln-unload__main">
                 <input type="checkbox" name="fired" value="{{ ticket.pk }}" x-model="ticked" data-kiln-photo-pick-reset{% if row.ticked %} checked{% endif %} aria-label="Ticket {{ ticket.pk }}, {{ ticket.maker_name }}, came out right">
-                <span class="pl-kiln-unload__photo">{% if cover %}<img src="{{ cover.tile.url }}" alt="Cover photo of ticket {{ ticket.pk }}" loading="lazy">{% else %}<span class="pl-kiln-row__photo--empty pl-kiln-tile__nophoto"><svg class="pl-kiln-ico" aria-hidden="true"><use href="#kiln-i-camera"/></svg><span class="sr-only">No photo</span></span>{% endif %}</span>
+                <span class="pl-kiln-unload__photo">{% if cover %}<img src="{{ cover.tile.url }}" alt="Cover photo of ticket {{ ticket.pk }}" loading="lazy">{% photo_viewer ticket.photos.all cover as viewer %}{% with pk_text=ticket.pk|stringformat:"s" %}{% include "components/photo_zoom.html" with zoom_label="See the photos of ticket "|add:pk_text|add:" full screen" %}{% endwith %}{% else %}<span class="pl-kiln-row__photo--empty pl-kiln-tile__nophoto"><svg class="pl-kiln-ico" aria-hidden="true"><use href="#kiln-i-camera"/></svg><span class="sr-only">No photo</span></span>{% endif %}</span>
                 <span>
                     <span class="pl-kiln-unload__who">{{ ticket.maker_name }}{% if ticket.maker_type == "student" %} · {{ ticket.get_maker_type_display }}{% endif %}</span>
                     <span class="pl-kiln-unload__sub">Ticket {{ ticket.pk }} · {{ ticket.summary }}{% if ticket.size_label %} · {{ ticket.size_label }}{% endif %}{% if ticket.glaze_names %} · {{ ticket.glaze_names }}{% elif ticket.clay_label %} · {{ ticket.clay_label }}{% endif %}</span>

@@ -10,12 +10,15 @@ its permission: what it lets them do, how, and a button per page, worded from
 so the email cannot drift from the page. A save that turns on two sends two emails (Felix: each
 email separate). A grant a member makes to themself sends nothing, except a self serve one: a member
 who becomes a Tour Guide on Give Tours (#1278) gets the same email, worded as their own doing.
+
+:func:`log_change` is the Activity Feed and leadership channel side (#1361): every permission turned
+on or off, removals and guild leads and staff included, writes one row naming who did it.
 """
 
 from __future__ import annotations
 
 import uuid
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from typing import TYPE_CHECKING, Any
 
 from django.tasks import task
@@ -27,9 +30,137 @@ from core.urls_util import member_absolute_url
 if TYPE_CHECKING:
     from django.contrib.auth.models import User
 
+    from core.models import SiteActivity
     from membership.models import GuidePage, Guild, Member, PermissionGuide
 
 PERMISSION_GRANTED_EVENT = "permission.granted"
+
+#: The two grant keys that are not in :attr:`AdminCapability.GUIDES`: a guild's lead and one of its
+#: staff roles. They are logged (:func:`log_change`) but send no "You have been granted" email.
+GUILD_LEAD = "guild_lead"
+GUILD_STAFF = "guild_staff"
+
+#: ``change`` in a permission row's payload.
+GRANTED = "granted"
+REMOVED = "removed"
+
+
+def log_change(
+    member: Member,
+    grant: str,
+    change: str,
+    *,
+    by: User | None,
+    guild: Guild | None = None,
+    title: str = "",
+    self_serve: bool = False,
+    replaced: Member | None = None,
+) -> None:
+    """Write one Activity Feed row for one permission turned on or off for ``member`` (#1361).
+
+    The row is ``PERMISSION_GRANTED`` or ``PERMISSION_REMOVED`` with ``by`` as its actor and the
+    member as its target; both kinds are on ``ACTIVITY_LOG_KINDS``, so the row also posts one line
+    to the leadership activity channel once the save commits. :meth:`Member.describe_activity`
+    words it from the payload. Each method that changes a permission calls this once per
+    permission it changed, so every caller (Staff tab, member edit, View As, the API, a command)
+    is covered and a save that changes nothing writes nothing.
+
+    Args:
+        member: Whose permission changed.
+        grant: An :class:`AdminCapability.Capability` value, ``AdminCapability.INSTRUCTOR``,
+            ``ADMIN_ROLE`` or ``CLASS_REVIEWER``, :data:`GUILD_LEAD` or :data:`GUILD_STAFF`.
+        change: :data:`GRANTED` or :data:`REMOVED`.
+        by: Who did it: the admin, lead or staff member who saved, or the member themself.
+        guild: The guild a Class Reviewer, lead or staff change is on.
+        title: A staff row's title, preset or custom.
+        self_serve: The member chose it themself on a page made for that (Become a Tour Guide,
+            Host a Class).
+        replaced: The lead a new lead replaced.
+
+    Raises:
+        ValueError: ``change`` is neither :data:`GRANTED` nor :data:`REMOVED`.
+    """
+    from core.models import SiteActivity
+
+    kinds = {GRANTED: SiteActivity.Kind.PERMISSION_GRANTED, REMOVED: SiteActivity.Kind.PERMISSION_REMOVED}
+    if change not in kinds:
+        raise ValueError(f"Unknown permission change: {change!r}")
+    payload: dict[str, Any] = {"grant": grant, "change": change}
+    if guild is not None:
+        payload.update(guild_id=guild.pk, guild_name=guild.name)
+    if title:
+        payload["title"] = title
+    if self_serve:
+        payload["self_serve"] = True
+    if replaced is not None:
+        payload["replaced_id"] = replaced.pk
+    SiteActivity.log(kinds[change], actor=by, target=member, payload=payload)
+
+
+#: Where :func:`prime_replaced` leaves a feed page's replaced leads on each row it read.
+_REPLACED_ATTR = "_permission_replaced"
+
+
+def prime_replaced(rows: Iterable[SiteActivity]) -> None:
+    """Read every replaced lead a page of rows names in one query, so wording them costs none more.
+
+    A lead row names the lead it replaced by ``replaced_id`` (no name sits in the payload after
+    an account is deleted); without this, each such row on the Activity Feed would read its own.
+    Rows of other kinds carry the same empty lookup and never use it.
+    """
+    from membership.models import Member
+
+    rows = list(rows)
+    members = Member.objects.in_bulk({row.payload["replaced_id"] for row in rows if "replaced_id" in row.payload})
+    for row in rows:
+        setattr(row, _REPLACED_ATTR, members)
+
+
+def replaced_member(activity: SiteActivity) -> Member | None:
+    """The lead a lead row replaced, or None when it replaced nobody or that member is gone.
+
+    Read from :func:`prime_replaced`'s lookup when the row has one, else with one query (a
+    single row, as the Discord post words it).
+    """
+    from membership.models import Member
+
+    replaced_id = activity.payload.get("replaced_id")
+    if replaced_id is None:
+        return None
+    primed: dict[int, Member] | None = getattr(activity, _REPLACED_ATTR, None)
+    if primed is None:
+        return Member.objects.filter(pk=replaced_id).first()
+    return primed.get(replaced_id)
+
+
+def change_headline(payload: dict[str, Any], member_name: str, replaced_name: str = "") -> str:
+    """What a permission row (:func:`log_change`) says happened, naming the member as ``member_name``.
+
+    "Granted Billing Administrator to Mel", "Removed Class Reviewer for Wood Shop from Alex",
+    "Added Sam to Jewelry staff as Treasurer", "Made Jay lead of Ceramics (replacing Kate)",
+    "Mel made themselves a Tour Guide". ``replaced_name`` is the lead a new lead replaced, or ""
+    when there was none or they are gone. Who did it is the line's actor, never part of this.
+    """
+    from membership.models import AdminCapability, SetupPermission
+
+    grant = payload["grant"]
+    granted = payload["change"] == GRANTED
+    if grant == GUILD_LEAD:
+        if not granted:
+            return f"Removed {member_name} as lead of {payload['guild_name']}"
+        replacing = f" (replacing {replaced_name})" if replaced_name else ""
+        return f"Made {member_name} lead of {payload['guild_name']}{replacing}"
+    if grant == GUILD_STAFF:
+        if not granted:
+            return f"Removed {member_name} as {payload['title']} of {payload['guild_name']}"
+        return f"Added {member_name} to {payload['guild_name']} staff as {payload['title']}"
+    label = SetupPermission(grant).label
+    if grant == AdminCapability.CLASS_REVIEWER:
+        label = f"{label} for {payload['guild_name']}"
+    if payload.get("self_serve"):
+        article = "an" if label[0] in "AEIOU" else "a"
+        return f"{member_name} made themselves {article} {label}"
+    return f"Granted {label} to {member_name}" if granted else f"Removed {label} from {member_name}"
 
 
 def record(

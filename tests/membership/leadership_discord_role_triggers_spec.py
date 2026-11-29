@@ -27,7 +27,9 @@ from tests.membership.factories import (
     LeadershipListingFactory,
     LeadershipTabFactory,
     MemberFactory,
+    UserFactory,
 )
+from tests.membership.factories import acting_admin
 
 pytestmark = pytest.mark.django_db
 
@@ -67,34 +69,37 @@ def describe_guild_lead():
         old, new = MemberFactory(), MemberFactory()
         guild = GuildFactory(guild_lead=old)
         with django_capture_on_commit_callbacks() as callbacks:
-            guild.assign_lead(new)
+            guild.assign_lead(new, changed_by=acting_admin())
         assert _queued(callbacks) == sorted([old.pk, new.pk])
 
     def it_queues_the_new_lead_alone_when_there_was_none(django_capture_on_commit_callbacks):
         new = MemberFactory()
         guild = GuildFactory()
         with django_capture_on_commit_callbacks() as callbacks:
-            guild.assign_lead(new)
+            guild.assign_lead(new, changed_by=acting_admin())
         assert _queued(callbacks) == [new.pk]
 
     def it_queues_the_old_lead_on_clear(django_capture_on_commit_callbacks):
         old = MemberFactory()
         guild = GuildFactory(guild_lead=old)
         with django_capture_on_commit_callbacks() as callbacks:
-            guild.clear_lead()
+            guild.clear_lead(changed_by=acting_admin())
         assert _queued(callbacks) == [old.pk]
 
     def it_queues_nothing_when_clearing_a_guild_with_no_lead(django_capture_on_commit_callbacks):
         guild = GuildFactory()
         with django_capture_on_commit_callbacks() as callbacks:
-            guild.clear_lead()
+            guild.clear_lead(changed_by=acting_admin())
         assert _queued(callbacks) == []
 
     def it_is_reached_by_the_set_guild_lead_command(django_capture_on_commit_callbacks):
+        admin = UserFactory().member
         new = MemberFactory()
         guild = GuildFactory(name="Wood Command")
         with django_capture_on_commit_callbacks() as callbacks:
-            call_command("set_guild_lead", "--guild", str(guild.pk), "--member", new.primary_email)
+            call_command(
+                "set_guild_lead", "--guild", str(guild.pk), "--member", new.primary_email, "--by", admin.primary_email
+            )
         assert _queued(callbacks) == [new.pk]
 
     def it_queues_nothing_when_the_save_rolls_back(django_capture_on_commit_callbacks):
@@ -103,7 +108,7 @@ def describe_guild_lead():
         with django_capture_on_commit_callbacks() as callbacks:
             try:
                 with transaction.atomic():
-                    guild.assign_lead(new)
+                    guild.assign_lead(new, changed_by=acting_admin())
                     raise RuntimeError("roll back")
             except RuntimeError:
                 pass
@@ -120,7 +125,7 @@ def describe_guild_staff():
     def it_queues_the_member_on_remove(django_capture_on_commit_callbacks):
         staff = GuildStaffMembershipFactory(role=GuildStaffMembership.Role.TREASURER)
         with django_capture_on_commit_callbacks() as callbacks:
-            staff.guild.remove_staff(staff)
+            staff.guild.remove_staff(staff, changed_by=acting_admin())
         assert _queued(callbacks) == [staff.member_id]
 
     def it_queues_the_member_on_a_role_change(django_capture_on_commit_callbacks):
@@ -247,10 +252,10 @@ def describe_teaching():
         )
         assert Member.objects.instructors().filter(pk=member.pk).exists()
         with django_capture_on_commit_callbacks() as callbacks:
-            member.revoke_instructor(revoked_by=None)
+            member.revoke_instructor(by=acting_admin())
         assert _queued(callbacks) == [member.pk]
         with django_capture_on_commit_callbacks() as again:
-            member.revoke_instructor(revoked_by=None)
+            member.revoke_instructor(by=acting_admin())
         assert _queued(again) == []
 
     def it_queues_the_member_when_an_instructor_page_is_minted_once(django_capture_on_commit_callbacks):
@@ -454,7 +459,7 @@ def describe_end_to_end():
         put = respx.put(url__regex=r".+/roles/\d+").mock(return_value=httpx.Response(500))
 
         with django_capture_on_commit_callbacks(execute=True):
-            guild.assign_lead(member)
+            guild.assign_lead(member, changed_by=acting_admin())
 
         guild.refresh_from_db()
         assert guild.guild_lead_id == member.pk
@@ -469,5 +474,5 @@ def describe_end_to_end():
         config.save()
         route = respx.route().mock(return_value=httpx.Response(204))
         with django_capture_on_commit_callbacks(execute=True):
-            GuildFactory().assign_lead(MemberFactory())
+            GuildFactory().assign_lead(MemberFactory(), changed_by=acting_admin())
         assert not route.called

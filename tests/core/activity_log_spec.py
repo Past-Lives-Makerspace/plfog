@@ -76,6 +76,8 @@ def describe_ACTIVITY_LOG_KINDS():
             kinds.CLASS_CANCELLED,
             kinds.CLASS_REGISTERED,
             kinds.CLASS_REGISTRATION_CANCELLED,
+            kinds.PERMISSION_GRANTED,
+            kinds.PERMISSION_REMOVED,
         } == ACTIVITY_LOG_KINDS
         assert kinds.LOGIN not in ACTIVITY_LOG_KINDS
 

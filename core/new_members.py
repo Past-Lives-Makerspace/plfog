@@ -212,11 +212,39 @@ def new_member_rows(*, days: int, never_only: bool, now: datetime) -> list[NewMe
         never_only: Keep only members who have never signed in.
         now: The current time.
     """
+    return new_member_rows_between(now - timedelta(days=days), None, never_only=never_only, now=now)
+
+
+def new_member_rows_between(
+    since: datetime,
+    until: datetime | None,
+    *,
+    never_only: bool,
+    now: datetime,
+    airtable_only: bool = True,
+    limit: int | None = None,
+) -> list[NewMemberRow]:
+    """Members created from ``since`` up to (not including) ``until``, newest first, in a fixed number of queries.
+
+    Args:
+        since: The first moment counted.
+        until: The moment the window ends, or None for no end.
+        never_only: Keep only members who have never signed in.
+        now: The current time.
+        airtable_only: Keep only members the Airtable pull brought in (the New Members tab). Home's
+            Admin tab (#1360) lists every new member, so its card matches its New Members tile.
+        limit: The newest this many, or None for all of them.
+    """
     from allauth.account.models import EmailAddress
 
+    window = Q(created_at__gte=since)
+    if until is not None:
+        window &= Q(created_at__lt=until)
+    if airtable_only:
+        window &= Q(airtable_record_id__isnull=False)
     members = (
         Member.objects.with_email_status()
-        .filter(airtable_record_id__isnull=False, created_at__gte=now - timedelta(days=days))
+        .filter(window)
         .select_related("user")
         # primary_email reads this list instead of a query per member.
         .prefetch_related(
@@ -230,6 +258,8 @@ def new_member_rows(*, days: int, never_only: bool, now: datetime) -> list[NewMe
     )
     if never_only:
         members = members.filter(Q(user__isnull=True) | Q(user__last_login__isnull=True))
+    if limit is not None:
+        members = members[:limit]
     addressed = [(member, member.primary_email) for member in members]
     invites = _latest_login_invites(email for _member, email in addressed if email)
     taken = _addresses_owned_elsewhere(_provisioning_address(member) for member, _email in addressed)

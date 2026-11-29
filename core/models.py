@@ -2118,11 +2118,14 @@ class ActivityLine:
         note: A note the member or staff attached, or "".
         actor_unrecorded: A person acted but the row was written before the log kept who, so the
             feed says "Not recorded" rather than "System".
+        actor_name: Who acted when the row has no actor account to name: a member who did it
+            themself before they had one (the first admin of a fresh install, #1361). "" otherwise.
     """
 
     headline: str
     note: str = ""
     actor_unrecorded: bool = False
+    actor_name: str = ""
 
 
 class SiteActivity(models.Model):
@@ -2216,6 +2219,12 @@ class SiteActivity(models.Model):
         RESERVATION_DECLINED = "reservation_declined", "Reservation declined"
         RESERVATION_CANCELLED = "reservation_cancelled", "Reservation cancelled"
         RESERVATION_HAPPENED = "reservation_happened", "Reservation happened"
+        # A permission turned on or off (#1361): a capability, Instructor, Admin, Class Reviewer, a
+        # guild lead or a guild staff role, one row per permission, written only through
+        # membership.permission_grants.log_change. They replace TEACHING_GRANTED, TEACHING_REVOKED
+        # and the two self serve kinds above, which keep their labels for the rows already written.
+        PERMISSION_GRANTED = "permission_granted", "Permission granted"
+        PERMISSION_REMOVED = "permission_removed", "Permission removed"
 
     actor = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -2273,15 +2282,18 @@ class SiteActivity(models.Model):
 
         The actor's member name first, then their account name, then their email. A
         guest checkout reaches the log from the Stripe webhook with no actor, so a row
-        targeting a registration falls back to the registrant's own name.
+        targeting a registration falls back to the registrant's own name. Last, the name the
+        target's wording gives (:attr:`ActivityLine.actor_name`), for a member's own doing
+        before they had an account.
         """
         if self.actor is not None:
             member = getattr(self.actor, "member", None)
             if member is not None and member.staff_label:
                 return str(member.staff_label)
             return str(self.actor.get_full_name() or self.actor.email)
-        roster_name = getattr(self.target, "roster_name", "")
-        return str(roster_name)
+        if roster_name := getattr(self.target, "roster_name", ""):
+            return str(roster_name)
+        return self.line.actor_name
 
     @cached_property
     def line(self) -> ActivityLine:
@@ -2294,7 +2306,10 @@ class SiteActivity(models.Model):
         line = describe(self) if describe is not None else ActivityLine(headline=self.get_kind_display())
         if not line.note and self.payload.get("note"):
             return ActivityLine(
-                headline=line.headline, note=str(self.payload["note"]), actor_unrecorded=line.actor_unrecorded
+                headline=line.headline,
+                note=str(self.payload["note"]),
+                actor_unrecorded=line.actor_unrecorded,
+                actor_name=line.actor_name,
             )
         return line
 
@@ -2402,7 +2417,6 @@ SITE_ACTIVITY_CATEGORIES: dict[str, tuple[str, tuple[SiteActivity.Kind, ...]]] =
             _Kind.INVITE_ACCEPTED,
             _Kind.MEMBER_SIGNUP,
             _Kind.ACCOUNT_DELETED,
-            _Kind.TOUR_GUIDE_SELF_SERVE,
         ),
     ),
     "voting": (
@@ -2422,10 +2436,20 @@ SITE_ACTIVITY_CATEGORIES: dict[str, tuple[str, tuple[SiteActivity.Kind, ...]]] =
             _Kind.INSTRUCTOR_ORIENTED,
             _Kind.TEACHING_APPLIED,
             _Kind.TEACHING_APPLICATION_DECLINED,
+            _Kind.TEACHING_INQUIRY_ADDED,
+        ),
+    ),
+    # Every permission turned on or off (#1361), with the older kinds that recorded some of them,
+    # so a row from before sits beside the new ones.
+    "permissions": (
+        "Permissions",
+        (
+            _Kind.PERMISSION_GRANTED,
+            _Kind.PERMISSION_REMOVED,
             _Kind.TEACHING_GRANTED,
             _Kind.TEACHING_REVOKED,
-            _Kind.TEACHING_INQUIRY_ADDED,
             _Kind.INSTRUCTOR_SELF_SERVE,
+            _Kind.TOUR_GUIDE_SELF_SERVE,
         ),
     ),
     "orientations": (
@@ -2507,6 +2531,8 @@ ACTIVITY_LOG_KINDS: frozenset[SiteActivity.Kind] = frozenset(
         _Kind.CLASS_CANCELLED,
         _Kind.CLASS_REGISTERED,
         _Kind.CLASS_REGISTRATION_CANCELLED,
+        _Kind.PERMISSION_GRANTED,
+        _Kind.PERMISSION_REMOVED,
     }
 )
 del _Kind

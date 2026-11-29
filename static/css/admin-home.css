@@ -1,0 +1,59 @@
+/* Home's tab row and Admin tab (#1360). The report pieces come from reports.css (FRONTEND.md,
+   Report Pages); this file holds only what the Admin tab adds: the dates in the period bar, the
+   Permission Changes chips, feed lines with their Granted and Removed tags, the System Health
+   rows, the New Members table and the card footers. Every colour is a house token, so both
+   themes follow from hub.css. */
+
+/* The tab row under the greeting (desktop) or its section picker (phone). */
+.pl-home-tabs { margin-bottom: 1.5rem; }
+
+/* Custom dates: components/form_field.html draws .pl-form-group, not the .hub-form-group reports.css sizes. */
+.pl-admin-home .pl-report-period__dates .pl-form-group { flex: 0 1 10.5rem; min-width: 0; margin: 0; }
+.pl-admin-home .pl-report-period__dates input { min-height: 44px; }
+.pl-admin-home__presets { flex-wrap: wrap; }
+/* The page cards after the tab (Get the App) sit a gap below it, as the report cards do. */
+.pl-admin-home { margin-bottom: 1.5rem; }
+
+.pl-admin-home__chips { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.9rem; }
+
+/* A line of a feed: when on the left, what happened on the right. */
+.pl-admin-home__feed { list-style: none; margin: 0.75rem 0 0; padding: 0; }
+.pl-admin-home__feed li { display: grid; grid-template-columns: 7.5rem minmax(0, 1fr); gap: 0.75rem; padding: 0.6rem 0; border-top: 1px solid var(--hub-border); font-size: 0.9rem; color: var(--hub-text); overflow-wrap: anywhere; }
+.pl-admin-home__feed li:first-child { border-top: 0; }
+.pl-admin-home__feed time { color: var(--hub-text-muted); font-size: 0.8rem; padding-top: 0.1rem; }
+.pl-admin-home__by { color: var(--hub-text-muted); }
+
+/* Granted and Removed: status, so the lifecycle tokens, with the word carrying the meaning. */
+.pl-admin-home__tag { display: inline-block; margin-right: 0.4rem; padding: 0.05rem 0.5rem; border-radius: 999px; font-size: 0.72rem; font-weight: 700; vertical-align: 1px; }
+.pl-admin-home__tag--granted { background: color-mix(in srgb, var(--pl-lifecycle-live) 18%, transparent); color: var(--pl-lifecycle-live); }
+.pl-admin-home__tag--removed { background: color-mix(in srgb, var(--pl-lifecycle-cancelled) 18%, transparent); color: var(--pl-lifecycle-cancelled); }
+
+/* System Health: a dot, the source (a link to where it is fixed), then the state. */
+.pl-admin-home__health { list-style: none; margin: 0.75rem 0 0; padding: 0; }
+.pl-admin-home__health li { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.7rem; padding: 0.6rem 0; border-top: 1px solid var(--hub-border); font-size: 0.9rem; }
+.pl-admin-home__health li:first-child { border-top: 0; }
+.pl-admin-home__dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--pl-lifecycle-live); }
+.pl-admin-home__dot--problem { background: var(--pl-lifecycle-cancelled); }
+.pl-admin-home__dot--off { background: var(--hub-text-muted); }
+.pl-admin-home__health-name { color: var(--hub-text); text-decoration: none; font-weight: 500; }
+.pl-admin-home__health-name:hover, .pl-admin-home__health-name:focus-visible { color: var(--hub-link); text-decoration: underline; }
+.pl-admin-home__health-text { margin-left: auto; color: var(--hub-text-muted); font-size: 0.8125rem; text-align: right; }
+[data-health-state="problem"] .pl-admin-home__health-text { color: var(--hub-text); font-weight: 500; }
+
+.pl-admin-home__table { width: 100%; margin-top: 0.75rem; border-collapse: collapse; font-size: 0.9rem; }
+.pl-admin-home__table th { padding-bottom: 0.4rem; text-align: left; font-size: 0.8125rem; font-weight: 500; color: var(--hub-text-muted); }
+.pl-admin-home__table td { padding: 0.5rem 0; border-top: 1px solid var(--hub-border); color: var(--hub-text); overflow-wrap: anywhere; }
+.pl-admin-home__table td + td, .pl-admin-home__table th + th { padding-left: 1rem; white-space: nowrap; }
+.pl-admin-home__table td:last-child, .pl-admin-home__table th:last-child { text-align: right; }
+
+.pl-admin-home__empty, .pl-admin-home__more-note { margin: 0.9rem 0 0; color: var(--hub-text-muted); font-size: 0.875rem; }
+.pl-admin-home__foot { margin: 0.9rem 0 0; font-size: 0.875rem; }
+.pl-admin-home__foot a { color: var(--hub-link); text-decoration: none; }
+.pl-admin-home__foot a:hover, .pl-admin-home__foot a:focus-visible { text-decoration: underline; }
+.pl-admin-home__links { display: flex; flex-wrap: wrap; gap: 0.5rem 1.5rem; }
+
+@media (max-width: 639px) {
+    .pl-admin-home .pl-report-period__dates .pl-form-group { flex: 1 1 calc(50% - 0.375rem); }
+    .pl-admin-home__feed li { grid-template-columns: minmax(0, 1fr); gap: 0.15rem; }
+    .pl-admin-home__health-text { flex: 1 1 100%; margin-left: calc(10px + 0.7rem); text-align: left; }
+}

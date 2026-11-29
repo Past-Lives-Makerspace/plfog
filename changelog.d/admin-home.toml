@@ -1,0 +1,18 @@
+bump = "minor"
+date = "2026-11-28"
+audience = ["admins"]
+feature = "home.admin"
+guidance = "shots"
+title = "Admins open Home on an Admin dashboard"
+changes = [
+  "Admins land on a new Admin tab on Home. Your usual Home is one tab over, under My Home.",
+  "Pick the last 7, 30 or 90 days, or your own dates, to see new members, members who signed in, permission changes and class signups, each compared with the period before.",
+  "It also lists every permission change, the newest members and whether they have signed in, the latest activity, and a System Health card that turns red when emails fail, jobs run late or a sync is stuck.",
+  "Download CSV saves everything on the page.",
+]
+
+[[shots]]
+caption = "Admins open Home on the Admin tab. Pick a period, and the tiles compare it with the one before."
+
+[[shots]]
+caption = "Below, Permission Changes lists who changed what, and System Health turns red when something needs a look."

@@ -1,0 +1,34 @@
+{% comment %}
+The shared photo viewer (#1364), grown from the guild gallery's lightbox. hub/base.html includes it
+once for every hub page; an element carrying {% photo_viewer %}'s attributes (core/templatetags/
+photo_viewer.py) opens it on that element's photos, full size, at its start index. A tap on the
+backdrop or the photo, the X, or Escape closes it and hands focus back to what opened it;
+Previous, Next and the arrow keys step through a set of more than one, wrapping at the ends.
+It sits at the body's top level, so no page's stacking context can trap it under other content.
+x-init clears the scroll lock, so a boosted navigation away from an open viewer never strands it.
+FRONTEND.md, Photo viewer.
+{% endcomment %}
+<div class="pl-photo-viewer" role="dialog" aria-modal="true" aria-label="Photo" data-photo-viewer-box
+     x-data="{ open: false, photos: [], index: 0, from: null,
+               show(el) { this.photos = JSON.parse(el.dataset.photoViewer); this.index = Number(el.dataset.photoIndex) || 0; this.from = el; this.open = true; document.documentElement.classList.add('pl-photo-viewer-on'); this.$nextTick(() => this.$refs.close.focus()) },
+               close() { if (!this.open) { return } this.open = false; document.documentElement.classList.remove('pl-photo-viewer-on'); if (this.from && this.from.isConnected) { this.from.focus() } },
+               step(by) { if (this.open && this.photos.length > 1) { this.index = (this.index + by + this.photos.length) % this.photos.length } } }"
+     x-init="document.documentElement.classList.remove('pl-photo-viewer-on')"
+     x-show="open" x-cloak
+     @pl-photo-viewer.window="show($event.target)"
+     @keydown.escape.window="close()"
+     @keydown.arrow-left.window="step(-1)"
+     @keydown.arrow-right.window="step(1)"
+     @click="close()">
+    <img class="pl-photo-viewer__img" :src="photos[index] || ''" :alt="photos.length > 1 ? 'Photo ' + (index + 1) + ' of ' + photos.length : 'Photo'" alt="" data-photo-viewer-img>
+    <button type="button" class="pl-photo-viewer__btn pl-photo-viewer__close" x-ref="close" @click.stop="close()" aria-label="Close" data-photo-viewer-close>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6L6 18"/><path d="M6 6l12 12"/></svg>
+    </button>
+    <button type="button" class="pl-photo-viewer__btn pl-photo-viewer__prev" x-show="photos.length > 1" @click.stop="step(-1)" aria-label="Previous photo" data-photo-viewer-prev>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+    </button>
+    <button type="button" class="pl-photo-viewer__btn pl-photo-viewer__next" x-show="photos.length > 1" @click.stop="step(1)" aria-label="Next photo" data-photo-viewer-next>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
+    </button>
+    <p class="pl-photo-viewer__count" x-show="photos.length > 1" aria-live="polite" data-photo-viewer-count><span x-text="index + 1"></span> of <span x-text="photos.length"></span></p>
+</div>

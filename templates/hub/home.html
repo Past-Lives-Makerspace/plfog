@@ -11,12 +11,16 @@
 <link rel="stylesheet" href="{% static 'css/home-announcements.css' %}">
 <link rel="stylesheet" href="{% static 'css/polls.css' %}">
 <link rel="stylesheet" href="{% static 'css/home-guilds.css' %}">
+{% if home_has_tabs %}<link rel="stylesheet" href="{% static 'css/admin-home.css' %}">{% endif %}
+{% if home_tab == "admin" %}<link rel="stylesheet" href="{% static 'css/reports.css' %}">{% endif %}
 {% endblock %}
 
 {% block content %}
 {# --- Spotlight messages (#889, a ticker since #935): what admins post in Admin Tools > Spotlight, to everyone who sees Home, while one is live --- #}
 {% if home_banner %}{% include "hub/partials/_home_announcements.html" with banner=home_banner %}{% endif %}
-{% if member %}
+{% if home_tab == "admin" %}
+{% include "hub/partials/_home_admin.html" %}
+{% elif member %}
 {# --- The utility row (#1007): What's New, Show Me Around and, from 1200px, the Door Code chip; then the greeting, full width --- #}
 {% include "hub/partials/_home_utility_row.html" %}
 {% with greeting="Welcome back, "|add:member.greeting_name %}
@@ -24,6 +28,7 @@
 {% include "components/page_header.html" with title=greeting description="Your home base — what's coming up, the latest from your guilds, and quick ways in." %}
 </div>
 {% endwith %}
+{% if home_has_tabs %}{% include "hub/partials/_home_tabs.html" %}{% endif %}
 
 {# --- Quick links --- #}
 <div class="pl-quicklinks">
@@ -314,8 +319,9 @@
         <button type="button" class="pl-btn pl-btn--ghost pl-btn--sm pl-poll-home__toggle" aria-expanded="true" aria-controls="home-poll-body" onclick="window.plHomePoll.toggle(this.closest('[data-poll-home]'))" data-poll-toggle><span data-poll-toggle-label>Hide</span><svg aria-hidden="true" viewBox="0 0 16 16" width="14" height="14"><path d="M3.5 10 8 5.5 12.5 10" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
     </div>
     <div class="pl-poll-home__body" id="home-poll-body" data-poll-body>
+        {# A plain vote lands back on My Home, where this card is, not an admin's Admin tab (#1360). #}
         {% url 'hub_home' as home_url %}
-        {% include "polls/partials/_poll_card.html" with card=home_poll variant="home" next_url=home_url %}
+        {% include "polls/partials/_poll_card.html" with card=home_poll variant="home" next_url=home_url|add:"?tab=mine" %}
         <a href="{% url 'polls:index' %}" class="pl-home-block__more pl-poll-home__more" data-poll-past-link>See Past Polls →</a>
     </div>
 </section>
@@ -352,6 +358,7 @@
 {% else %}
 {# --- Unlinked account (a User with no Member) --- #}
 <h1 class="hub-page-title">Welcome to Past Lives Member Portal</h1>
+{% if home_has_tabs %}{% include "hub/partials/_home_tabs.html" %}{% endif %}
 <div class="hub-card">
     <p class="hub-text-muted" style="margin-bottom:1.25rem;">
         Your account isn't linked to a membership yet. Once a membership is on file you'll see your

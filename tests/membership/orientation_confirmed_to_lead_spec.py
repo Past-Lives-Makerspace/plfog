@@ -32,6 +32,7 @@ from tests.membership.factories import (
     OrientationSlotFactory,
     OrientationTypeFactory,
 )
+from tests.membership.factories import acting_admin
 
 pytestmark = pytest.mark.django_db
 
@@ -508,7 +509,7 @@ def describe_a_removed_or_departed_orientors_slot():
 
     def it_sends_a_late_request_to_the_remaining_orientors_after_removal():
         guild, lead, bob, bob_row, carol, _slot, first = _setup("rm1")
-        guild.remove_staff(bob_row)
+        guild.remove_staff(bob_row, changed_by=acting_admin())
         first.refresh_from_db()
 
         staff, bells = _request_reach(first)
@@ -518,7 +519,7 @@ def describe_a_removed_or_departed_orientors_slot():
 
     def it_sends_a_member_message_on_an_existing_booking_to_the_remaining_orientors():
         guild, lead, bob, bob_row, carol, _slot, first = _setup("rm2")
-        guild.remove_staff(bob_row)
+        guild.remove_staff(bob_row, changed_by=acting_admin())
 
         message = first.post_message(author=first.member.user, body="Zzcan we move?")
 
@@ -690,7 +691,7 @@ def describe_the_cancel_ping_after_an_orientor_left():
     def it_rings_the_remaining_orientors_not_the_ex_staffer():
         guild, lead, [bob, carol] = _guild("cx1", orientors=2)
         booking = _booking(guild, "cx1", orienter=bob)
-        guild.remove_staff(guild.staff_memberships.get(member=bob))
+        guild.remove_staff(guild.staff_memberships.get(member=bob), changed_by=acting_admin())
         Notification.objects.all().delete()
 
         orientations.cancel_orientation(booking, actor_label="Maya Member")
@@ -833,7 +834,7 @@ def describe_a_personal_slot_confirmed_by_someone_else():
         guild, lead, [orientor] = _guild("ps3")
         chris = _co_lead(guild, "ps3_chris", "Chris Colead")
         booking = _booking(guild, "ps3", orienter=orientor)
-        guild.remove_staff(guild.staff_memberships.get(member=orientor))
+        guild.remove_staff(guild.staff_memberships.get(member=orientor), changed_by=acting_admin())
         booking.refresh_from_db()
 
         orientations.confirm_orientation(booking, oriented_by=lead)
@@ -861,7 +862,7 @@ def describe_credit_on_an_orientors_own_time():
     def it_credits_who_confirmed_once_the_slots_orientor_left():
         guild, lead, [orientor] = _guild("cr2")
         booking = _booking(guild, "cr2", orienter=orientor)
-        guild.remove_staff(guild.staff_memberships.get(member=orientor))
+        guild.remove_staff(guild.staff_memberships.get(member=orientor), changed_by=acting_admin())
         booking.refresh_from_db()
 
         booking.confirm(oriented_by=lead)

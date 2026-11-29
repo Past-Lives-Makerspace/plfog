@@ -21,6 +21,7 @@ from django.urls import reverse
 from membership import capability_setup as cs
 from membership.models import AdminCapability, Member, PermissionSetup
 from tests.membership.factories import CommunityEventFactory, MemberFactory
+from tests.membership.factories import acting_admin
 from tests.tours.conftest import signed_in
 
 pytestmark = pytest.mark.django_db
@@ -222,7 +223,7 @@ def describe_the_all_classes_tab():
 
     def it_hides_all_classes_from_an_instructor_without_the_grant():
         instructor = MemberFactory(full_legal_name="Bramwell Osk")
-        instructor.grant_instructor(granted_by=None)
+        instructor.grant_instructor(by=acting_admin())
         content = signed_in(instructor).get(reverse("classes:teach_dashboard")).content
         assert ALL_CLASSES not in content
 
@@ -243,7 +244,7 @@ def describe_the_part_three_pages():
 
     def it_shows_an_instructor_their_card_on_the_overview():
         instructor = MemberFactory(full_legal_name="Bramwell Osk")
-        instructor.grant_instructor(granted_by=None)
+        instructor.grant_instructor(by=acting_admin())
         content = signed_in(instructor).get(reverse("classes:teach_overview")).content
         assert b'data-permission-setup="instructor"' in content
 

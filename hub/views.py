@@ -2036,7 +2036,7 @@ def guild_staff_remove(request: HttpRequest, pk: int, staff_pk: int) -> HttpResp
         return forbidden
 
     staff = get_object_or_404(GuildStaffMembership, pk=staff_pk, guild=guild)
-    messages.success(request, _remove_staff(guild, staff))
+    messages.success(request, _remove_staff(guild, staff, changed_by=cast(User, request.user)))
     return redirect(f"{reverse('hub_guild_edit', args=[guild.pk])}?tab=staff")
 
 
@@ -2050,15 +2050,16 @@ def _staff_added_message(member: Member, guild: Guild, staff: GuildStaffMembersh
     return message
 
 
-def _remove_staff(guild: Guild, staff: GuildStaffMembership) -> str:
+def _remove_staff(guild: Guild, staff: GuildStaffMembership, *, changed_by: User) -> str:
     """Remove one staff row through :meth:`Guild.remove_staff` and return the flash for it.
 
     Their personal orienter hours retire only when this was their last leadership row here;
-    booked times they still hold are named so someone cancels or runs them.
+    booked times they still hold are named so someone cancels or runs them. ``changed_by`` is
+    who pressed Remove, named in the permission row (#1361).
     """
     member_name = staff.member.staff_label
     title_label = staff.display_title
-    booked_remaining = guild.remove_staff(staff)
+    booked_remaining = guild.remove_staff(staff, changed_by=changed_by)
     message = f"{member_name} is no longer {title_label} of {guild.name}."
     if booked_remaining:
         message += (
@@ -2124,7 +2125,7 @@ def guild_lead_set(request: HttpRequest, pk: int) -> HttpResponse:
     if form.is_valid():
         member = form.cleaned_data["member"]
         previous = guild.guild_lead
-        warnings = guild.assign_lead(member)
+        warnings = guild.assign_lead(member, changed_by=cast(User, request.user))
         messages.success(request, f"{member.staff_label} is now the lead of {guild.name}.")
         for warning in warnings:
             messages.warning(request, warning)
@@ -8396,8 +8397,25 @@ def home(request: HttpRequest) -> HttpResponse:
     from hub.home import HomeBanner
 
     member = _get_member(request)
+    tabs = home_tabs(request)
+    tab = request.GET.get("tab", "")
+    # A tour (?tour=, Show Me Around and Help's Guided Tours) points at My Home's blocks, which the Admin tab lacks.
+    home_tab = "mine" if request.GET.get("tour") else (tab if tab in tabs else tabs[0])
     # The Spotlight messages ticker (#889, #935) shows to everyone who sees Home, linked to a membership or not.
-    ctx = {**_get_hub_context(request), "home_banner": HomeBanner.load(dj_timezone.now())}
+    ctx = {
+        **_get_hub_context(request),
+        "home_banner": HomeBanner.load(dj_timezone.now()),
+        "home_tab": home_tab,
+        "home_has_tabs": len(tabs) > 1,
+        "home_tabs": tabs,
+    }
+    if home_tab == "admin":
+        from hub.admin_home_views import admin_tab_context
+
+        name = member.greeting_name if member is not None else cast(User, request.user).get_short_name()
+        return _private_no_store(
+            render(request, "hub/home.html", {**ctx, "member": member, **admin_tab_context(request, name)})
+        )
     if member is None:
         return _private_no_store(render(request, "hub/home.html", {**ctx, "member": None}))
     from hub.door_code import DoorCodeView, DoorCodeForm
@@ -8420,6 +8438,18 @@ def home(request: HttpRequest) -> HttpResponse:
             },
         )
     )
+
+
+def home_tabs(request: HttpRequest) -> list[str]:
+    """The Home tabs this viewer gets, the default first (#1360): Admin for an admin, then My Home.
+
+    Admin is the effective role, so View As as a member leaves only My Home. One tab means no row.
+    """
+    tabs = []
+    if _viewing_as_admin(request):
+        tabs.append("admin")
+    tabs.append("mine")
+    return tabs
 
 
 def _private_no_store(response: HttpResponse) -> HttpResponse:
@@ -9007,9 +9037,9 @@ def view_as_instructor_set(request: HttpRequest) -> JsonResponse:
         return JsonResponse({"error": "No member on this account."}, status=403)
 
     if enabled:
-        member.grant_instructor(granted_by=member)
+        member.grant_instructor(by=cast(User, request.user))
     else:
-        member.revoke_instructor(revoked_by=member)
+        member.revoke_instructor(by=cast(User, request.user))
 
     return JsonResponse({"ok": True, "enabled": enabled})
 
@@ -9538,15 +9568,15 @@ def admin_member_teaching_set(request: HttpRequest, pk: int) -> HttpResponse:
     action = request.POST.get("action", "")
     if action not in ("grant", "revoke"):
         return HttpResponseBadRequest("Unknown action.")
-    assert request.user.is_authenticated  # fog_admin_required guarantees a real User
-    # None = a superuser acting without a linked Member (emergency access).
-    admin_member = Member.objects.filter(user=request.user).first()
+    # The account that pressed it is named in the permission row (#1361), a superuser with no
+    # member record included.
+    admin = cast(User, request.user)
     display = member.staff_label or member.full_legal_name or f"member #{member.pk}"
     if action == "grant":
-        member.grant_instructor(granted_by=admin_member)
+        member.grant_instructor(by=admin)
         messages.success(request, f"Made {display} an instructor (public page + teaching access).")
     else:
-        member.revoke_instructor(revoked_by=admin_member)
+        member.revoke_instructor(by=admin)
         messages.success(request, f"Removed instructor access for {display}.")
     return redirect(f"{reverse('hub_admin_member_edit', args=[member.pk])}?tab=permissions")
 
@@ -9611,7 +9641,7 @@ def admin_member_guild_staff_remove(request: HttpRequest, pk: int, staff_pk: int
     """Remove one of the member's staff rows, exactly as the guild Staff tab's Remove does (#968)."""
     member = get_object_or_404(Member, pk=pk)
     staff = get_object_or_404(GuildStaffMembership.objects.select_related("guild"), pk=staff_pk, member=member)
-    messages.success(request, _remove_staff(staff.guild, staff))
+    messages.success(request, _remove_staff(staff.guild, staff, changed_by=cast(User, request.user)))
     return redirect(_member_permissions_url(member))
 
 
@@ -9630,7 +9660,7 @@ def admin_member_guild_lead_set(request: HttpRequest, pk: int) -> HttpResponse:
         return redirect(_member_permissions_url(member))
     guild = form.cleaned_data["guild"]
     previous = guild.guild_lead
-    warnings = guild.assign_lead(member)
+    warnings = guild.assign_lead(member, changed_by=cast(User, request.user))
     message = f"{member.staff_label} is now the lead of {guild.name}."
     if previous is not None:
         message += f" {previous.staff_label} is no longer its lead."
@@ -9647,7 +9677,7 @@ def admin_member_guild_lead_clear(request: HttpRequest, pk: int, guild_pk: int) 
     """Remove the member as lead of a guild they lead (#968); a guild they do not lead is a 404."""
     member = get_object_or_404(Member, pk=pk)
     guild = get_object_or_404(Guild, pk=guild_pk, guild_lead=member)
-    guild.clear_lead()
+    guild.clear_lead(changed_by=cast(User, request.user))
     messages.success(request, f"{member.staff_label} is no longer the lead of {guild.name}.")
     _flash_hidden_times(request, guild, member, None)
     return redirect(_member_permissions_url(member))

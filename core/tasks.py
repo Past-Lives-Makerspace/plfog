@@ -203,6 +203,37 @@ def error_message_lines(error: TaskError) -> list[str]:
     return [prefix.rpartition(".")[2]]
 
 
+#: How long a ready task may wait past its due time, or a task run, before the queue counts as stuck.
+STUCK_AFTER = timedelta(hours=1)
+
+
+def stuck_task_counts(now: datetime) -> tuple[int, int]:
+    """How many ready tasks have waited over :data:`STUCK_AFTER` since they were due, and how many have run that long.
+
+    The one rule ``check_task_queue`` fails on and Home's Admin tab (#1360) shows, so the two
+    never disagree. A task is due when enqueued, or at ``run_after`` for a delayed one; the
+    package stores "no delay" as a far future ``run_after``, which must not count.
+    """
+    from django.db.models import Case, F, When
+    from django.db.models.functions import Greatest
+    from django_tasks_db.models import DBTaskResult, get_date_max
+
+    cutoff = now - STUCK_AFTER
+    waiting = (
+        DBTaskResult.objects.ready()
+        .annotate(
+            due_at=Case(
+                When(run_after=get_date_max(), then=F("enqueued_at")),
+                default=Greatest("enqueued_at", "run_after"),
+            )
+        )
+        .filter(due_at__lt=cutoff)
+        .count()
+    )
+    running = DBTaskResult.objects.running().filter(started_at__lt=cutoff).count()
+    return waiting, running
+
+
 def abandon_stuck_tasks(now: datetime) -> int:
     """Mark every task RUNNING longer than :data:`ABANDONED_AFTER` as FAILED; return how many.
 

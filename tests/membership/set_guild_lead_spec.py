@@ -9,13 +9,20 @@ from django.core.management import call_command
 from django.core.management.base import CommandError
 
 from classes.factories import UserFactory
+from core.models import SiteActivity
 from membership.models import Member
 from tests.membership.factories import GuildFactory, MemberFactory, OrientationAvailabilityFactory
 
 pytestmark = pytest.mark.django_db
 
 
+ADMIN_EMAIL = "cmd-admin@example.com"
+
+
 def _run(**kwargs) -> str:
+    """Run the command as the admin at :data:`ADMIN_EMAIL` unless ``by`` names someone else."""
+    UserFactory(username=ADMIN_EMAIL)
+    kwargs.setdefault("by", ADMIN_EMAIL)
     out = StringIO()
     call_command("set_guild_lead", stdout=out, **kwargs)
     return out.getvalue()
@@ -74,6 +81,33 @@ def describe_set_guild_lead():
         GuildFactory(name="Glass")
         with pytest.raises(CommandError):
             _run(guild="Glass", member="ghost@example.com")
+
+
+def describe_who_made_the_change():
+    def it_requires_by():
+        UserFactory(username="unnamed@example.com")
+        GuildFactory(name="Loom")
+        with pytest.raises(CommandError, match="--by"):
+            call_command("set_guild_lead", guild="Loom", member="unnamed@example.com", stdout=StringIO())
+
+    def it_refuses_a_by_with_no_login_account():
+        MemberFactory(_pre_signup_email="nologin-admin@example.com")
+        UserFactory(username="loomlead@example.com")
+        GuildFactory(name="Loom")
+        with pytest.raises(CommandError, match="no login account"):
+            _run(guild="Loom", member="loomlead@example.com", by="nologin-admin@example.com")
+
+    def it_names_them_in_the_permission_rows():
+        user = UserFactory(username="rowlead@example.com")
+        GuildFactory(name="Loom")
+        _run(guild="Loom", member="rowlead@example.com")
+        _run(guild="Loom", clear=True)
+        admin = UserFactory(username=ADMIN_EMAIL)
+        rows = SiteActivity.objects.filter(target_id=user.member.pk, payload__grant="guild_lead").order_by("pk")
+        assert [(row.kind, row.actor) for row in rows] == [
+            (SiteActivity.Kind.PERMISSION_GRANTED, admin),
+            (SiteActivity.Kind.PERMISSION_REMOVED, admin),
+        ]
 
 
 def describe_hidden_orientation_times():

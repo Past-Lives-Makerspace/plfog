@@ -21,6 +21,7 @@ from django.utils import timezone
 from membership import staff_onboarding
 from membership.models import Guild, GuildStaffOnboardingEvent, Member, WikiPage
 from tests.membership.factories import GuildFactory, GuildStaffMembershipFactory, MembershipPlanFactory
+from tests.membership.factories import acting_admin
 
 pytestmark = pytest.mark.django_db
 
@@ -50,7 +51,7 @@ def guild() -> Guild:
 @pytest.fixture
 def lead(guild: Guild) -> Member:
     member = _member("tamsin")
-    guild.assign_lead(member)
+    guild.assign_lead(member, changed_by=acting_admin())
     member.refresh_from_db()
     return member
 
@@ -103,7 +104,7 @@ def describe_the_rules_popup():
         assert staff_onboarding_context(lead)["staff_onboarding_step"] == ""
 
     def it_goes_away_once_they_no_longer_lead_or_staff_a_guild(lead: Member, guild: Guild):
-        guild.clear_lead()
+        guild.clear_lead(changed_by=acting_admin())
         assert 'id="staff-rules-title"' not in _home(lead)
 
     def it_stays_off_the_rules_article_its_link_opens(lead: Member):

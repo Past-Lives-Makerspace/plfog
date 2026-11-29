@@ -314,15 +314,25 @@ def describe_activity_feed_filters():
             "instructor_oriented",
             "teaching_applied",
             "teaching_application_declined",
+            "teaching_inquiry_added",
+        }
+
+    def it_shows_the_new_and_the_older_permission_kinds_for_permissions(client):
+        for kind in SiteActivity.Kind.values:
+            SiteActivity.log(kind)
+        assert _feed_kinds(_feed(client, category="permissions")) == {
+            "permission_granted",
+            "permission_removed",
             "teaching_granted",
             "teaching_revoked",
-            "teaching_inquiry_added",
             "instructor_self_serve",
+            "tour_guide_self_serve",
         }
 
     def it_groups_the_event_options_by_category(client):
         content = _feed(client).content.decode()
-        assert content.count("<optgroup ") == 10
+        assert content.count("<optgroup ") == 11
+        assert re.search(r'<option value="permissions"\s*>Permissions</option>', content)
         assert re.search(r'<optgroup label="Voting">\s*<option value="vote_submitted"', content)
         assert re.search(r'<option value="voting"\s*>Voting</option>', content)
 
