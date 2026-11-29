@@ -185,7 +185,7 @@ def _browsable_classes() -> Any:
         ClassOffering.objects.bookable()
         .listed()  # a No longer offered class leaves the catalog and Class Type pages (#1260)
         .select_related("category", "class_record")
-        .prefetch_related("sessions", "instructor_rows")
+        .prefetch_related("sessions", "instructor_rows", "also_listed_under")
     )
 
 
@@ -234,12 +234,13 @@ def _coerce_dollars_to_cents(raw: str | None) -> int:
 def _apply_browse_filters(qs: Any, request: HttpRequest) -> Any:
     """Apply all GET-param browse filters to the class listing queryset."""
     slug = request.GET.get("category", "").strip()
+    # A class also listed under a Class Type (#1375) shows under it and its guild, once.
     if slug:
-        qs = qs.filter(category__slug=slug)
+        qs = qs.listed_under(slug=slug)
 
     guild_slug = request.GET.get("guild", "").strip()
     if guild_slug:
-        qs = qs.filter(category__guild__slug=guild_slug)
+        qs = qs.listed_under(guild__slug=guild_slug)
 
     instructor_slugs = [s for s in request.GET.getlist("instructor") if s]
     if instructor_slugs:
@@ -311,7 +312,9 @@ def _catalog(request: HttpRequest, *, class_type: Category | None) -> HttpRespon
     # the raw, deduplicated offering rows.
     keys_by_category: dict[int, set[str]] = {}
     for offering in _browsable_classes():
-        keys_by_category.setdefault(offering.category_id, set()).add(catalog_key(offering))
+        # Its own Class Type and each it is also listed under (#1375); a set, so a class counts once.
+        for category_id in {offering.category_id, *(extra.pk for extra in offering.also_listed_under.all())}:
+            keys_by_category.setdefault(category_id, set()).add(catalog_key(offering))
     category_counts: dict[int, int] = {cat_id: len(keys) for cat_id, keys in keys_by_category.items()}
     # Show every class type in the catalog, even those with no bookable classes right
     # now, so members can see the full range of guilds. Zero-class types get a count of
@@ -4517,6 +4520,7 @@ def admin_class_create(request: HttpRequest) -> HttpResponse:
             offering = form.save(commit=False)
             offering.status = ClassOffering.Status.DRAFT
             offering.save()
+            form.save_m2m()  # the Also listed under Class Types (#1375)
             form.save_instructors(offering)
             form.save_search_text(offering)
             session_formset.instance = offering

@@ -198,6 +198,37 @@ class _HeroCropMixin:
         offering.hero_crop_h = crop["h"]
 
 
+ALSO_LISTED_UNDER_HELP_TEXT = (
+    "For a class two guilds share. It also shows when people browse these Class Types. "
+    "Its main Class Type's guild still reviews it."
+)
+
+
+class _AlsoListedUnderMixin:
+    """The "Also listed under" Class Types beside Class Type (#1375): listing only, never ownership.
+
+    Every Class Type but the main one is offered. Should the main Class Type change to one that is
+    ticked, the save drops it from the extra listings, so a class is never listed twice under one.
+    """
+
+    def setup_also_listed_under_field(self) -> None:
+        fields = cast(dict[str, forms.Field], getattr(self, "fields"))
+        instance = getattr(self, "instance", None)
+        main_id = instance.category_id if instance is not None and instance.pk else None
+        fields["also_listed_under"] = forms.ModelMultipleChoiceField(
+            queryset=Category.objects.exclude(pk=main_id) if main_id else Category.objects.all(),
+            required=False,
+            widget=forms.CheckboxSelectMultiple,
+            label="Also listed under",
+            help_text=ALSO_LISTED_UNDER_HELP_TEXT,
+        )
+
+    def clean_also_listed_under(self) -> list[Category]:
+        cleaned = cast(dict[str, Any], getattr(self, "cleaned_data"))
+        main = cleaned.get("category")  # absent when Class Type itself failed; its own error reports that
+        return [category for category in cleaned["also_listed_under"] if category != main]
+
+
 class _CardFocusMixin:
     """Adds a hidden ``card_focus`` JSON field bound to ``card_focus_x`` / ``card_focus_y``.
 
@@ -1208,6 +1239,7 @@ class _SearchTextMixin:
 
 
 class ClassOfferingForm(
+    _AlsoListedUnderMixin,
     _SearchTextMixin,
     _InstructorsMixin,
     _EventbriteMixin,
@@ -1232,6 +1264,7 @@ class ClassOfferingForm(
             "title",
             "subtitle",
             "category",
+            "also_listed_under",
             "description",
             "prerequisites",
             "materials_included",
@@ -1279,6 +1312,7 @@ class ClassOfferingForm(
     def __init__(self, *args, can_edit_instructors: bool = True, **kwargs) -> None:
         super().__init__(*args, **kwargs)
         self.fields["category"].label = "Class Type"
+        self.setup_also_listed_under_field()
         # An admin picks every instructor; a new class starts with nobody listed.
         self.setup_instructors_fields(author=None, can_edit=can_edit_instructors)
         self.setup_search_text_fields()
@@ -1317,6 +1351,7 @@ class ClassOfferingForm(
 
 
 class TeachClassOfferingForm(
+    _AlsoListedUnderMixin,
     _SearchTextMixin,
     _InstructorsMixin,
     _EventbriteMixin,
@@ -1345,6 +1380,7 @@ class TeachClassOfferingForm(
             "title",
             "subtitle",
             "category",
+            "also_listed_under",
             "description",
             "prerequisites",
             "materials_included",
@@ -1400,6 +1436,7 @@ class TeachClassOfferingForm(
         if teaching_member is not None and not self.instance.pk and not self.instance.instructor_id:
             self.instance.instructor = teaching_member
         self.fields["category"].label = "Class Type"
+        self.setup_also_listed_under_field()
         # A new class starts with its author listed; an existing one lists its saved rows. The
         # guild's staff reach this form too: the view passes can_edit_instructors=False for them,
         # and the list is then neither shown nor written.
@@ -1442,6 +1479,7 @@ class TeachClassOfferingForm(
         _assign_provisional_slug(offering)
         if commit:
             offering.save()
+            self.save_m2m()
             self.save_instructors(offering)
             self.save_search_text(offering)
         return offering
@@ -1756,6 +1794,7 @@ class CategoryForm(forms.ModelForm):
 
 
 class TeachPublishedClassForm(
+    _AlsoListedUnderMixin,
     _SearchTextMixin,
     _InstructorsMixin,
     _EventbriteRulesMixin,
@@ -1800,6 +1839,7 @@ class TeachPublishedClassForm(
         fields = [
             "title",
             "category",
+            "also_listed_under",
             "price_cents",
             "capacity",
             "minimum_signups",
@@ -1832,6 +1872,7 @@ class TeachPublishedClassForm(
     ) -> None:
         super().__init__(*args, **kwargs)
         self.fields["category"].label = "Class Type"
+        self.setup_also_listed_under_field()
         setup_location_field(self, hint=CLASS_LOCATION_HINT)
         # The booking line exists only on a flexible class's page, and a flexible class has no
         # seat cap, so each class gets only the box that means something for it.

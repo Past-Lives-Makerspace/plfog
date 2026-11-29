@@ -42,7 +42,16 @@ COMPOSER_STEPS: tuple[ComposerStep, ...] = (
         # be on the first step for a Save Draft from step 1 to succeed.
         # instructors and add_instructor are the Instructors control (#686): the checked rows and
         # the "Add an instructor" select that appends one.
-        fields=("title", "subtitle", "category", "instructors", "add_instructor", "description", "price_cents"),
+        fields=(
+            "title",
+            "subtitle",
+            "category",
+            "also_listed_under",
+            "instructors",
+            "add_instructor",
+            "description",
+            "price_cents",
+        ),
         readiness_labels=("Description",),
     ),
     ComposerStep(

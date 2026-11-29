@@ -320,7 +320,7 @@ def _guild_next_item(guild: Guild, now: datetime_type) -> tuple[datetime_type, s
     Bounded by :data:`SIGNAGE_GUILD_HORIZON_DAYS` — a guild whose next meeting is four months
     out is better served by its ``about`` copy than by a date nobody will act on.
     """
-    from classes.models import ClassSession
+    from classes.models import ClassOffering, ClassSession
     from membership.models import CommunityEvent
 
     horizon = (now + timedelta(days=SIGNAGE_GUILD_HORIZON_DAYS)).date()
@@ -331,7 +331,11 @@ def _guild_next_item(guild: Guild, now: datetime_type) -> tuple[datetime_type, s
                 soonest = (occurrence, event.title)
     session = (
         ClassSession.objects.upcoming_public()
-        .filter(class_offering__category__guild=guild, starts_at__date__lte=horizon)
+        # The guild's joint classes too (#1375).
+        .filter(
+            class_offering_id__in=ClassOffering.objects.listed_under(guild=guild).values("pk"),
+            starts_at__date__lte=horizon,
+        )
         .select_related("class_offering")
         .order_by("starts_at")
         .first()

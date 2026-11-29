@@ -1,0 +1,36 @@
+{% comment %}
+"Also listed under" beside Class Type (#1375): the other Class Types a joint class shows under.
+Collapsed it is one line (FRONTEND.md, Inputs That Take Room Start Collapsed): the label, the
+picked Class Types as read only chips (or "None yet"), and Edit. Edit opens the Class Types as
+checkbox pills (.pl-equip-days); they stay in the DOM (x-show), so one Save posts them. The pill
+for the Class Type picked above hides while it is the main one, and the save drops it if ticked.
+A save that failed on this field renders it open.
+
+Params:
+  form — a class form carrying category and also_listed_under (_AlsoListedUnderMixin)
+{% endcomment %}
+{% with field=form.also_listed_under %}
+<div class="pl-form-group pl-also-listed" data-also-listed data-guidance-target="classes.also-listed-under"
+     x-data="{ editing: {{ field.errors|yesno:'true,false' }}, main: '{{ form.category.value|default_if_none:'' }}', picked: [{% for choice in field %}{% if choice.data.selected %}'{{ choice.data.value }}', {% endif %}{% endfor %}] }"
+     x-init="const select = document.getElementById('{{ form.category.id_for_label }}'); if (select) { select.addEventListener('change', () => { main = select.value; }); }">
+  <div class="pl-also-listed__head">
+    <span class="pl-form-label pl-also-listed__label" id="{{ field.auto_id }}_label">{{ field.label }}</span>
+    <span class="pl-also-listed__chosen" x-show="!editing"{% if field.errors %} x-cloak{% endif %} data-also-listed-chosen>
+      {% for choice in field %}<span class="pl-also-listed__chip" x-show="picked.includes('{{ choice.data.value }}') && main !== '{{ choice.data.value }}'"{% if not choice.data.selected %} x-cloak{% endif %}>{{ choice.choice_label }}</span>{% endfor %}
+      <span class="pl-also-listed__none" x-show="!picked.some(pk => pk !== main)"{% if field.value %} x-cloak{% endif %}>None yet</span>
+    </span>
+    <button type="button" class="pl-btn pl-btn--secondary pl-btn--sm pl-also-listed__edit" @click="editing = !editing" :aria-expanded="editing ? 'true' : 'false'" x-text="editing ? 'Done' : 'Edit'" aria-expanded="{{ field.errors|yesno:'true,false' }}" aria-describedby="{{ field.auto_id }}_label" data-also-listed-edit>{% if field.errors %}Done{% else %}Edit{% endif %}</button>
+  </div>
+  <div class="pl-equip-days pl-also-listed__body" x-show="editing"{% if not field.errors %} x-cloak{% endif %} role="group" aria-labelledby="{{ field.auto_id }}_label">
+    <ul>
+      {% for choice in field %}
+      <li x-show="main !== '{{ choice.data.value }}'"><label for="{{ choice.id_for_label }}"><input type="checkbox" name="{{ field.html_name }}" value="{{ choice.data.value }}" id="{{ choice.id_for_label }}" x-model="picked"{% if choice.data.selected %} checked{% endif %}> {{ choice.choice_label }}</label></li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% if field.errors %}
+  <ul class="pl-field-errors">{% for error in field.errors %}<li class="pl-field-error">{{ error }}</li>{% endfor %}</ul>
+  {% endif %}
+  <p class="pl-field-hint">{{ field.help_text }}</p>
+</div>
+{% endwith %}
