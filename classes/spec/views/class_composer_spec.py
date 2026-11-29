@@ -264,6 +264,7 @@ def _full_payload(category, **extra) -> dict:
         "title": "Round Trip",
         "subtitle": "Round Trip Subtitle",
         "category": category.pk,
+        "also_listed_under": [],
         "description": READY_DESCRIPTION,
         "prerequisites": "Bring patience.",
         "materials_included": "All the wood.",
@@ -693,11 +694,13 @@ def describe_teach_composer_get():
 
 def describe_teach_composer_post():
     def it_round_trips_every_field_on_create(instructor_fixture, client):
-        cat = CategoryFactory()
+        cat, extra = CategoryFactory(), CategoryFactory()
         client.force_login(instructor_fixture.user)
-        resp = client.post(reverse("classes:teach_class_create"), _full_payload(cat, step="2"))
+        payload = _full_payload(cat, step="2", also_listed_under=[extra.pk])
+        resp = client.post(reverse("classes:teach_class_create"), payload)
         assert resp.status_code == 302
         created = ClassOffering.objects.get(title="Round Trip")
+        assert list(created.also_listed_under.all()) == [extra]  # #1375
         assert resp["Location"] == reverse("classes:teach_class_edit", kwargs={"pk": created.pk}) + "?step=2"
         assert created.status == Status.DRAFT
         assert created.instructor_id == instructor_fixture.pk
@@ -1110,12 +1113,14 @@ def describe_admin_composer():
         assert html.count("pl-phase-tab--done") == STEP_COUNT
 
     def it_saves_a_draft_on_create_without_publishing(admin_user, client, db):
-        cat = CategoryFactory()
+        cat, extra = CategoryFactory(), CategoryFactory()
         inst = InstructorFactory()
         client.force_login(admin_user)
-        resp = client.post(reverse("classes:admin_class_create"), _admin_payload(cat, inst, step="2"))
+        payload = _admin_payload(cat, inst, step="2", also_listed_under=[extra.pk])
+        resp = client.post(reverse("classes:admin_class_create"), payload)
         assert resp.status_code == 302
         created = ClassOffering.objects.get(title="Round Trip")
+        assert list(created.also_listed_under.all()) == [extra]  # #1375
         assert created.status == Status.DRAFT
         assert resp["Location"] == reverse("classes:teach_class_edit", kwargs={"pk": created.pk}) + "?step=2"
         assert created.instructor_id == inst.pk

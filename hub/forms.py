@@ -415,9 +415,7 @@ class GuildEditForm(forms.ModelForm):
         if self.instance and self.instance.pk:
             # Only runs a member could still sign up for; a saved pick stays valid so
             # the rest of the form never blocks on a stale spotlight.
-            pks = set(
-                ClassOffering.objects.bookable().filter(category__guild=self.instance).values_list("pk", flat=True)
-            )
+            pks = set(ClassOffering.objects.bookable().listed_under(guild=self.instance).values_list("pk", flat=True))
             if self.instance.featured_class_id:
                 pks.add(self.instance.featured_class_id)
             queryset = ClassOffering.objects.filter(pk__in=pks).order_by("title")

@@ -267,7 +267,13 @@ class Category(HeroCropMixin, models.Model):
         A Class Type page lists only such classes, so any other Class Type's page is empty. The same
         rule as the catalog's own list (``bookable().listed()``), demo gate included.
         """
-        return cls.objects.filter(pk__in=ClassOffering.objects.bookable().listed().values("category_id"))
+        bookable = ClassOffering.objects.bookable().listed()
+        # A class also listed under a Class Type (#1375) books there too, a hidden demo type aside.
+        also_listed = Q(pk__in=bookable.filter(also_listed_under__isnull=False).values("also_listed_under"))
+        hidden_demo = ClassOfferingQuerySet.hidden_demo_category_lookup()
+        if hidden_demo:
+            also_listed &= ~Q(**hidden_demo)
+        return cls.objects.filter(Q(pk__in=bookable.values("category_id")) | also_listed)
 
     def _repoint_pending_classes(self) -> None:
         """Re-ask the right guild for every class in review here once this Class Type's guild changes (#1183).
@@ -674,6 +680,34 @@ class ClassOfferingQuerySet(models.QuerySet["ClassOffering"]):
         catalog, calendar, Discord posts, and every other public class surface at once.
         """
         return self._seen_by_everyone([ClassOffering.Status.PUBLISHED])
+
+    def listed_under(self, **category_lookup: Any) -> "ClassOfferingQuerySet":
+        """Runs filed under, or also listed under, the Class Types matching ``category_lookup`` (#1375).
+
+        The one rule every listing surface reads (the catalog's Class Type and guild filters, the
+        guild page, its calendar, pulse and signage slide, the featured class picker), so a joint
+        class shows wherever either guild lists classes. ``category_lookup`` is a lookup on
+        :class:`Category`: ``listed_under(pk=cat.pk)``, ``listed_under(slug=...)``,
+        ``listed_under(guild=guild)``. A pk subquery, not a join, so the result never repeats a
+        run and stays safe to count, annotate and slice.
+
+        An extra listing under a ``demo-`` Class Type counts only while demo classes show, the
+        same gate :meth:`public` keeps. Ownership never reads this: review, editing, payouts and
+        billing scope stay on ``category``.
+        """
+        main = Q(**{f"category__{key}": value for key, value in category_lookup.items()})
+        extra_types = Category.objects.filter(**category_lookup).exclude(**self.hidden_demo_category_lookup())
+        extra = ClassOffering.objects.filter(also_listed_under__in=extra_types).values("pk")
+        return self.filter(main | Q(pk__in=extra))
+
+    @staticmethod
+    def hidden_demo_category_lookup() -> dict[str, str]:
+        """The Category lookup for ``demo-`` Class Types while demo classes are hidden, else nothing."""
+        from core.models import SiteConfiguration
+
+        if SiteConfiguration.load().display_demo_classes:
+            return {}
+        return {"slug__startswith": DEMO_SLUG_PREFIX}
 
     def on_class_pages(self) -> "ClassOfferingQuerySet":
         """Runs a class page and its old addresses may show (#1260): :meth:`public`, archived ones too.
@@ -1496,6 +1530,16 @@ class ClassOffering(HeroCropMixin, models.Model):
     slug = models.SlugField(max_length=255, unique=True, help_text="URL slug.")
     category = models.ForeignKey(
         Category, on_delete=models.PROTECT, related_name="classes", help_text="Guild grouping."
+    )
+    also_listed_under = models.ManyToManyField(
+        Category,
+        blank=True,
+        related_name="also_listed_classes",
+        help_text=(
+            "Other Class Types this class is listed under, so a joint class shows when people browse "
+            "those guilds' classes too (#1375). Listing only: review, editing and payouts follow the "
+            "main Class Type."
+        ),
     )
     instructor = models.ForeignKey(
         "membership.Member",
@@ -4812,7 +4856,7 @@ class ClassOffering(HeroCropMixin, models.Model):
         self.eventbrite_rules_agreed_at = None
 
     def _copy_photos_and_faqs_from(self, source_pk: int) -> None:
-        """Re-point the source's gallery and FAQ rows at this freshly saved clone.
+        """Re-point the source's gallery and FAQ rows at this freshly saved clone, and copy its listings.
 
         The one place both clone paths copy what hangs off the row, so the two cannot drift.
         Sessions are deliberately not here: a run starts undated by design.
@@ -4850,6 +4894,9 @@ class ClassOffering(HeroCropMixin, models.Model):
         ]
         if source_instructors:
             self.set_instructors(source_instructors)
+        # The extra Class Types it is listed under come across too (#1375), so a joint class's
+        # new run shows under both guilds like the one it came from.
+        self.also_listed_under.set(Category.objects.filter(also_listed_classes__pk=source_pk))
 
     def duplicate_as_new_run(self) -> "ClassOffering":
         """Clone as a fresh draft "run" of the SAME class on a new set of dates.

@@ -1,0 +1,19 @@
+bump = "minor"
+date = "2026-11-29"
+audience = ["members", "instructors"]
+feature = "classes.teach"
+guidance = "shots"
+target = "classes.also-listed-under"
+requests = [48]
+title = "A class two guilds share shows under both"
+changes = [
+  "The class form has a new Also listed under field, right under Class Type. Press Edit and tick any other Class Type the class belongs to.",
+  "The class then shows when people browse that Class Type or its guild: in the class list, on the guild's page and on its calendar.",
+  "Its main Class Type's guild still reviews it and manages it.",
+]
+
+[[shots]]
+caption = "Under Class Type, press Edit beside Also listed under and tick the other guild's Class Type."
+
+[[shots]]
+caption = "The class now shows when people pick that Class Type in the class list."

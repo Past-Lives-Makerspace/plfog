@@ -558,7 +558,8 @@ def _guild_pulse(guild: "Guild", limit: int = 6) -> list[dict[str, Any]]:
     for announcement in guild.announcements.published().active().order_by("-published_at")[:limit]:
         items.append({"when": announcement.published_at, "text": f"Announcement: {announcement.title}"})
     classes = (
-        ClassOffering.objects.filter(category__guild=guild, status=ClassOffering.Status.PUBLISHED)
+        ClassOffering.objects.listed_under(guild=guild)
+        .filter(status=ClassOffering.Status.PUBLISHED)
         .exclude(published_at=None)
         .order_by("-published_at")[:limit]
     )
@@ -809,7 +810,8 @@ def guild_detail(request: HttpRequest, slug: str) -> HttpResponse:
 
     from classes.models import ClassOffering
 
-    guild_classes = ClassOffering.objects.filter(category__guild=guild)
+    # Every class the guild lists, its joint classes too (#1375); ownership stays on category.
+    guild_classes = ClassOffering.objects.listed_under(guild=guild)
     member_count = guild.memberships.count()
     # The stat chips split the old flat "N classes" count: past = public published runs
     # whose first session has started (you can no longer join), current = open for

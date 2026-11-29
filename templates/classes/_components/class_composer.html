@@ -249,6 +249,7 @@ Do not merge them.
       {% include "components/form_field.html" with field=form.title %}
       {% include "components/form_field.html" with field=form.subtitle %}
       {% include "components/form_field.html" with field=form.category %}
+      {% include "classes/_components/also_listed_under_field.html" with form=form %}
       {% include "classes/_components/instructors_field.html" with form=form can_edit=composer_can_edit_instructors %}
       {% include "components/form_field.html" with field=form.description %}
       {# The live count toward the minimum (#425), painted by static/js/composer_description_count.js and empty until it runs. The box's id and the minimum are stamped here, so the script names neither. #}

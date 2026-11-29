@@ -5808,6 +5808,40 @@ mark { background: color-mix(in srgb, var(--color-tuscan-yellow) 30%, transparen
 .pl-recipient-add select {
     max-width: 28rem;
 }
+/* "Also listed under" on the class edit forms (#1375): label, chips and Edit on one line; the pills (.pl-equip-days) open under it. */
+.pl-also-listed__head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.75rem;
+}
+.pl-also-listed__label {
+    margin-bottom: 0;
+}
+.pl-also-listed__chosen {
+    display: flex;
+    flex: 1;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    min-width: 0;
+}
+.pl-also-listed__chip {
+    padding: 0.2rem 0.7rem;
+    border: 1px solid var(--color-tuscan-yellow);
+    border-radius: 999px;
+    font-size: 0.85rem;
+    color: var(--hub-text);
+}
+.pl-also-listed__none {
+    font-size: 0.85rem;
+    color: var(--hub-text-muted);
+}
+.pl-also-listed__edit {
+    margin-left: auto;
+}
+.pl-also-listed__body {
+    margin-top: 0.75rem;
+}
 /* The site announcement's added people sit above its two add controls, as the guild roster does. */
 .pl-site-added {
     margin-bottom: 0.75rem;
