@@ -4,7 +4,8 @@ In a real browser: the crew untick a piece that was simply not fired and pick "I
 Put it back in the queue, no message." What happened, the note and the photo hide, the row says
 nobody is told, and the action bar's summary says the same. Another unticked piece still gets its
 note. After Mark fired and notify the quiet piece is back in the queue with no reply and no notice.
-Set ``CAPTURE_1369_SCREENSHOTS=1`` to write the PR screenshots to ``mockups/screenshots/``. Run with
+Set ``CAPTURE_1369_SCREENSHOTS=1`` to write the PR screenshots to ``mockups/screenshots/``, and
+``CAPTURE_1369_GUIDANCE=1`` for the What's New shots (docs/GUIDANCE.md). Run with
 ``pytest -m e2e`` on PostgreSQL.
 """
 
@@ -21,6 +22,7 @@ from core.models import Notification
 from kiln.models import KilnReply, KilnTicket
 from kiln.services import load_kiln
 from membership.services.provisioning import provision_user_for_member
+from tests.e2e.guidance import shoot
 from tests.e2e.kiln_tickets_spec import NO_SIDEWAYS_SCROLL, _open_the_kiln, _queued_ticket
 from tests.membership.factories import GuildFactory, GuildStaffMembershipFactory, MemberFactory, MembershipPlanFactory
 
@@ -35,6 +37,23 @@ def _capture_both_themes(page, name: str) -> None:
     for theme in ("dark", "light"):
         page.evaluate(f"document.documentElement.setAttribute('data-theme', '{theme}')")
         page.screenshot(path=str(SHOTS / f"{name}-{theme}.png"))
+
+
+def _shoot_the_guidance(page, base_url: str, firing_pk: int, ticket_pk: int) -> None:
+    """The What's New shots at the standard frame: untick the piece, then pick the quiet choice."""
+    out = SHOTS / "1369"
+    page.set_viewport_size({"width": 1280, "height": 800})
+    page.goto(f"{base_url}{reverse('kiln:unload', args=[firing_pk])}")
+    row = page.locator(f'[data-unload-row][data-ticket="{ticket_pk}"]')
+    row.locator(".pl-kiln-unload__main input[name=fired]").uncheck()
+    quiet = row.locator('[data-guidance-target="kiln.quiet-requeue"]')
+    expect(quiet).to_be_visible()
+    quiet.evaluate("label => label.scrollIntoView({block: 'center'})")
+    shoot(page, out / "step-1.png")
+    quiet.click()
+    expect(row.locator("[data-kiln-except-note]")).to_be_hidden()
+    quiet.evaluate("label => label.scrollIntoView({block: 'center'})")
+    shoot(page, out / "step-2.png", target="kiln.quiet-requeue")
 
 
 def describe_a_quiet_return_on_unload():
@@ -92,6 +111,10 @@ def describe_a_quiet_return_on_unload():
         page.set_viewport_size({"width": 390, "height": 844})
         untick_two()
         _capture_both_themes(page, "1369-quiet-requeue-phone")
+
+        if os.environ.get("CAPTURE_1369_GUIDANCE"):
+            _shoot_the_guidance(page, live_server.url, firing.pk, vase.pk)
+            untick_two()  # the shots start from a fresh page; set both rows again before confirming
 
         page.get_by_role("button", name="Mark fired and notify").click()
         expect(page).to_have_url(f"{live_server.url}{reverse('kiln:log')}")

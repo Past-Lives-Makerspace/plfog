@@ -84,7 +84,7 @@ being a button inside the label, never changes the tick.
                 <p class="pl-kiln-q__label" id="kiln-next-{{ ticket.pk }}">What happens to the ticket?</p>
                 <div role="radiogroup" aria-labelledby="kiln-next-{{ ticket.pk }}" @change="quiet = $event.target.value === 'back_quietly'">
                     {% for radio in row.next %}
-                    <label class="pl-radio-option">{{ radio.tag }}<span class="pl-radio-option__label">{% if radio.data.value == "back_quietly" %}It was not fired. Put it back in the queue, no message.{% elif radio.data.value == "back_to_queue" %}It was not fired. Put it back in the queue and send my message.{% else %}It was fired. Mark it fired and send my message.{% endif %}</span></label>
+                    <label class="pl-radio-option"{% if radio.data.value == "back_quietly" %} data-guidance-target="kiln.quiet-requeue"{% endif %}>{{ radio.tag }}<span class="pl-radio-option__label">{% if radio.data.value == "back_quietly" %}It was not fired. Put it back in the queue, no message.{% elif radio.data.value == "back_to_queue" %}It was not fired. Put it back in the queue and send my message.{% else %}It was fired. Mark it fired and send my message.{% endif %}</span></label>
                     {% endfor %}
                 </div>
                 {% if row.next.errors %}<ul class="pl-field-errors">{% for error in row.next.errors %}<li class="pl-field-error">{{ error }}</li>{% endfor %}</ul>{% endif %}

@@ -1,9 +1,18 @@
 bump = "minor"
 date = "2026-11-28"
 audience = ["guild-staff"]
+feature = "guild.kiln-tickets"
+target = "kiln.quiet-requeue"
+guidance = "shots"
 requests = [46]
 title = "Put a kiln ticket back in the queue without a message"
 changes = [
   "On Unload, untick a piece that was not fired and pick It was not fired. Put it back in the queue, no message.",
   "You skip What happened and the note, and its maker is not notified. The ticket keeps its place in the queue for the next firing.",
 ]
+
+[[shots]]
+caption = "On Unload, untick the piece that was not fired."
+
+[[shots]]
+caption = "Pick It was not fired. Put it back in the queue, no message. Nothing else to fill in, and nobody is told."
