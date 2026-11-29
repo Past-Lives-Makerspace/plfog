@@ -1,0 +1,11 @@
+bump = "patch"
+date = "2026-11-29"
+audience = ["admins", "instructors"]
+guidance = "none"
+title = "Signups paid on the old class site stand apart in the finance reports"
+changes = [
+  "On Reconciliation, its print view, its CSV and Payments, a signup paid on the old class site is marked Drupal / pre-CMS and sits under its own subtotal, below the grand total.",
+  "That money is in the old Stripe account, so it counts in no total, guild split, Owed now or payout, and nothing is ever sent for it.",
+  "A signup paid through the portal counts as before, even on a class copied from the old site.",
+  "On your Payouts tab, a share of an old site signup reads Not owed.",
+]

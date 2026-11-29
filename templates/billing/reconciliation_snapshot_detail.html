@@ -56,5 +56,13 @@
     {% endif %}
   </div>
   {% endfor %}
+  {% if reconciliation.pre_cms_count %}
+  {# #1003: signups the old class site took; no total above includes them. #}
+  <div class="pl-card" data-recon-pre-cms-subtotal>
+    <div class="pl-section-label">Drupal / pre-CMS (not in the total above)</div>
+    <div class="pl-stat__value">{{ reconciliation.pre_cms_total_cents|cents_as_dollars }}</div>
+    <div class="pl-text-muted">{{ reconciliation.pre_cms_count }} signup(s) paid on the old class site. Not owed to anyone from plfog.</div>
+  </div>
+  {% endif %}
 </div>
 {% endblock %}

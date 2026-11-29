@@ -83,6 +83,24 @@
       <tr><td>Grand Total (Net Collected)</td><td class="r">{{ reconciliation.grand_total_cents|cents_as_dollars }}</td></tr>
     </tfoot>
   </table>
+
+  {% if reconciliation.pre_cms_count %}
+  {# #1003: signups the old class site took, listed apart and in no total above. #}
+  <div class="group" data-recon-pre-cms-subtotal>
+    <h2>Drupal / pre-CMS (not in the total above)</h2>
+    <table>
+      <thead><tr><th>Date</th><th>Payer</th><th>Item</th><th class="r">Net</th></tr></thead>
+      <tbody>
+        {% for line in reconciliation.pre_cms_lines %}
+        <tr><td>{{ line.date|date:"M j" }}</td><td>{{ line.payer_name }}</td><td>{{ line.item }} <span class="muted">Drupal / pre-CMS</span></td><td class="r">{{ line.net_cents|cents_as_dollars }}</td></tr>
+        {% endfor %}
+      </tbody>
+      <tfoot>
+        <tr><td colspan="3">Drupal / pre-CMS subtotal ({{ reconciliation.pre_cms_count }})</td><td class="r">{{ reconciliation.pre_cms_total_cents|cents_as_dollars }}</td></tr>
+      </tfoot>
+    </table>
+  </div>
+  {% endif %}
 </div>
 
 </body>

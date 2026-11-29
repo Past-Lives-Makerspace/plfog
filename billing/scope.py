@@ -214,7 +214,8 @@ class PaymentsScope:
         ):
             groups[kind] = rebuilt[kind]
         groups[RecipientKind.PL] = []
-        counted = [line for line in lines if not line.omitted]
+        pre_cms = [line for line in lines if line.pre_cms]
+        counted = [line for line in lines if not line.omitted and not line.pre_cms]
         return replace(
             result,
             groups=groups,
@@ -222,7 +223,9 @@ class PaymentsScope:
             due_earlier_lines=due_earlier,
             grand_total_cents=sum(line.net_cents for line in counted),
             unassigned_note_count=sum(1 for line in counted if line.unassigned),
-            omitted_count=len(lines) - len(counted),
+            omitted_count=len(lines) - len(counted) - len(pre_cms),
+            pre_cms_total_cents=sum(line.net_cents for line in pre_cms),
+            pre_cms_count=len(pre_cms),
         )
 
     def _scoped_lines(self, lines: Iterable[TransactionLine], keys: frozenset[RecipientKey]) -> list[TransactionLine]:
@@ -244,7 +247,11 @@ class PaymentsScope:
                 kept = self.restrict(kind, model.objects.filter(pk__in=pks))
                 wanted[kind] = set(kept.values_list("pk", flat=True))
         return [
-            replace(line, viewer_share_cents=_share_of(line.shares, _line_keys(line, keys), omitted=line.omitted))
+            # An old class site signup (#1003) counts nothing, like an omitted line.
+            replace(
+                line,
+                viewer_share_cents=_share_of(line.shares, _line_keys(line, keys), omitted=line.omitted or line.pre_cms),
+            )
             for line in listed
             if line.source_pk in wanted.get(line.source_kind, set())
         ]

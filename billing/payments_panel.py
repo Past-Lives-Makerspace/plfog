@@ -85,6 +85,8 @@ class PaymentRow:
     booking_url: str = ""  # orientation rows: the linked booking's respond page
     # Cubby rows (#1294): a cubby refund is a Stripe refund id on the payment, not a PaymentRefund row.
     direct_refunded_cents: int = 0
+    # A class signup the old class site took (#1003): badged Drupal / pre-CMS, outside the header stats.
+    pre_cms: bool = False
 
     @property
     def status_label(self) -> str:
@@ -267,7 +269,7 @@ def _class_rows(window: PanelWindow, *, viewer_is_admin: bool, scope: PaymentsSc
     from classes.models import Registration
 
     registrations = (
-        scope.restrict("class", Registration.objects.without_demo_money())
+        scope.restrict("class", Registration.objects.without_demo_money().with_pre_cms())
         .filter(amount_paid_cents__gt=0)
         .filter(confirmed_at__gte=window.start_dt, confirmed_at__lt=window.end_dt)
         .select_related("class_offering", "member")
@@ -296,6 +298,7 @@ def _class_rows(window: PanelWindow, *, viewer_is_admin: bool, scope: PaymentsSc
                 refund_rows=refunds,
                 can_refund=bool(registration.stripe_payment_id) and registration.refundable_cents > 0,
                 pending_age=pending_age,
+                pre_cms=registration.is_pre_cms,
             )
         )
     return rows
@@ -511,9 +514,11 @@ def build_payments_ledger(
         rows = [row for row in rows if row.status in wanted]
 
     rows.sort(key=lambda row: row.date, reverse=True)
-    collected = sum(row.amount_cents for row in rows if row.status != "charge_failed")
-    refunded = sum(r.amount_cents for row in rows for r in row.succeeded_refunds) + sum(
-        row.direct_refunded_cents for row in rows
+    # The old class site's signups are listed but were not collected by plfog (#1003).
+    counted = [row for row in rows if not row.pre_cms]
+    collected = sum(row.amount_cents for row in counted if row.status != "charge_failed")
+    refunded = sum(r.amount_cents for row in counted for r in row.succeeded_refunds) + sum(
+        row.direct_refunded_cents for row in counted
     )
     return PaymentsLedger(
         rows=tuple(rows[:MAX_ROWS]),
