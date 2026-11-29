@@ -62,7 +62,8 @@ def _set_code(code: str) -> None:
 
 def _home(page, live_server, width: int) -> None:
     page.set_viewport_size(_viewport(width))
-    page.goto(f"{live_server.url}{reverse('hub_home')}")
+    # The Door Code lives on My Home; an admin's Home opens on the Admin tab (#1360).
+    page.goto(f"{live_server.url}{reverse('hub_home')}?tab=mine")
 
 
 def _shown_box(width: int) -> str:

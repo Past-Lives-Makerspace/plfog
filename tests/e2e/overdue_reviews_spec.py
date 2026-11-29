@@ -54,7 +54,7 @@ def describe_overdue_reviews():
         expect(marker).to_be_visible()
         page.screenshot(path=str(SHOTS / "817-admin-queue-overdue.png"), full_page=False)
 
-        page.goto(f"{live_server.url}{reverse('hub_home')}")
+        page.goto(f"{live_server.url}{reverse('hub_home')}?tab=mine")
         no_thanks = page.get_by_role("button", name="No thanks")
         if no_thanks.is_visible():
             no_thanks.click()

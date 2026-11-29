@@ -1,0 +1,125 @@
+{# Home's Admin tab (#1360) on the report standard (FRONTEND.md, Report Pages): period bar, tiles, Permission Changes, System Health, New Members, Latest Activity. Built in hub/admin_home.py; admins only. #}
+{% include "hub/partials/_admin_home_icons.html" %}
+{# The utility row (#1007) on every Home tab: What's New and its dot, Show Me Around. The Door Code stays on My Home. #}
+{% include "hub/partials/_home_utility_row.html" %}
+{% include "components/page_header.html" with title=admin_greeting description="What changed in the Member Portal, for admins only." %}
+{% include "hub/partials/_home_tabs.html" %}
+
+{% with selection=admin.selection %}
+<div class="pl-report pl-admin-home" data-admin-home>
+    <div class="hub-card pl-report-period" data-admin-period x-data="{ custom: {% if selection.preset == 'custom' %}true{% else %}false{% endif %} }">
+        <div class="pl-report-period__pick">
+            <div class="pl-report-period__modes pl-admin-home__presets" role="group" aria-label="Period">
+                {% for key, label, query in admin_presets %}
+                <a href="{% url 'hub_home' %}?{{ query }}" class="pl-equip-chip{% if selection.preset == key %} pl-equip-chip--active{% endif %}"{% if selection.preset == key %} aria-current="true"{% endif %} data-admin-period-chip="{{ key }}">{{ label }}</a>
+                {% endfor %}
+                <button type="button" class="pl-equip-chip{% if selection.preset == 'custom' %} pl-equip-chip--active{% endif %}" :class="{ 'pl-equip-chip--active': custom }" aria-expanded="{% if selection.preset == 'custom' %}true{% else %}false{% endif %}" :aria-expanded="custom.toString()" aria-controls="admin-home-dates" @click="custom = !custom" data-admin-period-chip="custom">Custom</button>
+            </div>
+            <form method="get" action="{% url 'hub_home' %}" id="admin-home-dates" class="pl-report-period__dates" data-admin-period-form{% if selection.preset != 'custom' %} hidden{% endif %} :hidden="!custom">
+                <input type="hidden" name="tab" value="admin">
+                <input type="hidden" name="range" value="custom">
+                {% include "components/form_field.html" with field=admin_form.date_from field_hint_off=True %}
+                {% include "components/form_field.html" with field=admin_form.date_to field_hint_off=True %}
+                <button type="submit" class="pl-btn pl-btn--primary" data-admin-period-show>Show</button>
+            </form>
+        </div>
+        <div class="pl-report-period__actions pl-btn-pair">
+            <a href="{% url 'hub_home_admin_csv' %}?{{ admin_period_query }}" class="pl-btn pl-btn--secondary" hx-boost="false" data-pl-download data-admin-home-csv><svg class="pl-report-ico" aria-hidden="true"><use href="#ah-i-down"/></svg>Download CSV</a>
+        </div>
+    </div>
+
+    <div class="pl-report-head">
+        <h2 class="pl-report-head__title" data-admin-period-name>{{ selection.name }}</h2>
+        <span class="pl-report-head__dates" data-admin-period-dates>{{ admin.dates_label }}{% if admin.compared_with %} · {{ admin.compared_with }}{% endif %}</span>
+    </div>
+
+    <div class="pl-report-tiles" data-admin-tiles>
+        {% for tile in admin.tiles %}
+        <div class="hub-card pl-report-tile pl-report-tile--{{ tile.slot }}" data-tile="{{ tile.key }}">
+            <span class="pl-report-tile__icon"><svg class="pl-report-ico" aria-hidden="true"><use href="#ah-i-{{ tile.icon }}"/></svg></span>
+            <span class="pl-report-tile__label">{{ tile.label }}</span>
+            <span class="pl-report-tile__value" data-total="{{ tile.key }}">{{ tile.value_label }}</span>
+            {% if tile.delta %}
+            <span class="pl-report-tile__delta pl-report-delta pl-report-delta--{{ tile.delta.direction }}" data-delta="{{ tile.key }}">{% if tile.delta.direction == "none" %}Nothing in {{ tile.delta.versus }} to compare{% elif tile.delta.direction == "same" %}Same as {{ tile.delta.versus }}{% else %}<strong>{{ tile.delta.change }}</strong> vs {{ tile.delta.versus }}{% endif %}</span>
+            {% else %}
+            <span class="pl-report-tile__delta pl-report-delta pl-report-delta--none" data-delta="{{ tile.key }}">Nothing before launch to compare</span>
+            {% endif %}
+            {% if tile.note %}<span class="pl-report-tile__note" data-tile-note="{{ tile.key }}">{{ tile.note }}</span>{% endif %}
+        </div>
+        {% endfor %}
+    </div>
+
+    <div class="pl-report-grid">
+        <section class="hub-card pl-report-card pl-report-card--4" id="admin-permissions" data-admin-card="permissions">
+            <h2 class="pl-report-card__title">Permission Changes</h2>
+            <p class="pl-report-card__sub">Every permission, role and guild staff change in these days, newest first.</p>
+            <div class="pl-admin-home__chips" role="group" aria-label="Show">
+                {% for key, label, query in admin_permission_chips %}
+                <a href="{% url 'hub_home' %}?{{ query }}#admin-permissions" class="pl-equip-chip{% if selection.permissions == key %} pl-equip-chip--active{% endif %}"{% if selection.permissions == key %} aria-current="true"{% endif %} data-admin-permission-chip="{{ key|default:'all' }}">{{ label }}</a>
+                {% endfor %}
+            </div>
+            {% if admin.permission_lines %}
+            <ul class="pl-admin-home__feed" data-admin-permission-lines>
+                {% for line in admin.permission_lines %}
+                <li data-permission-change="{{ line.change }}">
+                    <time datetime="{{ line.when|date:'c' }}">{{ line.when|date:"M j, g:i A" }}</time>
+                    <span><span class="pl-admin-home__tag pl-admin-home__tag--{{ line.change }}">{{ line.change_label }}</span>{{ line.headline }}{% if line.by %} <span class="pl-admin-home__by">by {{ line.by }}</span>{% endif %}</span>
+                </li>
+                {% endfor %}
+            </ul>
+            {% if admin.permission_total > admin.permission_lines|length %}<p class="pl-admin-home__more-note">Showing the newest {{ admin.permission_lines|length }} of {{ admin.permission_total }}.</p>{% endif %}
+            {% else %}
+            <p class="pl-admin-home__empty" data-admin-permissions-empty>No permission {% if selection.permissions == "granted" %}was granted{% elif selection.permissions == "removed" %}was removed{% else %}changed{% endif %} in these days.</p>
+            {% endif %}
+            <p class="pl-admin-home__foot"><a href="{% url 'manage_activity' %}?category=permissions" data-admin-link="permissions">All Permission Changes in the Activity Feed →</a></p>
+        </section>
+
+        <div class="pl-report-grid__stack">
+            <section class="hub-card pl-report-card pl-report-card--6" data-admin-card="health">
+                <h2 class="pl-report-card__title">System Health</h2>
+                <p class="pl-report-card__sub">The plumbing, right now. Green means nothing to do.</p>
+                <ul class="pl-admin-home__health">
+                    {% for row in admin.health %}
+                    <li data-health="{{ row.key }}" data-health-state="{{ row.state }}">
+                        <span class="pl-admin-home__dot pl-admin-home__dot--{{ row.state }}" aria-hidden="true"></span>
+                        <a href="{{ row.url }}" class="pl-admin-home__health-name">{{ row.label }}</a>
+                        <span class="pl-admin-home__health-text">{% if row.state == "problem" %}<span class="sr-only">Needs a look: </span>{% endif %}{{ row.text }}</span>
+                    </li>
+                    {% endfor %}
+                </ul>
+            </section>
+
+            <section class="hub-card pl-report-card pl-report-card--1" data-admin-card="new-members">
+                <h2 class="pl-report-card__title">New Members</h2>
+                <p class="pl-report-card__sub">{{ admin.new_member_total }} joined in these days, newest first.</p>
+                {% if admin.new_members %}
+                <table class="pl-admin-home__table" data-admin-new-members>
+                    <thead><tr><th scope="col">Member</th><th scope="col">Joined</th><th scope="col">Signed In</th></tr></thead>
+                    <tbody>
+                        {% for row in admin.new_members %}
+                        <tr data-new-member-signed-in="{% if row.signed_in %}yes{% else %}no{% endif %}"><td>{{ row.name }}</td><td>{{ row.joined|date:"M j" }}</td><td>{% if row.signed_in %}Yes{% else %}Not yet{% endif %}</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+                {% endif %}
+                <p class="pl-admin-home__foot"><a href="{% url 'manage_activity' %}?tab=newmembers" data-admin-link="new-members">Open New Members in Site Activity →</a></p>
+            </section>
+        </div>
+    </div>
+
+    <section class="hub-card pl-report-card pl-report-card--2" data-admin-card="activity">
+        <h2 class="pl-report-card__title">Latest Activity</h2>
+        <p class="pl-report-card__sub">The newest lines in the Activity Feed in these days. Sign ins are counted in their tile.</p>
+        {% if admin.activity %}
+        <ul class="pl-admin-home__feed" data-admin-activity>
+            {% for line in admin.activity %}
+            <li><time datetime="{{ line.when|date:'c' }}">{{ line.when|date:"M j, g:i A" }}</time><span>{{ line.headline }} <span class="pl-admin-home__by">· {{ line.by }}</span></span></li>
+            {% endfor %}
+        </ul>
+        {% else %}
+        <p class="pl-admin-home__empty">Nothing happened in these days.</p>
+        {% endif %}
+        <p class="pl-admin-home__foot pl-admin-home__links"><a href="{% url 'manage_activity' %}" data-admin-link="activity">Open the Activity Feed →</a><a href="{% url 'hub_admin_growth' %}" data-admin-link="growth">Growth →</a><a href="{% url 'hub_admin_usage' %}" data-admin-link="usage">Usage →</a></p>
+    </section>
+</div>
+{% endwith %}

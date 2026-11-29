@@ -8397,8 +8397,24 @@ def home(request: HttpRequest) -> HttpResponse:
     from hub.home import HomeBanner
 
     member = _get_member(request)
+    tabs = home_tabs(request)
+    tab = request.GET.get("tab", "")
+    home_tab = tab if tab in tabs else tabs[0]
     # The Spotlight messages ticker (#889, #935) shows to everyone who sees Home, linked to a membership or not.
-    ctx = {**_get_hub_context(request), "home_banner": HomeBanner.load(dj_timezone.now())}
+    ctx = {
+        **_get_hub_context(request),
+        "home_banner": HomeBanner.load(dj_timezone.now()),
+        "home_tab": home_tab,
+        "home_has_tabs": len(tabs) > 1,
+        "home_tabs": tabs,
+    }
+    if home_tab == "admin":
+        from hub.admin_home_views import admin_tab_context
+
+        name = member.greeting_name if member is not None else cast(User, request.user).get_short_name()
+        return _private_no_store(
+            render(request, "hub/home.html", {**ctx, "member": member, **admin_tab_context(request, name)})
+        )
     if member is None:
         return _private_no_store(render(request, "hub/home.html", {**ctx, "member": None}))
     from hub.door_code import DoorCodeView, DoorCodeForm
@@ -8421,6 +8437,18 @@ def home(request: HttpRequest) -> HttpResponse:
             },
         )
     )
+
+
+def home_tabs(request: HttpRequest) -> list[str]:
+    """The Home tabs this viewer gets, the default first (#1360): Admin for an admin, then My Home.
+
+    Admin is the effective role, so View As as a member leaves only My Home. One tab means no row.
+    """
+    tabs = []
+    if _viewing_as_admin(request):
+        tabs.append("admin")
+    tabs.append("mine")
+    return tabs
 
 
 def _private_no_store(response: HttpResponse) -> HttpResponse:

@@ -234,7 +234,7 @@ def describe_the_admin_queue_marker():
 def describe_the_home_card():
     def it_shows_admins_the_overdue_reviews(client: Client, mugs: ClassOffering):
         _gate(mugs, Role.GUILD_LEAD, 15)
-        html = _admin_client(client).get(reverse("hub_home")).content.decode()
+        html = _admin_client(client).get(reverse("hub_home") + "?tab=mine").content.decode()
         assert 'data-block="overdue-reviews"' in html
         assert "Waiting on Jay Holtman" in html
 
