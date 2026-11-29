@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from datetime import date, datetime, time, timedelta
 from typing import Any
-from unittest.mock import patch
 
 import pytest
 from django.contrib.auth.models import User
@@ -14,7 +13,7 @@ from django.utils import timezone
 
 from hub.officer_home import NOTES_ON_HOME, clock_range, next_council_meeting, when_label
 from hub.view_as import ROLE_MEMBER, SESSION_ROLE_KEY
-from membership.models import CommunityEvent, Member
+from membership.models import CommunityEvent, Member, OrientationBooking
 from tests.hq.factories import EventHubFactory
 from tests.membership.factories import (
     CommunityEventFactory,
@@ -24,6 +23,8 @@ from tests.membership.factories import (
     GuildStaffMembershipFactory,
     MeetingFactory,
     MembershipPlanFactory,
+    OrientationBookingFactory,
+    OrientationSlotFactory,
 )
 
 pytestmark = pytest.mark.django_db
@@ -332,8 +333,15 @@ def describe_officer_shortcuts():
     def it_counts_the_orientation_requests_waiting(client: Client, lead: Member):
         tile = 'data-officer-shortcut="orientation-requests">Orientation requests<small>'
         assert f"{tile}none waiting</small>" in _home(client)
-        with patch("hub.orientation_bookings.needs_reply_count", return_value=2):
-            assert f"{tile}2 waiting</small>" in _home(client)
+        guild = lead.led_guilds.get()
+        starts = timezone.now() + timedelta(days=2)
+        for _ in range(2):
+            slot = OrientationSlotFactory(guild=guild, starts_at=starts, ends_at=starts + timedelta(hours=1))
+            OrientationBookingFactory(slot=slot, status=OrientationBooking.Status.REQUESTED)
+        # Another guild's request waits on its own lead, never this one.
+        other = OrientationSlotFactory(guild=GuildFactory(), starts_at=starts, ends_at=starts + timedelta(hours=1))
+        OrientationBookingFactory(slot=other, status=OrientationBooking.Status.REQUESTED)
+        assert f"{tile}2 waiting</small>" in _home(client)
         assert f'href="{reverse("hub_orientations")}?view=bookings&amp;show=reply"' in _home(client)
 
     def it_links_the_running_a_guild_help_category(client: Client, lead: Member):
