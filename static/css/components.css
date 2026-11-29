@@ -2682,3 +2682,37 @@ select[multiple] option:checked {
     .pl-btn-pair .pl-btn { min-height: 48px; }
     .pl-card-link { min-height: 3rem; }
 }
+
+/* ========================================
+   Photo viewer (#1364, components/photo_viewer.html, {% photo_viewer %})
+   One photo full size over a dark backdrop, the X top right, Previous and Next beside the photo
+   (below it on a phone, so they never cover the piece) and "n of N". The backdrop is dark in both
+   themes, so its controls keep fixed light on dark colours, like the overlays on a kiln tile.
+   ======================================== */
+html.pl-photo-viewer-on { overflow: hidden; }
+.pl-photo-viewer { position: fixed; inset: 0; z-index: 1000; display: flex; align-items: center; justify-content: center; padding: 4rem 4.5rem; background: rgba(6, 8, 12, 0.94); }
+.pl-photo-viewer__img { display: block; max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 6px; box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6); }
+.pl-photo-viewer__btn { position: absolute; width: 48px; height: 48px; display: inline-flex; align-items: center; justify-content: center; padding: 0; border: 1px solid rgba(244, 239, 221, 0.35); border-radius: 999px; background: rgba(10, 11, 16, 0.75); color: #F4EFDD; cursor: pointer; }
+.pl-photo-viewer__btn svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2.25; stroke-linecap: round; stroke-linejoin: round; }
+.pl-photo-viewer__btn:hover { background: var(--color-tuscan-yellow); border-color: var(--color-tuscan-yellow); color: var(--color-navy); }
+.pl-photo-viewer__btn:focus-visible { outline: 3px solid var(--color-tuscan-yellow); outline-offset: 2px; }
+.pl-photo-viewer__close { top: max(1rem, env(safe-area-inset-top)); right: 1rem; }
+.pl-photo-viewer__prev { left: 1rem; top: 50%; transform: translateY(-50%); }
+.pl-photo-viewer__next { right: 1rem; top: 50%; transform: translateY(-50%); }
+.pl-photo-viewer__count { position: absolute; left: 50%; bottom: max(1.25rem, env(safe-area-inset-bottom)); transform: translateX(-50%); margin: 0; padding: 0.3rem 0.8rem; border-radius: 999px; background: rgba(10, 11, 16, 0.75); color: #F4EFDD; font-size: 0.875rem; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+@media (max-width: 639px) {
+    .pl-photo-viewer { padding: 4.5rem 0.5rem 5.5rem; }
+    .pl-photo-viewer__prev, .pl-photo-viewer__next { top: auto; bottom: max(0.75rem, env(safe-area-inset-bottom)); transform: none; }
+    .pl-photo-viewer__count { bottom: max(1.6rem, calc(env(safe-area-inset-bottom) + 0.85rem)); }
+}
+
+/* The magnifier on a photo that opens the viewer: a decorative badge on a photo that is itself the
+   button (a kiln ticket's detail photo or row tile), or the button itself where a tap on the photo
+   already does something else (a kiln tile's tick). The button's ::before widens its tap target to
+   44px around the 32px circle. The parent positions it (position: relative). */
+.pl-photo-zoom { position: absolute; right: 0.35rem; bottom: 0.35rem; width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center; padding: 0; border: 1px solid rgba(244, 239, 221, 0.45); border-radius: 999px; background: rgba(10, 11, 16, 0.72); color: #F4EFDD; pointer-events: none; }
+.pl-photo-zoom svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2.25; stroke-linecap: round; stroke-linejoin: round; }
+button.pl-photo-zoom { pointer-events: auto; cursor: zoom-in; }
+button.pl-photo-zoom::before { content: ""; position: absolute; inset: -6px; }
+button.pl-photo-zoom:hover { background: var(--color-tuscan-yellow); border-color: var(--color-tuscan-yellow); color: var(--color-navy); }
+button.pl-photo-zoom:focus-visible { outline: 3px solid var(--hub-blue); outline-offset: 2px; }

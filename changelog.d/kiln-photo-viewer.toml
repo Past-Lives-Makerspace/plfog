@@ -1,0 +1,23 @@
+bump = "minor"
+date = "2026-11-28"
+audience = ["members", "guild-staff"]
+feature = "guild.kiln-tickets"
+target = "kiln.photo-viewer"
+guidance = "shots"
+requests = [45]
+title = "Kiln ticket photos open full screen"
+changes = [
+  "Tap a kiln ticket's photo to see it full screen, then use the arrows to see its other photos. Tap anywhere, press X or press Esc to close.",
+  "It works on My Tickets, on a ticket's page, on a firing's page and on a photo in a ticket's messages.",
+  "On Load the Kiln and Unload, tap the magnifier on a photo. Tapping the rest of the tile still ticks it.",
+  "Guild galleries and the floor plan open in the same viewer, with arrows through a guild's photos.",
+]
+
+[[shots]]
+caption = "On the Kiln Tickets tab, tap a ticket's photo."
+
+[[shots]]
+caption = "It opens full screen. Use the arrows to see the ticket's other photos, and tap anywhere or press X to close."
+
+[[shots]]
+caption = "On Load the Kiln and Unload, tap the magnifier on a photo. Tapping the rest of the tile still ticks it."

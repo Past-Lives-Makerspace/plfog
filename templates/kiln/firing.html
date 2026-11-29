@@ -1,5 +1,5 @@
 {% extends "hub/base.html" %}
-{% load static %}
+{% load static photo_viewer %}
 {% block title %}{{ firing.name }}{% endblock %}
 
 {% block extra_head %}
@@ -13,7 +13,7 @@
     {% include "kiln/partials/_crew_tabs.html" %}
 </div>
 
-{# One firing from the Kiln Log (#691 part 3): every piece that went in, what the crew noted at the unload, and a link to each ticket. #}
+{# One firing from the Kiln Log (#691 part 3): every piece that went in, what the crew noted at the unload, and a link to each ticket; a row's photo opens the photo viewer instead (#1364). #}
 {% url 'kiln:log' as log_url %}{% include "kiln/partials/_crumb.html" with then_url=log_url then_label="Kiln Log" %}
 <div class="hub-card pl-kiln-firingbar" data-kiln-firing="{{ firing.pk }}">
     <div>
@@ -28,9 +28,10 @@
     {% for row in rows %}
     {% with ticket=row.ticket cover=row.ticket.cover_photo %}
     <li class="pl-kiln-unload__row {% if row.note %}pl-kiln-unload__row--except{% else %}pl-kiln-unload__row--ok{% endif %}" data-ticket="{{ ticket.pk }}">
-        <a class="pl-kiln-unload__main pl-kiln-unload__main--link" href="{% url 'kiln:detail' ticket.pk %}">
-            <span class="pl-kiln-unload__photo">{% if cover %}<img src="{{ cover.tile.url }}" alt="Cover photo of ticket {{ ticket.pk }}" loading="lazy">{% else %}<span class="pl-kiln-row__photo--empty pl-kiln-tile__nophoto"><svg class="pl-kiln-ico" aria-hidden="true"><use href="#kiln-i-camera"/></svg><span class="sr-only">No photo</span></span>{% endif %}</span>
-            <span>
+        <div class="pl-kiln-unload__main pl-kiln-unload__main--split">
+            {% if cover %}<button type="button" class="pl-kiln-unload__photo pl-kiln-unload__photo--zoom" {% photo_viewer ticket.photos.all cover %} aria-label="See the photos of ticket {{ ticket.pk }} full screen" data-kiln-cover-zoom><img src="{{ cover.tile.url }}" alt="" loading="lazy">{% include "components/photo_zoom.html" %}</button>
+            {% else %}<span class="pl-kiln-unload__photo"><span class="pl-kiln-row__photo--empty pl-kiln-tile__nophoto"><svg class="pl-kiln-ico" aria-hidden="true"><use href="#kiln-i-camera"/></svg><span class="sr-only">No photo</span></span></span>{% endif %}
+            <a class="pl-kiln-unload__main--link" href="{% url 'kiln:detail' ticket.pk %}">
                 <span class="pl-kiln-unload__who">{{ ticket.maker_name }}{% if ticket.maker_type == "student" %} · {{ ticket.get_maker_type_display }}{% endif %}</span>
                 <span class="pl-kiln-unload__sub">Ticket {{ ticket.pk }} · {{ ticket.summary }}{% if ticket.glaze_names %} · {{ ticket.glaze_names }}{% elif ticket.clay_label %} · {{ ticket.clay_label }}{% endif %}</span>
                 {% if row.returned %}<span class="pl-kiln-unload__out"><svg class="pl-kiln-ico" aria-hidden="true"><use href="#kiln-i-undo"/></svg>Back to the queue: {{ row.note.get_what_happened_display|lower }}</span>
@@ -38,8 +39,8 @@
                 {% elif firing.is_unloaded %}<span class="pl-kiln-unload__out"><svg class="pl-kiln-ico" aria-hidden="true"><use href="#kiln-i-check"/></svg>Fired</span>
                 {% else %}<span class="pl-kiln-unload__out"><svg class="pl-kiln-ico" aria-hidden="true"><use href="#kiln-i-flame"/></svg>In the kiln</span>{% endif %}
                 {% if row.note.body %}<span class="pl-kiln-unload__note">{{ row.note.body|linebreaksbr }}</span>{% endif %}
-            </span>
-        </a>
+            </a>
+        </div>
     </li>
     {% endwith %}
     {% endfor %}

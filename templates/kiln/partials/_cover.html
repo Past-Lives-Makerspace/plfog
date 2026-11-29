@@ -1,5 +1,7 @@
-{# A ticket's cover photo in a row, or a placeholder when it has none yet. Expects ticket. #}
+{# A ticket's cover photo in a row, or a placeholder when it has none yet. Expects ticket; with zoom, the photo is a button that opens the photo viewer on the ticket's photos (#1364). #}
+{% load photo_viewer %}
 {% with cover=ticket.cover_photo %}
-{% if cover %}<span class="pl-kiln-row__photo"><img src="{{ cover.tile.url }}" alt="Cover photo of ticket {{ ticket.pk }}" loading="lazy"></span>
+{% if cover and zoom %}<button type="button" class="pl-kiln-row__photo pl-kiln-row__photo--zoom" {% photo_viewer ticket.photos.all cover %} aria-label="See the photos of ticket {{ ticket.pk }} full screen" data-kiln-cover-zoom data-guidance-target="kiln.photo-viewer"><img src="{{ cover.tile.url }}" alt="" loading="lazy">{% include "components/photo_zoom.html" with zoom_class="pl-photo-zoom--sm" %}</button>
+{% elif cover %}<span class="pl-kiln-row__photo"><img src="{{ cover.tile.url }}" alt="Cover photo of ticket {{ ticket.pk }}" loading="lazy"></span>
 {% else %}<span class="pl-kiln-row__photo pl-kiln-row__photo--empty"><svg class="pl-kiln-ico" aria-hidden="true"><use href="#kiln-i-camera"/></svg><span class="sr-only">No photo yet</span></span>{% endif %}
 {% endwith %}

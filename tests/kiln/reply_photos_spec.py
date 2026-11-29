@@ -94,10 +94,13 @@ def describe_a_crew_message_with_a_photo():
             body = client.get(_detail(ticket)).content.decode()
             message = body[body.index(f'data-reply="{reply.pk}"') :]
             message = message[: message.index("</li>")]
-            assert f'href="{reply.image.url}"' in message and f'src="{reply.tile.url}"' in message
-            assert f'alt="Photo from {crew.display_name}"' in message
-            # Tapping opens the full size photo itself, never a boosted swap of the file into the page.
-            assert 'target="_blank"' in message and 'hx-boost="false"' in message
+            assert (
+                f'data-photo-viewer="[&quot;{reply.image.url}&quot;]"' in message
+                and f'src="{reply.tile.url}"' in message
+            )
+            assert f'aria-label="See the photo from {crew.display_name} full screen"' in message
+            # Tapping opens the full size photo in the photo viewer (#1364), never a new tab out of the app.
+            assert 'target="_blank"' not in message
             assert message.index("See the foot.") < message.index("data-kiln-reply-photo")
 
     def it_works_exactly_as_before_without_a_photo(crew_client, maker, maker_client):
