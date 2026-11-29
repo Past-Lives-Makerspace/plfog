@@ -80,7 +80,7 @@ def it_uses_the_section_picker_on_a_phone(page, live_server, login_via_code):
     picker = page.locator("[data-home-tabs] .pl-tab-picker")
     expect(picker).to_be_visible()
     expect(picker.locator(".pl-tab-picker__current")).to_have_text("Admin")
-    expect(picker.locator(".pl-tab-picker__count")).to_have_text("1 of 2")
+    expect(picker.locator(".pl-tab-picker__count")).to_have_text("1 of 3")  # Admin, Guild Officers (#1359), My Home
     assert page.evaluate(NO_H_SCROLL)
 
     picker.locator(".pl-tab-picker__summary").click()

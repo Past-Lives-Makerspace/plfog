@@ -115,6 +115,7 @@ _BRAND_NEW_KEYS = {
     "guild_staff.welcome",
     "guild.invited",
     "membership.discord_reconnect",
+    "council.notes_posted",
     "permission.granted",
     "polls.email_poll_live",
     "polls.email_poll_reminder",

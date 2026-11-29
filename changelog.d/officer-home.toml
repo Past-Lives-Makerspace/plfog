@@ -1,0 +1,18 @@
+bump = "minor"
+date = "2026-11-28"
+audience = ["guild-staff", "admins"]
+feature = "home.officers"
+guidance = "shots"
+title = "Guild officers get their own tab on Home, with the council meeting notes"
+changes = [
+  "Guild leads and staff now open Home on a Guild Officers tab. Your usual Home is one tab over, under My Home.",
+  "It shows the next council meeting with Add to my calendar, and shortcuts to your guild, the HQ, orientation requests and the Running a Guild guides.",
+  "Council Meeting Notes live here, newest first, and fold away when you do not need them. Any guild officer can post, edit or delete them.",
+  "When new notes go up, every guild officer gets a notification and an email.",
+]
+
+[[shots]]
+caption = "Guild officers open Home on the Guild Officers tab, with the next council meeting at the top."
+
+[[shots]]
+caption = "Press + Add Notes to post a meeting's notes, with files or links; every officer hears about them."

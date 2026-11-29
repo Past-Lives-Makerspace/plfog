@@ -13,6 +13,7 @@
 <link rel="stylesheet" href="{% static 'css/home-guilds.css' %}">
 {% if home_has_tabs %}<link rel="stylesheet" href="{% static 'css/admin-home.css' %}">{% endif %}
 {% if home_tab == "admin" %}<link rel="stylesheet" href="{% static 'css/reports.css' %}">{% endif %}
+{% if home_tab == "officers" %}<link rel="stylesheet" href="{% static 'css/officer-home.css' %}">{% endif %}
 {% endblock %}
 
 {% block content %}
@@ -20,6 +21,8 @@
 {% if home_banner %}{% include "hub/partials/_home_announcements.html" with banner=home_banner %}{% endif %}
 {% if home_tab == "admin" %}
 {% include "hub/partials/_home_admin.html" %}
+{% elif home_tab == "officers" %}
+{% include "hub/partials/_home_officers.html" %}
 {% elif member %}
 {# --- The utility row (#1007): What's New, Show Me Around and, from 1200px, the Door Code chip; then the greeting, full width --- #}
 {% include "hub/partials/_home_utility_row.html" %}

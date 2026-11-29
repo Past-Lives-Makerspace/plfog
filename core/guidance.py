@@ -149,6 +149,18 @@ _GUIDANCE_LIST = (
             "Read Permission Changes, System Health, New Members and Latest Activity, or press Download CSV to save it all.",
         ),
     ),
+    # Home's Guild Officers tab (#1359): council notes and officer shortcuts, a tab of Home.
+    Guidance(
+        key="home.officers",
+        title="Guild Officers",
+        url_name="hub_home",
+        query={"tab": "officers"},
+        steps=(
+            "On Home, the Guild Officers tab opens first for guild leads and staff; My Home is one tab over.",
+            "See the next council meeting and press Add to my calendar.",
+            "Read the Council Meeting Notes, or press + Add Notes to post them; every officer hears about new notes.",
+        ),
+    ),
     Guidance(
         key="home.door-code",
         title="Door Code",

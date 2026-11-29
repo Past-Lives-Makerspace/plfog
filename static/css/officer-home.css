@@ -1,0 +1,62 @@
+/* Home's Guild Officers tab (#1359, mockup 3A) and the All council notes page: the Next Council Meeting card,
+   the Council Meeting Notes disclosure (the hub's .pl-disclosure, drawn here as a card), each note, and the
+   Officer Shortcuts tiles. The tab row's spacing comes from admin-home.css. Every colour is a house token, so
+   both themes follow from hub.css. */
+
+.pl-officer-home { display: grid; gap: 1.25rem; margin-bottom: 1.5rem; }
+.pl-officer-home__card { padding: 1.5rem; }
+.pl-officer-home__h2 { margin: 0; font-size: 1.25rem; }
+
+/* Next Council Meeting: the calendar icon, the eyebrow and the big date, Add to my calendar at the right. */
+.pl-officer-next { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; }
+.pl-officer-next__icon { flex: none; color: var(--color-tuscan-yellow); }
+.pl-officer-next__text { flex: 1 1 14rem; min-width: 0; }
+.pl-officer-next__eyebrow { margin: 0; font-family: var(--font-body, inherit); font-size: 0.8rem; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--hub-text-muted); }
+.pl-officer-next__when { margin: 0.15rem 0 0; font-family: var(--font-heading); font-size: 1.4rem; font-weight: 900; line-height: 1.25; color: var(--hub-text); }
+.pl-officer-next__none { margin: 0.25rem 0 0; }
+.pl-officer-next__action { margin-left: auto; }
+
+/* Who can see it: a padlock and one muted line. */
+.pl-officer-lock { display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.8rem; color: var(--hub-text-muted); }
+.pl-officer-lock__icon { flex: none; }
+/* On the add and edit page the line sits between the title and the first card. */
+.hub-page-title + .pl-officer-lock { margin: 0 0 1rem; }
+
+/* Council Meeting Notes: the disclosure's summary row and body on the card colour, so the section reads as the
+   cards around it; the chevron and the open state are hub.css's. */
+.pl-officer-notes > .pl-disclosure__summary { padding: 1.1rem 1.5rem; background: var(--hub-card-bg); }
+.pl-officer-notes__title { font-family: var(--font-heading); font-size: 1.25rem; font-weight: 700; }
+.pl-officer-notes .pl-officer-lock { margin-top: 0.25rem; }
+.pl-officer-notes__body { padding: 0.5rem 1.5rem 1.25rem; background: var(--hub-card-bg); }
+.pl-officer-notes__actions { display: flex; justify-content: flex-end; padding-top: 0.75rem; }
+.pl-officer-notes__empty { margin: 0.75rem 0 0; }
+.pl-officer-notes__all { margin: 0.25rem 0 0; }
+
+/* One note: the title, the date and who posted it, the "..." menu, the body and its file and link chips. */
+.pl-council-note { padding: 1rem 0; border-top: 1px solid var(--hub-border); }
+.pl-council-note:first-of-type { border-top: 0; }
+.pl-council-note__head { display: flex; align-items: flex-start; gap: 0.75rem; }
+.pl-council-note__heading { flex: 1; min-width: 0; }
+.pl-council-note__title { margin: 0; font-size: 1.05rem; overflow-wrap: anywhere; }
+.pl-council-note__when { margin: 0.1rem 0 0.5rem; font-size: 0.82rem; color: var(--hub-text-muted); }
+.pl-council-note__body { font-size: 0.92rem; overflow-wrap: anywhere; }
+.pl-council-note__attachments { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.5rem 0 0; padding: 0; list-style: none; font-size: 0.85rem; }
+.pl-council-note__attachments a { display: inline-block; padding: 0.2rem 0.6rem; border: 1px solid var(--hub-border); border-radius: 6px; color: var(--hub-link); overflow-wrap: anywhere; }
+
+/* Officer Shortcuts: a grid of bordered tiles, the line under each muted. */
+.pl-officer-shortcuts { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: 0.6rem; margin-top: 0.75rem; }
+.pl-officer-shortcuts__tile { display: block; padding: 0.8rem 0.9rem; border: 1px solid var(--hub-border); border-radius: 8px; font-size: 0.9rem; font-weight: 500; color: var(--hub-text); text-decoration: none; overflow-wrap: anywhere; }
+.pl-officer-shortcuts__tile:hover, .pl-officer-shortcuts__tile:focus-visible { border-color: var(--color-tuscan-yellow); }
+.pl-officer-shortcuts__tile small { display: block; font-size: 0.8rem; font-weight: 400; color: var(--hub-text-muted); }
+
+/* The All council notes page. */
+.pl-officer-back { margin: 0 0 0.75rem; }
+.pl-officer-notes-page__head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin-bottom: 0.5rem; }
+
+@media (max-width: 639px) {
+    .pl-officer-home__card { padding: 1.25rem 1rem; }
+    .pl-officer-notes > .pl-disclosure__summary { padding: 1rem; }
+    .pl-officer-notes__body { padding: 0.25rem 1rem 1rem; }
+    .pl-officer-next__action, .pl-officer-next__action .pl-calendar-export, .pl-officer-next__action .pl-btn { width: 100%; margin-left: 0; }
+    .pl-officer-notes__actions .pl-btn { width: 100%; }
+}

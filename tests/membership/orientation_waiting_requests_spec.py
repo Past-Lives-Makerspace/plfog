@@ -43,7 +43,7 @@ from tests.tours.conftest import signed_in
 
 pytestmark = pytest.mark.django_db
 
-HOME = reverse("hub_home")
+HOME = reverse("hub_home") + "?tab=mine"  # a guild officer lands on Guild Officers (#1359); these read My Home
 TOKEN_PREFIX = reverse("hub_orientation_action", args=["TOKEN"]).split("TOKEN")[0]
 NO_ACT = escape("This is here so you can see it; you don't need to act.")
 

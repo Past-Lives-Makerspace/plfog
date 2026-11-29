@@ -63,7 +63,9 @@ def _client(member: Member) -> Client:
 
 
 def _home(member: Member) -> str:
-    return _client(member).get(reverse("hub_home")).content.decode()
+    return (
+        _client(member).get(reverse("hub_home") + "?tab=mine").content.decode()
+    )  # leads land on Guild Officers (#1359)
 
 
 def describe_the_rules_popup():

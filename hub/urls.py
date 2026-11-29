@@ -3,6 +3,7 @@ from django.views.generic import RedirectView
 
 from . import (
     admin_home_views,
+    council_notes_views,
     announcement_admin_views,
     cubby_rental_views,
     cubby_staff_views,
@@ -847,6 +848,13 @@ urlpatterns = [
     path("tab/void/<int:entry_pk>/", views.void_tab_entry, name="hub_void_tab_entry"),
     path("home/", views.home, name="hub_home"),
     path("home/admin/csv/", admin_home_views.home_admin_csv, name="hub_home_admin_csv"),
+    # The Council Meeting's notes on Home's Guild Officers tab (#1359): guild officers and admins, a 404 for anyone else.
+    path("home/council-notes/", council_notes_views.council_notes_list, name="hub_council_notes"),
+    path("home/council-notes/add/", council_notes_views.council_note_edit, name="hub_council_note_add"),
+    path("home/council-notes/<int:pk>/edit/", council_notes_views.council_note_edit, name="hub_council_note_edit"),
+    path(
+        "home/council-notes/<int:pk>/delete/", council_notes_views.council_note_delete, name="hub_council_note_delete"
+    ),
     # What's New (#1007): the modal body by tab and feature, and the seen write a badge click makes.
     path("whats-new/", whats_new_views.hub_whats_new, name="hub_whats_new"),
     path("whats-new/seen/<str:key>/", whats_new_views.hub_whats_new_seen, name="hub_whats_new_seen"),

@@ -753,6 +753,23 @@ STRUCTURAL_EMAILS: list[GalleryEmail] = [
         context_builder="guild_invite_context",
     ),
     GalleryEmail(
+        key="council_notes_posted",
+        name="Council Meeting notes posted",
+        section="Guilds & Orientations",
+        renderer=Renderer.SHELL_TEMPLATE,
+        trigger_note=(
+            "Sent once per note to every active guild lead and staffer when a guild officer or an admin "
+            "posts the Council Meeting's notes on Home's Guild Officers tab (#1359). An edit or a delete "
+            "sends nothing. Read the Notes opens that tab."
+        ),
+        edit_pointer=_tpl("membership/emails", "council_notes_posted"),
+        audience="Every active guild lead and staffer.",
+        event_keys=frozenset({"council.notes_posted"}),
+        text_template="membership/emails/council_notes_posted.txt",
+        html_template="membership/emails/council_notes_posted.html",
+        context_builder="council_notes_posted_context",
+    ),
+    GalleryEmail(
         key="orientation_time_proposed",
         name="Orientation new time proposed",
         section="Guilds & Orientations",

@@ -148,7 +148,7 @@ def describe_the_tab_row():
     def it_puts_the_row_inside_the_section_picker(client: Client, admin: Member):
         html = _home(client)
         picker = _between(html, 'class="pl-tabs"', "data-admin-home")
-        assert "pl-tab-picker" in picker and "1 of 2" in picker
+        assert "pl-tab-picker" in picker and "1 of 3" in picker  # Admin, Guild Officers (#1359), My Home
 
     def it_shows_an_admin_todays_home_on_my_home(client: Client, admin: Member):
         html = _home(client, "?tab=mine")

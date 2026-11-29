@@ -1,0 +1,55 @@
+{# Home's Guild Officers tab (#1359, mockup 3A): Next Council Meeting, the Council Meeting Notes disclosure (open on load) and Officer Shortcuts. Built in hub/officer_home.py, for guild officers and admins only. #}
+{% include "hub/partials/_home_utility_row.html" %}
+{% include "components/page_header.html" with title=officer_greeting description="Everything for guild leads and staff in one place." %}
+{% include "hub/partials/_home_tabs.html" %}
+
+<div class="pl-officer-home" data-officer-home>
+    <section class="hub-card pl-officer-home__card pl-officer-next" data-council-next aria-labelledby="council-next-label">
+        <svg class="pl-officer-next__icon" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+        <div class="pl-officer-next__text">
+            <h2 class="pl-officer-next__eyebrow" id="council-next-label">Next Council Meeting</h2>
+            {% if next_council_meeting %}
+            <p class="pl-officer-next__when" data-council-next-when>{{ next_council_meeting.when }}</p>
+            {% else %}
+            <p class="hub-text-muted pl-officer-next__none" data-council-next-empty>No Council Meeting is scheduled yet.</p>
+            {% endif %}
+        </div>
+        {% if next_council_meeting.google_event_url %}
+        <div class="pl-officer-next__action" data-council-next-calendar>
+            {% include "hub/partials/_add_event_to_calendar.html" with google_event_url=next_council_meeting.google_event_url ics_url=next_council_meeting.ics_url button_class="pl-btn pl-btn--secondary" button_label="Add to my calendar" %}
+        </div>
+        {% endif %}
+    </section>
+
+    <details class="pl-disclosure pl-officer-notes" id="council-notes" open data-council-notes>
+        <summary class="pl-disclosure__summary">
+            <span class="pl-disclosure__text">
+                <span class="pl-disclosure__title pl-officer-notes__title">Council Meeting Notes</span>
+                <span class="pl-disclosure__hint pl-officer-lock">{% include "hub/partials/_lock_icon.html" %}Guild officers and admins only</span>
+            </span>
+            <span class="pl-disclosure__chevron" aria-hidden="true"></span>
+        </summary>
+        <div class="pl-disclosure__body pl-officer-notes__body">
+            <div class="pl-officer-notes__actions">
+                <a href="{% url 'hub_council_note_add' %}" class="pl-btn pl-btn--primary" data-council-note-add>+ Add Notes</a>
+            </div>
+            {% for note in council_notes %}
+            {% include "hub/partials/_council_note.html" %}
+            {% empty %}
+            <p class="hub-text-muted pl-officer-notes__empty" data-council-notes-empty>No council notes yet. Post the notes from the last Council Meeting so every officer can catch up.</p>
+            {% endfor %}
+            {% if council_notes_more %}
+            <p class="pl-card-link pl-officer-notes__all"><a href="{% url 'hub_council_notes' %}" data-council-notes-all>All Council Notes ({{ council_notes_total }}) →</a></p>
+            {% endif %}
+        </div>
+    </details>
+
+    <section class="hub-card pl-officer-home__card" data-officer-shortcuts aria-labelledby="officer-shortcuts-label">
+        <h2 class="pl-officer-home__h2" id="officer-shortcuts-label">Officer Shortcuts</h2>
+        <div class="pl-officer-shortcuts">
+            {% for shortcut in officer_shortcuts %}
+            <a href="{{ shortcut.url }}" class="pl-officer-shortcuts__tile" data-officer-shortcut="{{ shortcut.key }}">{{ shortcut.label }}<small>{{ shortcut.hint }}</small></a>
+            {% endfor %}
+        </div>
+    </section>
+</div>

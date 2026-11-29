@@ -1,0 +1,7 @@
+{% extends "membership/emails/notification_shell.html" %}{% comment %}council.notes_posted (#1359): a guild officer or an admin posted the Council Meeting's notes on Home's Guild Officers tab. Sent once per note to every active guild lead and staffer by membership.council_notes.notify_posted; never on an edit or a delete. Context from membership.council_notes.email_context.{% endcomment %}{% block content %}
+<h1 style="margin: 0 0 14px; font-size: 24px; line-height: 1.25; color: #092E4C;">{{ headline }}</h1>
+<p style="margin: 0 0 8px; font-size: 18px; font-weight: 700; color: #092E4C;">{{ title }}</p>
+<p style="margin: 0 0 20px; color: #5B6B77;">{{ meeting_date|date:"l, F j" }}{% if posted_by %} · posted by {{ posted_by }}{% endif %}</p>
+<p style="margin: 0 0 24px; text-align: center;"><a href="{{ notes_url }}" style="display: inline-block; padding: 13px 26px; border-radius: 8px; background: #EEB44B; color: #092E4C; font-weight: 700; text-decoration: none;">Read the Notes</a></p>
+<p style="margin: 0; font-size: 14px; color: #5B6B77;">Council notes are on the Guild Officers tab of your Home page, for guild officers and admins only.</p>
+{% endblock %}

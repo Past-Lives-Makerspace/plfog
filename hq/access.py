@@ -91,7 +91,11 @@ def runs_hq(request: HttpRequest) -> bool:
     return can_run_hq(viewer_member(request), is_admin=renders_as_admin(request))
 
 
-def _may_run(request: HttpRequest) -> bool:
+def may_run(request: HttpRequest) -> bool:
+    """Whether this request may go on: a render by the effective role, an action by the actual one.
+
+    The HQ's gate, and the Council Meeting notes' on Home's Guild Officers tab (#1359), which share the officer rule.
+    """
     if request.method in SAFE_METHODS:
         return runs_hq(request)
     return can_run_hq(actual_member(request), is_admin=is_actual_admin(request))
@@ -117,7 +121,7 @@ def hq_gate(kind: str | None = None) -> Callable[[Callable[..., HttpResponseBase
     def decorator(view: Callable[..., HttpResponseBase]) -> Callable[..., HttpResponseBase]:
         @wraps(view)
         def wrapped(request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponseBase:
-            if not _may_run(request):
+            if not may_run(request):
                 if not request.user.is_authenticated:
                     return redirect_to_login(request.get_full_path())
                 raise Http404("No such HQ.")

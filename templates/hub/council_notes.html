@@ -1,0 +1,20 @@
+{% extends "hub/base.html" %}
+{% load static %}
+{# Every Council Meeting note, newest meeting first (#1359): the Guild Officers tab's "All council notes (N)" page, for guild officers and admins only (hub.council_notes_views). #}
+{% block title %}Council Meeting Notes{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'css/officer-home.css' %}">{% endblock %}
+{% block content %}
+<p class="pl-officer-back"><a href="{% url 'hub_home' %}?tab=officers" class="hub-btn hub-btn--sm hub-btn--ghost" data-council-notes-back>← Back to Guild Officers</a></p>
+{% include "components/page_header.html" with title="Council Meeting Notes" description="Notes from every Council Meeting, the meeting of guild leads and staff." %}
+<section class="hub-card pl-officer-home__card pl-officer-notes-page" data-council-notes-page>
+    <div class="pl-officer-notes-page__head">
+        <span class="hub-text-muted pl-officer-lock">{% include "hub/partials/_lock_icon.html" %}Guild officers and admins only</span>
+        <a href="{% url 'hub_council_note_add' %}" class="pl-btn pl-btn--primary" data-council-note-add>+ Add Notes</a>
+    </div>
+    {% for note in council_notes %}
+    {% include "hub/partials/_council_note.html" %}
+    {% empty %}
+    <p class="hub-text-muted" data-council-notes-empty>No council notes yet.</p>
+    {% endfor %}
+</section>
+{% endblock %}

@@ -1,0 +1,3 @@
+{# A council note's "..." menu (#1359), inside components/row_actions.html: Edit, and Delete opening the note's confirm. Reads note and confirm_id from _council_note.html. #}
+<a href="{% url 'hub_council_note_edit' note.pk %}" class="pl-row-menu__item" role="menuitem" @click="closeAndRefocus()" data-council-note-edit>Edit</a>
+<button type="button" class="pl-row-menu__item pl-row-menu__item--danger" role="menuitem" @click="closeAndRefocus(); $dispatch('open-confirm', '{{ confirm_id }}')" data-council-note-delete>Delete</button>
