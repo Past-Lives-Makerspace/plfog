@@ -9146,21 +9146,37 @@ class AnnouncementDraft(models.Model):
         return user_ids, custom_emails
 
 
+class GuildMeetingNoteQuerySet(models.QuerySet["GuildMeetingNote"]):
+    """The two scopes a meeting note lives in, so no caller forgets which one it reads (#1359)."""
+
+    def council(self) -> GuildMeetingNoteQuerySet:
+        """The Council Meeting's notes (``guild`` NULL): guild officers and admins only, never on a guild page."""
+        return self.filter(guild__isnull=True)
+
+    def for_guild(self, guild: Guild) -> GuildMeetingNoteQuerySet:
+        """One guild's own notes, never the council's."""
+        return self.filter(guild=guild)
+
+
 class GuildMeetingNote(models.Model):
-    """One meeting's notes / agenda on a guild page.
+    """One meeting's notes / agenda on a guild page, or (``guild`` NULL) the Council Meeting's (#1359).
 
     A bundle per meeting: a date, a title, an optional Markdown body, and any
-    number of child attachments (each a file OR a link). Members who can view the
-    guild page can read these; staff/leads add, edit, and delete them. Meeting
-    notes never expire, so there is no ``active()`` queryset — the default related
-    manager plus ``Meta.ordering`` covers the page query.
+    number of child attachments (each a file OR a link). A guild's notes are read by
+    whoever can view the guild page and written by its staff and leads. The council's
+    notes, the meeting among guild leads and staff, are read and written by guild officers
+    and admins on Home's Guild Officers tab only; ``guild.meeting_notes`` and every
+    ``guild=`` lookup leave them out by construction, and :meth:`GuildMeetingNoteQuerySet.council`
+    is the one way in. Meeting notes never expire, so there is no ``active()`` queryset.
     """
 
     guild = models.ForeignKey(
         Guild,
+        null=True,
+        blank=True,
         on_delete=models.CASCADE,
         related_name="meeting_notes",
-        help_text="Parent guild.",
+        help_text="Parent guild. Blank = the Council Meeting's notes, for guild officers and admins only.",
     )
     meeting_date = models.DateField(help_text="The date this meeting took place (or is scheduled for).")
     title = models.CharField(max_length=300, help_text="Short headline, e.g. 'June general meeting'.")
@@ -9180,11 +9196,32 @@ class GuildMeetingNote(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
+    objects = GuildMeetingNoteQuerySet.as_manager()
+
     class Meta:
         ordering = ["-meeting_date", "-created_at"]  # newest meeting first; tie-break newest post
 
     def __str__(self) -> str:
-        return f"{self.title} — {self.guild.name} ({self.meeting_date:%Y-%m-%d})"
+        scope = self.guild.name if self.guild is not None else "Council"
+        return f"{self.title} — {scope} ({self.meeting_date:%Y-%m-%d})"
+
+    @property
+    def is_council(self) -> bool:
+        return self.guild_id is None
+
+    @property
+    def posted_by_name(self) -> str:
+        """Who posted the notes, as Home greets them; blank when the account is gone.
+
+        Read with ``select_related("created_by__member")`` in a list, or it is a query a note.
+        """
+        user = self.created_by
+        if user is None:
+            return ""
+        member = getattr(user, "member", None)
+        if member is not None:
+            return str(member.greeting_name)
+        return user.get_full_name() or user.get_username()
 
     @property
     def body_html(self) -> str:

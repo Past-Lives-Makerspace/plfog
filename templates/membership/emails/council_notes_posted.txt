@@ -1,0 +1,10 @@
+{% autoescape off %}{{ headline }}
+
+{{ title }}
+{{ meeting_date|date:"l, F j" }}{% if posted_by %}, posted by {{ posted_by }}{% endif %}
+
+Read the notes: {{ notes_url }}
+
+Council notes are on the Guild Officers tab of your Home page, for guild officers and admins only.
+
+{% include "membership/emails/_footer.txt" %}{% endautoescape %}

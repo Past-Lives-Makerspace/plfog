@@ -180,7 +180,9 @@ def describe_guild_tools():
             assert _sidebar_label(body) == "Guild Tools"
             assert _page_title(body) == "Guild Tools"
             assert "<title>Guild Tools" in body
-            home = client.get(reverse("hub_home")).content.decode()
+            home = client.get(
+                reverse("hub_home") + "?tab=mine"
+            ).content.decode()  # a lead lands on Guild Officers (#1359)
             assert '<span class="pl-quicklink__label">Guild Tools' in home
 
         def it_shows_its_guild_s_cards_under_its_name_with_no_picker(client: Client):

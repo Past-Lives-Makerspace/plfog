@@ -521,6 +521,11 @@ def bookings_pane_context(request: HttpRequest, *, body_only: bool = False) -> d
     }
 
 
+def needs_reply_count(request: HttpRequest) -> int:
+    """How many requests wait on the viewer: the Needs a Reply count, for Home's Officer Shortcuts (#1359). One query."""
+    return _needs_reply(request, OrientationBooking.objects.all()).count()
+
+
 def needs_reply_rows(request: HttpRequest, *, limit: int) -> tuple[list[BookingRow], int]:
     """The oldest ``limit`` requests waiting on the viewer, as rows with the tab's staff menu, and how many wait in all.
 

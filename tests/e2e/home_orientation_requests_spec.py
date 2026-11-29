@@ -98,7 +98,7 @@ def describe_orientation_requests_on_home():
             _person("sam@example.com", "Sam Okafor"),
             days_ago=0,
         )
-        home = f"{live_server.url}{reverse('hub_home')}"
+        home = f"{live_server.url}{reverse('hub_home')}?tab=mine"  # the Orientor leads a guild, so Home opens on Guild Officers (#1359)
 
         login_via_code(VIEWER_EMAIL)
         page.set_viewport_size(FRAMES["desktop"])

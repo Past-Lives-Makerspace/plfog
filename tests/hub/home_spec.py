@@ -284,7 +284,7 @@ def describe_hub_home_view():
             GuildStaffMembershipFactory(guild=guild, member=member)
             client.login(username="leadg", password="pass")
 
-            my_guilds = client.get(reverse("hub_home")).context["my_guilds"]
+            my_guilds = client.get(reverse("hub_home") + "?tab=mine").context["my_guilds"]
 
             assert my_guilds[0].is_staff is True
 

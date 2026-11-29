@@ -1397,6 +1397,24 @@ def discord_reconnect_context(data: SampleData) -> dict[str, Any]:
     }
 
 
+def council_notes_posted_context(data: SampleData) -> dict[str, Any]:
+    """Mirrors ``membership.council_notes.notify_posted``: the guild's lead posted the November Council Meeting notes."""
+    from datetime import date
+
+    from membership import council_notes
+    from membership.models import GuildMeetingNote
+    from membership.services.provisioning import provision_user_for_member
+    from tests.membership.factories import MemberFactory
+
+    poster = MemberFactory(preferred_name="Daisy", _pre_signup_email="daisy.council@example.com")
+    provision_user_for_member(poster)
+    poster.refresh_from_db()
+    note = GuildMeetingNote.objects.create(
+        guild=None, meeting_date=date(2026, 11, 19), title="November Council Meeting", created_by=poster.user
+    )
+    return {"subject": council_notes.subject(note), "template_context": council_notes.email_context(note)}
+
+
 def cubby_waitlist_opened_context(data: SampleData) -> dict[str, Any]:
     """Mirrors ``membership.cubby_waitlist.notify_opened``: B3 on the Glaze Wall opened, and the sample member was first in line."""
     from membership import cubby_waitlist

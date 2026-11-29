@@ -586,6 +586,7 @@ MEMBERSHIP_DISCORD_RECONNECT = "membership.discord_reconnect"  # linked but off 
 PERMISSION_GRANTED = "permission.granted"  # an admin turned on a permission for you: what it does and where (#1163)
 POLLS_EMAIL_POLL_LIVE = "polls.email_poll_live"  # a poll from Email Members went live, with your link (#1142)
 POLLS_EMAIL_POLL_REMINDER = "polls.email_poll_reminder"  # a poll you have not answered closes soon (#1142)
+COUNCIL_NOTES_POSTED = "council.notes_posted"  # an officer posted Council Meeting notes on Home (#1359)
 
 # event.reminder keeps Discord OFF (the bell is enough; per-offset channel posts would
 # clutter the guild channel) but declares it so a lead can flip it on later; happening-now
@@ -1953,6 +1954,19 @@ _NEW_EVENTS: list[EventType] = [
         category="Announcements",
         recipient=Recipients.SINGLE_USER,
         channels=(_EMAIL_ON,),
+        activity_kind=None,
+    ),
+    # council.notes_posted (#1359): a guild officer or an admin posted the Council Meeting's notes on Home's Guild
+    # Officers tab. Every active guild lead and staffer gets a bell notice and an email, each switchable, once per
+    # note from membership.council_notes with the membership/emails/council_notes_posted.{txt,html} body. An edit or
+    # a delete sends nothing. No Discord: the notes are for officers only.
+    EventType(
+        key=COUNCIL_NOTES_POSTED,
+        label="Council Meeting notes posted",
+        description="Someone posted notes from the Council Meeting, the meeting of guild leads and staff.",
+        category="Guilds",
+        recipient=Recipients.ALL_GUILD_LEADS,
+        channels=(_IN_APP_ON, _EMAIL_ON),
         activity_kind=None,
     ),
 ]

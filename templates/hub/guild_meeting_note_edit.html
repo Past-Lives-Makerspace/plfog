@@ -1,13 +1,17 @@
 {% extends "hub/base.html" %}
-{% block title %}{% if note.pk %}Edit{% else %}Add{% endif %} meeting notes · {{ guild.name }}{% endblock %}
+{% load static %}
+{# Add or edit one meeting note and its files and links: a guild's (#891, guild_meeting_note_edit) or the Council Meeting's (#1359, hub.council_notes_views). The view passes notes_scope, notes_back_url and notes_back_label. #}
+{% block title %}{% if note.pk %}Edit{% else %}Add{% endif %} meeting notes · {{ notes_scope }}{% endblock %}
+{% block extra_head %}{% if notes_council %}<link rel="stylesheet" href="{% static 'css/officer-home.css' %}">{% endif %}{% endblock %}
 {% block content %}
 <div x-data="{}">
   <p style="margin-bottom:0.75rem;">
-    <a href="{% url 'hub_guild_edit' guild.pk %}?tab=meeting_notes" class="hub-btn hub-btn--sm hub-btn--ghost">← Back to {{ guild.name }} · Meeting Notes</a>
+    <a href="{{ notes_back_url }}" class="hub-btn hub-btn--sm hub-btn--ghost" data-meeting-note-back>← Back to {{ notes_back_label }}</a>
   </p>
-  <h1 class="hub-page-title">{% if note.pk %}Edit meeting notes{% else %}Add meeting notes{% endif %}</h1>
+  <h1 class="hub-page-title">{% if note.pk %}Edit{% else %}Add{% endif %} {% if notes_council %}Council Meeting Notes{% else %}meeting notes{% endif %}</h1>
+  {% if notes_council %}<p class="hub-text-muted pl-officer-lock" data-council-lock>{% include "hub/partials/_lock_icon.html" %}Guild officers and admins only. Posting new notes tells every guild officer by bell and email.</p>{% endif %}
 
-  <form method="post" enctype="multipart/form-data" class="hub-form">
+  <form method="post" enctype="multipart/form-data" class="hub-form" data-meeting-note-form>
     {% csrf_token %}
 
     {# ── Note fields ──────────────────────────────────────────────── #}
@@ -91,8 +95,8 @@
     </div>
 
     <div style="display:flex; gap:1rem;">
-      <button type="submit" class="pl-btn pl-btn--primary">Save</button>
-      <a href="{% url 'hub_guild_edit' guild.pk %}?tab=meeting_notes" class="pl-btn pl-btn--secondary">Cancel</a>
+      <button type="submit" class="pl-btn pl-btn--primary" data-meeting-note-save>Save</button>
+      <a href="{{ notes_back_url }}" class="pl-btn pl-btn--secondary">Cancel</a>
     </div>
   </form>
 </div>

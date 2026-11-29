@@ -1,0 +1,34 @@
+{# One Council Meeting note (#1359) on Home's Guild Officers tab and the All council notes page: title, date and who posted it, the Markdown body, its files and links, and a "..." menu with Edit and Delete (behind the confirm). Reads note from the loop, attachments and created_by__member loaded. #}
+{% with pk_text=note.pk|stringformat:"s" %}{% with confirm_id="council-note-delete-"|add:pk_text %}
+<article class="pl-council-note" data-council-note="{{ note.pk }}">
+    <div class="pl-council-note__head">
+        <div class="pl-council-note__heading">
+            <h3 class="pl-council-note__title">{{ note.title }}</h3>
+            <p class="pl-council-note__when">{{ note.meeting_date|date:"l, F j, Y" }}{% if note.posted_by_name %} · posted by {{ note.posted_by_name }}{% endif %}</p>
+        </div>
+        {% with menu_label="Actions for "|add:note.title %}
+        {% include "components/row_actions.html" with menu_include="hub/partials/_council_note_menu.html" menu_label=menu_label %}
+        {% endwith %}
+    </div>
+    {% if note.body %}
+    <div class="pl-md pl-council-note__body">{{ note.body_html|safe }}</div>
+    {% endif %}
+    {% with attachments=note.attachments.all %}
+    {% if attachments %}
+    <ul class="pl-council-note__attachments">
+        {% for attachment in attachments %}
+        <li>
+            {% if attachment.is_file %}
+            <a href="{{ attachment.file.url }}" target="_blank" rel="noopener" hx-boost="false" data-council-note-file>{{ attachment.display_name }}</a>
+            {% else %}
+            <a href="{{ attachment.url }}" target="_blank" rel="noopener noreferrer" data-council-note-link>{{ attachment.display_name }} ↗</a>
+            {% endif %}
+        </li>
+        {% endfor %}
+    </ul>
+    {% endif %}
+    {% endwith %}
+    {% url 'hub_council_note_delete' note.pk as delete_url %}
+    {% include "components/confirm_modal.html" with confirm_id=confirm_id confirm_title="Delete these council notes?" confirm_message="This removes these notes and all their files and links for every officer. This can't be undone." confirm_action_url=delete_url confirm_button_text="Delete Notes" %}
+</article>
+{% endwith %}{% endwith %}

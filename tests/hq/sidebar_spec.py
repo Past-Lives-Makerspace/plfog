@@ -120,7 +120,8 @@ def describe_the_query_cost():
 
     def _queries(client: Client) -> list[str]:
         with CaptureQueriesContext(connection) as captured:
-            assert client.get(reverse("hub_home")).status_code == 200
+            # My Home: the Guild Officers tab (#1359) reads the open HQ for its own shortcut, which is not the sidebar's.
+            assert client.get(reverse("hub_home") + "?tab=mine").status_code == 200
         return [query["sql"] for query in captured.captured_queries]
 
     def _hq(queries: list[str]) -> list[str]:

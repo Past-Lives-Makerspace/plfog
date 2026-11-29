@@ -12,10 +12,11 @@ Parameters:
   google_event_url — hub.calendar_entries.google_calendar_event_url()
   ics_url          — hub_event_ics with the page's ?date=, so both rows start on the date shown
   button_class     — the trigger's classes (primary, or ghost beside Join online)
+  button_label     — optional; the trigger's words (default "Add to calendar"; Home's Next Council Meeting says "Add to my calendar")
 {% endcomment %}
 <div class="pl-calendar-export pl-calendar-export--left" x-data="{ open: false }">
     <button type="button" class="{{ button_class }}" @click="open = !open" @click.away="open = false" aria-haspopup="true" :aria-expanded="open">
-        Add to calendar
+        {{ button_label|default:"Add to calendar" }}
         <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5l3 3 3-3"/></svg>
     </button>
     <div class="pl-calendar-export__dropdown" x-show="open" x-transition>
