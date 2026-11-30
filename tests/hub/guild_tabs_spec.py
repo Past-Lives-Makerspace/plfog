@@ -149,19 +149,39 @@ def describe_guild_tabs():
         # The Calendar tab shows classes too (#512), built from the same sessions.
         assert b"Unique Forge Class" in community_resp.content
 
-    def it_shows_orientation_slots_on_the_guild_calendar(client: Client):
-        from tests.membership.factories import GuildOrientationSettingsFactory, OrientationSlotFactory
+    def it_shows_booked_orientations_on_the_guild_calendar(client: Client):
+        # Booked times only, as on the Calendar (#512 part 3); open times live on the Orientations tab.
+        from membership.models import OrientationBooking
+        from tests.membership.factories import (
+            GuildOrientationSettingsFactory,
+            OrientationBookingFactory,
+            OrientationSlotFactory,
+            OrientationTypeFactory,
+        )
 
         _member("t8")
         client.login(username="t8", password="pw")
         guild = GuildFactory()
         GuildOrientationSettingsFactory(guild=guild, is_enabled=True)
-        OrientationSlotFactory(guild=guild, enabled_settings=False, starts_at=timezone.now() + timedelta(days=1))
+        booked = OrientationSlotFactory(
+            guild=guild,
+            orientation_type=OrientationTypeFactory(guild=guild, name="Booked Press Time"),
+            enabled_settings=False,
+            starts_at=timezone.now() + timedelta(days=1),
+        )
+        OrientationBookingFactory(slot=booked, status=OrientationBooking.Status.CONFIRMED)
+        OrientationSlotFactory(
+            guild=guild,
+            orientation_type=OrientationTypeFactory(guild=guild, name="Open Press Time"),
+            enabled_settings=False,
+            starts_at=timezone.now() + timedelta(days=1),
+        )
 
         resp = client.get(reverse("hub_guild_calendar_events", args=[guild.pk]))
 
         assert resp.status_code == 200
-        assert b"Orientation" in resp.content
+        assert b"Booked Press Time" in resp.content
+        assert b"Open Press Time" not in resp.content
 
 
 _PNG = (
