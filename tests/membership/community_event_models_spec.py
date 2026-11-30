@@ -151,7 +151,7 @@ def describe_CommunityEvent():
             mine = CommunityEventFactory(guild=guild)
             CommunityEventFactory(community=True)
             assert list(CommunityEvent.objects.for_guild(guild)) == [mine]
-            assert list(CommunityEvent.objects.site_wide().filter(event_type="community"))
+            assert list(CommunityEvent.objects.site_wide().filter(event_type="event"))
 
     def describe_recurrence():
         def it_occurrence_ordinal_returns_2_for_a_2nd_saturday(db):
@@ -490,11 +490,11 @@ def describe_CommunityEvent():
                 event.announce()
             assert mock_emit.call_args.args[0] == "event.guild_published"
 
-        def it_picks_community_published_for_a_community_event(db):
+        def it_picks_event_published_for_a_general_event(db):
             event = CommunityEventFactory(community=True)
             with patch("core.events.emit.emit") as mock_emit:
                 event.announce()
-            assert mock_emit.call_args.args[0] == "event.community_published"
+            assert mock_emit.call_args.args[0] == "event.event_published"
 
         def it_picks_lead_meeting_published_for_a_lead_meeting(db):
             event = CommunityEventFactory(lead_meeting=True)

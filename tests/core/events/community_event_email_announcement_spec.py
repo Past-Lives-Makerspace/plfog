@@ -39,7 +39,7 @@ def describe_email_announcement():
         for _ in range(2):
             member = linked_member()
             NotificationPreference.objects.create(
-                user=member.user, event_key="event.community_published", channel="email", enabled=False
+                user=member.user, event_key="event.event_published", channel="email", enabled=False
             )
         event = CommunityEventFactory(community=True)
 
@@ -68,14 +68,14 @@ def describe_email_announcement():
 
     def describe_dedupe_against_the_launch_email():
         def it_skips_members_the_spine_already_emails(linked_member, mailoutbox):
-            # event.community_published email is now ON by default, so a member with no
+            # event.event_published email is now ON by default, so a member with no
             # preference row already gets the launch announce() email through the normal
             # per-member fan-out. The escalation therefore adds only members who explicitly
             # turned it OFF (no spine email) — never a double-send.
             opted_out = linked_member()
             default = linked_member()
             NotificationPreference.objects.create(
-                user=opted_out.user, event_key="event.community_published", channel="email", enabled=False
+                user=opted_out.user, event_key="event.event_published", channel="email", enabled=False
             )
             event = CommunityEventFactory(community=True)
 

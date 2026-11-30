@@ -96,7 +96,7 @@ def describe_audience_and_kind_questions():
         field = CommunityEventForm(can_choose_audience=True).fields["event_type"]
         assert [(str(value), label) for value, label in field.choices] == [
             ("guild_meeting", "Guild meeting"),
-            ("community", "Something else"),
+            ("event", "Something else"),
         ]
 
     def it_never_offers_studio_hours_or_a_guild_lead_meeting_as_a_kind():
@@ -134,7 +134,7 @@ def describe_audience_and_kind_questions():
         )
 
     def it_opens_on_something_else_where_no_guild_is_settled():
-        assert CommunityEventForm(can_choose_audience=True)["event_type"].value() == "community"
+        assert CommunityEventForm(can_choose_audience=True)["event_type"].value() == "event"
 
 
 @pytest.mark.django_db
@@ -153,7 +153,7 @@ def describe_the_four_shapes():
     def it_stores_a_member_something_else_as_a_plain_event_with_an_optional_guild():
         guild = GuildFactory()
         form = CommunityEventForm(
-            data=_event_payload(google_calendar_target="member", event_type="community", guild=str(guild.pk)),
+            data=_event_payload(google_calendar_target="member", event_type="event", guild=str(guild.pk)),
             can_choose_audience=True,
         )
         assert form.is_valid(), form.errors
@@ -328,7 +328,7 @@ def describe_rows_the_composer_never_writes():
 def describe_form():
     def it_errors_when_end_is_not_after_start():
         form = CommunityEventForm(
-            data=_event_payload(event_type="community", ends_at="2026-07-11T18:00", starts_at="2026-07-11T20:00"),
+            data=_event_payload(event_type="event", ends_at="2026-07-11T18:00", starts_at="2026-07-11T20:00"),
             can_choose_audience=True,
         )
         assert not form.is_valid()
@@ -336,20 +336,20 @@ def describe_form():
 
     def it_defaults_the_calendar_target_to_public_when_omitted():
         # The payload has no google_calendar_target — the forgiving clean coerces it to PUBLIC.
-        form = CommunityEventForm(data=_event_payload(event_type="community"), can_choose_audience=True)
+        form = CommunityEventForm(data=_event_payload(event_type="event"), can_choose_audience=True)
         assert form.is_valid(), form.errors
         assert form.cleaned_data["google_calendar_target"] == CommunityEvent.GoogleCalendarTarget.PUBLIC
 
     def it_saves_the_chosen_member_calendar_target():
         form = CommunityEventForm(
-            data=_event_payload(event_type="community", google_calendar_target="member"), can_choose_audience=True
+            data=_event_payload(event_type="event", google_calendar_target="member"), can_choose_audience=True
         )
         assert form.is_valid(), form.errors
         assert form.save().google_calendar_target == CommunityEvent.GoogleCalendarTarget.MEMBER
 
     def it_saves_the_chosen_public_calendar_target():
         form = CommunityEventForm(
-            data=_event_payload(event_type="community", google_calendar_target="public"), can_choose_audience=True
+            data=_event_payload(event_type="event", google_calendar_target="public"), can_choose_audience=True
         )
         assert form.is_valid(), form.errors
         assert form.save().google_calendar_target == CommunityEvent.GoogleCalendarTarget.PUBLIC
@@ -360,7 +360,7 @@ def describe_form():
 
     def it_saves_a_valid_video_url():
         form = CommunityEventForm(
-            data=_event_payload(event_type="community", video_url="https://meet.google.com/abc-defg-hij"),
+            data=_event_payload(event_type="event", video_url="https://meet.google.com/abc-defg-hij"),
             can_choose_audience=True,
         )
         assert form.is_valid(), form.errors
@@ -368,7 +368,7 @@ def describe_form():
 
     def it_errors_on_a_non_url_video_link():
         form = CommunityEventForm(
-            data=_event_payload(event_type="community", video_url="not a url"), can_choose_audience=True
+            data=_event_payload(event_type="event", video_url="not a url"), can_choose_audience=True
         )
         assert not form.is_valid()
         assert "video_url" in form.errors
@@ -380,19 +380,19 @@ def describe_form():
         # field restricts to http/https via URLValidator(schemes=...), so a scheme-smuggled
         # value fails form validation just like a malformed URL would.
         form = CommunityEventForm(
-            data=_event_payload(event_type="community", video_url="javascript:alert(1)"), can_choose_audience=True
+            data=_event_payload(event_type="event", video_url="javascript:alert(1)"), can_choose_audience=True
         )
         assert not form.is_valid()
         assert "video_url" in form.errors
 
     def it_still_accepts_a_plain_http_video_url():
         form = CommunityEventForm(
-            data=_event_payload(event_type="community", video_url="http://meet.example.com/x"), can_choose_audience=True
+            data=_event_payload(event_type="event", video_url="http://meet.example.com/x"), can_choose_audience=True
         )
         assert form.is_valid(), form.errors
 
     def it_allows_a_blank_video_url():
-        form = CommunityEventForm(data=_event_payload(event_type="community"), can_choose_audience=True)
+        form = CommunityEventForm(data=_event_payload(event_type="event"), can_choose_audience=True)
         assert form.is_valid(), form.errors
         assert form.save().video_url == ""
 
@@ -644,7 +644,7 @@ def describe_admin_authoring():
             client.post(
                 reverse("hub_event_add"),
                 data=_event_payload(
-                    event_type="community", guild="", title="Streamed Potluck", video_url="https://meet.google.com/x"
+                    event_type="event", guild="", title="Streamed Potluck", video_url="https://meet.google.com/x"
                 ),
             )
         event = CommunityEvent.objects.get(title="Streamed Potluck")
@@ -656,7 +656,7 @@ def describe_admin_authoring():
         with patch.object(CommunityEvent, "announce") as mock_announce:
             resp = client.post(
                 reverse("hub_event_add"),
-                data=_event_payload(event_type="community", guild="", title="Potluck"),
+                data=_event_payload(event_type="event", guild="", title="Potluck"),
             )
         assert resp.status_code == 302
         event = CommunityEvent.objects.get(title="Potluck")
@@ -677,7 +677,7 @@ def describe_admin_authoring():
             resp = client.post(
                 reverse("hub_event_add"),
                 data=_event_payload(
-                    event_type="community",
+                    event_type="event",
                     title="Parked Night",
                     starts_at=start.strftime(stamp),
                     ends_at=(start + timedelta(hours=2)).strftime(stamp),
@@ -837,7 +837,7 @@ def describe_granted_event_creators():
         assert resp.context["form"].review_first is False
         assert 'name="publish_at"' in resp.content.decode()
         with patch.object(CommunityEvent, "announce") as mock_announce:
-            client.post(reverse("hub_event_add"), data=_event_payload(event_type="community", title="Direct Night"))
+            client.post(reverse("hub_event_add"), data=_event_payload(event_type="event", title="Direct Night"))
         event = CommunityEvent.objects.get(title="Direct Night")
         assert event.moderation_state == CommunityEvent.ModerationState.PUBLISHED
         assert event.created_by == user
@@ -907,9 +907,7 @@ def describe_a_guild_events_on_the_site_wide_composer():
         ):
             resp = client.post(
                 reverse("hub_event_edit", args=[event.pk]),
-                data=_event_payload(
-                    title="Orphaned", guild="", event_type="community", google_calendar_target="public"
-                ),
+                data=_event_payload(title="Orphaned", guild="", event_type="event", google_calendar_target="public"),
             )
         assert resp.status_code == 302
         assert resp["Location"] == reverse("hub_guild_event_edit", args=[guild.pk, event.pk])

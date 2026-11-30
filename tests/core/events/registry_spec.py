@@ -26,7 +26,7 @@ _BRAND_NEW_KEYS = {
     "class_review_overdue",
     "release.published",
     "event.guild_published",
-    "event.community_published",
+    "event.event_published",
     "event.lead_meeting_published",
     "event.submitted",
     "event.approved",

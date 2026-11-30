@@ -20,7 +20,7 @@ from tests.membership.factories import (
     MembershipPlanFactory,
 )
 
-_EVENT_KEYS = ["event.guild_published", "event.community_published", "event.lead_meeting_published"]
+_EVENT_KEYS = ["event.guild_published", "event.event_published", "event.lead_meeting_published"]
 
 
 def _signed_up_member(username: str) -> Member:
@@ -122,14 +122,14 @@ def describe_event_audiences():
         MembershipPlanFactory()
         member = _signed_up_member("anyone")
         event = CommunityEventFactory(community=True)
-        assert event.announce_event_key() == "event.community_published"
+        assert event.announce_event_key() == "event.event_published"
         recipients = resolve(get_event(event.announce_event_key()).recipient, {})
         assert member.user.pk in {user.pk for user, _ in recipients}
 
-    def it_resolves_community_published_to_all_active_members():
+    def it_resolves_event_published_to_all_active_members():
         MembershipPlanFactory()
         member = _signed_up_member("am")
-        event = get_event("event.community_published")
+        event = get_event("event.event_published")
         recipients = resolve(event.recipient, {})
         assert member.user.pk in {user.pk for user, _ in recipients}
 
@@ -140,7 +140,7 @@ def describe_event_url_copy_points_at_the_event_page():
 
     @pytest.mark.parametrize(
         "key",
-        ["event.guild_published", "event.community_published", "event.lead_meeting_published", "event.approved"],
+        ["event.guild_published", "event.event_published", "event.lead_meeting_published", "event.approved"],
     )
     def it_renders_the_event_page_url_and_updated_link_text(key):
         ctx = sample_context_for(key)

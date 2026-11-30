@@ -497,7 +497,7 @@ def describe_row_groups():
         def it_never_swallows_a_sibling_that_shares_the_prefix(db):
             # The prefix a group's keys share is NOT its scope. Scoped by prefix, "event."
             # would drag in event.submitted, event.reminder, event.happening_now and
-            # event.community_published; "space." would drag in the lease events;
+            # event.event_published; "space." would drag in the lease events;
             # event.submitted is an approval REQUEST routed to staff through a different
             # emit helper. Every one of those has to
             # keep posting under its own key.

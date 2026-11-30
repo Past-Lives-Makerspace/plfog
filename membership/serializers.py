@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import ClassVar
+from typing import Any, ClassVar
 
 from rest_framework import serializers
 
@@ -90,6 +90,10 @@ class GuildSerializer(serializers.ModelSerializer):
         read_only_fields: ClassVar = ["id", "slug", "created_at"]
 
 
+#: The value CommunityEvent.EventType.COMMUNITY stored before #512 part 6; the API still reads it.
+LEGACY_EVENT_TYPE = "community"
+
+
 class CommunityEventSerializer(serializers.ModelSerializer):
     guild_name = serializers.CharField(source="guild.name", read_only=True, default=None)
     # Create only, never stored or echoed: ``false`` publishes without the member announcement
@@ -136,6 +140,17 @@ class CommunityEventSerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
         ]
+
+    def to_internal_value(self, data: Any) -> Any:
+        """Read ``event_type="community"`` as ``"event"``: the stored value before #512 part 6.
+
+        Callers outside the app (FOG_API_TOKEN scripts) may still send the old value, so it keeps
+        working and is stored as the new one. Reads only ever say ``"event"``.
+        """
+        if hasattr(data, "get") and data.get("event_type") == LEGACY_EVENT_TYPE:
+            data = data.copy()
+            data["event_type"] = CommunityEvent.EventType.COMMUNITY.value
+        return super().to_internal_value(data)
 
     def validate(self, attrs: dict) -> dict:
         instance = self.instance

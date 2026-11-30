@@ -10260,7 +10260,8 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
     class EventType(models.TextChoices):
         GUILD_MEETING = "guild_meeting", "Guild meeting / event"
         LEAD_MEETING = "lead_meeting", "Guild Lead Meeting"
-        COMMUNITY = "community", "Event"
+        # Stored as "community" until #512 part 6; the data migration moved every row.
+        COMMUNITY = "event", "Event"
         STUDIO_HOURS = "studio_hours", "Studio hours"
 
     class Recurrence(models.TextChoices):
@@ -10665,7 +10666,9 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
                 condition=(
                     (Q(event_type__in=["guild_meeting", "studio_hours"]) & Q(guild__isnull=False))
                     | (Q(event_type="lead_meeting") & Q(guild__isnull=True))
-                    | Q(event_type="community")
+                    # "community" stays allowed until step 2 of #512 part 6: the release still
+                    # serving while the migration runs writes the old value.
+                    | Q(event_type__in=["event", "community"])
                 ),
                 name="ck_communityevent_guild_matches_type",
             ),
@@ -11390,7 +11393,7 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
             return "event.lead_meeting_published"
         if self.guild_id is not None:
             return "event.guild_published"
-        return "event.community_published"
+        return "event.event_published"
 
     def announce(self, *, actor: User | None = None) -> None:
         """Post the launch announcement (in-app + Discord). Idempotent via ``period``.

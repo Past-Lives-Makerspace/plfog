@@ -151,7 +151,7 @@ def describe_create_pushes():
             patch.object(GoogleCalendarClient, "from_settings", return_value=fake),
             patch.object(CommunityEvent, "announce"),
         ):
-            client.post(reverse("hub_event_add"), data=_payload(title="Site Party", event_type="community", guild=""))
+            client.post(reverse("hub_event_add"), data=_payload(title="Site Party", event_type="event", guild=""))
         inserted.assert_called_once()
         assert CommunityEvent.objects.get(title="Site Party").sync_state == CommunityEvent.SyncState.SYNCED
 

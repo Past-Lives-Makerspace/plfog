@@ -487,7 +487,8 @@ VOTING_DISCORD_REMINDER = "voting.discord_reminder"
 VOTING_RESULTS_DISCORD = "voting.results_discord"
 RELEASE_PUBLISHED = "release.published"
 EVENT_GUILD_PUBLISHED = "event.guild_published"
-EVENT_COMMUNITY_PUBLISHED = "event.community_published"
+# Was "event.community_published" until #512 part 6, which copied members' saved rows across.
+EVENT_EVENT_PUBLISHED = "event.event_published"
 EVENT_LEAD_MEETING_PUBLISHED = "event.lead_meeting_published"
 # Instructor-raised staff notices on a live class (class-lifecycle spec PR 2).
 CLASS_CANCELLED_ADMIN_NOTICE = "class_cancelled_admin_notice"
@@ -757,12 +758,12 @@ _NEW_EVENTS: list[EventType] = [
         channels=(_IN_APP_ON, _EMAIL_ON, _DISCORD_ON),
         activity_kind=None,
     ),
-    # 8. event.community_published — an admin posts a guild-less event (One Mic Night,
+    # 8. event.event_published — an admin posts a guild-less event (One Mic Night,
     #    Potluck). Every active member; in-app on, email ON by default (owner call,
     #    copy-review 2026-08-18), Discord on (central). The KEY and its recipients are
     #    fixed by #505; only the words a member reads changed.
     EventType(
-        key=EVENT_COMMUNITY_PUBLISHED,
+        key=EVENT_EVENT_PUBLISHED,
         label="New event at the space",
         description="An event for the whole makerspace was scheduled.",
         category="Events",
