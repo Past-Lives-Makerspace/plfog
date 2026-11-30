@@ -127,7 +127,7 @@ def describe_guild_tabs():
         assert b"Forge Open Studio" in resp.content
         assert b"Other Guild Event" not in resp.content
 
-    def it_synthesizes_class_entries_only_for_the_guild_calendar(client: Client):
+    def it_synthesizes_class_entries_for_the_guild_calendar_and_the_calendar_tab(client: Client):
         _member("t7")
         client.login(username="t7", password="pw")
         guild = GuildFactory()
@@ -146,8 +146,8 @@ def describe_guild_tabs():
         assert b"Unique Forge Class" in guild_resp.content
         # Nav buttons point back at the guild-scoped endpoint, not the community one.
         assert reverse("hub_guild_calendar_events", args=[guild.pk]).encode() in guild_resp.content
-        # Synthetic entries never leak into the community calendar (it reads CalendarEvent only).
-        assert b"Unique Forge Class" not in community_resp.content
+        # The Calendar tab shows classes too (#512), built from the same sessions.
+        assert b"Unique Forge Class" in community_resp.content
 
     def it_shows_orientation_slots_on_the_guild_calendar(client: Client):
         from tests.membership.factories import GuildOrientationSettingsFactory, OrientationSlotFactory

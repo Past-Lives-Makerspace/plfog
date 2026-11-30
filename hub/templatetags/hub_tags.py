@@ -188,6 +188,18 @@ def calendar_day(event: Any) -> Any:
 
 
 @register.filter
+def calendar_kind(event: Any) -> str:
+    """What a Calendar tab item is, by its source: "Event", "Class", "Orientation" or "Reservation" (#512).
+
+    The label of its :class:`hub.calendar_entries.CalendarKind`. Only the Calendar tab asks
+    (``calendar_kinds``): a tour reuses the ``reservation`` source and must never read as one.
+    """
+    from hub.calendar_entries import KIND_BY_SOURCE
+
+    return str(KIND_BY_SOURCE[event.source].label)
+
+
+@register.filter
 def changelog_date(value: str) -> str:
     """A changelog entry's ``YYYY-MM-DD`` as the portal writes dates: ``Oct 7, 2026`` (#709).
 

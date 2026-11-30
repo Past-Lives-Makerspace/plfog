@@ -319,6 +319,19 @@
     line-height: 1.4;
 }
 
+/* What a Calendar tab item is (#512): one small icon leading the chip; the colour stays the guild's. */
+.pl-calendar-grid__chip-kind {
+    display: inline-flex;
+    flex-shrink: 0;
+    padding-top: 0.2em;
+    color: var(--hub-text-muted);
+}
+
+/* Two wrapped chips plus "+N" overran 128px once a chip carries its icon. */
+.pl-calendar-grid--month .pl-calendar-grid__day {
+    height: 140px;
+}
+
 .pl-calendar-grid__more {
     font-size: 0.8125rem;
     color: var(--hub-text-muted);
@@ -770,7 +783,8 @@ a.pl-calendar-list__title--link:hover {
         padding: 2px 0 2px 3px;
     }
     .pl-calendar-grid__chip-time,
-    .pl-calendar-grid__chip-title {
+    .pl-calendar-grid__chip-title,
+    .pl-calendar-grid__chip-kind {
         display: none;
     }
     .pl-calendar-list__item {

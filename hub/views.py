@@ -8323,7 +8323,13 @@ def _get_calendar_context(
     # Merge FOG-native synthetic entries (they aren't CalendarEvent rows) into BOTH the
     # community calendar (all events) and a guild calendar (that guild's events), then
     # re-sort by start so they interleave with the iCal/class/orientation entries.
-    from hub.calendar_entries import community_event_entries, guild_calendar_entries
+    from hub.calendar_entries import (
+        MAKERSPACE_LEGEND_KEY,
+        calendar_tab_entries,
+        community_event_entries,
+        guild_calendar_entries,
+    )
+    from hub.calendar_pages import MAKERSPACE_LEGEND_COLOR
 
     if guild is not None:
         synthetic = [
@@ -8331,7 +8337,18 @@ def _get_calendar_context(
             *community_event_entries(fetch_from, fetch_to, guild=guild),
         ]
     else:
-        synthetic = community_event_entries(fetch_from, fetch_to)
+        # All four kinds (#512): classes are built live from their sessions, so the daily
+        # materialized class rows leave the grid and a session never shows twice.
+        all_events = [e for e in all_events if e.source != CalendarEvent.Source.CLASSES]
+        synthetic = [
+            *community_event_entries(fetch_from, fetch_to),
+            *calendar_tab_entries(
+                fetch_from,
+                fetch_to,
+                reservations=is_on("equipment"),
+                name_reservers=request.user.is_authenticated,
+            ),
+        ]
     all_events = sorted(
         [e for e in [*all_events, *synthetic] if window.covers(calendar_day(e))], key=lambda e: e.start_dt
     )
@@ -8347,6 +8364,7 @@ def _get_calendar_context(
         "classes": classes_color,
         "orientation": "#EEB44B",
         "community": _COMMUNITY_CALENDAR_COLOR,
+        MAKERSPACE_LEGEND_KEY: MAKERSPACE_LEGEND_COLOR,
     }
     for feed in calendar_feeds:
         source_colors[f"feed-{feed.pk}"] = feed.color
@@ -8384,6 +8402,8 @@ def _get_calendar_context(
         "classes_color": classes_color,
         "community_color": _COMMUNITY_CALENDAR_COLOR,
         "source_colors": source_colors,
+        # The kind icon on each chip and the kind on each list line (#512): the Calendar tab only.
+        "calendar_kinds": guild is None,
     }
 
 

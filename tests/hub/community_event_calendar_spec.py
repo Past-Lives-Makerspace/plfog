@@ -25,6 +25,15 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.django_db
 
 
+def _calendar_request() -> object:
+    """A GET as the middleware hands it over: every request carries a user, signed out here."""
+    from django.contrib.auth.models import AnonymousUser
+
+    request = RequestFactory().get("/")
+    request.user = AnonymousUser()
+    return request
+
+
 def _aware(y: int, m: int, d: int, hour: int = 12) -> datetime:
     return timezone.make_aware(datetime(y, m, d, hour, 0))
 
@@ -86,7 +95,7 @@ def describe_calendar_inclusion():
             starts_at=now + timedelta(days=5),
             ends_at=now + timedelta(days=5, hours=2),
         )
-        ctx = _get_calendar_context(RequestFactory().get("/"))
+        ctx = _get_calendar_context(_calendar_request())
         titles = [e.title for e in _community_entries(ctx)]
         assert "In-window Potluck" in titles
 
@@ -100,7 +109,7 @@ def describe_calendar_inclusion():
         CommunityEventFactory(
             guild=guild_b, title="B event", starts_at=now + timedelta(days=4), ends_at=now + timedelta(days=4, hours=2)
         )
-        ctx_a = _get_calendar_context(RequestFactory().get("/"), guild=guild_a)
+        ctx_a = _get_calendar_context(_calendar_request(), guild=guild_a)
         titles = [e.title for e in _community_entries(ctx_a)]
         assert "A event" in titles
         assert "B event" not in titles
@@ -296,7 +305,7 @@ def describe_legend_fallback():
             starts_at=now + timedelta(days=3),
             ends_at=now + timedelta(days=3, hours=2),
         )
-        ctx = _get_calendar_context(RequestFactory().get("/"))
+        ctx = _get_calendar_context(_calendar_request())
         assert ctx["has_unmapped_events"] is True
 
     def it_does_not_flag_the_window_when_every_event_maps_to_a_feed():
@@ -309,11 +318,11 @@ def describe_legend_fallback():
             ends_at=now + timedelta(days=3, hours=2),
             google_calendar_target=CommunityEvent.GoogleCalendarTarget.PUBLIC,
         )
-        ctx = _get_calendar_context(RequestFactory().get("/"))
+        ctx = _get_calendar_context(_calendar_request())
         assert ctx["has_unmapped_events"] is False
 
     def it_does_not_flag_an_empty_window():
-        ctx = _get_calendar_context(RequestFactory().get("/"))
+        ctx = _get_calendar_context(_calendar_request())
         assert ctx["has_unmapped_events"] is False
 
 
@@ -400,20 +409,18 @@ def describe_ics_export():
 
 
 def _class_event(guild, *, days: int = 5):
-    """A class-source CalendarEvent for ``guild`` whose start falls in-window."""
-    from membership.models import CalendarEvent
+    """A bookable class session filed under ``guild`` (or no guild) whose start falls in-window.
 
-    now = timezone.now()
-    start = now + timedelta(days=days)
-    return CalendarEvent.objects.create(
-        guild=guild,
-        source=CalendarEvent.Source.CLASSES,
-        uid=f"local-class-{guild.pk}-{days}",
-        title="Intro to Welding",
-        start_dt=start,
-        end_dt=start + timedelta(hours=2),
-        fetched_at=now,
+    The Calendar tab builds classes from their sessions (#512), not the daily materialized rows.
+    """
+    from classes.factories import CategoryFactory, ClassOfferingFactory, ClassSessionFactory
+    from classes.models import ClassOffering
+
+    start = timezone.now() + timedelta(days=days)
+    offering = ClassOfferingFactory(
+        category=CategoryFactory(guild=guild), status=ClassOffering.Status.PUBLISHED, title="Intro to Welding"
     )
+    return ClassSessionFactory(class_offering=offering, starts_at=start, ends_at=start + timedelta(hours=2))
 
 
 def describe_guild_colored_classes():
@@ -423,13 +430,13 @@ def describe_guild_colored_classes():
     def it_adds_the_color_of_a_guild_that_only_has_class_events():
         guild = GuildFactory(calendar_url="", calendar_color="#C41E3A")
         _class_event(guild)
-        ctx = _get_calendar_context(RequestFactory().get("/"))
+        ctx = _get_calendar_context(_calendar_request())
         assert ctx["source_colors"][str(guild.pk)] == "#C41E3A"
 
     def it_lists_a_class_only_guild_in_legend_guilds():
         guild = GuildFactory(calendar_url="")
         _class_event(guild)
-        ctx = _get_calendar_context(RequestFactory().get("/"))
+        ctx = _get_calendar_context(_calendar_request())
         assert guild in ctx["legend_guilds"]
 
     def it_omits_a_guild_that_only_has_a_community_event():
@@ -441,7 +448,7 @@ def describe_guild_colored_classes():
             starts_at=now + timedelta(days=5),
             ends_at=now + timedelta(days=5, hours=2),
         )
-        ctx = _get_calendar_context(RequestFactory().get("/"))
+        ctx = _get_calendar_context(_calendar_request())
         # The community entry rides the grid, but a community source never earns a guild
         # legend toggle (that would be a dead toggle controlling nothing).
         assert "Guild Social" in [getattr(e, "title", "") for e in ctx["month_events"]]
@@ -449,24 +456,12 @@ def describe_guild_colored_classes():
         assert str(guild.pk) not in ctx["source_colors"]
 
     def it_flags_has_ungrouped_classes_for_a_class_with_no_guild():
-        from membership.models import CalendarEvent
-
-        now = timezone.now()
-        start = now + timedelta(days=5)
-        CalendarEvent.objects.create(
-            guild=None,
-            source=CalendarEvent.Source.CLASSES,
-            uid="ungrouped-class",
-            title="Open Class",
-            start_dt=start,
-            end_dt=start + timedelta(hours=2),
-            fetched_at=now,
-        )
-        ctx = _get_calendar_context(RequestFactory().get("/"))
+        _class_event(None)
+        ctx = _get_calendar_context(_calendar_request())
         assert ctx["has_ungrouped_classes"] is True
 
     def it_is_false_when_every_class_has_a_guild():
         guild = GuildFactory(calendar_url="")
         _class_event(guild)
-        ctx = _get_calendar_context(RequestFactory().get("/"))
+        ctx = _get_calendar_context(_calendar_request())
         assert ctx["has_ungrouped_classes"] is False
