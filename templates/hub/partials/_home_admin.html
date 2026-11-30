@@ -113,7 +113,7 @@
         {% if admin.activity %}
         <ul class="pl-admin-home__feed" data-admin-activity>
             {% for line in admin.activity %}
-            <li><time datetime="{{ line.when|date:'c' }}">{{ line.when|date:"M j, g:i A" }}</time><span>{{ line.headline }} <span class="pl-admin-home__by">· {{ line.by }}</span></span></li>
+            <li><time datetime="{{ line.when|date:'c' }}">{{ line.when|date:"M j, g:i A" }}</time><span>{{ line.headline }}{% if line.by %} <span class="pl-admin-home__by">· {{ line.by }}</span>{% endif %}</span></li>
             {% endfor %}
         </ul>
         {% else %}

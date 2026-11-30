@@ -64,7 +64,7 @@
           </div>
         {% endif %}
         <div class="hub-text-muted" style="font-size:0.8125rem;">
-          {{ a.by }} · {{ a.created_at|date:"M j, Y g:i A" }}
+          {% if a.by %}{{ a.by }} · {% endif %}{{ a.created_at|date:"M j, Y g:i A" }}
         </div>
       </div>
       {% endwith %}

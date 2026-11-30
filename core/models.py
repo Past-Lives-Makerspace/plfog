@@ -2120,12 +2120,15 @@ class ActivityLine:
             feed says "Not recorded" rather than "System".
         actor_name: Who acted when the row has no actor account to name: a member who did it
             themself before they had one (the first admin of a fresh install, #1361). "" otherwise.
+        actor_unnamed: Nobody is named beside the row, never "System": a permission row with no
+            actor, whose granter was not recorded (#1378).
     """
 
     headline: str
     note: str = ""
     actor_unrecorded: bool = False
     actor_name: str = ""
+    actor_unnamed: bool = False
 
 
 class SiteActivity(models.Model):
@@ -2310,6 +2313,7 @@ class SiteActivity(models.Model):
                 note=str(self.payload["note"]),
                 actor_unrecorded=line.actor_unrecorded,
                 actor_name=line.actor_name,
+                actor_unnamed=line.actor_unnamed,
             )
         return line
 
@@ -2320,10 +2324,13 @@ class SiteActivity(models.Model):
 
     @property
     def by(self) -> str:
-        """The name the feed shows beside the date: who acted, "Not recorded", or "System" when nobody did."""
+        """The name the feed shows beside the date: who acted, "Not recorded", "" for a row that names
+        nobody (:attr:`ActivityLine.actor_unnamed`), or "System" when nobody did."""
         if who := self.who:
             return who
-        return "Not recorded" if self.line.actor_unrecorded else "System"
+        if self.line.actor_unrecorded:
+            return "Not recorded"
+        return "" if self.line.actor_unnamed else "System"
 
     @classmethod
     def log(

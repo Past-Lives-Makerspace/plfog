@@ -1194,6 +1194,9 @@ class Member(models.Model):
         return ActivityLine(
             headline=change_headline(activity.payload, name_of(self), replaced_name),
             actor_name=name_of(self) if own_doing else "",
+            # A granter never recorded (a grant from before #1361, backfilled by #1378) is named
+            # by nobody, never "System".
+            actor_unnamed=activity.actor_id is None,
         )
 
     @property
