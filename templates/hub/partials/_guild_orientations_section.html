@@ -359,7 +359,7 @@
           <div>{% include "components/form_field.html" with field=slot_form.orienter field_hint_off=True %}</div>
         </div>
         {% endif %}
-        <div x-show="style === 'fixed'">{% include "components/space_open_fields.html" with open_field=slot_form.space_open note_field=slot_form.space_note %}</div>
+        <div x-show="style === 'fixed'">{% include "components/space_open_fields.html" with open_field=slot_form.space_open note_field=slot_form.space_note compact=True %}</div>
         <p class="pl-hours-row__hint" x-show="style === 'open'">Members pick an orientation and any 15 minute start that fits inside this window. Each booking takes that time off the window.</p>
         <div class="pl-oneoff__actions">
           <button type="button" class="hub-btn hub-btn--sm hub-btn--ghost" @click="showAddSlot = false">Cancel</button>

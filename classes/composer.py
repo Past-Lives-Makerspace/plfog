@@ -79,6 +79,8 @@ COMPOSER_STEPS: tuple[ComposerStep, ...] = (
             "registration_cutoff_enabled",
             "registration_cutoff_hours",
             "area",
+            "space_open",
+            "space_note",
             "capacity",
             "minimum_signups",
             "is_private",

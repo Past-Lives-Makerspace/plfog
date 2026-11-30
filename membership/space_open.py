@@ -26,6 +26,8 @@ def space_open_field(*, default: bool) -> models.BooleanField:
     """The ``space_open`` column: on for events and classes, off for orientations and reservations."""
     return models.BooleanField(
         default=default,
+        # The database fills it too, so a release still serving during the deploy can insert a row (STANDARDS §10).
+        db_default=default,
         verbose_name=SPACE_OPEN_LABEL,
         help_text=(
             "On: other members can still use the space while this runs, and the guild page's light "
@@ -40,6 +42,7 @@ def space_note_field() -> models.CharField:
         max_length=SPACE_NOTE_MAX_LENGTH,
         blank=True,
         default="",
+        db_default="",
         verbose_name="Note about the space",
         help_text="Optional, one line: what is still free or what is taken, e.g. Both presses are free.",
     )
