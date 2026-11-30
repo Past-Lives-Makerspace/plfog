@@ -134,9 +134,23 @@ an empty list, and "all clear" would be a lie about a guild that does have work 
 
     <div class="hub-card" style="padding:1.5rem; margin-bottom:1.5rem;" data-help-key="guild.wishlist">
       <h2 class="hub-detail-label" style="margin-top:0; margin-bottom:0.25rem;">Wishlist</h2>
-      <p class="hub-text-muted" style="font-size:0.8125rem; margin-bottom:1rem;">Tools, materials, or equipment the guild is hoping to receive as donations. Shown on a Wishlist tab on your guild page. Add a donate link and members get a Donate button too.</p>
+      <p class="hub-text-muted" style="font-size:0.8125rem; margin-bottom:1rem;">Tools, materials, or equipment the guild is hoping to receive as donations. Shown on a Wishlist tab on your guild page.</p>
       {% include "components/form_field.html" with field=form.wishlist %}
+    </div>
+
+    {# Donate (#1386): the donate link, and a flyer and QR codes of it once it is a Stripe link; the buttons follow the field as it is typed. #}
+    <div class="hub-card" style="padding:1.5rem; margin-bottom:1.5rem;" data-guild-donate-share
+         x-data="{ link: '{{ guild.donate_url|escapejs }}', ready() { return /^https:\/\/(buy|donate)\.stripe\.com\//.test(this.link.trim()); } }"
+         @input="if ($event.target.name === 'donate_url') link = $event.target.value">
+      <h2 class="hub-detail-label" style="margin-top:0; margin-bottom:0.25rem;">Donate</h2>
+      <p class="hub-text-muted" style="font-size:0.8125rem; margin-bottom:1rem;">Add a donate link and your guild page gets a Donate button. Print the donate flyer for events, or hand out a QR code that opens your donate link.</p>
       {% include "components/form_field.html" with field=form.donate_url %}
+      <div class="pl-btn-row" data-donate-tools x-show="ready()"{% if not guild.donate_url %} x-cloak{% endif %}>
+        <a href="{% url 'hub_guild_donate_flyer' guild.pk %}" target="_blank" data-pl-new-window rel="noopener" class="pl-btn pl-btn--secondary" data-guidance-target="guild.donate-flyer">Open donate flyer</a>
+        <a href="{% url 'hub_guild_donate_qr' guild.pk 'svg' %}" class="pl-btn pl-btn--secondary" hx-boost="false" data-pl-download>Download donate QR (SVG)</a>
+        <a href="{% url 'hub_guild_donate_qr' guild.pk 'png' %}" class="pl-btn pl-btn--secondary" hx-boost="false" data-pl-download>Download donate QR (PNG)</a>
+      </div>
+      <p class="hub-text-muted pl-guild-donate-share__empty" data-donate-empty x-show="!ready()"{% if guild.donate_url %} x-cloak{% endif %}>Add a Stripe donate link above to get a donate flyer and QR code.</p>
     </div>
   </div>
 
@@ -288,20 +302,6 @@ an empty list, and "all clear" would be a lie about a guild that does have work 
       </div>
     </div>
     <div class="pl-qr-preview" aria-hidden="true">{{ guild.qr_svg|safe }}</div>
-  </div>
-  {# Donate (#1386): a flyer and QR codes of the guild's donate link, once one is saved under Wishlist. #}
-  <div class="pl-guild-donate-share" data-guild-donate-share>
-    <h3 class="hub-detail-label pl-guild-settings-card__title">Donate</h3>
-    {% if guild.donate_url %}
-    <p class="hub-text-muted pl-guild-settings-card__lead">Print the donate flyer for events, or hand out a QR code that opens your donate link.</p>
-    <div class="pl-btn-row">
-      <a href="{% url 'hub_guild_donate_flyer' guild.pk %}" target="_blank" data-pl-new-window rel="noopener" class="pl-btn pl-btn--secondary" data-guidance-target="guild.donate-flyer">Open donate flyer</a>
-      <a href="{% url 'hub_guild_donate_qr' guild.pk 'svg' %}" class="pl-btn pl-btn--secondary" hx-boost="false" data-pl-download>Download donate QR (SVG)</a>
-      <a href="{% url 'hub_guild_donate_qr' guild.pk 'png' %}" class="pl-btn pl-btn--secondary" hx-boost="false" data-pl-download>Download donate QR (PNG)</a>
-    </div>
-    {% else %}
-    <p class="hub-text-muted pl-guild-donate-share__empty">Add a donate link under Wishlist above to get a donate flyer and QR code.</p>
-    {% endif %}
   </div>
 </div>
 
