@@ -27,6 +27,7 @@ initial render and the post-refund HTMX refresh (refund-done).
       <tr>
         <td>
           <span class="pl-badge pl-badge--muted">{{ row.source_label }}</span>
+          {% if row.pre_cms %}<span class="pl-badge pl-badge--muted" data-payments-pre-cms>Drupal / pre-CMS</span>{% endif %}
           {% if row.source_kind == "tab" %}
           <span class="pl-help">
             <span class="pl-help__icon" tabindex="0" role="img" aria-label="Tab refunds: Tab charges are refunded in Stripe for now.">?</span>

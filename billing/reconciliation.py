@@ -158,6 +158,9 @@ class TransactionLine:
     # Reports for a guild lead, staff or instructor (#1294): the cents of this line that are theirs. None
     # on the unscoped reconciliation, where every recipient's share is shown.
     viewer_share_cents: int | None = None
+    # A class signup the old class site took (#1003): shown, badged Drupal / pre-CMS, under its own
+    # subtotal, and counted in no total, split or payout column.
+    pre_cms: bool = False
 
 
 @dataclass
@@ -217,6 +220,14 @@ class ReconciliationResult:
     # Producer lines paid before the window whose share fell due inside it and is still owed (#985),
     # or was owed until the treasurer marked it paid by hand (#1249).
     due_earlier_lines: list[TransactionLine] = field(default_factory=list)
+    # Old class site signups (#1003): their net, outside ``grand_total_cents`` and every group.
+    pre_cms_total_cents: int = 0
+    pre_cms_count: int = 0
+
+    @property
+    def pre_cms_lines(self) -> list[TransactionLine]:
+        """The old class site signups among ``lines``, for the CSV's Drupal / pre-CMS section (#1003)."""
+        return [line for line in self.lines if line.pre_cms]
 
     @property
     def producers_total_cents(self) -> int:
@@ -255,7 +266,8 @@ class ReconciliationResult:
 
     @property
     def has_any(self) -> bool:
-        return any(self.groups[kind] for kind in GROUP_ORDER)
+        """True when there is anything to show: a recipient row, or an old class site signup (#1003)."""
+        return any(self.groups[kind] for kind in GROUP_ORDER) or self.pre_cms_count > 0
 
     def ordered_groups(self) -> list[tuple[RecipientKind, str, list[RecipientAllocation]]]:
         """(kind, heading, rows) in display order — for the template to iterate."""
@@ -269,6 +281,8 @@ class ReconciliationResult:
             "grand_total_cents": self.grand_total_cents,
             "unassigned_note_count": self.unassigned_note_count,
             "omitted_count": self.omitted_count,
+            "pre_cms_total_cents": self.pre_cms_total_cents,
+            "pre_cms_count": self.pre_cms_count,
             "voting_total_cents": self.voting_total_cents,
             "class_percents": {k: str(v) for k, v in self.class_percents.items()},
             "orientation_percents": {k: str(v) for k, v in self.orientation_percents.items()},
@@ -464,12 +478,13 @@ def _class_lines(
 
     registrations = (
         Registration.objects.without_demo_money()
+        .with_pre_cms()
         .filter(amount_paid_cents__gt=0)
         .filter(confirmed_at__gte=window.start_dt, confirmed_at__lt=window.end_dt)
         .select_related("class_offering__instructor", "class_offering__category__guild", "member")
         .prefetch_related("refunds")
     )
-    return [_class_line(reg, percents, adjustments) for reg in registrations]
+    return [_class_line(reg, percents, adjustments, pre_cms=reg.is_pre_cms) for reg in registrations]
 
 
 def _class_line(
@@ -477,14 +492,20 @@ def _class_line(
     percents: dict[str, Decimal],
     adjustments: dict[AdjustmentKey, TransactionAdjustment],
     refunded_cents: int | None = None,
+    *,
+    pre_cms: bool = False,
 ) -> TransactionLine:
-    """One paid registration's line. ``reg`` needs its offering, instructor, guild, member and refunds loaded."""
+    """One paid registration's line. ``reg`` needs its offering, instructor, guild, member and refunds loaded.
+
+    ``pre_cms`` marks an old class site signup (#1003, ``RegistrationQuerySet.with_pre_cms``); it
+    changes no share, only whether the line counts.
+    """
     offering = reg.class_offering
     instructor = offering.instructor
     guild = offering.category.guild
     guest_name = f"{reg.first_name} {reg.last_name}".strip()
     payer_name = reg.member.finance_name if reg.member is not None else (guest_name or reg.email)
-    return _member_share_line(
+    line = _member_share_line(
         source_kind="class",
         source_pk=reg.pk,
         when=reg.confirmed_at,
@@ -501,6 +522,7 @@ def _class_line(
         adjustment=adjustments.get(("class", reg.pk)),
         stripe_payment_intent_id=reg.stripe_payment_id,
     )
+    return replace(line, pre_cms=True) if pre_cms else line
 
 
 def _orientation_lines(
@@ -946,6 +968,8 @@ def build_reconciliation(
         voting_snapshotted_on=voting_on,
         cubby_percents=cubby_percents,
         due_earlier_lines=due_earlier,
+        pre_cms_total_cents=aggregate.pre_cms_total_cents,
+        pre_cms_count=aggregate.pre_cms_count,
     )
 
 
@@ -964,7 +988,8 @@ def _due_earlier_lines(
     (``fell_due_between``), or by a give up or a snapshot that placed the share in this window;
     the test that counts is the line's own ``LinePayout.owed_at`` once its state attaches
     (``_owed_for``). A payment inside a period a
-    snapshot froze before #985 is left out: that snapshot already counted its share as owed.
+    snapshot froze before #985 is left out: that snapshot already counted its share as owed. An
+    old class site signup (#1003) is never owed, so it is left out too.
     Seven queries for any number of lines.
     """
     from datetime import timedelta
@@ -984,7 +1009,8 @@ def _due_earlier_lines(
         | Q(payout__counted_owed_in__period_end__gte=window.start, payout__counted_owed_in__period_end__lte=window.end)
     )
     registrations = (
-        Registration.objects.filter(amount_paid_cents__gt=0, confirmed_at__lt=window.start_dt)
+        Registration.objects.without_pre_cms()
+        .filter(amount_paid_cents__gt=0, confirmed_at__lt=window.start_dt)
         .annotate(due_base=Greatest(Min("class_offering__sessions__starts_at"), "confirmed_at"))
         .filter(due)
         .select_related("class_offering__instructor", "class_offering__category__guild", "member")
@@ -1159,7 +1185,8 @@ def registration_payouts(registration_pks: Iterable[int]) -> dict[int, LinePayou
 
     pks = list(registration_pks)
     registrations = (
-        Registration.objects.filter(pk__in=pks, amount_paid_cents__gt=0)
+        Registration.objects.with_pre_cms()
+        .filter(pk__in=pks, amount_paid_cents__gt=0)
         .filter(confirmed_at__isnull=False)
         .select_related("class_offering__instructor", "class_offering__category__guild", "member")
         .prefetch_related("refunds")
@@ -1167,7 +1194,7 @@ def registration_payouts(registration_pks: Iterable[int]) -> dict[int, LinePayou
     percents = _class_percents(BillingSettings.load())
     adjustments = TransactionAdjustment.objects.filter(source_kind="class", source_pk__in=pks).as_map()
     lines, _accounts = _attach_payouts(
-        [_class_line(reg, percents, adjustments) for reg in registrations], timezone.now()
+        [_class_line(reg, percents, adjustments, pre_cms=reg.is_pre_cms) for reg in registrations], timezone.now()
     )
     return {line.source_pk: line.payout for line in lines if line.payout is not None}
 
@@ -1176,15 +1203,15 @@ def _with_payout(line: TransactionLine, payouts_by_line: dict[AdjustmentKey, Lin
     """``line`` with its producer share's payout state (#905), the same state that split it into the columns.
 
     A line with no earning but a producer share still to pay (a class with no sessions, say)
-    has not happened, so it is Not yet due with no date (#985); an omitted line, or one with no
-    producer share left, gets no state.
+    has not happened, so it is Not yet due with no date (#985), or Not owed for an old class site
+    signup (#1003); an omitted line, or one with no producer share left, gets no state.
     """
-    from billing.payouts import NOT_DUE_UNDATED
+    from billing.payouts import NOT_DUE_UNDATED, NOT_OWED_PRE_CMS
 
     state = payouts_by_line.get((line.source_kind, line.source_pk))
     if state is None and not line.omitted:
         if any(cents for key, cents in line.shares.items() if key[0] in _PRODUCER_KINDS):
-            state = NOT_DUE_UNDATED
+            state = NOT_OWED_PRE_CMS if line.pre_cms else NOT_DUE_UNDATED
     return line if state is None else replace(line, payout=state)
 
 
@@ -1269,6 +1296,8 @@ class _Aggregate:
     unassigned_note_count: int
     omitted_count: int
     split: _ProducerSplit
+    pre_cms_total_cents: int = 0
+    pre_cms_count: int = 0
 
 
 def _aggregate_lines(
@@ -1279,7 +1308,8 @@ def _aggregate_lines(
     Each line's producer share also goes by its own payout state: Sent through Stripe (#662),
     Not yet due, Stripe retrying, or Owed now when it fell due inside ``window`` (#985). ``due_earlier`` are
     lines paid before the window that fell due in it: they add to Owed now only, never to the
-    totals, which group by payment date. Guild and Past Lives rows ignore all of it.
+    totals, which group by payment date. Guild and Past Lives rows ignore all of it. An old class
+    site signup (#1003) counts in none of it, only in its own Drupal / pre-CMS subtotal.
     """
     split = _ProducerSplit()
     totals: dict[RecipientKey, int] = {}
@@ -1288,7 +1318,13 @@ def _aggregate_lines(
     grand_total = 0
     unassigned_note_count = 0
     omitted_count = 0
+    pre_cms_total = 0
+    pre_cms_count = 0
     for line in lines:
+        if line.pre_cms:
+            pre_cms_total += line.net_cents
+            pre_cms_count += 1
+            continue
         if line.omitted:
             omitted_count += 1
             continue
@@ -1304,7 +1340,9 @@ def _aggregate_lines(
     for line in due_earlier:
         split.add_due_earlier(line)
         labels.update(line.labels)
-    return _Aggregate(totals, counts, labels, grand_total, unassigned_note_count, omitted_count, split)
+    return _Aggregate(
+        totals, counts, labels, grand_total, unassigned_note_count, omitted_count, split, pre_cms_total, pre_cms_count
+    )
 
 
 def _producer_shares(line: TransactionLine) -> list[tuple[RecipientKey, int]]:
@@ -1435,6 +1473,9 @@ def result_from_snapshot(snapshot: ReconciliationSnapshot) -> ReconciliationResu
         grand_total_cents=int(data.get("grand_total_cents", snapshot.grand_total_cents)),
         unassigned_note_count=int(data.get("unassigned_note_count", 0)),
         omitted_count=int(data.get("omitted_count", 0)),
+        # Taken before #1003, when old class site signups were counted like plfog's: none stood apart.
+        pre_cms_total_cents=int(data.get("pre_cms_total_cents", 0)),
+        pre_cms_count=int(data.get("pre_cms_count", 0)),
         class_percents=class_percents,
         orientation_percents=orientation_percents,
         reservation_percents=reservation_percents,
@@ -1495,6 +1536,38 @@ def _csv_lines(result: ReconciliationResult, writer: Any) -> Iterator[str]:
                     f"{alloc.paid_by_hand_cents / 100:.2f}" if producer else "",
                 ]
             )
+    if result.pre_cms_count:
+        yield from _pre_cms_rows(result, writer)
+
+
+PRE_CMS_LABEL = "Drupal / pre-CMS"
+PRE_CMS_LINE_HEADERS = ["Date", "Source", "Payer", "Item", "Gross", "Refunded", "Net"]
+
+
+def _pre_cms_rows(result: ReconciliationResult, writer: Any) -> Iterator[str]:
+    """The old class site signups (#1003) after a blank row: their lines when the result has them
+    (a snapshot keeps only the subtotal), then their subtotal, which no row above includes."""
+    yield writer.writerow([])
+    yield writer.writerow([PRE_CMS_LABEL, "Paid on the old class site; not in any total above"])
+    lines = result.pre_cms_lines
+    if lines:
+        yield writer.writerow(PRE_CMS_LINE_HEADERS)
+        for line in lines:
+            yield writer.writerow(
+                [
+                    _iso_day(line.date),
+                    PRE_CMS_LABEL,
+                    line.payer_name,
+                    line.item,
+                    _cents(line.gross_cents),
+                    _cents(line.refunded_cents),
+                    _cents(line.net_cents),
+                ]
+            )
+    # In the recipient rows' columns: Group, Recipient, Transactions, Amount.
+    yield writer.writerow(
+        [f"{PRE_CMS_LABEL} subtotal", "", str(result.pre_cms_count), _cents(result.pre_cms_total_cents)]
+    )
 
 
 SCOPED_LINE_HEADERS = ["Date", "Source", "Payer", "Item", "Gross", "Refunded", "Net", "Your Share"]
@@ -1509,9 +1582,10 @@ def _scoped_line_rows(result: ReconciliationResult, writer: Any) -> Iterator[str
 
     Written under the recipient rows after a blank row, so the CSV carries everything the page does:
     the lines, the lines paid earlier that fell due in these dates under their own heading, and Your
-    Share, which sums the lines as the page's tile does.
+    Share, which sums the lines as the page's tile does. An old class site signup (#1003) is left out
+    here: ``_pre_cms_rows`` lists it once, labelled, under its own section.
     """
-    sections = [("Transactions", result.lines)]
+    sections = [("Transactions", [line for line in result.lines if not line.pre_cms])]
     if result.due_earlier_lines:
         sections.append(("Paid Earlier, Fell Due in These Dates", result.due_earlier_lines))
     for title, lines in sections:

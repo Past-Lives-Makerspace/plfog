@@ -6602,6 +6602,10 @@ EXPIRED_HOLD_CANCEL_REASON = "The checkout for this signup expired before it was
 FAILED_PAYMENT_CANCEL_REASON = "The delayed payment for this signup did not go through."
 
 
+#: The ``payload["source"]`` the old class site's signup import stamped on each signup's
+#: ``registration_created`` activity row (#1003, ``RegistrationQuerySet.with_pre_cms``).
+LEGACY_SIGNUP_SOURCE = "classes.pastlives.space"
+
 #: Demo money (#983): a registration on a ``demo-`` slugged class with no Stripe payment behind
 #: it, or one fully refunded. A ``demo-`` slug alone proves nothing, because a real class titled
 #: "Demo Day" is slugged ``demo-day-<date>``; real money on it always counts.
@@ -6630,6 +6634,34 @@ class RegistrationQuerySet(models.QuerySet["Registration"]):
     def without_demo_money(self) -> "RegistrationQuerySet":
         """Every registration finance counts: all but demo money, so real money on a ``demo-`` slug stays (#983)."""
         return self._with_succeeded_refund_cents().exclude(_DEMO_MONEY)
+
+    def with_pre_cms(self) -> "RegistrationQuerySet":
+        """Annotate ``is_pre_cms``: True for a signup the old class site's import wrote (#1003).
+
+        The check is the import marker alone; payment is not checked, since the import wrote every
+        such signup as paid.
+
+        The line is drawn per signup, not per class: the 2026-09-30 import stamped each imported
+        signup with a ``registration_created`` activity row whose payload names the old site and
+        carries the old ``legacy_signup_uuid``. A signup paid through plfog's own checkout has no
+        such row, even on a class imported from the old site. A ``pi_`` id proves nothing here:
+        the old site's Stripe account wrote them too.
+        """
+        marker = CmsActivity.objects.filter(
+            registration=OuterRef("pk"),
+            kind=CmsActivity.Kind.REGISTRATION_CREATED,
+            payload__source=LEGACY_SIGNUP_SOURCE,
+            payload__has_key="legacy_signup_uuid",
+        )
+        return self.annotate(is_pre_cms=Exists(marker))
+
+    def pre_cms(self) -> "RegistrationQuerySet":
+        """Signups the old class site's import wrote (``with_pre_cms``): never in a plfog total or payout."""
+        return self.with_pre_cms().filter(Q(is_pre_cms=True))
+
+    def without_pre_cms(self) -> "RegistrationQuerySet":
+        """Every signup but the old class site's (``with_pre_cms``): the ones plfog's own checkout took."""
+        return self.with_pre_cms().filter(Q(is_pre_cms=False))
 
     def with_class_dates_in(self, start: date_type | None, end: date_type | None) -> "RegistrationQuerySet":
         """Registrations whose class runs on a day from ``start`` through ``end``, inclusive (#911).
@@ -6774,6 +6806,8 @@ class Registration(models.Model):
     # CONFIRMED-transition dispatch logs WAITLIST_PROMOTED instead of the
     # payment-flavored REGISTRATION_CONFIRMED. Unset elsewhere — read via getattr.
     _promoting: bool
+    # Annotated by ``RegistrationQuerySet.with_pre_cms`` (#1003) only; a row loaded without it has none.
+    is_pre_cms: bool
 
     Status = RegistrationStatus
     Source = RegistrationSource

@@ -1310,7 +1310,7 @@ def reconciliation_mark_row_paid(request: HttpRequest, recipient_kind: str, memb
 @require_POST
 def reconciliation_undo_paid(request: HttpRequest, source_kind: str, source_pk: int) -> HttpResponse:
     """Put one line's share marked paid by hand back in Owed now (#1249) -> 204 + toast + refresh."""
-    from billing.payouts import undo_paid_by_hand
+    from billing.payouts import ShareNotOwedError, undo_paid_by_hand
 
     if source_kind not in _PAID_BY_HAND_LINE_KINDS:
         raise Http404
@@ -1318,6 +1318,8 @@ def reconciliation_undo_paid(request: HttpRequest, source_kind: str, source_pk: 
         undo_paid_by_hand(source_kind, source_pk)
     except Payout.DoesNotExist:
         raise Http404 from None
+    except ShareNotOwedError as exc:
+        return _reconciliation_refresh(str(exc), "error")
     except ValueError:
         return _reconciliation_refresh("This share is not marked paid by hand.", "error")
     return _reconciliation_refresh("Back in Owed now.", "success")

@@ -199,6 +199,12 @@ class Earning:
         """True when plfog's Stripe took the payment; legacy imports and comps have no PaymentIntent."""
         return self.source.stripe_payment_id.startswith("pi_")
 
+    @property
+    def pre_cms(self) -> bool:
+        """True for a class signup the old class site took (#1003): its money is in the old Stripe account,
+        so plfog owes nobody a share of it. ``source`` comes from ``_registrations``, which annotates it."""
+        return self.kind == "class" and self.source.is_pre_cms
+
 
 def goes_through_stripe(earning: Earning, account: PayoutAccount | None, payouts_since: datetime | None) -> bool:
     """The one rule for whether a share is sent through Stripe rather than owed at month end.
@@ -222,6 +228,7 @@ def _registrations() -> QuerySet[Any]:
 
     return (
         Registration.objects.without_demo_money()
+        .with_pre_cms()
         .filter(amount_paid_cents__gt=0, confirmed_at__isnull=False, class_offering__instructor__isnull=False)
         .annotate(first_session_at=Min("class_offering__sessions__starts_at"))
         .filter(first_session_at__isnull=False)
@@ -230,6 +237,13 @@ def _registrations() -> QuerySet[Any]:
         )
         .prefetch_related("refunds")
     )
+
+
+def _not_pre_cms(payouts: QuerySet[Payout]) -> QuerySet[Payout]:
+    """``payouts`` less the rows on old class site signups (#1003): never sent, given up or re-dated."""
+    from classes.models import Registration
+
+    return payouts.exclude(registration__in=Registration.objects.pre_cms())
 
 
 def _bookings() -> QuerySet[Any]:
@@ -422,7 +436,7 @@ def run_payouts(now: datetime | None = None) -> PayoutRun:
     refresh_unsent_due_dates(now)
     for refund_pk in list(_pending_take_backs().values_list("pk", flat=True)):
         take_back(refund_pk, now)
-    for pk in list(Payout.objects.stale(now).in_current_mode().values_list("pk", flat=True)):
+    for pk in list(_not_pre_cms(Payout.objects.stale(now).in_current_mode()).values_list("pk", flat=True)):
         _give_up_stale(pk, now, run)
     since = _payouts_since()
     if since is None:
@@ -430,7 +444,7 @@ def run_payouts(now: datetime | None = None) -> PayoutRun:
     window = {"due_base__lte": now - PAYOUT_DELAY, "due_base__gte": since - PAYOUT_DELAY}
     due = _earnings(
         _registrations()
-        .filter(payout__isnull=True)
+        .filter(payout__isnull=True, is_pre_cms=False)
         .annotate(due_base=Greatest("first_session_at", "confirmed_at"))
         .filter(**window),
         _bookings()
@@ -453,9 +467,10 @@ def run_payouts(now: datetime | None = None) -> PayoutRun:
             continue
         if _record(earning, accounts.get(earning.payee.pk), since):
             run.created += 1
-    # A demo class's share is never sent (#983); real money on a demo- slug still is.
+    # A demo class's share is never sent (#983); real money on a demo- slug still is. Nor is an
+    # old class site signup's (#1003): plfog never took that money.
     demo_money = Registration.objects.demo_money()
-    sendable = Payout.objects.to_send(now).in_current_mode().exclude(registration__in=demo_money)
+    sendable = _not_pre_cms(Payout.objects.to_send(now).in_current_mode().exclude(registration__in=demo_money))
     for pk in list(sendable.values_list("pk", flat=True)):
         _send_one(pk, now, snapshots, run)
     return run
@@ -480,7 +495,7 @@ def refresh_unsent_due_dates(now: datetime) -> int:
     moved = [
         earning
         for earning in _earnings(
-            _registrations().filter(**waiting),
+            _registrations().filter(**waiting, is_pre_cms=False),
             _bookings().filter(**waiting),
             _reservations().filter(**waiting),
             _cubby_payments().filter(**waiting),
@@ -668,7 +683,7 @@ def freeze_split(snapshot: ReconciliationSnapshot, window: Any) -> None:
     from membership.models import OrientationBooking
 
     paid_in = _earnings(
-        _registrations().filter(confirmed_at__gte=window.start_dt, confirmed_at__lt=window.end_dt),
+        _registrations().filter(confirmed_at__gte=window.start_dt, confirmed_at__lt=window.end_dt, is_pre_cms=False),
         _bookings().filter(OrientationBooking.money_between_q(window.start_dt, window.end_dt)),
         _reservations().filter(created_at__gte=window.start_dt, created_at__lt=window.end_dt),
         _cubby_payments().filter(paid_at__gte=window.start_dt, paid_at__lt=window.end_dt),
@@ -703,7 +718,7 @@ def _fell_due_in(window: Any) -> list[Earning]:
     due = fell_due_between(window.start_dt, window.end_dt)
     return _earnings(
         _registrations()
-        .filter(confirmed_at__lt=window.start_dt)
+        .filter(confirmed_at__lt=window.start_dt, is_pre_cms=False)
         .annotate(due_base=Greatest("first_session_at", "confirmed_at"))
         .filter(due),
         _bookings()
@@ -763,7 +778,7 @@ class EarningRow:
 
     item: str
     taught_on: Any
-    state: str  # "upcoming" | "sent" | "owed" | "taken_back"
+    state: str  # "upcoming" | "sent" | "owed" | "taken_back" | "not_owed"
     label: str
     badge: str  # the pl-status-badge modifier
     amount_cents: int = 0
@@ -824,8 +839,11 @@ def _earning_lines(
     """(state, label, badge, cents) lines for one earning on the Payouts tab.
 
     A share refunds took back shows twice: Sent for what went out, Taken back for the part
-    reversed, so a partial take back still shows the part the payee keeps.
+    reversed, so a partial take back still shows the part the payee keeps. An old class site
+    signup's share (#1003) is Not owed, recorded or not, and counts in no total.
     """
+    if earning.pre_cms:
+        return [("not_owed", "Not owed", "muted", earning.share_cents)]
     if payout is not None and payout.status in _SENT_STATUSES and payout.sent_at is not None:
         sent = timezone.localtime(payout.sent_at)
         lines = [("sent", f"Sent {sent:%b} {sent.day}", "ok", payout.amount_cents)]
@@ -872,7 +890,12 @@ def payee_earnings(member: Member, now: datetime | None = None) -> EarningsList:
                 upcoming += amount
             elif state == "owed":
                 owed += amount
-        if payout is not None and payout.sent_at is not None and payout.status in _SENT_STATUSES:
+        if (
+            not earning.pre_cms
+            and payout is not None
+            and payout.sent_at is not None
+            and payout.status in _SENT_STATUSES
+        ):
             if timezone.localtime(payout.sent_at).strftime("%Y-%m") == this_month:
                 sent_this_month += payout.amount_cents - payout.reversed_cents  # what the payee keeps
     ordered = sorted(rows.values(), key=lambda row: (row.taught_on, row.item), reverse=True)
@@ -918,6 +941,7 @@ class LineState(models.TextChoices):
     NOT_DUE = "not_due", "Not yet due"
     STRIPE_NOT_DUE = "stripe_not_due", "Not yet due, Stripe sends it"
     DUE_LATER = "due_later", "Owed after these dates"
+    PRE_CMS = "pre_cms", "Not owed"
 
 
 @dataclass(frozen=True)
@@ -942,6 +966,8 @@ class LinePayout:
     - PAID_BY_HAND: an OWED share the treasurer marked paid by hand (#1249, ``paid_by_hand_at``).
       It counts in Paid by hand, in the window whose Owed now it left (``paid_in``).
     - NOT_DUE: paid by hand, and ``due_at`` is still ahead, or None for a class with no sessions.
+    - PRE_CMS: a share of an old class site signup (#1003). That money is in the old Stripe
+      account, so it counts in no column, is never sent and is never marked paid by hand.
     - DUE_LATER: an OWED share seen in a Reconciliation window ``owed_at`` is not in. It counts
       in the Owed now of the window ``owed_at`` falls in, so here it counts in no column and is
       not to be paid from this window (``for_window``).
@@ -1048,6 +1074,7 @@ _LINE_TONES = {
     LineState.NOT_DUE: "warn",
     LineState.STRIPE_NOT_DUE: "warn",
     LineState.DUE_LATER: "warn",
+    LineState.PRE_CMS: "muted",
 }
 _THROUGH_STRIPE_LINE_STATES = frozenset(
     {LineState.SENT, LineState.TAKEN_BACK, LineState.SENDING, LineState.UNCONFIRMED}
@@ -1056,6 +1083,9 @@ _THROUGH_STRIPE_LINE_STATES = frozenset(
 
 NOT_DUE_UNDATED = LinePayout(LineState.NOT_DUE)
 """A line with a producer share but no ``Earning`` (a class with no sessions): it has not happened."""
+
+NOT_OWED_PRE_CMS = LinePayout(LineState.PRE_CMS)
+"""An old class site signup's line with a producer share but no ``Earning`` (#1003): owed by nobody."""
 
 
 def producer_accounts(member_ids: Iterable[int]) -> dict[int, PayoutAccount]:
@@ -1118,6 +1148,8 @@ def _owed_at(earning: Earning) -> datetime:
 
 def _line_state(earning: Earning, account: PayoutAccount | None, since: datetime | None, now: datetime) -> LineState:
     """One earning's :class:`LineState` at ``now``."""
+    if earning.pre_cms:
+        return LineState.PRE_CMS
     payout = earning.payout
     if payout is not None and payout.status == Payout.Status.SENT:
         return LineState.SENT
@@ -1222,11 +1254,22 @@ def undo_paid_by_hand(source_kind: str, source_pk: int) -> None:
 
     Raises:
         Payout.DoesNotExist: the line has no recorded share.
+        ShareNotOwedError: the line is an old class site signup (#1003), whose share is Not owed,
+            so it is never put in Owed now, as it is never marked paid by hand.
         ValueError: its share is not marked paid by hand.
         KeyError: ``source_kind`` is not a producer line kind.
     """
+    from classes.models import Registration
+
     with transaction.atomic():
         payout = Payout.objects.select_for_update(of=("self",)).get(**{_SOURCE_FIELDS[source_kind]: source_pk})
+        if (
+            payout.registration_id is not None
+            and Registration.objects.pre_cms().filter(pk=payout.registration_id).exists()
+        ):
+            raise ShareNotOwedError(
+                "A share of a signup paid on the old class site is not owed, so nothing was changed."
+            )
         payout.undo_paid_by_hand()
 
 
