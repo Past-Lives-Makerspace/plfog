@@ -18,9 +18,12 @@ from urllib.parse import quote, quote_plus, urlencode
 
 from django.db import models
 from django.utils import timezone
+from django.utils.html import format_html, format_html_join
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
+
+    from django.utils.safestring import SafeString
 
     from core.models import SiteConfiguration
     from membership.models import CommunityEvent, Equipment, EquipmentReservation, Guild, OrientationType
@@ -135,6 +138,58 @@ KIND_BY_SOURCE: dict[str, CalendarKind] = {
     "orientation": CalendarKind.ORIENTATION,
     "reservation": CalendarKind.RESERVATION,
 }
+
+#: The Calendar tab's What chips (#512 part 2), in order, with the label each reads.
+WHAT_CHIP_LABELS: dict[CalendarKind, str] = {
+    CalendarKind.EVENT: "Events",
+    CalendarKind.CLASS: "Classes",
+    CalendarKind.ORIENTATION: "Orientations",
+    CalendarKind.RESERVATION: "Reservations",
+}
+
+
+def what_chips(*, reservations: bool) -> list[tuple[CalendarKind, str]]:
+    """The What chips to draw: every kind, less Reservations while the ``equipment`` switch is off."""
+    return [
+        (kind, label) for kind, label in WHAT_CHIP_LABELS.items() if reservations or kind != CalendarKind.RESERVATION
+    ]
+
+
+@dataclass(frozen=True)
+class CalendarChip:
+    """The legend chips one calendar item answers to, and the one it colours with.
+
+    An item shows only while every chip in ``filters`` is on; ``colour`` keys ``source_colors``.
+    Most calendars have one chip per item, its ``source_key``. The Calendar tab (#512 part 2)
+    has three groups: whose it is (its guild, or Makerspace), what it is (its kind) and, for
+    an event mirrored from or pushed to Google, that feed.
+    """
+
+    colour: str
+    filters: tuple[str, ...]
+
+    @classmethod
+    def single(cls, event: Any) -> CalendarChip:
+        """One chip, the item's ``source_key``, for both showing and colour."""
+        return cls(colour=event.source_key, filters=(event.source_key,))
+
+    @classmethod
+    def on_calendar_tab(cls, event: Any) -> CalendarChip:
+        """Whose, what and Google. Colour is whose, except a guild-less feed row keeps its feed's colour."""
+        whose = str(event.guild.pk) if event.guild is not None else MAKERSPACE_LEGEND_KEY
+        if isinstance(event, CalendarEntry):
+            google, feed_row = event.feed_key, False
+        else:
+            google = f"feed-{event.feed_id}" if event.feed_id else ""
+            feed_row = bool(google)
+        colour = google if feed_row and event.guild is None else whose
+        filters = (whose, KIND_BY_SOURCE[event.source].value, *([google] if google else []))
+        return cls(colour=colour, filters=filters)
+
+    @property
+    def is_active_call(self) -> SafeString:
+        """The Alpine call that is true while every chip is on: ``isActive('3', 'class')``."""
+        return format_html("isActive({})", format_html_join(", ", "'{}'", ((key,) for key in self.filters)))
 
 
 def class_session_entries(fetch_from: date, fetch_to: date, guild: Guild | None = None) -> list[CalendarEntry]:

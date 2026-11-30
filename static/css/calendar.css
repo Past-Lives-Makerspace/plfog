@@ -102,6 +102,65 @@
     flex-shrink: 0;
 }
 
+/* The Calendar tab's chip row as labelled groups: Whose, What and Google (#512). */
+.pl-calendar-filters--grouped {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.625rem;
+}
+
+.pl-calendar-filter-group {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.75rem;
+    min-width: 0;
+}
+
+.pl-calendar-filter-group__label {
+    flex: 0 0 4.5rem;
+    padding-top: 0.3rem;
+    font-size: 0.6875rem;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--hub-text-muted);
+}
+
+.pl-calendar-filter-group__chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    align-items: center;
+    min-width: 0;
+    flex: 1;
+}
+
+.pl-calendar-filter__logo {
+    margin-right: 0.25rem;
+}
+
+/* A What chip is neutral and carries its kind's icon, the one the grid chip leads with. */
+.pl-calendar-filter__icon {
+    display: inline-flex;
+    color: var(--hub-text-muted);
+}
+
+.pl-calendar-filter--active .pl-calendar-filter__icon {
+    color: var(--hub-text);
+}
+
+@media (max-width: 640px) {
+    .pl-calendar-filter-group {
+        flex-direction: column;
+        gap: 0.375rem;
+    }
+
+    .pl-calendar-filter-group__label {
+        flex-basis: auto;
+        padding-top: 0;
+    }
+}
+
 .pl-calendar-empty-notice {
     font-size: 0.8125rem;
     color: var(--hub-text-muted);

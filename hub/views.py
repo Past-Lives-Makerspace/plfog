@@ -8265,17 +8265,17 @@ def _calendar_legend_guilds(
 ) -> list[Any]:
     """Guilds that get a legend/filter toggle for the current calendar view.
 
-    A guild earns a toggle when it owns a guild-colored chip in the window — a class
-    row carries its guild even without an iCal URL, so a class-only guild qualifies.
-    The Community Calendar (``guild=None``) unions those with every configured-feed
-    guild so a returning member's saved toggle persists with no events this window; a
-    single guild's page scopes to that guild alone so other guilds never get a dead
-    toggle. Sorted by name for a stable legend order.
+    The Community Calendar (``guild=None``) gives a Whose chip to every guild that owns
+    any item in the window, its own events included (#512 part 2), unioned with every
+    configured-feed guild so a returning member's saved toggle persists with no events
+    this window. A single guild's page counts only guild-colored chips (a class row
+    carries its guild even without an iCal URL) and scopes to that guild alone, so other
+    guilds never get a dead toggle. Sorted by name for a stable legend order.
     """
-    event_guilds = {e.guild for e in all_events if e.guild is not None and e.source_key == str(e.guild.pk)}
     if guild is None:
-        return sorted(set(guilds_with_calendars) | event_guilds, key=lambda g: g.name)
-    scoped_guilds = set(event_guilds)
+        owners = {e.guild for e in all_events if e.guild is not None}
+        return sorted(set(guilds_with_calendars) | owners, key=lambda g: g.name)
+    scoped_guilds = {e.guild for e in all_events if e.guild is not None and e.source_key == str(e.guild.pk)}
     if guild.calendar_url:
         scoped_guilds.add(guild)
     return sorted(scoped_guilds, key=lambda g: g.name)
@@ -8328,6 +8328,7 @@ def _get_calendar_context(
         calendar_tab_entries,
         community_event_entries,
         guild_calendar_entries,
+        what_chips,
     )
     from hub.calendar_pages import MAKERSPACE_LEGEND_COLOR
 
@@ -8369,6 +8370,10 @@ def _get_calendar_context(
     for feed in calendar_feeds:
         source_colors[f"feed-{feed.pk}"] = feed.color
 
+    if guild is None:
+        # Makerspace owns the Calendar tab's guild-less items and colours them as the mockup does (#512 part 2).
+        source_colors[MAKERSPACE_LEGEND_KEY] = _COMMUNITY_CALENDAR_COLOR
+
     legend_guilds = _calendar_legend_guilds(all_events, guilds_with_calendars, guild)
     for g in legend_guilds:
         source_colors[str(g.pk)] = g.calendar_color
@@ -8404,6 +8409,9 @@ def _get_calendar_context(
         "source_colors": source_colors,
         # The kind icon on each chip and the kind on each list line (#512): the Calendar tab only.
         "calendar_kinds": guild is None,
+        # The Calendar tab's Whose and What groups (#512 part 2).
+        "has_makerspace_items": guild is None and any(e.guild is None for e in all_events),
+        "what_chips": what_chips(reservations=is_on("equipment")) if guild is None else [],
     }
 
 

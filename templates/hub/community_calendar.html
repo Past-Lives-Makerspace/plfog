@@ -79,15 +79,16 @@
     x-show="tab === 'calendar'"
     x-data="{
         calView: localStorage.getItem('calView') || 'week',
-        disabledFilters: JSON.parse(localStorage.getItem('calFiltersOff') || '[]'),
+        disabledFilters: JSON.parse(localStorage.getItem('calChipsOff') || '[]'),
         init() {
             // Filters used to persist as an enabled-list, which silently hid any
             // guild or feed added to the legend after a member's first visit (each
             // addition needed its own one-time rollout hack). Storage is now the
             // disabled-list — every key defaults ON, forever, including future ones.
             // Drop the legacy keys once; a member who had hidden a source re-hides
-            // it with one click.
-            ['calFilters', 'calCommunityRollout', 'calGuildClassesRollout'].forEach(k => localStorage.removeItem(k));
+            // it with one click. calFiltersOff held the one-key chips before the
+            // Whose and What groups (#512), so those toggles reset once too.
+            ['calFilters', 'calCommunityRollout', 'calGuildClassesRollout', 'calFiltersOff'].forEach(k => localStorage.removeItem(k));
         },
         setView(v) { this.calView = v; localStorage.setItem('calView', v); },
         toggleFilter(key) {
@@ -96,9 +97,10 @@
             } else {
                 this.disabledFilters.push(key);
             }
-            localStorage.setItem('calFiltersOff', JSON.stringify(this.disabledFilters));
+            localStorage.setItem('calChipsOff', JSON.stringify(this.disabledFilters));
         },
-        isActive(key) { return !this.disabledFilters.includes(key); },
+        // An item names its Whose, What and Google chips; it shows only while every one is on.
+        isActive(...keys) { return keys.every(k => !this.disabledFilters.includes(k)); },
         flashTarget(pk) {
             const matches = document.querySelectorAll('.pl-calendar-list__item[data-event-pk=\'' + pk + '\']');
             const target = Array.from(matches).find(el => el.offsetParent !== null) || matches[0];
@@ -163,51 +165,68 @@
         </div>
     </div>
 
-    {# ── Filter toggles ── #}
-    <div class="pl-calendar-filters" data-help-key="calendar.filter">
-        {% if has_unmapped_events %}
-        {# Fallback chip: only for FOG events whose Google target has no matching feed. #}
-        <button class="pl-calendar-filter"
-                :class="{ 'pl-calendar-filter--active': isActive('community') }"
-                @click="toggleFilter('community')"
-                style="--filter-color: {{ community_color }};">
-            <span class="pl-calendar-filter__dot" style="background: {{ community_color }};"></span>
-            Events
-        </button>
+    {# ── Filter toggles: Whose, What and Google (#512) ── #}
+    <div class="pl-calendar-filters pl-calendar-filters--grouped" data-help-key="calendar.filter">
+        {% if legend_guilds or has_makerspace_items %}
+        <div class="pl-calendar-filter-group" role="group" aria-label="Whose">
+            <span class="pl-calendar-filter-group__label">Whose</span>
+            <div class="pl-calendar-filter-group__chips">
+                {% for guild in legend_guilds %}
+                <button class="pl-calendar-filter"
+                        :class="{ 'pl-calendar-filter--active': isActive('{{ guild.pk }}') }"
+                        @click="toggleFilter('{{ guild.pk }}')"
+                        style="--filter-color: {{ guild.calendar_color }};">
+                    {% if guild.logo_prefix %}
+                    <img src="{% static 'img/guild_logos/'|add:guild.logo_prefix|add:'_color.svg' %}" width="14" height="14" alt="" class="pl-calendar-filter__logo">
+                    {% else %}
+                    <span class="pl-calendar-filter__dot" style="background: {{ guild.calendar_color }};"></span>
+                    {% endif %}
+                    {{ guild.name }}
+                </button>
+                {% endfor %}
+                {% if has_makerspace_items %}
+                {% with color=source_colors.makerspace %}
+                <button class="pl-calendar-filter"
+                        :class="{ 'pl-calendar-filter--active': isActive('makerspace') }"
+                        @click="toggleFilter('makerspace')"
+                        style="--filter-color: {{ color }};">
+                    <span class="pl-calendar-filter__dot" style="background: {{ color }};"></span>
+                    Makerspace
+                </button>
+                {% endwith %}
+                {% endif %}
+            </div>
+        </div>
         {% endif %}
-        {% for feed in calendar_feeds %}
-        <button class="pl-calendar-filter"
-                :class="{ 'pl-calendar-filter--active': isActive('feed-{{ feed.pk }}') }"
-                @click="toggleFilter('feed-{{ feed.pk }}')"
-                style="--filter-color: {{ feed.color }};">
-            <span class="pl-calendar-filter__dot" style="background: {{ feed.color }};"></span>
-            {{ feed.name }}
-        </button>
-        {% endfor %}
-        {% if has_ungrouped_classes %}
-        <button class="pl-calendar-filter"
-                :class="{ 'pl-calendar-filter--active': isActive('classes') }"
-                @click="toggleFilter('classes')"
-                style="--filter-color: {{ classes_color }};">
-            <span class="pl-calendar-filter__dot" style="background: {{ classes_color }};"></span>
-            Other classes
-        </button>
-        {% endif %}
-        {% for guild in legend_guilds %}
-        <button class="pl-calendar-filter"
-                :class="{ 'pl-calendar-filter--active': isActive('{{ guild.pk }}') }"
-                @click="toggleFilter('{{ guild.pk }}')"
-                style="--filter-color: {{ guild.calendar_color }};">
-            {% if guild.logo_prefix %}
-            <img src="{% static 'img/guild_logos/'|add:guild.logo_prefix|add:'_color.svg' %}" width="14" height="14" alt="" style="margin-right:0.25rem;">
-            {% else %}
-            <span class="pl-calendar-filter__dot" style="background: {{ guild.calendar_color }};"></span>
-            {% endif %}
-            {{ guild.name }}
-        </button>
-        {% endfor %}
-        {% if not calendar_feeds and not has_ungrouped_classes and not legend_guilds and not has_unmapped_events %}
-        <p class="pl-calendar-empty-notice">No calendars configured yet. Guild officers can add a Google Calendar link from their guild page.</p>
+        <div class="pl-calendar-filter-group" role="group" aria-label="What">
+            <span class="pl-calendar-filter-group__label">What</span>
+            <div class="pl-calendar-filter-group__chips">
+                {% for kind, label in what_chips %}
+                <button class="pl-calendar-filter"
+                        :class="{ 'pl-calendar-filter--active': isActive('{{ kind.value }}') }"
+                        @click="toggleFilter('{{ kind.value }}')"
+                        style="--filter-color: var(--hub-text-muted);">
+                    {% include "hub/partials/_calendar_kind_icon.html" with kind=kind.label icon_class="pl-calendar-filter__icon" icon_size=13 %}
+                    {{ label }}
+                </button>
+                {% endfor %}
+            </div>
+        </div>
+        {% if calendar_feeds %}
+        <div class="pl-calendar-filter-group" role="group" aria-label="Google">
+            <span class="pl-calendar-filter-group__label">Google</span>
+            <div class="pl-calendar-filter-group__chips">
+                {% for feed in calendar_feeds %}
+                <button class="pl-calendar-filter"
+                        :class="{ 'pl-calendar-filter--active': isActive('feed-{{ feed.pk }}') }"
+                        @click="toggleFilter('feed-{{ feed.pk }}')"
+                        style="--filter-color: {{ feed.color }};">
+                    <span class="pl-calendar-filter__dot" style="background: {{ feed.color }};"></span>
+                    {{ feed.name }}
+                </button>
+                {% endfor %}
+            </div>
+        </div>
         {% endif %}
     </div>
 
