@@ -149,6 +149,22 @@
     color: var(--hub-text);
 }
 
+/* A guild page's Whose chip is its own guild, always on (#512 part 3), beside a link to the whole Calendar. */
+.pl-calendar-filter--fixed {
+    cursor: default;
+}
+
+.pl-calendar-filter-group__link {
+    font-size: 0.8125rem;
+    color: var(--hub-link, var(--hub-blue));
+    text-decoration: none;
+    white-space: nowrap;
+}
+
+.pl-calendar-filter-group__link:hover {
+    text-decoration: underline;
+}
+
 @media (max-width: 640px) {
     .pl-calendar-filter-group {
         flex-direction: column;

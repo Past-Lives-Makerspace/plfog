@@ -270,9 +270,11 @@ def describe_the_guild_page_calendar():
         guild = _guild("Unchanged Guild")
         _slot(OrientationTypeFactory(guild=guild))
         content = client.get(reverse("hub_guild_detail", args=[guild.slug])).content
-        assert f"guildCalFiltersOff-{guild.pk}".encode() in content
-        assert f"'guildCalFilters-{guild.pk}', 'guildCalCommunityRollout-{guild.pk}'".encode() in content
+        assert f"localStorage.getItem('guildCalChipsOff-{guild.pk}')".encode() in content
+        # Its one-key toggles from before the Whose and What groups (#512 part 3) reset once.
+        assert f"'guildCalClassesRollout-{guild.pk}', 'guildCalFiltersOff-{guild.pk}']".encode() in content
         assert b"guildCalFiltersOff-orientations" not in content
-        # Its own legend keeps the Orientation and Events chips.
-        assert b"isActive('orientation')" in content
-        assert b"isActive('community')" in content
+        assert b"guildCalChipsOff-orientations" not in content
+        # Its chip row is the Calendar's: Orientations and Events sit in the What group.
+        assert b"toggleFilter('orientation')" in content
+        assert b"toggleFilter('event')" in content

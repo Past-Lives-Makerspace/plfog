@@ -28,6 +28,7 @@ from tests.membership.factories import (
     GuildFactory,
     GuildOrientationSettingsFactory,
     MembershipPlanFactory,
+    OrientationBookingFactory,
     OrientationSlotFactory,
     OrientationTypeFactory,
 )
@@ -218,24 +219,26 @@ def describe_the_guild_page_calendar():
         guild = GuildFactory(name="Ceramics Guild")
         GuildOrientationSettingsFactory(guild=guild, is_enabled=True)
         starts_at = _tomorrow_morning()
-        OrientationSlotFactory(
+        slot = OrientationSlotFactory(
             guild=guild,
-            orientation_type=OrientationTypeFactory(guild=guild),
+            orientation_type=OrientationTypeFactory(guild=guild, name="Wheel Orientation"),
             starts_at=starts_at,
             ends_at=starts_at + timedelta(hours=1),
             enabled_settings=False,
         )
+        # A guild page shows booked orientations, as the Calendar does (#512 part 3).
+        OrientationBookingFactory(slot=slot, status=OrientationBooking.Status.CONFIRMED)
 
         login_via_code(MEMBER_EMAIL)
         page.goto(f"{live_server.url}{reverse('hub_guild_detail', args=[guild.slug])}")
         page.locator(".vote-tab", has_text="Guild Calendar").click()
         page.wait_for_function(CALENDAR_READY)
         page.get_by_role("button", name="Month", exact=True).click()
-        chip = page.locator(".pl-calendar-grid--month .pl-calendar-grid__chip", has_text="Orientation")
+        chip = page.locator(".pl-calendar-grid--month .pl-calendar-grid__chip", has_text="Wheel Orientation")
         expect(chip).to_be_visible()
 
-        page.locator(".pl-calendar-filter", has_text="Orientation").click()
+        page.get_by_role("group", name="What").get_by_role("button", name="Orientations", exact=True).click()
         expect(chip).to_be_hidden()
-        stored = page.evaluate(f"() => localStorage.getItem('guildCalFiltersOff-{guild.pk}')")
+        stored = page.evaluate(f"() => localStorage.getItem('guildCalChipsOff-{guild.pk}')")
         assert stored == '["orientation"]'
         assert page.evaluate("() => localStorage.getItem('guildCalFiltersOff-orientations')") is None

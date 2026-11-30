@@ -1,0 +1,18 @@
+bump = "minor"
+date = "2026-11-30"
+audience = ["members"]
+feature = "guild.page"
+guidance = "shots"
+target = "guild.calendar-tab"
+title = "A guild's calendar is the Calendar, for that guild"
+changes = [
+  "The Guild Calendar tab shows everything the guild has going on: its events, its upcoming classes, its booked orientations and its reserved equipment.",
+  "The chips work like the Calendar's. Whose is the guild itself, with a link to every guild on the Calendar. What lets you show or hide Events, Classes, Orientations and Reservations.",
+  "Open orientation times are no longer on the guild calendar. Book one from the guild's Orientations tab. Your saved filters on a guild calendar reset once.",
+]
+
+[[shots]]
+caption = "Open the Guild Calendar tab to see everything the guild has going on."
+
+[[shots]]
+caption = "Tap a kind under What, like Classes, to hide or show it."

@@ -151,7 +151,7 @@ def describe_a_class_no_longer_offered_with_a_date_to_come():
 
     def it_stays_on_the_guild_calendar_and_in_the_move_form():
         from classes.forms import RegistrationMoveForm
-        from hub.calendar_entries import guild_calendar_entries
+        from hub.calendar_entries import class_session_entries
         from tests.membership.factories import GuildFactory
 
         run = _marked()
@@ -159,7 +159,7 @@ def describe_a_class_no_longer_offered_with_a_date_to_come():
         ClassOffering.objects.filter(pk=run.pk).update(category=CategoryFactory(guild=guild))
         today = timezone.localdate()
 
-        entries = guild_calendar_entries(guild, today, today + timedelta(days=30))
+        entries = class_session_entries(today, today + timedelta(days=30), guild=guild)
 
-        assert [entry.title for entry in entries if entry.source == "classes"] == ["Picture Framing"]
+        assert [entry.title for entry in entries] == ["Picture Framing"]
         assert run in RegistrationMoveForm(instructor=run.instructor).fields["target"].queryset

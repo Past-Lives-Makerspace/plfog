@@ -1,8 +1,10 @@
-{% load static %}{% firstof cal_key guild.pk as cal_salt %}
+{% load static %}{% firstof cal_key guild.pk as cal_salt %}{% if cal.calendar_kinds %}{% firstof "guildCalChipsOff" as cal_store %}{% else %}{% firstof "guildCalFiltersOff" as cal_store %}{% endif %}
 {% comment %}
 Guild calendar — reuses the community calendar grid/list (calendar_content.html),
 scoped to one guild and fed its CMS classes + orientation slots.
 Context: `cal` = the calendar context dict; `guild` = the Guild.
+A guild page's calendar is the Calendar filtered to its guild (#512 part 3): cal.calendar_kinds draws
+the Whose (the guild alone, fixed), What and Google groups, and its toggles live in guildCalChipsOff.
 The Orientations and Reservations calendars (#502) reuse this shell with no guild: they pass
 `cal_key` (the salt for the localStorage keys, read into cal_salt on the first line; the guild
 page leaves it unset, so its keys stay salted with guild.pk) and `cal.legend`, a list of
@@ -13,12 +15,13 @@ even when it is empty.
 <div
     x-data="{
         calView: localStorage.getItem('guildCalView') || 'week',
-        disabledFilters: JSON.parse(localStorage.getItem('guildCalFiltersOff-{{ cal_salt }}') || '[]'),
+        disabledFilters: JSON.parse(localStorage.getItem('{{ cal_store }}-{{ cal_salt }}') || '[]'),
         init() {
             // Same inversion as the Community Calendar: persist the *disabled* list so
             // every legend key — including ones added after a member's first visit —
             // defaults ON without per-addition rollout hacks. Drop the legacy keys once.
-            ['guildCalFilters-{{ cal_salt }}', 'guildCalCommunityRollout-{{ cal_salt }}', 'guildCalClassesRollout-{{ cal_salt }}'].forEach(k => localStorage.removeItem(k));
+            // A guild page's one-key chips became Whose and What (#512), so its old toggles reset once.
+            ['guildCalFilters-{{ cal_salt }}', 'guildCalCommunityRollout-{{ cal_salt }}', 'guildCalClassesRollout-{{ cal_salt }}'{% if cal.calendar_kinds %}, 'guildCalFiltersOff-{{ cal_salt }}'{% endif %}].forEach(k => localStorage.removeItem(k));
         },
         setView(v) { this.calView = v; localStorage.setItem('guildCalView', v); },
         toggleFilter(key) {
@@ -27,9 +30,10 @@ even when it is empty.
             } else {
                 this.disabledFilters.push(key);
             }
-            localStorage.setItem('guildCalFiltersOff-{{ cal_salt }}', JSON.stringify(this.disabledFilters));
+            localStorage.setItem('{{ cal_store }}-{{ cal_salt }}', JSON.stringify(this.disabledFilters));
         },
-        isActive(key) { return !this.disabledFilters.includes(key); },
+        // A guild page's item names its Whose, What and Google chips; it shows only while every one is on.
+        isActive(...keys) { return keys.every(k => !this.disabledFilters.includes(k)); },
         flashTarget(pk) {
             const matches = document.querySelectorAll('.pl-calendar-list__item[data-event-pk=\'' + pk + '\']');
             const target = Array.from(matches).find(el => el.offsetParent !== null) || matches[0];
@@ -73,52 +77,45 @@ even when it is empty.
         </div>
     </div>
 
-    <div class="pl-calendar-filters">
-        {% comment %}
-        One toggle per guild that owns colored content here (classes + any iCal events),
-        even a guild with no calendar_url — its classes key by str(pk), so gating this on
-        calendar_url would leave those classes shown with no toggle to control them.
-        A page legend (cal.legend) replaces all of them; its tags share lines with the guild
-        markup so the guild page renders byte for byte as before.
-        {% endcomment %}{% if cal.legend is not None %}{% for item in cal.legend %}
+    {% if cal.legend is not None %}
+    {# A page legend (#502): one toggle per key the page lists, even when it is empty. #}
+    <div class="pl-calendar-filters">{% for item in cal.legend %}
         <button class="pl-calendar-filter" :class="{ 'pl-calendar-filter--active': isActive('{{ item.key }}') }" @click="toggleFilter('{{ item.key }}')" style="--filter-color: {{ item.color }};">
             {% if item.logo_prefix %}
-            <img src="{% static 'img/guild_logos/'|add:item.logo_prefix|add:'_color.svg' %}" width="14" height="14" alt="" style="margin-right:0.25rem;">
+            <img src="{% static 'img/guild_logos/'|add:item.logo_prefix|add:'_color.svg' %}" width="14" height="14" alt="" class="pl-calendar-filter__logo">
             {% else %}
             <span class="pl-calendar-filter__dot" style="background: {{ item.color }};"></span>
             {% endif %}
             {{ item.label }}
-        </button>{% endfor %}{% else %}
-        {% for g in cal.legend_guilds %}
-        <button class="pl-calendar-filter" :class="{ 'pl-calendar-filter--active': isActive('{{ g.pk }}') }" @click="toggleFilter('{{ g.pk }}')" style="--filter-color: {{ g.calendar_color }};">
-            {% if g.logo_prefix %}
-            <img src="{% static 'img/guild_logos/'|add:g.logo_prefix|add:'_color.svg' %}" width="14" height="14" alt="" style="margin-right:0.25rem;">
-            {% else %}
-            <span class="pl-calendar-filter__dot" style="background: {{ g.calendar_color }};"></span>
-            {% endif %}
-            {{ g.name }}
-        </button>
-        {% endfor %}
-        {% if cal.has_ungrouped_classes %}
-        <button class="pl-calendar-filter" :class="{ 'pl-calendar-filter--active': isActive('classes') }" @click="toggleFilter('classes')" style="--filter-color: {{ cal.classes_color|default:'#888888' }};">
-            <span class="pl-calendar-filter__dot" style="background: {{ cal.classes_color|default:'#888888' }};"></span>
-            Other classes
-        </button>
-        {% endif %}
-        <button class="pl-calendar-filter" :class="{ 'pl-calendar-filter--active': isActive('orientation') }" @click="toggleFilter('orientation')" style="--filter-color: #EEB44B;">
-            <span class="pl-calendar-filter__dot" style="background: #EEB44B;"></span>
-            Orientation
-        </button>
-        <button class="pl-calendar-filter" :class="{ 'pl-calendar-filter--active': isActive('community') }" @click="toggleFilter('community')" style="--filter-color: {{ cal.community_color|default:'#3d8bd4' }};">
-            <span class="pl-calendar-filter__dot" style="background: {{ cal.community_color|default:'#3d8bd4' }};"></span>
-            Events
-        </button>{% endif %}
+        </button>{% endfor %}
     </div>
+    {% else %}
+    {# A guild page (#512 part 3): Whose is the guild alone and fixed, then What and Google as on the Calendar tab. #}
+    <div class="pl-calendar-filters pl-calendar-filters--grouped">
+        <div class="pl-calendar-filter-group" role="group" aria-label="Whose">
+            <span class="pl-calendar-filter-group__label">Whose</span>
+            <div class="pl-calendar-filter-group__chips">
+                {% for g in cal.legend_guilds %}
+                <span class="pl-calendar-filter pl-calendar-filter--active pl-calendar-filter--fixed" style="--filter-color: {{ g.calendar_color }};">
+                    {% if g.logo_prefix %}
+                    <img src="{% static 'img/guild_logos/'|add:g.logo_prefix|add:'_color.svg' %}" width="14" height="14" alt="" class="pl-calendar-filter__logo">
+                    {% else %}
+                    <span class="pl-calendar-filter__dot" style="background: {{ g.calendar_color }};"></span>
+                    {% endif %}
+                    {{ g.name }}
+                </span>
+                {% endfor %}
+                <a href="{% if is_guilds_surface %}{{ MEMBER_BASE_URL }}{% endif %}{% url 'hub_community_calendar' %}"{% if is_guilds_surface %} hx-boost="false"{% endif %} class="pl-calendar-filter-group__link">See Every Guild on the Calendar →</a>
+            </div>
+        </div>
+        {% include "hub/partials/_calendar_what_google.html" with what_chips=cal.what_chips calendar_feeds=cal.calendar_feeds %}
+    </div>
+    {% endif %}
 
     <div style="position:relative;">
         <div id="pl-calendar-loading" class="pl-calendar-loading-bar htmx-indicator"></div>
         <div id="pl-calendar-events-area">
-            {% include "hub/partials/calendar_content.html" with week_days=cal.week_days month_days=cal.month_days week_events=cal.week_events month_events=cal.month_events month_headers=cal.month_headers source_colors=cal.source_colors week_label=cal.week_label month_label=cal.month_label week_offset=cal.week_offset month_offset=cal.month_offset event_page=cal.event_page event_total_pages=cal.event_total_pages month_event_pages_json=cal.month_event_pages_json events_url=cal.events_url entries_calendar=cal.entries_calendar chip_time_format=cal.chip_time_format week_template=cal.week_template hour_grid=cal.hour_grid %}
+            {% include "hub/partials/calendar_content.html" with week_days=cal.week_days month_days=cal.month_days week_events=cal.week_events month_events=cal.month_events month_headers=cal.month_headers source_colors=cal.source_colors week_label=cal.week_label month_label=cal.month_label week_offset=cal.week_offset month_offset=cal.month_offset event_page=cal.event_page event_total_pages=cal.event_total_pages month_event_pages_json=cal.month_event_pages_json events_url=cal.events_url entries_calendar=cal.entries_calendar chip_time_format=cal.chip_time_format week_template=cal.week_template hour_grid=cal.hour_grid calendar_kinds=cal.calendar_kinds %}
         </div>
     </div>
 </div>

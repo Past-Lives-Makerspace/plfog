@@ -198,36 +198,7 @@
             </div>
         </div>
         {% endif %}
-        <div class="pl-calendar-filter-group" role="group" aria-label="What" data-guidance-target="calendar.what">
-            <span class="pl-calendar-filter-group__label">What</span>
-            <div class="pl-calendar-filter-group__chips">
-                {% for kind, label in what_chips %}
-                <button class="pl-calendar-filter"
-                        :class="{ 'pl-calendar-filter--active': isActive('{{ kind.value }}') }"
-                        @click="toggleFilter('{{ kind.value }}')"
-                        style="--filter-color: var(--hub-text-muted);">
-                    {% include "hub/partials/_calendar_kind_icon.html" with kind=kind.label icon_class="pl-calendar-filter__icon" icon_size=13 %}
-                    {{ label }}
-                </button>
-                {% endfor %}
-            </div>
-        </div>
-        {% if calendar_feeds %}
-        <div class="pl-calendar-filter-group" role="group" aria-label="Google">
-            <span class="pl-calendar-filter-group__label">Google</span>
-            <div class="pl-calendar-filter-group__chips">
-                {% for feed in calendar_feeds %}
-                <button class="pl-calendar-filter"
-                        :class="{ 'pl-calendar-filter--active': isActive('feed-{{ feed.pk }}') }"
-                        @click="toggleFilter('feed-{{ feed.pk }}')"
-                        style="--filter-color: {{ feed.color }};">
-                    <span class="pl-calendar-filter__dot" style="background: {{ feed.color }};"></span>
-                    {{ feed.name }}
-                </button>
-                {% endfor %}
-            </div>
-        </div>
-        {% endif %}
+        {% include "hub/partials/_calendar_what_google.html" %}
     </div>
 
     {# ── Calendar events area (HTMX auto-refresh every 5 min) ── #}

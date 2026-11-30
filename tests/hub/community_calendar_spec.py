@@ -447,29 +447,15 @@ def describe_community_calendar_view():
         assert response.status_code == 200
         assert b'<h1 class="hub-page-title">Calendar</h1>' in response.content
 
-    def it_shows_only_guilds_with_calendars_in_context(client: Client):
+    def it_gives_a_calendar_guild_a_chip_with_nothing_in_the_window(client: Client):
         _logged_in_user(client, username="caluser2")
         GuildFactory(name="Calendar Testing Guild", calendar_url="https://calendar.google.com/calendar/ical/a.ics")
-        GuildFactory(name="Woodshop Testing")  # no calendar_url
+        GuildFactory(name="Woodshop Testing")  # no calendar_url, nothing on
         response = client.get("/calendar/")
         assert response.status_code == 200
-        guilds = response.context["guilds_with_calendars"]
-        names = [g.name for g in guilds]
+        names = [g.name for g in response.context["legend_guilds"]]
         assert "Calendar Testing Guild" in names
         assert "Woodshop Testing" not in names
-
-    def it_includes_classes_color_in_context(client: Client):
-        from core.models import SiteConfiguration
-
-        _logged_in_user(client, username="caluser_classes")
-        config = SiteConfiguration.load()
-        config.sync_classes_enabled = True
-        config.classes_calendar_color = "#AA33BB"
-        config.save()
-        response = client.get("/calendar/")
-        assert response.status_code == 200
-        assert response.context["classes_enabled"] is True
-        assert response.context["classes_color"] == "#AA33BB"
 
 
 def describe_the_add_event_button_for_granted_members():
@@ -834,17 +820,15 @@ def describe_guild_page_class_colors():
         calendar = response.context["calendar"]
         # Colored: the guild's key carries its own color.
         assert calendar["source_colors"][str(guild.pk)] == "#118844"
-        # Legend set: the guild earns a toggle even with no iCal calendar_url.
-        assert guild in calendar["legend_guilds"]
+        # Whose is the guild alone (#512 part 3), even with no iCal calendar_url.
+        assert calendar["legend_guilds"] == [guild]
         # Visible by default: the guild tab persists a *disabled* list (no seeded
-        # enabled-list), so a rendered legend key is on unless explicitly hidden.
+        # enabled-list), so every chip is on unless explicitly hidden.
         assert "default_filters_json" not in calendar
 
         html = response.content.decode()
-        assert f"guildCalFiltersOff-{guild.pk}" in html
-        # Toggleable: the legend renders a real toggle for the guild's key (un-gated from
-        # calendar_url — this is the fix that would otherwise leave no toggle at all)...
-        assert f"toggleFilter('{guild.pk}')" in html
-        # ...and the class chip is bound to that same key, not a dead 'classes' toggle.
-        assert f"isActive('{guild.pk}')" in html
+        assert f"guildCalChipsOff-{guild.pk}" in html
+        # The class chip answers to its guild and its kind; the Classes chip toggles it.
+        assert f"isActive('{guild.pk}', 'class')" in html
+        assert "toggleFilter('class')" in html
         assert "Guild Fiber Workshop" in html

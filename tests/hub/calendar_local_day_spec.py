@@ -27,13 +27,14 @@ from hub.calendar_entries import (
     CalendarEntry,
     calendar_day,
 )
-from membership.models import CalendarEvent
+from membership.models import CalendarEvent, OrientationBooking
 from tests.membership.factories import (
     EquipmentFactory,
     EquipmentReservationFactory,
     GuildFactory,
     GuildOrientationSettingsFactory,
     MembershipPlanFactory,
+    OrientationBookingFactory,
     OrientationSlotFactory,
     OrientationTypeFactory,
 )
@@ -113,7 +114,14 @@ def describe_each_calendar_at_half_past_five_pacific():
         _login(client, "ld_guild")
         guild = GuildFactory(name="Evening Guild", calendar_url="https://example.com/evening.ics")
         GuildOrientationSettingsFactory(guild=guild, is_enabled=True)
-        slot = OrientationSlotFactory(guild=guild, starts_at=EVENING, ends_at=EVENING + timedelta(hours=1))
+        slot = OrientationSlotFactory(
+            guild=guild,
+            orientation_type=OrientationTypeFactory(guild=guild),
+            starts_at=EVENING,
+            ends_at=EVENING + timedelta(hours=1),
+        )
+        # A guild page shows booked orientations only, as the Calendar does (#512 part 3).
+        OrientationBookingFactory(slot=slot, status=OrientationBooking.Status.CONFIRMED)
         feed_event = CalendarEvent.objects.create(
             guild=guild,
             source=CalendarEvent.Source.GUILD,

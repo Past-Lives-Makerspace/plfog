@@ -8268,17 +8268,13 @@ def _calendar_legend_guilds(
     The Community Calendar (``guild=None``) gives a Whose chip to every guild that owns
     any item in the window, its own events included (#512 part 2), unioned with every
     configured-feed guild so a returning member's saved toggle persists with no events
-    this window. A single guild's page counts only guild-colored chips (a class row
-    carries its guild even without an iCal URL) and scopes to that guild alone, so other
-    guilds never get a dead toggle. Sorted by name for a stable legend order.
+    this window. A guild page's Whose is that guild alone, always (#512 part 3): its
+    calendar is the Calendar filtered to it. Sorted by name for a stable legend order.
     """
-    if guild is None:
-        owners = {e.guild for e in all_events if e.guild is not None}
-        return sorted(set(guilds_with_calendars) | owners, key=lambda g: g.name)
-    scoped_guilds = {e.guild for e in all_events if e.guild is not None and e.source_key == str(e.guild.pk)}
-    if guild.calendar_url:
-        scoped_guilds.add(guild)
-    return sorted(scoped_guilds, key=lambda g: g.name)
+    if guild is not None:
+        return [guild]
+    owners = {e.guild for e in all_events if e.guild is not None}
+    return sorted(set(guilds_with_calendars) | owners, key=lambda g: g.name)
 
 
 def _get_calendar_context(
@@ -8298,7 +8294,7 @@ def _get_calendar_context(
         month_offset: 4-week chunks relative to the current window (negative = past, positive = future).
         event_page: 1-based page number for the event list (PAGE_SIZE events per page).
     """
-    from core.models import CalendarFeed, SiteConfiguration
+    from core.models import CalendarFeed
     from membership.models import CalendarEvent, CommunityEvent, Guild
 
     # Fetch only events covering the navigated week and 4-week window
@@ -8323,70 +8319,39 @@ def _get_calendar_context(
     # Merge FOG-native synthetic entries (they aren't CalendarEvent rows) into BOTH the
     # community calendar (all events) and a guild calendar (that guild's events), then
     # re-sort by start so they interleave with the iCal/class/orientation entries.
-    from hub.calendar_entries import (
-        MAKERSPACE_LEGEND_KEY,
-        calendar_tab_entries,
-        community_event_entries,
-        guild_calendar_entries,
-        what_chips,
-    )
-    from hub.calendar_pages import MAKERSPACE_LEGEND_COLOR
+    from hub.calendar_entries import MAKERSPACE_LEGEND_KEY, calendar_tab_entries, community_event_entries, what_chips
 
-    if guild is not None:
-        synthetic = [
-            *guild_calendar_entries(guild, fetch_from, fetch_to),
-            *community_event_entries(fetch_from, fetch_to, guild=guild),
-        ]
-    else:
-        # All four kinds (#512): classes are built live from their sessions, so the daily
-        # materialized class rows leave the grid and a session never shows twice.
-        all_events = [e for e in all_events if e.source != CalendarEvent.Source.CLASSES]
-        synthetic = [
-            *community_event_entries(fetch_from, fetch_to),
-            *calendar_tab_entries(
-                fetch_from,
-                fetch_to,
-                reservations=is_on("equipment"),
-                name_reservers=request.user.is_authenticated,
-            ),
-        ]
+    # All four kinds (#512), and a guild page is the same calendar filtered to its guild (part 3).
+    # Classes are built live from their sessions, so the daily materialized class rows leave the
+    # grid and a session never shows twice.
+    all_events = [e for e in all_events if e.source != CalendarEvent.Source.CLASSES]
+    synthetic = [
+        *community_event_entries(fetch_from, fetch_to, guild=guild),
+        *calendar_tab_entries(
+            fetch_from,
+            fetch_to,
+            reservations=is_on("equipment"),
+            name_reservers=request.user.is_authenticated,
+            guild=guild,
+        ),
+    ]
     all_events = sorted(
         [e for e in [*all_events, *synthetic] if window.covers(calendar_day(e))], key=lambda e: e.start_dt
     )
 
-    guilds_with_calendars = list(Guild.objects.filter(is_active=True, calendar_url__gt="").order_by("name"))
-
-    config = SiteConfiguration.load()
+    guilds_with_calendars = (
+        list(Guild.objects.filter(is_active=True, calendar_url__gt="").order_by("name")) if guild is None else []
+    )
     calendar_feeds = list(CalendarFeed.objects.filter(ical_url__gt=""))
-    classes_enabled = config.sync_classes_enabled
-    classes_color = config.classes_calendar_color
 
-    source_colors: dict[str, str] = {
-        "classes": classes_color,
-        "orientation": "#EEB44B",
-        "community": _COMMUNITY_CALENDAR_COLOR,
-        MAKERSPACE_LEGEND_KEY: MAKERSPACE_LEGEND_COLOR,
-    }
+    # Colour is whose (#512): each guild's own, Makerspace for the guild-less, a feed's for its rows.
+    source_colors: dict[str, str] = {MAKERSPACE_LEGEND_KEY: _COMMUNITY_CALENDAR_COLOR}
     for feed in calendar_feeds:
         source_colors[f"feed-{feed.pk}"] = feed.color
-
-    if guild is None:
-        # Makerspace owns the Calendar tab's guild-less items and colours them as the mockup does (#512 part 2).
-        source_colors[MAKERSPACE_LEGEND_KEY] = _COMMUNITY_CALENDAR_COLOR
 
     legend_guilds = _calendar_legend_guilds(all_events, guilds_with_calendars, guild)
     for g in legend_guilds:
         source_colors[str(g.pk)] = g.calendar_color
-
-    # True when a class in this window has no guild → keep the generic "Other classes"
-    # fallback toggle/color for it (a class with a guild groups under that guild instead).
-    has_ungrouped_classes = any(e.source_key == "classes" for e in all_events)
-
-    # True when a FOG event in this window didn't map to a feed chip (its Google
-    # target has no configured calendar id or no matching feed) → render the generic
-    # "Events" fallback toggle for it. Mirrors has_ungrouped_classes. Only synthetic
-    # community entries can key "community", so real CalendarEvent rows never trip this.
-    has_unmapped_events = any(e.source_key == "community" for e in all_events)
 
     # The Google-sync flag stays admin-only and gated by both sync switches (the same
     # contract as the wordy badge), so it renders on the calendar list only for a
@@ -8398,20 +8363,14 @@ def _get_calendar_context(
             all_events, window, week_offset=week_offset, month_offset=month_offset, event_page=event_page
         ),
         "sync_flag_visible": sync_flag_visible,
-        "guilds_with_calendars": guilds_with_calendars,
         "legend_guilds": legend_guilds,
-        "has_ungrouped_classes": has_ungrouped_classes,
-        "has_unmapped_events": has_unmapped_events,
         "calendar_feeds": calendar_feeds,
-        "classes_enabled": classes_enabled,
-        "classes_color": classes_color,
-        "community_color": _COMMUNITY_CALENDAR_COLOR,
         "source_colors": source_colors,
-        # The kind icon on each chip and the kind on each list line (#512): the Calendar tab only.
-        "calendar_kinds": guild is None,
-        # The Calendar tab's Whose and What groups (#512 part 2).
+        # The kind icon on each chip, the kind on each list line and the Whose, What and Google
+        # chip groups (#512): the Calendar tab and every guild page.
+        "calendar_kinds": True,
         "has_makerspace_items": guild is None and any(e.guild is None for e in all_events),
-        "what_chips": what_chips(reservations=is_on("equipment")) if guild is None else [],
+        "what_chips": what_chips(reservations=is_on("equipment")),
     }
 
 

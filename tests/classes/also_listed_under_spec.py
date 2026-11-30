@@ -28,7 +28,7 @@ from classes.factories import (
 from classes.forms import ClassOfferingForm, TeachClassOfferingForm, TeachPublishedClassForm
 from classes.models import Category, ClassApproval, ClassOffering, Registration
 from core.models import SiteConfiguration
-from hub.calendar_entries import guild_calendar_entries
+from hub.calendar_entries import class_session_entries
 from hub.forms import GuildEditForm
 from hub.views import _guild_pulse
 from membership.models import Guild, Member
@@ -222,8 +222,8 @@ def describe_the_guild_page():
     def it_puts_its_sessions_on_the_extra_guilds_calendar_once(woodworking, art_framing):
         _joint_class(woodworking, art_framing)
         today = timezone.localdate()
-        entries = guild_calendar_entries(art_framing.guild, today, today + timedelta(days=14))
-        assert [entry.title for entry in entries if entry.source == "classes"] == [TITLE]
+        entries = class_session_entries(today, today + timedelta(days=14), guild=art_framing.guild)
+        assert [entry.title for entry in entries] == [TITLE]
 
     def it_shows_in_the_extra_guilds_pulse(woodworking, art_framing):
         _joint_class(woodworking, art_framing)

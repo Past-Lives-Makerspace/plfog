@@ -39,7 +39,6 @@ from tests.membership.factories import (
     OrientationSlotFactory,
     OrientationTypeFactory,
 )
-from tests.membership.factories import acting_admin
 
 
 def describe_google_calendar_subscribe_url():
@@ -191,68 +190,38 @@ def _guild_series(day_offsets: list[int]) -> object:
 
 
 @pytest.mark.django_db
-def describe_guild_calendar_entries():
+def describe_a_guild_pages_entries():
+    """A guild page's calendar is the Calendar filtered to the guild (#512 part 3)."""
+
     def _window() -> tuple[object, object]:
         today = timezone.now().date()
         return today - timedelta(days=10), today + timedelta(days=30)
 
     def it_omits_a_started_series():
         # A guild's own calendar must drop a started series just like the catalog.
-        from hub.calendar_entries import guild_calendar_entries
+        from hub.calendar_entries import class_session_entries
 
         guild = _guild_series([-3, 4, 11])
         fetch_from, fetch_to = _window()
 
-        entries = guild_calendar_entries(guild, fetch_from, fetch_to)
-
-        assert [e for e in entries if e.source == "classes"] == []
+        assert class_session_entries(fetch_from, fetch_to, guild=guild) == []
 
     def it_keeps_a_future_series():
-        from hub.calendar_entries import guild_calendar_entries
+        from hub.calendar_entries import class_session_entries
 
         guild = _guild_series([2, 9, 16])
         fetch_from, fetch_to = _window()
 
-        entries = guild_calendar_entries(guild, fetch_from, fetch_to)
+        assert len(class_session_entries(fetch_from, fetch_to, guild=guild)) == 3
 
-        class_entries = [e for e in entries if e.source == "classes"]
-        assert len(class_entries) == 3
-
-    def it_leaves_out_a_time_whose_orientor_no_longer_runs_the_guilds_orientations():
-        # #1129: the guild calendar shows the times bookable() would, not a lapsed orientor's.
-        from hub.calendar_entries import guild_calendar_entries
-        from membership.models import Member
-
-        lead = MemberFactory()
-        lapsed = MemberFactory()
-        guild = GuildFactory(guild_lead=lead)
-        current = OrientationSlotFactory(guild=guild, orienter=lead)
-        shared = OrientationSlotFactory(guild=guild)
-        stale = OrientationSlotFactory(guild=guild, orienter=lapsed)
-        fetch_from, fetch_to = _window()
-
-        entries = guild_calendar_entries(guild, fetch_from, fetch_to)
-
-        shown = {e.pk - ORIENTATION_PK_OFFSET for e in entries if e.source == "orientation"}
-        assert shown == {current.pk, shared.pk}
-        assert stale.pk not in shown
-        Member.objects.filter(pk=lead.pk).update(status=Member.Status.FORMER)
-        shown = {
-            e.pk - ORIENTATION_PK_OFFSET
-            for e in guild_calendar_entries(guild, fetch_from, fetch_to)
-            if e.source == "orientation"
-        }
-        assert shown == {shared.pk}
-
-    def it_keeps_a_replaced_orientors_time_that_holds_a_live_booking():
-        # The member still has that orientation on the calendar; only open times are hidden (#1129).
-        from hub.calendar_entries import guild_calendar_entries
+    def it_shows_only_times_holding_a_live_booking():
+        # Open times left with the Orientations tab; a booking a member still holds stays (#512).
+        from hub.calendar_entries import booked_orientation_entries
         from membership.models import OrientationBooking
 
-        old_lead = MemberFactory()
-        guild = GuildFactory(guild_lead=old_lead)
+        guild = GuildFactory()
         booked = {
-            status: OrientationSlotFactory(guild=guild, orienter=old_lead)
+            status: OrientationSlotFactory(guild=guild, orientation_type=OrientationTypeFactory(guild=guild))
             for status in (
                 OrientationBooking.Status.REQUESTED,
                 OrientationBooking.Status.PENDING_PAYMENT,
@@ -261,17 +230,12 @@ def describe_guild_calendar_entries():
         }
         for status, slot in booked.items():
             OrientationBookingFactory(slot=slot, status=status)
-        declined = OrientationSlotFactory(guild=guild, orienter=old_lead)
+        declined = OrientationSlotFactory(guild=guild, orientation_type=OrientationTypeFactory(guild=guild))
         OrientationBookingFactory(slot=declined, status=OrientationBooking.Status.DECLINED)
-        open_slot = OrientationSlotFactory(guild=guild, orienter=old_lead)
-        guild.assign_lead(MemberFactory(), changed_by=acting_admin())
+        open_slot = OrientationSlotFactory(guild=guild, orientation_type=OrientationTypeFactory(guild=guild))
         fetch_from, fetch_to = _window()
 
-        shown = [
-            e.pk - ORIENTATION_PK_OFFSET
-            for e in guild_calendar_entries(guild, fetch_from, fetch_to)
-            if e.source == "orientation"
-        ]
+        shown = [e.pk - ORIENTATION_PK_OFFSET for e in booked_orientation_entries(fetch_from, fetch_to, guild=guild)]
 
         assert sorted(shown) == sorted(slot.pk for slot in booked.values())
         assert open_slot.pk not in shown
