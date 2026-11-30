@@ -16,7 +16,13 @@ from django.contrib.auth.models import User
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 
-from core.models import DiscordWebhookRoute, EventDelivery, NotificationPreference, NotificationTemplate
+from core.models import (
+    DiscordWebhookRoute,
+    EventDelivery,
+    NotificationPreference,
+    NotificationTemplate,
+    NotificationTemplateVersion,
+)
 
 OLD = "event.community_published"
 NEW = "event.event_published"
@@ -85,6 +91,34 @@ def describe_copying_to_the_new_key():
         migration.forwards(live_apps, None)
         migration.backwards(live_apps, None)
         assert list(NotificationPreference.objects.filter(user=member).values_list("event_key", flat=True)) == [OLD]
+
+    def it_keeps_an_opt_out_set_only_under_the_new_key_through_a_rollback():
+        # A member who opted out on this release has no old key twin; a rollback must not email them again.
+        member = _user("zq-new-only")
+        _pref(member, "email", enabled=False, key=NEW)
+        migration.backwards(live_apps, None)
+        saved = NotificationPreference.objects.get(user=member, channel="email")
+        assert (saved.event_key, saved.enabled) == (OLD, False)
+
+    def it_lets_the_new_key_win_a_clash_on_the_way_back():
+        member = _user("zq-back-clash")
+        _pref(member, "push", enabled=True)
+        _pref(member, "push", enabled=False, key=NEW)
+        migration.backwards(live_apps, None)
+        assert list(NotificationPreference.objects.filter(user=member).values_list("event_key", "enabled")) == [
+            (OLD, False)
+        ]
+
+    def it_carries_a_template_with_its_saved_versions_and_a_route_back():
+        template = NotificationTemplate.objects.create(event_key=NEW, channel="email", subject="Zq new subject")
+        NotificationTemplateVersion.objects.create(template=template, subject="Zq earlier subject")
+        DiscordWebhookRoute.objects.create(event_key=NEW, webhook_url="https://discord.com/api/webhooks/2/zq")
+        migration.backwards(live_apps, None)
+        carried = NotificationTemplate.objects.get(event_key=OLD, channel="email")
+        assert carried.subject == "Zq new subject"
+        assert list(carried.versions.values_list("subject", flat=True)) == ["Zq earlier subject"]
+        assert DiscordWebhookRoute.objects.get(event_key=OLD).webhook_url.endswith("/2/zq")
+        assert not NotificationTemplate.objects.filter(event_key=NEW).exists()
 
 
 def _migrate(target: tuple[str, str]) -> Any:
