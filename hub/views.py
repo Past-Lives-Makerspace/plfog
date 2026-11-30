@@ -1618,6 +1618,18 @@ def guild_orientations(request: HttpRequest, pk: int) -> HttpResponse:
     return _render_guild_orientations(request, guild)
 
 
+def _qr_attachment(fmt: str, svg: Callable[[], str], png: Callable[[], bytes], filename: str) -> HttpResponse:
+    """A QR code download: ``svg()`` or ``png()`` as ``<filename>.<fmt>``; any other ``fmt`` is a 404."""
+    if fmt == "svg":
+        resp = HttpResponse(svg(), content_type="image/svg+xml")
+    elif fmt == "png":
+        resp = HttpResponse(png(), content_type="image/png")
+    else:
+        raise Http404
+    resp["Content-Disposition"] = f'attachment; filename="{filename}.{fmt}"'
+    return resp
+
+
 @login_required
 def guild_qr_download(request: HttpRequest, pk: int, fmt: str) -> HttpResponse:
     """Download this guild's vanity-URL QR code as SVG (default) or PNG (editor-gated)."""
@@ -1625,14 +1637,7 @@ def guild_qr_download(request: HttpRequest, pk: int, fmt: str) -> HttpResponse:
     forbidden = _require_can_edit_guild(request, guild)
     if forbidden is not None:
         return forbidden
-    if fmt == "svg":
-        resp = HttpResponse(guild.qr_svg(), content_type="image/svg+xml")
-    elif fmt == "png":
-        resp = HttpResponse(guild.qr_png_bytes(), content_type="image/png")
-    else:
-        raise Http404
-    resp["Content-Disposition"] = f'attachment; filename="{guild.slug}-qr.{fmt}"'
-    return resp
+    return _qr_attachment(fmt, guild.qr_svg, guild.qr_png_bytes, f"{guild.slug}-qr")
 
 
 @login_required
@@ -1643,6 +1648,35 @@ def guild_flyer(request: HttpRequest, pk: int) -> HttpResponse:
     if forbidden is not None:
         return forbidden
     return render(request, "hub/guild_flyer.html", {"guild": guild, "qr_svg": guild.qr_svg()})
+
+
+def _guild_with_donate_link(request: HttpRequest, pk: int) -> Guild | HttpResponse:
+    """The guild for a donate QR or flyer (#1386), or the guild QR's 403; a guild with no donate link is a 404."""
+    guild = get_object_or_404(Guild, pk=pk)
+    forbidden = _require_can_edit_guild(request, guild)
+    if forbidden is not None:
+        return forbidden
+    if not guild.donate_url:
+        raise Http404
+    return guild
+
+
+@login_required
+def guild_donate_qr_download(request: HttpRequest, pk: int, fmt: str) -> HttpResponse:
+    """Download a QR code of the guild's donate link as SVG or PNG (#1386), gated like the guild QR."""
+    guild = _guild_with_donate_link(request, pk)
+    if isinstance(guild, HttpResponse):
+        return guild
+    return _qr_attachment(fmt, guild.donate_qr_svg, guild.donate_qr_png_bytes, f"{guild.slug}-donate-qr")
+
+
+@login_required
+def guild_donate_flyer(request: HttpRequest, pk: int) -> HttpResponse:
+    """The guild's one page donate flyer (#1386): "Donate to <Guild>", a large QR of the link and the link."""
+    guild = _guild_with_donate_link(request, pk)
+    if isinstance(guild, HttpResponse):
+        return guild
+    return render(request, "hub/guild_donate_flyer.html", {"guild": guild, "qr_svg": guild.donate_qr_svg()})
 
 
 @login_required

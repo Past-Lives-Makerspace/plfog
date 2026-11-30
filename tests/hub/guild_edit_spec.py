@@ -339,14 +339,14 @@ def describe_guild_edit():
                 "name": "Ceramics",
                 "about": "",
                 "wishlist": "A pug mill and kiln shelves",
-                "donate_url": "https://example.com/give",
+                "donate_url": "https://buy.stripe.com/give",
                 **_empty_guild_formsets(),
             },
         )
         assert response.status_code == 302
         guild.refresh_from_db()
         assert guild.wishlist == "A pug mill and kiln shelves"
-        assert guild.donate_url == "https://example.com/give"
+        assert guild.donate_url == "https://buy.stripe.com/give"
 
     def it_guild_lead_can_edit_their_guild(client: Client):
         user = _user_with_role("lead_e", fog_role=Member.FogRole.MEMBER)

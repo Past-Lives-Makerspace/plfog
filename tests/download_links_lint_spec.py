@@ -35,7 +35,7 @@ SKIP_PARTS = {".venv", "node_modules", "tests", "spec", "migrations", "staticfil
 
 #: (file, top-level function) that sets Content-Disposition -> the URL names it answers to.
 ATTACHMENT_SOURCES: dict[tuple[str, str], frozenset[str]] = {
-    ("hub/views.py", "guild_qr_download"): frozenset({"hub_guild_qr"}),
+    ("hub/views.py", "_qr_attachment"): frozenset({"hub_guild_qr", "hub_guild_donate_qr"}),
     ("hub/equipment_views.py", "hub_equipment_qr"): frozenset({"hub_equipment_qr"}),
     ("hub/equipment_session_views.py", "hub_equipment_session_qr"): frozenset({"hub_equipment_session_qr"}),
     ("hub/orientations_views.py", "hub_orientation_type_qr"): frozenset({"hub_orientation_type_qr"}),

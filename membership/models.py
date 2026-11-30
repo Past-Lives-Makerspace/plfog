@@ -3363,6 +3363,30 @@ class Guild(HeroCropMixin, models.Model):
 
         return render_png(self.vanity_url)
 
+    #: Hosts a new or changed donate link must use (#1386): Stripe payment links, so a member pays
+    #: the guild's own Stripe account and no money passes through the portal.
+    DONATE_LINK_HOSTS: ClassVar[frozenset[str]] = frozenset({"buy.stripe.com", "donate.stripe.com"})
+
+    @classmethod
+    def is_stripe_donate_link(cls, url: str) -> bool:
+        """True when ``url`` is an https Stripe payment link (one of ``DONATE_LINK_HOSTS``)."""
+        from urllib.parse import urlsplit
+
+        parts = urlsplit(url)
+        return parts.scheme == "https" and (parts.hostname or "") in cls.DONATE_LINK_HOSTS
+
+    def donate_qr_svg(self) -> str:
+        """Inline, CSS-scalable SVG of a QR code for this guild's donate link (#1386)."""
+        from membership.qr import qr_svg as render_qr
+
+        return render_qr(self.donate_url)
+
+    def donate_qr_png_bytes(self) -> bytes:
+        """PNG bytes of the donate link's QR code (#1386)."""
+        from membership.qr import qr_png_bytes as render_png
+
+        return render_png(self.donate_url)
+
     def save(self, *args: Any, **kwargs: Any) -> None:
         if not self.slug:
             self.slug = self._unique_slug()

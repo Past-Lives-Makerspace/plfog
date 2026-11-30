@@ -1,0 +1,11 @@
+{% extends "hub/guild_flyer.html" %}
+{# The guild's donate flyer (#1386): the guild flyer's page and header, then "Donate to <Guild>", a large QR of the donate link and the link written out. #}
+{% block flyer_title %}Donate to {{ guild.name }}{% endblock %}
+{% block flyer_content %}
+<section class="pl-flyer__donate">
+  <h2 class="pl-flyer__donate-ask">Donate to {{ guild.name }}</h2>
+  <div class="pl-flyer__qr pl-flyer__qr--donate">{{ qr_svg|safe }}</div>
+  <p class="pl-flyer__donate-caption">Scan to donate.</p>
+  <p class="pl-flyer__qr-url pl-flyer__donate-url">{{ guild.donate_url }}</p>
+</section>
+{% endblock %}

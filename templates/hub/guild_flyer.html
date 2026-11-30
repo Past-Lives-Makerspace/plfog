@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>{{ guild.name }} — flyer · Past Lives</title>
+<title>{% block flyer_title %}{{ guild.name }} — flyer{% endblock %} · Past Lives</title>
 <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@700;800;900&family=Lato:wght@300;400;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="{% static 'css/guild-flyer.css' %}">
 {% include "includes/google_analytics.html" %}
@@ -30,6 +30,8 @@
     <h1 class="pl-flyer__name">{{ guild.name }}</h1>
   </header>
 
+  {# The donate flyer (hub/guild_donate_flyer.html, #1386) keeps the header above and swaps everything from here to the footer. #}
+  {% block flyer_content %}
   {# 2 · One-line about #}
   {% if guild.about %}
   <p class="pl-flyer__about">{{ guild.about|striptags|truncatewords:20 }}</p>
@@ -79,6 +81,7 @@
       <p class="pl-flyer__qr-url">{{ guild.vanity_url }}</p>
     </aside>
   </div>
+  {% endblock %}
 
   <footer class="pl-flyer__footer">Past Lives Makerspace · Portland, OR</footer>
 </div>

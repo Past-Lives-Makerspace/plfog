@@ -289,6 +289,20 @@ an empty list, and "all clear" would be a lie about a guild that does have work 
     </div>
     <div class="pl-qr-preview" aria-hidden="true">{{ guild.qr_svg|safe }}</div>
   </div>
+  {# Donate (#1386): a flyer and QR codes of the guild's donate link, once one is saved under Wishlist. #}
+  <div class="pl-guild-donate-share" data-guild-donate-share>
+    <h3 class="hub-detail-label pl-guild-settings-card__title">Donate</h3>
+    {% if guild.donate_url %}
+    <p class="hub-text-muted pl-guild-settings-card__lead">Print the donate flyer for events, or hand out a QR code that opens your donate link.</p>
+    <div class="pl-btn-row">
+      <a href="{% url 'hub_guild_donate_flyer' guild.pk %}" target="_blank" data-pl-new-window rel="noopener" class="pl-btn pl-btn--secondary" data-guidance-target="guild.donate-flyer">Open donate flyer</a>
+      <a href="{% url 'hub_guild_donate_qr' guild.pk 'svg' %}" class="pl-btn pl-btn--secondary" hx-boost="false" data-pl-download>Download donate QR (SVG)</a>
+      <a href="{% url 'hub_guild_donate_qr' guild.pk 'png' %}" class="pl-btn pl-btn--secondary" hx-boost="false" data-pl-download>Download donate QR (PNG)</a>
+    </div>
+    {% else %}
+    <p class="hub-text-muted pl-guild-donate-share__empty">Add a donate link under Wishlist above to get a donate flyer and QR code.</p>
+    {% endif %}
+  </div>
 </div>
 
 {% if is_admin %}

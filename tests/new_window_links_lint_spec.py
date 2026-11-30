@@ -39,6 +39,7 @@ STANDALONE_URL_NAMES: frozenset[str] = frozenset(
         "classes:class_flyer",
         "hub_equipment_flyer",
         "hub_event_flyer",
+        "hub_guild_donate_flyer",
         "hub_guild_flyer",
         "hub_orientation_type_flyer",
         "hub_wiki_flyer",
