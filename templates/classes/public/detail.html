@@ -17,6 +17,7 @@ appends and runs it on the first boosted arrival here (FRONTEND.md, Scripts unde
 {% endcomment %}
 {% block classes_extra_head %}
 <script defer src="{% static 'js/class_share.js' %}"></script>
+<link rel="stylesheet" href="{% static 'css/space-open.css' %}">
 <meta property="og:type" content="website">
 <meta property="og:title" content="{{ class_search_title }}">
 <meta property="og:description" content="{{ class_search_description }}">
@@ -429,6 +430,7 @@ appends and runs it on the first boosted arrival here (FRONTEND.md, Scripts unde
           Past Lives Makerspace<br>
           2808 SE 9th Ave, Portland, OR 97202
         </div>
+        {% include "components/space_open_line.html" with item=offering %}
       </section>
 
       {# FAQ — the class's own questions when customized, site defaults otherwise #}

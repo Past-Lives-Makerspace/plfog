@@ -4344,6 +4344,10 @@ mark { background: color-mix(in srgb, var(--color-tuscan-yellow) 30%, transparen
 .pl-slot-admin__with { display: flex; align-items: center; gap: 0.4rem; flex: 1; min-width: 140px; }
 .pl-slot-admin__seats { color: var(--hub-text-muted); font-size: 0.85rem; }
 .pl-slot-admin__source { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.04em; }
+/* A slot's space still open toggle and note (#512 part 4): its own line under the row, lined up with the time. */
+.pl-slot-admin__space { flex: 1 1 100%; margin: 0; padding-left: 2.1rem; max-width: 520px; }
+.pl-slot-admin__segments .pl-slot-admin__space { padding-left: 0; margin-top: 0.35rem; }
+.pl-slot-admin__space .pl-toggle-row { padding: 0; }
 
 /* Bulk cancel on Upcoming Times (#574): a pick box per row, and the selection bar that appears
    once something is picked. Flex wrap so the bar folds at phone width. Tokens only, both themes. */

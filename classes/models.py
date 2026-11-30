@@ -57,6 +57,7 @@ from core.seo import DESCRIPTION_LIMIT, TITLE_LIMIT
 from core.threads import ThreadMessage, ThreadPhoto
 from core.validators import validate_image_content, validate_image_size
 from membership.names import user_name_or_email
+from membership.space_open import space_note_field, space_open_field
 
 if TYPE_CHECKING:
     from django.contrib.auth.models import AbstractBaseUser, AnonymousUser, User
@@ -2092,6 +2093,10 @@ class ClassOffering(HeroCropMixin, models.Model):
         verbose_name="Agreed to Eventbrite's rules on",
         help_text="When Eventbrite's selling rules were agreed to for this class. Blank until they are.",
     )
+
+    # A class leaves its space open unless the instructor says otherwise (#512 part 4).
+    space_open = space_open_field(default=True)
+    space_note = space_note_field()
 
     objects = ClassOfferingQuerySet.as_manager()
 

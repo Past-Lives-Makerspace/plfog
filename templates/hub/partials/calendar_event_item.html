@@ -79,6 +79,8 @@ Params:
         <div class="pl-calendar-list__guild" style="color: {{ source_colors|get_item:chip.colour|default:'#888888' }};">{% if calendar_kinds %}Makerspace · {{ event|calendar_kind }}{% else %}General{% endif %}</div>
         {% endif %}
 
+        {% include "components/space_open_line.html" with item=event %}
+
         {% if show_manage and event.community_event %}
         {% with cev=event.community_event confirm_id=event.pk|stringformat:"s"|add:"-event-delete" %}
         <div class="pl-calendar-list__manage">

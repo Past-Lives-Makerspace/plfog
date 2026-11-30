@@ -73,6 +73,7 @@ data-hero-position and the script at the end lands it.
         <span>{% if event.area %}<span data-event-area>{{ event.area.name }}</span>{% if event.location %} · {% endif %}{% endif %}{{ event.location }}</span>
       </p>
       {% endif %}
+      {% include "components/space_open_line.html" with item=event %}
     </div>
   </header>
 

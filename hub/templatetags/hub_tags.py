@@ -14,7 +14,8 @@ if TYPE_CHECKING:
 
     from classes.models import ClassOffering
     from hub.calendar_entries import CalendarChip
-    from membership.models import Guild, Member
+    from hub.forms import SlotSpaceForm
+    from membership.models import Guild, Member, OrientationSlot
 
 register = template.Library()
 
@@ -223,3 +224,11 @@ def changelog_date(value: str) -> str:
 
     day = date.fromisoformat(value)
     return f"{day:%b} {day.day}, {day.year}"
+
+
+@register.simple_tag
+def slot_space_form(slot: OrientationSlot) -> SlotSpaceForm:
+    """The space still open form for one row of the guild's Upcoming Times list (#512 part 4)."""
+    from hub.forms import SlotSpaceForm
+
+    return SlotSpaceForm.for_slot(slot)

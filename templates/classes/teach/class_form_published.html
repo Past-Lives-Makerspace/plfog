@@ -80,6 +80,7 @@
         <p class="pl-compose-section__note" data-seats-flexible>Flexible classes have no seat cap. Students book one at a time with you.</p>
     {% endif %}
     {% include "components/form_field.html" with field=form.area %}
+    {% include "components/space_open_fields.html" with open_field=form.space_open note_field=form.space_note %}
     </div>
     {# The subtitle is one short line, open like on the composer; it leads the loop so it sits above the description. #}
     {% for field in form %}
@@ -87,7 +88,7 @@
             {# Rendered by the banner photo field below, beside the cropper that writes it. #}
         {% elif field.name == 'instructors' or field.name == 'add_instructor' %}
             {# Rendered by the Instructors control above the loop. #}
-        {% elif field.name == 'title' or field.name == 'category' or field.name == 'also_listed_under' or field.name == 'price_cents' or field.name == 'capacity' or field.name == 'minimum_signups' or field.name == 'area' or field.name == 'flexible_starts_on' or field.name == 'flexible_ends_on' %}
+        {% elif field.name == 'title' or field.name == 'category' or field.name == 'also_listed_under' or field.name == 'price_cents' or field.name == 'capacity' or field.name == 'minimum_signups' or field.name == 'area' or field.name == 'space_open' or field.name == 'space_note' or field.name == 'flexible_starts_on' or field.name == 'flexible_ends_on' %}
             {# Rendered by name above the loop. #}
         {% elif field.is_hidden %}
             {{ field }}

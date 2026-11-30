@@ -1,0 +1,6 @@
+{# One upcoming slot's space still open toggle and note (#512 part 4), saved as it changes; pass slot and guild. #}
+{% load hub_tags %}{% slot_space_form slot as space_form %}
+<form method="post" action="{% url 'hub_guild_orientation_slot_space' guild.pk slot.pk %}" class="hub-form pl-slot-admin__space" data-autosave data-slot-space="{{ slot.pk }}">
+    {% csrf_token %}
+    {% include "components/space_open_fields.html" with open_field=space_form.space_open note_field=space_form.space_note compact=True %}
+</form>

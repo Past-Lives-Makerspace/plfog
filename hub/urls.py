@@ -194,6 +194,11 @@ urlpatterns = [
         name="hub_guild_orientation_slot_add",
     ),
     path(
+        "guilds/<int:pk>/orientation/slots/<int:slot_pk>/space/",
+        views.guild_orientation_slot_space,
+        name="hub_guild_orientation_slot_space",
+    ),
+    path(
         "guilds/<int:pk>/orientation/slots/<int:slot_pk>/cancel/",
         views.guild_orientation_slot_cancel,
         name="hub_guild_orientation_slot_cancel",

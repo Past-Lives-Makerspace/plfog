@@ -1,0 +1,11 @@
+{# The space still open checkbox and its one line note (#512 part 4); pass open_field and note_field, and compact=True in a list, where the explanation moves into the ? tip. The note shows only while the box is on, the only time anything reads it. #}
+<div class="pl-space-open-fields{% if compact %} pl-space-open-fields--compact{% endif %}" x-data="{ spaceOpen: {{ open_field.value|yesno:'true,false' }} }" @change="if ($event.target.name === '{{ open_field.html_name }}') spaceOpen = $event.target.checked" data-guidance-target="calendar.space-open">
+    {% if compact %}
+    {% include "components/toggle.html" with field=open_field toggle_label=open_field.label toggle_help=open_field.help_text %}
+    {% else %}
+    {% include "components/toggle.html" with field=open_field toggle_label=open_field.label toggle_description=open_field.help_text %}
+    {% endif %}
+    <div x-show="spaceOpen" x-cloak>
+        {% include "components/form_field.html" with field=note_field field_hint_off=compact %}
+    </div>
+</div>

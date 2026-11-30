@@ -77,6 +77,7 @@ from core.validators import (
 )
 from membership.managers import MemberEmailManager
 from membership.names import member_label, user_display_name, user_name_or_email
+from membership.space_open import space_note_field, space_open_field
 
 if TYPE_CHECKING:
     from membership.orientations import AudienceCache
@@ -10619,6 +10620,10 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
     remind_1d = models.BooleanField(default=False, help_text="Send members a reminder 1 day before it starts.")
     notify_happening_now = models.BooleanField(default=False, help_text="Ping members when it starts.")
 
+    # An event leaves its space open unless the host says otherwise (#512 part 4).
+    space_open = space_open_field(default=True)
+    space_note = space_note_field()
+
     objects = CommunityEventQuerySet.as_manager()
 
     class Meta:
@@ -16899,6 +16904,10 @@ class OrientationSlot(models.Model):
     cancelled_reason = models.CharField(max_length=300, blank=True, default="", help_text="Why the slot was cancelled.")
     created_at = models.DateTimeField(auto_now_add=True)
 
+    # An orientation closes its space unless the orientor says otherwise (#512 part 4).
+    space_open = space_open_field(default=False)
+    space_note = space_note_field()
+
     objects = OrientationSlotQuerySet.as_manager()
 
     class Meta:
@@ -21267,6 +21276,10 @@ class EquipmentReservation(models.Model):
             "session ended at the booked end. Written once."
         ),
     )
+
+    # A reservation or a hold closes its space unless the booker says otherwise (#512 part 4).
+    space_open = space_open_field(default=False)
+    space_note = space_note_field()
 
     objects = EquipmentReservationQuerySet.as_manager()
 
