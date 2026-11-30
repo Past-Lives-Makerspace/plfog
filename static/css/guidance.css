@@ -21,7 +21,7 @@
     display: inline-block;
     width: 0.4375rem;
     height: 0.4375rem;
-    margin-left: 0.4em;
+    margin-left: 0.4rem; /* rem: the badge's own font-size is 0, so em gave no gap */
     border-radius: 50%;
     background: var(--color-tuscan-yellow);
     font-size: 0;
