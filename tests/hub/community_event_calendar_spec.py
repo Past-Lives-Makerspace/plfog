@@ -3,7 +3,6 @@ monthly occurrence expansion, source-filter visibility wiring, and the .ics expo
 
 from __future__ import annotations
 
-import re
 from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING
 from unittest.mock import patch
@@ -75,15 +74,6 @@ def _map_member_feed() -> CalendarFeed:
         ical_url="https://calendar.google.com/calendar/ical/member%40group.calendar.google.com/public/basic.ics",
         color="#eeb44b",
     )
-
-
-def _filters_block(content: bytes) -> bytes:
-    """The rendered legend/filter chip block. Assertions scope here because the
-    changelog modal (rendered on every page) contains 'Community events' in old
-    entry titles and would trip page-wide negative assertions."""
-    match = re.search(rb'<div class="pl-calendar-filters".*?</div>', content, re.S)
-    assert match is not None, "filters block not found in response"
-    return match.group()
 
 
 def _calendar_tab_chip_row(content: bytes) -> bytes:
@@ -200,8 +190,9 @@ def describe_feed_key_mapping():
         assert entry.feed_key == f"feed-{feed.pk}"
         assert entry.source_key == f"feed-{feed.pk}"
 
-    def it_keeps_guild_scoped_entries_on_the_community_key():
-        _map_public_feed()
+    def it_maps_a_guild_pages_events_to_their_feed_too():
+        # A guild page's Google row works as the Calendar tab's does (#512 part 3).
+        feed = _map_public_feed()
         now = timezone.now()
         guild = GuildFactory()
         CommunityEventFactory(
@@ -215,8 +206,7 @@ def describe_feed_key_mapping():
             (now - timedelta(days=1)).date(), (now + timedelta(days=10)).date(), guild=guild
         )
         entry = next(e for e in entries if e.title == "Guild Meeting")
-        assert entry.feed_key == ""
-        assert entry.source_key == "community"
+        assert entry.feed_key == f"feed-{feed.pk}"
 
     def it_falls_back_to_community_when_the_target_has_no_matching_feed():
         now = timezone.now()
@@ -301,36 +291,6 @@ def describe_feed_key_mapping():
             assert entry.start_dt == event.next_occurrence_start()
 
 
-def describe_legend_fallback():
-    def it_flags_the_window_when_an_unmapped_event_is_present():
-        now = timezone.now()
-        CommunityEventFactory(
-            community=True,
-            title="Unmapped Mixer",
-            starts_at=now + timedelta(days=3),
-            ends_at=now + timedelta(days=3, hours=2),
-        )
-        ctx = _get_calendar_context(_calendar_request())
-        assert ctx["has_unmapped_events"] is True
-
-    def it_does_not_flag_the_window_when_every_event_maps_to_a_feed():
-        _map_public_feed()
-        now = timezone.now()
-        CommunityEventFactory(
-            community=True,
-            title="Mapped Potluck",
-            starts_at=now + timedelta(days=3),
-            ends_at=now + timedelta(days=3, hours=2),
-            google_calendar_target=CommunityEvent.GoogleCalendarTarget.PUBLIC,
-        )
-        ctx = _get_calendar_context(_calendar_request())
-        assert ctx["has_unmapped_events"] is False
-
-    def it_does_not_flag_an_empty_window():
-        ctx = _get_calendar_context(_calendar_request())
-        assert ctx["has_unmapped_events"] is False
-
-
 def describe_visibility_wiring():
     def it_files_an_unmapped_event_under_makerspace_and_events(client: Client):
         _login(client, "vis1")
@@ -365,14 +325,14 @@ def describe_visibility_wiring():
         assert f"toggleFilter('feed-{feed.pk}')".encode() in filters  # the event also toggles with the feed chip
         assert b"Public Calendar" in filters
 
-    def it_wires_the_community_source_on_a_guild_calendar(client: Client):
+    def it_draws_the_what_row_on_a_guild_calendar(client: Client):
         _login(client, "vis2")
         guild = GuildFactory()
         resp = client.get(reverse("hub_guild_detail", args=[guild.slug]))
-        filters = _filters_block(resp.content)
-        assert b"toggleFilter('community')" in filters
-        assert b"Events" in filters
-        assert b"Community events" not in filters
+        filters = _calendar_tab_chip_row(resp.content)
+        assert b"toggleFilter('event')" in filters
+        assert b"toggleFilter('community')" not in filters
+        assert b"See Every Guild on the Calendar" in filters
 
 
 def describe_ics_export():
@@ -459,14 +419,3 @@ def describe_guild_colored_classes():
         assert "Guild Social" in [getattr(e, "title", "") for e in ctx["month_events"]]
         assert guild in ctx["legend_guilds"]
         assert ctx["source_colors"][str(guild.pk)] == "#8b5cf6"
-
-    def it_flags_has_ungrouped_classes_for_a_class_with_no_guild():
-        _class_event(None)
-        ctx = _get_calendar_context(_calendar_request())
-        assert ctx["has_ungrouped_classes"] is True
-
-    def it_is_false_when_every_class_has_a_guild():
-        guild = GuildFactory(calendar_url="")
-        _class_event(guild)
-        ctx = _get_calendar_context(_calendar_request())
-        assert ctx["has_ungrouped_classes"] is False

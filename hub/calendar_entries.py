@@ -224,40 +224,6 @@ def class_session_entries(fetch_from: date, fetch_to: date, guild: Guild | None 
     ]
 
 
-def guild_calendar_entries(guild: Guild, fetch_from: date, fetch_to: date) -> list[CalendarEntry]:
-    """Build synthetic calendar entries for a guild's published class sessions and
-    upcoming orientation slots whose start date falls within ``[fetch_from, fetch_to]``."""
-    from django.db.models import Exists, OuterRef, Q
-
-    from membership.models import OrientationBooking
-
-    entries = class_session_entries(fetch_from, fetch_to, guild=guild)
-
-    # A lapsed orientor's open times are not offered, so they are not on the calendar either
-    # (#1129); a time still holding a live request, checkout or booking stays until it is moved.
-    holds_a_seat = OrientationBooking.objects.seat_holding().filter(slot_id=OuterRef("pk"))
-    current = guild.orientation_slots.with_current_orientor().values("pk")
-    slots = (
-        guild.orientation_slots.upcoming()
-        .filter(Q(pk__in=current) | Exists(holds_a_seat))
-        .filter(starts_at__date__gte=fetch_from, starts_at__date__lte=fetch_to)
-    )
-    for slot in slots:
-        entries.append(
-            CalendarEntry(
-                pk=ORIENTATION_PK_OFFSET + slot.pk,
-                title="Orientation",
-                start_dt=slot.starts_at,
-                end_dt=slot.ends_at,
-                source="orientation",
-                location=slot.location,
-                guild=guild,
-            )
-        )
-
-    return entries
-
-
 #: The Orientations calendar's legend key for types of equipment no guild owns.
 MAKERSPACE_LEGEND_KEY = "makerspace"
 
@@ -518,21 +484,27 @@ def reservation_entries(items: Iterable[Equipment], fetch_from: date, fetch_to: 
     return entries
 
 
-def booked_orientation_entries(fetch_from: date, fetch_to: date) -> list[CalendarEntry]:
+def booked_orientation_entries(fetch_from: date, fetch_to: date, guild: Guild | None = None) -> list[CalendarEntry]:
     """Every orientation slot starting in ``[fetch_from, fetch_to]`` that holds at least one booking (#512).
 
     The Calendar tab's orientations: ``holding_seats`` drops a cancelled slot and an open one
     nobody booked. Each reads as its type, files under the type's guild (its own, or its
-    equipment's) or Makerspace, and links the type's card on the Orientations page. One query.
+    equipment's) or Makerspace, and links the type's card on the Orientations page. ``guild``
+    keeps only the slots filed under it. One query.
     """
+    from django.db.models import Q
+
     from membership.models import OrientationSlot
 
-    slots = (
-        OrientationSlot.objects.holding_seats()
-        .filter(starts_at__date__gte=fetch_from, starts_at__date__lte=fetch_to)
-        .select_related("orientation_type__guild", "orientation_type__equipment__guild")
-        .order_by("starts_at")
+    slots = OrientationSlot.objects.holding_seats().filter(
+        starts_at__date__gte=fetch_from, starts_at__date__lte=fetch_to
     )
+    if guild is not None:
+        slots = slots.filter(
+            Q(orientation_type__equipment__guild=guild)
+            | Q(orientation_type__equipment__isnull=True, orientation_type__guild=guild)
+        )
+    slots = slots.select_related("orientation_type__guild", "orientation_type__equipment__guild").order_by("starts_at")
     entries: list[CalendarEntry] = []
     for slot in slots:
         orientation_type = slot.orientation_type
@@ -556,21 +528,26 @@ def booked_orientation_entries(fetch_from: date, fetch_to: date) -> list[Calenda
 
 
 def calendar_tab_entries(
-    fetch_from: date, fetch_to: date, *, reservations: bool, name_reservers: bool
+    fetch_from: date, fetch_to: date, *, reservations: bool, name_reservers: bool, guild: Guild | None = None
 ) -> list[CalendarEntry]:
-    """The Calendar tab's classes, booked orientations and confirmed reservations in ``[fetch_from, fetch_to]`` (#512).
+    """The Calendar's classes, booked orientations and confirmed reservations in ``[fetch_from, fetch_to]`` (#512).
 
     Published events come from :func:`community_event_entries` beside these. Each entry files
     under its owning guild, so it takes that guild's colour and toggles with that guild's chip.
     ``reservations`` is the ``equipment`` feature switch; ``name_reservers`` is whether the viewer
-    is signed in, since the Calendar is public. Three queries.
+    is signed in, since the Calendar and the guild pages are public. ``guild`` is a guild page's
+    calendar, the same items filtered to that guild (#512 part 3). Three queries.
     """
     from membership.models import Equipment
 
-    entries = [*class_session_entries(fetch_from, fetch_to), *booked_orientation_entries(fetch_from, fetch_to)]
+    entries = [
+        *class_session_entries(fetch_from, fetch_to, guild=guild),
+        *booked_orientation_entries(fetch_from, fetch_to, guild=guild),
+    ]
     if reservations:
+        items = Equipment.objects.active()
         entries += confirmed_reservation_entries(
-            Equipment.objects.active(),
+            items if guild is None else items.filter(guild=guild),
             fetch_from,
             fetch_to,
             file_under=lambda item: Filing.under_guild(item.guild),
@@ -623,10 +600,9 @@ def community_event_entries(fetch_from: date, fetch_to: date, guild: Guild | Non
     if guild is not None:
         qs = qs.for_guild(guild)
 
-    # Site-wide entries adopt the feed chip matching their Google target, so the
-    # main Calendar legend needs no separate chip of its own. Guild-scoped
-    # entries stay unmapped — the guild calendar keeps its own generic chip.
-    feed_keys = google_target_feed_keys() if guild is None else {}
+    # Each entry adopts the feed chip matching its Google target, so it also toggles with
+    # that feed's chip in the Google row, on the Calendar and on a guild page alike.
+    feed_keys = google_target_feed_keys()
 
     entries: list[CalendarEntry] = []
     for ev in qs.select_related("guild"):

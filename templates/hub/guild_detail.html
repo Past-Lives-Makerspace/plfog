@@ -159,7 +159,7 @@
 {% tab_picker "Guild Sections" %}
 <nav role="tablist" class="pl-tabs">
     <button type="button" class="vote-tab" :class="section === 'overview' ? 'vote-tab--active' : ''" @click="section = 'overview'">Overview</button>
-    <button type="button" class="vote-tab" :class="section === 'schedule' ? 'vote-tab--active' : ''" @click="section = 'schedule'">Guild Calendar</button>
+    <button type="button" class="vote-tab" :class="section === 'schedule' ? 'vote-tab--active' : ''" @click="section = 'schedule'" data-guidance-target="guild.calendar-tab">Guild Calendar</button>
     {% if kiln_home %}<button type="button" class="vote-tab" :class="section === 'kiln' ? 'vote-tab--active' : ''" @click="section = 'kiln'" data-guild-tab="kiln">Kiln Tickets</button>{% endif %}
     {% if show_orientation %}<button type="button" class="vote-tab" :class="section === 'orientations' ? 'vote-tab--active' : ''" @click="section = 'orientations'">Orientations{% new_badge "guild.orientations" %}</button>{% endif %}
     {% if show_reservations %}<button type="button" class="vote-tab" :class="section === 'reservations' ? 'vote-tab--active' : ''" @click="section = 'reservations'">Reservations{% new_badge "guild.reservations" %}</button>{% endif %}

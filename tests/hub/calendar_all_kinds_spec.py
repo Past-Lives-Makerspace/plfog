@@ -184,14 +184,15 @@ def describe_the_calendar_tab_page():
             assert f'class="pl-calendar-grid__chip-kind" role="img" aria-label="{kind}"' in html
             assert f"Printmaking · {kind}" in html
 
-    def it_draws_no_kind_icon_on_a_guild_calendar(client: Client):
+    def it_draws_the_kind_icon_on_a_guild_calendar_too(client: Client):
+        # A guild page's calendar is the Calendar filtered to the guild (#512 part 3).
         MembershipPlanFactory()
         client.force_login(_signed_in())
         guild = GuildFactory()
         _class(guild)
         html = client.get(f"/guilds/{guild.pk}/calendar/events/").content.decode()
         assert "Intro to Linocut" in html
-        assert "pl-calendar-grid__chip-kind" not in html
+        assert "pl-calendar-grid__chip-kind" in html
 
 
 def describe_calendar_kind():

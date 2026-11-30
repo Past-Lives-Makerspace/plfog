@@ -109,15 +109,16 @@ def describe_the_whose_group():
         assert f"toggleFilter('{guild.pk}')" in whose
         assert "toggleFilter('makerspace')" not in whose
 
-    def it_keeps_the_guild_page_counting_only_guild_coloured_chips():
+    def it_fixes_a_guild_pages_whose_to_that_guild():
+        # A guild page is the Calendar filtered to the guild (#512 part 3): Whose is it alone.
         guild = GuildFactory(calendar_url="")
         CommunityEventFactory(
             guild=guild, title="Guild Social", starts_at=_soon(), ends_at=_soon() + timedelta(hours=1)
         )
         ctx = _get_calendar_context(_request(), guild=guild)
-        assert guild not in ctx["legend_guilds"]
+        assert ctx["legend_guilds"] == [guild]
         assert ctx["has_makerspace_items"] is False
-        assert ctx["what_chips"] == []
+        assert [label for _kind, label in ctx["what_chips"]][:3] == ["Events", "Classes", "Orientations"]
 
 
 def describe_the_makerspace_chip():
