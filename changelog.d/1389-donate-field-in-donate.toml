@@ -1,0 +1,11 @@
+bump = "patch"
+date = "2026-11-30"
+audience = ["guild-staff"]
+feature = "guild.page"
+guidance = "link"
+target = "guild.donate-flyer"
+title = "The donate link lives in the Donate section"
+changes = [
+  "In Guild Settings, the donate link now sits in its own Donate section with the donate flyer and QR buttons, instead of under Wishlist.",
+  "The flyer and QR buttons appear as soon as you paste a Stripe link.",
+]

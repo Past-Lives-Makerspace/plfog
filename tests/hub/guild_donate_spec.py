@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 import pytest
 from django.contrib.auth.models import User
 from django.test import Client, override_settings
@@ -132,21 +134,29 @@ def describe_guild_edit_page_donate():
         body = client.get(reverse("hub_guild_edit", args=[guild.pk])).content.decode()
         assert "customer chooses amount" in body
 
+    def it_shows_the_donate_link_field_inside_the_donate_card(client: Client):
+        guild = _login_lead(client, "lead_card")
+        body = client.get(reverse("hub_guild_edit", args=[guild.pk])).content.decode()
+        card = body[body.index("data-guild-donate-share") :]
+        assert card.index('name="donate_url"') < card.index("data-donate-tools")
+        wishlist = body[body.index('data-help-key="guild.wishlist"') : body.index("data-guild-donate-share")]
+        assert 'name="donate_url"' not in wishlist
+
     def it_offers_the_donate_flyer_and_qr_when_a_link_is_set(client: Client):
         guild = _login_lead(client, "lead_ctl", donate_url=STRIPE_LINK)
         body = client.get(reverse("hub_guild_edit", args=[guild.pk])).content.decode()
         assert reverse("hub_guild_donate_flyer", args=[guild.pk]) in body
         assert reverse("hub_guild_donate_qr", args=[guild.pk, "svg"]) in body
         assert reverse("hub_guild_donate_qr", args=[guild.pk, "png"]) in body
-        assert "Open donate flyer" in body
-        assert "Add a donate link under Wishlist" not in body
+        assert re.search(r"data-donate-tools x-show=\"ready\(\)\">", body)
+        assert re.search(r"data-donate-empty x-show=\"!ready\(\)\" x-cloak>", body)
 
     def it_says_to_add_a_link_first_when_none_is_set(client: Client):
         guild = _login_lead(client, "lead_none")
         body = client.get(reverse("hub_guild_edit", args=[guild.pk])).content.decode()
-        assert "Add a donate link under Wishlist above" in body
-        assert reverse("hub_guild_donate_flyer", args=[guild.pk]) not in body
-        assert "Download donate QR" not in body
+        assert "Add a Stripe donate link above" in body
+        assert re.search(r"data-donate-tools x-show=\"ready\(\)\" x-cloak>", body)
+        assert re.search(r"data-donate-empty x-show=\"!ready\(\)\">", body)
 
 
 def describe_guild_donate_qr_download():
