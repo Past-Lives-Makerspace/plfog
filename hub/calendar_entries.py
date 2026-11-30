@@ -16,10 +16,11 @@ from datetime import UTC, date, datetime, time, timedelta
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote, quote_plus, urlencode
 
+from django.db import models
 from django.utils import timezone
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Callable, Iterable
 
     from core.models import SiteConfiguration
     from membership.models import CommunityEvent, Equipment, EquipmentReservation, Guild, OrientationType
@@ -116,39 +117,66 @@ class CalendarEntry:
         return self.start_dt <= timezone.now() < self.end_dt
 
 
+class CalendarKind(models.TextChoices):
+    """What a calendar item is, which the Calendar tab draws as the chip's icon (#512)."""
+
+    EVENT = "event", "Event"
+    CLASS = "class", "Class"
+    ORIENTATION = "orientation", "Orientation"
+    RESERVATION = "reservation", "Reservation"
+
+
+#: Every source the Calendar tab reads, and the kind it is. A feed row (guild or general) is an event.
+KIND_BY_SOURCE: dict[str, CalendarKind] = {
+    "guild": CalendarKind.EVENT,
+    "general": CalendarKind.EVENT,
+    "community": CalendarKind.EVENT,
+    "classes": CalendarKind.CLASS,
+    "orientation": CalendarKind.ORIENTATION,
+    "reservation": CalendarKind.RESERVATION,
+}
+
+
+def class_session_entries(fetch_from: date, fetch_to: date, guild: Guild | None = None) -> list[CalendarEntry]:
+    """Every bookable class session starting in ``[fetch_from, fetch_to]``, or only ``guild``'s.
+
+    Gated on the catalog's bookable() rule (published, not private, not yet started), so a
+    calendar drops a started series exactly as the catalog does. ``guild=None`` files each
+    session under its Class Type's guild; a guild takes its joint classes too (#1375), and
+    ``listed_under`` never repeats a run, so no session repeats. One query.
+    """
+    from classes.models import ClassOffering, ClassSession
+
+    offerings = ClassOffering.objects.bookable()
+    if guild is not None:
+        offerings = offerings.listed_under(guild=guild)
+    sessions = ClassSession.objects.filter(
+        class_offering_id__in=offerings.values_list("pk", flat=True),
+        starts_at__date__gte=fetch_from,
+        starts_at__date__lte=fetch_to,
+    ).select_related("class_offering__class_record", "class_offering__category__guild")
+    return [
+        CalendarEntry(
+            pk=CLASS_PK_OFFSET + session.pk,
+            title=session.class_offering.title,
+            start_dt=session.starts_at,
+            end_dt=session.ends_at,
+            source="classes",
+            url=session.class_offering.register_path,
+            guild=guild if guild is not None else session.class_offering.category.guild,
+        )
+        for session in sessions
+    ]
+
+
 def guild_calendar_entries(guild: Guild, fetch_from: date, fetch_to: date) -> list[CalendarEntry]:
     """Build synthetic calendar entries for a guild's published class sessions and
     upcoming orientation slots whose start date falls within ``[fetch_from, fetch_to]``."""
     from django.db.models import Exists, OuterRef, Q
 
-    from classes.models import ClassOffering, ClassSession
     from membership.models import OrientationBooking
 
-    entries: list[CalendarEntry] = []
-
-    # Gate on the catalog's bookable() rule (published + non-private + not-yet-started)
-    # so per-guild calendars drop a started series exactly as the catalog and the
-    # Community Calendar do. Materialized pk list avoids a correlated subquery.
-    # The guild's joint classes too (#1375): listed_under never repeats a run, so no session repeats.
-    bookable_ids = ClassOffering.objects.bookable().listed_under(guild=guild).values_list("pk", flat=True)
-    sessions = ClassSession.objects.filter(
-        class_offering_id__in=bookable_ids,
-        starts_at__date__gte=fetch_from,
-        starts_at__date__lte=fetch_to,
-    ).select_related("class_offering__class_record")
-    for session in sessions:
-        offering = session.class_offering
-        entries.append(
-            CalendarEntry(
-                pk=CLASS_PK_OFFSET + session.pk,
-                title=offering.title,
-                start_dt=session.starts_at,
-                end_dt=session.ends_at,
-                source="classes",
-                url=offering.register_path,
-                guild=guild,
-            )
-        )
+    entries = class_session_entries(fetch_from, fetch_to, guild=guild)
 
     # A lapsed orientor's open times are not offered, so they are not on the calendar either
     # (#1129); a time still holding a live request, checkout or booking stays until it is moved.
@@ -256,7 +284,34 @@ def _item_day_url(equipment: Equipment, moment: datetime) -> str:
     return f"{page}?day={day.isoformat()}" if equipment.is_within_horizon(day) else page
 
 
-def _season_entries(rows: Iterable[EquipmentReservation], fetch_from: date, fetch_to: date) -> list[CalendarEntry]:
+@dataclass(frozen=True)
+class Filing:
+    """The legend chip an entry toggles and colours with, the guild it belongs to, and its owner line."""
+
+    legend_key: str
+    guild: Guild | None = None
+    owner_label: str = ""
+
+    @classmethod
+    def under_item(cls, item: Equipment) -> Filing:
+        """The Reservations calendar's filing (#502): one chip per item, "Lathe · Woodworking Guild" under it."""
+        return cls(legend_key=str(item.pk), owner_label=_equipment_owner_label(item))
+
+    @classmethod
+    def under_guild(cls, guild: Guild | None) -> Filing:
+        """The Calendar tab's filing (#512): the owning guild's chip and colour, or Makerspace for no guild."""
+        if guild is None:
+            return cls(legend_key=MAKERSPACE_LEGEND_KEY, owner_label="Makerspace")
+        return cls(legend_key=str(guild.pk), guild=guild)
+
+
+def _season_entries(
+    rows: Iterable[EquipmentReservation],
+    fetch_from: date,
+    fetch_to: date,
+    file_under: Callable[[Equipment], Filing],
+    reserver: Callable[[EquipmentReservation], str],
+) -> list[CalendarEntry]:
     """Each season reservation in ``rows`` as all day entries, once per week of ``[fetch_from, fetch_to]`` it covers (#1095).
 
     Each copy runs from its week's Monday, or the season's first day, to the end of that week or
@@ -265,6 +320,7 @@ def _season_entries(rows: Iterable[EquipmentReservation], fetch_from: date, fetc
     entries: list[CalendarEntry] = []
     for reservation in rows:
         item = reservation.equipment
+        filing = file_under(item)
         first_day, last_day = reservation.season_days()
         week = fetch_from - timedelta(days=fetch_from.weekday())
         while week <= min(fetch_to, last_day):
@@ -278,46 +334,50 @@ def _season_entries(rows: Iterable[EquipmentReservation], fetch_from: date, fetc
                         pk=SEASON_PK_OFFSET
                         + reservation.pk * SEASON_WEEK_STRIDE
                         + (week - first_day + timedelta(days=first_day.weekday())).days // 7 % SEASON_WEEK_STRIDE,
-                        title=f"{item.name} · {reservation.member.short_name} · Season, {reservation.season_label}",
+                        title=f"{item.name} · {reserver(reservation)} · Season, {reservation.season_label}",
                         start_dt=starts_at,
                         end_dt=ends_at,
                         all_day=True,
                         source="reservation",
                         url=_item_day_url(item, starts_at),
-                        legend_key=str(item.pk),
-                        owner_label=_equipment_owner_label(item),
+                        legend_key=filing.legend_key,
+                        guild=filing.guild,
+                        owner_label=filing.owner_label,
                     )
                 )
             week = week_end
     return entries
 
 
-def reservation_entries(items: Iterable[Equipment], fetch_from: date, fetch_to: date) -> list[CalendarEntry]:
-    """What is taken on ``items`` in ``[fetch_from, fetch_to]``: confirmed reservations and booked orientations.
+def confirmed_reservation_entries(
+    items: Iterable[Equipment],
+    fetch_from: date,
+    fetch_to: date,
+    *,
+    file_under: Callable[[Equipment], Filing] = Filing.under_item,
+    name_reservers: bool = True,
+) -> list[CalendarEntry]:
+    """The confirmed reservations on ``items`` in ``[fetch_from, fetch_to]``, filed by ``file_under``.
 
-    The Reservations calendar (#502). A reservation reads "Laser cutter · Sam R."; an
-    orientation slot holding a seat on a type that uses an item reads "Lathe · Orientation",
-    because a booked orientation occupies the machine; a slot whose type lists two of the
-    items (#658) files under both. Every entry files under its item's legend chip and links
-    the item's page on that day. A cancelled reservation and an open, unbooked slot are
-    absent. A season reservation (#1095) is an all day entry once in every week it covers
-    (:func:`_season_entries`), since the grid draws an entry on its first day only. Three
-    queries however many items.
+    A reservation reads "Laser cutter · Sam R.", or "Laser cutter · Reserved" when
+    ``name_reservers`` is off (a signed out visitor on the public Calendar). A request
+    awaiting approval, a cancelled reservation and a manager's block (#657) are absent. A
+    season reservation (#1095) is an all day entry once in every week it covers
+    (:func:`_season_entries`), since the grid draws an entry on its first day only. One query.
     """
-    from django.db.models import Prefetch
-
-    from membership.models import Equipment, EquipmentReservation, OrientationSlot
-
     from django.db.models import Q
 
-    item_list = list(items)
-    entries: list[CalendarEntry] = []
+    from membership.models import EquipmentReservation
+
+    def reserver(reservation: EquipmentReservation) -> str:
+        return reservation.member.short_name if name_reservers else "Reserved"
+
     window_starts_at = timezone.make_aware(datetime.combine(fetch_from, time.min))
     window_ends_at = timezone.make_aware(datetime.combine(fetch_to + timedelta(days=1), time.min))
     rows = list(
         EquipmentReservation.objects.confirmed()
         .reservations()  # a manager's block stays off the calendar feed (#657)
-        .filter(equipment__in=item_list)
+        .filter(equipment__in=items)
         .filter(
             # A time slot starts in the window; a season (#1095) only has to overlap it.
             Q(is_season=False, starts_at__date__gte=fetch_from, starts_at__date__lte=fetch_to)
@@ -326,22 +386,44 @@ def reservation_entries(items: Iterable[Equipment], fetch_from: date, fetch_to: 
         .select_related("equipment", "equipment__guild", "member")
         .order_by("starts_at")
     )
-    entries.extend(_season_entries([row for row in rows if row.is_season], fetch_from, fetch_to))
-    reservations = [row for row in rows if not row.is_season]
-    for reservation in reservations:
+    entries = _season_entries([row for row in rows if row.is_season], fetch_from, fetch_to, file_under, reserver)
+    for reservation in rows:
+        if reservation.is_season:
+            continue
         item = reservation.equipment
+        filing = file_under(item)
         entries.append(
             CalendarEntry(
                 pk=RESERVATION_PK_OFFSET + reservation.pk,
-                title=f"{item.name} · {reservation.member.short_name}",
+                title=f"{item.name} · {reserver(reservation)}",
                 start_dt=reservation.starts_at,
                 end_dt=reservation.ends_at,
                 source="reservation",
                 url=_item_day_url(item, reservation.starts_at),
-                legend_key=str(item.pk),
-                owner_label=_equipment_owner_label(item),
+                legend_key=filing.legend_key,
+                guild=filing.guild,
+                owner_label=filing.owner_label,
             )
         )
+    return entries
+
+
+def reservation_entries(items: Iterable[Equipment], fetch_from: date, fetch_to: date) -> list[CalendarEntry]:
+    """What is taken on ``items`` in ``[fetch_from, fetch_to]``: confirmed reservations and booked orientations.
+
+    The Reservations calendar (#502). A reservation reads "Laser cutter · Sam R."
+    (:func:`confirmed_reservation_entries`); an orientation slot holding a seat on a type that
+    uses an item reads "Lathe · Orientation", because a booked orientation occupies the
+    machine; a slot whose type lists two of the items (#658) files under both. Every entry
+    files under its item's legend chip and links the item's page on that day. An open,
+    unbooked slot is absent. Three queries however many items.
+    """
+    from django.db.models import Prefetch
+
+    from membership.models import Equipment, OrientationSlot
+
+    item_list = list(items)
+    entries = confirmed_reservation_entries(item_list, fetch_from, fetch_to)
     holds = (
         OrientationSlot.objects.holding_seats()
         .filter(
@@ -378,6 +460,67 @@ def reservation_entries(items: Iterable[Equipment], fetch_from: date, fetch_to: 
                     owner_label=_equipment_owner_label(item),
                 )
             )
+    return entries
+
+
+def booked_orientation_entries(fetch_from: date, fetch_to: date) -> list[CalendarEntry]:
+    """Every orientation slot starting in ``[fetch_from, fetch_to]`` that holds at least one booking (#512).
+
+    The Calendar tab's orientations: ``holding_seats`` drops a cancelled slot and an open one
+    nobody booked. Each reads as its type, files under the type's guild (its own, or its
+    equipment's) or Makerspace, and links the type's card on the Orientations page. One query.
+    """
+    from membership.models import OrientationSlot
+
+    slots = (
+        OrientationSlot.objects.holding_seats()
+        .filter(starts_at__date__gte=fetch_from, starts_at__date__lte=fetch_to)
+        .select_related("orientation_type__guild", "orientation_type__equipment__guild")
+        .order_by("starts_at")
+    )
+    entries: list[CalendarEntry] = []
+    for slot in slots:
+        orientation_type = slot.orientation_type
+        equipment = orientation_type.equipment
+        filing = Filing.under_guild(equipment.guild if equipment is not None else orientation_type.guild)
+        entries.append(
+            CalendarEntry(
+                pk=ORIENTATION_PK_OFFSET + slot.pk,
+                title=orientation_type.name,
+                start_dt=slot.starts_at,
+                end_dt=slot.ends_at,
+                source="orientation",
+                url=orientation_type.orientations_page_path(),
+                location=slot.location,
+                legend_key=filing.legend_key,
+                guild=filing.guild,
+                owner_label=filing.owner_label,
+            )
+        )
+    return entries
+
+
+def calendar_tab_entries(
+    fetch_from: date, fetch_to: date, *, reservations: bool, name_reservers: bool
+) -> list[CalendarEntry]:
+    """The Calendar tab's classes, booked orientations and confirmed reservations in ``[fetch_from, fetch_to]`` (#512).
+
+    Published events come from :func:`community_event_entries` beside these. Each entry files
+    under its owning guild, so it takes that guild's colour and toggles with that guild's chip.
+    ``reservations`` is the ``equipment`` feature switch; ``name_reservers`` is whether the viewer
+    is signed in, since the Calendar is public. Three queries.
+    """
+    from membership.models import Equipment
+
+    entries = [*class_session_entries(fetch_from, fetch_to), *booked_orientation_entries(fetch_from, fetch_to)]
+    if reservations:
+        entries += confirmed_reservation_entries(
+            Equipment.objects.active(),
+            fetch_from,
+            fetch_to,
+            file_under=lambda item: Filing.under_guild(item.guild),
+            name_reservers=name_reservers,
+        )
     return entries
 
 

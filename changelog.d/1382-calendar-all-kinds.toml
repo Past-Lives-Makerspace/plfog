@@ -1,0 +1,11 @@
+bump = "minor"
+date = "2026-11-29"
+audience = ["members"]
+feature = "calendar.events"
+guidance = "link"
+title = "The Calendar shows classes, orientations and reservations"
+changes = [
+  "The Calendar now shows everything happening at the space in one grid: events, upcoming classes, booked orientations and reserved equipment.",
+  "Each item takes its guild's colour, and a small icon says what it is: a flag for an event, a book for a class, a shield for an orientation and a key for a reservation.",
+  "A reservation shows the equipment and the first name and last initial of the member who booked it. Visitors who are not signed in see Reserved instead of a name.",
+]

@@ -677,19 +677,16 @@ def describe_community_calendar_default_filters():
     def it_renders_a_toggle_for_a_class_only_guild(client: Client):
         # A guild whose only calendar content is a class (no iCal URL) still gets a
         # legend toggle, or its newly-colored class chips would have no filter chip.
+        from classes.factories import CategoryFactory, ClassOfferingFactory, ClassSessionFactory
+        from classes.models import ClassOffering
+
         _logged_in_user(client, username="caluser_guildkey")
         guild = GuildFactory(name="Metalworking", calendar_url="")
-        now = timezone.now()
-        start = now + timedelta(days=5)
-        CalendarEvent.objects.create(
-            guild=guild,
-            source=CalendarEvent.Source.CLASSES,
-            uid="dfk-class",
-            title="Forge Basics",
-            start_dt=start,
-            end_dt=start + timedelta(hours=2),
-            fetched_at=now,
+        start = timezone.now() + timedelta(days=5)
+        offering = ClassOfferingFactory(
+            category=CategoryFactory(guild=guild), status=ClassOffering.Status.PUBLISHED, title="Forge Basics"
         )
+        ClassSessionFactory(class_offering=offering, starts_at=start, ends_at=start + timedelta(hours=2))
         response = client.get("/calendar/")
         assert f"toggleFilter('{guild.pk}')" in response.content.decode()
 

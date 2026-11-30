@@ -27,6 +27,16 @@ from tests.membership.factories import CommunityEventFactory, GuildFactory, Memb
 
 pytestmark = pytest.mark.django_db
 
+
+def _calendar_request() -> object:
+    """A GET as the middleware hands it over: every request carries a user, signed out here."""
+    from django.contrib.auth.models import AnonymousUser
+
+    request = RequestFactory().get("/")
+    request.user = AnonymousUser()
+    return request
+
+
 CALENDAR_ID = "cal@group.calendar.google.com"
 
 
@@ -90,7 +100,7 @@ def describe_echo_dedup_in_the_calendar_context():
         CommunityEventFactory(community=True, pushed=True, google_ical_uid="echo-uid@google.com")
         _calendar_event("echo-uid@google.com", "ECHO")
         _calendar_event("other-uid@google.com", "REAL")
-        ctx = _get_calendar_context(RequestFactory().get("/"))
+        ctx = _get_calendar_context(_calendar_request())
         titles = [e.title for e in ctx["month_events"]]
         assert "ECHO" not in titles
         assert "REAL" in titles
@@ -99,7 +109,7 @@ def describe_echo_dedup_in_the_calendar_context():
         # A published event with a blank google_ical_uid must not poison the exclusion set.
         CommunityEventFactory(community=True)  # blank google_ical_uid, PUBLISHED
         _calendar_event("live-uid@google.com", "LIVE")
-        ctx = _get_calendar_context(RequestFactory().get("/"))
+        ctx = _get_calendar_context(_calendar_request())
         titles = [e.title for e in ctx["month_events"]]
         assert "LIVE" in titles
 
