@@ -9,27 +9,37 @@ from __future__ import annotations
 
 import json
 import logging
+from datetime import UTC, datetime, timedelta
+from unittest.mock import patch
 
 import httpx
 import pytest
 import respx
 from django.contrib.auth.models import User
+from django.db import models
 from django.urls import reverse
+from django.utils.text import slugify
 from django.utils import timezone
 
-from classes.factories import ClassOfferingFactory, RegistrationFactory
+from classes.factories import ClassOfferingFactory, ClassSessionFactory, RegistrationFactory
+from classes.models import ClassOffering
 from core.activity_log import (
+    FOLDED_INTO_KEY,
     MAX_ATTEMPTS,
+    MESSAGE_ID_KEY,
+    OFF_LOG_KEY,
     POSTED_KEY,
     RETRY_DELAYS,
     activity_headline,
     activity_link,
     activity_message,
     activity_name,
+    date_label,
     escape_line_text,
     post_activity,
+    run_dates,
 )
-from core.events.discord import PostOutcome, post_text
+from core.events.discord import PostOutcome, TextPost, edit_text, post_text, send_text
 from core.models import ACTIVITY_LOG_KINDS, SiteActivity, SiteConfiguration, TransactionalEmailLog
 from membership.models import Member
 from tests.membership.factories import EquipmentReservationFactory, OrientationBookingFactory
@@ -465,3 +475,269 @@ def describe_preferred_names_only():
         Member.objects.filter(user=user).update(preferred_name="", full_legal_name="invited@example.com")
         member = Member.objects.get(user=user)
         assert member.activity_log_name == f"Member #{member.pk}"
+
+
+# --- Class lines name their dates, and a burst folds into one message (#1379) ---------------
+
+_MESSAGE_URL = f"{_WEBHOOK}/messages/m1"
+
+
+def _runs(count: int, title: str = "Hand Embroidery 101") -> list[ClassOffering]:
+    """``count`` runs of one class, a week apart from a fixed far future date, each with one session."""
+    runs = [ClassOfferingFactory(title=title, slug=f"{slugify(title)}-{index}") for index in range(count)]
+    first = runs[0]
+    ClassOffering.objects.filter(pk__in=[run.pk for run in runs]).update(class_record=first.class_record)
+    for index, run in enumerate(runs):
+        start = datetime(2026, 12, 19, 18, tzinfo=UTC) + timedelta(weeks=index)
+        ClassSessionFactory(class_offering=run, starts_at=start, ends_at=start + timedelta(hours=2))
+    return [ClassOffering.objects.get(pk=run.pk) for run in runs]
+
+
+def _discord() -> tuple[respx.Route, respx.Route]:
+    """The webhook: a POST answers a message with id ``m1``, a PATCH of it answers 200."""
+    post = respx.post(_WEBHOOK).mock(return_value=httpx.Response(200, json={"id": "m1"}))
+    patch = respx.patch(_MESSAGE_URL).mock(return_value=httpx.Response(200, json={"id": "m1"}))
+    return post, patch
+
+
+def _row(kind: str, actor: User | None, run: models.Model, minutes: float = 0) -> SiteActivity:
+    """An activity row about ``run``, written ``minutes`` after a fixed moment, not yet posted."""
+    activity = SiteActivity.objects.create(kind=kind, actor=actor, target=run)
+    SiteActivity.objects.filter(pk=activity.pk).update(created_at=_START + timedelta(minutes=minutes))
+    return activity
+
+
+_START = datetime(2026, 11, 27, 20, 44, tzinfo=UTC)
+_NOW = datetime(2026, 11, 27, 21, 0, tzinfo=UTC)
+
+
+@pytest.fixture
+def in_2026():
+    with patch("django.utils.timezone.now", return_value=_NOW):
+        yield
+
+
+def describe_date_label():
+    def it_names_a_date_this_year_by_month_and_day(in_2026):
+        assert date_label(datetime(2026, 12, 19, 18, tzinfo=UTC)) == "Dec 19"
+
+    def it_adds_the_year_outside_the_current_one_with_no_comma(in_2026):
+        assert date_label(datetime(2027, 1, 2, 22, tzinfo=UTC)) == "Jan 2 2027"
+
+    def it_reads_the_day_in_pacific_time(in_2026):
+        assert date_label(datetime(2027, 1, 13, 2, tzinfo=UTC)) == "Jan 12 2027"
+
+
+def describe_run_dates():
+    def it_lists_dates_in_date_order_whatever_order_the_runs_come_in(in_2026):
+        runs = _runs(3)
+        assert run_dates([runs[2].pk, runs[0].pk, runs[1].pk]) == "Dec 19, Dec 26, Jan 2 2027"
+
+    def it_names_a_run_with_no_session_yet_after_the_dated_ones(in_2026):
+        [run] = _runs(1)
+        bare = ClassOfferingFactory()
+        assert run_dates([bare.pk, run.pk]) == "Dec 19, no date"
+
+    def it_lists_six_dates_then_says_how_many_more(in_2026):
+        runs = _runs(8)
+        listed = run_dates([run.pk for run in runs])
+        assert listed.endswith(", +2 more")
+        assert listed.count(",") == 6
+
+
+def describe_class_lines():
+    @respx.mock
+    def it_names_the_runs_date_and_keeps_the_message_id(in_2026, settings):
+        settings.MEMBER_BASE_URL = "https://members.example"
+        _turn_on()
+        post, _patch = _discord()
+        [run] = _runs(1)
+        activity = _row(SiteActivity.Kind.CLASS_APPROVED, _named("brooke", "Brooke"), run)
+        post_activity.call(activity.pk)
+        link = "https://members.example" + reverse("classes:teach_class_detail", args=[run.pk])
+        assert (
+            _posted(post)[0]["content"]
+            == f"Class approved and published: Hand Embroidery 101 (Dec 19) · Brooke · <{link}>"
+        )
+        assert post.calls.last.request.url.params["wait"] == "true"
+        activity.refresh_from_db()
+        assert activity.payload == {POSTED_KEY: True, MESSAGE_ID_KEY: "m1"}
+
+    @respx.mock
+    def it_leaves_registration_lines_one_per_seat_with_no_dates(in_2026):
+        _turn_on()
+        post, patch_route = _discord()
+        runs = _runs(2)
+        user = _named("juno", "Juno")
+        for index, run in enumerate(runs):
+            seat = RegistrationFactory(class_offering=run, member=user.member)
+            post_activity.call(_row(SiteActivity.Kind.CLASS_REGISTERED, user, seat, minutes=index).pk)
+        assert post.call_count == 2
+        assert not patch_route.called
+        assert all("(" not in str(body["content"]).split(" · ")[0] for body in _posted(post))
+
+
+def describe_folding():
+    @respx.mock
+    def it_folds_four_approvals_of_one_class_into_one_edited_message(in_2026):
+        _turn_on()
+        post, patch_route = _discord()
+        runs = _runs(4)
+        brooke = _named("brooke", "Brooke")
+        rows = [_row(SiteActivity.Kind.CLASS_APPROVED, brooke, run, minutes=index) for index, run in enumerate(runs)]
+        for row in rows:
+            post_activity.call(row.pk)
+        assert post.call_count == 1
+        assert patch_route.call_count == 3
+        assert _posted(patch_route)[-1]["content"].startswith(
+            "Class approved and published: Hand Embroidery 101 (Dec 19, Dec 26, Jan 2 2027, Jan 9 2027) · Brooke · <"
+        )
+        assert _posted(patch_route)[-1]["allowed_mentions"] == {"parse": []}
+        rows[3].refresh_from_db()
+        assert rows[3].payload == {POSTED_KEY: True, FOLDED_INTO_KEY: rows[0].pk}
+
+    @respx.mock
+    def it_folds_a_line_exactly_thirty_minutes_after_the_first(in_2026):
+        _turn_on()
+        post, patch_route = _discord()
+        runs = _runs(2)
+        sharon = _named("sharon", "Sharon")
+        post_activity.call(_row(SiteActivity.Kind.CLASS_SUBMITTED, sharon, runs[0]).pk)
+        post_activity.call(_row(SiteActivity.Kind.CLASS_SUBMITTED, sharon, runs[1], minutes=30).pk)
+        assert (post.call_count, patch_route.call_count) == (1, 1)
+
+    @respx.mock
+    def it_posts_a_new_line_past_the_window(in_2026):
+        _turn_on()
+        post, patch_route = _discord()
+        runs = _runs(2)
+        sharon = _named("sharon", "Sharon")
+        post_activity.call(_row(SiteActivity.Kind.CLASS_SUBMITTED, sharon, runs[0]).pk)
+        post_activity.call(_row(SiteActivity.Kind.CLASS_SUBMITTED, sharon, runs[1], minutes=30 + 1 / 60).pk)
+        assert (post.call_count, patch_route.call_count) == (2, 0)
+        assert _posted(post)[1]["content"].startswith("Class submitted: Hand Embroidery 101 (Dec 26) · Sharon")
+
+    @respx.mock
+    def it_counts_the_window_from_the_first_line_not_the_last_fold(in_2026):
+        _turn_on()
+        post, patch_route = _discord()
+        runs = _runs(3)
+        sharon = _named("sharon", "Sharon")
+        for index, minutes in enumerate((0, 20, 40)):
+            post_activity.call(_row(SiteActivity.Kind.CLASS_SUBMITTED, sharon, runs[index], minutes=minutes).pk)
+        assert (post.call_count, patch_route.call_count) == (2, 1)
+
+    @respx.mock
+    @pytest.mark.parametrize("what_differs", ["actor", "class", "kind", "no actor"])
+    def it_posts_its_own_line_when_anything_but_the_date_differs(what_differs, in_2026):
+        _turn_on()
+        post, patch_route = _discord()
+        runs = _runs(2)
+        brooke = _named("brooke", "Brooke")
+        first_actor = None if what_differs == "no actor" else brooke
+        post_activity.call(_row(SiteActivity.Kind.CLASS_APPROVED, first_actor, runs[0]).pk)
+        second = {
+            "actor": (SiteActivity.Kind.CLASS_APPROVED, _named("felix", "Felix"), runs[1]),
+            "class": (SiteActivity.Kind.CLASS_APPROVED, brooke, _runs(1, title="Raku Firing")[0]),
+            "kind": (SiteActivity.Kind.CLASS_CANCELLED, brooke, runs[1]),
+            "no actor": (SiteActivity.Kind.CLASS_APPROVED, None, runs[1]),
+        }[what_differs]
+        post_activity.call(_row(*second, minutes=1).pk)
+        assert (post.call_count, patch_route.call_count) == (2, 0)
+
+    @respx.mock
+    def it_posts_its_own_line_when_the_first_has_no_message_id(in_2026, caplog):
+        _turn_on()
+        post = respx.post(_WEBHOOK).mock(return_value=httpx.Response(200, text="not json"))
+        runs = _runs(2)
+        brooke = _named("brooke", "Brooke")
+        with caplog.at_level(logging.WARNING, logger="core.events.discord"):
+            post_activity.call(_row(SiteActivity.Kind.CLASS_APPROVED, brooke, runs[0]).pk)
+        assert "carried no message id" in caplog.text
+        post_activity.call(_row(SiteActivity.Kind.CLASS_APPROVED, brooke, runs[1], minutes=1).pk)
+        assert post.call_count == 2
+
+    @respx.mock
+    def it_names_every_run_an_approval_split_off_in_the_first_line(in_2026):
+        _turn_on()
+        post, _patch = _discord()
+        runs = _runs(3)
+        brooke = _named("brooke", "Brooke")
+        approval = _row(SiteActivity.Kind.CLASS_APPROVED, brooke, runs[0])
+        for run in runs:
+            split = _row(SiteActivity.Kind.CLASS_PUBLISHED, brooke, run)
+            SiteActivity.objects.filter(pk=split.pk).update(payload={OFF_LOG_KEY: True})
+        post_activity.call(approval.pk)
+        assert _posted(post)[0]["content"].startswith(
+            "Class approved and published: Hand Embroidery 101 (Dec 19, Dec 26, Jan 2 2027) · Brooke"
+        )
+
+
+def describe_a_failed_edit():
+    @pytest.fixture
+    def queued(monkeypatch):
+        calls: list[tuple[int, int]] = []
+        monkeypatch.setattr(
+            "core.activity_log.enqueue_at_on_commit",
+            lambda task, run_after, activity_id, attempt: calls.append((activity_id, attempt)),
+        )
+        return calls
+
+    def _two_approvals() -> tuple[SiteActivity, SiteActivity]:
+        runs = _runs(2)
+        brooke = _named("brooke", "Brooke")
+        first = _row(SiteActivity.Kind.CLASS_APPROVED, brooke, runs[0])
+        post_activity.call(first.pk)
+        return first, _row(SiteActivity.Kind.CLASS_APPROVED, brooke, runs[1], minutes=1)
+
+    @respx.mock
+    def it_retries_an_edit_discord_did_not_take_and_posts_nothing_new(in_2026, queued):
+        _turn_on()
+        post = respx.post(_WEBHOOK).mock(return_value=httpx.Response(200, json={"id": "m1"}))
+        patch_route = respx.patch(_MESSAGE_URL).mock(side_effect=[httpx.Response(503), httpx.Response(200)])
+        _first, second = _two_approvals()
+        post_activity.call(second.pk)
+        second.refresh_from_db()
+        assert second.payload == {}
+        assert queued == [(second.pk, 2)]
+        post_activity.call(second.pk, 2)
+        assert (post.call_count, patch_route.call_count) == (1, 2)
+        second.refresh_from_db()
+        assert FOLDED_INTO_KEY in second.payload
+
+    @respx.mock
+    @pytest.mark.parametrize(
+        "answer",
+        [httpx.Response(404, text="Unknown Message"), httpx.ReadTimeout("slow")],
+        ids=["refused", "unsure"],
+    )
+    def it_posts_nothing_more_when_an_edit_fails_otherwise(answer, in_2026, queued):
+        _turn_on()
+        post = respx.post(_WEBHOOK).mock(return_value=httpx.Response(200, json={"id": "m1"}))
+        if isinstance(answer, Exception):
+            respx.patch(_MESSAGE_URL).mock(side_effect=answer)
+        else:
+            respx.patch(_MESSAGE_URL).mock(return_value=answer)
+        _first, second = _two_approvals()
+        post_activity.call(second.pk)
+        post_activity.call(second.pk)
+        assert post.call_count == 1
+        assert queued == []
+        second.refresh_from_db()
+        assert second.payload[POSTED_KEY] is True
+
+
+def describe_edit_text():
+    @respx.mock
+    def it_patches_the_message_keeping_the_webhooks_thread():
+        route = respx.patch(f"{_WEBHOOK}/messages/42").mock(return_value=httpx.Response(200))
+        assert edit_text(f"{_WEBHOOK}?thread_id=7", "42", "hello") is PostOutcome.SENT
+        assert route.calls.last.request.url.params["thread_id"] == "7"
+
+    def it_sends_nothing_with_a_blank_webhook():
+        assert edit_text("", "42", "hello") is PostOutcome.OFF
+
+    @respx.mock
+    def it_answers_a_blank_id_when_discord_answers_with_no_body():
+        respx.post(_WEBHOOK).mock(return_value=httpx.Response(204))
+        assert send_text(_WEBHOOK, "hello") == TextPost(PostOutcome.SENT)
