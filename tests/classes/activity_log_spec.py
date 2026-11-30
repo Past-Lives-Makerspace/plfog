@@ -12,7 +12,7 @@ posts one line for both.
 from __future__ import annotations
 
 import json
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import httpx
 import pytest
@@ -30,6 +30,7 @@ from classes.factories import (
     UserFactory,
 )
 from classes.models import ClassApproval, ClassOffering, CmsActivity, Registration
+from core.activity_log import date_label
 from core.models import SiteActivity, SiteConfiguration
 from membership.models import Member
 from tests.membership.factories import GuildFactory
@@ -70,7 +71,7 @@ def describe_class_posts():
         with django_capture_on_commit_callbacks(execute=True):
             cms_activity.log(cms_kind, class_offering=offering)
         link = "https://members.example" + reverse("classes:teach_class_detail", args=[offering.pk])
-        assert _contents(route) == [f"{headline}: Raku Firing · <{link}>"]
+        assert _contents(route) == [f"{headline}: Raku Firing (no date) · <{link}>"]
 
     @respx.mock
     @pytest.mark.parametrize(
@@ -191,6 +192,17 @@ def describe_waitlist_promotion():
         assert [content.split(" · ")[0] for content in _contents(route)] == ["Registered for class: Raku Firing"]
 
 
+def _first_session(offering: ClassOffering) -> datetime:
+    first = offering.earliest_session_at
+    assert first is not None
+    return first
+
+
+def _first_date(offering: ClassOffering) -> str:
+    """How the line names ``offering``'s date: its first session, as :func:`date_label` words it."""
+    return date_label(_first_session(offering))
+
+
 def _member(email: str, preferred: str) -> Member:
     member = Member.objects.get(user=UserFactory(username=email, email=email))
     member.preferred_name = preferred
@@ -221,7 +233,9 @@ def describe_who_acted():
         with django_capture_on_commit_callbacks(execute=True):
             assert gate.decide(ClassApproval.Decision.APPROVED) is True
         [content] = _contents(route)
-        assert content.startswith("Class approved and published: Hand Embroidery 101 · Wren · <")
+        assert content.startswith(
+            f"Class approved and published: Hand Embroidery 101 ({_first_date(offering)}) · Wren · <"
+        )
         offering.refresh_from_db()
         assert offering.approved_by == gate.opened_for_lead.user
 
@@ -233,18 +247,22 @@ def describe_who_acted():
         with django_capture_on_commit_callbacks(execute=True):
             offering.approvals.get().decide(ClassApproval.Decision.APPROVED, user=lead.user)
         assert [content.split(" · ")[:2] for content in _contents(route)] == [
-            ["Class approved and published: Hand Embroidery 101", "Wren"]
+            [f"Class approved and published: Hand Embroidery 101 ({_first_date(offering)})", "Wren"]
         ]
 
     @respx.mock
-    def it_posts_one_line_for_an_approval_that_splits_a_class_into_runs(django_capture_on_commit_callbacks):
+    def it_posts_one_line_naming_every_date_for_an_approval_that_splits_a_class_into_runs(
+        django_capture_on_commit_callbacks,
+    ):
         offering = _guilded_pending(_member("split-lead@example.com", "Wren"), dates=3)
         route = _turn_on()
         with django_capture_on_commit_callbacks(execute=True):
             offering.approvals.get().decide(ClassApproval.Decision.APPROVED)
-        assert ClassOffering.objects.filter(grouping_key=offering.grouping_key).count() == 3
+        runs = ClassOffering.objects.filter(grouping_key=offering.grouping_key)
+        assert runs.count() == 3
+        dates = ", ".join(date_label(start) for start in sorted(_first_session(run) for run in runs))
         assert [content.split(" · ")[0] for content in _contents(route)] == [
-            "Class approved and published: Hand Embroidery 101"
+            f"Class approved and published: Hand Embroidery 101 ({dates})"
         ]
         # The feed still shows every publish; only Discord gets the one line.
         assert SiteActivity.objects.filter(kind=SiteActivity.Kind.CLASS_PUBLISHED).count() == 3
@@ -257,7 +275,9 @@ def describe_who_acted():
         route = _turn_on()
         with django_capture_on_commit_callbacks(execute=True):
             offering.publish(admin_user)
-        assert [content.split(" · ")[:2] for content in _contents(route)] == [["Class published: Raku Firing", "Felix"]]
+        assert [content.split(" · ")[:2] for content in _contents(route)] == [
+            [f"Class published: Raku Firing ({_first_date(offering)})", "Felix"]
+        ]
 
     @respx.mock
     def it_names_the_instructor_who_submitted(client, django_capture_on_commit_callbacks):
@@ -269,7 +289,9 @@ def describe_who_acted():
         client.force_login(instructor.user)
         with django_capture_on_commit_callbacks(execute=True):
             client.post(reverse("classes:teach_class_submit", kwargs={"pk": draft.pk}))
-        assert [content.split(" · ")[:2] for content in _contents(route)] == [["Class submitted: Raku Firing", "Juno"]]
+        assert [content.split(" · ")[:2] for content in _contents(route)] == [
+            [f"Class submitted: Raku Firing ({_first_date(draft)})", "Juno"]
+        ]
 
     def it_names_nobody_when_no_reviewer_was_recorded():
         assert ClassApproval(role=ClassApproval.Role.ADMIN).decider is None

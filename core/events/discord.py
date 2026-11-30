@@ -31,6 +31,7 @@ from __future__ import annotations
 import enum
 import logging
 import re
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import httpx
@@ -330,6 +331,14 @@ class PostOutcome(enum.StrEnum):
     REFUSED = "refused"
 
 
+@dataclass(frozen=True)
+class TextPost:
+    """What :func:`send_text` got: the outcome, and the new message's id when Discord gave one."""
+
+    outcome: PostOutcome
+    message_id: str = ""
+
+
 def post_text(webhook_url: str, content: str) -> PostOutcome:
     """POST one plain message (no embed) to a Discord webhook, pinging nobody. Best-effort: never raises.
 
@@ -346,29 +355,71 @@ def post_text(webhook_url: str, content: str) -> PostOutcome:
         take the message, :attr:`~PostOutcome.UNSURE` when it may have. Failures are logged at
         warning, never the webhook value.
     """
+    return _send_text("POST", webhook_url, webhook_url, content).outcome
+
+
+def send_text(webhook_url: str, content: str) -> TextPost:
+    """:func:`post_text` with ``?wait=true``, so Discord answers with the message and its id (#1379).
+
+    The id is what :func:`edit_text` needs to change the message later. A sent message whose
+    answer carries no id is still :attr:`~PostOutcome.SENT`, with a blank id, logged at warning.
+    """
+    url = str(httpx.URL(webhook_url).copy_merge_params({"wait": "true"}))
+    return _send_text("POST", webhook_url, url, content)
+
+
+def edit_text(webhook_url: str, message_id: str, content: str) -> PostOutcome:
+    """Replace the text of a message this webhook posted: ``PATCH .../messages/{id}`` (#1379).
+
+    The same outcomes, staging refusal and mention guard as :func:`post_text`. A PATCH sets the
+    whole text, so sending the same edit twice leaves one message saying it once.
+    """
+    parsed = httpx.URL(webhook_url)
+    url = str(parsed.copy_with(path=f"{parsed.path.rstrip('/')}/messages/{message_id}"))
+    return _send_text("PATCH", webhook_url, url, content).outcome
+
+
+def _send_text(method: str, webhook_url: str, url: str, content: str) -> TextPost:
+    """Send ``content`` to ``url`` with ``method``, and say what Discord answered. Never raises.
+
+    Args:
+        method: ``POST`` for a new message, ``PATCH`` for an edit.
+        webhook_url: The configured webhook; blank sends nothing.
+        url: The address to send to, built from ``webhook_url``.
+        content: The message text.
+    """
     if not webhook_url:
-        return PostOutcome.OFF
+        return TextPost(PostOutcome.OFF)
     if settings.IS_STAGING:
         logger.warning("Discord webhook post refused: ENVIRONMENT=staging never reaches Discord (activity line).")
-        return PostOutcome.OFF
+        return TextPost(PostOutcome.OFF)
     payload = {"content": content, "allowed_mentions": {"parse": []}}
     try:
-        response = httpx.post(webhook_url, json=payload, timeout=_DEFAULT_TIMEOUT_SECONDS)
+        response = httpx.request(method, url, json=payload, timeout=_DEFAULT_TIMEOUT_SECONDS)
     except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
         logger.warning("Discord webhook post failed (no connection): %s", exc)
-        return PostOutcome.RETRY
+        return TextPost(PostOutcome.RETRY)
     except httpx.HTTPError as exc:
         # The request may have reached Discord: a read timeout can follow a stored message.
         logger.warning("Discord webhook post may not have landed (network error after sending): %s", exc)
-        return PostOutcome.UNSURE
+        return TextPost(PostOutcome.UNSURE)
     if response.is_success:
-        return PostOutcome.SENT
+        return TextPost(PostOutcome.SENT, _message_id(response) if response.content else "")
     logger.warning("Discord webhook post failed: %s %s", response.status_code, response.text[:300])
     if response.status_code in _NOT_RECEIVED_STATUSES:
-        return PostOutcome.RETRY
+        return TextPost(PostOutcome.RETRY)
     if response.status_code >= 500:
-        return PostOutcome.UNSURE
-    return PostOutcome.REFUSED
+        return TextPost(PostOutcome.UNSURE)
+    return TextPost(PostOutcome.REFUSED)
+
+
+def _message_id(response: httpx.Response) -> str:
+    """The message id in a ``?wait=true`` answer, or "" (logged) when the answer carries none."""
+    try:
+        return str(response.json()["id"])
+    except (ValueError, KeyError, TypeError):
+        logger.warning("Discord webhook answer carried no message id: %s", response.text[:300])
+        return ""
 
 
 # The characters that make Discord markdown: escaping each with a backslash shows it as typed.

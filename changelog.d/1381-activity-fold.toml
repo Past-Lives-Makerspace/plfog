@@ -1,0 +1,9 @@
+bump = "patch"
+date = "2026-11-29"
+audience = ["admins"]
+feature = "admin.activity-log"
+title = "Class lines on the activity log name their dates and stop repeating"
+changes = [
+  "Every class line in the activity channel names the dates of its runs, like Dec 19 and Jan 2 2027.",
+  "When the same person submits, approves or cancels several dates of one class within 30 minutes, the channel shows one line that grows to list every date, instead of a line per date.",
+]
