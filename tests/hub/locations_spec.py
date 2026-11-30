@@ -419,8 +419,8 @@ def describe_the_guild_page():
         html = client.get(reverse("hub_guild_detail", args=[guild.slug])).content.decode()
         block = html.split("data-area-status")[1].split("</section>")[0]
         assert 'data-area-light="free"' in block
-        assert 'data-area-light="in_use"' in block
-        assert "In use: Reserved: Kiln Zq until" in block
+        assert 'data-area-light="closed"' in block
+        assert "On now: Reserved: Kiln Zq until" in block
         assert html.index("pl-guild-statbar") < html.index("data-area-status")
 
     def it_names_a_private_class_only_as_a_private_class(client: Client):
@@ -433,7 +433,7 @@ def describe_the_guild_page():
         ClassSessionFactory(class_offering=offering, starts_at=timezone.now() - timedelta(minutes=10))
         html = client.get(reverse("hub_guild_detail", args=[guild.slug])).content.decode()
         block = html.split("data-area-status")[1].split("</section>")[0]
-        assert "In use: Private class until" in block
+        assert "On now: Private class until" in block
         assert "Secret Workshop Qv" not in html
 
     def it_renders_the_lights_on_the_public_guilds_site_without_private_titles(client: Client):
@@ -454,8 +454,8 @@ def describe_the_guild_page():
         html = response.content.decode()
         assert "css/locations.css" in html
         block = html.split("data-area-status")[1].split("</section>")[0]
-        assert 'data-area-light="in_use"' in block
-        assert "In use: Private class until" in block
+        assert 'data-area-light="open"' in block
+        assert "On now: Private class until" in block
         assert "Secret Workshop Qw" not in html
 
     def it_lays_the_lights_out_as_one_wrapping_row():

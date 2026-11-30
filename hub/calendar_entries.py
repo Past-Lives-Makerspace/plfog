@@ -97,6 +97,10 @@ class CalendarEntry:
     # The owner line under the title in the list ("Lathe · Woodworking Guild"), for entries
     # whose owner is not simply ``guild``. Empty = the list's usual guild / feed line.
     owner_label: str = ""
+    # Whether the booking leaves its space open to others, and its note (#512 part 4): the calendar
+    # draws a door on the chip and a line in the list. A feed row has neither, and reads as closed.
+    space_open: bool = False
+    space_note: str = ""
 
     @property
     def source_key(self) -> str:
@@ -218,6 +222,8 @@ def class_session_entries(fetch_from: date, fetch_to: date, guild: Guild | None 
             end_dt=session.ends_at,
             source="classes",
             url=session.class_offering.register_path,
+            space_open=session.class_offering.space_open,
+            space_note=session.class_offering.space_note,
             guild=guild if guild is not None else session.class_offering.category.guild,
         )
         for session in sessions
@@ -284,6 +290,8 @@ def orientation_page_entries(types: Iterable[OrientationType], fetch_from: date,
                 source="orientation",
                 url=orientation_type.orientations_page_path(),
                 location=slot.location,
+                space_open=slot.space_open,
+                space_note=slot.space_note,
                 legend_key=orientation_legend_key(orientation_type),
                 owner_label=owner_label,
             )
@@ -360,6 +368,8 @@ def _season_entries(
                         end_dt=ends_at,
                         all_day=True,
                         source="reservation",
+                        space_open=reservation.space_open,
+                        space_note=reservation.space_note,
                         url=_item_day_url(item, starts_at),
                         legend_key=filing.legend_key,
                         guild=filing.guild,
@@ -420,6 +430,8 @@ def confirmed_reservation_entries(
                 start_dt=reservation.starts_at,
                 end_dt=reservation.ends_at,
                 source="reservation",
+                space_open=reservation.space_open,
+                space_note=reservation.space_note,
                 url=_item_day_url(item, reservation.starts_at),
                 legend_key=filing.legend_key,
                 guild=filing.guild,
@@ -477,6 +489,8 @@ def reservation_entries(items: Iterable[Equipment], fetch_from: date, fetch_to: 
                     source="orientation",
                     url=_item_day_url(item, slot.starts_at),
                     location=slot.location,
+                    space_open=slot.space_open,
+                    space_note=slot.space_note,
                     legend_key=str(item.pk),
                     owner_label=_equipment_owner_label(item),
                 )
@@ -519,6 +533,8 @@ def booked_orientation_entries(fetch_from: date, fetch_to: date, guild: Guild | 
                 source="orientation",
                 url=orientation_type.orientations_page_path(),
                 location=slot.location,
+                space_open=slot.space_open,
+                space_note=slot.space_note,
                 legend_key=filing.legend_key,
                 guild=filing.guild,
                 owner_label=filing.owner_label,
@@ -623,6 +639,8 @@ def community_event_entries(fetch_from: date, fetch_to: date, guild: Guild | Non
                     all_day=False,
                     guild=ev.guild,
                     community_event=ev,
+                    space_open=ev.space_open,
+                    space_note=ev.space_note,
                     feed_key=feed_keys.get(ev.google_calendar_target, ""),
                 )
             )
@@ -677,6 +695,8 @@ def upcoming_calendar_events() -> list[Any]:
                 video_url=ev.video_url,
                 guild=ev.guild,
                 community_event=ev,
+                space_open=ev.space_open,
+                space_note=ev.space_note,
                 feed_key=feed_keys.get(ev.google_calendar_target, ""),
             )
         )

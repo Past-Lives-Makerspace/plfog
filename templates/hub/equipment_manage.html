@@ -483,6 +483,7 @@
               <div class="pl-equip-hours-row__field">{% include "components/form_field.html" with field=slot_add_form.seats %}</div>
               <div class="pl-equip-hours-row__field">{% include "components/form_field.html" with field=slot_add_form.location %}</div>
             </div>
+            {% include "components/space_open_fields.html" with open_field=slot_add_form.space_open note_field=slot_add_form.space_note %}
             {% if slot_form_locked %}
             <div style="display:none;">{{ slot_add_form.orienter }}</div>
             <p class="hub-text-muted" style="font-size:0.85rem; margin:0.5rem 0 0;">Runs with: you</p>
@@ -560,6 +561,7 @@
           <div class="pl-equip-hours-row__field">{% include "components/form_field.html" with field=block_form.end_time %}</div>
         </div>
         {% include "components/form_field.html" with field=block_form.reason %}
+        {% include "components/space_open_fields.html" with open_field=block_form.space_open note_field=block_form.space_note %}
       </div>
       <div class="pl-equip-save-row">
         <button type="submit" class="pl-btn pl-btn--primary">Block Time</button>

@@ -70,6 +70,7 @@ from membership.forms import member_picker_key, member_picker_labels, member_pic
 from membership.markdown import sanitize_page_submission, sanitize_wiki_submission
 from membership.names import member_label, user_display_name, user_label, user_name_or_email
 from membership.permission_setup import spec_for
+from membership.space_open import SpaceUse
 from membership.models import (
     ANNOUNCEMENT_IMAGE_EXTENSIONS,
     ANNOUNCEMENT_IMAGE_INVALID,
@@ -77,6 +78,7 @@ from membership.models import (
     CommunityEvent,
     DiscordGuildEmoji,
     Equipment,
+    EquipmentReservation,
     EquipmentError,
     EquipmentHours,
     EventRSVP,
@@ -3741,7 +3743,7 @@ class OrientationSlotForm(forms.ModelForm):
 
     class Meta:
         model = OrientationSlot
-        fields = ["seats", "location"]
+        fields = ["seats", "location", "space_open", "space_note"]
 
     def __init__(
         self,
@@ -4051,6 +4053,8 @@ class CommunityEventForm(_HeroCropMixin, forms.ModelForm):
             "starts_at",
             "ends_at",
             "area",
+            "space_open",
+            "space_note",
             "location",
             "video_url",
             "description",
@@ -8176,7 +8180,22 @@ class EquipmentSettingsForm(LateCancelFeeFormMixin):
                 cleaned["donation_suggested_cents"] = suggested_cents
 
 
-class EquipmentReservationForm(forms.Form):
+class SpaceUseFields(forms.Form):
+    """The space still open checkbox and its note, for a booking a service function makes (#512 part 4).
+
+    The label, help and length come from :class:`EquipmentReservation`'s own columns, so they read
+    the same as on every ModelForm that carries them.
+    """
+
+    space_open = EquipmentReservation._meta.get_field("space_open").formfield(required=False)
+    space_note = EquipmentReservation._meta.get_field("space_note").formfield(required=False)
+
+    def space(self) -> SpaceUse:
+        """What the booker said about the space, for ``reserve()``, the checkout or ``block_time()``."""
+        return SpaceUse(open=self.cleaned_data["space_open"], note=self.cleaned_data["space_note"])
+
+
+class EquipmentReservationForm(SpaceUseFields, forms.Form):
     """The Book a Time POST — an ISO start from the computed select, a duration, a purpose.
 
     Format validation only; every domain check (grid, hours, limits, overlap, blockers)
@@ -8236,7 +8255,7 @@ class EquipmentManagerCancelForm(forms.Form):
     )
 
 
-class EquipmentBlockForm(forms.Form):
+class EquipmentBlockForm(SpaceUseFields, forms.Form):
     """The manage tab's Block Time card (#657): a date, a start and end on the half hour grid, a reason.
 
     Shape only; every domain check (manager, past, overlap) is ``Equipment.ensure_blockable``
@@ -8363,6 +8382,23 @@ class EquipmentCreditUnusedForm(forms.Form):
         field.choices = [(minutes, duration_label(minutes)) for minutes in steps]
 
 
+class SlotSpaceForm(forms.ModelForm):
+    """One upcoming slot's space still open checkbox and note, from the guild's Upcoming Times list (#512 part 4).
+
+    Slots have no edit form; this sets the two fields on any of them, a time made from a member's
+    request or carved out of an open window included. Prefixed by the slot, so many render on one page.
+    """
+
+    class Meta:
+        model = OrientationSlot
+        fields = ["space_open", "space_note"]
+
+    @classmethod
+    def for_slot(cls, slot: OrientationSlot, data: Any = None) -> SlotSpaceForm:
+        """The form for ``slot``, bound to ``data`` when given."""
+        return cls(data, instance=slot, prefix=f"slot-space-{slot.pk}")
+
+
 class EquipmentOrientationSlotForm(forms.ModelForm):
     """Add a one-off orientation time from the equipment manage panel's Orientation tab.
 
@@ -8397,7 +8433,7 @@ class EquipmentOrientationSlotForm(forms.ModelForm):
 
     class Meta:
         model = OrientationSlot
-        fields = ["seats", "location"]
+        fields = ["seats", "location", "space_open", "space_note"]
 
     def __init__(
         self,

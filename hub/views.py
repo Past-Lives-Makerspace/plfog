@@ -2178,6 +2178,34 @@ def guild_orientation_slot_add(request: HttpRequest, pk: int) -> HttpResponse:
 
 @login_required
 @require_POST
+def guild_orientation_slot_space(request: HttpRequest, pk: int, slot_pk: int) -> HttpResponse:
+    """POST: set whether an upcoming slot leaves its space open, and its note (#512 part 4).
+
+    Guild staff and admins only, the Guild Settings gate. The slot is read through ``guild``, so a
+    crafted POST naming another guild's slot is a 404. Autosaved from the Upcoming Times list.
+    """
+    from hub.forms import SlotSpaceForm
+
+    guild = get_object_or_404(Guild, pk=pk)
+    forbidden = _require_can_edit_guild(request, guild)
+    if forbidden is not None:
+        return forbidden
+    slot = get_object_or_404(guild.orientation_slots, pk=slot_pk)
+    form = SlotSpaceForm.for_slot(slot, request.POST)
+    if not form.is_valid():
+        if wants_autosave(request):
+            return autosave_refused(form)
+        messages.error(request, "Keep the note to one short line.")
+        return redirect(_guild_orientations_url(guild))
+    form.save()
+    if wants_autosave(request):
+        return autosave_saved()
+    messages.success(request, "Saved.")
+    return redirect(_guild_orientations_url(guild))
+
+
+@login_required
+@require_POST
 def guild_orientation_slot_cancel(request: HttpRequest, pk: int, slot_pk: int) -> HttpResponse:
     """POST-only — cancel a one-off or generated orientation slot (and its bookings). Editors only."""
     from membership import orientations

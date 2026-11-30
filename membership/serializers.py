@@ -107,6 +107,8 @@ class CommunityEventSerializer(serializers.ModelSerializer):
             "starts_at",
             "ends_at",
             "location",
+            "space_open",
+            "space_note",
             "description",
             "rsvp_goal",
             "pitch",

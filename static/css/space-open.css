@@ -1,0 +1,37 @@
+/* "Space still open to others" and its note (#512 part 4, components/space_open_line.html):
+   the calendar list, the event, class and orientation booking pages, an item's day schedule. */
+.pl-space-open {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.4rem;
+    margin-top: 0.5rem;
+    font-size: 0.8125rem;
+    color: var(--hub-text, inherit);
+}
+
+.pl-space-open svg {
+    flex-shrink: 0;
+    margin-top: 0.15rem;
+}
+
+.pl-space-open__label {
+    font-weight: 600;
+}
+
+.pl-space-open__note {
+    color: var(--hub-text-muted, inherit);
+    overflow-wrap: anywhere;
+}
+
+.pl-space-open__note::before {
+    content: " · ";
+}
+
+/* The checkbox and note on a form (components/space_open_fields.html): spaced like the fields around it. */
+.pl-space-open-fields {
+    margin-bottom: 1.25rem;
+}
+
+.pl-space-open-fields--compact {
+    margin-bottom: 0;
+}

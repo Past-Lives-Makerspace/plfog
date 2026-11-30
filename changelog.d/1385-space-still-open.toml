@@ -1,0 +1,22 @@
+bump = "minor"
+date = "2026-11-30"
+audience = ["members"]
+feature = "guild.page"
+guidance = "shots"
+target = "guild.room-light"
+title = "See whether a room is still open to others"
+changes = [
+  "Events, classes, orientations and reservations now say whether the space stays open to other members while they run, with an optional one line note.",
+  "The guild page light shows it: green when nothing is on, yellow when what is on leaves the space open, and red when something on closes it.",
+  "On the calendar, a door marks a booking that leaves its space open, and its listing says so with the note.",
+  "Set it with the Space is still open to others checkbox when you add or edit an event, a class, an orientation time or a reservation. Guild staff can set it on each upcoming orientation time.",
+]
+
+[[shots]]
+caption = "The guild page light: green when nothing is on, yellow when the space is still open, red when it is closed."
+
+[[shots]]
+caption = "On the calendar, a door marks a booking that leaves its space open to others."
+
+[[shots]]
+caption = "Tick Space is still open to others when you add an event, and add a note if you like."

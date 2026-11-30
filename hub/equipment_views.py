@@ -37,6 +37,7 @@ from hub.forms import (
     EquipmentOrientationAvailabilityFormSet,
     EquipmentOrientationRequestsForm,
     EquipmentOrientationSlotForm,
+    SpaceUseFields,
     EquipmentOrientationTypeFormSet,
     EquipmentReservationForm,
     EquipmentSettingsForm,
@@ -362,6 +363,8 @@ def _schedule_context(
         unpaid_late_fee = unpaid_fee_for(member)
     late_cancel_sentence = "" if fee_exempt else booking_sentence(policy)
     return {
+        # The Book a Time form's space still open checkbox and note (#512 part 4), house components.
+        "space_fields": SpaceUseFields(auto_id="id_reserve_%s"),
         **_season_context(equipment, blockers, my_reservations, needs_approval, late_cancel_sentence),
         "equipment": equipment,
         "week_offset": week_offset,
@@ -992,6 +995,7 @@ def hub_equipment_reserve(request: HttpRequest, slug: str) -> HttpResponse:
                 purpose=form.cleaned_data["purpose"],
                 amount_cents=entered,
                 credit_expected=credit,
+                space=form.space(),
             )
             return _to_checkout(request, equipment, checkout_url, week_offset=week_offset, selected_day=selected_day)
         # The free road: an explicit $0 donation, or nothing for a free item; reserve() re-checks under its lock.
@@ -1003,6 +1007,7 @@ def hub_equipment_reserve(request: HttpRequest, slug: str) -> HttpResponse:
             purpose=form.cleaned_data["purpose"],
             donation_cents=entered,
             credit_expected=credit,
+            space=form.space(),
         )
     except EquipmentError as exc:
         response = _render_schedule(request, equipment, week_offset=week_offset, selected_day=selected_day)
@@ -1558,6 +1563,7 @@ def hub_equipment_block_add(request: HttpRequest, slug: str) -> HttpResponse:
                 form.cleaned_data["starts_at"],
                 form.cleaned_data["ends_at"],
                 reason=form.cleaned_data["reason"],
+                space=form.space(),
             )
         except EquipmentError as exc:
             form.add_error(None, str(exc))

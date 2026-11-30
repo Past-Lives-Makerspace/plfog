@@ -18,6 +18,7 @@ keeps its conversation here. Cancelling and answering a new time stay on the own
   <div class="hub-card pl-orient-booking__card" data-orientation-booking="{{ booking.pk }}">
     <p class="pl-orient-booking__title"><strong>{{ booking.orientation_type.name }}</strong> · {{ booking.orientation_type.owner_name }}</p>
     <p class="pl-orient-booking__when">{{ booking.slot.starts_at|date:"l, F j" }} at {{ booking.slot.starts_at|time:"g:i A" }}{% if booking.slot.location %} · {{ booking.slot.location }}{% endif %}</p>
+    {% include "components/space_open_line.html" with item=booking.slot %}
     <p class="pl-orient-booking__status">
       <span class="hub-pill {% if booking.status == 'confirmed' %}hub-pill--ok{% elif booking.status == 'requested' or booking.status == 'pending_payment' %}hub-pill--warn{% else %}hub-pill--neutral{% endif %}" data-booking-status="{{ booking.status }}">{{ booking.get_status_display }}</span>
       {% if booking.is_completed %}<span class="hub-pill hub-pill--ok">Oriented</span>{% endif %}

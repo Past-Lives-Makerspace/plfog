@@ -28,6 +28,8 @@ from django.db import transaction
 from django.urls import reverse
 from django.utils import timezone
 
+from membership.space_open import CLOSED, SpaceUse
+
 if TYPE_CHECKING:
     from datetime import datetime
 
@@ -200,6 +202,7 @@ def reserve(
     purpose: str = "",
     donation_cents: int | None = None,
     credit_expected: int = 0,
+    space: SpaceUse = CLOSED,
 ) -> EquipmentReservation:
     """Make a reservation, safely under concurrency: instant, or a request when the equipment needs approval.
 
@@ -252,6 +255,8 @@ def reserve(
             starts_at=starts_at,
             ends_at=_ends_at(locked, starts_at, duration_minutes),
             purpose=purpose.strip(),
+            space_open=space.open,
+            space_note=space.note.strip(),
             status=(
                 EquipmentReservation.Status.PENDING_APPROVAL
                 if locked.requires_approval and not member.can_manage_equipment(locked)
@@ -277,7 +282,13 @@ BLOCK_REASON_MAX_LENGTH = 80
 
 
 def block_time(
-    equipment: Equipment, actor: Member, starts_at: datetime, ends_at: datetime, *, reason: str
+    equipment: Equipment,
+    actor: Member,
+    starts_at: datetime,
+    ends_at: datetime,
+    *,
+    reason: str,
+    space: SpaceUse = CLOSED,
 ) -> EquipmentReservation:
     """Hold [starts_at, ends_at) on ``equipment`` for a manager, safely under concurrency (#657).
 
@@ -308,6 +319,8 @@ def block_time(
             ends_at=ends_at,
             purpose=cleaned_reason,
             status=EquipmentReservation.Status.CONFIRMED,
+            space_open=space.open,
+            space_note=space.note.strip(),
         )
 
 
@@ -675,6 +688,7 @@ def start_reservation_checkout(
     purpose: str = "",
     amount_cents: int | None = None,
     credit_expected: int = 0,
+    space: SpaceUse = CLOSED,
 ) -> str:
     """Hold the time ``PENDING_PAYMENT`` and open a Stripe Checkout for it; return the hosted Checkout URL.
 
@@ -714,6 +728,8 @@ def start_reservation_checkout(
             starts_at=starts_at,
             ends_at=_ends_at(locked, starts_at, duration_minutes),
             purpose=purpose.strip(),
+            space_open=space.open,
+            space_note=space.note.strip(),
             status=EquipmentReservation.Status.PENDING_PAYMENT,
             credit_minutes=locked.credit_applied_minutes(duration_minutes, balance),
             # ensure_reservable passed the season road (#1095): only the whole season gets this far.

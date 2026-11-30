@@ -1,7 +1,9 @@
-"""Whether each of a guild's locations is free, about to be used, or in use now (#616).
+"""Whether each of a guild's locations has nothing on, or something on that leaves it open or closes it (#616, #512).
 
-One function, :func:`guild_location_statuses`, feeds the light on the guild page. It reads
-four sources, each in one query whatever the number of locations:
+One function, :func:`guild_location_statuses`, feeds the light on the guild page: green while
+nothing is on now, yellow while everything on now leaves the space open to others, red while
+anything on now closes it. The booking's own "space still open" checkbox decides; seats are
+never read. It reads four sources, each in one query whatever the number of locations:
 
 - sessions of published classes (``ClassOffering.area``); a private class counts but is named
   only "Private class",
@@ -34,20 +36,17 @@ if TYPE_CHECKING:
 #: guild page, which also renders on the public guilds site, as it stays off every other public surface.
 PRIVATE_CLASS_TITLE = "Private class"
 
-#: How far ahead something starting counts as "starting soon".
-SOON_WINDOW = timedelta(minutes=60)
-
 #: The longest a class session can run and still be a session. Legacy "pick your date" classes store
 #: their whole booking window (a month) as one session; that is a date range, not the room in use.
 LONGEST_CLASS_SESSION = timedelta(hours=12)
 
 
 class Light(TextChoices):
-    """The three states of a location's light."""
+    """The three states of a location's light (#512 part 4)."""
 
-    FREE = "free", "Free now"
-    SOON = "soon", "Starting soon"
-    IN_USE = "in_use", "In use"
+    FREE = "free", "Nothing on now"
+    OPEN = "open", "On now, open to others"
+    CLOSED = "closed", "On now, closed to others"
 
 
 @dataclass(frozen=True)
@@ -58,6 +57,8 @@ class AreaActivity:
     title: str
     starts_at: datetime
     ends_at: datetime
+    space_open: bool
+    space_note: str
 
 
 @dataclass(frozen=True)
@@ -73,11 +74,15 @@ class LocationStatus:
     def message(self) -> str:
         """The line shown beside the light."""
         if self.activity is None:
-            return "Free now"
-        if self.light == Light.IN_USE:
-            until = _time_label(self.activity.ends_at, self.now)
-            return f"In use: {self.activity.title} until {until}. This area might not be available."
-        return f"Starting soon: {self.activity.title} at {_time_label(self.activity.starts_at, self.now)}"
+            return "Nothing on now"
+        until = _time_label(self.activity.ends_at, self.now)
+        state = "still open" if self.light == Light.OPEN else "closed"
+        return f"On now: {self.activity.title} until {until}. The space is {state} to others."
+
+    @property
+    def note(self) -> str:
+        """The open booking's note, shown under the message; nothing while the space is closed or free."""
+        return self.activity.space_note if self.activity is not None and self.light == Light.OPEN else ""
 
 
 def _time_label(when: datetime, now: datetime) -> str:
@@ -89,15 +94,15 @@ def _time_label(when: datetime, now: datetime) -> str:
     return f"{local.strftime('%b %-d')}, {clock}"
 
 
-def _class_activities(area_ids: set[int], now: datetime, horizon: datetime) -> list[AreaActivity]:
-    """Sessions of published classes overlapping ``[now, horizon]``; demo classes follow the catalog gate."""
+def _class_activities(area_ids: set[int], now: datetime) -> list[AreaActivity]:
+    """Sessions of published classes on now; demo classes follow the catalog gate."""
     from classes.models import DEMO_SLUG_PREFIX, ClassOffering, ClassSession
     from core.models import SiteConfiguration
 
     sessions = ClassSession.objects.filter(
         class_offering__area_id__in=area_ids,
         class_offering__status=ClassOffering.Status.PUBLISHED,
-        starts_at__lte=horizon,
+        starts_at__lte=now,
         ends_at__gt=now,
         ends_at__lte=F("starts_at") + LONGEST_CLASS_SESSION,
     ).select_related("class_offering")
@@ -109,13 +114,15 @@ def _class_activities(area_ids: set[int], now: datetime, horizon: datetime) -> l
             title=PRIVATE_CLASS_TITLE if session.class_offering.is_private else session.class_offering.title,
             starts_at=session.starts_at,
             ends_at=session.ends_at,
+            space_open=session.class_offering.space_open,
+            space_note=session.class_offering.space_note,
         )
         for session in sessions
     ]
 
 
-def _orientation_activities(area_ids: set[int], now: datetime, horizon: datetime) -> list[AreaActivity]:
-    """Uncancelled orientation slots with at least one active booking, overlapping the window."""
+def _orientation_activities(area_ids: set[int], now: datetime) -> list[AreaActivity]:
+    """Uncancelled orientation slots with at least one active booking, on now."""
     from membership.models import OrientationBooking, OrientationSlot
 
     booked = OrientationBooking.objects.active().filter(slot=OuterRef("pk"))
@@ -123,7 +130,7 @@ def _orientation_activities(area_ids: set[int], now: datetime, horizon: datetime
         OrientationSlot.objects.filter(
             orientation_type__area_id__in=area_ids,
             is_cancelled=False,
-            starts_at__lte=horizon,
+            starts_at__lte=now,
             ends_at__gt=now,
         )
         .filter(Exists(booked))
@@ -135,13 +142,15 @@ def _orientation_activities(area_ids: set[int], now: datetime, horizon: datetime
             title=slot.orientation_type.name,
             starts_at=slot.starts_at,
             ends_at=slot.ends_at,
+            space_open=slot.space_open,
+            space_note=slot.space_note,
         )
         for slot in slots
     ]
 
 
-def _event_activities(area_ids: set[int], now: datetime, horizon: datetime) -> list[AreaActivity]:
-    """Published events overlapping the window; a repeating one is expanded by its own occurrences_in."""
+def _event_activities(area_ids: set[int], now: datetime) -> list[AreaActivity]:
+    """Published events on now; a repeating one is expanded by its own occurrences_in."""
     from membership.models import CommunityEvent
 
     none = CommunityEvent.Recurrence.NONE
@@ -149,35 +158,34 @@ def _event_activities(area_ids: set[int], now: datetime, horizon: datetime) -> l
         CommunityEvent.objects.published()
         .exclude(event_type=CommunityEvent.EventType.STUDIO_HOURS)
         .filter(area_id__in=area_ids)
-        .filter(
-            Q(recurrence=none, starts_at__lte=horizon, ends_at__gt=now)
-            | (~Q(recurrence=none) & Q(starts_at__lte=horizon))
-        )
+        .filter(Q(recurrence=none, starts_at__lte=now, ends_at__gt=now) | (~Q(recurrence=none) & Q(starts_at__lte=now)))
     )
     # An occurrence that began yesterday evening can still be running now, so the expansion
     # starts a day back; overlap with the window is what decides.
     first_day = timezone.localtime(now).date() - timedelta(days=1)
-    last_day = timezone.localtime(horizon).date()
+    last_day = timezone.localtime(now).date()
     activities: list[AreaActivity] = []
     for event in events:
         duration = event.ends_at - event.starts_at
         starts = [event.starts_at] if event.recurrence == none else event.occurrences_in(first_day, last_day)
         for start in starts:
             end = start + duration
-            if start <= horizon and end > now:
+            if start <= now < end:
                 activities.append(
                     AreaActivity(
                         location_id=event.area_id,  # type: ignore[arg-type]  # filtered non null above
                         title=event.title,
                         starts_at=start,
                         ends_at=end,
+                        space_open=event.space_open,
+                        space_note=event.space_note,
                     )
                 )
     return activities
 
 
-def _reservation_activities(area_ids: set[int], now: datetime, horizon: datetime) -> list[AreaActivity]:
-    """Confirmed equipment reservations and blocks overlapping the window. The member who reserved is never read.
+def _reservation_activities(area_ids: set[int], now: datetime) -> list[AreaActivity]:
+    """Confirmed equipment reservations and blocks on now. The member who reserved is never read.
 
     A manager's block (#657) keeps the area busy too, titled "Held" so it never reads as a member's booking.
     A season reservation (#1095) is left out: a bed held for months says nothing about who is there now.
@@ -186,7 +194,7 @@ def _reservation_activities(area_ids: set[int], now: datetime, horizon: datetime
 
     reservations = (
         EquipmentReservation.objects.confirmed()
-        .filter(equipment__area_id__in=area_ids, is_season=False, starts_at__lte=horizon, ends_at__gt=now)
+        .filter(equipment__area_id__in=area_ids, is_season=False, starts_at__lte=now, ends_at__gt=now)
         .select_related("equipment")
     )
     return [
@@ -195,25 +203,25 @@ def _reservation_activities(area_ids: set[int], now: datetime, horizon: datetime
             title=f"{'Held' if reservation.is_block else 'Reserved'}: {reservation.equipment.name}",
             starts_at=reservation.starts_at,
             ends_at=reservation.ends_at,
+            space_open=reservation.space_open,
+            space_note=reservation.space_note,
         )
         for reservation in reservations
     ]
 
 
 def _status_for(location: Location, activities: list[AreaActivity], now: datetime) -> LocationStatus:
-    """Pick the light from the activities in this location and the ones it shares space with.
+    """Pick the light from what is on now in this location and the ones it shares space with.
 
-    In use beats starting soon. Of several in use, the one ending last names how long the area
-    stays busy; of several starting soon, the first to start is named.
+    One booking that closes the space makes it red, however many others leave it open; of the
+    bookings that decide, the one ending last names how long it stays that way.
     """
-    in_use = [activity for activity in activities if activity.starts_at <= now]
-    if in_use:
-        latest = max(in_use, key=lambda activity: activity.ends_at)
-        return LocationStatus(location=location, light=Light.IN_USE, activity=latest, now=now)
-    if activities:
-        first = min(activities, key=lambda activity: activity.starts_at)
-        return LocationStatus(location=location, light=Light.SOON, activity=first, now=now)
-    return LocationStatus(location=location, light=Light.FREE, activity=None, now=now)
+    if not activities:
+        return LocationStatus(location=location, light=Light.FREE, activity=None, now=now)
+    closing = [activity for activity in activities if not activity.space_open]
+    deciding = closing or activities
+    latest = max(deciding, key=lambda activity: activity.ends_at)
+    return LocationStatus(location=location, light=Light.CLOSED if closing else Light.OPEN, activity=latest, now=now)
 
 
 def guild_location_statuses(guild: Guild, now: datetime | None = None) -> list[LocationStatus]:
@@ -232,7 +240,6 @@ def guild_location_statuses(guild: Guild, now: datetime | None = None) -> list[L
     from membership.models import Location
 
     now = now or timezone.now()
-    horizon = now + SOON_WINDOW
     locations = list(
         Location.objects.active()
         .filter(guild=guild)
@@ -246,10 +253,10 @@ def guild_location_statuses(guild: Guild, now: datetime | None = None) -> list[L
     }
     area_ids = set().union(*covered.values())
     activities = [
-        *_class_activities(area_ids, now, horizon),
-        *_orientation_activities(area_ids, now, horizon),
-        *_event_activities(area_ids, now, horizon),
-        *_reservation_activities(area_ids, now, horizon),
+        *_class_activities(area_ids, now),
+        *_orientation_activities(area_ids, now),
+        *_event_activities(area_ids, now),
+        *_reservation_activities(area_ids, now),
     ]
     return [
         _status_for(

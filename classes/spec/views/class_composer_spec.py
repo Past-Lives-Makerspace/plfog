@@ -285,6 +285,8 @@ def _full_payload(category, **extra) -> dict:
         "registration_cutoff_enabled": "on",
         "registration_cutoff_hours": "36",
         "area": "",
+        "space_open": "on",
+        "space_note": "Both presses are free.",
         "add_instructor": "",
         "search_title": "Round Trip Search Title",
         "search_description": "Round Trip Search Description",
@@ -318,6 +320,7 @@ def _assert_round_trip(offering: ClassOffering, category) -> None:
     assert offering.age_guardian_note == "Guardians welcome."
     assert offering.price_cents == 8000
     assert offering.capacity == 8
+    assert (offering.space_open, offering.space_note) == (True, "Both presses are free.")
     assert offering.scheduling_model == "flexible"
     assert offering.scheduling_type == "series_package"
     assert offering.flexible_note == "We will find a time together."

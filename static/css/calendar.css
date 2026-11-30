@@ -149,6 +149,21 @@
     color: var(--hub-text);
 }
 
+/* An open booking's door on its grid chip (#512 part 4): a door, never a colour. */
+.pl-calendar-grid__chip-open {
+    display: inline-flex;
+    flex-shrink: 0;
+    margin-left: auto;
+    padding-top: 0.2em;
+    color: var(--hub-text);
+}
+
+@media (max-width: 600px) {
+    .pl-calendar-grid__chip-open {
+        display: none;
+    }
+}
+
 /* A guild page's Whose chip is its own guild, always on (#512 part 3), beside a link to the whole Calendar. */
 .pl-calendar-filter--fixed {
     cursor: default;

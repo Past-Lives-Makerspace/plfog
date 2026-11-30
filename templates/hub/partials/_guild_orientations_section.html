@@ -288,7 +288,9 @@
       {% if item.live_segments %}
       <ul class="pl-slot-admin__segments">
         {% for seg in item.live_segments %}
-        <li><strong>{{ seg.starts_at|time:"g:i A" }}–{{ seg.ends_at|time:"g:i A" }}</strong> · {{ seg.orientation_type.name }}{% for b in seg.holders %} · {{ b.member.staff_label }} · {{ b.get_status_display|lower }}{% endfor %}</li>
+        <li><strong>{{ seg.starts_at|time:"g:i A" }}–{{ seg.ends_at|time:"g:i A" }}</strong> · {{ seg.orientation_type.name }}{% for b in seg.holders %} · {{ b.member.staff_label }} · {{ b.get_status_display|lower }}{% endfor %}
+          {% include "hub/partials/_slot_space_form.html" with slot=seg %}
+        </li>
         {% endfor %}
       </ul>
       {% endif %}
@@ -314,6 +316,7 @@
       {% else %}
       {% include "components/confirm_modal.html" with confirm_id="slot-cancel-"|add:pks confirm_title="Cancel this open slot?" confirm_message="No one is booked on it yet." confirm_action_url=slot_cancel_url confirm_button_text="Cancel slot" %}
       {% endif %}
+      {% include "hub/partials/_slot_space_form.html" with slot=item %}
     </div>
     {% endif %}
     {% endwith %}
@@ -356,6 +359,7 @@
           <div>{% include "components/form_field.html" with field=slot_form.orienter field_hint_off=True %}</div>
         </div>
         {% endif %}
+        <div x-show="style === 'fixed'">{% include "components/space_open_fields.html" with open_field=slot_form.space_open note_field=slot_form.space_note compact=True %}</div>
         <p class="pl-hours-row__hint" x-show="style === 'open'">Members pick an orientation and any 15 minute start that fits inside this window. Each booking takes that time off the window.</p>
         <div class="pl-oneoff__actions">
           <button type="button" class="hub-btn hub-btn--sm hub-btn--ghost" @click="showAddSlot = false">Cancel</button>

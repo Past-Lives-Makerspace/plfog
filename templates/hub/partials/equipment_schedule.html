@@ -73,6 +73,7 @@ on day taps, week arrows, bookings, and cancels, so every list stays fresh.
         <span class="pl-equip-slot__label">{{ segment.reservation.member.display_name }} · Awaiting approval</span>
         {% else %}
         <span class="pl-equip-slot__label">{{ segment.reservation.member.display_name }}{% if segment.reservation.purpose %} · {{ segment.reservation.purpose }}{% endif %}</span>
+        {% include "components/space_open_line.html" with item=segment.reservation %}
         {% endif %}
       </li>
       {% empty %}
@@ -134,6 +135,7 @@ on day taps, week arrows, bookings, and cancels, so every list stays fresh.
           <input type="text" name="purpose" maxlength="140" placeholder="e.g. Longarm quilting">
         </label>
       </div>
+      {% include "components/space_open_fields.html" with open_field=space_fields.space_open note_field=space_fields.space_note %}
       {% if equipment.is_hourly %}
       {# With credit here (#787) the line goes on to what it covers and what is left to pay, or that it covers it all. #}
       <p class="pl-equip-book__total" data-reserve-total>Total: <strong x-text="picked() ? picked().total : ''"></strong>{% if credit_minutes %}<template x-if="picked() && picked().credit"><span data-reserve-credit> · <span x-text="picked().credit"></span> · <strong x-text="covered() ? 'Covered by your credit' : 'You pay ' + picked().pay"></strong></span></template>{% endif %}</p>
