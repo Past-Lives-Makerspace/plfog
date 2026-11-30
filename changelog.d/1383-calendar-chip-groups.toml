@@ -1,0 +1,18 @@
+bump = "minor"
+date = "2026-11-29"
+audience = ["members"]
+feature = "calendar.events"
+guidance = "shots"
+target = "calendar.filters"
+title = "Filter the Calendar by guild and by kind"
+changes = [
+  "The Calendar's filter chips are in two groups. Whose has one chip per guild, plus Makerspace for things no guild runs. What has Events, Classes, Orientations and Reservations.",
+  "A guild's chip now covers its own events too, so ticking Printmaking shows its events, classes, orientations and reservations together.",
+  "Something shows when both its Whose chip and its What chip are on. Your saved filters reset once with this change.",
+]
+
+[[shots]]
+caption = "Tap a guild under Whose to hide or show everything it runs: its events, classes, orientations and reservations."
+
+[[shots]]
+caption = "Tap a kind under What, like Events, to hide or show it for every guild at once."

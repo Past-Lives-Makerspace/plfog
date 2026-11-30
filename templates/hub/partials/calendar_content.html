@@ -36,19 +36,18 @@
         </div>
         <div class="pl-calendar-grid__day-chips">
             {% for event in day.events %}
-            {% with src=event.source_key %}
+            {% calendar_chip event calendar_kinds as chip %}
             <button type="button"
                     class="pl-calendar-grid__chip{% if event.is_in_progress %} pl-calendar-grid__chip--live{% endif %}"
-                    x-show="isActive('{{ src }}'){% if forloop.counter > 3 %} && expanded{% endif %}"
+                    x-show="{{ chip.is_active_call }}{% if forloop.counter > 3 %} && expanded{% endif %}"
                     @click="focusEvent({{ event.pk }})"
                     @mouseenter="hoverEvent({{ event.pk }})" @mouseleave="unhoverEvent({{ event.pk }})"
-                    style="--chip-color: {{ source_colors|get_item:src|default:'#888888' }};"
+                    style="--chip-color: {{ source_colors|get_item:chip.colour|default:'#888888' }};"
                     title="{{ event.title|strip_date_suffix }}{% if event.is_in_progress %} (in progress){% endif %}">
                 {% if calendar_kinds %}{% include "hub/partials/_calendar_kind_icon.html" with kind=event|calendar_kind %}{% endif %}
                 {% if not event.all_day %}<span class="pl-calendar-grid__chip-time">{% if chip_time_format %}{{ event.start_dt|date:chip_time_format }}{% else %}{{ event.start_dt|date:"g:ia" }}{% endif %}</span>{% endif %}
                 <span class="pl-calendar-grid__chip-title">{{ event.chip_title|default:event.title|strip_date_suffix }}</span>
             </button>
-            {% endwith %}
             {% endfor %}
             {% if day.events|length > 3 %}
             <button type="button"
@@ -95,18 +94,17 @@
         </div>
         <div class="pl-calendar-grid__day-chips pl-calendar-grid__day-chips--compact">
             {% for event in day.events %}
-            {% with src=event.source_key %}
+            {% calendar_chip event calendar_kinds as chip %}
             <button type="button"
                     class="pl-calendar-grid__chip{% if event.is_in_progress %} pl-calendar-grid__chip--live{% endif %}"
-                    x-show="isActive('{{ src }}'){% if forloop.counter > 2 %} && expanded{% endif %}"
+                    x-show="{{ chip.is_active_call }}{% if forloop.counter > 2 %} && expanded{% endif %}"
                     @click="focusEvent({{ event.pk }})"
                     @mouseenter="hoverEvent({{ event.pk }})" @mouseleave="unhoverEvent({{ event.pk }})"
-                    style="--chip-color: {{ source_colors|get_item:src|default:'#888888' }};"
+                    style="--chip-color: {{ source_colors|get_item:chip.colour|default:'#888888' }};"
                     title="{{ event.title|strip_date_suffix }}{% if event.is_in_progress %} (in progress){% endif %}">
                 {% if calendar_kinds %}{% include "hub/partials/_calendar_kind_icon.html" with kind=event|calendar_kind %}{% endif %}
                 <span class="pl-calendar-grid__chip-title">{{ event.chip_title|default:event.title|strip_date_suffix }}</span>
             </button>
-            {% endwith %}
             {% endfor %}
             {% if day.events|length > 2 %}
             <button type="button"

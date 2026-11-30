@@ -13,6 +13,7 @@ if TYPE_CHECKING:
     from django.db.models import QuerySet
 
     from classes.models import ClassOffering
+    from hub.calendar_entries import CalendarChip
     from membership.models import Guild, Member
 
 register = template.Library()
@@ -197,6 +198,18 @@ def calendar_kind(event: Any) -> str:
     from hub.calendar_entries import KIND_BY_SOURCE
 
     return str(KIND_BY_SOURCE[event.source].label)
+
+
+@register.simple_tag
+def calendar_chip(event: Any, calendar_tab: bool) -> CalendarChip:
+    """The legend chips ``event`` answers to: whose, what and Google on the Calendar tab (#512), else its source_key.
+
+    A tag, not a filter: the calendars that never set ``calendar_kinds`` pass it unset, which a
+    filter argument refuses and a tag argument reads as blank.
+    """
+    from hub.calendar_entries import CalendarChip
+
+    return CalendarChip.on_calendar_tab(event) if calendar_tab else CalendarChip.single(event)
 
 
 @register.filter

@@ -86,6 +86,11 @@ def _filters_block(content: bytes) -> bytes:
     return match.group()
 
 
+def _calendar_tab_chip_row(content: bytes) -> bytes:
+    """The Calendar tab's Whose, What and Google chip groups (#512), up to the grid."""
+    return content.split(b"pl-calendar-filters--grouped", 1)[1].split(b"pl-calendar-events-area", 1)[0]
+
+
 def describe_calendar_inclusion():
     def it_includes_an_in_window_event_on_the_community_calendar():
         now = timezone.now()
@@ -327,7 +332,7 @@ def describe_legend_fallback():
 
 
 def describe_visibility_wiring():
-    def it_renders_the_events_fallback_chip_for_an_unmapped_event(client: Client):
+    def it_files_an_unmapped_event_under_makerspace_and_events(client: Client):
         _login(client, "vis1")
         now = timezone.now()
         CommunityEventFactory(
@@ -337,10 +342,11 @@ def describe_visibility_wiring():
             ends_at=now + timedelta(days=3, hours=2),
         )
         resp = client.get(reverse("hub_community_calendar"))
-        filters = _filters_block(resp.content)
-        assert b"toggleFilter('community')" in filters  # the fallback toggle is wired
-        assert b"Events" in filters  # relabeled chip
-        assert b"Community events" not in filters  # old label is gone
+        filters = _calendar_tab_chip_row(resp.content)
+        # The Whose and What groups (#512) cover it, so the old "Events" fallback chip is gone.
+        assert b"toggleFilter('makerspace')" in filters
+        assert b"toggleFilter('event')" in filters
+        assert b"toggleFilter('community')" not in filters
 
     def it_renders_no_community_chip_when_every_event_maps_to_a_feed(client: Client):
         _login(client, "vis3")
@@ -354,9 +360,9 @@ def describe_visibility_wiring():
             google_calendar_target=CommunityEvent.GoogleCalendarTarget.PUBLIC,
         )
         resp = client.get(reverse("hub_community_calendar"))
-        filters = _filters_block(resp.content)
+        filters = _calendar_tab_chip_row(resp.content)
         assert b"toggleFilter('community')" not in filters
-        assert f"feed-{feed.pk}".encode() in filters  # the event toggles with the feed chip
+        assert f"toggleFilter('feed-{feed.pk}')".encode() in filters  # the event also toggles with the feed chip
         assert b"Public Calendar" in filters
 
     def it_wires_the_community_source_on_a_guild_calendar(client: Client):
@@ -439,9 +445,9 @@ def describe_guild_colored_classes():
         ctx = _get_calendar_context(_calendar_request())
         assert guild in ctx["legend_guilds"]
 
-    def it_omits_a_guild_that_only_has_a_community_event():
+    def it_lists_a_guild_that_only_has_a_community_event():
         now = timezone.now()
-        guild = GuildFactory(calendar_url="")
+        guild = GuildFactory(calendar_url="", calendar_color="#8b5cf6")
         CommunityEventFactory(
             guild=guild,
             title="Guild Social",
@@ -449,11 +455,10 @@ def describe_guild_colored_classes():
             ends_at=now + timedelta(days=5, hours=2),
         )
         ctx = _get_calendar_context(_calendar_request())
-        # The community entry rides the grid, but a community source never earns a guild
-        # legend toggle (that would be a dead toggle controlling nothing).
+        # A guild's own event earns and toggles with its Whose chip (#512 part 2).
         assert "Guild Social" in [getattr(e, "title", "") for e in ctx["month_events"]]
-        assert guild not in ctx["legend_guilds"]
-        assert str(guild.pk) not in ctx["source_colors"]
+        assert guild in ctx["legend_guilds"]
+        assert ctx["source_colors"][str(guild.pk)] == "#8b5cf6"
 
     def it_flags_has_ungrouped_classes_for_a_class_with_no_guild():
         _class_event(None)
