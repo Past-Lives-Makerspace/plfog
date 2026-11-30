@@ -298,6 +298,10 @@ class GuildEditForm(forms.ModelForm):
             "faq_label": "FAQ / info section heading",
         }
         help_texts = {
+            "donate_url": (
+                "A Stripe payment link (buy.stripe.com or donate.stripe.com). In Stripe, create a Payment Link, "
+                'choose "customer chooses amount", and paste the link here. Shown as a Donate button on your guild page.'
+            ),
             "essential_rules": "Shown on your printable flyer. Keep it to a few short lines.",
             "banner_image": "Shown at the top of the guild page. Max 5 MB.",
             "faq_label": "The heading shown above this guild's FAQ / info section — e.g. 'Ceramics Info'. Defaults to 'FAQ'.",
@@ -339,6 +343,22 @@ class GuildEditForm(forms.ModelForm):
     def clean_wishlist(self) -> str:
         """The Markdown wishlist, refused when over the rich text size limit."""
         return limit_rich_text(self.cleaned_data.get("wishlist") or "")
+
+    #: The field error for a new or changed donate link that is not a Stripe payment link (#1386).
+    DONATE_LINK_ERROR = (
+        "Use a Stripe payment link: one starting with https://buy.stripe.com/ or https://donate.stripe.com/."
+    )
+
+    def clean_donate_url(self) -> str:
+        """The donate link, refused when a new or changed value is not a Stripe payment link.
+
+        A link already saved is kept as it is (Printmaking's Venmo link, saved before #1386),
+        so a guild that never touches the field keeps saving.
+        """
+        url = self.cleaned_data.get("donate_url") or ""
+        if url and url != self.instance.donate_url and not Guild.is_stripe_donate_link(url):
+            raise forms.ValidationError(self.DONATE_LINK_ERROR)
+        return url
 
     def clean_faq_label(self) -> str:
         # A blank label falls back to the default heading rather than an empty string,

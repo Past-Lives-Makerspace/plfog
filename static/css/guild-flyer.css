@@ -1,7 +1,8 @@
 /* guild-flyer.css — standalone print flyer for a single guild.
    Forced light / on-brand palette (print is always light, so this reads no
    theme tokens): white page, navy #092E4C headings, gold #EEB44B accent.
-   Loaded only by templates/hub/guild_flyer.html (no member chrome). */
+   Loaded only by templates/hub/guild_flyer.html (no member chrome) and the donate
+   flyer that extends it, hub/guild_donate_flyer.html (#1386). */
 
 @page {
   size: letter;
@@ -210,6 +211,43 @@
   text-align: center;
 }
 
+/* The donate flyer (#1386): the ask, one large QR and the link, centred under the header. */
+.pl-flyer__donate {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 1.5rem 0;
+  text-align: center;
+}
+
+.pl-flyer__donate-ask {
+  margin: 0 0 1.5rem;
+  font-family: "Playfair Display", serif;
+  font-size: 2.25rem;
+  font-weight: 800;
+  line-height: 1.15;
+  color: #092e4c;
+}
+
+.pl-flyer__qr--donate {
+  width: 4.5in;
+  height: 4.5in;
+  max-width: 100%;
+}
+
+.pl-flyer__donate-caption {
+  margin: 1.5rem 0 0.5rem;
+  font-size: 1.125rem;
+  font-weight: 700;
+  color: #1d1e1e;
+}
+
+.pl-flyer__donate-url {
+  font-size: 1rem;
+}
+
 @media print {
   .no-print {
     display: none !important;
@@ -235,5 +273,10 @@
   }
   .pl-flyer__name {
     font-size: 2rem;
+  }
+  .pl-flyer__qr--donate {
+    width: 100%;
+    height: auto;
+    aspect-ratio: 1;
   }
 }

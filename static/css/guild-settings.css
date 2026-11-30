@@ -45,3 +45,7 @@
 .pl-guild-email-card { padding: 1.5rem; }
 .pl-guild-email-card__title { margin: 0 0 0.5rem; }
 .pl-guild-email-card__lead { font-size: 0.875rem; margin: 0; }
+
+/* Share & Print's Donate block (#1386): set off from the vanity link and guild QR above it. */
+.pl-guild-donate-share { margin-top: 1.5rem; padding-top: 1.5rem; border-top: 1px solid var(--hub-border); }
+.pl-guild-donate-share__empty { font-size: 0.8125rem; margin: 0; }
