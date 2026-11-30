@@ -1,0 +1,11 @@
+bump = "minor"
+date = "2026-11-30"
+audience = ["members", "guild-staff"]
+feature = "guild.page"
+guidance = "link"
+title = "Donate to a guild, and print a donate flyer"
+changes = [
+  "A guild with a donate link now shows a Donate button on its guild page, on every tab.",
+  "Guild leads and staff can print a one page donate flyer with a big QR code, or download the QR code, from Guild Settings.",
+  "The donate link must be a Stripe payment link. Guild Settings explains how to make one where the donor picks the amount.",
+]
