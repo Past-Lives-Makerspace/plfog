@@ -23,6 +23,19 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
+            <!-- Android App Links (#1242): a tapped https://members.pastlives.space link opens in
+                 the app. autoVerify checks /.well-known/assetlinks.json on that host at install;
+                 until it lists the Play signing key, links keep opening in the browser. The
+                 filter takes every path, since excluding some needs API 35; MainActivity hands
+                 the paths that must finish in the browser (sign in callbacks, Stripe returns)
+                 back to it. -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="members.pastlives.space" />
+            </intent-filter>
+
         </activity>
 
         <provider
@@ -48,6 +61,16 @@
             android:name="io.capawesome.capacitorjs.plugins.firebase.messaging.MessagingService"
             tools:node="remove" />
     </application>
+
+    <!-- MainActivity looks up the browser to hand an excluded link back to; since API 30 an app
+         sees only the packages it declares here. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="https" />
+        </intent>
+    </queries>
 
     <!-- Permissions -->
 

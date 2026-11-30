@@ -17,6 +17,13 @@ urlpatterns = [
     path("robots.txt", views.robots_txt, name="robots_txt"),
     # This host's sitemap (#1259), listed in its robots.txt
     path("sitemap.xml", views.sitemap_xml, name="sitemap_xml"),
+    # Android App Links and iOS Universal Links: which app may open this site's links (#1242)
+    path(".well-known/assetlinks.json", views.assetlinks_json, name="assetlinks_json"),
+    path(
+        ".well-known/apple-app-site-association",
+        views.apple_app_site_association,
+        name="apple_app_site_association",
+    ),
     # Home page
     path("", views.home, name="home"),
     # Short, human-typable vanity share URL → 302 to the public guest guild page.

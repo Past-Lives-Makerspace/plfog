@@ -13,6 +13,19 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
         SceneDelegateProxy.shared.scene(scene, willConnectTo: session, options: connectionOptions)
+
+        // A Universal Link that launched the app. The bridge has not loaded its first page yet, so
+        // wait for its first viewDidAppear, the same moment Capacitor's proxy replays these.
+        let links = connectionOptions.userActivities.compactMap(Self.universalLink)
+        if let link = links.last {
+            var token: NSObjectProtocol?
+            token = NotificationCenter.default.addObserver(forName: .capacitorViewDidAppear, object: nil, queue: .main) { [weak self] _ in
+                if let token {
+                    NotificationCenter.default.removeObserver(token)
+                }
+                self?.show(link)
+            }
+        }
     }
 
     // Under scenes UIKit delivers opened URLs and universal links here, not to the app delegate.
@@ -22,5 +35,32 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
         SceneDelegateProxy.shared.scene(scene, continue: userActivity)
+        if let link = Self.universalLink(userActivity) {
+            show(link)
+        }
+    }
+
+    // A tapped https://members.pastlives.space link (#1242). iOS only hands over the paths
+    // /.well-known/apple-app-site-association gives this app (core/app_links.py), so the sign in
+    // callbacks and Stripe returns it excludes never arrive here; this check refuses anything
+    // that is not the app's own server, whatever the association file says.
+    private static func universalLink(_ activity: NSUserActivity) -> URL? {
+        guard activity.activityType == NSUserActivityTypeBrowsingWeb,
+              let url = activity.webpageURL,
+              url.scheme?.lowercased() == "https",
+              url.host?.lowercased() == "members.pastlives.space",
+              url.user == nil,
+              url.port == nil || url.port == 443 else {
+            return nil
+        }
+        return url
+    }
+
+    private func show(_ url: URL) {
+        guard let bridgeViewController = window?.rootViewController as? CAPBridgeViewController else {
+            return
+        }
+        bridgeViewController.loadViewIfNeeded()
+        bridgeViewController.webView?.load(URLRequest(url: url))
     }
 }
