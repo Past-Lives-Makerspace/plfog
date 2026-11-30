@@ -166,9 +166,9 @@
     </div>
 
     {# ── Filter toggles: Whose, What and Google (#512) ── #}
-    <div class="pl-calendar-filters pl-calendar-filters--grouped" data-help-key="calendar.filter">
+    <div class="pl-calendar-filters pl-calendar-filters--grouped" data-help-key="calendar.filter" data-guidance-target="calendar.filters">
         {% if legend_guilds or has_makerspace_items %}
-        <div class="pl-calendar-filter-group" role="group" aria-label="Whose">
+        <div class="pl-calendar-filter-group" role="group" aria-label="Whose" data-guidance-target="calendar.whose">
             <span class="pl-calendar-filter-group__label">Whose</span>
             <div class="pl-calendar-filter-group__chips">
                 {% for guild in legend_guilds %}
@@ -198,7 +198,7 @@
             </div>
         </div>
         {% endif %}
-        <div class="pl-calendar-filter-group" role="group" aria-label="What">
+        <div class="pl-calendar-filter-group" role="group" aria-label="What" data-guidance-target="calendar.what">
             <span class="pl-calendar-filter-group__label">What</span>
             <div class="pl-calendar-filter-group__chips">
                 {% for kind, label in what_chips %}
