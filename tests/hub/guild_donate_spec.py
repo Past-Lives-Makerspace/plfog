@@ -260,7 +260,7 @@ def describe_guild_page_donate_button():
         body = client.get(reverse("hub_guild_detail", args=[guild.slug])).content.decode()
         actions = body.split('class="pl-guild-statbar__actions"', 1)[1].split('<nav role="tablist"', 1)[0]
         assert (
-            f'<a href="{STRIPE_LINK}" class="pl-btn pl-btn--secondary" target="_blank" rel="noopener noreferrer" data-guild-donate>'
+            f'<a href="{STRIPE_LINK}" class="pl-btn pl-btn--secondary" target="_blank" rel="noopener noreferrer" data-guild-donate data-guidance-target="guild.donate">'
             in actions
         )
 
