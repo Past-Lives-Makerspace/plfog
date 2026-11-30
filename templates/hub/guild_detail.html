@@ -466,7 +466,7 @@
 {% endif %}
 
 <div x-show="section === 'schedule'" x-cloak>
-    {# Calendar first — the guild's classes + orientation slots show as entries on it. #}
+    {# Calendar first: the Calendar filtered to this guild, its events, classes, booked orientations and reservations (#512). #}
     {% include "hub/partials/guild_calendar_app.html" with cal=calendar guild=guild %}
 
     {% if show_orientation and not orientation_all_done %}
