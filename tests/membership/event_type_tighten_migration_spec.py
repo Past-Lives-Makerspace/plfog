@@ -1,4 +1,4 @@
-"""#512 part 6, step 2: membership 0298 renames any "community" straggler and holds the type to "event".
+"""#512 part 6, step 2: membership 0298 holds CommunityEvent.event_type to "event", both ways.
 
 The spec steps membership back to 0297 (step 1's schema, which still accepts "community") with the real
 migration executor and forward again.
@@ -45,13 +45,11 @@ def _event(apps: Any, title: str, event_type: str) -> Any:
 
 
 def describe_0298():
-    def it_renames_a_row_written_mid_deploy_and_refuses_the_old_value_after(step_one_apps: Any):
-        straggler = _event(step_one_apps, "Zq Written Mid Deploy", "community")
+    def it_refuses_the_old_value_after(step_one_apps: Any):
         new_apps = _migrate(AFTER)
-        events = new_apps.get_model("membership", "CommunityEvent").objects
-        assert events.get(pk=straggler.pk).event_type == "event"
         with pytest.raises(IntegrityError), transaction.atomic():
             _event(new_apps, "Zq Old Value", "community")
+        assert _event(new_apps, "Zq New Value", "event").event_type == "event"
 
     def it_goes_back_to_step_one_with_every_row_still_event(step_one_apps: Any):
         _migrate(AFTER)
@@ -61,3 +59,7 @@ def describe_0298():
         events = back.get_model("membership", "CommunityEvent").objects
         assert events.get(pk=event.pk).event_type == "event"
         assert events.get(pk=late.pk).event_type == "community"
+        # Going forward again with a "community" row left stops loudly rather than serving it.
+        with pytest.raises(IntegrityError):
+            _migrate(AFTER)
+        events.filter(pk=late.pk).delete()
