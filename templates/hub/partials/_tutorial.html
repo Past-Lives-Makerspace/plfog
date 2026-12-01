@@ -7,10 +7,11 @@ and `open(n)`; this partial only reads them, so the page's own Start the Tutoria
 The confirm shows on the last step alone, after Back: a form posting to confirm_url, whose button
 reads confirm_label and carries confirm_guidance as its guidance target, with confirm_note under the
 row. A member who already holds the permission (holder) sees a link to holder_url reading
-holder_label there instead, and no note.
+holder_label there instead, and no note. A page that has paused its confirm (closed) shows a disabled
+button reading closed_label in its place, with closed_note under the row.
 
 Context: steps, confirm_url, confirm_label, confirm_guidance, confirm_note, holder, holder_url,
-holder_label.
+holder_label, and optionally closed, closed_label, closed_note.
 {% endcomment %}
 {% with last=steps|length %}
 <div class="pl-wizard pl-tutorial" x-show="tutorial" x-cloak data-tutorial>
@@ -40,6 +41,8 @@ holder_label.
         <button type="button" class="pl-btn pl-btn--primary" x-show="step < {{ last }}" @click="open(step + 1)" data-tutorial-next>Next</button>
         {% if holder %}
         <a class="pl-btn pl-btn--primary" href="{{ holder_url }}" x-show="step === {{ last }}" data-tutorial-holder>{{ holder_label }}</a>
+        {% elif closed %}
+        <button type="button" class="pl-btn pl-btn--primary" disabled x-show="step === {{ last }}" data-guidance-target="{{ confirm_guidance }}" data-tutorial-closed>{{ closed_label }}</button>
         {% else %}
         <form method="post" action="{{ confirm_url }}" class="pl-tutorial__confirm" x-show="step === {{ last }}" data-tutorial-confirm>
             {% csrf_token %}
@@ -47,6 +50,6 @@ holder_label.
         </form>
         {% endif %}
     </div>
-    {% if not holder %}<p class="pl-tutorial-step__note" x-show="step === {{ last }}">{{ confirm_note }}</p>{% endif %}
+    {% if not holder %}<p class="pl-tutorial-step__note" x-show="step === {{ last }}">{% if closed %}{{ closed_note }}{% else %}{{ confirm_note }}{% endif %}</p>{% endif %}
 </div>
 {% endwith %}
