@@ -109,8 +109,9 @@ def describe_the_seam():
     def it_posts_nothing_for_a_kind_off_the_allowlist(django_capture_on_commit_callbacks):
         _turn_on()
         route = respx.post(_WEBHOOK).mock(return_value=httpx.Response(204))
+        actor = User.objects.create_user(username="quiet")
         with django_capture_on_commit_callbacks(execute=True) as callbacks:
-            SiteActivity.log(SiteActivity.Kind.LOGIN, actor=User.objects.create_user(username="quiet"))
+            SiteActivity.log(SiteActivity.Kind.LOGIN, actor=actor)
         assert callbacks == []
         assert not route.called
 

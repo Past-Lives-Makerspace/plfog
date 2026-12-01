@@ -146,10 +146,8 @@ def apply_paid_class_session(registration_id: int | str, session: dict[str, Any]
     send_admin_registration_notification(registration)
     from classes.services.mailchimp_subscribe import subscribe_registration
 
-    # Subscribe BEFORE account creation: derive_tags decides `first-time-student`
-    # by asking whether this email is already a known member, and
-    # ensure_account_for_registration is what makes it one. The profile opt-in
-    # stamp is mirrored afterwards, inside that call.
+    # Subscribe before account creation; the profile opt-in stamp is mirrored
+    # afterwards, inside ensure_account_for_registration.
     subscribe_registration(registration)
     from core.services.guest_account import ensure_account_for_registration
 

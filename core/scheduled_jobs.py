@@ -396,6 +396,17 @@ SCHEDULED_JOBS: list[ScheduledJob] = [
         cadence=Cadence.DAILY,
     ),
     ScheduledJob(
+        key="start_mailchimp_series",
+        name="Mailchimp email series",
+        description=(
+            "Tags first time students in Mailchimp the day after their class, so the Class Takers "
+            "series starts. Only contacts already on the Mailchimp list, and never twice."
+        ),
+        command="start_mailchimp_series",
+        schedule_label="Daily ~6 AM",
+        cadence=Cadence.DAILY,
+    ),
+    ScheduledJob(
         key="refresh_class_states",
         name="Class states",
         description=("Moves each class between Scheduled, Between runs and Retired as its dates pass."),

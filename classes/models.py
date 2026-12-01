@@ -2884,6 +2884,15 @@ class ClassOffering(HeroCropMixin, models.Model):
         )
         self._notify_refund_authority_if_instructor_cancelled(actor)
         self.sync_eventbrite_listing()
+        self._queue_mailchimp_tag_syncs()
+
+    def _queue_mailchimp_tag_syncs(self) -> None:
+        """A cancelled class stops counting as a booking, so each confirmed registrant's series tags change (#1396)."""
+        from core.mailchimp_tags import queue_tag_sync
+
+        emails = self.registrations.filter(status=Registration.Status.CONFIRMED).values_list("email", flat=True)
+        for email in sorted({email.lower() for email in emails}):
+            queue_tag_sync(email)
 
     def cancellation_notice_context(self) -> dict[str, str]:
         """The ``class_cancelled`` email's context for this cancelled class, its saved reason included."""
@@ -7028,6 +7037,19 @@ class Registration(models.Model):
             self.link_member_by_email()
         self._dispatch_status_notification(creating, prior_status)
         self._queue_eventbrite_quantity_push(prior_status, prior_class_id)
+        self._queue_mailchimp_tag_sync(prior_status)
+
+    def _queue_mailchimp_tag_sync(self, prior_status: str | None) -> None:
+        """A booking that starts or stops counting changes the registrant's Mailchimp series tags (#1396).
+
+        Only a confirmed registration is a class booking. A move keeps it confirmed and changes no
+        tag; the daily job reads the class date when it runs.
+        """
+        if (self.status == self.Status.CONFIRMED) == (prior_status == self.Status.CONFIRMED):
+            return
+        from core.mailchimp_tags import queue_tag_sync
+
+        queue_tag_sync(self.email)
 
     def _queue_eventbrite_quantity_push(self, prior_status: str | None, prior_class_id: int | None) -> None:
         """After commit, re-push the Eventbrite ticket quantity of each class whose free seats changed.

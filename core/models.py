@@ -4468,6 +4468,39 @@ class FeedbackCommentPhoto(ThreadPhoto):
         return f"Photo {self.pk} on comment {self.comment_id}"
 
 
+class MailchimpSeriesEntryQuerySet(models.QuerySet["MailchimpSeriesEntry"]):
+    def entered(self, email: str) -> set[str]:
+        """The series this address has already entered (``MailchimpSeriesEntry.Series`` values)."""
+        return set(self.filter(email=email.lower()).values_list("series", flat=True))
+
+
+class MailchimpSeriesEntry(models.Model):
+    """A contact entered a Mailchimp email series: its start tag went out, so it never goes out again (#1396).
+
+    Written by ``core.mailchimp_tags`` only after Mailchimp accepted the start tag. A cancel, a
+    rebook, a second run of the daily job or a repeated task finds the row and sends no start tag.
+    """
+
+    class Series(models.TextChoices):
+        CLASS_TAKERS = "class_takers", "Class Takers"
+        TOUR_TAKERS = "tour_takers", "Tour Takers"
+
+    email = models.EmailField(help_text="The contact's address, lowercased: the Mailchimp contact this entry is for.")
+    series = models.CharField(max_length=20, choices=Series.choices, help_text="The email series the contact entered.")
+    entered_at = models.DateTimeField(
+        auto_now_add=True, help_text="When Mailchimp accepted the series start tag for this contact."
+    )
+
+    objects = MailchimpSeriesEntryQuerySet.as_manager()
+
+    class Meta:
+        verbose_name_plural = "Mailchimp series entries"
+        constraints = [models.UniqueConstraint(fields=["email", "series"], name="uq_mc_series_entry")]
+
+    def __str__(self) -> str:
+        return f"{self.email} entered {self.get_series_display()}"
+
+
 # ── TEMPORARY — remove on/after 2026-08-10 ─────────────────────────────────────
 # Copy-review gallery anonymous comments. A throwaway review aid, NOT a
 # member-facing feature. See docs/superpowers/plans/2026-07-27-copy-review-comments.md.

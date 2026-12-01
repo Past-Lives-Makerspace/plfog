@@ -89,6 +89,11 @@ def _leave_active(member: Member, status: str) -> None:
     member.save()
 
 
+def _sweeps(callbacks: list) -> list:
+    """The orientation sweep Member.save schedules, apart from its other after commit work (#1396's Mailchimp sync)."""
+    return [cb for cb in callbacks if getattr(cb, "__qualname__", "").startswith("Member.save.")]
+
+
 def describe_orientor_ids():
     def it_counts_an_active_lead_and_staff_and_drops_anyone_not_active():
         lead = MemberFactory()
@@ -233,7 +238,7 @@ def describe_a_member_leaving_active():
         with django_capture_on_commit_callbacks() as callbacks:
             _leave_active(orientor, Member.Status.FORMER)
             assert OrientationAvailability.objects.filter(pk=rule.pk).exists()
-        assert len(callbacks) == 1
+        assert len(_sweeps(callbacks)) == 1
 
     def it_keeps_the_status_change_when_the_sweep_fails(django_capture_on_commit_callbacks):
         orientor = MemberFactory()
@@ -254,7 +259,7 @@ def describe_a_member_leaving_active():
         with django_capture_on_commit_callbacks() as scheduled:
             written.status = Member.Status.FORMER
             written.save(update_fields=["status"])
-        assert len(scheduled) == 1
+        assert len(_sweeps(scheduled)) == 1
 
     def it_keeps_everything_on_an_ordinary_save(django_capture_on_commit_callbacks):
         orientor = MemberFactory()

@@ -72,6 +72,7 @@ _DISPATCHER_DAILY = {
     "sync_discord_roles",
     "sync_all_sources",
     "retire_stale_orientor_hours",
+    "start_mailchimp_series",
     "refresh_class_states",
     "generate_orientation_slots",
     "sweep_stale_refunds",

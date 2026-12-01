@@ -648,10 +648,14 @@ def describe_refunds_queued_with_the_cancel():
             seen.append((connection.in_atomic_block, status))
 
         with django_capture_on_commit_callbacks(execute=False) as callbacks:
-            with patch("core.tasks.enqueue_in_transaction", side_effect=record):
+            with (
+                patch("core.tasks.enqueue_in_transaction", side_effect=record),
+                patch("core.mailchimp_tags.queue_tag_sync"),
+            ):
                 assert offering.cancel_for_minimum(timezone.now()) is True
         assert seen == [(True, ClassOffering.Status.CANCELLED)] * 2
-        # The one callback is the activity log's post of the cancel (#1330), never a refund.
+        # The one callback is the activity log's post of the cancel (#1330), never a refund
+        # (the registrants' Mailchimp tag syncs, #1396, are patched out above).
         assert len(callbacks) == 1
 
     def it_leaves_the_class_live_when_a_refund_cannot_be_queued(mock_create):

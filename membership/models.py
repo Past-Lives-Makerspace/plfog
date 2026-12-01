@@ -2614,6 +2614,13 @@ class Member(models.Model):
             not self._state.adding and self._loaded_status == self.Status.ACTIVE and self.status != self.Status.ACTIVE
         )
         writes_status = kwargs.get("update_fields") is None or "status" in kwargs["update_fields"]
+        # Only Active, Former and Suspended move a Mailchimp series tag (#1396); a guest or an invite does not.
+        tagged = {self.Status.ACTIVE, self.Status.FORMER, self.Status.SUSPENDED}
+        status_changed = (
+            writes_status
+            and (self._state.adding or self._loaded_status != self.status)
+            and (self._loaded_status in tagged or self.status in tagged)
+        )
         granted_teaching = self._granting_teaching(kwargs.get("update_fields"))
         if granted_teaching:
             # Every new instructor gets a personal discount code (#1065), in one transaction with
@@ -2634,6 +2641,12 @@ class Member(models.Model):
         self._loaded_teaching = self.instructor_oriented_at is not None
         if turning_former:
             DiscordRemoval.objects.queue_for_former(self)
+        if status_changed:
+            # Joining, leaving and coming back change this person's Mailchimp series tags.
+            from core.mailchimp_tags import sync_member_mailchimp_tags
+            from core.tasks import enqueue_on_commit
+
+            enqueue_on_commit(sync_member_mailchimp_tags, self.pk)
         if left_active and writes_status:
             # Only an Active member runs orientations (#1129): their open times go in every guild
             # and on every tool once the status change commits. Robust, so a failing sweep never
