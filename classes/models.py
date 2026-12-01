@@ -2884,6 +2884,15 @@ class ClassOffering(HeroCropMixin, models.Model):
         )
         self._notify_refund_authority_if_instructor_cancelled(actor)
         self.sync_eventbrite_listing()
+        self._queue_mailchimp_tag_syncs()
+
+    def _queue_mailchimp_tag_syncs(self) -> None:
+        """A cancelled class stops counting as a booking, so each confirmed registrant's series tags change (#1396)."""
+        from core.mailchimp_tags import queue_tag_sync
+
+        emails = self.registrations.filter(status=Registration.Status.CONFIRMED).values_list("email", flat=True)
+        for email in sorted({email.lower() for email in emails}):
+            queue_tag_sync(email)
 
     def cancellation_notice_context(self) -> dict[str, str]:
         """The ``class_cancelled`` email's context for this cancelled class, its saved reason included."""

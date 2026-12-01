@@ -1,7 +1,7 @@
 """BDD specs for the Mailchimp series tags (#1396): core.mailchimp_tags and the saves that queue it.
 
 Mailchimp HTTP is patched (``requests.post``); nothing reaches the real API. The clock is frozen
-on a day after ``SERIES_START_FROM`` so every spec passes on every day it runs.
+and the launch migration's applied time is pinned before it, so every spec passes on every day it runs.
 """
 
 from __future__ import annotations
@@ -15,12 +15,14 @@ from unittest.mock import MagicMock, patch
 import pytest
 import requests
 from django.core.management import call_command
+from django.db.migrations.recorder import MigrationRecorder
 from django.utils import timezone
 
 from classes.factories import ClassOfferingFactory, ClassSessionFactory, RegistrationFactory
 from classes.models import ClassOffering, Registration
 from core.integrations.mailchimp import TagWrite
 from core.mailchimp_tags import (
+    LAUNCH_MIGRATION,
     MAX_ATTEMPTS,
     ContactHistory,
     MailchimpTagWriteError,
@@ -51,6 +53,22 @@ def _local(day: date, hour: int = 18) -> datetime:
 def frozen_today() -> Iterator[None]:
     with patch("django.utils.timezone.now", return_value=_local(TODAY, 12)):
         yield
+
+
+def _launch_migration() -> MigrationRecorder.Migration:
+    app, name = LAUNCH_MIGRATION
+    return MigrationRecorder.Migration.objects.get(app=app, name=name)
+
+
+def _launched(at: datetime) -> None:
+    row = _launch_migration()
+    row.applied = at
+    row.save()
+
+
+@pytest.fixture(autouse=True)
+def launched_last_month() -> None:
+    _launched(_local(TODAY - timedelta(days=30), 9))
 
 
 @pytest.fixture
@@ -109,9 +127,28 @@ def describe_tag_changes():
             assert "first-time-student" in _changes("ana@example.com")[0]
             assert "first-time-student" not in _changes("bo@example.com")[0]
 
-        def it_never_starts_a_series_for_a_class_before_launch():
-            _book("ana@example.com", date(2026, 12, 1))
-            assert "first-time-student" not in _changes("ana@example.com", today=date(2026, 12, 2))[0]
+        def it_never_starts_a_series_for_a_class_held_before_the_deploy():
+            _book("ana@example.com", YESTERDAY)
+            _launched(_local(YESTERDAY, 20))
+            assert "first-time-student" not in _changes("ana@example.com")[0]
+
+        def it_starts_a_series_for_a_class_held_after_the_deploy_that_day():
+            _book("ana@example.com", YESTERDAY)
+            _launched(_local(YESTERDAY, 9))
+            assert "first-time-student" in _changes("ana@example.com")[0]
+
+        def it_starts_nothing_without_a_launch_record():
+            _book("ana@example.com", YESTERDAY)
+            _launch_migration().delete()
+            assert "first-time-student" not in _changes("ana@example.com")[0]
+
+        def it_adds_nothing_for_a_class_the_instructor_cancelled():
+            registration = _book("ana@example.com", YESTERDAY)
+            ClassOffering.objects.filter(pk=registration.class_offering_id).update(
+                status=ClassOffering.Status.CANCELLED
+            )
+            active, inactive = _changes("ana@example.com")
+            assert "first-time-student" not in active | inactive
 
         def it_adds_nothing_for_a_cancelled_first_class():
             _book("ana@example.com", YESTERDAY, status=Registration.Status.CANCELLED)
@@ -148,6 +185,14 @@ def describe_tag_changes():
             active, inactive = _changes("ana@example.com")
             assert "second-time-student" in active
             assert "first-time-student" in inactive
+
+        def it_does_not_count_a_class_the_instructor_cancelled():
+            _book("ana@example.com", YESTERDAY)
+            cancelled = _book("ana@example.com", TODAY + timedelta(days=7))
+            ClassOffering.objects.filter(pk=cancelled.class_offering_id).update(status=ClassOffering.Status.CANCELLED)
+            active, inactive = _changes("ana@example.com")
+            assert "first-time-student" in active
+            assert "second-time-student" in inactive
 
         def it_takes_second_time_student_off_after_a_cancel():
             _book("ana@example.com", YESTERDAY)
@@ -340,6 +385,18 @@ def describe_saves_that_queue_a_sync():
         assert _sent_tags(post)["member"] == "active"
         assert _sent_tags(post)["former-member"] == "inactive"
 
+    def it_writes_for_each_confirmed_registrant_when_a_class_is_cancelled(
+        mailchimp_on, django_capture_on_commit_callbacks
+    ):
+        offering = _class_on(TODAY + timedelta(days=5))
+        ClassOffering.objects.filter(pk=offering.pk).update(status=ClassOffering.Status.PUBLISHED)
+        offering.refresh_from_db()
+        RegistrationFactory(email="Ana@example.com", class_offering=offering, status=Registration.Status.CONFIRMED)
+        RegistrationFactory(email="gone@example.com", class_offering=offering, status=Registration.Status.CANCELLED)
+        with patch("core.mailchimp_tags.queue_tag_sync") as queued:
+            offering.cancel(actor=None, reason="The kiln is broken.")
+        assert [call.args[0] for call in queued.call_args_list] == ["ana@example.com"]
+
     def it_writes_nothing_when_a_guest_account_is_made(mailchimp_on, django_capture_on_commit_callbacks):
         with patch(POST) as post, django_capture_on_commit_callbacks(execute=True):
             MemberFactory(_pre_signup_email="ana@example.com", status=Member.Status.GUEST)
@@ -384,10 +441,26 @@ def describe_start_due_series():
             assert start_due_series(TODAY) == 2
         assert [call.args[0] for call in queued.call_args_list] == ["ana@example.com", "bo@example.com"]
 
-    def it_never_reaches_back_before_launch():
-        _book("ana@example.com", date(2026, 12, 1))
+    def it_never_reaches_back_before_the_deploy():
+        _book("held-before@example.com", TODAY - timedelta(days=2))
+        _book("held-after@example.com", YESTERDAY)
+        _launched(_local(TODAY - timedelta(days=2), 20))
         with patch("core.mailchimp_tags.queue_tag_sync") as queued:
-            assert start_due_series(date(2026, 12, 3)) == 0
+            assert start_due_series(TODAY) == 1
+        assert [call.args[0] for call in queued.call_args_list] == ["held-after@example.com"]
+
+    def it_skips_a_class_the_instructor_cancelled():
+        registration = _book("ana@example.com", YESTERDAY)
+        ClassOffering.objects.filter(pk=registration.class_offering_id).update(status=ClassOffering.Status.CANCELLED)
+        with patch("core.mailchimp_tags.queue_tag_sync") as queued:
+            assert start_due_series(TODAY) == 0
+        queued.assert_not_called()
+
+    def it_queues_nothing_without_a_launch_record():
+        _book("ana@example.com", YESTERDAY)
+        _launch_migration().delete()
+        with patch("core.mailchimp_tags.queue_tag_sync") as queued:
+            assert start_due_series(TODAY) == 0
         queued.assert_not_called()
 
     def it_runs_as_the_daily_command(mailchimp_on, capsys, django_capture_on_commit_callbacks):
