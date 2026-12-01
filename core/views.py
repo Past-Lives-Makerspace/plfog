@@ -17,7 +17,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
-from django.views.decorators.http import require_GET, require_POST
+from django.views.decorators.http import require_GET, require_POST, require_safe
 
 # ── Cross-surface session relay ────────────────────────────────────────────────
 # Django's SESSION_COOKIE_DOMAIN=".localhost" is unreliable: browsers treat
@@ -34,6 +34,7 @@ from django.views.decorators.http import require_GET, require_POST
 
 from allauth.account.internal.stagekit import clear_login
 
+from . import app_links
 from .forms import FindAccountForm, NewsletterSignupForm
 from .member_lockout import lockout_message, lockout_reason
 from .models import FcmDevice, PushSubscription, TransactionalEmailLog
@@ -180,6 +181,18 @@ def robots_txt(request: HttpRequest) -> HttpResponse:
         f"Sitemap: {request.build_absolute_uri(reverse('sitemap_xml'))}",
     ]
     return HttpResponse("\n".join(lines) + "\n", content_type="text/plain")
+
+
+@require_safe
+def assetlinks_json(request: HttpRequest) -> JsonResponse:
+    """Android App Links: the app package and signing fingerprints allowed to open this site's links (#1242)."""
+    return JsonResponse(app_links.asset_links(), safe=False)
+
+
+@require_safe
+def apple_app_site_association(request: HttpRequest) -> JsonResponse:
+    """iOS Universal Links: the app and the paths it opens, served as JSON with no file extension (#1242)."""
+    return JsonResponse(app_links.apple_app_site_association())
 
 
 def sitemap_xml(request: HttpRequest) -> HttpResponse:

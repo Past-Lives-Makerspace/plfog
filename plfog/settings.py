@@ -630,6 +630,12 @@ else:
 # firebase-adminsdk service account. Blank in dev/CI → core.fcm.send_fcm is a no-op.
 FCM_SERVICE_ACCOUNT_JSON = os.environ.get("FCM_SERVICE_ACCOUNT_JSON", "")
 
+# Android App Links (#1242): the SHA-256 fingerprints of the certificates that sign the Play
+# build, comma separated, as Play Console shows them under Test and release > App integrity >
+# App signing key certificate. Served in /.well-known/assetlinks.json (core.app_links). Blank
+# serves an empty list, so links keep opening in the browser.
+ANDROID_APP_LINK_SHA256 = os.environ.get("ANDROID_APP_LINK_SHA256", "")
+
 # Django Sites
 SITE_ID = 1
 

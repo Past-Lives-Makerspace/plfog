@@ -1,0 +1,8 @@
+bump = "minor"
+date = "2026-11-30"
+title = "Notifications and member portal links open the right page in the app"
+changes = [
+  "After the next app update, tapping a notification opens the page it is about, not Home.",
+  "With the app installed, tapping a members.pastlives.space link, from an email or a flyer, opens that page in the app.",
+  "Sign in and payment pages still finish in the browser you started them in.",
+]
