@@ -1,0 +1,9 @@
+bump = "patch"
+date = "2026-12-01"
+audience = ["members"]
+feature = "guild.page"
+guidance = "none"
+title = "A free room just shows its green light"
+changes = [
+  "On a guild page, a room with nothing on shows only its green light. Hover it to see Available.",
+]

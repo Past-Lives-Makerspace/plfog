@@ -112,7 +112,7 @@ def describe_guild_location_statuses():
         status = _only(location.guild)
         assert status.light == Light.FREE
         assert status.activity is None
-        assert status.message == "Nothing on now"
+        assert status.message == ""
         assert status.note == ""
 
     def it_judges_against_the_current_time_when_none_is_given():
@@ -383,7 +383,7 @@ def describe_guild_location_statuses():
         def it_is_green_before_a_confirmed_reservation():
             location = LocationFactory(guild=GuildFactory())
             _reservation(location, start=NOW + timedelta(minutes=10))
-            assert _only(location.guild).message == "Nothing on now"
+            assert _only(location.guild).message == ""
 
         def it_ignores_a_request_awaiting_approval():
             # The light reads confirmed rows only: an undecided request is not the member at the machine (#748).
