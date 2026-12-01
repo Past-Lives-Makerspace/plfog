@@ -1321,11 +1321,11 @@ _CURATED: dict[str, EventCopy] = {
         },
         channels={
             Channel.IN_APP: ChannelCopy(
-                subject="New community event: {{ event_title }}",
+                subject="New event: {{ event_title }}",
                 body_text="{{ event_title }} — {{ when }}.",
             ),
             Channel.EMAIL: ChannelCopy(
-                subject="New community event: {{ event_title }}",
+                subject="New event: {{ event_title }}",
                 body_text=(
                     "{{ event_title }}\n{{ when }}\nWhere: {{ location }}\n\n"
                     "See the event details: {{ event_url }}\n\nPast Lives Makerspace"

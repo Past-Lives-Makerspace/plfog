@@ -469,7 +469,7 @@ _GUIDANCE_LIST = (
     ),
     Guidance(
         key="calendar.events",
-        title="Community Calendar",
+        title="Calendar",
         url_name="hub_community_calendar",
         help_key="calendar.filter",
         steps=(

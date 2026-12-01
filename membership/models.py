@@ -10666,9 +10666,7 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
                 condition=(
                     (Q(event_type__in=["guild_meeting", "studio_hours"]) & Q(guild__isnull=False))
                     | (Q(event_type="lead_meeting") & Q(guild__isnull=True))
-                    # "community" stays allowed until step 2 of #512 part 6: the release still
-                    # serving while the migration runs writes the old value.
-                    | Q(event_type__in=["event", "community"])
+                    | Q(event_type="event")
                 ),
                 name="ck_communityevent_guild_matches_type",
             ),

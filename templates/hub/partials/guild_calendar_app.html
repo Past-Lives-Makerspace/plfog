@@ -17,7 +17,7 @@ even when it is empty.
         calView: localStorage.getItem('guildCalView') || 'week',
         disabledFilters: JSON.parse(localStorage.getItem('{{ cal_store }}-{{ cal_salt }}') || '[]'),
         init() {
-            // Same inversion as the Community Calendar: persist the *disabled* list so
+            // Same inversion as the Calendar tab: persist the *disabled* list so
             // every legend key — including ones added after a member's first visit —
             // defaults ON without per-addition rollout hacks. Drop the legacy keys once.
             // A guild page's one-key chips became Whose and What (#512), so its old toggles reset once.
