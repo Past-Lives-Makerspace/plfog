@@ -1,19 +1,19 @@
 {% comment %}
-The guild's locations, each with its light (#616, #512): nothing on now (green), on now and open to
+The guild's locations, each with its light (#616, #512): free (green light alone, Available on hover), on now and open to
 others (yellow, with the booking's note), or on now and closed to others (red). Built by
 membership.services.location_status.guild_location_statuses; renders nothing when the guild has
-no active location. The words carry the state too, so the dot is never the only signal. No
+no active location. A busy light carries words; a free one says Available on hover and to screen readers. No
 member's name ever appears here.
 {% endcomment %}
 {% if location_statuses %}
 <section class="pl-area-status" aria-label="Locations" data-area-status data-guidance-target="guild.room-light">
   <ul class="pl-area-status__list">
     {% for status in location_statuses %}
-    <li class="pl-area-status__item pl-area-status__item--{{ status.light }}" data-area-light="{{ status.light }}">
+    <li class="pl-area-status__item pl-area-status__item--{{ status.light }}" data-area-light="{{ status.light }}"{% if not status.message %} title="Available"{% endif %}>
       <span class="pl-area-status__dot" aria-hidden="true"></span>
       <span class="pl-area-status__text">
         <span class="pl-area-status__name">{{ status.location.name }}</span>
-        <span class="pl-area-status__message">{{ status.message }}</span>
+        {% if status.message %}<span class="pl-area-status__message">{{ status.message }}</span>{% else %}<span class="pl-area-status__sr">Available</span>{% endif %}
         {% if status.note %}<span class="pl-area-status__note" data-area-note>{{ status.note }}</span>{% endif %}
       </span>
     </li>

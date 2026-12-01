@@ -423,6 +423,17 @@ def describe_the_guild_page():
         assert "On now: Reserved: Kiln Zq until" in block
         assert html.index("pl-guild-statbar") < html.index("data-area-status")
 
+    def it_shows_a_free_light_alone_and_says_available_on_hover(client: Client):
+        _login(client, "loc_guild_free")
+        guild = GuildFactory()
+        LocationFactory(name="Bench Room", guild=guild)
+        html = client.get(reverse("hub_guild_detail", args=[guild.slug])).content.decode()
+        block = html.split("data-area-status")[1].split("</section>")[0]
+        assert 'data-area-light="free" title="Available"' in block
+        assert '<span class="pl-area-status__sr">Available</span>' in block
+        assert "pl-area-status__message" not in block
+        assert "Nothing on now" not in block
+
     def it_names_a_private_class_only_as_a_private_class(client: Client):
         _login(client, "loc_guild_private")
         guild = GuildFactory()

@@ -44,7 +44,7 @@ LONGEST_CLASS_SESSION = timedelta(hours=12)
 class Light(TextChoices):
     """The three states of a location's light (#512 part 4)."""
 
-    FREE = "free", "Nothing on now"
+    FREE = "free", "Available"
     OPEN = "open", "On now, open to others"
     CLOSED = "closed", "On now, closed to others"
 
@@ -72,9 +72,9 @@ class LocationStatus:
 
     @property
     def message(self) -> str:
-        """The line shown beside the light."""
+        """The line shown beside the light; none while free, where the green light says it alone."""
         if self.activity is None:
-            return "Nothing on now"
+            return ""
         until = _time_label(self.activity.ends_at, self.now)
         state = "still open" if self.light == Light.OPEN else "closed"
         return f"On now: {self.activity.title} until {until}. The space is {state} to others."
