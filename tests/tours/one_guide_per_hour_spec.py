@@ -245,12 +245,13 @@ def describe_who_gets_a_time_nobody_has_booked():
         tour = tour_at(FOUR, now=NOW)
         assert tour is not None and tour.guide == amber
 
-    def it_asks_one_more_query_only_when_two_guides_could_give_a_time(
+    def it_asks_two_more_queries_only_when_two_guides_could_give_a_time(
         both: tuple[Member, Member], django_assert_num_queries: Any
     ):
         FacilityTourSettings.load()
-        # Settings, hours, bookings, busy time (three), the guides' notice, then their upcoming tours.
-        with django_assert_num_queries(8):
+        # Settings, hours, bookings, busy time (three), the guides' notice, then the Priority Hours
+        # (#1393) and their upcoming tours.
+        with django_assert_num_queries(9):
             open_tours(TUESDAY, TUESDAY, now=NOW)
 
     def it_is_who_the_kiosk_names(both: tuple[Member, Member]):

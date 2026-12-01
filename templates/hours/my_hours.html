@@ -59,6 +59,13 @@ picker (?member=), which names each person's Google Calendar state; ?add=YYYY-MM
   </div>
   {% include "components/hour_grid_week.html" with grid=page.grid %}
   <p class="pl-hours-rule">A booking or request for one kind closes that time for the others. Classes you teach and busy times in your Google Calendar close it too. Bookings already made always stay.</p>
+  {% if priority_notes %}
+  {# Priority Hours (#1393): whose tour bookings come first in time this person also gives tours, from the Settings tab's rows. #}
+  <div class="pl-hours-priority" data-hours-priority>
+    <p class="pl-hours-priority__title">Priority Hours</p>
+    {% for note in priority_notes %}<p class="pl-hours-priority__line" data-hours-priority-line="{{ note.guide_id }}">{{ note.text }}</p>{% endfor %}
+  </div>
+  {% endif %}
 </section>
 
 <div x-data="plGuildAutosave({ section: 'hours' })" data-guild-autosave @pl-guild-autosave-leave.window="leave()" @pl-guild-autosave-delete.window="confirmDelete()">

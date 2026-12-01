@@ -19,6 +19,7 @@ guide (:func:`_destination_guide`); a tour goes to another guide only by a trade
 from __future__ import annotations
 
 import secrets
+from dataclasses import replace
 from functools import wraps
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any, cast
@@ -40,7 +41,7 @@ from django.views.decorators.http import require_POST
 
 from core.htmx import wants_fragment
 from hours.links import my_hours_url
-from hub.autosave import autosave_refused, autosave_saved, wants_autosave
+from hub.autosave import autosave_refused, autosave_saved, formset_rows, wants_autosave
 from hub.calendar_pages import calendar_nav_params
 from hub.toast import trigger_toast
 from hub.tutorial import TutorialStep
@@ -84,6 +85,7 @@ from tours.forms import (
     TourCalendarChoiceForm,
     TourNoteForm,
     TourNoticeForm,
+    TourPriorityHoursFormSet,
     TourTradeForm,
     TradeNoteForm,
 )
@@ -94,8 +96,10 @@ from tours.models import (
     TourBookingNote,
     TourCalendarConnection,
     TourGuideSettings,
+    TourPriorityHours,
     guide_filter,
 )
+from tours.priority import tutorial_point
 from tours.notify import (
     FollowUpAlreadySentError,
     FollowUpNotSentError,
@@ -241,7 +245,50 @@ def tour_settings(request: HttpRequest) -> HttpResponse:
             return redirect("tours:settings")
         if wants_autosave(request):
             return autosave_refused(form)
-    return render(request, "tours/settings.html", {"form": form, "kiosk_url": _kiosk_url(instance), **_setup(request)})
+    return _settings_page(request, instance, form, _priority_formset(None))
+
+
+#: The Priority Hours formset's prefix (#1393): the autosave's row key and every row's field names.
+PRIORITY_PREFIX = "priority"
+
+
+def _priority_formset(data: Any) -> Any:
+    """The Settings tab's Priority Hours rows (#1393), bound to ``data`` when posted, in week order."""
+    return TourPriorityHoursFormSet(
+        data,
+        queryset=TourPriorityHours.objects.in_week_order().select_related("guide"),
+        prefix=PRIORITY_PREFIX,
+        form_kwargs={"guides": TourPriorityHours.guide_choices()},
+    )
+
+
+def _settings_page(request: HttpRequest, instance: FacilityTourSettings, form: Any, priority: Any) -> HttpResponse:
+    """The Settings tab with its Tour Settings form and Priority Hours rows, either one possibly carrying errors."""
+    context = {"form": form, "priority_formset": priority, "kiosk_url": _kiosk_url(instance), **_setup(request)}
+    return render(request, "tours/settings.html", context)
+
+
+@require_POST
+@tour_guide_access_required
+@fog_admin_required
+def tour_priority_hours_save(request: HttpRequest) -> HttpResponse:
+    """Save the Settings tab's Priority Hours card (#1393), admins only: add, change and delete rows.
+
+    The card saves itself as it is edited (the formset idiom in FRONTEND.md): the autosave gets
+    JSON with each row's pk, a refusal a 422 under the field. Without the script, a flash and a
+    redirect, or the tab again with the errors.
+    """
+    formset = _priority_formset(request.POST)
+    if formset.is_valid():
+        formset.save()
+        if wants_autosave(request):
+            return autosave_saved({PRIORITY_PREFIX: formset_rows(formset)})
+        messages.success(request, "Priority Hours saved.")
+        return redirect("tours:settings")
+    if wants_autosave(request):
+        return autosave_refused(formset)
+    instance = FacilityTourSettings.load()
+    return _settings_page(request, instance, FacilityTourSettingsForm(instance=instance), formset)
 
 
 @tour_guide_access_required
@@ -332,6 +379,18 @@ GIVE_TOURS_TUTORIAL = (
 )
 
 
+def give_tours_tutorial() -> tuple[TutorialStep, ...]:
+    """Give Tours' steps with today's Priority Hours (#1393) as When Someone Books' second point, when any are set.
+
+    The point is read from the table (:func:`tours.priority.tutorial_point`, one query), so it never names a guide in code.
+    """
+    point = tutorial_point()
+    if point is None:
+        return GIVE_TOURS_TUTORIAL
+    setting_up, booking, *rest = GIVE_TOURS_TUTORIAL
+    return (setting_up, replace(booking, points=(booking.points[0], point, *booking.points[1:])), *rest)
+
+
 @give_tours_access_required
 def tour_give(request: HttpRequest) -> HttpResponse:
     """Give Tours (#1278): why giving tours is worth it, and the tutorial that ends in Become a Tour Guide.
@@ -340,7 +399,9 @@ def tour_give(request: HttpRequest) -> HttpResponse:
     opens it sees it too, with Open My Hours in place of the button that grants.
     """
     return render(
-        request, "tours/give.html", {"is_guide": has_tour_guide_access(request), "tutorial_steps": GIVE_TOURS_TUTORIAL}
+        request,
+        "tours/give.html",
+        {"is_guide": has_tour_guide_access(request), "tutorial_steps": give_tours_tutorial()},
     )
 
 

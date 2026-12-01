@@ -109,6 +109,9 @@
 .pl-tours-row__field--date {
     width: 11rem;
 }
+.pl-tours-row__field--guide {
+    width: 16rem;
+}
 
 /* Save under the hours card, clear of the Days Off card below it. */
 /* Days Off: one row per day or run of days, Delete on the right. */
@@ -180,7 +183,8 @@
     .pl-tours-row__field--day,
     .pl-tours-row__field--time,
     .pl-tours-row__field--length,
-    .pl-tours-row__field--date {
+    .pl-tours-row__field--date,
+    .pl-tours-row__field--guide {
         flex: 1 1 100%;
         width: auto;
     }

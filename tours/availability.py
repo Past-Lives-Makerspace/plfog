@@ -56,7 +56,7 @@ from hours.busy import busy_spans
 from hours.follow import lock_person
 from membership.models import Member
 from tours.calendar_sync import overlaps
-from tours.models import FacilityTourSettings, TourBooking, TourGuideSettings, TourHours
+from tours.models import FacilityTourSettings, TourBooking, TourGuideSettings, TourHours, TourPriorityHours
 
 
 @dataclass(frozen=True)
@@ -212,30 +212,46 @@ def upcoming_tours_by_guide(now: datetime, *, moving: TourBooking | None = None)
     return {row["guide_id"]: int(row["tours"]) for row in counted}
 
 
+def _has_priority(tour: OpenTour, windows: list[TourPriorityHours]) -> bool:
+    """Whether one of the guide's Priority Hours (#1393) holds the whole of ``tour``."""
+    return any(window.guide_id == tour.guide.pk and window.holds(tour.starts_at, tour.ends_at) for window in windows)
+
+
 def _one_per_time(
     offered: list[tuple[TourHours, OpenTour]], booked: _Booked, now: datetime, moving: TourBooking | None
 ) -> list[OpenTour]:
     """One tour per start time for visitors (#1312), named for the guide who gives it.
 
     A booked tour is the tour at its time (the earliest posted hours win when two guides were booked
-    at one start before #1312). A time nobody has booked goes to the guide with the fewest upcoming
-    booked tours (:func:`upcoming_tours_by_guide`), the hours posted first breaking a tie
+    at one start before #1312). A time nobody has booked goes first to a guide whose Priority Hours
+    (#1393, :class:`~tours.models.TourPriorityHours`) hold the whole tour, then otherwise to the
+    guide with the fewest upcoming booked tours (:func:`upcoming_tours_by_guide`); among two
+    priority guides the fewest tours decides too, and the hours posted first break a tie
     (:attr:`TourHours.posted_order`). Only guides who can give it are here: ``offered`` has already
-    dropped days off, notice, busy times and the horizon, and tours another booking blocks.
+    dropped days off, notice, busy times and the horizon, and tours another booking blocks, so a
+    priority guide who cannot give a time leaves it to the others as before.
     """
     by_start: dict[datetime, list[tuple[TourHours, OpenTour]]] = {}
     for pair in offered:
         by_start.setdefault(pair[1].starts_at, []).append(pair)
     counts: dict[int, int] | None = None
+    windows: list[TourPriorityHours] | None = None
     kept: list[OpenTour] = []
     for start, pairs in by_start.items():
         held = [pair for pair in pairs if (pair[1].guide.pk, start) in booked.spans]
         if held or len(pairs) == 1:
             row, tour = min(held or pairs, key=lambda pair: pair[0].posted_order)
+            kept.append(tour)
+            continue
+        windows = list(TourPriorityHours.objects.all()) if windows is None else windows
+        first = [pair for pair in pairs if _has_priority(pair[1], windows)]
+        candidates = first or pairs
+        if len(candidates) == 1:
+            row, tour = candidates[0]
         else:
             counts = upcoming_tours_by_guide(now, moving=moving) if counts is None else counts
             loads = counts
-            row, tour = min(pairs, key=lambda pair: (loads.get(pair[1].guide.pk, 0), pair[0].posted_order))
+            row, tour = min(candidates, key=lambda pair: (loads.get(pair[1].guide.pk, 0), pair[0].posted_order))
         kept.append(tour)
     return kept
 
@@ -259,14 +275,16 @@ def open_tours(
     own minimum notice (#1312) drop out. Guides' hours may
     overlap (#1312), but only one tour runs at a time: once a tour has a booking, every other
     guide's tour overlapping it, even partly, drops out. Visitors then see each time once
-    (:func:`_one_per_time`): the booked tour, or for a time nobody has booked, the tour of the
-    guide with the fewest upcoming tours among those whose notice allows it. Staff see every
+    (:func:`_one_per_time`): the booked tour, or for a time nobody has booked, the tour of a guide
+    whose Priority Hours (#1393) hold it, else of the guide with the fewest upcoming tours, among
+    those whose notice allows it. Staff see every
     guide's tour that no booking blocks. A
     tour with no seat left drops out too unless ``include_full``, and for visitors one the guide's
     Google Calendar shows them busy (#951). Nine queries however long the range (settings, hours,
     bookings, the four or five of busy time, the guides' own notice; one fewer for staff and
-    the kiosk), one more when two guides could give one time nobody has booked, and none past the
-    settings when no guide has hours.
+    the kiosk), two more when two guides could give one time nobody has booked (the Priority Hours,
+    then the upcoming tours, the second skipped when one priority guide decides it), and none past
+    the settings when no guide has hours.
 
     Args:
         first_day: the first local day to list; days before today are skipped.

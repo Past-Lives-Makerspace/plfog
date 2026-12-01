@@ -45,4 +45,5 @@ urlpatterns = [
     path("google/disconnect/", views.tour_google_disconnect, name="google_disconnect"),
     path("settings/", views.tour_settings, name="settings"),
     path("settings/kiosk-key/", views.tour_kiosk_key, name="kiosk_key"),
+    path("settings/priority-hours/", views.tour_priority_hours_save, name="priority_hours_save"),
 ]

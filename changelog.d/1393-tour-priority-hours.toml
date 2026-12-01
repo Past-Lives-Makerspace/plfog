@@ -1,0 +1,21 @@
+bump = "minor"
+date = "2026-11-30"
+audience = ["admins"]
+feature = "tours.priority-hours"
+guidance = "shots"
+target = "tours.priority-hours"
+title = "Admins can give a tour guide Priority Hours, and every guide sees them"
+changes = [
+  "On the Tours page under Settings, the new Priority Hours card lets admins pick a guide, a day and a time window.",
+  "Inside that window, a visitor booking a time nobody has booked yet gets that guide, whenever their own hours, days off and notice let them give it.",
+  "When they cannot, the other guides fill in as before. Tours already booked stay with their guide.",
+  "Each row saves itself, and Delete asks first.",
+  "Every guide sees them: the Calendar tab shades each window with the guide's name, and My Hours says when your tour hours share time with someone's Priority Hours.",
+  "The Give Tours tutorial names the Priority Hours set now.",
+]
+
+[[shots]]
+caption = "On the Tours page under Settings, press + Add Priority Hours and pick the Guide, Day, From and Until. It saves itself."
+
+[[shots]]
+caption = "To stop it, press Delete on the row and confirm. Tours already booked stay as they are."
