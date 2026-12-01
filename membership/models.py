@@ -15325,6 +15325,17 @@ class OrientationType(models.Model):
     description = models.TextField(
         blank=True, default="", help_text="What this orientation covers, shown to members (plain text)."
     )
+    # db_default: the migration applies while the previous release still serves, and its
+    # INSERTs omit this column (STANDARDS.md section 10).
+    booking_note = models.TextField(
+        blank=True,
+        default="",
+        db_default="",
+        help_text=(
+            "The orienter's note in the email a member gets when their booking is confirmed. "
+            "Supports rich text formatting, and links work too."
+        ),
+    )
     duration_minutes = models.PositiveSmallIntegerField(
         default=60, help_text="Length of this orientation in minutes. Custom time requests use it."
     )

@@ -14,6 +14,7 @@ collapsed (x-show), so Save posts every row.
     {% for error in row.non_field_errors %}<p class="pl-field-error">{{ error }}</p>{% endfor %}
     {% include "components/form_field.html" with field=row.name %}
     {% include "components/form_field.html" with field=row.description %}
+    {% include "components/form_field.html" with field=row.booking_note %}
     {# The card photo (#502); a saved row also gets the delete control. #}
     {% if row.instance.pk %}{% url 'hub_orientation_type_photo_delete' row.instance.pk as otype_photo_delete_url %}{% endif %}
     {% with opk=row.instance.pk|stringformat:"s" %}

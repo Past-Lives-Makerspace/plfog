@@ -1997,7 +1997,10 @@ class ClassOffering(HeroCropMixin, models.Model):
     )
     welcome_email_body = models.TextField(
         blank=True,
-        help_text="The welcome message sent to each new registrant. Supports rich text formatting.",
+        help_text=(
+            "The welcome message sent to each new registrant. Supports rich text formatting. "
+            "Links work too, such as a form to fill out before class."
+        ),
     )
     welcome_email_updated_at = models.DateTimeField(
         null=True, blank=True, help_text="When the welcome email content was last edited."
