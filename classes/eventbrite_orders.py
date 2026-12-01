@@ -136,7 +136,8 @@ def _seat(offering: ClassOffering, order_id: str, attendee_id: str, attendee: di
     second collision raises, and Eventbrite delivers the order again.
     """
     profile = field(attendee, "profile")
-    email = str(field(profile, "email"))
+    # Stored lowercased (#421), so the shared email check below compares like with like.
+    email = str(field(profile, "email")).strip().lower()
     was_full = offering.spots_remaining == 0
     try:
         registration = _create_confirmed(offering, order_id, attendee_id, attendee, email)

@@ -1,0 +1,7 @@
+bump = "patch"
+date = "2026-12-01"
+audience = ["members"]
+title = "Retyping your email in other capitals no longer books a second seat"
+changes = [
+  "Signing up again for a class with the same email in different capitals now takes you back to your existing checkout, as typing it exactly the same way always has.",
+]

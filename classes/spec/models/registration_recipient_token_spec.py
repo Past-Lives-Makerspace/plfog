@@ -61,7 +61,10 @@ def describe_announcement_recipient_tokens():
     def it_collapses_two_rows_sharing_one_address(db):
         offering = ClassOfferingFactory()
         first = RegistrationFactory(class_offering=offering, email="same@example.com")
-        second = RegistrationFactory(class_offering=offering, email="SAME@example.com")
+        # A legacy pair: ``Registration.save`` now lowercases (#421), so the capitals are written past it.
+        second = RegistrationFactory(class_offering=offering, email="other@example.com")
+        Registration.objects.filter(pk=second.pk).update(email="SAME@example.com")
+        second.refresh_from_db()
         assert Registration.announcement_recipient_tokens([first, second]) == ["custom:same@example.com"]
 
     def it_drops_anyone_it_cannot_reach(db):

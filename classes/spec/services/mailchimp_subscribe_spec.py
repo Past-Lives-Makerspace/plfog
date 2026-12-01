@@ -90,7 +90,8 @@ def describe_subscribe_registration():
             patch("core.mailchimp_tags.queue_tag_sync") as queued,
         ):
             subscribe_registration(reg)
-        queued.assert_called_once_with("New@Example.com")
+        # Stored lowercased since #421, and Mailchimp keys an address by its lowercase anyway.
+        queued.assert_called_once_with("new@example.com")
 
     def it_sets_subscribed_flag_on_success(site_with_mailchimp):
         reg = RegistrationFactory(wants_newsletter=True)

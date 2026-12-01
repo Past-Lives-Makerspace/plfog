@@ -113,6 +113,32 @@ def describe_an_order_coming_in():
 
         shared.assert_not_called()
 
+    def it_stores_a_capitalised_address_lowercased_with_no_shared_email_alert(
+        eventbrite: FakeEventbrite, oversold: MagicMock
+    ):
+        offering = listed_class()
+        eventbrite.orders["o-1"] = order("o-1", attendee("a-1", email="Ada@Example.com"))
+
+        with patch.object(eventbrite_orders, "send_eventbrite_shared_email_alert") as shared:
+            apply_order("o-1")
+
+        assert offering.registrations.get(eventbrite_attendee_id="a-1").email == "ada@example.com"
+        shared.assert_not_called()
+
+    def it_puts_a_capitalised_retype_of_a_seated_address_on_a_seat_alias(
+        eventbrite: FakeEventbrite, oversold: MagicMock
+    ):
+        offering = listed_class()
+        RegistrationFactory(class_offering=offering, email="ada@example.com", status=Status.CONFIRMED)
+        eventbrite.orders["o-1"] = order("o-1", attendee("a-1", email="ADA@example.com"))
+
+        with patch.object(eventbrite_orders, "send_eventbrite_shared_email_alert") as shared:
+            apply_order("o-1")
+
+        row = offering.registrations.get(eventbrite_attendee_id="a-1")
+        assert row.email == "ada+seat2@example.com"
+        shared.assert_called_once_with(row, "ada@example.com")
+
     def it_stops_when_a_racing_delivery_seated_the_ticket_first(eventbrite: FakeEventbrite, oversold: MagicMock):
         offering = listed_class()
         eventbrite.orders["o-1"] = order("o-1", attendee("a-1"))

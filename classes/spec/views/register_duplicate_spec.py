@@ -377,6 +377,68 @@ def describe_duplicate_registration():
             assert Registration.objects.get(pk=winner.pk).status == Registration.Status.PENDING
 
 
+def describe_a_retype_in_other_capitals():
+    """#421: ``Sam@Example.com`` is the same person as ``sam@example.com``, so it is the same seat."""
+
+    @patch("billing.stripe_utils.retrieve_checkout_session", return_value=_session())
+    @patch("billing.stripe_utils.create_class_checkout_session")
+    def it_lands_on_the_checkout_the_first_post_opened(mock_create, _mock_retrieve, paid_offering, client):
+        mock_create.side_effect = [
+            {"id": "cs_test_first", "url": CHECKOUT_URL},
+            {"id": "cs_test_second", "url": SECOND_CHECKOUT_URL},
+        ]
+
+        first = client.post(_register_url(paid_offering), data=_post_data(email="sam@example.com"))
+        second = client.post(_register_url(paid_offering), data=_post_data(email="Sam@Example.com"))
+
+        assert first.url == CHECKOUT_URL
+        assert second.url == CHECKOUT_URL
+        assert mock_create.call_count == 1
+        assert list(paid_offering.registrations.values_list("email", flat=True)) == ["sam@example.com"]
+
+    @patch("billing.stripe_utils.retrieve_checkout_session", return_value=_session())
+    @patch("billing.stripe_utils.create_class_checkout_session")
+    def it_stores_a_capitalised_first_signup_lowercased(mock_create, _mock_retrieve, paid_offering, client):
+        mock_create.return_value = {"id": "cs_test_first", "url": CHECKOUT_URL}
+
+        client.post(_register_url(paid_offering), data=_post_data(email="Sam@Example.com"))
+        client.post(_register_url(paid_offering), data=_post_data(email="SAM@example.com"))
+
+        assert list(paid_offering.registrations.values_list("email", flat=True)) == ["sam@example.com"]
+
+    def it_sends_a_confirmed_registrant_back_to_their_registration(paid_offering, client):
+        existing = _owned_by(
+            client,
+            RegistrationFactory(
+                class_offering=paid_offering, email="sam@example.com", status=Registration.Status.CONFIRMED
+            ),
+        )
+
+        response = client.post(_register_url(paid_offering), data=_post_data(email="Sam@Example.com"))
+
+        assert response.status_code == 302
+        assert response.url == reverse("classes:my_registration", kwargs={"token": existing.self_serve_token})
+        assert paid_offering.registrations.count() == 1
+
+    def it_returns_a_waitlisted_registrant_to_their_waitlist_row(paid_offering, client):
+        for _ in range(paid_offering.capacity):
+            RegistrationFactory(class_offering=paid_offering, status=Registration.Status.CONFIRMED)
+        client.post(_register_url(paid_offering), data=_post_data(email="sam@example.com"))
+        existing = Registration.objects.get(class_offering=paid_offering, email="sam@example.com")
+
+        response = client.post(_register_url(paid_offering), data=_post_data(email="Sam@Example.com"))
+
+        assert response.url == reverse("classes:my_registration", kwargs={"token": existing.self_serve_token})
+        assert paid_offering.registrations.filter(email__iexact="sam@example.com").count() == 1
+
+    def it_lets_the_same_address_hold_a_seat_in_another_class(paid_offering, free_offering, client):
+        RegistrationFactory(class_offering=paid_offering, email="sam@example.com", status=Registration.Status.CONFIRMED)
+
+        client.post(_register_url(free_offering), data=_post_data(email="Sam@Example.com"))
+
+        assert free_offering.registrations.get().email == "sam@example.com"
+
+
 def describe_registration_seat_uniqueness_constraint():
     def it_rejects_a_second_seat_holding_row_for_the_same_email(paid_offering):
         RegistrationFactory(class_offering=paid_offering, email="sam@example.com", status=Registration.Status.CONFIRMED)

@@ -3630,13 +3630,17 @@ class ClassOffering(HeroCropMixin, models.Model):
         inserts, when the loser has not yet been rejected — the earliest row is the
         one that keeps the seat.
 
+        Capitals do not count (#421): ``Registration.save`` stores the address lowercased, and
+        the match ignores case so a retype as ``Sam@Example.com`` finds ``sam@example.com``, and
+        the legacy rows migration 0114 left in their casing are still found.
+
         Args:
             email: The address as the registrant typed it on the form.
 
         Returns:
             The existing registration, or ``None`` when this email is free to sign up.
         """
-        return self.registrations.seat_holding().filter(email=email).order_by("registered_at").first()
+        return self.registrations.seat_holding().filter(email__iexact=email.strip()).order_by("registered_at").first()
 
     @property
     def paid_registration_count(self) -> int:
@@ -7024,10 +7028,16 @@ class Registration(models.Model):
         creating = self._state.adding
         prior_status = None
         prior_class_id = None
+        prior_email = None
         if not creating:
-            prior_status, prior_class_id = (
-                type(self)._default_manager.values_list("status", "class_offering_id").get(pk=self.pk)
+            prior_status, prior_class_id, prior_email = (
+                type(self)._default_manager.values_list("status", "class_offering_id", "email").get(pk=self.pk)
             )
+        # One address, one spelling (#421): a retype in other capitals is the same seat. Only a new
+        # or changed address is lowercased, so a legacy row kept in its casing because its lowercase
+        # twin holds a seat in the same class (migration 0114) still saves a status change.
+        if creating or self.email != prior_email:
+            self.email = self.email.strip().lower()
         if creating and not self.self_serve_token:
             self.self_serve_token = secrets.token_urlsafe(48)
         if creating and not self.order_number:

@@ -101,7 +101,8 @@ def describe_past_students():
         EmailAddress.objects.create(user=student, email="alias@example.com", verified=True)
         offering = _class(teacher)
         _took(offering, user=student)
-        _took(offering, email="STUDENT@example.com")
+        # Another class: one address holds one seat per class, whatever its capitals (#421).
+        _took(_class(teacher), email="STUDENT@example.com")
         _took(offering, email="alias@example.com")
         roster = past_students(teacher)
         assert roster.user_ids == {student.pk}

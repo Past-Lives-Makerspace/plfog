@@ -241,9 +241,11 @@ def describe_registrations_tab_email_handoff():
             first = RegistrationFactory(
                 class_offering=offering, email="shared@example.com", status=Registration.Status.CONFIRMED
             )
+            # A legacy pair: ``Registration.save`` now lowercases (#421), so the capitals are written past it.
             second = RegistrationFactory(
-                class_offering=offering, email="SHARED@example.com", status=Registration.Status.CONFIRMED
+                class_offering=offering, email="other@example.com", status=Registration.Status.CONFIRMED
             )
+            Registration.objects.filter(pk=second.pk).update(email="SHARED@example.com")
             response = client.post(
                 reverse("classes:teach_registrations_email"), data={"registration_ids": [first.pk, second.pk]}
             )
