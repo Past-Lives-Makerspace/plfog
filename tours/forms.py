@@ -8,6 +8,7 @@ which is the guided tours' toggle.
 
 from __future__ import annotations
 
+from datetime import time
 from typing import TYPE_CHECKING, Any, cast
 
 from django import forms
@@ -18,6 +19,9 @@ from hub.forms import (
     _SLOT_DURATION_CHOICES,
     ThreadMessageForm,
     _append_duration_choice,
+    _parse_time_choice,
+    _seed_time_choice,
+    half_hour_time_choices,
 )
 from tours.models import (
     MAX_SEATS,
@@ -25,6 +29,7 @@ from tours.models import (
     FoundUs,
     TourCalendarConnection,
     TourGuideSettings,
+    TourPriorityHours,
     guide_filter,
     notice_label,
 )
@@ -370,3 +375,66 @@ class TourNoteForm(ThreadMessageForm):
         self.fields["body"].label = "Note"
         if not may_email:
             del self.fields["email_visitor"]
+
+
+class TourPriorityHoursForm(forms.ModelForm):
+    """One row of the Settings tab's Priority Hours card (#1393): a guide, a weekday, From and Until.
+
+    The guides offered are passed in once for the whole formset (``guides``): everyone who gives
+    tours, plus anyone a saved row already names, so a row whose guide lost the permission still
+    renders. The times are the half hour selects (FRONTEND rule 19), opening on a blank choice so a
+    new row stays half typed, and skipped, until each is picked.
+    """
+
+    guide = forms.ChoiceField(
+        label="Guide",
+        widget=forms.Select(attrs={"data-tour-priority-guide": ""}),
+        error_messages={"required": "Pick a guide.", "invalid_choice": "Pick a guide from the list."},
+    )
+    start_time = forms.ChoiceField(
+        label="From",
+        choices=half_hour_time_choices(required=False),
+        error_messages={"required": "Pick when it starts."},
+    )
+    end_time = forms.ChoiceField(
+        label="Until",
+        choices=half_hour_time_choices(required=False),
+        error_messages={"required": "Pick when it ends."},
+    )
+
+    class Meta:
+        model = TourPriorityHours
+        fields = ["guide", "weekday", "start_time", "end_time"]
+        labels = {"weekday": "Day"}
+
+    def __init__(self, *args: Any, guides: dict[int, Member], **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.guides = guides
+        named = sorted(guides.values(), key=lambda member: member.staff_label.casefold())
+        guide_field = cast("forms.ChoiceField", self.fields["guide"])
+        guide_field.choices = [("", "Pick a guide"), *((str(member.pk), member.staff_label) for member in named)]
+        if self.instance.pk:
+            _seed_time_choice(self, "start_time", self.instance.start_time)
+            _seed_time_choice(self, "end_time", self.instance.end_time)
+
+    def clean_guide(self) -> Member:
+        """The picked guide, one of the choices (the field has refused anything else)."""
+        return self.guides[int(self.cleaned_data["guide"])]
+
+    def clean_start_time(self) -> time:
+        return _parse_time_choice(self.cleaned_data["start_time"])
+
+    def clean_end_time(self) -> time:
+        return _parse_time_choice(self.cleaned_data["end_time"])
+
+    def clean(self) -> dict[str, Any]:
+        cleaned = cast("dict[str, Any]", super().clean())
+        start, end = cleaned.get("start_time"), cleaned.get("end_time")
+        if start is not None and end is not None and end <= start:
+            self.add_error("end_time", "Until must be after From.")
+        return cleaned
+
+
+TourPriorityHoursFormSet = forms.modelformset_factory(
+    TourPriorityHours, form=TourPriorityHoursForm, extra=0, can_delete=True
+)

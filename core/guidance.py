@@ -806,6 +806,18 @@ _GUIDANCE_LIST = (
         ),
     ),
     Guidance(
+        key="tours.priority-hours",
+        title="Tour Priority Hours",
+        url_name="tours:settings",
+        target="tours.priority-hours",
+        steps=(
+            "Press Tours in the sidebar, then Settings. Priority Hours is under the Tour Settings cards.",
+            "Press + Add Priority Hours and pick the Guide, the Day, From and Until. It saves itself.",
+            "Inside those hours, a visitor booking a time nobody has booked yet gets that guide whenever they can give it.",
+            "To stop it, press Delete on the row and confirm. Tours already booked stay as they are.",
+        ),
+    ),
+    Guidance(
         key="permissions.get-set-up",
         title="Get Set Up for a New Permission",
         url_name="hub_member_directory",

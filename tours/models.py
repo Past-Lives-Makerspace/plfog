@@ -562,6 +562,68 @@ class TourDayOff(FollowsDaysOff, models.Model):
         return self.starts_on <= day <= self.ends_on
 
 
+class TourPriorityHoursQuerySet(models.QuerySet["TourPriorityHours"]):
+    def in_week_order(self) -> TourPriorityHoursQuerySet:
+        """Every row in week order, then by guide: the Settings tab's list."""
+        return self.order_by("weekday", "start_time", "guide__preferred_name", "guide__full_legal_name", "pk")
+
+
+class TourPriorityHours(models.Model):
+    """A window in which one guide comes first for a time nobody has booked (#1393).
+
+    Set by admins on the Tours page's Settings tab. Inside it, a tour of the guide's that lies
+    wholly within the window wins a time nobody has booked over the fewest tours rule, whenever
+    the guide can give it (their own hours yield it, not busy, not a day off, their notice allows);
+    when they cannot, the others fill in as before (:func:`tours.availability._one_per_time`).
+    A time already booked with another guide stays theirs. Priority is not hours: a window here
+    offers nothing on its own.
+    """
+
+    guide = models.ForeignKey(
+        Member,
+        on_delete=models.CASCADE,
+        related_name="tour_priority_hours",
+        help_text="The guide who comes first for an unbooked time inside this window.",
+    )
+    weekday = models.PositiveSmallIntegerField(
+        choices=TourHours.Weekday.choices,
+        help_text="The day of the week the window recurs on (0 is Monday).",
+    )
+    start_time = models.TimeField(help_text="When the window opens, local time.")
+    end_time = models.TimeField(help_text="When the window closes, local time; a tour must end by then to count.")
+    created_at = models.DateTimeField(auto_now_add=True, help_text="When an admin added the window.")
+
+    objects = TourPriorityHoursQuerySet.as_manager()
+
+    class Meta:
+        verbose_name = "tour priority hours"
+        verbose_name_plural = "tour priority hours"
+        constraints: ClassVar[list[models.BaseConstraint]] = [
+            models.CheckConstraint(
+                condition=Q(end_time__gt=models.F("start_time")), name="ck_tourprio_end_after_start"
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.guide} {self.get_weekday_display()} {self.start_time:%H:%M} to {self.end_time:%H:%M}"
+
+    @staticmethod
+    def guide_choices() -> dict[int, Member]:
+        """Who a row may name, by pk: everyone who gives tours, and anyone a saved row already names. One query."""
+        people = Member.objects.filter(guide_filter() | Q(tour_priority_hours__isnull=False)).distinct()
+        return {member.pk: member for member in people}
+
+    def holds(self, starts_at: datetime, ends_at: datetime) -> bool:
+        """Whether a tour from ``starts_at`` to ``ends_at`` lies wholly inside this window, on the local wall clock."""
+        start, end = timezone.localtime(starts_at), timezone.localtime(ends_at)
+        return (
+            start.weekday() == self.weekday
+            and start.date() == end.date()
+            and self.start_time <= start.time()
+            and end.time() <= self.end_time
+        )
+
+
 #: A request (#1166) must be confirmed this many hours before its tour, or it lapses.
 CONFIRM_BEFORE_HOURS = 24
 

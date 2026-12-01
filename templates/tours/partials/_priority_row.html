@@ -1,0 +1,25 @@
+{% comment %}
+One Priority Hours row on the Tours page's Settings tab (#1393): Guide, Day, From and Until, then Delete
+(a saved row, behind the card's delete-priority-hours confirm) or Remove (a new one). The row saves
+itself (FRONTEND.md, A list that saves itself): a data-formset-row whose Delete and Remove are
+data-formset-remove.
+
+Parameters:
+  form — required, a tours.forms.TourPriorityHoursForm (or the formset's empty_form for + Add Priority Hours)
+{% endcomment %}
+<div class="hub-card pl-tours-row" data-tour-priority-row data-formset-row>
+  {{ form.id }}
+  {% for error in form.non_field_errors %}<p class="pl-field-error">{{ error }}</p>{% endfor %}
+  <div class="pl-tours-row__fields">
+    <div class="pl-tours-row__field pl-tours-row__field--guide">{% include "components/form_field.html" with field=form.guide field_hint_off=True %}</div>
+    <div class="pl-tours-row__field pl-tours-row__field--day">{% include "components/form_field.html" with field=form.weekday field_hint_off=True %}</div>
+    <div class="pl-tours-row__field pl-tours-row__field--time">{% include "components/form_field.html" with field=form.start_time field_hint_off=True %}</div>
+    <div class="pl-tours-row__field pl-tours-row__field--time">{% include "components/form_field.html" with field=form.end_time field_hint_off=True %}</div>
+  </div>
+  <div hidden>{{ form.DELETE }}</div>
+  {% if form.instance.pk %}
+  <button type="button" class="pl-btn pl-btn--danger pl-btn--sm pl-btn--spaced" data-tour-priority-delete data-formset-remove>Delete</button>
+  {% else %}
+  <button type="button" class="pl-btn pl-btn--danger pl-btn--sm pl-btn--spaced" data-tour-priority-remove data-formset-remove>Remove</button>
+  {% endif %}
+</div>
