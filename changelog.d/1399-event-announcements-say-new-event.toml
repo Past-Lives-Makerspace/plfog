@@ -1,0 +1,7 @@
+bump = "patch"
+date = "2026-12-01"
+title = "Event announcements say New event"
+changes = [
+  "Event announcements say New event, and your existing notifications are updated to match.",
+]
+guidance = "none"

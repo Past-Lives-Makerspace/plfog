@@ -158,7 +158,7 @@ _METRIC_LIST: tuple[Metric, ...] = (
         lambda: OrientationBooking.objects.all(),
         "requested_at",
     ),
-    Metric("events", "Community Events", "Community", lambda: CommunityEvent.objects.all(), "created_at"),
+    Metric("events", "Events", "Community", lambda: CommunityEvent.objects.all(), "created_at"),
     Metric(
         "feedback_requests",
         "Feedback Requests",
