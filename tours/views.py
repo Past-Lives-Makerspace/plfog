@@ -316,7 +316,9 @@ def tour_guide(request: HttpRequest) -> HttpResponse:
 #: tutorial step shows Reach Out to Morlock instead, and a POST that slips through is refused.
 BECOME_GUIDE_OPEN = False
 #: The toast on Give Tours for a POST to Become a Tour Guide while it is paused.
-BECOME_GUIDE_PAUSED_MESSAGE = "Becoming a Tour Guide is paused for now. Reach out to Morlock if you'd like to give tours."
+BECOME_GUIDE_PAUSED_MESSAGE = (
+    "Becoming a Tour Guide is paused for now. Reach out to Morlock if you'd like to give tours."
+)
 #: The toast on My Hours after Become a Tour Guide (#1278).
 BECAME_GUIDE_MESSAGE = "You're a Tour Guide now. Set the hours you can give tours, and visitors can book you."
 #: The toast for a second Become a Tour Guide that raced the first past the view's check.
