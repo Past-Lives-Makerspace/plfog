@@ -3,9 +3,10 @@
 From this release ``Registration.save`` stores a new or changed address lowercased. This brings
 the rows written before it into line.
 
-A row is left as it is when another seat-holding row in the same class already spells its
-address case-insensitively: lowercasing it would make the two collide under
-``uq_registration_seat_email``, and both are real, paid seats nobody has decided about yet.
+Each address is stripped and lowercased, as ``Registration.save`` does. A seat-holding row is
+left as it is when another seat-holding row in the same class normalizes to the same address:
+the two would collide under ``uq_registration_seat_email``, and both are real, paid seats nobody
+has decided about yet. A row that holds no seat is outside the constraint and always normalized.
 Production held two such pairs when this was written (class 667 regs 570/571, class 675 regs
 565/566). Each one left is printed as ``class <id>: regs <pks>`` so a person can decide it.
 
@@ -26,28 +27,39 @@ from django.db import migrations
 SEAT_HOLDING = ("confirmed", "pending", "waitlisted")
 
 
+def normalize(email: str) -> str:
+    """The stored form of an address, as ``Registration.save`` writes it: stripped and lowercased."""
+    return email.strip().lower()
+
+
 def lowercase_registration_emails(apps: Any, schema_editor: Any) -> None:
-    """Lowercase each capitalised registration email that has no seat-holding twin in its class."""
+    """Normalize each registration email the way ``Registration.save`` does, unless that collides.
+
+    A row is kept only when it holds a seat itself and another seat-holding row in its class
+    normalizes to the same address: ``uq_registration_seat_email`` ignores a row that holds no
+    seat, so such a row is always normalized.
+    """
     Registration = apps.get_model("classes", "Registration")
     rows = list(Registration.objects.values_list("pk", "class_offering_id", "email", "status"))
 
-    # Seat-holding pks per (class, lowercased address): two or more is a pair the constraint
-    # would refuse once the capitals are gone.
+    # Seat-holding pks per (class, normalized address): two or more is a pair the constraint
+    # would refuse once the spellings agree.
     seat_holders: dict[tuple[int, str], set[int]] = defaultdict(set)
     for pk, class_id, email, status in rows:
         if status in SEAT_HOLDING:
-            seat_holders[(class_id, email.lower())].add(pk)
+            seat_holders[(class_id, normalize(email))].add(pk)
 
     kept: dict[tuple[int, str], set[int]] = defaultdict(set)
-    for pk, class_id, email, _status in rows:
-        lowered = email.lower()
-        if email == lowered:
+    for pk, class_id, email, status in rows:
+        normalized = normalize(email)
+        if email == normalized:
             continue
-        twins = seat_holders[(class_id, lowered)] - {pk}
-        if twins:
-            kept[(class_id, lowered)] |= twins | {pk}
-            continue
-        Registration.objects.filter(pk=pk).update(email=lowered)
+        if status in SEAT_HOLDING:
+            twins = seat_holders[(class_id, normalized)] - {pk}
+            if twins:
+                kept[(class_id, normalized)] |= twins | {pk}
+                continue
+        Registration.objects.filter(pk=pk).update(email=normalized)
 
     for (class_id, _address), pks in sorted(kept.items()):
         regs = ", ".join(str(pk) for pk in sorted(pks))

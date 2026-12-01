@@ -132,3 +132,47 @@ def describe_migration_0114_registration_email_lowercase():
             assert _row(apps, pk).email == "jo@example.com"
         finally:
             migrate_all_to_head()
+
+    def it_normalizes_a_capitalised_row_that_holds_no_seat_beside_a_seated_twin(
+        capsys: pytest.CaptureFixture[str],
+    ):
+        offering = ClassOfferingFactory(slug="refunded-variant")
+        try:
+            apps = _migrate(_BEFORE)
+            _paid(apps, offering.pk, "ray@example.com", "pi_d1")
+            pk = _seat(apps, offering.pk, "Ray@Example.com", status="refunded")
+
+            apps = _migrate(_AFTER)
+
+            assert _row(apps, pk).email == "ray@example.com"
+            assert capsys.readouterr().out == ""
+        finally:
+            migrate_all_to_head()
+
+    def it_strips_the_spaces_around_an_address():
+        offering = ClassOfferingFactory(slug="spaced-row")
+        try:
+            apps = _migrate(_BEFORE)
+            pk = _seat(apps, offering.pk, "  pat@example.com ")
+
+            apps = _migrate(_AFTER)
+
+            assert _row(apps, pk).email == "pat@example.com"
+        finally:
+            migrate_all_to_head()
+
+    def it_keeps_a_seated_row_that_differs_from_its_seated_twin_only_by_spaces(
+        capsys: pytest.CaptureFixture[str],
+    ):
+        offering = ClassOfferingFactory(slug="spaced-pair")
+        try:
+            apps = _migrate(_BEFORE)
+            twin = _paid(apps, offering.pk, "max@example.com", "pi_e1")
+            pk = _paid(apps, offering.pk, " max@example.com", "pi_e2")
+
+            apps = _migrate(_AFTER)
+
+            assert _row(apps, pk).email == " max@example.com"
+            assert f"class {offering.pk}: regs {min(twin, pk)}, {max(twin, pk)}" in capsys.readouterr().out
+        finally:
+            migrate_all_to_head()
