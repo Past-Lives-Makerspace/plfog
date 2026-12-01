@@ -399,8 +399,9 @@ SCHEDULED_JOBS: list[ScheduledJob] = [
         key="start_mailchimp_series",
         name="Mailchimp email series",
         description=(
-            "Tags first time students in Mailchimp the day after their class, so the Class Takers "
-            "series starts. Only contacts already on the Mailchimp list, and never twice."
+            "Tags first time students in Mailchimp the day after their class, and tour visitors who "
+            "never joined the day after their first tour, so the Class Takers and Tour Takers series "
+            "start. Only contacts already on the Mailchimp list, and never twice."
         ),
         command="start_mailchimp_series",
         schedule_label="Daily ~6 AM",

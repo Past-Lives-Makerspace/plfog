@@ -28,7 +28,9 @@ def subscribe_tour_visitor(booking_id: int) -> None:
 
     The class registration form's list (``MailchimpClient``), tagged ``tour-visitor``, plus
     ``tour-studio-interest`` when they ticked the studio box. Mailchimp's upsert makes a second
-    run harmless; nothing happens while Mailchimp is not set up or the booking is gone.
+    run harmless; nothing happens while Mailchimp is not set up or the booking is gone. Once the
+    visitor is on the list, their Mailchimp series tags are synced (#1396): the sync the booking's
+    save queued may have run before the contact existed, and found nobody to tag.
     """
     from core.integrations.mailchimp import MailchimpClient
     from tours.models import TourBooking
@@ -41,4 +43,7 @@ def subscribe_tour_visitor(booking_id: int) -> None:
         return
     first, _, last = booking.visitor_name.strip().partition(" ")
     tags = [NEWSLETTER_TAG, *([STUDIO_TAG] if booking.wants_studio else [])]
-    client.subscribe(email=booking.visitor_email, first_name=first, last_name=last.strip(), tags=tags)
+    if client.subscribe(email=booking.visitor_email, first_name=first, last_name=last.strip(), tags=tags):
+        from core.mailchimp_tags import queue_tag_sync
+
+        queue_tag_sync(booking.visitor_email)

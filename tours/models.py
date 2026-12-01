@@ -14,7 +14,7 @@ from __future__ import annotations
 import hashlib
 import secrets
 from datetime import UTC, date, datetime, time, timedelta
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar, Self
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
@@ -30,7 +30,7 @@ from hours.follow import FollowsDaysOff, FollowsHours
 from membership.models import AdminCapability, Member, OrientationAvailability
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Collection, Iterable
 
     from django.contrib.auth.models import User
 
@@ -877,6 +877,8 @@ class TourBooking(models.Model):
     UPCOMING: ClassVar[tuple[str, ...]] = (Status.BOOKED, Status.PENDING)
     #: The tours that get the Tour Follow Up email (#1345): attended, or started and not marked. Never a no show or a cancel.
     FOLLOW_UP_STATUSES: ClassVar[tuple[str, ...]] = (Status.BOOKED, Status.ATTENDED)
+    #: A valid tour booking for the Mailchimp series tags (#1396): booked, attended or no show, never pending or cancelled.
+    COUNTS_AS_TOUR: ClassVar[tuple[str, ...]] = (Status.BOOKED, Status.ATTENDED, Status.NO_SHOW)
 
     guide = models.ForeignKey(
         Member,
@@ -1132,6 +1134,42 @@ class TourBooking(models.Model):
 
     def __str__(self) -> str:
         return f"{self.visitor_name} ({self.party_size}) {timezone.localtime(self.starts_at):%Y-%m-%d %H:%M}"
+
+    #: Whether the booking counted as a tour when loaded, and its start if so (``_tour_state``); None
+    #: when either field was deferred, so the next save queues the tags sync to be safe.
+    _loaded_tour_state: tuple[bool, datetime | None] | None = None
+
+    @classmethod
+    def from_db(cls, db: str | None, field_names: Collection[str], values: Collection[Any], **kwargs: Any) -> Self:
+        """Remember whether the loaded booking counted as a tour, and when, so ``save`` sees it change (#1396)."""
+        booking = super().from_db(db, field_names, values, **kwargs)
+        if {"status", "starts_at"} <= booking.__dict__.keys():
+            booking._loaded_tour_state = booking._tour_state()
+        return booking
+
+    def save(self, *args: Any, **kwargs: Any) -> None:
+        """Save, then queue the visitor's Mailchimp series tags sync on commit when the booking starts
+        or stops counting as a tour, or a counted tour moves (#1396).
+
+        A cancel takes ``has-booked-tour`` and ``start-tour-series`` away when no other tour counts; a
+        move changes the day after which the daily job starts the Tour Takers series.
+        """
+        before = (False, None) if self._state.adding else self._loaded_tour_state
+        super().save(*args, **kwargs)
+        update_fields = kwargs.get("update_fields")
+        if update_fields is not None and not {"status", "starts_at"} & set(update_fields):
+            return
+        after = self._tour_state()
+        self._loaded_tour_state = after
+        if after != before:
+            from core.mailchimp_tags import queue_tag_sync
+
+            queue_tag_sync(self.visitor_email)
+
+    def _tour_state(self) -> tuple[bool, datetime | None]:
+        """Whether this booking counts as a tour for the Mailchimp series tags, and its start if it does."""
+        counts = self.status in self.COUNTS_AS_TOUR
+        return counts, (self.starts_at if counts else None)
 
     @property
     def holds_seats(self) -> bool:

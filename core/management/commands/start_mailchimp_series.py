@@ -1,4 +1,4 @@
-"""Start the Mailchimp email series for contacts whose class was yesterday (#1396)."""
+"""Start the Mailchimp email series for contacts whose class or tour was yesterday (#1396)."""
 
 from __future__ import annotations
 
@@ -12,8 +12,9 @@ from core.mailchimp_tags import start_due_series
 
 class Command(BaseCommand):
     help = (
-        "Queue a Mailchimp tags sync for every contact whose class date was in the last few days, "
-        "so a first time student gets first-time-student the day after their class."
+        "Queue a Mailchimp tags sync for every contact whose class or tour was in the last few days, "
+        "so a first time student gets first-time-student the day after their class, and a tour "
+        "visitor who never joined gets start-tour-series the day after their first tour."
     )
 
     def handle(self, *args: Any, **options: Any) -> None:

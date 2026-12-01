@@ -7,22 +7,25 @@ its valid tour bookings and the status of any Member at that address, and
 writes them in one call to the tags endpoint, which only ever touches a contact already in
 the audience: Mailchimp answers 404 for anyone else and nothing is created or resubscribed.
 
-A series start tag (``first-time-student``) goes out once per contact ever: a
-``MailchimpSeriesEntry`` row is written once Mailchimp accepts it, and a contact with that row
-never gets the start tag again. Start tags are only sent the day after a class that began after
-this feature went live (:func:`launched_at`, when its migration was applied), within
-:data:`CATCH_UP_DAYS`, so no class held before the deploy ever starts a series. A class booking
-counts only while both the registration is confirmed and the class itself is not cancelled.
+A series start tag (``first-time-student``, ``start-tour-series``) goes out once per contact
+ever: a ``MailchimpSeriesEntry`` row is written once Mailchimp accepts it, and a contact with
+that row never gets the start tag again. Start tags are only sent the day after a class or tour
+that began after its series went live (:func:`launched_at`: when :data:`LAUNCH_MIGRATION` or
+:data:`TOUR_LAUNCH_MIGRATION` was applied), within :data:`CATCH_UP_DAYS`, so nothing held before
+the deploy ever starts a series. A class booking counts only while both the registration is
+confirmed and the class itself is not cancelled; a tour counts while booked, attended or no show.
 
 Every change is a durable task (:func:`sync_mailchimp_tags`) enqueued on commit by the save
-that changed it: ``Registration.save``, ``Member.save``, a
-class cancel (``ClassOffering.cancel``, for each confirmed registrant) and a successful class
+that changed it: ``Registration.save``, ``TourBooking.save``, ``Member.save``, a class cancel
+(``ClassOffering.cancel``, for each confirmed registrant) and a successful class or tour
 subscribe. The daily ``start_mailchimp_series`` job enqueues the same task for the contacts whose
-class date was yesterday (:func:`start_due_series`).
+class or tour was yesterday (:func:`start_due_series`). The ``backfill_mailchimp_tags`` command
+writes the exclusion tags once for contacts already in the audience (:func:`exclusion_backfill`).
 """
 
 from __future__ import annotations
 
+from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from enum import StrEnum
@@ -37,11 +40,13 @@ from classes.models import ClassOffering, Registration
 from core.integrations.mailchimp import MailchimpClient, TagWrite
 from core.models import MailchimpSeriesEntry
 from core.tasks import enqueue_at_on_commit, enqueue_on_commit
-from membership.models import Member
+from membership.models import Member, MemberEmail
 from tours.models import TourBooking
 
 #: The migration that shipped this feature: a class that began before it was applied never starts a series.
 LAUNCH_MIGRATION = ("core", "0151_mailchimp_series_entry")
+#: The migration that shipped the Tour Takers series: a tour that began before it was applied never starts one.
+TOUR_LAUNCH_MIGRATION = ("core", "0152_mailchimp_tour_series_launch")
 #: How many days after a class date the start tag may still go out, so a missed daily run catches up.
 CATCH_UP_DAYS = 3
 #: How many times a failed tags write is tried before the task fails and alerts the Webmasters.
@@ -49,7 +54,7 @@ MAX_ATTEMPTS = 5
 #: The wait before the first retry; each later retry waits twice as long as the one before.
 RETRY_AFTER = timedelta(minutes=10)
 #: A valid tour booking: booked, attended or no show (never pending or cancelled).
-VALID_TOUR_STATUSES = (TourBooking.Status.BOOKED, TourBooking.Status.ATTENDED, TourBooking.Status.NO_SHOW)
+VALID_TOUR_STATUSES = TourBooking.COUNTS_AS_TOUR
 #: Member statuses that mean someone at the address is or was a member.
 BEEN_MEMBER_STATUSES = frozenset({Member.Status.ACTIVE, Member.Status.FORMER, Member.Status.SUSPENDED})
 
@@ -63,6 +68,10 @@ class Tag(StrEnum):
     START_TOUR_SERIES = "start-tour-series"
     MEMBER = "member"
     FORMER_MEMBER = "former-member"
+
+
+#: The tags that keep a contact out of a series, written once for the existing audience by the backfill.
+EXCLUSION_TAGS = (Tag.SECOND_TIME_STUDENT, Tag.HAS_BOOKED_TOUR, Tag.MEMBER, Tag.FORMER_MEMBER)
 
 
 class MailchimpTagWriteError(Exception):
@@ -86,22 +95,24 @@ class ContactHistory:
         email: The address, lowercased.
         class_starts: When the first session of each class booking starts (None for a class
             with no session, such as a flexible class).
-        tour_count: Valid tour bookings: booked, attended or no show.
+        tour_starts: When each valid tour booking (booked, attended or no show) starts.
         member_statuses: ``Member.Status`` values of every Member at this address.
         entered: ``MailchimpSeriesEntry.Series`` values this address has entered.
-        launched_at: When this feature went live (:func:`launched_at`); None never starts a series.
+        launched_at: When the Class Takers series went live (:func:`launched_at`); None never starts it.
+        tour_launched_at: When the Tour Takers series went live; None never starts it.
     """
 
     email: str
     class_starts: tuple[datetime | None, ...]
-    tour_count: int
+    tour_starts: tuple[datetime, ...]
     member_statuses: frozenset[str]
     entered: frozenset[str]
     launched_at: datetime | None
+    tour_launched_at: datetime | None
 
     @classmethod
     def load(cls, email: str) -> ContactHistory:
-        """Read one contact's bookings, membership, series entries and the launch time (five queries)."""
+        """Read one contact's bookings, membership, series entries and the launch times (seven queries)."""
         address = email.lower()
         first_sessions = (
             class_bookings()
@@ -113,11 +124,52 @@ class ContactHistory:
         return cls(
             email=address,
             class_starts=tuple(first_sessions),
-            tour_count=tours.count(),
+            tour_starts=tuple(tours.values_list("starts_at", flat=True)),
             member_statuses=frozenset(_member_statuses(address)),
             entered=frozenset(MailchimpSeriesEntry.objects.entered(address)),
             launched_at=launched_at(),
+            tour_launched_at=launched_at(TOUR_LAUNCH_MIGRATION),
         )
+
+    @classmethod
+    def load_all(cls) -> list[ContactHistory]:
+        """Every contact the portal knows by a class booking, a valid tour or a Member, read in a fixed
+        number of queries however many there are (for the backfill), sorted by address.
+
+        A Member's addresses are its three email stores, as :func:`_member_statuses` reads them.
+        """
+        class_starts: defaultdict[str, list[datetime | None]] = defaultdict(list)
+        rows = class_bookings().annotate(first_at=Min("class_offering__sessions__starts_at"))
+        for email, first_at in rows.values_list("email", "first_at"):
+            class_starts[email.lower()].append(first_at)
+        tour_starts: defaultdict[str, list[datetime]] = defaultdict(list)
+        tours = TourBooking.objects.filter(status__in=VALID_TOUR_STATUSES)
+        for email, starts_at in tours.values_list("visitor_email", "starts_at"):
+            tour_starts[email.lower()].append(starts_at)
+        statuses: defaultdict[str, set[str]] = defaultdict(set)
+        for email, status in _member_addresses():
+            statuses[email.lower()].add(status)
+        entered: defaultdict[str, set[str]] = defaultdict(set)
+        for email, series in MailchimpSeriesEntry.objects.values_list("email", "series"):
+            entered[email].add(series)
+        launched, tour_launched = launched_at(), launched_at(TOUR_LAUNCH_MIGRATION)
+        return [
+            cls(
+                email=email,
+                class_starts=tuple(class_starts[email]),
+                tour_starts=tuple(tour_starts[email]),
+                member_statuses=frozenset(statuses[email]),
+                entered=frozenset(entered[email]),
+                launched_at=launched,
+                tour_launched_at=tour_launched,
+            )
+            for email in sorted(class_starts.keys() | tour_starts.keys() | statuses.keys())
+        ]
+
+    @property
+    def tour_count(self) -> int:
+        """Valid tour bookings: booked, attended or no show."""
+        return len(self.tour_starts)
 
     @property
     def is_member(self) -> bool:
@@ -146,14 +198,25 @@ class ContactHistory:
         start = self.class_starts[0]
         return start is not None and self.launched_at is not None and is_start_day(start, today, self.launched_at)
 
-    def tag_changes(self, today: date) -> TagChanges:
-        """The six managed tags for this contact today: which go on, which come off, which series start."""
-        wanted = {
+    def tour_series_due(self, today: date) -> bool:
+        """The Tour Takers series starts today: never a member, the day after their first valid tour."""
+        if not self.tour_starts or self.has_been_member or MailchimpSeriesEntry.Series.TOUR_TAKERS in self.entered:
+            return False
+        launched = self.tour_launched_at
+        return launched is not None and is_start_day(min(self.tour_starts), today, launched)
+
+    def exclusion_tags(self) -> dict[Tag, bool]:
+        """Each of :data:`EXCLUSION_TAGS` and whether this contact should carry it."""
+        return {
             Tag.SECOND_TIME_STUDENT: len(self.class_starts) >= 2,
             Tag.HAS_BOOKED_TOUR: self.tour_count > 0,
             Tag.MEMBER: self.is_member,
             Tag.FORMER_MEMBER: self.is_former_member,
         }
+
+    def tag_changes(self, today: date) -> TagChanges:
+        """The six managed tags for this contact today: which go on, which come off, which series start."""
+        wanted = self.exclusion_tags()
         active = [str(tag) for tag, on in wanted.items() if on]
         inactive = [str(tag) for tag, on in wanted.items() if not on]
         entering: list[str] = []
@@ -162,7 +225,10 @@ class ContactHistory:
             entering.append(MailchimpSeriesEntry.Series.CLASS_TAKERS)
         elif len(self.class_starts) >= 2 or self.tour_count > 0 or self.has_been_member:
             inactive.append(Tag.FIRST_TIME_STUDENT)
-        if self.tour_count == 0 or self.has_been_member:
+        if self.tour_series_due(today):
+            active.append(Tag.START_TOUR_SERIES)
+            entering.append(MailchimpSeriesEntry.Series.TOUR_TAKERS)
+        elif self.tour_count == 0 or self.has_been_member:
             inactive.append(Tag.START_TOUR_SERIES)
         return TagChanges(active=active, inactive=inactive, entering=entering)
 
@@ -182,6 +248,19 @@ def _member_statuses(email: str) -> set[str]:
     )
 
 
+def _member_addresses() -> list[tuple[str, str]]:
+    """Every (address, ``Member.Status``) pair across the three email stores, in three queries.
+
+    The bulk form of :func:`_member_statuses`, for :meth:`ContactHistory.load_all`.
+    """
+    pre_signup = Member.objects.exclude(_pre_signup_email="").values_list("_pre_signup_email", "status")
+    staged = MemberEmail.objects.values_list("email", "member__status")
+    verified = EmailAddress.objects.filter(verified=True, user__member__isnull=False).values_list(
+        "email", "user__member__status"
+    )
+    return [*pre_signup, *staged, *verified]
+
+
 def class_bookings() -> QuerySet[Registration]:
     """Every class booking: a confirmed registration for a class that was not cancelled.
 
@@ -193,9 +272,13 @@ def class_bookings() -> QuerySet[Registration]:
     )
 
 
-def launched_at() -> datetime | None:
-    """When this feature went live: the moment :data:`LAUNCH_MIGRATION` was applied here, or None."""
-    app, name = LAUNCH_MIGRATION
+def launched_at(migration: tuple[str, str] = LAUNCH_MIGRATION) -> datetime | None:
+    """When a series went live: the moment its launch migration was applied here, or None.
+
+    Args:
+        migration: :data:`LAUNCH_MIGRATION` (Class Takers, the default) or :data:`TOUR_LAUNCH_MIGRATION`.
+    """
+    app, name = migration
     return MigrationRecorder.Migration.objects.filter(app=app, name=name).values_list("applied", flat=True).first()
 
 
@@ -273,27 +356,57 @@ def _local_midnight(day: date) -> datetime:
     return timezone.make_aware(datetime.combine(day, time.min))
 
 
-def start_due_series(today: date) -> int:
-    """Queue a tags sync for every contact with a class date in the start window (the daily job).
+def _window_start(migration: tuple[str, str], today: date) -> datetime | None:
+    """The start window's first moment for one series: :data:`CATCH_UP_DAYS` back, never before its launch."""
+    launched = launched_at(migration)
+    if launched is None:
+        return None
+    return max(launched, _local_midnight(today - timedelta(days=CATCH_UP_DAYS)))
 
-    The window is yesterday back :data:`CATCH_UP_DAYS` days, never before :func:`launched_at`
-    (nothing is queued before the feature has a launch time); the sync itself decides who is a
-    first time student.
+
+def start_due_series(today: date) -> int:
+    """Queue a tags sync for every contact with a class or tour in its start window (the daily job).
+
+    Each window runs from :data:`CATCH_UP_DAYS` back to the end of yesterday, never before that
+    series' launch (nothing is queued for a series without one); the sync itself decides who is a
+    first time student and whose first tour this was.
 
     Returns:
         How many contacts were queued.
     """
-    launched = launched_at()
-    if launched is None:
-        return 0
-    window_start = max(launched, _local_midnight(today - timedelta(days=CATCH_UP_DAYS)))
-    emails = {
-        email.lower()
-        for email in class_bookings()
-        .annotate(first_at=Min("class_offering__sessions__starts_at"))
-        .filter(first_at__gte=window_start, first_at__lt=_local_midnight(today))
-        .values_list("email", flat=True)
-    }
+    window_end = _local_midnight(today)
+    emails: set[str] = set()
+    class_start = _window_start(LAUNCH_MIGRATION, today)
+    if class_start is not None:
+        classes = (
+            class_bookings()
+            .annotate(first_at=Min("class_offering__sessions__starts_at"))
+            .filter(first_at__gte=class_start, first_at__lt=window_end)
+        )
+        emails.update(email.lower() for email in classes.values_list("email", flat=True))
+    tour_start = _window_start(TOUR_LAUNCH_MIGRATION, today)
+    if tour_start is not None:
+        tours = TourBooking.objects.filter(
+            status__in=VALID_TOUR_STATUSES, starts_at__gte=tour_start, starts_at__lt=window_end
+        )
+        emails.update(email.lower() for email in tours.values_list("visitor_email", flat=True))
     for email in sorted(emails):
         queue_tag_sync(email)
     return len(emails)
+
+
+def exclusion_backfill() -> dict[str, list[str]]:
+    """The exclusion tags each known contact should carry, for the one time backfill (#1396).
+
+    Only contacts with at least one of :data:`EXCLUSION_TAGS` on are listed, and only the tags
+    that are on: the backfill adds tags and never takes one off or sends a start tag.
+
+    Returns:
+        Address to its exclusion tags, sorted by address.
+    """
+    backfill: dict[str, list[str]] = {}
+    for history in ContactHistory.load_all():
+        tags = [str(tag) for tag, on in history.exclusion_tags().items() if on]
+        if tags:
+            backfill[history.email] = tags
+    return backfill

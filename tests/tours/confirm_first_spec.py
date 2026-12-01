@@ -372,7 +372,9 @@ def describe_the_confirm_by_time():
         lapse_tour_request.get_backend().clear()
         with django_capture_on_commit_callbacks(execute=True):
             book_tour(guide=guide, starts_at=FOUR, visitor=_visitor(), now=NOW)
-        assert lapse_tour_request.get_backend().results == []
+        # The booking's Mailchimp tags sync (#1396) is queued too; no lapse is.
+        queued = [result.task.func for result in lapse_tour_request.get_backend().results]
+        assert lapse_tour_request.func not in queued
 
 
 def describe_the_lapse():
