@@ -1,0 +1,14 @@
+bump = "minor"
+date = "2026-11-30"
+audience = ["members"]
+feature = "home.tour-hours"
+guidance = "shots"
+target = "home.tour-hours"
+title = "Home reminds new Tour Guides to set their tour hours"
+changes = [
+  "If you're a Tour Guide and haven't set any tour hours yet, Home now shows Set Your Tour Hours under Needs Attention.",
+  "Tap Set Your Hours to open My Hours. Once your hours are saved, visitors can book you and the reminder goes away.",
+]
+
+[[shots]]
+caption = "Under Needs Attention on Home, tap Set Your Hours."

@@ -107,8 +107,8 @@
 {% include "hub/partials/_onboarding_checklist.html" %}
 {% endif %}
 
-{# --- Needs Attention (#1142, #1213, #1239, #1299): unanswered Email Members polls, the guide's own tour requests, orientation requests sent to them and a Reconnect Discord nudge, each its own group; omitted when all are empty --- #}
-{% if needs_attention_polls or tour_requests or orientation_requests.on_you or discord_reconnect %}
+{# --- Needs Attention (#1142, #1213, #1239, #1299, #1392): unanswered Email Members polls, the guide's own tour requests, a Tour Guide's missing tour hours, orientation requests sent to them and a Reconnect Discord nudge, each its own group; omitted when all are empty --- #}
+{% if needs_attention_polls or tour_requests or needs_tour_hours or orientation_requests.on_you or discord_reconnect %}
 <section class="hub-card pl-home-block" data-block="needs-attention" data-guidance-target="home.email-polls">
     <h2 class="pl-home-heading">Needs Attention</h2>
     {% if needs_attention_polls %}
@@ -153,6 +153,21 @@
         </ul>
     </div>
     {% endif %}
+    {% if needs_tour_hours %}
+    {# Set Your Tour Hours (#1392): a Tour Guide with no hours; the Get Set Up card's step, gone once any hours are saved. #}
+    <div class="pl-home-group" data-needs-attention-tour-hours data-guidance-target="home.tour-hours">
+        <h3 class="pl-home-subheading">Set Your Tour Hours</h3>
+        <ul class="pl-teaching">
+            <li class="pl-teaching__row">
+                <span class="pl-teaching__body">
+                    <span class="pl-teaching__title">Post your tour hours so visitors can book you</span>
+                    <span class="pl-teaching__note hub-text-muted">Visitors book the times inside your hours. Set them Every Week, or on dates you pick under Available On.</span>
+                </span>
+                <a href="{% url 'hours:my_hours' %}#every-week" class="pl-btn pl-btn--primary pl-btn--sm" data-tour-hours-home>Set Your Hours</a>
+            </li>
+        </ul>
+    </div>
+    {% endif %}
     {% if orientation_requests.on_you %}
     {# Orientation requests (#1299): the ones sent to this person; Respond opens the request's page. #}
     <div class="pl-home-group" data-needs-attention-orientations data-guidance-target="home.orientation-requests">
@@ -185,7 +200,7 @@
                     <a href="{% url 'hub_discord_connect' %}" class="pl-btn pl-btn--primary pl-btn--sm" hx-boost="false" data-discord-reconnect-home>Reconnect Discord</a>
                     <button type="button" class="pl-btn pl-btn--secondary pl-btn--sm" data-discord-reconnect-dismiss
                             hx-post="{% url 'hub_discord_reconnect_dismiss' %}"
-                            hx-target="{% if needs_attention_polls or tour_requests or orientation_requests.on_you %}closest .pl-home-group{% else %}closest section{% endif %}"
+                            hx-target="{% if needs_attention_polls or tour_requests or needs_tour_hours or orientation_requests.on_you %}closest .pl-home-group{% else %}closest section{% endif %}"
                             hx-swap="outerHTML"
                             hx-disabled-elt="this"
                             hx-on::response-error="window.dispatchEvent(new CustomEvent('show-toast', {detail: {message: 'Could not dismiss. Please try again.', type: 'error'}}))">Dismiss</button>

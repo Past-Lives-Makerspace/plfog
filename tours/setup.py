@@ -31,10 +31,20 @@ FIRST_TOUR = "first_tour"
 PAY_RULE = "You're paid $50 when a visitor you toured becomes a member."
 
 
+def has_tour_hours(member: Member) -> bool:
+    """Whether ``member`` has any tour hours, weekly or dated: the Set Your Tour Hours step's done rule.
+
+    Home's Needs Attention asks a Tour Guide without any to set them (#1392), by this same rule.
+    """
+    from tours.models import TourHours
+
+    return TourHours.objects.filter(guide=member).exists()
+
+
 def tour_guide_facts(member: Member) -> SetupFacts:
     """What ``member`` has done towards Tour Guide's steps, in three queries."""
     from tours import google
-    from tours.models import TourBooking, TourCalendarConnection, TourHours
+    from tours.models import TourBooking, TourCalendarConnection
 
     done: set[str] = set()
     notes: dict[str, str] = {}
@@ -43,7 +53,7 @@ def tour_guide_facts(member: Member) -> SetupFacts:
         done.add(CALENDAR)
         if connection.google_email:
             notes[CALENDAR] = connection.google_email
-    if TourHours.objects.filter(guide=member).exists():
+    if has_tour_hours(member):
         done.add(HOURS)
     given = TourBooking.objects.filter(guide=member, status=TourBooking.Status.ATTENDED).aggregate(
         tours=Count("pk"), visitors=Sum("party_size")

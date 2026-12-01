@@ -225,6 +225,17 @@ _GUIDANCE_LIST = (
         ),
     ),
     Guidance(
+        key="home.tour-hours",
+        title="Set Your Tour Hours from Home",
+        url_name="hub_home",
+        target="home.tour-hours",
+        steps=(
+            "If you're a Tour Guide with no tour hours yet, Home shows Set Your Tour Hours under Needs Attention.",
+            "Tap Set Your Hours. My Hours opens at Every Week; set your hours there, or pick dates under Available On.",
+            "Once your hours are saved, visitors can book you and the row goes away.",
+        ),
+    ),
+    Guidance(
         key="home.orientation-requests",
         title="Orientation Requests on Home",
         url_name="hub_home",
