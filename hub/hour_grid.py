@@ -94,6 +94,20 @@ class Rail:
 
 
 @dataclass(frozen=True)
+class Band:
+    """A shaded stretch across its lane of a day, labelled (the Tours Calendar's Priority Hours, #1393)."""
+
+    start: int
+    length: int
+    lane: int
+    lanes: int
+    tone: str
+    key: str
+    label: str
+    title: str
+
+
+@dataclass(frozen=True)
 class Card:
     """A booking on the grid (a tour): its time, who and the guide, across the column beside the rails; a link to ``url``."""
 
@@ -152,6 +166,7 @@ class GridDay:
     day: date
     is_today: bool
     rails: list[Rail] = field(default_factory=list)
+    bands: list[Band] = field(default_factory=list)
     cards: list[Card] = field(default_factory=list)
     blocks: list[Block] = field(default_factory=list)
     state: str = ""
@@ -195,6 +210,11 @@ class HourGridWeek:
     def hour_labels(self) -> list[tuple[int, str]]:
         """``(row, "9 AM")`` for each hour line but the bottom one."""
         return [(row, hour_label(self.first_hour + row)) for row in range(self.rows)]
+
+    @property
+    def has_bands(self) -> bool:
+        """Whether any day has a band, so the key under the grid explains them."""
+        return any(day.bands for day in self.days)
 
     @property
     def active_day(self) -> str:

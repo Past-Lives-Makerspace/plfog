@@ -24,10 +24,11 @@ from django.utils import timezone
 from hub.calendar_entries import CalendarEntry
 from hub.calendar_pages import ITEM_LEGEND_COLORS, LegendChip, entries_calendar_context
 from hub.calendar_window import calendar_window
-from hub.hour_grid import MINUTES_PER_DAY, Card, GridDay, HourGridWeek, Rail, clock, hour_range, lay_lanes
+from hub.hour_grid import MINUTES_PER_DAY, Band, Card, GridDay, HourGridWeek, Rail, clock, hour_range, lay_lanes
 from hours.models import DayOff
-from tours.models import FacilityTourSettings, TourBooking, TourHours
+from tours.models import FacilityTourSettings, TourBooking, TourHours, TourPriorityHours
 from tours.notify import short_when
+from tours.priority import all_windows, plain_clock, pronouns
 
 if TYPE_CHECKING:
     from membership.models import Member
@@ -40,6 +41,8 @@ BOOKING_PK_OFFSET = 7_000_000_000
 #: The legend key of a tour whose guide's member record was deleted.
 NO_GUIDE_KEY = "no-guide"
 NO_GUIDE_COLOR = "var(--hub-text-muted)"
+#: A Priority Hours band's colour when its guide has no legend chip (no hours and no tours yet).
+PRIORITY_COLOR = "var(--hub-blue)"
 #: The Week view's hour grid (#1332): the shell draws this in place of its week cells.
 WEEK_TEMPLATE = "tours/partials/_hour_grid_week.html"
 #: What one day of that grid holds: the guides' rails and the tours' cards.
@@ -256,7 +259,14 @@ def hour_grid(week_start: date, colors: dict[str, str], *, now: datetime | None 
         bookings[timezone.localdate(booking.starts_at)].append(booking)
     hours_spans = {day: [(_minutes(row.start_time), _minutes(row.end_time)) for row in by_day[day]] for day in days}
     tour_spans = {day: [_booking_span(booking, day) for booking in bookings[day]] for day in days}
-    first_hour, last_hour = hour_range([span for day in days for span in hours_spans[day] + tour_spans[day]])
+    windows = all_windows()
+    priority = {day: [window for window in windows if window.weekday == day.weekday()] for day in days}
+    band_spans = {
+        day: [(_minutes(window.start_time), _minutes(window.end_time)) for window in priority[day]] for day in days
+    }
+    first_hour, last_hour = hour_range(
+        [span for day in days for span in hours_spans[day] + tour_spans[day] + band_spans[day]]
+    )
     top = first_hour * 60
     now_minute = _minutes(moment.time()) - top
     grid_days = []
@@ -276,12 +286,17 @@ def hour_grid(week_start: date, colors: dict[str, str], *, now: datetime | None 
             _card(booking, span, lanes, top, colors, moment)
             for booking, span, lanes in zip(bookings[day], tour_spans[day], lay_lanes(tour_spans[day]))
         ]
+        bands = [
+            _band(window, span, lanes, top, colors)
+            for window, span, lanes in zip(priority[day], band_spans[day], lay_lanes(band_spans[day]))
+        ]
         uncovered = not rails
         grid_days.append(
             GridDay(
                 day=day,
                 is_today=day == moment.date(),
                 rails=rails,
+                bands=bands,
                 cards=cards,
                 state="uncovered" if uncovered else "",
                 note="No Tour Hours" if uncovered else "",
@@ -290,6 +305,34 @@ def hour_grid(week_start: date, colors: dict[str, str], *, now: datetime | None 
             )
         )
     return HourGridWeek(first_hour=first_hour, last_hour=last_hour, days=grid_days, cell_template=GRID_DAY_TEMPLATE)
+
+
+def _band(
+    window: TourPriorityHours,
+    span: tuple[int, int],
+    lanes: tuple[int, int],
+    top: int,
+    colors: dict[str, str],
+) -> Band:
+    """A guide's Priority Hours window (#1393), shaded across the day in their colour and labelled with their name."""
+    start, end = span
+    key = str(window.guide_id)
+    name = window.guide.display_name
+    subject, obj = pronouns(window.guide)
+    return Band(
+        start=start - top,
+        length=end - start,
+        lane=lanes[0],
+        lanes=lanes[1],
+        # A guide with Priority Hours but no hours or tours yet has no legend chip, so no colour of their own.
+        tone=colors.get(key, PRIORITY_COLOR),
+        key=key,
+        label=f"{name} priority",
+        title=(
+            f"{name} priority, {plain_clock(window.start_time)} to {plain_clock(window.end_time)}: "
+            f"when {subject} free, tour bookings in those hours go to {obj}"
+        ),
+    )
 
 
 def _card(

@@ -9,5 +9,6 @@ Context: hour_grid (hub.hour_grid.HourGridWeek, tours.coverage.hour_grid), insid
         <li class="pl-hourgrid-key__item"><span class="pl-hourgrid-key__swatch pl-hourgrid-key__swatch--hours"></span>A guide's hours, a rail in their colour; the tint is time someone covers</li>
         <li class="pl-hourgrid-key__item"><span class="pl-hourgrid-key__swatch pl-hourgrid-key__swatch--tour"></span>A tour (dashed: a request)</li>
         <li class="pl-hourgrid-key__item"><span class="pl-hourgrid-key__swatch pl-hourgrid-key__swatch--gap"></span>Untinted or striped: nobody covers it</li>
+        {% if hour_grid.has_bands %}<li class="pl-hourgrid-key__item" data-hourgrid-priority-key><span class="pl-hourgrid-key__swatch pl-hourgrid-key__swatch--priority"></span>Priority Hours: when that guide is free, tour bookings in those hours go to them</li>{% endif %}
     </ul>
 </div>

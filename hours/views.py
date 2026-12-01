@@ -43,6 +43,7 @@ from membership.permission_setup import SetupState
 from tours import google
 from tours.forms import TourCalendarChoiceForm, TourNoticeForm
 from tours.models import FacilityTourSettings, TourCalendarConnection, TourGuideSettings
+from tours.priority import my_hours_notes
 
 #: How the admin's Whose hours picker names each person's Google Calendar (#951, from the Tours page's guide picker).
 CALENDAR_STATE_LABELS: dict[str, str] = {
@@ -219,6 +220,7 @@ def _render(
             "notice_form": TourNoticeForm(instance=TourGuideSettings.objects.filter(guide=target).first()),
             "gcal_configured": google.is_configured(),
             "open_kinds": open_all.kinds(target, gives_tours=context.gives_tours, owners=context.owners),
+            "priority_notes": my_hours_notes(target, is_self=is_self) if page.gives_tours else [],
             **(_tour_guide_setup(request, viewer) if is_self else {"setup": None}),
         },
     )

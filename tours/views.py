@@ -19,6 +19,7 @@ guide (:func:`_destination_guide`); a tour goes to another guide only by a trade
 from __future__ import annotations
 
 import secrets
+from dataclasses import replace
 from functools import wraps
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any, cast
@@ -98,6 +99,7 @@ from tours.models import (
     TourPriorityHours,
     guide_filter,
 )
+from tours.priority import tutorial_point
 from tours.notify import (
     FollowUpAlreadySentError,
     FollowUpNotSentError,
@@ -377,6 +379,18 @@ GIVE_TOURS_TUTORIAL = (
 )
 
 
+def give_tours_tutorial() -> tuple[TutorialStep, ...]:
+    """Give Tours' steps with today's Priority Hours (#1393) as When Someone Books' second point, when any are set.
+
+    The point is read from the table (:func:`tours.priority.tutorial_point`, one query), so it never names a guide in code.
+    """
+    point = tutorial_point()
+    if point is None:
+        return GIVE_TOURS_TUTORIAL
+    setting_up, booking, *rest = GIVE_TOURS_TUTORIAL
+    return (setting_up, replace(booking, points=(booking.points[0], point, *booking.points[1:])), *rest)
+
+
 @give_tours_access_required
 def tour_give(request: HttpRequest) -> HttpResponse:
     """Give Tours (#1278): why giving tours is worth it, and the tutorial that ends in Become a Tour Guide.
@@ -385,7 +399,9 @@ def tour_give(request: HttpRequest) -> HttpResponse:
     opens it sees it too, with Open My Hours in place of the button that grants.
     """
     return render(
-        request, "tours/give.html", {"is_guide": has_tour_guide_access(request), "tutorial_steps": GIVE_TOURS_TUTORIAL}
+        request,
+        "tours/give.html",
+        {"is_guide": has_tour_guide_access(request), "tutorial_steps": give_tours_tutorial()},
     )
 
 

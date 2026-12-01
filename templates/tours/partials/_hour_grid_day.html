@@ -3,7 +3,14 @@ One day of the Tours Calendar's hour grid (#1332), inside components/hour_grid_w
 hours as a faint tint (time someone covers) and a 6px rail in the guide's colour, one rail per
 overlapping guide, and each tour as a card across the rest of the column. A legend chip hides that
 guide's tint, rail and cards (the shell's isActive); a card is the link to its tour on Upcoming or Past.
+A guide's Priority Hours (#1393) are a band shaded in their colour under everything else, labelled
+"<name> priority" at its foot, so every guide sees who comes first when.
 {% endcomment %}
+{% for band in day.bands %}
+<div class="pl-hourgrid__priority" x-show="isActive('{{ band.key }}')" data-hourgrid-priority="{{ band.key }}" style="--start: {{ band.start }}; --len: {{ band.length }}; --lane: {{ band.lane }}; --lanes: {{ band.lanes }}; --tone: {{ band.tone }};" title="{{ band.title }}">
+    <span class="pl-hourgrid__priority-label">{{ band.label }}</span>
+</div>
+{% endfor %}
 {% for rail in day.rails %}
 <div class="pl-hourgrid__cover" x-show="isActive('{{ rail.key }}')" style="--start: {{ rail.start }}; --len: {{ rail.length }};"></div>
 <div class="pl-hourgrid__rail" x-show="isActive('{{ rail.key }}')" data-hourgrid-rail="{{ rail.key }}" style="--start: {{ rail.start }}; --len: {{ rail.length }}; --rail: {{ rail.lane }}; --tone: {{ rail.tone }};" title="{{ rail.title }}" role="img" aria-label="{{ rail.title }}"></div>
