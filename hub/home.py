@@ -22,10 +22,11 @@ from django.urls import reverse
 from django.utils import timezone
 
 from hub.guild_membership import build_my_guilds_rows
-from membership.models import CalendarEvent, CommunityEvent, DiscordReconnectNudge, GuildAnnouncement
+from membership.models import AdminCapability, CalendarEvent, CommunityEvent, DiscordReconnectNudge, GuildAnnouncement
 from membership.orientations import home_orientation_requests
 from polls.models import EmailPoll, PollCard
 from tours.models import TourBooking
+from tours.setup import has_tour_hours
 
 if TYPE_CHECKING:
     from classes.models import ClassOffering, ClassSession
@@ -158,6 +159,7 @@ def build_home_context(member: Member) -> dict[str, Any]:
     the open polls from Email Members sent to the member that they have not answered, in one query, and
     ``tour_requests`` (#1213) the member's own tour requests still waiting on them as guide, in one more;
     ``discord_reconnect`` (#1239) is whether they have an open Reconnect Discord nudge, in one more.
+    ``needs_tour_hours`` (#1392) is whether they hold Tour Guide and have no tour hours yet, in at most two more.
     ``orientation_requests`` (#1299) are the waiting orientation requests sent to them (Needs
     Attention) and those in the guilds and equipment they staff (Guild Activity), in three more.
     All business logic lives on
@@ -177,8 +179,18 @@ def build_home_context(member: Member) -> dict[str, Any]:
         "needs_attention_polls": list(EmailPoll.objects.awaiting_answer(member, timezone.now())),
         "tour_requests": list(TourBooking.objects.awaiting_guide(member, timezone.now())),
         "discord_reconnect": DiscordReconnectNudge.objects.open_for(member).exists(),
+        "needs_tour_hours": _needs_tour_hours(member),
         "orientation_requests": home_orientation_requests(member, timezone.now()),
     }
+
+
+def _needs_tour_hours(member: Member) -> bool:
+    """Whether ``member`` holds Tour Guide and has no tour hours yet (#1392), for Needs Attention's Set Your Tour Hours row.
+
+    The permission itself, as the Get Set Up card has it (an admin without the grant is not asked), and
+    the card's own done rule for its Set Your Tour Hours step, so the row goes the moment that step is done.
+    """
+    return member.has_admin_capability(AdminCapability.Capability.TOUR_GUIDE) and not has_tour_hours(member)
 
 
 def _overdue_reviews(member: Member) -> list[Any]:

@@ -80,6 +80,7 @@ def describe_the_tour_requests_group():
 
     def it_shows_no_row_to_another_guide_or_an_admin(pending: TourBooking):
         other = make_guide(full_legal_name="Olive Other")
+        TourHoursFactory(guide=other)  # with hours, so Set Your Tour Hours (#1392) leaves Needs Attention empty
         admin = MemberFactory(full_legal_name="Ada Admin", fog_role=Member.FogRole.ADMIN)
         for member in (other, admin):
             client = signed_in(member)
