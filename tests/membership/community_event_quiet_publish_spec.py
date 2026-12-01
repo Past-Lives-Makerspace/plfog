@@ -26,7 +26,7 @@ pytestmark = pytest.mark.django_db
 
 States = CommunityEvent.ModerationState
 Sync = CommunityEvent.SyncState
-_KEY = "event.community_published"
+_KEY = "event.event_published"
 
 
 def _active_member(username: str) -> User:

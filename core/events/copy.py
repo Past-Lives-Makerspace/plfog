@@ -1311,7 +1311,7 @@ _CURATED: dict[str, EventCopy] = {
             ),
         },
     ),
-    "event.community_published": EventCopy(
+    "event.event_published": EventCopy(
         placeholders=("event_title", "when", "location", "event_url"),
         sample_context={
             "event_title": "Monthly Potluck",

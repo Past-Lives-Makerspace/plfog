@@ -294,7 +294,7 @@ def describe_editing_an_announced_event():
         resp = client.post(
             reverse("hub_event_edit", args=[event.pk]),
             data=_payload(
-                event_type="community",
+                event_type="event",
                 guild=str(guild.pk),
                 google_calendar_target="public",
                 publish_at=_spent(event),

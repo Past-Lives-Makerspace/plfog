@@ -155,6 +155,32 @@ def describe_CommunityEventViewSet():
             assert response.status_code == status.HTTP_201_CREATED
             mock_sog.assert_called_once()
 
+        def it_still_takes_the_old_community_type_and_stores_event(admin_client):
+            # The value before #512 part 6: outside callers keep working; reads say "event".
+            payload = {
+                "title": "Zq Old Caller",
+                "event_type": "community",
+                "starts_at": "2026-09-01T15:00:00Z",
+                "ends_at": "2026-09-01T16:00:00Z",
+            }
+            with patch.object(CommunityEvent, "schedule_or_go_live"):
+                response = admin_client.post("/api/v1/events/", payload, format="json")
+            assert response.status_code == status.HTTP_201_CREATED
+            assert response.data["event_type"] == "event"
+            assert CommunityEvent.objects.get(title="Zq Old Caller").event_type == "event"
+
+        def it_takes_the_new_event_type(admin_client):
+            payload = {
+                "title": "Zq New Caller",
+                "event_type": "event",
+                "starts_at": "2026-09-01T15:00:00Z",
+                "ends_at": "2026-09-01T16:00:00Z",
+            }
+            with patch.object(CommunityEvent, "schedule_or_go_live"):
+                response = admin_client.post("/api/v1/events/", payload, format="json")
+            assert response.status_code == status.HTTP_201_CREATED
+            assert CommunityEvent.objects.get(title="Zq New Caller").event_type == "event"
+
         def it_validates_guild_required_for_guild_meeting(admin_client):
             payload = {
                 "title": "Guild Meeting",

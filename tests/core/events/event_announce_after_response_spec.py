@@ -32,7 +32,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 State = CommunityEvent.ModerationState
-_KEY = "event.community_published"
+_KEY = "event.event_published"
 
 
 def _admin(username: str) -> User:
