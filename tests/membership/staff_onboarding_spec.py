@@ -71,10 +71,10 @@ def describe_a_new_lead():
         with django_capture_on_commit_callbacks(execute=False) as callbacks:
             guild.assign_lead(member, changed_by=acting_admin())
         assert mail.outbox == []
-        # The others are the Discord leadership role reconcile (#1148), the directory post sync (#1149)
-        # and the permission row's activity log post (#1361).
+        # The others are the Discord leadership role reconcile (#1148), the directory post sync (#1149),
+        # the permission row's activity log post (#1361) and the Mailchimp tags sync (#1396).
         discord = (_ReconcileWhenCommitted, _SyncWhenCommitted)
-        assert len([cb for cb in callbacks if not isinstance(cb, discord)]) == 2
+        assert len([cb for cb in callbacks if not isinstance(cb, discord)]) == 3
 
     def it_emails_a_lead_who_has_no_account_yet_at_their_staged_address(
         guild: Guild, django_capture_on_commit_callbacks

@@ -7028,6 +7028,19 @@ class Registration(models.Model):
             self.link_member_by_email()
         self._dispatch_status_notification(creating, prior_status)
         self._queue_eventbrite_quantity_push(prior_status, prior_class_id)
+        self._queue_mailchimp_tag_sync(prior_status)
+
+    def _queue_mailchimp_tag_sync(self, prior_status: str | None) -> None:
+        """A booking that starts or stops counting changes the registrant's Mailchimp series tags (#1396).
+
+        Only a confirmed registration is a class booking. A move keeps it confirmed and changes no
+        tag; the daily job reads the class date when it runs.
+        """
+        if (self.status == self.Status.CONFIRMED) == (prior_status == self.Status.CONFIRMED):
+            return
+        from core.mailchimp_tags import queue_tag_sync
+
+        queue_tag_sync(self.email)
 
     def _queue_eventbrite_quantity_push(self, prior_status: str | None, prior_class_id: int | None) -> None:
         """After commit, re-push the Eventbrite ticket quantity of each class whose free seats changed.

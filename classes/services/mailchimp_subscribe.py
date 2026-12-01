@@ -17,28 +17,6 @@ from classes.models import Registration
 logger = logging.getLogger(__name__)
 
 
-def _is_known_member(email: str) -> bool:
-    """True when this email belongs to a known Past Lives Member.
-
-    Unions the three email stores (see membership/CLAUDE.md): the member's
-    stored pre-signup email (the Airtable-mirror value), any staged alias,
-    and any verified allauth EmailAddress for a linked member. Anyone the
-    Airtable pull created has a Member row, so this also satisfies the
-    "check the email against the member registry" requirement without a
-    separate Airtable lookup (Airtable mirrors no class history).
-    """
-    from membership.models import Member, MemberEmail
-
-    if Member.objects.filter(_pre_signup_email__iexact=email).exists():
-        return True
-    if MemberEmail.objects.filter(email__iexact=email).exists():
-        return True
-    return Member.objects.filter(
-        user__emailaddress__email__iexact=email,
-        user__emailaddress__verified=True,
-    ).exists()
-
-
 def _answer_tags(registration: Registration) -> list[str]:
     """Mailchimp tags derived from the registrant's own question answers.
 
@@ -62,13 +40,11 @@ def derive_tags(registration: Registration) -> list[str]:
 
     Always includes ``class-registrant``. Adds category and instructor slugs
     so segmentation can target a specific kind of student. Adds a ``guild-``
-    tag when the category is linked to a makerspace Guild. Adds
-    ``first-time-student`` only when this is the registrant's first confirmed
-    registration (by email match) AND the email does not belong to a known
-    Past Lives Member — so returning members and Airtable-imported members are
-    never mis-tagged as first-timers. Finally appends a tag per taggable
-    question answer so Mailchimp segments can route on what the registrant
-    actually told us.
+    tag when the category is linked to a makerspace Guild. Finally appends a
+    tag per taggable question answer so Mailchimp segments can route on what
+    the registrant actually told us. The series tags (``first-time-student``,
+    ``second-time-student`` and the rest) are never set here: ``core.mailchimp_tags``
+    keeps them current (#1396).
     """
     offering = registration.class_offering
     tags = ["class-registrant"]
@@ -79,17 +55,6 @@ def derive_tags(registration: Registration) -> list[str]:
             tags.append(f"guild-{slugify(category.guild.name)}")
     # One tag per listed instructor with a page (#686), in the order added.
     tags.extend(f"instructor-{member.instructor_slug}" for member in offering.instructor_list if member.instructor_slug)
-
-    prior_confirmed = (
-        Registration.objects.filter(
-            email__iexact=registration.email,
-            status=Registration.Status.CONFIRMED,
-        )
-        .exclude(pk=registration.pk)
-        .exists()
-    )
-    if not prior_confirmed and not _is_known_member(registration.email):
-        tags.append("first-time-student")
 
     tags.extend(_answer_tags(registration))
 
@@ -128,6 +93,10 @@ def subscribe_registration(registration: Registration) -> None:
     registration.save(update_fields=["subscribed_to_mailchimp"])
 
     _stamp_profile_subscribed(registration)
+    # A new contact exists only now, so its series tags are written after the subscribe (#1396).
+    from core.mailchimp_tags import queue_tag_sync
+
+    queue_tag_sync(registration.email)
 
 
 def _tags_still_justified(registration: Registration) -> set[str]:

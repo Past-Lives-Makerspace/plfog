@@ -12,7 +12,6 @@ from classes.factories import (
     InstructorFactory,
     RegistrationFactory,
 )
-from classes.models import Registration
 from classes.services.mailchimp_subscribe import derive_tags, subscribe_registration
 from core.models import SiteConfiguration
 
@@ -83,6 +82,15 @@ def describe_subscribe_registration():
         assert "class-registrant" in kwargs["tags"]
         assert "category-glass" in kwargs["tags"]
         assert "instructor-bea" in kwargs["tags"]
+
+    def it_queues_a_series_tag_sync_after_a_successful_subscribe(site_with_mailchimp):
+        reg = RegistrationFactory(wants_newsletter=True, email="New@Example.com")
+        with (
+            patch("core.integrations.mailchimp.MailchimpClient.subscribe", return_value=True),
+            patch("core.mailchimp_tags.queue_tag_sync") as queued,
+        ):
+            subscribe_registration(reg)
+        queued.assert_called_once_with("New@Example.com")
 
     def it_sets_subscribed_flag_on_success(site_with_mailchimp):
         reg = RegistrationFactory(wants_newsletter=True)
@@ -162,70 +170,11 @@ def describe_derive_tags():
         tags = derive_tags(reg)
         assert not any(t.startswith("guild-") for t in tags)
 
-    def it_tags_first_time_students():
+    def it_never_sets_a_series_tag_at_booking():
+        # core.mailchimp_tags owns the series tags; a first booking adds no start tag (#1396).
         reg = RegistrationFactory(email="new@example.com")
         tags = derive_tags(reg)
-        assert "first-time-student" in tags
-
-    def it_does_not_tag_first_time_when_prior_confirmed_exists():
-        # Pre-existing confirmed registration under the same email — same user, second class.
-        RegistrationFactory(email="repeat@example.com", status=Registration.Status.CONFIRMED)
-        reg = RegistrationFactory(email="repeat@example.com")
-        tags = derive_tags(reg)
         assert "first-time-student" not in tags
-
-    def describe_member_suppression():
-        def it_suppresses_first_time_for_a_verified_member(db):
-            # A linked member whose verified EmailAddress (not _pre_signup_email)
-            # matches the registration email — exercises the EmailAddress arm.
-            from django.contrib.auth import get_user_model
-
-            from membership.models import Member
-
-            user = get_user_model().objects.create_user(username="known", email="known@example.com", password="x")
-            # The User post_save signal already linked a Member and created a
-            # verified primary EmailAddress for known@example.com. Move the
-            # member's stored pre-signup email aside so only the verified
-            # EmailAddress can match.
-            member = Member.objects.get(user=user)
-            member._pre_signup_email = "other@example.com"
-            member.save(update_fields=["_pre_signup_email"])
-            reg = RegistrationFactory(email="known@example.com")
-            tags = derive_tags(reg)
-            assert "first-time-student" not in tags
-
-        def it_suppresses_first_time_for_an_airtable_imported_member(db):
-            # Unlinked member imported from Airtable: email lives only in
-            # Member._pre_signup_email, no User / EmailAddress yet.
-            from tests.membership.factories import MemberFactory
-
-            MemberFactory(user=None, _pre_signup_email="imported@example.com")
-            reg = RegistrationFactory(email="imported@example.com")
-            tags = derive_tags(reg)
-            assert "first-time-student" not in tags
-
-        def it_suppresses_first_time_for_a_staged_member_email(db):
-            from membership.models import MemberEmail
-            from tests.membership.factories import MemberFactory
-
-            member = MemberFactory(user=None, _pre_signup_email="primary@example.com")
-            MemberEmail.objects.create(member=member, email="alias@example.com")
-            reg = RegistrationFactory(email="alias@example.com")
-            tags = derive_tags(reg)
-            assert "first-time-student" not in tags
-
-        def it_still_tags_a_brand_new_non_member(db):
-            reg = RegistrationFactory(email="stranger@example.com")
-            tags = derive_tags(reg)
-            assert "first-time-student" in tags
-
-        def it_matches_member_email_case_insensitively(db):
-            from tests.membership.factories import MemberFactory
-
-            MemberFactory(user=None, _pre_signup_email="Mixed@Example.com")
-            reg = RegistrationFactory(email="mixed@example.com")
-            tags = derive_tags(reg)
-            assert "first-time-student" not in tags
 
     def describe_answer_tags():
         def _question(db, **kwargs):

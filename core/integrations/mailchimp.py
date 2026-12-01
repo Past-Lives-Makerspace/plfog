@@ -15,6 +15,7 @@ from __future__ import annotations
 import hashlib
 import logging
 from dataclasses import dataclass
+from enum import StrEnum
 
 import requests
 
@@ -22,6 +23,15 @@ logger = logging.getLogger(__name__)
 
 
 _DEFAULT_TIMEOUT_SECONDS = 5.0
+
+
+class TagWrite(StrEnum):
+    """What a tags write did (``MailchimpClient.update_member_tags``)."""
+
+    OK = "ok"
+    NOT_IN_AUDIENCE = "not_in_audience"  # 404: no contact at that address, nothing to do
+    FAILED = "failed"  # worth retrying: malformed key, network error, any other non 2xx
+    DISABLED = "disabled"  # Mailchimp is not set up (or this is staging): nothing was sent
 
 
 @dataclass(frozen=True)
@@ -187,3 +197,48 @@ class MailchimpClient:
             response.text[:300],
         )
         return False
+
+    def update_member_tags(self, email: str, *, active: list[str], inactive: list[str]) -> TagWrite:
+        """Turn tags on and off for a contact already in the audience, in one call (#1396).
+
+        Posts to ``/lists/{id}/members/{hash}/tags``, which never creates a contact and never
+        changes a contact's subscription status: for an address not in the audience Mailchimp
+        answers 404, which is ``NOT_IN_AUDIENCE`` and not a failure.
+
+        Args:
+            email: The contact's address. Lowercased before hashing.
+            active: Tags to add.
+            inactive: Tags to remove.
+
+        Returns:
+            ``OK`` on 2xx, ``NOT_IN_AUDIENCE`` on 404, ``DISABLED`` with no credentials,
+            ``FAILED`` otherwise (malformed key, network error, any other status).
+        """
+        if self.config is None:
+            return TagWrite.DISABLED
+        try:
+            datacenter_url = self.config.base_url
+        except ValueError:
+            logger.warning("Mailchimp tags write skipped: malformed API key (no datacenter suffix)")
+            return TagWrite.FAILED
+
+        subscriber_hash = hashlib.md5(email.lower().encode()).hexdigest()  # noqa: S324
+        url = f"{datacenter_url}/lists/{self.config.list_id}/members/{subscriber_hash}/tags"
+        payload = {
+            "tags": [{"name": tag, "status": "active"} for tag in active]
+            + [{"name": tag, "status": "inactive"} for tag in inactive]
+        }
+        try:
+            response = requests.post(
+                url, json=payload, auth=("anystring", self.config.api_key), timeout=_DEFAULT_TIMEOUT_SECONDS
+            )
+        except requests.RequestException as exc:
+            logger.warning("Mailchimp tags write network error for %s: %s", email, exc)
+            return TagWrite.FAILED
+
+        if response.ok:
+            return TagWrite.OK
+        if response.status_code == 404:
+            return TagWrite.NOT_IN_AUDIENCE
+        logger.warning("Mailchimp tags write failed for %s: %s %s", email, response.status_code, response.text[:300])
+        return TagWrite.FAILED
