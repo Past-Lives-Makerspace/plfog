@@ -138,20 +138,24 @@ def describe_class_recipient_choices():
         assert "(waitlist)" in labels["custom:wl@example.com"]
 
     def it_dedupes_a_repeated_guest_email():
-        """Two spellings of one address, which ``uq_registration_seat_email`` still allows.
+        """Two spellings of one address in one class: a legacy pair, still collapsed to one.
 
-        The constraint compares the stored email exactly, so it stops the same
-        person signing up twice and leaves a differently-capitalized retype alone.
-        That is the duplicate this checklist has to collapse.
+        ``Registration.save`` stores a new address lowercased since #421, so no new
+        signup can make this pair. Rows written before it can: migration
+        classes.0114 left a capitalised row as it was when its lowercase twin holds
+        a seat in the same class, so the checklist still has to collapse them.
         """
         from classes.factories import ClassOfferingFactory, RegistrationFactory
         from classes.models import Registration
 
         offering = ClassOfferingFactory()
-        for spelling in ("dup@example.com", "Dup@Example.com"):
-            RegistrationFactory(
-                class_offering=offering, member=None, email=spelling, status=Registration.Status.CONFIRMED
-            )
+        RegistrationFactory(
+            class_offering=offering, member=None, email="dup@example.com", status=Registration.Status.CONFIRMED
+        )
+        legacy = RegistrationFactory(
+            class_offering=offering, member=None, email="other@example.com", status=Registration.Status.CONFIRMED
+        )
+        Registration.objects.filter(pk=legacy.pk).update(email="Dup@Example.com")
         values = [v for v, _l in announcement_recipient_choices("class", None, offering)]
         assert values.count("custom:dup@example.com") == 1
 
