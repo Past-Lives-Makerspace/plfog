@@ -1,0 +1,20 @@
+{% comment %}
+My Hours' Confirming Bookings card (#1408, back after #1309; tours.views.tour_confirm_mode_save), built like
+Booking Notice beside it: Confirm Automatically (the default, a website visitor is booked at once) or Confirm
+First (a website booking waits as a request holding its seats until the guide confirms or declines it on
+Upcoming). The kiosk always books at once. Two radio cards (components/radio_group.html), each with its one
+line from TourGuideSettings.MODE_SUMMARIES. Saves itself on change (#1279), its pill beside the title; Save
+shows only without the script. Must sit inside my_hours.html's plGuildAutosave root. Context: confirm_form,
+target, is_self.
+{% endcomment %}
+<form method="post" action="{% url 'tours:confirm_mode_save' %}" class="hub-card pl-tours-panel pl-tours-confirm-mode" data-tour-confirm-mode data-autosave="change" data-autosave-key="confirm" data-guidance-target="tours.confirm-mode">
+  {% csrf_token %}
+  <input type="hidden" name="guide" value="{{ target.pk }}">
+  <div class="pl-tours-panel__head" data-card-head>
+    <h2 class="hub-detail-label pl-tours-panel__title">Confirming Bookings</h2>
+    {% include "tours/partials/_save_status.html" with key="confirm" %}
+  </div>
+  <p class="hub-text-muted pl-tours-panel__intro">What happens when a visitor books {% if is_self %}one of your tours{% else %}one of {{ target.staff_label }}'s tours{% endif %} on the website.</p>
+  {% include "components/radio_group.html" with field=confirm_form.confirm_mode choice_hints=confirm_form.choice_hints %}
+  <noscript><button type="submit" class="pl-btn pl-btn--primary pl-btn--sm pl-btn--spaced" data-tour-noscript-save>Save</button></noscript>
+</form>

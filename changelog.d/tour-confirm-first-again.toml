@@ -1,0 +1,10 @@
+bump = "minor"
+audience = ["members", "admins"]
+feature = "tours.confirm-mode"
+guidance = "link"
+title = "Tour guides can choose to confirm each booking first"
+changes = [
+  "My Hours has a Confirming Bookings card again, under Booking Notice: Confirm Automatically, where every guide starts, or Confirm First.",
+  "With Confirm First, each website booking waits as a request holding its seats until you press Confirm or Decline on Upcoming. Bookings at the front desk kiosk are always confirmed at once.",
+  "Admins can set it for any guide. Who gets a new booking never depends on which one a guide picks.",
+]

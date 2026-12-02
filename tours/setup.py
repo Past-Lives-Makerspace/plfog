@@ -30,6 +30,19 @@ FIRST_TOUR = "first_tour"
 #: The one rule the folded card states. Felix: stated, never tracked or totalled.
 PAY_RULE = "You're paid $50 when a visitor you toured becomes a member."
 
+#: Learn How a Tour Day Goes' first line, worded from the guide's own Confirming Bookings choice (#1408).
+CONFIRMS_AT_ONCE = "Bookings are confirmed at once. Posting hours means you give any tour booked in them."
+CONFIRMS_FIRST = (
+    "You are on Confirm First: each booking waits as a request holding its seats until you press Confirm or "
+    "Decline on Upcoming. Change it on My Hours under Confirming Bookings."
+)
+#: The rest of that step's lines, the same for every guide.
+TOUR_DAY_LINES = (
+    "You get an email, a bell and a push for each booking, and hear again if the visitor moves or cancels.",
+    'Visitors check in at the lobby kiosk by their email or name, and your phone pings: "Your 10:00 tour is here."',
+    "Afterwards, mark it Attended on the Past tab. That is the record of who you toured.",
+)
+
 
 def has_tour_hours(member: Member) -> bool:
     """Whether ``member`` has any tour hours, weekly or dated: the Set Your Tour Hours step's done rule.
@@ -42,9 +55,9 @@ def has_tour_hours(member: Member) -> bool:
 
 
 def tour_guide_facts(member: Member) -> SetupFacts:
-    """What ``member`` has done towards Tour Guide's steps, in three queries."""
+    """What ``member`` has done towards Tour Guide's steps, and their Confirming Bookings choice, in four queries."""
     from tours import google
-    from tours.models import TourBooking, TourCalendarConnection
+    from tours.models import TourBooking, TourCalendarConnection, TourGuideSettings
 
     done: set[str] = set()
     notes: dict[str, str] = {}
@@ -65,6 +78,7 @@ def tour_guide_facts(member: Member) -> SetupFacts:
         unavailable=frozenset() if google.is_configured() else frozenset({CALENDAR}),
         notes=notes,
         stats=(SetupStat(given["tours"], "Tours Given"), SetupStat(given["visitors"] or 0, "Visitors")),
+        how={LEARN: (CONFIRMS_FIRST, *TOUR_DAY_LINES)} if TourGuideSettings.confirms_first(member) else {},
     )
 
 
@@ -163,13 +177,7 @@ TOUR_GUIDE_SETUP = PermissionSetupSpec(
             note="About a minute to read",
             why="Here is what happens between a booking and the tour.",
             email_line="Learn how a tour day goes",
-            how=(
-                "Bookings are confirmed at once. Posting hours means you give any tour booked in them.",
-                "You get an email, a bell and a push for each booking, and hear again if the visitor moves or cancels.",
-                "Visitors check in at the lobby kiosk by their email or name, and your phone pings: "
-                '"Your 10:00 tour is here."',
-                "Afterwards, mark it Attended on the Past tab. That is the record of who you toured.",
-            ),
+            how=(CONFIRMS_AT_ONCE, *TOUR_DAY_LINES),
             more_title="Moving or Cancelling a Tour",
             more=(
                 "Reschedule or Cancel Tour on the Upcoming tab. The visitor is emailed, with your note if you add one.",

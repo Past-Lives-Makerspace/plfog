@@ -631,15 +631,21 @@ CONFIRM_BEFORE_HOURS = 24
 class TourGuideSettings(models.Model):
     """One guide's own tour choices (#1166): whether a visitor's booking waits for their Confirm.
 
-    No guide can pick Confirm First any more (#1309): the My Hours card is gone, and every guide
-    was already on Confirm Automatically in production. The mode and the request machinery stay, reached only
-    by a row set directly; dropping them is a follow-up. Every guide's own minimum notice lives
+    A guide picks Confirm Automatically or Confirm First on My Hours' Confirming Bookings card
+    (#1408, back after #1309 took it away); an admin sets anyone's. Who gets a time nobody has
+    booked never reads the mode (``tours.availability``). Every guide's own minimum notice lives
     here (#1312, ``min_notice_minutes``), whatever the mode.
     """
 
     class ConfirmMode(models.TextChoices):
         AUTOMATIC = "automatic", "Confirm Automatically"
         FIRST = "first", "Confirm First"
+
+    #: What each mode means for the guide's next booking, one sentence each: ``summary`` and the card's hints.
+    MODE_SUMMARIES: ClassVar[dict[str, str]] = {
+        ConfirmMode.AUTOMATIC: "New bookings are confirmed at once, and you are told.",
+        ConfirmMode.FIRST: "Each booking waits for you to confirm or decline it.",
+    }
 
     guide = models.OneToOneField(
         Member,
@@ -694,9 +700,7 @@ class TourGuideSettings(models.Model):
     @property
     def summary(self) -> str:
         """What the choice means for the guide's next booking, in one sentence."""
-        if self.confirm_mode == self.ConfirmMode.FIRST:
-            return "Each booking waits for you to confirm or decline it."
-        return "New bookings are confirmed at once, and you are told."
+        return self.MODE_SUMMARIES[self.confirm_mode]
 
     @classmethod
     def notice_minutes_by_guide(cls, guide_ids: Iterable[int], house: FacilityTourSettings) -> dict[int, int]:

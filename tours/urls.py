@@ -37,6 +37,7 @@ urlpatterns = [
     path("hours/dates/save/", views.tour_old_hours_editor, name="dates_save"),
     path("hours/dates/<int:pk>/delete/", views.tour_old_hours_editor, name="dates_delete"),
     path("hours/notice/save/", views.tour_notice_save, name="notice_save"),
+    path("hours/confirm/save/", views.tour_confirm_mode_save, name="confirm_mode_save"),
     path("days-off/save/", views.tour_old_hours_editor, name="day_off_save"),
     path("days-off/<int:pk>/delete/", views.tour_old_hours_editor, name="day_off_delete"),
     path("google/connect/", views.tour_google_connect, name="google_connect"),

@@ -746,6 +746,18 @@ _GUIDANCE_LIST = (
             "Under Booking Notice, pick how far ahead visitors must book you, from No notice to 2 weeks.",
         ),
     ),
+    Guidance(
+        key="tours.confirm-mode",
+        title="Confirming Bookings",
+        url_name="hours:my_hours",
+        target="tours.confirm-mode",
+        steps=(
+            "Open My Hours from the Tours page. Confirming Bookings sits under Booking Notice.",
+            "Confirm Automatically books every visitor at once. It is where every guide starts.",
+            "Confirm First makes each website booking a request that holds its seats until you press Confirm or Decline on Upcoming.",
+            "Your choice saves as soon as you tap it. Bookings at the front desk kiosk are always confirmed at once.",
+        ),
+    ),
     # My Hours (#1300): one person's time for every kind they give, tours and orientations together.
     Guidance(
         key="hours.my-hours",
