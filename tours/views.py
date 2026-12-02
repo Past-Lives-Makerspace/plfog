@@ -312,6 +312,13 @@ def tour_guide(request: HttpRequest) -> HttpResponse:
     )
 
 
+#: Whether Become a Tour Guide grants (#1278). Off while Felix pauses self serve sign ups: the last
+#: tutorial step shows Reach Out to Morlock instead, and a POST that slips through is refused.
+BECOME_GUIDE_OPEN = False
+#: The toast on Give Tours for a POST to Become a Tour Guide while it is paused.
+BECOME_GUIDE_PAUSED_MESSAGE = (
+    "Becoming a Tour Guide is paused for now. Reach out to Morlock if you'd like to give tours."
+)
 #: The toast on My Hours after Become a Tour Guide (#1278).
 BECAME_GUIDE_MESSAGE = "You're a Tour Guide now. Set the hours you can give tours, and visitors can book you."
 #: The toast for a second Become a Tour Guide that raced the first past the view's check.
@@ -401,7 +408,11 @@ def tour_give(request: HttpRequest) -> HttpResponse:
     return render(
         request,
         "tours/give.html",
-        {"is_guide": has_tour_guide_access(request), "tutorial_steps": give_tours_tutorial()},
+        {
+            "is_guide": has_tour_guide_access(request),
+            "become_paused": not BECOME_GUIDE_OPEN,
+            "tutorial_steps": give_tours_tutorial(),
+        },
     )
 
 
@@ -410,10 +421,14 @@ def tour_give(request: HttpRequest) -> HttpResponse:
 def tour_become_guide(request: HttpRequest) -> HttpResponse:
     """Become a Tour Guide, the tutorial's last step (#1278): grant Tour Guide, then My Hours with a toast.
 
-    A Tour Guide or admin pressing it again changes nothing and goes to My Hours.
+    A Tour Guide or admin pressing it again changes nothing and goes to My Hours. While
+    :data:`BECOME_GUIDE_OPEN` is off it grants nothing and goes back to Give Tours with a toast.
     """
     if has_tour_guide_access(request):
         return redirect(MY_HOURS)
+    if not BECOME_GUIDE_OPEN:
+        messages.info(request, BECOME_GUIDE_PAUSED_MESSAGE)
+        return redirect("tours:give")
     # Two presses racing both pass the check above; the one that loses the lock is told so.
     messages.success(request, BECAME_GUIDE_MESSAGE if become_tour_guide(_viewer(request)) else ALREADY_GUIDE_MESSAGE)
     return redirect(MY_HOURS)
