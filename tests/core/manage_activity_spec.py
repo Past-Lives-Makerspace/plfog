@@ -906,6 +906,33 @@ def describe_orientation_and_space_rows():
         add_rows()
         assert feed_queries() == one_of_each
 
+    def it_reads_tour_rows_with_their_guides_in_the_same_number_of_queries_however_many_rows(client):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        from tests.tours.conftest import make_guide
+        from tests.tours.factories import TourBookingFactory
+        from tours.activity import log_tour_change
+
+        _staff(client)
+
+        def add_rows() -> None:
+            booking = TourBookingFactory(guide=make_guide())
+            log_tour_change(booking, "booked")
+            log_tour_change(booking, "cancelled")
+
+        def feed_queries() -> int:
+            with CaptureQueriesContext(connection) as queries:
+                assert client.get(reverse("manage_activity"), {"tab": "feed"}).status_code == 200
+            return len(queries)
+
+        add_rows()
+        feed_queries()  # the staffer's first page load opens their tab once; measure after it
+        one_tour = feed_queries()
+        add_rows()
+        add_rows()
+        assert feed_queries() == one_tour
+
     def it_shows_the_note_any_row_carries_in_its_payload(client):
         staff = _staff(client)
         SiteActivity.log(SiteActivity.Kind.TAB_ENTRY_ADDED, actor=staff, payload={"note": "Glaze bucket"})

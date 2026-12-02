@@ -535,8 +535,9 @@ def lapse_request(booking_id: int, *, now: datetime | None = None) -> TourBookin
             row.cancelled_at = moment
             row.cancelled_by = None
             row.save(update_fields=["status", "cancelled_at", "cancelled_by"])
-            log_tour_change(row, signals.LAPSED)
             _after_commit(row, signals.LAPSED, tell_visitor=row is rows[0])
+        # One line for the visitor's request, on the row that carries their link, as a cancel logs once.
+        log_tour_change(rows[0], signals.LAPSED)
         gather_notes(group, rows[0])
     return rows[0]
 

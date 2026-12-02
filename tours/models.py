@@ -1301,10 +1301,15 @@ class TourBooking(models.Model):
 
     @property
     def activity_url(self) -> str:
-        """The booking's row on the Tours page, Upcoming or Past (:meth:`table_url_name`), for the activity log (#1410)."""
-        from django.urls import reverse
+        """The booking's Notes on the Tours page, for the activity log (#1410): the bell's link (:func:`tours.notify.notes_url`).
 
-        return f"{reverse(self.table_url_name(timezone.now()))}#tour-booking-{self.pk}"
+        ``?notes=<pk>`` opens the Notes modal, which shows the booking's visitor, time, guide and
+        status, for any booking whatever its status, age or page, so a cancelled, declined or
+        lapsed tour (on neither tab) and one past the first page still open.
+        """
+        from tours.notify import notes_url  # notify imports this module
+
+        return notes_url(self)
 
     @property
     def activity_log_name(self) -> str:

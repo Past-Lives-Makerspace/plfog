@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 from datetime import date, timedelta
 from typing import Any
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -20,7 +21,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from core.activity_feed_filters import ActivityFeedFilterForm
-from core.activity_log import activity_message, activity_name
+from core.activity_log import activity_link, activity_message, activity_name, escape_line_text
 from core.models import ACTIVITY_LOG_KINDS, SITE_ACTIVITY_CATEGORIES, SiteActivity, SiteConfiguration
 from membership.models import Member
 from tests.membership.factories import MemberFactory
@@ -41,7 +42,7 @@ from tours.booking import (
     reschedule_tour,
 )
 from tours.models import TourBooking, TourGuideSettings
-from tours.notify import short_when
+from tours.notify import notes_url, short_when
 
 pytestmark = pytest.mark.django_db
 
@@ -172,6 +173,28 @@ def describe_answering_a_request():
         assert activity_name(lapsed) == ""
 
 
+def describe_a_shared_request_lapsing():
+    def it_logs_one_lapse_for_the_whole_group_on_the_row_with_the_visitors_link(guide: Member, hours: Any):
+        other = make_guide(full_legal_name="Olive Other")
+        TourHoursFactory(guide=other, seats=4)
+        group = uuid4()
+        rows = [
+            TourBookingFactory(
+                guide=member,
+                starts_at=FOUR,
+                party_size=2,
+                visitor_name="Sam Rivera",
+                status=TourBooking.Status.PENDING,
+                request_group=group,
+            )
+            for member in (guide, other)
+        ]
+        lapse_request(rows[1].pk, now=rows[1].confirm_by)
+        assert {row.status for row in TourBooking.objects.filter(request_group=group)} == {TourBooking.Status.CANCELLED}
+        assert _kinds() == [SiteActivity.Kind.TOUR_LAPSED]
+        assert _rows()[0].target == rows[0]
+
+
 def describe_cancelling():
     def it_logs_the_visitors_cancel_and_names_the_visitor(booked: TourBooking):
         cancel_tour_by_visitor(booked, now=NOW)
@@ -247,17 +270,49 @@ def describe_the_line():
             "Tour cancelled: Sam Rivera with no guide, "
         )
 
-    def it_links_an_upcoming_tour_to_its_row_on_upcoming(booked: TourBooking, settings):
+    def it_links_every_line_to_the_bookings_notes_on_the_tours_page(booked: TourBooking, settings):
         settings.MEMBER_BASE_URL = "https://members.example"
         row = log_tour_change(booked, "booked")
-        assert activity_message(row).endswith(
-            f" · Sam Rivera · <https://members.example{reverse('tours:upcoming')}#tour-booking-{booked.pk}>"
-        )
+        expected = f"https://members.example{reverse('tours:upcoming')}?notes={booked.pk}#tour-booking-{booked.pk}"
+        assert activity_link(row) == expected
+        assert expected in activity_message(row)
 
-    def it_links_a_marked_tour_to_its_row_on_past(booked: TourBooking):
+    def it_links_the_same_notes_the_bell_opens(booked: TourBooking):
         mark_tour_outcome(booked, TourBooking.Status.ATTENDED, now=AFTER)
         booked.refresh_from_db()
-        assert booked.activity_url == f"{reverse('tours:past')}#tour-booking-{booked.pk}"
+        assert booked.activity_url == notes_url(booked)
+        assert booked.activity_url.startswith(f"{reverse('tours:past')}?notes={booked.pk}")
+
+    @pytest.mark.parametrize(
+        ("status", "days_ago"),
+        [
+            (TourBooking.Status.CANCELLED, 0),  # a cancel, a decline or a lapse: on neither tab
+            (TourBooking.Status.PENDING, 40),  # a request whose start passed unanswered: on neither tab
+            (TourBooking.Status.ATTENDED, 400),  # far past the Past tab's first page
+        ],
+        ids=["cancelled", "unanswered", "old"],
+    )
+    def it_opens_the_booking_whatever_its_status_or_age(status: str, days_ago: int, guide: Member):
+        client = signed_in(guide)
+        starts = timezone.now() + timedelta(days=3) if days_ago == 0 else timezone.now() - timedelta(days=days_ago)
+        for _ in range(30):  # more than a page of newer tours ahead of it
+            TourBookingFactory(guide=guide, starts_at=timezone.now() - timedelta(days=1))
+        booking = TourBookingFactory(guide=guide, starts_at=starts, status=status, visitor_name="Quinn Lowe")
+        page = client.get(booking.activity_url)
+        assert page.status_code == 200
+        assert f'hx-get="{reverse("tours:booking_notes", args=[booking.pk])}?' in page.content.decode()
+        notes = client.get(reverse("tours:booking_notes", args=[booking.pk]), HTTP_HX_REQUEST="true")
+        assert f'data-tour-notes-for="{booking.pk}"' in notes.content.decode()
+        assert "Quinn Lowe" in notes.content.decode()
+
+    def it_shows_a_visitors_markdown_and_link_syntax_as_typed(booked: TourBooking):
+        booked.visitor_name = "**Sam** [x](https://evil.example)"
+        booked.save(update_fields=["visitor_name"])
+        message = activity_message(log_tour_change(booked, "cancelled"))
+        assert escape_line_text("**Sam** [x](https://evil.example)") in message
+        assert "\\*\\*Sam\\*\\*" in message
+        assert "\\[x\\]\\(https://evil.example\\)" in message
+        assert "[x](" not in message
 
     def it_shows_in_the_feed_under_the_tours_category(booked: TourBooking):
         log_tour_change(booked, "booked")
@@ -330,7 +385,7 @@ def describe_the_post():
             lapse_request(booking.pk, now=booking.confirm_by)
         (line,) = _posted(route)
         assert line.startswith("Tour lapsed: Sam Rivera with ")
-        assert line.count(" · ") == 1  # the headline and the link, nobody named between
+        assert line.count("Sam Rivera") == 1  # named in the headline only, never as who acted
 
     @respx.mock
     def it_posts_nothing_when_the_webhook_is_blank(booked: TourBooking, django_capture_on_commit_callbacks):
