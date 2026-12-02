@@ -36,7 +36,7 @@ from billing.models import PAYOUT_LOOKUP_UNREACHABLE, BillingSettings, Payout, P
 if TYPE_CHECKING:
     from django.http import HttpRequest
 
-    from billing.reconciliation import ReconciliationResult, TransactionLine
+    from billing.reconciliation import ReconciliationResult, ShareKey, TransactionLine
     from membership.models import Member
 
 _UNANSWERED = (stripe.APIConnectionError, stripe.APIError, stripe.RateLimitError)
@@ -60,9 +60,7 @@ def has_earning(member: Member) -> bool:
     from membership.models import OrientationBooking
 
     return (
-        Registration.objects.without_demo_money()
-        .filter(class_offering__instructor=member, amount_paid_cents__gt=0)
-        .exists()
+        Registration.objects.without_demo_money().filter(_class_payee_is(member), amount_paid_cents__gt=0).exists()
         or OrientationBooking.objects.filter(oriented_by=member, amount_paid_cents__gt=0).exists()
         or _reservations().filter(_reservation_payee_is(member)).exists()
         or _cubby_payments().filter(payee=member).exists()
@@ -188,7 +186,13 @@ class Earning:
 
     @property
     def payout(self) -> Payout | None:
-        """The ledger row once the share fell due and the send job saw it."""
+        """The ledger row once the share fell due and the send job saw it.
+
+        A registration has one row per instructor (#780): this payee's, from the rows
+        ``class_line_prefetches`` loaded.
+        """
+        if self.kind == "class":
+            return next((row for row in self.source.payouts.all() if row.payee_id == self.payee.pk), None)
         try:
             return self.source.payout
         except Payout.DoesNotExist:
@@ -223,20 +227,36 @@ def goes_through_stripe(earning: Earning, account: PayoutAccount | None, payouts
     )
 
 
-def _registrations() -> QuerySet[Any]:
-    from classes.models import Registration
+def unique_rows(rows: Iterable[Any]) -> list[Any]:
+    """``rows`` with each one once, in order: a filter through a registration's ``Payout`` rows lists a
+    registration once per instructor (#780)."""
+    return list({row.pk: row for row in rows}.values())
 
+
+def _registrations() -> QuerySet[Any]:
+    """Paid, confirmed registrations with a class date and somebody to pay: recorded rows, or instructors (#780)."""
+    from django.db.models import Exists, OuterRef
+
+    from billing.reconciliation import class_line_prefetches
+    from classes.models import ClassInstructor, Registration
+
+    has_payee = Q(Exists(Payout.objects.filter(registration=OuterRef("pk")))) | Q(
+        Exists(ClassInstructor.objects.filter(class_offering=OuterRef("class_offering")))
+    )
     return (
         Registration.objects.without_demo_money()
         .with_pre_cms()
-        .filter(amount_paid_cents__gt=0, confirmed_at__isnull=False, class_offering__instructor__isnull=False)
+        .filter(has_payee, amount_paid_cents__gt=0, confirmed_at__isnull=False)
         .annotate(first_session_at=Min("class_offering__sessions__starts_at"))
         .filter(first_session_at__isnull=False)
-        .select_related(
-            "class_offering__instructor", "class_offering__category__guild", "member", "payout__counted_owed_in"
-        )
-        .prefetch_related("refunds")
+        .select_related("class_offering__category__guild", "member")
+        .prefetch_related("refunds", *class_line_prefetches())
     )
+
+
+def _class_payee_is(member: Member) -> Q:
+    """A registration ``member`` is paid a part of (#780): a recorded row of theirs, else they teach the class."""
+    return Q(payouts__payee=member) | Q(payouts__isnull=True, class_offering__instructor_rows__member=member)
 
 
 def _not_pre_cms(payouts: QuerySet[Payout]) -> QuerySet[Payout]:
@@ -321,25 +341,28 @@ def _earnings(
     reservations: Iterable[Any] = (),
     cubby_payments: Iterable[Any] = (),
 ) -> list[Earning]:
-    """Earnings with a positive share, built in a fixed number of queries."""
-    from billing.reconciliation import ShareSource
+    """Earnings with a positive share, built in a fixed number of queries. A class pays each of its instructors
+    an even part (#780), so a registration is an earning per instructor."""
+    from billing.reconciliation import ShareSource, class_payees
 
     shares = ShareSource()
     earnings: list[Earning] = []
     for reg in registrations:
         guest = f"{reg.first_name} {reg.last_name}".strip()
-        earnings.append(
-            Earning(
-                kind="class",
-                source=reg,
-                payee=reg.class_offering.instructor,
-                item=reg.class_offering.title,
-                payer=reg.member.finance_name if reg.member is not None else (guest or reg.email),
-                taught_at=reg.first_session_at,
-                paid_at=reg.confirmed_at,
-                share_cents=shares.for_registration(reg),
+        # One earning per instructor (#780), first listed first, so their rows are made in that order.
+        for payee in class_payees(reg):
+            earnings.append(
+                Earning(
+                    kind="class",
+                    source=reg,
+                    payee=payee,
+                    item=reg.class_offering.title,
+                    payer=reg.member.finance_name if reg.member is not None else (guest or reg.email),
+                    taught_at=reg.first_session_at,
+                    paid_at=reg.confirmed_at,
+                    share_cents=shares.for_registration(reg, payee),
+                )
             )
-        )
     for booking in bookings:
         earnings.append(
             Earning(
@@ -424,7 +447,8 @@ def run_payouts(now: datetime | None = None) -> PayoutRun:
     """Record every share that fell due since payouts went on, then send what Stripe should send.
 
     Records and sends nothing while payouts are off. A share is recorded once (a ``Payout``
-    row per registration or booking), so a rerun or an overlapping run cannot send it twice.
+    row per booking, or per instructor of a registration, #780), so a rerun or an overlapping run
+    cannot send it twice.
     Even while off, a PENDING share more than ``PAYOUT_SEND_WINDOW`` past due is given up and
     owed by hand, so nothing waits unsent with nobody told.
     """
@@ -444,7 +468,7 @@ def run_payouts(now: datetime | None = None) -> PayoutRun:
     window = {"due_base__lte": now - PAYOUT_DELAY, "due_base__gte": since - PAYOUT_DELAY}
     due = _earnings(
         _registrations()
-        .filter(payout__isnull=True, is_pre_cms=False)
+        .filter(payouts__isnull=True, is_pre_cms=False)
         .annotate(due_base=Greatest("first_session_at", "confirmed_at"))
         .filter(**window),
         _bookings()
@@ -460,13 +484,12 @@ def run_payouts(now: datetime | None = None) -> PayoutRun:
     )
     snapshots = list(ReconciliationSnapshot.objects.values_list("period_start", "period_end"))
     accounts = _accounts(due)
-    for earning in due:
-        if earning.kind == "reservation" and in_snapshot(earning.paid_at, snapshots):
+    for parts in by_payment(due):
+        if parts[0].kind == "reservation" and in_snapshot(parts[0].paid_at, snapshots):
             # A month-end snapshot already closed this payment out with no share recorded (nobody
             # was picked then, so it went to Past Lives); a pick made since must not pay it again.
             continue
-        if _record(earning, accounts.get(earning.payee.pk), since):
-            run.created += 1
+        run.created += record_together(parts, accounts, since)
     # A demo class's share is never sent (#983); real money on a demo- slug still is. Nor is an
     # old class site signup's (#1003): plfog never took that money.
     demo_money = Registration.objects.demo_money()
@@ -487,20 +510,33 @@ def refresh_unsent_due_dates(now: datetime) -> int:
     back may have landed, and only the stale path looks that up before anything else is sent.
     Returns how many rows moved. A fixed number of queries.
     """
-    waiting = {
-        "payout__status": Payout.Status.PENDING,
-        "payout__attempted_at__isnull": True,
-        "payout__due_at__gt": now,
-    }
+
+    def waiting(relation: str) -> dict[str, Any]:
+        return {
+            f"{relation}__status": Payout.Status.PENDING,
+            f"{relation}__attempted_at__isnull": True,
+            f"{relation}__due_at__gt": now,
+        }
+
+    def still_waiting(payout: Payout | None) -> bool:
+        # Read again per row: a registration's other instructors' rows (#780) come back with it.
+        return (
+            payout is not None
+            and payout.status == Payout.Status.PENDING
+            and payout.attempted_at is None
+            and payout.due_at > now
+            and not payout.is_settled
+        )
+
     moved = [
         earning
         for earning in _earnings(
-            _registrations().filter(**waiting, is_pre_cms=False),
-            _bookings().filter(**waiting),
-            _reservations().filter(**waiting),
-            _cubby_payments().filter(**waiting),
+            unique_rows(_registrations().filter(**waiting("payouts"), is_pre_cms=False)),
+            _bookings().filter(**waiting("payout")),
+            _reservations().filter(**waiting("payout")),
+            _cubby_payments().filter(**waiting("payout")),
         )
-        if earning.payout is not None and not earning.payout.is_settled and earning.payout.due_at != earning.due_at
+        if still_waiting(earning.payout) and cast(Payout, earning.payout).due_at != earning.due_at
     ]
     payouts = []
     for earning in moved:
@@ -526,6 +562,29 @@ _SOURCE_FIELDS = {
 }
 
 
+def by_payment(earnings: Iterable[Earning]) -> list[list[Earning]]:
+    """``earnings`` grouped by the payment they share, in order: a class's instructors are one group (#780)."""
+    groups: dict[tuple[str, int], list[Earning]] = {}
+    for earning in earnings:
+        groups.setdefault((earning.kind, earning.source.pk), []).append(earning)
+    return list(groups.values())
+
+
+def record_together(
+    parts: list[Earning],
+    accounts: dict[int, PayoutAccount],
+    since: datetime | None,
+    counted_in: ReconciliationSnapshot | None = None,
+) -> int:
+    """Record every share of one payment in one transaction, in order (#780), and return how many rows were made.
+
+    A registration's rows are its frozen instructor list, so they are made all at once or not at
+    all: a crash between two instructors' rows would otherwise freeze the list with one missing.
+    """
+    with transaction.atomic():
+        return sum(_record(earning, accounts.get(earning.payee.pk), since, counted_in) for earning in parts)
+
+
 def _record(
     earning: Earning,
     account: PayoutAccount | None,
@@ -537,25 +596,39 @@ def _record(
     ``counted_in`` is the snapshot freezing it (``freeze_split``); a share it puts on the
     Stripe side carries it, so a later rejection is flagged against that snapshot.
     """
+    lookup: dict[str, Any] = {_SOURCE_FIELDS[earning.kind]: earning.source}
+    if earning.kind == "class":
+        lookup["payee"] = earning.payee  # a row per instructor (#780)
+    payout, created = Payout.objects.get_or_create(**lookup, defaults=_row_fields(earning, account, since, counted_in))
+    if created:
+        _invite_if_unconnected(payout, account)
+    return created
+
+
+def _row_fields(
+    earning: Earning,
+    account: PayoutAccount | None,
+    since: datetime | None,
+    counted_in: ReconciliationSnapshot | None = None,
+) -> dict[str, Any]:
+    """A new row's fields for ``earning``: PENDING through Stripe, else OWED_MANUALLY with the reason."""
+    through = goes_through_stripe(earning, account, since)
+    return {
+        "payee": earning.payee,
+        "amount_cents": earning.share_cents,
+        "due_at": earning.due_at,
+        "status": Payout.Status.PENDING if through else Payout.Status.OWED_MANUALLY,
+        "owed_reason": Payout.OwedReason.NOT_APPLICABLE if through else _owed_reason(earning),
+        "counted_as_stripe_in": counted_in if through else None,
+    }
+
+
+def _invite_if_unconnected(payout: Payout, account: PayoutAccount | None) -> None:
+    """Invite a new row's payee to set up payouts when they have not connected Stripe yet."""
     from billing.notifications import send_payouts_invite
 
-    through = goes_through_stripe(earning, account, since)
-    reason = Payout.OwedReason.NOT_APPLICABLE if through else _owed_reason(earning)
-    source_field = _SOURCE_FIELDS[earning.kind]
-    payout, created = Payout.objects.get_or_create(
-        **{source_field: earning.source},
-        defaults={
-            "payee": earning.payee,
-            "amount_cents": earning.share_cents,
-            "due_at": earning.due_at,
-            "status": Payout.Status.PENDING if through else Payout.Status.OWED_MANUALLY,
-            "owed_reason": reason,
-            "counted_as_stripe_in": counted_in if through else None,
-        },
-    )
-    if created and reason == Payout.OwedReason.NOT_CONNECTED and (account is None or not account.is_connected):
+    if payout.owed_reason == Payout.OwedReason.NOT_CONNECTED and (account is None or not account.is_connected):
         send_payouts_invite(payout)
-    return created
 
 
 def _owed_reason(earning: Earning) -> Payout.OwedReason:
@@ -650,7 +723,12 @@ def _refresh_amount(payout: Payout) -> bool:
             payout.save(update_fields=["status"])
             return False
     if payout.registration_id is not None:
-        earnings = _earnings(_registrations().filter(pk=payout.registration_id), [])
+        # This instructor's part only (#780): the registration is an earning per instructor.
+        earnings = [
+            earning
+            for earning in _earnings(_registrations().filter(pk=payout.registration_id), [])
+            if earning.payee.pk == payout.payee_id
+        ]
     elif payout.reservation_id is not None:
         earnings = _earnings([], [], _reservations().filter(pk=payout.reservation_id))
     elif payout.cubby_payment_id is not None:
@@ -691,23 +769,24 @@ def freeze_split(snapshot: ReconciliationSnapshot, window: Any) -> None:
     earlier = [earning for earning in _fell_due_in(window) if window.start_dt <= earning.due_at < window.end_dt]
     accounts = _accounts([*paid_in, *earlier])
     since = _payouts_since()
-    for earning in paid_in:
-        payout = earning.payout
-        if payout is None:
-            _record(earning, accounts.get(earning.payee.pk), since, counted_in=snapshot)
-        elif payout.status == Payout.Status.FAILED:
+    recorded = [earning for earning in paid_in if earning.payout is not None]
+    for parts in by_payment(paid_in):
+        record_together([earning for earning in parts if earning.payout is None], accounts, since, snapshot)
+    for earning in recorded:
+        payout = cast(Payout, earning.payout)
+        if payout.status == Payout.Status.FAILED:
             # No lookup: its last attempt was refused outright and every earlier one was refused
             # or replayed after a lookup, so no transfer exists; the snapshot counts it as owed.
             payout.give_up(lookup=False, by_snapshot=True)
         elif payout.status == Payout.Status.PENDING:
             payout.counted_as_stripe_in = snapshot
             payout.save(update_fields=["counted_as_stripe_in"])
+    for parts in by_payment(earlier):
+        record_together([earning for earning in parts if earning.payout is None], accounts, since)
     for earning in earlier:
-        payout = earning.payout
-        if payout is None:
-            _record(earning, accounts.get(earning.payee.pk), since)
-        elif payout.status == Payout.Status.FAILED:
-            payout.give_up(lookup=False, by_snapshot=True)
+        row = earning.payout
+        if row is not None and row.status == Payout.Status.FAILED:
+            row.give_up(lookup=False, by_snapshot=True)
 
 
 def _fell_due_in(window: Any) -> list[Earning]:
@@ -717,10 +796,12 @@ def _fell_due_in(window: Any) -> list[Earning]:
 
     due = fell_due_between(window.start_dt, window.end_dt)
     return _earnings(
-        _registrations()
-        .filter(confirmed_at__lt=window.start_dt, is_pre_cms=False)
-        .annotate(due_base=Greatest("first_session_at", "confirmed_at"))
-        .filter(due),
+        unique_rows(
+            _registrations()
+            .filter(confirmed_at__lt=window.start_dt, is_pre_cms=False)
+            .annotate(due_base=Greatest("first_session_at", "confirmed_at"))
+            .filter(fell_due_between(window.start_dt, window.end_dt, "payouts"))
+        ),
         _bookings()
         .filter(OrientationBooking.money_before_q(window.start_dt))
         .annotate(due_base=Greatest("slot__starts_at", OrientationBooking.money_at_expression()))
@@ -734,37 +815,41 @@ def _fell_due_in(window: Any) -> list[Earning]:
     )
 
 
-def fell_due_between(start: datetime, end: datetime) -> Q:
+def fell_due_between(start: datetime, end: datetime, relation: str = "payout") -> Q:
     """A filter on a source annotated with ``due_base``: its share falls due in ``[start, end)`` (#985).
 
     The recorded ``Payout.due_at`` once the share is settled (``Payout.is_settled``), else
-    ``due_base`` plus ``PAYOUT_DELAY``, as ``Earning.due_at`` reads it.
+    ``due_base`` plus ``PAYOUT_DELAY``, as ``Earning.due_at`` reads it. ``relation`` is the
+    source's path to its rows: ``"payouts"`` for a registration, whose instructors each have one
+    (#780); the filter then matches when any of them does, and may list it once per row
+    (``unique_rows``).
     """
     settled = (
-        Q(payout__counted_owed_in__isnull=False)
-        | Q(payout__owed_since__isnull=False)
-        | Q(payout__status__in=Payout.SETTLED_STATUSES)
-        | Q(payout__paid_by_hand_at__isnull=False)
+        Q(**{f"{relation}__counted_owed_in__isnull": False})
+        | Q(**{f"{relation}__owed_since__isnull": False})
+        | Q(**{f"{relation}__status__in": Payout.SETTLED_STATUSES})
+        | Q(**{f"{relation}__paid_by_hand_at__isnull": False})
     )
     moving = Q(due_base__gte=start - PAYOUT_DELAY, due_base__lt=end - PAYOUT_DELAY) & ~settled
-    return moving | (settled & Q(payout__due_at__gte=start, payout__due_at__lt=end))
+    return moving | (settled & Q(**{f"{relation}__due_at__gte": start, f"{relation}__due_at__lt": end}))
 
 
 def mark_counted_owed(snapshot: ReconciliationSnapshot, result: ReconciliationResult) -> None:
     """Tie every share ``snapshot`` counts in Owed now to it, so no later report counts it again (#985).
 
     ``result`` is the snapshot's own reconciliation, read after ``freeze_split`` gave every such
-    share its ``Payout`` row. One update per source kind.
+    share its ``Payout`` row. Each share by its payee too, since a class's instructors each have a
+    row that may be owed in different dates (#780). One update per source kind.
     """
-    from billing.reconciliation import owed_lines
+    from billing.reconciliation import owed_shares
 
-    keys: dict[str, list[int]] = {}
-    for line in owed_lines(result):
-        keys.setdefault(_SOURCE_FIELDS[line.source_kind], []).append(line.source_pk)
-    for field_name, pks in keys.items():
-        Payout.objects.filter(**{f"{field_name}__in": pks}, counted_owed_in__isnull=True).update(
-            counted_owed_in=snapshot
-        )
+    shares: dict[str, Q] = {}
+    for line, key in owed_shares(result):
+        field_name = _SOURCE_FIELDS[line.source_kind]
+        share = Q(**{field_name: line.source_pk, "payee_id": key[1]})
+        shares[field_name] = shares[field_name] | share if field_name in shares else share
+    for share in shares.values():
+        Payout.objects.filter(share, counted_owed_in__isnull=True).update(counted_owed_in=snapshot)
 
 
 # ---------------------------------------------------------------------------
@@ -862,8 +947,11 @@ def payee_earnings(member: Member, now: datetime | None = None) -> EarningsList:
     """
     now = now or timezone.now()
     floor = now - EARNINGS_LOOKBACK
+    from classes.models import Registration
+
+    mine = Registration.objects.filter(_class_payee_is(member)).values("pk")
     earnings = _earnings(
-        _registrations().filter(class_offering__instructor=member, first_session_at__gte=floor),
+        _registrations().filter(pk__in=mine, first_session_at__gte=floor),
         _bookings().filter(oriented_by=member, slot__starts_at__gte=floor),
         _reservations().filter(_reservation_payee_is(member), starts_at__gte=floor),
         _cubby_payments().filter(payee=member, paid_at__gte=floor),
@@ -874,6 +962,8 @@ def payee_earnings(member: Member, now: datetime | None = None) -> EarningsList:
     upcoming = sent_this_month = owed = 0
     this_month = timezone.localtime(now).strftime("%Y-%m")
     for earning in earnings:
+        if earning.payee.pk != member.pk:
+            continue  # a co-instructor's part of the same registration (#780)
         payout = earning.payout
         taught_on = timezone.localtime(earning.taught_at).date()
         for state, label, badge, amount in _earning_lines(earning, payout, account, since):
@@ -1095,8 +1185,9 @@ def producer_accounts(member_ids: Iterable[int]) -> dict[int, PayoutAccount]:
 
 def line_payouts(
     lines: Iterable[TransactionLine], accounts: dict[int, PayoutAccount], now: datetime
-) -> dict[tuple[str, int], LinePayout]:
-    """How each class, orientation, reservation and cubby line's producer share is paid, for the Reconciliation split.
+) -> dict[ShareKey, LinePayout]:
+    """How each class, orientation, reservation and cubby line's producer shares are paid, for the Reconciliation
+    split, by (source kind, source pk, payee pk): a class pays each instructor a part (#780).
 
     A recorded share counts as Stripe while pending, sent or taken back (a failed one is owed
     until it succeeds or is given up); one not yet recorded follows ``goes_through_stripe``. A
@@ -1119,11 +1210,11 @@ def line_payouts(
         _cubby_payments().filter(pk__in=cubby_pks),
     )
     since = _payouts_since()
-    states: dict[tuple[str, int], LinePayout] = {}
+    states: dict[ShareKey, LinePayout] = {}
     for earning in earnings:
         state = _line_state(earning, accounts.get(earning.payee.pk), since, now)
         payout = earning.payout
-        states[(earning.kind, earning.source.pk)] = LinePayout(
+        states[(earning.kind, earning.source.pk, earning.payee.pk)] = LinePayout(
             state,
             _sent_at(earning),
             earning.due_at,
@@ -1183,15 +1274,18 @@ class ShareNotOwedError(ValueError):
     """A share asked to be marked paid by hand is not in Owed now (not yet due, Stripe's, or already paid)."""
 
 
-def mark_paid_by_hand(keys: Iterable[tuple[str, int]], *, by: Any, now: datetime | None = None) -> int:
-    """Mark the producer shares of ``keys`` (``(source_kind, source_pk)`` lines) paid by hand, all or none (#1249).
+def mark_paid_by_hand(keys: Iterable[ShareKey], *, by: Any, now: datetime | None = None) -> int:
+    """Mark the producer shares ``keys`` (``(source_kind, source_pk, payee_pk)``, #780) paid by hand, all or none
+    (#1249).
 
     Each share is read again at ``now`` and must be in Owed now (``LineState.OWED``): a share
     Not yet due, going through Stripe, Stripe retrying or already paid is refused, and then
     nothing is marked. A share owed with no ``Payout`` row yet (payouts were off when it fell
-    due) gets its OWED_MANUALLY row now, with no payouts invite: marking tells nobody. The
-    existing rows are locked first, so a concurrent change cannot slip in between. Returns how
-    many shares were marked. A fixed number of queries for any number of shares.
+    due) gets its OWED_MANUALLY row now, with no payouts invite: marking tells nobody. A
+    registration's rows are made together (#780), so its other instructors' rows are made then
+    too, as the send job would make them. The existing rows are locked first, so a concurrent
+    change cannot slip in between. Returns how many shares were marked. A fixed number of
+    queries for any number of shares.
 
     Raises:
         ShareNotOwedError: a share in ``keys`` is not in Owed now; nothing changed.
@@ -1200,7 +1294,7 @@ def mark_paid_by_hand(keys: Iterable[tuple[str, int]], *, by: Any, now: datetime
     now = timezone.now() if now is None else now
     wanted = set(keys)
     pks: dict[str, list[int]] = {kind: [] for kind in _SOURCE_FIELDS}
-    for kind, pk in wanted:
+    for kind, pk, _payee_pk in wanted:
         pks[kind].append(pk)
     with transaction.atomic():
         earnings = _earnings(
@@ -1214,9 +1308,10 @@ def mark_paid_by_hand(keys: Iterable[tuple[str, int]], *, by: Any, now: datetime
         owed = [
             earning
             for earning in earnings
-            if _line_state(earning, accounts.get(earning.payee.pk), since, now) == LineState.OWED
+            if (earning.kind, earning.source.pk, earning.payee.pk) in wanted
+            and _line_state(earning, accounts.get(earning.payee.pk), since, now) == LineState.OWED
         ]
-        if {(earning.kind, earning.source.pk) for earning in owed} != wanted:
+        if {(earning.kind, earning.source.pk, earning.payee.pk) for earning in owed} != wanted:
             raise ShareNotOwedError("Only a share in Owed now can be marked paid by hand.")
         recorded = {earning.payout.pk: earning for earning in owed if earning.payout is not None}
         locked = list(Payout.objects.select_for_update(of=("self",)).filter(pk__in=recorded))
@@ -1227,33 +1322,63 @@ def mark_paid_by_hand(keys: Iterable[tuple[str, int]], *, by: Any, now: datetime
                 raise ShareNotOwedError("Only a share in Owed now can be marked paid by hand.")
             payout.mark_paid_by_hand(by=by, at=now, due_at=recorded[payout.pk].due_at)
         Payout.objects.bulk_update(locked, ["paid_by_hand_at", "paid_by_hand_by", "due_at"])
-        new_rows = []
-        for earning in owed:
-            if earning.payout is not None:
-                continue
-            payout = Payout(
-                **{_SOURCE_FIELDS[earning.kind]: earning.source},
-                payee=earning.payee,
-                amount_cents=earning.share_cents,
-                due_at=earning.due_at,
-                status=Payout.Status.OWED_MANUALLY,
-                owed_reason=_owed_reason(earning),
-            )
-            payout.mark_paid_by_hand(by=by, at=now, due_at=earning.due_at)
-            new_rows.append(payout)
+        new_rows, siblings = _rows_to_make(earnings, owed, accounts, since, by=by, now=now)
         try:
             Payout.objects.bulk_create(new_rows)
         except IntegrityError:
             # Another request recorded one of these shares since it was read: nothing is marked.
             raise ShareNotOwedError("Only a share in Owed now can be marked paid by hand.") from None
+        for payout in siblings:
+            _invite_if_unconnected(payout, accounts.get(payout.payee_id))
     return len(owed)
 
 
-def undo_paid_by_hand(source_kind: str, source_pk: int) -> None:
-    """Put one line's share marked paid by hand back in Owed now (#1249), under its row lock.
+def _rows_to_make(
+    earnings: list[Earning],
+    owed: list[Earning],
+    accounts: dict[int, PayoutAccount],
+    since: datetime | None,
+    *,
+    by: Any,
+    now: datetime,
+) -> tuple[list[Payout], list[Payout]]:
+    """The unsaved rows marking ``owed`` paid by hand makes, and which of them are siblings (#780).
+
+    A payment with no rows yet gets every share's row at once, in order, so a registration's
+    rows keep its instructors' order: a share being marked is OWED_MANUALLY and paid by hand,
+    and another instructor's is made as the send job would make it (``_row_fields``).
+    """
+    marking = {id(earning) for earning in owed}
+    rows: list[Payout] = []
+    siblings: list[Payout] = []
+    for parts in by_payment(earnings):
+        if not any(id(earning) in marking for earning in parts) or any(e.payout is not None for e in parts):
+            continue
+        for earning in parts:
+            source = {_SOURCE_FIELDS[earning.kind]: earning.source}
+            if id(earning) in marking:
+                payout = Payout(
+                    **source,
+                    payee=earning.payee,
+                    amount_cents=earning.share_cents,
+                    due_at=earning.due_at,
+                    status=Payout.Status.OWED_MANUALLY,
+                    owed_reason=_owed_reason(earning),
+                )
+                payout.mark_paid_by_hand(by=by, at=now, due_at=earning.due_at)
+            else:
+                payout = Payout(**source, **_row_fields(earning, accounts.get(earning.payee.pk), since))
+                siblings.append(payout)
+            rows.append(payout)
+    return rows, siblings
+
+
+def undo_paid_by_hand(source_kind: str, source_pk: int, payee_pk: int) -> None:
+    """Put one share marked paid by hand back in Owed now (#1249), under its row lock: ``payee_pk``'s share of the
+    line, since a class's instructors each have one (#780).
 
     Raises:
-        Payout.DoesNotExist: the line has no recorded share.
+        Payout.DoesNotExist: the line has no recorded share for ``payee_pk``.
         ShareNotOwedError: the line is an old class site signup (#1003), whose share is Not owed,
             so it is never put in Owed now, as it is never marked paid by hand.
         ValueError: its share is not marked paid by hand.
@@ -1262,7 +1387,9 @@ def undo_paid_by_hand(source_kind: str, source_pk: int) -> None:
     from classes.models import Registration
 
     with transaction.atomic():
-        payout = Payout.objects.select_for_update(of=("self",)).get(**{_SOURCE_FIELDS[source_kind]: source_pk})
+        payout = Payout.objects.select_for_update(of=("self",)).get(
+            **{_SOURCE_FIELDS[source_kind]: source_pk}, payee_id=payee_pk
+        )
         if (
             payout.registration_id is not None
             and Registration.objects.pre_cms().filter(pk=payout.registration_id).exists()
@@ -1281,18 +1408,34 @@ NOTHING_TO_REVERSE = "none"
 """``stripe_transfer_reversal_id`` for a take back whose refunded portion of the share rounds to nothing."""
 
 
-def sent_payout_for(source: Any) -> Payout | None:
-    """The share of ``source`` already sent through Stripe and not all taken back yet, if any.
+def _source_rows(source: Any) -> QuerySet[Payout]:
+    """``source``'s rows, in the order they were made: one, or one per instructor of a registration (#780).
 
-    ``source`` is a registration, an orientation booking or a reservation; a late fee earns no share.
+    ``source`` is a registration, an orientation booking, a reservation or a cubby payment.
     """
-    try:
-        payout = source.payout
-    except (Payout.DoesNotExist, AttributeError):
-        return None
-    if payout.status in (Payout.Status.SENT, Payout.Status.TAKEN_BACK) and payout.amount_cents > payout.reversed_cents:
-        return payout
-    return None
+    from classes.models import Registration
+    from membership.models import CubbyPayment, EquipmentReservation, OrientationBooking
+
+    field_name = {
+        Registration: "registration",
+        OrientationBooking: "orientation_booking",
+        EquipmentReservation: "reservation",
+        CubbyPayment: "cubby_payment",
+    }[type(source)]
+    return Payout.objects.filter(**{field_name: source}).select_related("payee").order_by("pk")
+
+
+def sent_payouts_for(source: Any) -> list[Payout]:
+    """The shares of ``source`` already sent through Stripe and not all taken back yet (#780: one per instructor).
+
+    ``source`` is a registration, an orientation booking or a reservation; a late fee earns no share, so its
+    refunds never ask.
+    """
+    return [
+        payout
+        for payout in _source_rows(source)
+        if payout.status in _SENT_STATUSES and payout.amount_cents > payout.reversed_cents
+    ]
 
 
 def settle_refund_share(refund: Any) -> None:
@@ -1313,10 +1456,11 @@ def settle_refund_share(refund: Any) -> None:
     else:
         return  # a late fee earns no share
     with transaction.atomic():
-        # Blocks on the share's row while a send holds it through ``mark_sent``, so a refund
+        # Blocks on each share's row while a send holds it through ``mark_sent``, so a refund
         # and a send never both miss each other: whichever runs second sees the other's write.
-        payout = rows.select_for_update(of=("self",)).first()
-        if payout is None or payout.status not in _SENT_STATUSES or payout.amount_cents <= payout.reversed_cents:
+        # A class has a row per instructor (#780); any one sent and not all taken back counts.
+        locked = rows.select_for_update(of=("self",)).order_by("pk")
+        if not any(row.status in _SENT_STATUSES and row.amount_cents > row.reversed_cents for row in locked):
             return
         if refund.share_decision == PaymentRefund.ShareDecision.TAKE_BACK:
             transaction.on_commit(lambda: take_back(refund.pk))
@@ -1338,10 +1482,11 @@ def _pending_take_backs() -> QuerySet[Any]:
 
 
 def _refunded_portion(refund: Any, payout: Payout) -> int:
-    """The part of the sent share this refund refunds: the split before it less the split after it.
+    """The part of the sent share ``payout`` this refund refunds: its split before the refund less its split after.
 
     Counts only the succeeded refunds before this one, so a retry days later, after more
-    refunds, still takes back exactly this refund's part. Capped at what is left to take.
+    refunds, still takes back exactly this refund's part. Capped at what is left to take. A
+    class's instructors each lose their own part in the same proportion (#780).
     """
     from billing.models import PaymentRefund
     from billing.reconciliation import ShareSource
@@ -1351,24 +1496,26 @@ def _refunded_portion(refund: Any, payout: Payout) -> int:
         r.amount_cents for r in source.refunds.all() if r.status == PaymentRefund.Status.SUCCEEDED and r.pk < refund.pk
     )
     shares = ShareSource()
-    kind = refund.source_kind
-    portion = shares.for_source(kind, source, refunded_cents=before) - shares.for_source(
-        kind, source, refunded_cents=before + refund.amount_cents
+    portion = shares.for_payout(payout, refunded_cents=before) - shares.for_payout(
+        payout, refunded_cents=before + refund.amount_cents
     )
     return max(0, min(portion, payout.amount_cents - payout.reversed_cents))
 
 
 def take_back(refund_pk: int, now: datetime | None = None) -> None:
-    """Reverse this refund's portion of the sent share from the payee's Stripe account (#662, part 3).
+    """Reverse this refund's portion of each sent share from its payee's Stripe account (#662, part 3).
 
-    First looks for a reversal an earlier try already made (the idempotency key
-    ``payout-reversal-<refund pk>`` expires after a day). A reversal Stripe refuses falls
-    back to Past Lives covering it: the refund records why, Reconciliation flags the line
-    and the billing admins are alerted once. No answer leaves it for the next send run;
-    after three days of that the admins are alerted once too.
+    A class's instructors were each sent their own part (#780), so one refund may reverse several
+    transfers. Each lands as a ``ShareReversal`` as soon as Stripe answers, so a retry after one
+    landed reverses only the rest. Before each, looks for a reversal an earlier try already made
+    on that transfer (the idempotency key ``payout-reversal-<refund pk>-<payout pk>`` expires
+    after a day). A reversal Stripe refuses falls back to Past Lives covering what is left: the
+    refund records why, Reconciliation flags the line and the billing admins are alerted once. No
+    answer leaves the rest for the next send run; after three days of that the admins are alerted
+    once too. Once every sent share is done, ``stripe_transfer_reversal_id`` closes the refund.
     """
     from billing import stripe_utils
-    from billing.models import PAYOUT_SEND_WINDOW
+    from billing.models import PAYOUT_SEND_WINDOW, ShareReversal
     from billing.notifications import notify_admins_reversal_failed
 
     now = now or timezone.now()
@@ -1376,38 +1523,46 @@ def take_back(refund_pk: int, now: datetime | None = None) -> None:
         refund = _pending_take_backs().select_for_update(of=("self",)).filter(pk=refund_pk).first()
         if refund is None:
             return
-        source = refund.source_object
-        payout = sent_payout_for(source)
-        if payout is not None:  # take the same row lock a send holds, then read its committed state
-            payout = Payout.objects.select_for_update(of=("self",)).get(pk=payout.pk)
+        done = set(refund.share_reversals.values_list("payout_id", flat=True))
+        # Take the same row locks a send holds, then read their committed state.
+        candidates = [payout.pk for payout in sent_payouts_for(refund.source_object) if payout.pk not in done]
+        for payout in Payout.objects.select_for_update(of=("self",)).filter(pk__in=candidates).order_by("pk"):
             if payout.status not in _SENT_STATUSES or payout.amount_cents <= payout.reversed_cents:
-                payout = None
-        portion = _refunded_portion(refund, payout) if payout is not None else 0
-        if payout is None or portion == 0:
-            refund.stripe_transfer_reversal_id = NOTHING_TO_REVERSE
-            refund.save(update_fields=["stripe_transfer_reversal_id"])
-            return
-        try:
-            reversal_id = stripe_utils.find_transfer_reversal(
-                transfer_id=payout.stripe_transfer_id, refund_pk=refund.pk
-            ) or stripe_utils.reverse_transfer(
-                transfer_id=payout.stripe_transfer_id, amount_cents=portion, refund_pk=refund.pk
+                continue
+            portion = _refunded_portion(refund, payout)
+            if portion == 0:
+                continue
+            try:
+                reversal_id = stripe_utils.find_transfer_reversal(
+                    transfer_id=payout.stripe_transfer_id, refund_pk=refund.pk
+                ) or stripe_utils.reverse_transfer(
+                    transfer_id=payout.stripe_transfer_id,
+                    amount_cents=portion,
+                    refund_pk=refund.pk,
+                    payout_pk=payout.pk,
+                )
+            except _UNANSWERED:
+                if refund.settled_at is not None and refund.settled_at < now - PAYOUT_SEND_WINDOW:
+                    notify_admins_reversal_failed(
+                        refund, "Stripe could not be reached for three days; plfog keeps trying.", payout
+                    )
+                return
+            except stripe.StripeError as exc:
+                refund.share_reversal_error = getattr(exc, "user_message", None) or str(exc)
+                refund.save(update_fields=["share_reversal_error"])
+                notify_admins_reversal_failed(refund, refund.share_reversal_error, payout)
+                return
+            ShareReversal.objects.create(
+                refund=refund, payout=payout, stripe_transfer_reversal_id=reversal_id, amount_cents=portion
             )
-        except _UNANSWERED:
-            if refund.settled_at is not None and refund.settled_at < now - PAYOUT_SEND_WINDOW:
-                notify_admins_reversal_failed(refund, "Stripe could not be reached for three days; plfog keeps trying.")
-            return
-        except stripe.StripeError as exc:
-            refund.share_reversal_error = getattr(exc, "user_message", None) or str(exc)
-            refund.save(update_fields=["share_reversal_error"])
-            notify_admins_reversal_failed(refund, refund.share_reversal_error)
-            return
-        refund.stripe_transfer_reversal_id = reversal_id
-        refund.share_reversed_cents = portion
-        refund.save(update_fields=["stripe_transfer_reversal_id", "share_reversed_cents"])
-        payout.reversed_cents += portion
-        payout.status = Payout.Status.TAKEN_BACK
-        payout.save(update_fields=["reversed_cents", "status"])
+            refund.share_reversed_cents += portion
+            refund.save(update_fields=["share_reversed_cents"])
+            payout.reversed_cents += portion
+            payout.status = Payout.Status.TAKEN_BACK
+            payout.save(update_fields=["reversed_cents", "status"])
+        first = refund.share_reversals.order_by("pk").first()
+        refund.stripe_transfer_reversal_id = NOTHING_TO_REVERSE if first is None else first.stripe_transfer_reversal_id
+        refund.save(update_fields=["stripe_transfer_reversal_id"])
 
 
 def kept_share_notes(lines: Iterable[TransactionLine]) -> dict[tuple[str, int], str]:
@@ -1467,7 +1622,7 @@ def flag_refunds_past_a_send(payout: Payout) -> None:
     if payout.cubby_payment_id is not None:
         return  # a cubby payment is never refunded through a PaymentRefund (#979), so there is nothing to flag
     source = payout.source
-    due = ShareSource().for_source(payout.source_kind, source)
+    due = ShareSource().for_payout(payout)
     if due >= payout.amount_cents - payout.reversed_cents:
         return
     source.refunds.filter(

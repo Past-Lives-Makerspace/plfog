@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 from django import forms
 from django.utils import timezone
+from django.utils.text import get_text_list
 from django.forms import BaseInlineFormSet, inlineformset_factory
 
 from billing.models import BillingSettings, PaymentRefund, Product, ProductRevenueSplit
@@ -648,28 +649,47 @@ class RefundShareDecisionForm(forms.Form):
     """
 
     def _add_share_decision(self, source: Any) -> None:
-        from billing.payouts import sent_payout_for
+        from billing.payouts import sent_payouts_for
 
-        self.sent_payout = sent_payout_for(source)
-        if self.sent_payout is None:
+        # Every sent share of the payment: one, or each of a class's instructors (#780). One choice covers them all.
+        self.sent_payouts = sent_payouts_for(source)
+        if not self.sent_payouts:
             return
-        payee = self.sent_payout.payee.finance_name
-        remaining = (self.sent_payout.amount_cents - self.sent_payout.reversed_cents) / 100
-        sent_on = timezone.localtime(self.sent_payout.sent_at)
+        if len(self.sent_payouts) == 1:
+            payout = self.sent_payouts[0]
+            payee = payout.payee.finance_name
+            sent_on = timezone.localtime(payout.sent_at)
+            remaining = (payout.amount_cents - payout.reversed_cents) / 100
+            take_back = (
+                f"Take it back from {payee}. Reversed from their Stripe account; if they've already been "
+                "paid out, it comes off their next payment."
+            )
+            covers = f"Past Lives covers it. {payee} keeps their share."
+            label = f"{payee}'s share was already sent (${remaining:.2f} on {sent_on:%b} {sent_on.day})"
+        else:
+            payees = get_text_list([payout.payee.finance_name for payout in self.sent_payouts], "and")
+            remaining = sum(payout.amount_cents - payout.reversed_cents for payout in self.sent_payouts) / 100
+            take_back = (
+                f"Take it back from {payees}. Reversed from their Stripe accounts; if they've already been "
+                "paid out, it comes off their next payments."
+            )
+            covers = f"Past Lives covers it. {payees} keep their shares."
+            label = f"The shares of {payees} were already sent (${remaining:.2f} in all)"
         self.fields["share_decision"] = forms.ChoiceField(
             choices=[
-                (
-                    PaymentRefund.ShareDecision.TAKE_BACK,
-                    f"Take it back from {payee}. Reversed from their Stripe account; if they've already been "
-                    "paid out, it comes off their next payment.",
-                ),
-                (PaymentRefund.ShareDecision.PL_COVERS, f"Past Lives covers it. {payee} keeps their share."),
+                (PaymentRefund.ShareDecision.TAKE_BACK, take_back),
+                (PaymentRefund.ShareDecision.PL_COVERS, covers),
             ],
             widget=forms.RadioSelect,
-            label=f"{payee}'s share was already sent (${remaining:.2f} on {sent_on:%b} {sent_on.day})",
+            label=label,
             help_text="Pick one. A partial refund takes back the same part of the share.",
             error_messages={"required": "Choose whether to take the share back or have Past Lives cover it."},
         )
+
+    @property
+    def sent_payout(self) -> bool:
+        """True when a share of the payment was already sent, so the form asks the share choice (the templates' test)."""
+        return bool(self.sent_payouts)
 
     @property
     def chosen_share_decision(self) -> str:

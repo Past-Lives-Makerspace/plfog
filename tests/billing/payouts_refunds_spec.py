@@ -178,7 +178,9 @@ def describe_taking_the_share_back():
             )
         assert response.status_code == 204
         refund = PaymentRefund.objects.get()
-        assert fake.created == [{"transfer_id": "tr_sent", "amount_cents": 7000, "refund_pk": refund.pk}]
+        assert fake.created == [
+            {"transfer_id": "tr_sent", "amount_cents": 7000, "refund_pk": refund.pk, "payout_pk": reg.payouts.get().pk}
+        ]
         assert (refund.share_decision, refund.stripe_transfer_reversal_id, refund.share_reversed_cents) == (
             TAKE_BACK,
             "trr_1",
@@ -348,11 +350,13 @@ def describe_stripe_reversal_calls():
         from billing import stripe_utils
 
         client_mock.v1.transfers.reversals.create.return_value.id = "trr_9"
-        assert stripe_utils.reverse_transfer(transfer_id="tr_1", amount_cents=2800, refund_pk=12) == "trr_9"
+        assert (
+            stripe_utils.reverse_transfer(transfer_id="tr_1", amount_cents=2800, refund_pk=12, payout_pk=4) == "trr_9"
+        )
         client_mock.v1.transfers.reversals.create.assert_called_once_with(
             "tr_1",
             params={"amount": 2800, "metadata": {"refund_pk": "12"}},
-            options={"idempotency_key": "payout-reversal-12"},
+            options={"idempotency_key": "payout-reversal-12-4"},
         )
 
     def it_finds_an_earlier_reversal_by_its_tag(client_mock):

@@ -801,7 +801,7 @@ def describe_taking_the_share_back():
     def it_takes_back_the_share_when_the_panel_refund_chooses_it(client: Client, django_capture_on_commit_callbacks):
         _login_admin(client)
         reservation = _paid(_equipment(_manager()), amount=5000)
-        _sent_payout(reservation)
+        payout = _sent_payout(reservation)
         with _Stripe() as fake, django_capture_on_commit_callbacks(execute=True):
             response = client.post(
                 reverse("billing_reservation_refund", args=[reservation.pk]),
@@ -809,7 +809,9 @@ def describe_taking_the_share_back():
             )
         assert response.status_code == 204
         refund = PaymentRefund.objects.get()
-        assert fake.reversals == [{"transfer_id": "tr_res", "amount_cents": 1400, "refund_pk": refund.pk}]
+        assert fake.reversals == [
+            {"transfer_id": "tr_res", "amount_cents": 1400, "refund_pk": refund.pk, "payout_pk": payout.pk}
+        ]
         assert (refund.share_decision, refund.share_reversed_cents) == (TAKE_BACK, 1400)
         payout = Payout.objects.get()
         assert (payout.status, payout.reversed_cents) == (Payout.Status.TAKEN_BACK, 1400)

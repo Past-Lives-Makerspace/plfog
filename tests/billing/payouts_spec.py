@@ -9,9 +9,10 @@ import pytest
 import stripe
 from django.contrib.auth.models import User
 from django.urls import reverse
+from django.utils import timezone
 
 from billing import payouts, stripe_utils
-from billing.models import BillingSettings, PayoutAccount
+from billing.models import BillingSettings, Payout, PayoutAccount
 from billing.webhook_handlers import handle_account_updated
 from classes.factories import ClassOfferingFactory, RegistrationFactory
 from membership.models import Member
@@ -557,12 +558,27 @@ def describe_admin_switch():
 
 
 def describe_has_earning():
-    def it_credits_a_paid_registration_to_the_payee_and_not_a_second_instructor(db):
-        # #686: billing keeps reading ``instructor``; a co-instructor earns nothing until #780.
+    def it_credits_a_paid_registration_to_every_instructor_of_the_class(db):
+        # #780: a class's instructors split its instructor share, so each has earned.
         from classes.factories import InstructorFactory
 
-        payee, partner = InstructorFactory(), InstructorFactory()
+        payee, partner, outsider = InstructorFactory(), InstructorFactory(), InstructorFactory()
         offering = ClassOfferingFactory(instructor=payee, instructors=[payee, partner])
         RegistrationFactory(class_offering=offering, amount_paid_cents=5000, status="confirmed")
         assert payouts.has_earning(payee) is True
-        assert payouts.has_earning(partner) is False
+        assert payouts.has_earning(partner) is True
+        assert payouts.has_earning(outsider) is False
+
+    def it_credits_the_recorded_payees_once_the_share_has_rows(db):
+        # #780: rows freeze who is paid; someone added to the class afterwards has earned nothing from it.
+        from classes.factories import InstructorFactory
+
+        payee, late = InstructorFactory(), InstructorFactory()
+        offering = ClassOfferingFactory(instructor=payee)
+        reg = RegistrationFactory(class_offering=offering, amount_paid_cents=5000, status="confirmed")
+        Payout.objects.create(
+            registration=reg, payee=payee, amount_cents=3500, due_at=timezone.now(), status="owed_manually"
+        )
+        offering.set_instructors([payee, late])
+        assert payouts.has_earning(payee) is True
+        assert payouts.has_earning(late) is False

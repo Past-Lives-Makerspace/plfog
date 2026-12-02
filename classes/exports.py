@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 
     from django.db.models import QuerySet
 
-    from billing.payouts import LinePayout
+    from billing.reconciliation import PayoutPart
 
     from classes.models import ClassOffering, Registration
 
@@ -96,7 +96,7 @@ def stream_registrations_query_csv(
         for chunk in batched(registrations.iterator(chunk_size=_CHUNK), _CHUNK):
             payouts = registration_payouts(reg.pk for reg in chunk)
             for reg in chunk:
-                yield writer.writerow(_registration_cells(reg, payouts.get(reg.pk)))
+                yield writer.writerow(_registration_cells(reg, payouts.get(reg.pk, [])))
 
     response = StreamingHttpResponse(iter_rows(), content_type="text/csv")
     stamp = timezone.now().strftime("%Y%m%d")
@@ -107,8 +107,16 @@ def stream_registrations_query_csv(
 _CHUNK = 500
 
 
-def _registration_cells(reg: Registration, payout: LinePayout | None) -> list[str]:
-    """One registration's CSV cells; ``payout`` is its instructor share's state, or None for an empty cell.
+def _payout_cell(parts: list[PayoutPart]) -> str:
+    """The Payout cell: one share's words, or each instructor's name and words when they split it (#780)."""
+    if len(parts) == 1:
+        return parts[0].payout.export_label
+    return _neutralise_formula("; ".join(f"{part.label}: {part.payout.export_label}" for part in parts))
+
+
+def _registration_cells(reg: Registration, parts: list[PayoutPart]) -> list[str]:
+    """One registration's CSV cells; ``parts`` are its instructor shares' states, none for an empty cell. A share
+    split between instructors (#780) names each: "Ana: Owed now, fell due 2026-10-14; Bo: Paid by hand ...".
 
     ``reg`` carries the export's ``class_first_session`` / ``class_last_session`` annotations.
     """
@@ -117,7 +125,7 @@ def _registration_cells(reg: Registration, payout: LinePayout | None) -> list[st
         reg.class_offering.title,
         _class_date(reg.class_offering, reg.class_first_session, reg.class_last_session),  # type: ignore[attr-defined]
         _neutralise_formula(reg.class_offering.staff_instructor_names),
-        "" if payout is None else payout.export_label,
+        _payout_cell(parts),
         reg.first_name,
         reg.last_name,
         reg.email,
