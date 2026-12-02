@@ -1,4 +1,5 @@
 bump = "minor"
+date = "2026-12-02"
 audience = ["members", "admins"]
 feature = "tours.confirm-mode"
 guidance = "link"

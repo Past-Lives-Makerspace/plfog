@@ -33,7 +33,7 @@ PAY_RULE = "You're paid $50 when a visitor you toured becomes a member."
 #: Learn How a Tour Day Goes' first line, worded from the guide's own Confirming Bookings choice (#1408).
 CONFIRMS_AT_ONCE = "Bookings are confirmed at once. Posting hours means you give any tour booked in them."
 CONFIRMS_FIRST = (
-    "You are on Confirm First: each booking waits as a request holding its seats until you press Confirm or "
+    "You are on Confirm First: each website booking waits as a request holding its seats until you press Confirm or "
     "Decline on Upcoming. Change it on My Hours under Confirming Bookings."
 )
 #: The rest of that step's lines, the same for every guide.

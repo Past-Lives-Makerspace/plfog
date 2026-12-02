@@ -4700,7 +4700,7 @@ class AdminCapability(models.Model):
             DESCRIPTIONS[Capability.TOUR_GUIDE],
             "Set the hours you can give tours on My Hours. Visitors book inside them, and each booking "
             "shows on Upcoming Tours. Bookings are confirmed at once, unless you pick Confirm First on My Hours; "
-            "then you confirm or decline each one on Upcoming Tours. "
+            "then you confirm or decline each website booking on Upcoming Tours. "
             "Your hours may overlap another guide's: the first visitor to book a time gives that tour to one guide.",
             (GuidePage("My Hours", "hours:my_hours"), GuidePage("Upcoming Tours", "tours:upcoming")),
         ),

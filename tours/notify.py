@@ -567,6 +567,9 @@ def announce(
         _tell_guide_staff_cancelled(booking, actor, staff_message)
         return
     if change in (signals.BOOKED, signals.REQUESTED):
+        # A visitor's move onto a Confirm First guide's tour is a request (#1408): the guide it left hears it moved.
+        if previous_guide is not None and previous_guide.pk != booking.guide_id:
+            tell_guide_changed(booking, previous_guide, signals.MOVED, previous_starts_at=previous_starts_at)
         tell_guide_booked(booking, booking.guide, shared_with=shared_with)
         return
     if change == signals.CANCELLED:

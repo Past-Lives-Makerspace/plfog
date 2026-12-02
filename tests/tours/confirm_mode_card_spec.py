@@ -9,9 +9,11 @@ once. Who gets a time nobody has booked never reads the mode, and a request coun
 from __future__ import annotations
 
 import re
-from datetime import date, timedelta
+from datetime import date, time, timedelta
+from typing import Any
 
 import pytest
+from django.core import mail
 from django.urls import reverse
 
 from membership.models import Member
@@ -19,7 +21,17 @@ from tests.membership.factories import GuildFactory, MemberFactory
 from tests.tours.conftest import make_guide, signed_in
 from tests.tours.factories import TourBookingFactory, TourHoursFactory, local
 from tours.availability import open_tours, upcoming_tours_by_guide
-from tours.booking import Visitor, book_tour
+from tours.booking import (
+    TourLockedError,
+    Visitor,
+    answer_tour_proposal,
+    book_tour,
+    confirm_tour_request,
+    lapse_request,
+    propose_tour_time,
+    reschedule_tour,
+)
+from tours.tasks import lapse_tour_request
 from membership.models import AdminCapability
 from membership.permission_setup import SetupState
 from tours import setup as tour_setup
@@ -240,7 +252,7 @@ def describe_what_guides_are_told_about_confirming():
         assert _learn_how(amber) == (tour_setup.CONFIRMS_FIRST, *tour_setup.TOUR_DAY_LINES)
         assert "Confirm or Decline on Upcoming" in tour_setup.CONFIRMS_FIRST
         page = signed_in(amber).get(reverse("tours:upcoming")).content.decode()
-        assert "You are on Confirm First: each booking waits as a request" in page
+        assert "You are on Confirm First: each website booking waits as a request" in page
 
     def it_tells_everyone_on_give_tours_both_ways():
         page = signed_in(MemberFactory()).get(reverse("tours:give")).content.decode()
@@ -250,3 +262,122 @@ def describe_what_guides_are_told_about_confirming():
         lines = [line for step in GIVE_TOURS_TUTORIAL for line in step.points]
         assert any("unless you pick Confirm First on My Hours" in line for line in lines)
         assert not any("nothing to confirm" in line.lower() for line in lines)
+
+
+SIX = local(TUESDAY, 18)
+SEVEN = local(TUESDAY, 19)
+
+
+def _with_user(member: Member) -> Member:
+    """The member with a linked account, so their emails have an address."""
+    signed_in(member)
+    member.refresh_from_db()
+    return member
+
+
+@pytest.fixture
+def mel() -> Member:
+    """A guide giving Tuesday 6:00 to 8:00 PM, after Amber's hours."""
+    member = make_guide(full_legal_name="Mel Threlkel")
+    TourHoursFactory(guide=member, start_time=time(18), end_time=time(20))
+    return _with_user(member)
+
+
+@pytest.fixture
+def dummy_tasks(settings: Any) -> Any:
+    """Tasks land in the dummy backend, so a spec can read what was queued and when."""
+    settings.TASKS = {"default": {"BACKEND": "django.tasks.backends.dummy.DummyBackend"}}
+    lapse_tour_request.get_backend().clear()
+    return lapse_tour_request.get_backend()
+
+
+def _lapses(backend: Any) -> list[Any]:
+    return [result for result in backend.results if result.task.func is lapse_tour_request.func]
+
+
+def _set(member: Member, mode: str) -> None:
+    TourGuideSettings.objects.update_or_create(guide=member, defaults={"confirm_mode": mode})
+
+
+def describe_a_visitor_moving_onto_a_confirm_first_guide():
+    """Review of #1408: a visitor's website move onto a Confirm First guide's tour waits as a request."""
+
+    def it_becomes_a_request_with_its_lapse_queued_and_the_request_emails(
+        amber: Member, mel: Member, dummy_tasks: Any, django_capture_on_commit_callbacks: Any
+    ):
+        amber = _with_user(amber)
+        _set(mel, FIRST)
+        booked = book_tour(guide=amber, starts_at=FOUR, visitor=_visitor(), now=NOW)
+        assert booked.status == TourBooking.Status.BOOKED
+        mail.outbox = []
+        with django_capture_on_commit_callbacks(execute=True):
+            moved = reschedule_tour(booked, guide=mel, starts_at=SIX, now=NOW)
+        moved.refresh_from_db()
+        assert (moved.guide, moved.starts_at, moved.status) == (mel, SIX, TourBooking.Status.PENDING)
+        (lapse,) = _lapses(dummy_tasks)
+        assert (lapse.task.run_after, lapse.args) == (moved.confirm_by, [moved.pk])
+        (visitor,) = [m for m in mail.outbox if m.to == ["sam@example.com"]]
+        assert visitor.subject.startswith("Your Past Lives tour request:")
+        (to_mel,) = [m for m in mail.outbox if m.to == [mel.user.email]]
+        assert to_mel.subject.startswith("Tour request to confirm:")
+        (to_amber,) = [m for m in mail.outbox if m.to == [amber.user.email]]
+        assert to_amber.subject.startswith("Tour moved:")
+
+    def it_becomes_a_request_when_the_same_confirm_first_guide_changes_the_time(
+        mel: Member, dummy_tasks: Any, django_capture_on_commit_callbacks: Any
+    ):
+        booked = book_tour(guide=mel, starts_at=SIX, visitor=_visitor(), now=NOW)
+        assert booked.status == TourBooking.Status.BOOKED  # booked before Mel picked Confirm First
+        _set(mel, FIRST)
+        mail.outbox = []
+        with django_capture_on_commit_callbacks(execute=True):
+            moved = reschedule_tour(booked, guide=mel, starts_at=SEVEN, now=NOW)
+        moved.refresh_from_db()
+        assert (moved.starts_at, moved.status) == (SEVEN, TourBooking.Status.PENDING)
+        assert len(_lapses(dummy_tasks)) == 1
+        (to_mel,) = [m for m in mail.outbox if m.to == [mel.user.email]]
+        assert to_mel.subject.startswith("Tour request to confirm:")
+
+    def it_stays_booked_onto_a_guide_who_confirms_automatically(
+        amber: Member, mel: Member, dummy_tasks: Any, django_capture_on_commit_callbacks: Any
+    ):
+        _set(mel, AUTOMATIC)
+        booked = book_tour(guide=amber, starts_at=FOUR, visitor=_visitor(), now=NOW)
+        with django_capture_on_commit_callbacks(execute=True):
+            moved = reschedule_tour(booked, guide=mel, starts_at=SIX, now=NOW)
+        moved.refresh_from_db()
+        assert (moved.guide, moved.status) == (mel, TourBooking.Status.BOOKED)
+        assert _lapses(dummy_tasks) == []
+
+    def it_keeps_a_staff_move_booked(amber: Member, mel: Member, dummy_tasks: Any):
+        amber = _with_user(amber)
+        _set(mel, FIRST)
+        booked = book_tour(guide=amber, starts_at=FOUR, visitor=_visitor(), now=NOW)
+        proposed = propose_tour_time(booked, guide=mel, starts_at=SIX, actor=amber.user, now=NOW)
+        assert answer_tour_proposal(proposed, accept=True, proposal=proposed.proposal_key, now=NOW) == "accepted"
+        booked.refresh_from_db()
+        assert (booked.guide, booked.status) == (mel, TourBooking.Status.BOOKED)
+        assert _lapses(dummy_tasks) == []
+
+    def it_never_moves_a_request_so_a_request_stays_a_request(mel: Member):
+        _set(mel, FIRST)
+        request_ = book_tour(guide=mel, starts_at=SIX, visitor=_visitor(), now=NOW)
+        with pytest.raises(TourLockedError) as refused:
+            reschedule_tour(request_, guide=mel, starts_at=SEVEN, now=NOW)
+        assert refused.value.reason == "request"
+        request_.refresh_from_db()
+        assert (request_.starts_at, request_.status) == (SIX, TourBooking.Status.PENDING)
+
+
+def describe_switching_back_to_confirm_automatically():
+    def it_leaves_waiting_requests_answerable_and_lapsing(mel: Member):
+        _set(mel, FIRST)
+        first = book_tour(guide=mel, starts_at=SIX, visitor=_visitor(), now=NOW)
+        second = book_tour(guide=mel, starts_at=SEVEN, visitor=_visitor("lee@example.com"), now=NOW)
+        assert {first.status, second.status} == {TourBooking.Status.PENDING}
+        signed_in(mel).post(SAVE, {"confirm_mode": "automatic"}, **AUTOSAVE)
+        assert _mode(mel) == AUTOMATIC
+        assert TourBooking.objects.get(pk=first.pk).status == TourBooking.Status.PENDING
+        assert confirm_tour_request(first, actor=mel.user, now=NOW).status == TourBooking.Status.BOOKED
+        lapsed = lapse_request(second.pk, now=second.confirm_by)
+        assert lapsed is not None and lapsed.status == TourBooking.Status.CANCELLED

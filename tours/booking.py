@@ -360,6 +360,11 @@ def _move(
     The visitor's own move lands on whoever holds that time, as a booking does (#1312); staff (an
     accepted proposal) move it to the guide they picked, refused when another guide's booked tour
     overlaps it.
+
+    A visitor's move onto a tour whose guide confirms first (#1408) becomes a request, as a new
+    website booking does in :func:`book_tour`: it holds its seats, the visitor and the guide get the
+    request emails, the guide it left hears it moved away, and its lapse is queued for the confirm
+    by time. Staff moves stay booked.
     """
     if staff:
         tour = open_tour_at(guide, starts_at, lock=True, now=now, staff=True, moving=locked)
@@ -372,6 +377,7 @@ def _move(
         raise TourUnavailableError(SAME_TIME_MESSAGE)
     if tour.seats_left < locked.party_size:
         raise TourFullError(tour.seats_left)
+    request = not staff and TourGuideSettings.confirms_first(tour.guide)
     previous_guide, previous_starts_at = locked.guide, locked.starts_at
     locked.guide = tour.guide
     locked.starts_at = tour.starts_at
@@ -386,8 +392,21 @@ def _move(
         # A trade is of one time (#1308): a move to another one withdraws it.
         locked.drop_trade()
         changed += list(TourBooking.TRADE_FIELDS)
+    if request:
+        locked.status = TourBooking.Status.PENDING
+        changed.append("status")
     locked.save(update_fields=changed)
-    _after_commit(locked, signals.MOVED, previous_guide=previous_guide, previous_starts_at=previous_starts_at, **extra)
+    _after_commit(
+        locked,
+        signals.REQUESTED if request else signals.MOVED,
+        previous_guide=previous_guide,
+        previous_starts_at=previous_starts_at,
+        **extra,
+    )
+    if request:
+        from tours.tasks import lapse_tour_request
+
+        enqueue_at_on_commit(lapse_tour_request, locked.confirm_by, locked.pk)
     return locked
 
 
