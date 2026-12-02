@@ -8203,6 +8203,11 @@ mark { background: color-mix(in srgb, var(--color-tuscan-yellow) 30%, transparen
 .pl-tutorial__confirm {
     display: flex;
 }
+/* A paused confirm (the partial's closed): it reads as one that cannot be pressed. */
+.pl-tutorial__actions .pl-btn[disabled] {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
 .pl-tutorial-step__note {
     margin: 0.75rem 0 0;
     color: var(--hub-text-muted);

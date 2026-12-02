@@ -26,7 +26,7 @@ from membership.models import AdminCapability, Member, PermissionSetup
 from tests.membership.factories import MemberFactory
 from tests.tours.conftest import signed_in
 from tours import setup as tour_setup
-from tours.views import ALREADY_GUIDE_MESSAGE, BECAME_GUIDE_MESSAGE
+from tours.views import ALREADY_GUIDE_MESSAGE, BECAME_GUIDE_MESSAGE, BECOME_GUIDE_PAUSED_MESSAGE
 from tours.models import TourHours
 
 pytestmark = pytest.mark.django_db
@@ -46,6 +46,12 @@ def _granted_emails() -> list:
 
 def _member(**kwargs: object) -> Member:
     return MemberFactory(full_legal_name="Quillon Arbeck", **kwargs)
+
+
+@pytest.fixture
+def opened(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Become a Tour Guide as it was before the pause, so reopening it is one constant."""
+    monkeypatch.setattr("tours.views.BECOME_GUIDE_OPEN", True)
 
 
 def describe_the_tours_entry():
@@ -122,7 +128,7 @@ def describe_give_tours():
         assert content.count("data-give-start") == 2
         assert 'href="{}" class="hub-sidebar__link active" data-nav="tours"'.format(UPCOMING) in content
 
-    def it_puts_become_a_tour_guide_in_the_last_step_alone(plain: Member):
+    def it_puts_become_a_tour_guide_in_the_last_step_alone(plain: Member, opened: None):
         content = signed_in(plain).get(GIVE).content.decode()
         assert content.count("Become a Tour Guide</button>") == 1
         assert re.search(
@@ -130,6 +136,7 @@ def describe_give_tours():
         )
         assert content.index("data-tutorial-back") < content.index("data-tutorial-confirm")
         assert "data-tutorial-holder" not in content
+        assert "Morlock" not in content
 
     def it_gives_a_tour_guide_open_my_hours_in_place_of_the_grant(guide: Member, admin: Member):
         for member in (guide, admin):
@@ -152,7 +159,39 @@ def describe_give_tours():
         assert Client().get(GIVE).status_code == 302
 
 
+def describe_while_becoming_a_guide_is_paused():
+    def it_shows_reach_out_to_morlock_in_place_of_the_grant(plain: Member):
+        content = signed_in(plain).get(GIVE).content.decode()
+        assert f'action="{BECOME}"' not in content
+        assert "Become a Tour Guide</button>" not in content
+        assert re.search(r'<button type="button" class="pl-btn pl-btn--primary" disabled x-show="step === 5"', content)
+        assert "data-tutorial-closed>Reach Out to Morlock</button>" in content
+        assert "Becoming a Tour Guide is paused for now." in content
+        assert "press Become a Tour Guide" not in content
+
+    def it_still_gives_a_tour_guide_open_my_hours(guide: Member):
+        content = signed_in(guide).get(GIVE).content.decode()
+        assert "data-tutorial-holder>Open My Hours</a>" in content
+        assert "data-tutorial-closed" not in content
+
+    def it_grants_nothing_on_a_post_and_says_why(plain: Member, django_capture_on_commit_callbacks):
+        client = signed_in(plain)
+        with django_capture_on_commit_callbacks(execute=True):
+            response = client.post(BECOME)
+        assert response["Location"] == GIVE
+        assert not plain.has_admin_capability(TOUR_GUIDE)
+        assert _granted_emails() == []
+        assert [str(message) for message in client.get(GIVE).context["messages"]] == [BECOME_GUIDE_PAUSED_MESSAGE]
+
+    def it_still_sends_a_tour_guide_to_my_hours(guide: Member):
+        assert signed_in(guide).post(BECOME)["Location"] == MY_HOURS
+
+
 def describe_become_a_tour_guide():
+    @pytest.fixture(autouse=True)
+    def _open(opened: None) -> None:
+        """Every grant spec below runs with Become a Tour Guide on."""
+
     def it_grants_tour_guide_as_their_own_and_lands_on_my_hours_with_a_toast(
         plain: Member, django_capture_on_commit_callbacks
     ):
