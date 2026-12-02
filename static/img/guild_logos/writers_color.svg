@@ -2,15 +2,36 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 50 50">
   <defs>
     <style>
-      .cls-1 {
+      .paper {
+        fill: #f4efe1;
+        stroke: #231f20;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+        stroke-width: 3px;
+      }
+      .ink {
+        fill: none;
+        stroke: #231f20;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+        stroke-width: 3px;
+      }
+      .barrel {
         fill: #00008b;
         stroke: #231f20;
         stroke-linecap: round;
         stroke-linejoin: round;
         stroke-width: 3px;
       }
-      .cls-2 {
-        fill: none;
+      .nib {
+        fill: #f2c14e;
+        stroke: #231f20;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+        stroke-width: 3px;
+      }
+      .band {
+        fill: #c0c6cc;
         stroke: #231f20;
         stroke-linecap: round;
         stroke-linejoin: round;
@@ -18,7 +39,14 @@
       }
     </style>
   </defs>
-  <path class="cls-1" d="M15,45 C10,30 25,5 40,10 C35,25 25,45 15,45 Z"/>
-  <path class="cls-2" d="M15,45 C20,30 30,15 40,10"/>
-  <line class="cls-2" x1="15" y1="45" x2="10" y2="48"/>
+  <rect class="paper" x="6" y="5" width="27" height="36" rx="2" ry="2" transform="rotate(-6 19.5 23)"/>
+  <line class="ink" x1="11.5" y1="14" x2="26.5" y2="12.4"/>
+  <line class="ink" x1="12.2" y1="20.5" x2="27.2" y2="18.9"/>
+  <line class="ink" x1="12.9" y1="27" x2="20" y2="26.2"/>
+  <g transform="translate(35 24) rotate(40)">
+    <rect class="barrel" x="-4.5" y="-20" width="9" height="22" rx="4.5" ry="4.5"/>
+    <rect class="band" x="-4.5" y="0" width="9" height="4"/>
+    <path class="nib" d="M-4.5,4 L4.5,4 L0,15 Z"/>
+    <line class="ink" x1="0" y1="7.5" x2="0" y2="11"/>
+  </g>
 </svg>
