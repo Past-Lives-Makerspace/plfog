@@ -153,7 +153,7 @@ def run_dates(run_ids: Sequence[int]) -> str:
 
 
 def activity_message(activity: SiteActivity, runs: Sequence[int] = ()) -> str:
-    """The one Discord line for ``activity``: its headline, who acted, and its link in angle brackets.
+    """The one Discord line for ``activity``: its headline, who acted, and a masked "Link" to its page.
 
     The feed's wording, with every member named by preferred name only (:func:`activity_headline`,
     :func:`activity_name`). A class line names its run's date after the headline, or the dates of
@@ -162,7 +162,7 @@ def activity_message(activity: SiteActivity, runs: Sequence[int] = ()) -> str:
     A line with nobody to name (a job's doing) is its headline and link alone.
 
     The headline and the name are escaped (:func:`escape_line_text`), so a member's words show as
-    typed; the link sits in ``<>`` so Discord shows no preview card under a log line.
+    typed; the URL shows as the word Link, and sits in ``<>`` inside it so Discord shows no preview card.
     """
     headline = escape_line_text(activity_headline(activity))
     run = class_run(activity)
@@ -173,7 +173,7 @@ def activity_message(activity: SiteActivity, runs: Sequence[int] = ()) -> str:
         parts.append(escape_line_text(name))
     link = activity_link(activity)
     if link:
-        parts.append(f"<{link}>")
+        parts.append(f"[Link](<{link}>)")
     return SEPARATOR.join(parts)
 
 

@@ -110,7 +110,7 @@ def describe_the_first_admin_of_a_fresh_install():
         assert row.line.headline == f"{member.staff_label} made themselves an Admin"
         assert row.by == member.staff_label  # never "System"
         name = member.activity_log_name
-        assert activity_message(row).startswith(f"{name} made themselves an Admin · {name} · <")
+        assert activity_message(row).startswith(f"{name} made themselves an Admin · {name} · [Link](<")
 
     def it_credits_a_first_admin_who_already_has_an_account(db):
         user = UserFactory(username="early@example.com", email="early@example.com")

@@ -295,7 +295,7 @@ def describe_activity_message():
         link = "https://members.example" + reverse("hub_orientation_respond", args=[booking.pk])
         headline = escape_line_text(activity_headline(activity))
         assert headline.startswith("Orientation confirmed: Robin for ")
-        assert activity_message(activity) == f"{headline} · Ash Lead · <{link}>"
+        assert activity_message(activity) == f"{headline} · Ash Lead · [Link](<{link}>)"
 
     def it_escapes_discord_markdown_in_names():
         user = _named("star", "*Star* _Bright_")
@@ -558,7 +558,7 @@ def describe_class_lines():
         link = "https://members.example" + reverse("classes:teach_class_detail", args=[run.pk])
         assert (
             _posted(post)[0]["content"]
-            == f"Class approved and published: Hand Embroidery 101 (Dec 19) · Brooke · <{link}>"
+            == f"Class approved and published: Hand Embroidery 101 (Dec 19) · Brooke · [Link](<{link}>)"
         )
         assert post.calls.last.request.url.params["wait"] == "true"
         activity.refresh_from_db()
@@ -591,7 +591,7 @@ def describe_folding():
         assert post.call_count == 1
         assert patch_route.call_count == 3
         assert _posted(patch_route)[-1]["content"].startswith(
-            "Class approved and published: Hand Embroidery 101 (Dec 19, Dec 26, Jan 2 2027, Jan 9 2027) · Brooke · <"
+            "Class approved and published: Hand Embroidery 101 (Dec 19, Dec 26, Jan 2 2027, Jan 9 2027) · Brooke · [Link](<"
         )
         assert _posted(patch_route)[-1]["allowed_mentions"] == {"parse": []}
         rows[3].refresh_from_db()
