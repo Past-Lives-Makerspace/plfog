@@ -558,7 +558,9 @@ def confirm_tour_request(booking: TourBooking, *, actor: User, now: datetime | N
     """The guide (or an admin) confirms a visitor's request (#1166): it becomes a booked tour.
 
     Its seats were held all along, so nothing is counted again. After commit the visitor gets the
-    booked email with the calendar invite, and the guide's Google Calendar gets the event.
+    booked email with the calendar invite, and the guide's Google Calendar gets the event. The
+    invite's SEQUENCE goes up: a request made by a visitor's move (#1408) already retracted the
+    old time at the current SEQUENCE, and a calendar ignores an invite no newer than that cancel.
 
     Raises:
         TourLockedError: the request was cancelled, already answered, or its tour has started.
@@ -573,7 +575,8 @@ def confirm_tour_request(booking: TourBooking, *, actor: User, now: datetime | N
         gather_notes(group, locked)
         locked.status = TourBooking.Status.BOOKED
         locked.request_group = None
-        locked.save(update_fields=["status", "request_group"])
+        locked.sequence += 1
+        locked.save(update_fields=["status", "request_group", "sequence"])
         _after_commit(locked, signals.CONFIRMED, actor=actor)
     return locked
 

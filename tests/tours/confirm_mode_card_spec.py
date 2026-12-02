@@ -381,3 +381,48 @@ def describe_switching_back_to_confirm_automatically():
         assert confirm_tour_request(first, actor=mel.user, now=NOW).status == TourBooking.Status.BOOKED
         lapsed = lapse_request(second.pk, now=second.confirm_by)
         assert lapsed is not None and lapsed.status == TourBooking.Status.CANCELLED
+
+
+def _ics(message: Any) -> str:
+    (attachment,) = message.attachments
+    content = attachment[1] if isinstance(attachment, tuple) else attachment.get_payload(decode=True)
+    return content.decode() if isinstance(content, bytes) else str(content)
+
+
+def _sequence(ics: str) -> int:
+    (value,) = re.findall(r"^SEQUENCE:(\d+)", ics, flags=re.MULTILINE)
+    return int(value)
+
+
+def describe_the_visitors_calendar_after_a_move_becomes_a_request():
+    """#1408: the request email retracts the old time; the confirm's invite outranks the retraction."""
+
+    def it_retracts_the_old_time_then_the_confirm_invites_at_a_higher_sequence(
+        amber: Member, mel: Member, django_capture_on_commit_callbacks: Any
+    ):
+        _set(mel, FIRST)
+        booked = book_tour(guide=amber, starts_at=FOUR, visitor=_visitor(), now=NOW)
+        mail.outbox = []
+        with django_capture_on_commit_callbacks(execute=True):
+            moved = reschedule_tour(booked, guide=mel, starts_at=SIX, now=NOW)
+        moved.refresh_from_db()
+        (requested,) = [m for m in mail.outbox if m.to == ["sam@example.com"]]
+        cancel = _ics(requested)
+        assert "METHOD:CANCEL" in cancel and "STATUS:CANCELLED" in cancel
+        assert f"UID:{moved.ics_uid}" in cancel
+        assert _sequence(cancel) == moved.sequence == booked.sequence + 1
+
+        mail.outbox = []
+        with django_capture_on_commit_callbacks(execute=True):
+            confirmed = confirm_tour_request(moved, actor=mel.user, now=NOW)
+        (to_visitor,) = [m for m in mail.outbox if m.to == ["sam@example.com"]]
+        invite = _ics(to_visitor)
+        assert "METHOD:REQUEST" in invite and f"UID:{moved.ics_uid}" in invite
+        assert _sequence(invite) == confirmed.sequence > _sequence(cancel)
+
+    def it_sends_nothing_for_the_calendar_with_a_new_request(mel: Member, django_capture_on_commit_callbacks: Any):
+        _set(mel, FIRST)
+        with django_capture_on_commit_callbacks(execute=True):
+            book_tour(guide=mel, starts_at=SIX, visitor=_visitor(), now=NOW)
+        (requested,) = [m for m in mail.outbox if m.to == ["sam@example.com"]]
+        assert requested.attachments == []
