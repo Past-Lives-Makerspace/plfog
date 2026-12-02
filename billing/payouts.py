@@ -1579,6 +1579,7 @@ def kept_share_notes(lines: Iterable[TransactionLine]) -> dict[tuple[str, int], 
         return {}
     kept = (
         PaymentRefund.objects.filter(status=PaymentRefund.Status.SUCCEEDED)
+        .prefetch_related("share_reversals__payout__payee")
         .filter(
             Q(registration_id__in=class_pks)
             | Q(orientation_booking_id__in=booking_pks)
@@ -1598,6 +1599,17 @@ def kept_share_notes(lines: Iterable[TransactionLine]) -> dict[tuple[str, int], 
             "reservation": refund.reservation_id,
         }[refund.source_kind]
         key: tuple[str, int] = (refund.source_kind, cast(int, source_pk))
+        taken = [
+            f"{reversal.payout.payee.finance_name}'s part (${reversal.amount_cents / 100:.2f})"
+            for reversal in refund.share_reversals.all()
+        ]
+        if refund.share_reversal_error and taken:
+            # A class's instructors each sent a part (#780): say which parts came back and which did not.
+            notes[key] = (
+                f"Taken back from the sent shares: {', '.join(taken)}; Stripe refused to take back the rest "
+                f"({refund.share_reversal_error}), so that payee kept it and Past Lives covered that part"
+            )
+            continue
         if refund.share_reversal_error:
             why = f"Stripe refused to take the share back ({refund.share_reversal_error})"
         elif refund.share_decision == PaymentRefund.ShareDecision.NOT_ASKED:
@@ -1614,7 +1626,12 @@ def flag_refunds_past_a_send(payout: Payout) -> None:
     Such a refund found no sent share, so nobody chose and nothing was reversed: a replay
     keeps its pinned amount. If the share due now is less than what was sent, the refund is
     recorded as Not asked (Past Lives covers it), like a Stripe dashboard refund, and
-    Reconciliation flags the line. Nothing is reversed automatically.
+    Reconciliation flags the line.
+
+    A class's instructors send their parts separately (#780), so an admin may already have
+    chosen Take it back because another instructor's part was sent. That take back closed
+    without this part; it is reopened, and the next send run reverses this part's share of
+    the refund too, so the parts always sum to the share after refunds.
     """
     from billing.models import PaymentRefund
     from billing.reconciliation import ShareSource
@@ -1625,6 +1642,10 @@ def flag_refunds_past_a_send(payout: Payout) -> None:
     due = ShareSource().for_payout(payout)
     if due >= payout.amount_cents - payout.reversed_cents:
         return
-    source.refunds.filter(
-        status=PaymentRefund.Status.SUCCEEDED, share_decision=PaymentRefund.ShareDecision.NOT_APPLICABLE
-    ).update(share_decision=PaymentRefund.ShareDecision.NOT_ASKED)
+    succeeded = source.refunds.filter(status=PaymentRefund.Status.SUCCEEDED)
+    succeeded.filter(share_decision=PaymentRefund.ShareDecision.NOT_APPLICABLE).update(
+        share_decision=PaymentRefund.ShareDecision.NOT_ASKED
+    )
+    succeeded.filter(share_decision=PaymentRefund.ShareDecision.TAKE_BACK, share_reversal_error="").exclude(
+        stripe_transfer_reversal_id=""
+    ).exclude(share_reversals__payout=payout).update(stripe_transfer_reversal_id="")

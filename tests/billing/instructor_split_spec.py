@@ -525,6 +525,44 @@ def describe_refunds_after_both_parts_were_sent() -> None:
             payouts.take_back(refund.pk, NOW)
         assert [c["payout_pk"] for c in fake.created] == [second.pk]
 
+    def it_reverses_a_part_that_lands_after_the_take_back_closed() -> None:
+        # Bo's send was waiting on a retry with its amount pinned when the refund took Ada's part back.
+        reg, first, second = _both_sent()
+        Payout.objects.filter(pk=second.pk).update(
+            status=Payout.Status.PENDING, stripe_transfer_id="", sent_at=None, attempted_at=NOW
+        )
+        refund = _refund(reg, 5000)
+        with _Reversals() as fake:
+            payouts.take_back(refund.pk, NOW)
+        assert [c["payout_pk"] for c in fake.created] == [first.pk]
+        refund.refresh_from_db()
+        assert refund.stripe_transfer_reversal_id == f"trr_{first.pk}"
+        Payout.objects.get(pk=second.pk).mark_sent(f"tr_{second.payee_id}")
+        refund.refresh_from_db()
+        assert refund.stripe_transfer_reversal_id == ""  # reopened for the send run
+        with _Reversals() as fake:
+            payouts.take_back(refund.pk, NOW)
+        assert [(c["payout_pk"], c["amount_cents"]) for c in fake.created] == [(second.pk, 1750)]
+        refund.refresh_from_db()
+        assert (refund.share_reversed_cents, refund.stripe_transfer_reversal_id) == (3500, f"trr_{first.pk}")
+        kept = [row.amount_cents - row.reversed_cents for row in reg.payouts.order_by("pk")]
+        assert kept == [1750, 1750]
+        assert sum(kept) == ShareSource().for_payout(first) + ShareSource().for_payout(second)
+
+    def it_says_which_part_came_back_when_stripe_refused_the_other() -> None:
+        reg, _first, _second = _both_sent()
+        refund = _refund(reg, 5000)
+        with (
+            _Reversals([None, stripe.InvalidRequestError("No such transfer", param=None)]),
+            patch("billing.notifications.notify_admins_reversal_failed"),
+        ):
+            payouts.take_back(refund.pk, NOW)
+        note = _line(build_reconciliation(window=OCTOBER, adjustments={}), reg).note
+        assert note.endswith(
+            "Taken back from the sent shares: Ada Split's part ($17.50); Stripe refused to take back the rest "
+            "(No such transfer), so that payee kept it and Past Lives covered that part"
+        )
+
     def it_asks_once_naming_both_instructors_and_takes_both_back(
         client: Client, admin: User, django_capture_on_commit_callbacks: Any
     ) -> None:
