@@ -496,6 +496,7 @@ def describe_refunds_after_both_parts_were_sent() -> None:
     def it_alerts_on_the_part_stripe_has_not_answered_for_three_days() -> None:
         reg, first, _second = _both_sent()
         refund = _refund(reg, 5000, settled=NOW - timedelta(days=4))
+        Payout.objects.filter(registration=reg).update(sent_at=NOW - timedelta(days=5))
         with (
             _Reversals([stripe.APIConnectionError("timeout")]),
             patch("billing.notifications.notify_admins_reversal_failed") as alert,
@@ -562,6 +563,24 @@ def describe_refunds_after_both_parts_were_sent() -> None:
             "Taken back from the sent shares: Ada Split's part ($17.50); Stripe refused to take back the rest "
             "(No such transfer), so that payee kept it and Past Lives covered that part"
         )
+
+    def it_waits_three_days_from_a_late_part_s_send_before_alerting() -> None:
+        reg, first, _second = _both_sent()
+        refund = _refund(reg, 5000, settled=NOW - timedelta(days=10))
+        Payout.objects.filter(pk=first.pk).update(sent_at=NOW - timedelta(days=1))
+        with (
+            _Reversals([stripe.APIConnectionError("timeout")]),
+            patch("billing.notifications.notify_admins_reversal_failed") as alert,
+        ):
+            payouts.take_back(refund.pk, NOW)
+        assert not alert.called
+        Payout.objects.filter(pk=first.pk).update(sent_at=NOW - timedelta(days=4))
+        with (
+            _Reversals([stripe.APIConnectionError("timeout")]),
+            patch("billing.notifications.notify_admins_reversal_failed") as alert,
+        ):
+            payouts.take_back(refund.pk, NOW)
+        assert alert.call_args.args[2].pk == first.pk
 
     def it_asks_once_naming_both_instructors_and_takes_both_back(
         client: Client, admin: User, django_capture_on_commit_callbacks: Any

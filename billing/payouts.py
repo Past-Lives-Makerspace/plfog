@@ -1542,7 +1542,9 @@ def take_back(refund_pk: int, now: datetime | None = None) -> None:
                     payout_pk=payout.pk,
                 )
             except _UNANSWERED:
-                if refund.settled_at is not None and refund.settled_at < now - PAYOUT_SEND_WINDOW:
+                # From when this part could first be taken back: a part sent after the refund (#780) waits its own days.
+                waiting_since = max(filter(None, [refund.settled_at, payout.sent_at]), default=None)
+                if waiting_since is not None and waiting_since < now - PAYOUT_SEND_WINDOW:
                     notify_admins_reversal_failed(
                         refund, "Stripe could not be reached for three days; plfog keeps trying.", payout
                     )
