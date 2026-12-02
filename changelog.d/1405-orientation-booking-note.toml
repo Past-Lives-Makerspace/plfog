@@ -1,0 +1,21 @@
+bump = "minor"
+date = "2026-12-01"
+audience = ["orientors", "equipment-managers", "guild-leads", "instructors"]
+feature = "guild.orientation-settings"
+guidance = "shots"
+target = "guild.booking-note"
+title = "Add your own note to orientation confirmations"
+changes = [
+  "Each orientation has a Booking note under its description. Whatever you write there, links included, goes in the email a member gets when their orientation is confirmed.",
+  "Use it for a form to fill out first or a reminder to wear closed-toe shoes. Leave it blank and the email stays as it is.",
+  "The class welcome email's message field now says links work there too.",
+]
+
+[[shots]]
+caption = "Open your guild's settings, press the Orientations tab, then press Edit on an orientation."
+
+[[shots]]
+caption = "Write your Booking note under Description. Bold, lists and links all work."
+
+[[shots]]
+caption = "Members get your note in the email that confirms their orientation."

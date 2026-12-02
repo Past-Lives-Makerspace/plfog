@@ -6,7 +6,9 @@ Good news — {% if slot.orienter %}{{ slot.orienter_first_name }} confirmed you
 {% endif %}  When: {{ slot.starts_at|date:"l, F j" }} at {{ slot.starts_at|time:"g:i A" }}{% if slot.with_label %} {{ slot.with_label }}{% endif %}
 {% if slot.location %}  Where: {{ slot.location }}
 {% endif %}
-{% if booking.hold_state == "captured" %}{% load classes_tags %}We charged the {{ booking.amount_paid_cents|cents_as_price }} held on your card.
+{% if orientation_type.booking_note %}{% load rich_text %}{{ orientation_type.booking_note|rich_email_text }}
+
+{% endif %}{% if booking.hold_state == "captured" %}{% load classes_tags %}We charged the {{ booking.amount_paid_cents|cents_as_price }} held on your card.
 
 {% endif %}We've attached an updated calendar invite. See you there! To change or cancel, use the links in this email. Answering the calendar invite changes nothing.
 

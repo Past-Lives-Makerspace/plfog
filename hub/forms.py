@@ -2971,6 +2971,7 @@ class OrientationTypeForm(forms.ModelForm):
         fields = [
             "name",
             "description",
+            "booking_note",
             "duration_minutes",
             "is_donation",
             "default_seats",
@@ -2985,6 +2986,7 @@ class OrientationTypeForm(forms.ModelForm):
             "name": forms.TextInput(attrs={"placeholder": "Shop Basics"}),
             "uses_equipment": forms.CheckboxSelectMultiple,
             "description": forms.Textarea(attrs={"rows": 2}),
+            "booking_note": RichTextEditorWidget(attrs={"rows": 4}),
             # The row's pricing block (_orientation_type_pricing_fields.html) swaps Price for
             # the donation fields while this is on.
             "is_donation": forms.CheckboxInput(attrs={"x-model": "donation"}),
@@ -2992,6 +2994,7 @@ class OrientationTypeForm(forms.ModelForm):
         labels = {
             "name": "Name",
             "description": "Description (shown to members)",
+            "booking_note": "Booking note",
             "duration_minutes": "Length (minutes)",
             "is_donation": "Donation based",
             "default_seats": "Seats per slot",
@@ -3083,6 +3086,9 @@ class OrientationTypeForm(forms.ModelForm):
         if not self["is_active"].value():
             parts.append("Inactive")
         return " · ".join(parts)
+
+    def clean_booking_note(self) -> str:
+        return clean_rich_html(self.cleaned_data.get("booking_note") or "")
 
     def clean_price(self) -> int:
         """Normalize the dollar input to cents — blank means free."""

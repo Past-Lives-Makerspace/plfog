@@ -443,6 +443,18 @@ _GUIDANCE_LIST = (
         ),
     ),
     Guidance(
+        key="guild.orientation-settings",
+        title="Orientation Settings",
+        url_name="hub_guild_orientations",
+        url_kwargs=_staffed_guild_pk,
+        help_key="guild.run-orientations",
+        steps=(
+            "Guild leads and staff: open your guild's settings and press the Orientations tab.",
+            "Press Edit on an orientation to change its name, description, length, price and Booking note.",
+            "The Booking note goes in the email a member gets when their orientation is confirmed. Links work there.",
+        ),
+    ),
+    Guidance(
         key="guild.staff",
         title="Guild Staff",
         url_name="hub_guild_edit",
