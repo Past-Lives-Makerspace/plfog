@@ -132,7 +132,10 @@ def _no_sideways_scroll(page) -> None:
 
 
 def describe_give_tours():
-    def it_walks_a_member_from_the_sidebar_through_the_tutorial_to_my_hours(live_server, page, login_via_code):
+    def it_walks_a_member_from_the_sidebar_through_the_tutorial_to_my_hours(
+        live_server, page, login_via_code, monkeypatch
+    ):
+        monkeypatch.setattr("tours.views.BECOME_GUIDE_OPEN", True)  # as it was before the pause
         member = _make_member()
         login_via_code(MEMBER_EMAIL)
         page.set_viewport_size(DESKTOP)
@@ -189,3 +192,24 @@ def describe_give_tours():
         assert grant.granted_by_id == member.user_id
         row = PermissionSetup.objects.get(member=member, permission=AdminCapability.Capability.TOUR_GUIDE)
         assert tour_setup.LEARN in row.read_steps
+
+    def it_shows_reach_out_to_morlock_on_the_last_step_while_paused(live_server, page, login_via_code):
+        member = _make_member()
+        login_via_code(MEMBER_EMAIL)
+        page.set_viewport_size(DESKTOP)
+        page.goto(f"{live_server.url}{reverse('tours:give')}")
+        page.locator("[data-give-start]").first.click()
+        for _ in STEPS[1:]:
+            page.locator("[data-tutorial-next]").click()
+        closed = page.get_by_role("button", name="Reach Out to Morlock")
+        closed.wait_for()
+        assert closed.is_disabled()
+        assert page.locator("[data-tutorial-confirm]").count() == 0
+        if CAPTURE_DIR:
+            Path(CAPTURE_DIR).mkdir(parents=True, exist_ok=True)
+            for theme in ("dark", "light"):
+                _theme(page, theme)
+                page.wait_for_timeout(400)
+                page.locator("[data-give-cta]").screenshot(path=str(Path(CAPTURE_DIR) / f"paused-{theme}.png"))
+        _no_sideways_scroll(page)
+        assert not member.has_admin_capability(AdminCapability.Capability.TOUR_GUIDE)
