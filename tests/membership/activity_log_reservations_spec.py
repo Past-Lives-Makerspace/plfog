@@ -237,7 +237,7 @@ def describe_log_finished_reservations():
         assert [content.split(":")[0] for content in contents] == ["Reservation happened"]
         content = contents[0]
         assert "System" not in content
-        assert content.endswith(f" · <https://members.example{reservation.activity_url}>")
+        assert content.endswith(f" · [Link](<https://members.example{reservation.activity_url}>)")
 
 
 def describe_posting():

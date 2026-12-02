@@ -71,7 +71,7 @@ def describe_class_posts():
         with django_capture_on_commit_callbacks(execute=True):
             cms_activity.log(cms_kind, class_offering=offering)
         link = "https://members.example" + reverse("classes:teach_class_detail", args=[offering.pk])
-        assert _contents(route) == [f"{headline}: Raku Firing (no date) · <{link}>"]
+        assert _contents(route) == [f"{headline}: Raku Firing (no date) · [Link](<{link}>)"]
 
     @respx.mock
     @pytest.mark.parametrize(
@@ -100,7 +100,7 @@ def describe_class_posts():
         )
         [content] = _contents(route)
         assert content.startswith(f"{headline}: Raku Firing · Juno")
-        assert content.endswith(f" · <{link}>")
+        assert content.endswith(f" · [Link](<{link}>)")
         assert "juno@example.com" not in content
 
     @respx.mock
@@ -234,7 +234,7 @@ def describe_who_acted():
             assert gate.decide(ClassApproval.Decision.APPROVED) is True
         [content] = _contents(route)
         assert content.startswith(
-            f"Class approved and published: Hand Embroidery 101 ({_first_date(offering)}) · Wren · <"
+            f"Class approved and published: Hand Embroidery 101 ({_first_date(offering)}) · Wren · [Link](<"
         )
         offering.refresh_from_db()
         assert offering.approved_by == gate.opened_for_lead.user

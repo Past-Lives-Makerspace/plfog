@@ -82,7 +82,7 @@ def _rows() -> list[SiteActivity]:
 
 def _lines() -> list[str]:
     """Each permission row's Discord line, without its link."""
-    return [activity_message(row).rsplit(" · <", 1)[0] for row in _rows()]
+    return [activity_message(row).rsplit(" · [Link](<", 1)[0] for row in _rows()]
 
 
 def _guild(name: str) -> Guild:
@@ -349,7 +349,7 @@ def describe_the_rows():
     def it_links_the_members_permissions_tab(felix: Member, mel: Member):
         mel.sync_admin_capabilities([Cap.REFUNDS], granted_by=felix.user)
         assert activity_message(_rows()[0]).endswith(
-            f"{reverse('hub_admin_member_edit', args=[mel.pk])}?tab=permissions>"
+            f"{reverse('hub_admin_member_edit', args=[mel.pk])}?tab=permissions>)"
         )
 
     def it_leaves_other_member_rows_on_their_kind_label(mel: Member):
@@ -380,8 +380,8 @@ def describe_the_discord_post():
             mel.set_admin_capability(Cap.WEBMASTER, enabled, granted_by=felix.user)
         [call] = route.calls
         content = json.loads(call.request.content)["content"]
-        link = f"{reverse('hub_admin_member_edit', args=[mel.pk])}?tab=permissions>"
-        assert content.startswith(f"{line} · <")
+        link = f"{reverse('hub_admin_member_edit', args=[mel.pk])}?tab=permissions>)"
+        assert content.startswith(f"{line} · [Link](<")
         assert content.endswith(link)
         assert "Quillwhistle" not in content
 
