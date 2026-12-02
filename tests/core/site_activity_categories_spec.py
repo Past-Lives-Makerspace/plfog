@@ -32,6 +32,7 @@ def describe_site_activity_categories():
             "Guilds and announcements",
             "Spaces",
             "Equipment reservations",
+            "Tours",
             "Meetings",
             "Wiki",
         ]

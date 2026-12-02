@@ -95,13 +95,17 @@ def activity_name(activity: SiteActivity) -> str:
 
     An actor with a member row by their preferred name only (:attr:`Member.activity_log_name`,
     ``Member #<id>`` without one), an account with none as ``User #<id>``. With no actor, the
-    target's ``activity_log_name`` (a registrant), else "": the line then names nobody, never
-    "System" or "Not recorded", which tell leadership nothing.
+    target's ``activity_log_name`` (a registrant, a tour's visitor), else "": the line then names
+    nobody, never "System" or "Not recorded", which tell leadership nothing. A job's doing
+    (:attr:`SiteActivity.is_automatic`, a tour request lapsing) names nobody either: the target's
+    person did not do it.
     """
     actor = activity.actor
     if actor is not None:
         member = getattr(actor, "member", None)
         return member.activity_log_name if member is not None else f"User #{actor.pk}"
+    if activity.is_automatic:
+        return ""
     if name := getattr(activity.target, "activity_log_name", ""):
         return str(name)
     return ""

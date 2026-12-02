@@ -88,6 +88,15 @@ def describe_ACTIVITY_LOG_KINDS():
             kinds.CLASS_REGISTRATION_CANCELLED,
             kinds.PERMISSION_GRANTED,
             kinds.PERMISSION_REMOVED,
+            kinds.TOUR_REQUESTED,
+            kinds.TOUR_CONFIRMED,
+            kinds.TOUR_DECLINED,
+            kinds.TOUR_HANDED_OFF,
+            kinds.TOUR_LAPSED,
+            kinds.TOUR_CANCELLED,
+            kinds.TOUR_MOVED,
+            kinds.TOUR_ATTENDED,
+            kinds.TOUR_NO_SHOW,
         } == ACTIVITY_LOG_KINDS
         assert kinds.LOGIN not in ACTIVITY_LOG_KINDS
 
@@ -345,6 +354,13 @@ def describe_activity_name():
         activity = SiteActivity.log(SiteActivity.Kind.ORIENTATION_DECLINED, target=booking)
         assert activity_name(activity) == ""
         assert "Not recorded" not in activity_message(activity)
+
+    def it_names_nobody_for_a_jobs_doing_even_when_the_target_has_a_name():
+        registration = RegistrationFactory(first_name="Robin", last_name="Vale")
+        activity = SiteActivity.log(
+            SiteActivity.Kind.CLASS_REGISTRATION_CANCELLED, target=registration, payload={"automatic": True}
+        )
+        assert activity_name(activity) == ""
 
     def it_names_nobody_for_a_jobs_doing_rather_than_saying_system():
         activity = SiteActivity.log(SiteActivity.Kind.CLASS_PUBLISHED, target=ClassOfferingFactory(title="Raku"))

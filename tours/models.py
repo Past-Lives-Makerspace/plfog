@@ -25,12 +25,13 @@ from django.utils import timezone
 from django.utils.formats import date_format
 
 from billing.fields import EncryptedCharField
+from core.models import ActivityLine, SiteActivity
 from core.threads import ThreadMessage, ThreadPhoto
 from hours.follow import FollowsDaysOff, FollowsHours
 from membership.models import AdminCapability, Member, OrientationAvailability
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Iterable
+    from collections.abc import Callable, Collection, Iterable
 
     from django.contrib.auth.models import User
 
@@ -1297,6 +1298,45 @@ class TourBooking(models.Model):
     def party_label(self) -> str:
         """``1 person`` or ``3 people``."""
         return "1 person" if self.party_size == 1 else f"{self.party_size} people"
+
+    @property
+    def activity_url(self) -> str:
+        """The booking's row on the Tours page, Upcoming or Past (:meth:`table_url_name`), for the activity log (#1410)."""
+        from django.urls import reverse
+
+        return f"{reverse(self.table_url_name(timezone.now()))}#tour-booking-{self.pk}"
+
+    @property
+    def activity_log_name(self) -> str:
+        """Who a row with no actor names (#1410): the visitor, by the name they booked under."""
+        return self.visitor_name
+
+    def describe_activity(self, activity: SiteActivity) -> ActivityLine:
+        """The Activity Feed's line for a row about this tour (#1410): the visitor, the guide, and when.
+
+        "Tour confirmed: Sam Rivera with Gina Guide, Tue, Jan 8 at 4:00 PM"; a move names the old
+        time and the new. A row with no actor is the visitor's own doing (booked, cancelled or moved
+        from their link), so the feed names them beside it; a job's doing (a lapse) names nobody.
+        """
+        return self._activity_line(activity, lambda guide: guide.staff_label)
+
+    def describe_activity_log(self, activity: SiteActivity) -> ActivityLine:
+        """:meth:`describe_activity` for the Discord activity log: the guide by preferred name only (#1410)."""
+        return self._activity_line(activity, lambda guide: guide.activity_log_name)
+
+    def _activity_line(self, activity: SiteActivity, name_of: Callable[[Member], str]) -> ActivityLine:
+        """The line for a row about this tour, naming its guide with ``name_of``."""
+        from tours.notify import short_when  # notify imports this module
+
+        guide = name_of(self.guide) if self.guide is not None else "no guide"
+        when = short_when(self.starts_at)
+        if previous := activity.payload.get("previous_starts_at"):
+            when = f"from {short_when(datetime.fromisoformat(previous))} to {when}"
+        visitor_acted = activity.actor_id is None and not activity.is_automatic
+        return ActivityLine(
+            headline=f"{activity.get_kind_display()}: {self.visitor_name} with {guide}, {when}",
+            actor_name=self.visitor_name if visitor_acted else "",
+        )
 
     @property
     def guest_answers(self) -> list[tuple[str, str]]:

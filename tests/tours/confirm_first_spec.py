@@ -362,7 +362,10 @@ def describe_the_confirm_by_time():
         lapse_tour_request.get_backend().clear()
         with django_capture_on_commit_callbacks(execute=True):
             booking = book_tour(guide=first, starts_at=FOUR, visitor=_visitor(), now=NOW)
-        (queued,) = lapse_tour_request.get_backend().results
+        # The request's activity log line (#1410) is queued too; one lapse is.
+        (queued,) = [
+            result for result in lapse_tour_request.get_backend().results if result.task.func is lapse_tour_request.func
+        ]
         assert (queued.task.run_after, queued.args) == (booking.confirm_by, [booking.pk])
 
     def it_queues_nothing_for_a_booking_confirmed_at_once(
