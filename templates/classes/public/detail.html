@@ -37,7 +37,7 @@ appends and runs it on the first boosted arrival here (FRONTEND.md, Scripts unde
     {% elif offering.is_shared_by_link %}
     <strong>Preview</strong>. Anyone with the link can see this page. Status: {{ offering.get_status_display }}.
     {% else %}
-    <strong>Preview</strong> — this page is only visible to you and admins. Status: {{ offering.get_status_display }}.
+    <strong>Preview</strong>. Only you and admins can see this page. Status: {{ offering.get_status_display }}.
     {% endif %}
     {% if can_share %}
     {# Access, like Google Drive (#1433): the select posts on change; Update is the no-JS path and hides once Alpine runs. #}
