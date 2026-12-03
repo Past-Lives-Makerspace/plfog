@@ -69,6 +69,10 @@
 .pl-form-group select.pl-tours-input--choice {
     max-width: 18rem;
 }
+/* Confirming Bookings' two option cards (#1408): a readable width, never across the card; full width on a phone. */
+.pl-tours-confirm-mode .pl-radio-group {
+    max-width: 520px;
+}
 
 /* The hours rows: each collapsed to its summary line with Edit on the right. */
 .pl-tours-rows {

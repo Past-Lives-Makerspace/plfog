@@ -1,6 +1,6 @@
 """End-to-end: guides' hours may overlap, one tour runs at a time, each guide sets their notice (#1309, #1312).
 
-Dayzie opens My Hours, which has no Confirming Bookings card, adds Tuesday 4:30 to 6:30 PM over
+Dayzie opens My Hours, whose Confirming Bookings card (#1408) starts on Confirm Automatically, adds Tuesday 4:30 to 6:30 PM over
 Amber's 4:00 to 6:00 PM, and it saves; she then picks 15 minutes under Booking Notice, which saves
 itself. On the tours site, where Amber and Dayzie give the same hours, the day shows one tour per
 time with no guide menu; Sam books 4:00 PM. A second visitor sees the day marked on the calendar
@@ -112,7 +112,7 @@ def describe_one_tour_at_a_time():
         # Hours are set on My Hours since #1300.
         page.goto(f"{live_server.url}{reverse('hours:my_hours')}")
         page.locator("[data-hours-weekly-empty]").wait_for()
-        assert page.locator("[data-tour-confirm-mode]").count() == 0
+        expect(page.locator('[data-tour-confirm-mode] input[value="automatic"]')).to_be_checked()
 
         page.locator("[data-hours-add]").click()
         row = page.locator("[data-hours-weekly] [data-hours-set]").first
