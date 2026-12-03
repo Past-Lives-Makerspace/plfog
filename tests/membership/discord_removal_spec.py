@@ -1109,3 +1109,38 @@ def describe_a_suspended_removal_awaiting_a_retry():
 
             kick_suspended_member.enqueue(member.pk, removal.pk)
             assert (alert.call_count, retry.call_count) == (2, 4)
+
+    @respx.mock
+    def it_does_nothing_for_a_retry_whose_row_is_gone():
+        from membership.discord_removal import kick_suspended_member
+
+        member = MemberFactory(discord_user_id="244", status=Member.Status.SUSPENDED)
+        kick = respx.delete(url__regex=KICK_RE).mock(return_value=httpx.Response(204))
+
+        kick_suspended_member.call(member.pk, 999_999)
+
+        assert not kick.called
+        assert not DiscordRemoval.objects.exists()
+
+    def it_gives_up_quietly_on_a_row_an_admin_cancelled_meanwhile(monkeypatch):
+        from datetime import timedelta as td
+
+        from membership.discord_removal import kick_suspended_member
+        from membership.models import SuspendedKickRetryError
+
+        member = MemberFactory(discord_user_id="245", status=Member.Status.SUSPENDED)
+        removal = DiscordRemoval.objects.queue_for_suspended(member)
+        assert removal is not None
+        DiscordRemoval.objects.filter(pk=removal.pk).update(created_at=timezone.now() - td(hours=25))
+
+        def cancelled_while_kicking(self: DiscordRemoval, server_id: str, now: datetime) -> None:
+            self.cancel(by=None)
+            raise SuspendedKickRetryError("Discord was down.")
+
+        monkeypatch.setattr(DiscordRemoval, "remove_suspended_now", cancelled_while_kicking)
+
+        kick_suspended_member.call(member.pk, removal.pk)
+
+        removal.refresh_from_db()
+        assert removal.status == DiscordRemoval.Status.CANCELLED
+        assert not AutomationAction.objects.filter(kind=AutomationAction.Kind.DISCORD_KICK).exists()
