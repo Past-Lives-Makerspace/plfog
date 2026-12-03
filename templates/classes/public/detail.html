@@ -30,8 +30,35 @@ appends and runs it on the first boosted arrival here (FRONTEND.md, Scripts unde
 {% block portal_content %}
 <article class="cp-detail">
   {% if is_preview %}
-  <div class="cp-detail__preview-banner">
+  <div class="cp-detail__preview-banner" x-data data-preview-banner>
+    {% if is_shared_view %}
+    {# Opened through the share link (#1433): the status only, never a control. #}
+    <strong>Preview</strong>. Status: {{ offering.get_status_display }}.
+    {% elif offering.is_shared_by_link %}
+    <strong>Preview</strong>. Anyone with the link can see this page. Status: {{ offering.get_status_display }}.
+    {% else %}
     <strong>Preview</strong> — this page is only visible to you and admins. Status: {{ offering.get_status_display }}.
+    {% endif %}
+    {% if can_share %}
+    {# Access, like Google Drive (#1433): the select posts on change; Update is the no-JS path and hides once Alpine runs. #}
+    <form method="post" action="{% url 'classes:class_share_access' offering.pk %}" class="hub-form-group cp-share-access" data-share-access-form>
+      {% csrf_token %}
+      <label for="class-share-access">Access</label>
+      <div class="cp-share-access__row">
+        <select id="class-share-access" name="access" @change="$el.form.requestSubmit()" data-share-access>
+          <option value="private"{% if not offering.is_shared_by_link %} selected{% endif %}>Private (you and admins)</option>
+          <option value="link"{% if offering.is_shared_by_link %} selected{% endif %}>Anyone with the link</option>
+        </select>
+        <button type="submit" class="pl-btn pl-btn--secondary pl-btn--sm" x-show="false" data-share-access-submit>Update</button>
+      </div>
+    </form>
+    {% if offering.is_shared_by_link %}
+    {% include "components/copy_link_field.html" with copy_id="class-share-url" copy_label="Share link" copy_value=offering.share_url %}
+    <button type="button" class="pl-btn pl-btn--danger pl-btn--sm" @click="$dispatch('open-confirm', 'class-share-reset')" data-share-reset>Reset Link</button>
+    {% url 'classes:class_share_reset' offering.pk as share_reset_url %}
+    {% include "components/confirm_modal.html" with confirm_id="class-share-reset" confirm_title="Reset the Share Link?" confirm_message="The old link stops working and anyone who has it sees nothing. Send the new link to the people who should still see this page." confirm_action_url=share_reset_url confirm_button_text="Reset Link" confirm_cancel_text="Keep It" %}
+    {% endif %}
+    {% endif %}
   </div>
   {% endif %}
 

@@ -606,6 +606,31 @@ html.dark .cp-page {
   font-size: 14px;
   color: var(--text);
 }
+/* The preview's Access control and share link (#1433): under the banner line, the select and its no-JS Update on one row. */
+.cp-share-access,
+.cp-detail__preview-banner .pl-copy-link {
+  margin: 12px 0 0;
+}
+.cp-share-access__row,
+.pl-copy-link__row {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.cp-share-access select {
+  flex: 0 1 16rem;
+  min-width: 0;
+}
+/* components/copy_link_field.html: the link takes the row, Copy wraps under it on a phone. */
+.pl-copy-link__row input {
+  flex: 1 1 20rem;
+  max-width: 640px;
+  min-width: 0;
+}
+.cp-detail__preview-banner [data-share-reset] {
+  margin-top: 12px;
+}
 
 /* ── Sale announcement banner ──────────────────────────── */
 /* Full-width navy strip with a gold sheen sweeping across it. The navy base is

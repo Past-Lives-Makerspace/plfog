@@ -1,0 +1,9 @@
+{# A link to hand out (#1433): a readonly field and a Copy button on one row, wrapping on a phone; the tours kiosk link's pattern. #}
+{# Params: copy_id (the input's DOM id), copy_label (the field's label), copy_value (the link). Styled by .pl-copy-link in cms-public.css. #}
+<div class="hub-form-group pl-copy-link" x-data="{ copied: false }">
+  <label for="{{ copy_id }}">{{ copy_label }}</label>
+  <div class="pl-copy-link__row">
+    <input id="{{ copy_id }}" x-ref="url" type="text" readonly value="{{ copy_value }}" onclick="this.select()" data-copy-link-url>
+    <button type="button" class="hub-btn hub-btn--sm hub-btn--ghost" @click="$refs.url.select(); window.isSecureContext && navigator.clipboard ? navigator.clipboard.writeText($refs.url.value) : document.execCommand('copy'); copied = true" x-text="copied ? 'Copied!' : 'Copy'" data-copy-link-button>Copy</button>
+  </div>
+</div>
