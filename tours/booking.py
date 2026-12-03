@@ -35,7 +35,14 @@ from membership.permission_setup import SetupState
 from tours import signals
 from tours.activity import log_tour_change
 from tours.availability import hand_off_tour, open_tour_at, tour_at
-from tours.models import FacilityTourSettings, TourBooking, TourBookingNote, TourGuideSettings, TourLapse
+from tours.models import (
+    FacilityTourSettings,
+    TourBooking,
+    TourBookingNote,
+    TourGuideSettings,
+    TourLapse,
+    normalize_visitor_email,
+)
 
 if TYPE_CHECKING:
     from django.contrib.auth.models import User
@@ -200,6 +207,9 @@ def book_tour(
     For 30 days after a guide let this email's request lapse (#1409, :class:`TourLapse`), that
     guide is skipped: a time only they give is unavailable, and one another guide gives goes to them.
     A request is stamped ``requested_at`` and its hand off is queued for its confirm by time.
+
+    The website never offers a Confirm First guide's tour under 24 hours away (#1409, Felix:
+    :func:`tours.availability.open_tours`), so no request is made with no time to answer.
 
     Raises:
         TourUnavailableError: no tour of that guide's is bookable at that start now.
@@ -512,10 +522,22 @@ def _locked_request(booking: TourBooking, now: datetime) -> TourBooking:
     if locked.starts_at <= now:
         raise TourLockedError("past")
     if not locked.is_request:
-        raise TourLockedError("answered")
+        # The hand off (#1409) got there first: the guide reads that, not that it was answered.
+        raise TourLockedError("lapsed" if _was_handed_off(booking, locked) else "answered")
     if now >= locked.confirm_by:
         raise TourLockedError("lapsed")
     return locked
+
+
+def _was_handed_off(asked: TourBooking, locked: TourBooking) -> bool:
+    """Whether ``locked`` went to another guide at its hand off moment (#1409), from the request as ``asked``."""
+    return (
+        locked.status == TourBooking.Status.BOOKED
+        and locked.guide_id != asked.guide_id
+        and TourLapse.objects.filter(
+            visitor_email=normalize_visitor_email(locked.visitor_email), guide_id=asked.guide_id
+        ).exists()
+    )
 
 
 def lapse_request(booking_id: int, *, now: datetime | None = None) -> TourBooking | None:
@@ -545,7 +567,9 @@ def lapse_request(booking_id: int, *, now: datetime | None = None) -> TourBookin
         locked = TourBooking.objects.select_for_update().filter(pk=booking_id).first()
         if locked is None or not locked.is_request or moment < locked.confirm_by:
             return None
-        TourLapse.record(locked, moment)
+        if locked.requested_at is None or locked.confirm_by > locked.requested_at:
+            # A request with no time to answer (the website never makes one, #1409) is no lapse of its guide's.
+            TourLapse.record(locked, moment)
         if not group:
             tour = hand_off_tour(locked, now=moment)
             if tour is not None:

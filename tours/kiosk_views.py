@@ -210,7 +210,7 @@ def book(request: HttpRequest) -> HttpResponse:
             request.session[BOOK_RESULT] = {"already": True}
             return redirect("tours_kiosk:booked")
         if attempt.error:
-            tours = all_open_tours(kiosk=True)
+            tours = all_open_tours(kiosk=True, email=request.POST.get("email", ""))
     else:
         chosen = find_tour(tours, request.GET.get("tour", ""))
         attempt = Attempt() if chosen is None else booking_form(request, chosen, kiosk=True)

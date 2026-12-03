@@ -17,16 +17,18 @@ from unittest.mock import patch
 
 import pytest
 from django.core import mail
+from django.core.cache import cache
 from django.db import connection, transaction
 from django.test import Client
 from django.urls import reverse
+from django.utils import timezone
 
 from core.models import Notification, SiteActivity
 from membership.models import Member
 from tests.tours.conftest import make_guide, signed_in
 from tests.tours.factories import TourBookingFactory, TourDayOffFactory, TourHoursFactory, local
 from tours import booking as booking_service
-from tours.availability import hand_off_tour
+from tours.availability import hand_off_tour, open_tours
 from tours.booking import (
     STAFF_LOCKED_MESSAGES,
     TourLockedError,
@@ -40,7 +42,6 @@ from tours.booking import (
     reschedule_tour,
 )
 from tours.models import TourBooking, TourGuideSettings, TourHours, TourLapse, TourPriorityHours
-from tours.tasks import lapse_tour_request
 
 pytestmark = pytest.mark.django_db
 
@@ -114,19 +115,11 @@ def describe_the_hand_off_moment():
         booking = _request(first, starts_at=local(WEDNESDAY, 16))
         assert booking.confirm_by == local(WEDNESDAY, 16).astimezone(UTC) - timedelta(hours=24)
 
-    def it_is_at_once_for_a_request_made_6_hours_ahead(
-        first: Member, settings: Any, django_capture_on_commit_callbacks: Any
-    ):
-        settings.TASKS = {"default": {"BACKEND": "django.tasks.backends.dummy.DummyBackend"}}
-        lapse_tour_request.get_backend().clear()
+    def it_is_at_once_for_a_request_made_6_hours_ahead():
+        """The website never makes one (Felix, below); a row made another way is handled at once."""
         made = local(TUESDAY, 10)
-        with django_capture_on_commit_callbacks(execute=True):
-            booking = _request(first, now=made)
+        booking = TourBookingFactory.build(starts_at=FOUR, status=TourBooking.Status.PENDING, requested_at=made)
         assert booking.confirm_by == made.astimezone(UTC)
-        (queued,) = [
-            result for result in lapse_tour_request.get_backend().results if result.task.func is lapse_tour_request.func
-        ]
-        assert (queued.task.run_after, queued.args) == (booking.confirm_by, [booking.pk])
 
     def it_stays_24_hours_before_the_tour_for_a_request_with_no_stamp():
         booking = TourBookingFactory.build(starts_at=FOUR, status=TourBooking.Status.PENDING)
@@ -266,6 +259,9 @@ def describe_when_no_other_guide_is_free():
         assert "that time is not available" in visitor.body
         assert "Please request another appointment." in visitor.body
         assert "Book another time: https://" in visitor.body and visitor.attachments == []
+        assert "Who: 2 people\n" in visitor.body and "as your guide" not in visitor.body
+        (html, _type) = visitor.alternatives[0]
+        assert "2 people</span>" in html and "as your guide" not in html
         (guide_email,) = _to(first.user.email)
         assert guide_email.subject.startswith("Tour request lapsed:")
         assert "no other guide was free then" in guide_email.body
@@ -429,9 +425,167 @@ def describe_a_confirm_racing_the_hand_off():
             for thread in threads:
                 thread.join()
         booking.refresh_from_db()
-        assert sorted(outcomes) in (["answered", "handed off"], ["confirmed", "left alone"])
+        assert sorted(outcomes) in (["handed off", "lapsed"], ["confirmed", "left alone"])
         assert booking.status == TourBooking.Status.BOOKED
         assert booking.guide_id == (alex.pk if "handed off" in outcomes else gina.pk)
         assert SiteActivity.objects.filter(kind=SiteActivity.Kind.TOUR_HANDED_OFF).count() == outcomes.count(
             "handed off"
         )
+
+
+def describe_a_confirm_first_tour_under_24_hours_away():
+    """Felix (2026-12-02): the website never offers a time whose confirm by time would already have come."""
+
+    LATE = local(TUESDAY, 10)
+
+    def it_is_not_offered_on_the_website(first: Member):
+        assert open_tours(TUESDAY, TUESDAY, now=LATE) == []
+        with pytest.raises(TourUnavailableError):
+            book_tour(guide=first, starts_at=FOUR, visitor=_visitor(), now=LATE)
+
+    def it_is_offered_until_its_confirm_by_time_would_be_now(first: Member):
+        just_before = FOUR - timedelta(hours=24, minutes=1)
+        assert FOUR in [tour.starts_at for tour in open_tours(TUESDAY, TUESDAY, now=just_before)]
+        assert FOUR not in [tour.starts_at for tour in open_tours(TUESDAY, TUESDAY, now=FOUR - timedelta(hours=24))]
+
+    def it_goes_to_an_automatic_guide_who_gives_that_time(
+        first: Member, alex: Member, django_capture_on_commit_callbacks: Any
+    ):
+        _hours(alex, TUESDAY)  # posted after Gina's, so Gina would win a tie
+        TourGuideSettings.objects.create(guide=alex, min_notice_minutes=0)  # automatic, no notice
+        with django_capture_on_commit_callbacks(execute=True):
+            booking = book_tour(guide=first, starts_at=FOUR, visitor=_visitor(), now=LATE)
+        assert (booking.status, booking.guide, booking.requested_at) == (TourBooking.Status.BOOKED, alex, None)
+        assert _to(first.user.email) == []
+        assert _to(alex.user.email)[0].subject.startswith("New tour booked:")
+
+    def it_is_never_a_visitors_move_target(first: Member, alex: Member):
+        _hours(alex, WEDNESDAY)
+        mine = TourBookingFactory(guide=alex, starts_at=local(WEDNESDAY, 16), visitor_email=SAM)
+        with pytest.raises(TourUnavailableError):
+            reschedule_tour(mine, guide=first, starts_at=FOUR, now=LATE)
+
+    def it_books_at_once_at_the_kiosk(first: Member):
+        walk_in = book_tour(guide=first, starts_at=FOUR, visitor=_visitor(), source=TourBooking.Source.KIOSK, now=LATE)
+        assert (walk_in.status, walk_in.guide) == (TourBooking.Status.BOOKED, first)
+
+    def it_stays_open_to_staff(first: Member):
+        assert FOUR in [tour.starts_at for tour in open_tours(TUESDAY, TUESDAY, now=LATE, staff=True)]
+
+    def describe_a_request_with_no_time_to_answer_that_got_made_anyway():
+        """Defensive: should one ever exist, it is handled at once and no guide is held to it."""
+
+        @pytest.fixture
+        def late_request(first: Member) -> TourBooking:
+            return TourBookingFactory(
+                guide=first,
+                starts_at=FOUR,
+                status=TourBooking.Status.PENDING,
+                requested_at=LATE,
+                visitor_name="Sam Rivera",
+                visitor_email=SAM,
+            )
+
+        def it_cancels_with_nobody_else_free_and_records_no_lapse(
+            late_request: TourBooking, django_capture_on_commit_callbacks: Any
+        ):
+            lapsed = _hand_off(late_request, django_capture_on_commit_callbacks)
+            assert lapsed is not None and lapsed.status == TourBooking.Status.CANCELLED
+            assert not TourLapse.objects.exists()
+
+        def it_hands_off_to_a_free_guide_and_records_no_lapse(
+            late_request: TourBooking, alex: Member, django_capture_on_commit_callbacks: Any
+        ):
+            _hours(alex, TUESDAY)
+            handed = _hand_off(late_request, django_capture_on_commit_callbacks)
+            assert handed is not None and (handed.status, handed.guide) == (TourBooking.Status.BOOKED, alex)
+            assert not TourLapse.objects.exists()
+
+
+def describe_the_hand_off_and_the_visitors_skips():
+    def it_never_places_the_visitor_with_a_guide_they_skip(
+        first: Member, alex: Member, cora: Member, django_capture_on_commit_callbacks: Any
+    ):
+        booking = _request(first)
+        _hours(alex, TUESDAY)  # posted first, so Alex would win a tie
+        _hours(cora, TUESDAY)
+        TourLapse.objects.create(visitor_email=SAM, guide=alex, lapsed_at=NOW)
+        handed = _hand_off(booking, django_capture_on_commit_callbacks)
+        assert handed is not None and handed.guide == cora
+
+
+def describe_a_late_answer():
+    def it_tells_the_guide_the_request_went_to_another_guide(
+        first: Member, alex: Member, django_capture_on_commit_callbacks: Any
+    ):
+        _hours(alex, TUESDAY)
+        booking = _request(first)
+        _hand_off(booking, django_capture_on_commit_callbacks)
+        with pytest.raises(TourLockedError) as late:
+            confirm_tour_request(booking, actor=first.user, now=booking.confirm_by - timedelta(minutes=1))
+        assert late.value.reason == "lapsed"
+
+    def it_still_says_answered_for_a_request_already_confirmed(first: Member):
+        booking = _request(first)
+        confirm_tour_request(booking, actor=first.user, now=NOW)
+        with pytest.raises(TourLockedError) as again:
+            confirm_tour_request(booking, actor=first.user, now=NOW)
+        assert again.value.reason == "answered"
+
+
+def describe_pruning():
+    def it_deletes_rows_past_30_days_when_a_lapse_is_recorded(first: Member, alex: Member):
+        TourLapse.objects.create(visitor_email="old@example.com", guide=alex, lapsed_at=NOW - timedelta(days=30))
+        TourLapse.objects.create(visitor_email="recent@example.com", guide=alex, lapsed_at=NOW - timedelta(days=29))
+        TourLapse.record(TourBookingFactory(guide=first, visitor_email=SAM), NOW)
+        assert sorted(TourLapse.objects.values_list("visitor_email", flat=True)) == ["recent@example.com", SAM]
+
+
+def describe_the_visitor_pages():
+    """The reschedule page and a refused booking re-render leave out the guides the email skips (#1422 review)."""
+
+    @pytest.fixture(autouse=True)
+    def _fresh_rate_limits() -> None:
+        cache.clear()
+
+    def _day() -> date:
+        return timezone.localdate() + timedelta(days=4)
+
+    def _key(guide: Member, hour: int) -> str:
+        return f'data-tour-time="{guide.pk}-{local(_day(), hour).astimezone(UTC):%Y%m%dT%H%MZ}"'
+
+    @pytest.fixture
+    def gina(guide: Member) -> Member:
+        _hours(guide, _day())
+        return guide
+
+    @pytest.fixture
+    def other(gina: Member) -> Member:
+        other = make_guide(full_legal_name="Alex Other")
+        _hours(other, _day())  # posted after Gina's, so a tie is Gina's
+        TourLapse.objects.create(visitor_email=SAM, guide=gina, lapsed_at=timezone.now())
+        return other
+
+    def it_offers_a_refused_booking_the_other_guides_times(gina: Member, other: Member):
+        date_query = f"?date={_day():%Y-%m-%d}"
+        page = Client(HTTP_HOST=HOST).get(f"/{date_query}").content.decode()
+        assert _key(gina, 16) in page
+        posted = {
+            "tour": f"{gina.pk}-{local(_day(), 16).astimezone(UTC):%Y%m%dT%H%MZ}",
+            "name": "Sam Rivera",
+            "email": SAM,
+            "phone": "503 555 0142",
+            "party_size": "5",
+        }
+        refused = Client(HTTP_HOST=HOST).post(f"/{date_query}", posted).content.decode()
+        assert _key(other, 16) in refused and _key(gina, 16) not in refused
+
+    def it_offers_the_reschedule_page_the_other_guides_times(gina: Member, other: Member):
+        mine = TourBookingFactory(guide=other, starts_at=local(_day(), 16), visitor_email=SAM)
+        theirs = TourBookingFactory(guide=other, starts_at=local(_day(), 16), visitor_email="pat@example.com")
+        path = f"?date={_day():%Y-%m-%d}"
+        page = Client(HTTP_HOST=HOST).get(reverse("tours_public:reschedule", args=[mine.self_serve_token]) + path)
+        html = page.content.decode()
+        assert _key(other, 17) in html and _key(gina, 17) not in html
+        control = Client(HTTP_HOST=HOST).get(reverse("tours_public:reschedule", args=[theirs.self_serve_token]) + path)
+        assert _key(gina, 17) in control.content.decode()

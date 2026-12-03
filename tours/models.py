@@ -709,13 +709,26 @@ class TourGuideSettings(models.Model):
 
         The default is never a floor: a guide may pick less (15 minutes, or none) or more. One query.
         """
+        return cls.website_rules_by_guide(guide_ids, house)[0]
+
+    @classmethod
+    def website_rules_by_guide(
+        cls, guide_ids: Iterable[int], house: FacilityTourSettings
+    ) -> tuple[dict[int, int], frozenset[int]]:
+        """What binds website visitors for each listed guide: their notice in minutes
+        (:meth:`notice_minutes_by_guide`), and which of them confirm first (#1409). One query.
+        """
         listed = list(guide_ids)
-        own = dict(
-            cls.objects.filter(guide_id__in=listed, min_notice_minutes__isnull=False).values_list(
-                "guide_id", "min_notice_minutes"
-            )
-        )
-        return {guide_id: own.get(guide_id, house.min_notice_hours * 60) for guide_id in listed}
+        own: dict[int, int] = {}
+        first: set[int] = set()
+        rows = cls.objects.filter(guide_id__in=listed).values_list("guide_id", "min_notice_minutes", "confirm_mode")
+        for guide_id, minutes, mode in rows:
+            if minutes is not None:
+                own[guide_id] = minutes
+            if mode == cls.ConfirmMode.FIRST:
+                first.add(guide_id)
+        notices = {guide_id: own.get(guide_id, house.min_notice_hours * 60) for guide_id in listed}
+        return notices, frozenset(first)
 
     @classmethod
     def confirm_mode_for(cls, guide: Member) -> str:
@@ -1667,9 +1680,14 @@ class TourLapse(models.Model):
 
     @classmethod
     def record(cls, booking: TourBooking, at: datetime) -> None:
-        """Remember that ``booking``'s guide let its request lapse at ``at``; nothing for a request with no guide."""
+        """Remember that ``booking``'s guide let its request lapse at ``at``; nothing for a request with no guide.
+
+        Rows past their 30 days skip nobody, so each write deletes them: no job of their own. Lapses
+        come a handful a month, so the table stays small without one.
+        """
         if booking.guide_id is None:
             return
+        cls.objects.filter(lapsed_at__lte=at - timedelta(days=LAPSE_SKIP_DAYS)).delete()
         cls.objects.update_or_create(
             visitor_email=normalize_visitor_email(booking.visitor_email),
             guide_id=booking.guide_id,
