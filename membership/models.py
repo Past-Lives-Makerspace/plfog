@@ -12563,7 +12563,7 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
         held = self.rsvps.filter(
             member=None, email=EventRSVP.normalise_email(email), source=EventRSVP.Source.EVENTBRITE
         ).first()
-        if held is not None:
+        if held is not None and held.is_read_only:
             # An Eventbrite row is read only: it comes and goes with the order (#832). The person is
             # already on the list, so the form answers as a repeat would, and the row stays as it is.
             return held
@@ -12607,7 +12607,21 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
                 first_live.setdefault(email, ticket)
         return live, first_live
 
-    def mirror_eventbrite_listing(self, tickets: "Sequence[EventbriteTicket]") -> int:
+    @staticmethod
+    def _eventbrite_row_gone(rsvp: "EventRSVP", live: dict[str, int], fetched_order_ids: "Collection[str]") -> bool:
+        """Whether an Eventbrite row no longer stands for a live ticket, judged only on what was fetched.
+
+        An email with tickets but none live is gone. An email on no fetched ticket is gone only when
+        its row's order was fetched (the order now names another email, or the row's order dropped
+        it); a row from an order Eventbrite's list has not caught up with yet is kept.
+        """
+        if rsvp.email in live:
+            return live[rsvp.email] == 0
+        return rsvp.eventbrite_order_id in fetched_order_ids
+
+    def mirror_eventbrite_listing(
+        self, tickets: "Sequence[EventbriteTicket]", fetched_order_ids: "Collection[str]"
+    ) -> int:
         """Make this event's Eventbrite rows match every ticket of its linked listing (#832 part 2a).
 
         ``tickets`` is every ticket of every order of the listing, refunded and cancelled ones
@@ -12615,7 +12629,9 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
         orders, carrying the order of its first live ticket, so a second order under one email
         adds to the count and refunding one order leaves the other's people counted. An
         Eventbrite row whose email has no live ticket left (a refund, or an order whose email
-        changed) is removed. Rows from every other door are never touched: an email already on
+        changed) is removed, but only on the evidence of ``fetched_order_ids``, the orders this
+        mirror actually read: a row from an order the listing does not show yet is kept
+        (:meth:`_eventbrite_row_gone`). Rows from every other door are never touched: an email already on
         the list through the public page, staff, a button or the hub keeps that row as it is.
         A ticket with no email is skipped, since a guest row must carry one. The rows are written
         with plain saves, which send nothing; when any row changed, the announcement embed's
@@ -12627,11 +12643,14 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
         live, first_live = self._eventbrite_tally(tickets)
         added = changed = 0
         with transaction.atomic():
+            # The event row is the lock: two mirrors of one event run one after the other, even
+            # before it has any Eventbrite row to lock.
+            CommunityEvent.objects.select_for_update().filter(pk=self.pk).values_list("pk", flat=True).first()
             ours = {
                 rsvp.email: rsvp
                 for rsvp in self.rsvps.select_for_update().filter(member=None, source=EventRSVP.Source.EVENTBRITE)
             }
-            gone = [rsvp.pk for email, rsvp in ours.items() if not live.get(email)]
+            gone = [rsvp.pk for email, rsvp in ours.items() if self._eventbrite_row_gone(rsvp, live, fetched_order_ids)]
             if gone:
                 changed += EventRSVP.objects.filter(pk__in=gone).delete()[0]
             for email, ticket in first_live.items():
@@ -12920,8 +12939,12 @@ class EventRSVP(models.Model):
 
     @property
     def is_read_only(self) -> bool:
-        """An Eventbrite row is Eventbrite's to change: it comes and goes with the order, never by hand."""
-        return self.source == self.Source.EVENTBRITE
+        """An Eventbrite row is Eventbrite's to change while its event is linked: it comes and goes with the order.
+
+        Once an admin clears the event's Eventbrite id no order reaches the row again, so staff may
+        remove it by hand (#832). Read through ``event``, which a guest list query already holds.
+        """
+        return self.source == self.Source.EVENTBRITE and bool(self.event.eventbrite_event_id)
 
     @property
     def contact_email(self) -> str:

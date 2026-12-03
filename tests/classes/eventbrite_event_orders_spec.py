@@ -198,6 +198,52 @@ def describe_several_orders_under_one_email():
         assert rows(event) == [("ada@example.com", "Ada Lovelace", 2, Source.EVENTBRITE, "o-2")]
 
 
+def describe_a_listing_that_lags():
+    def it_keeps_a_row_from_an_order_the_listing_does_not_show_yet(eventbrite: FakeEventbrite):
+        event = linked_event()
+        eventbrite.orders["o-2"] = order(
+            "o-2",
+            attendee("a-2", first="Bob", last="B", email="bob@example.com"),
+            attendee("a-3", email="bob@example.com"),
+        )
+        apply_order("o-2")
+        eventbrite.orders["o-1"] = order("o-1", attendee("a-1"))
+
+        apply_order("o-1")
+
+        assert rows(event) == [
+            ("ada@example.com", "Ada Lovelace", 1, Source.EVENTBRITE, "o-1"),
+            ("bob@example.com", "Bob B", 2, Source.EVENTBRITE, "o-2"),
+        ]
+
+    def it_still_removes_a_row_whose_fetched_order_now_names_another_email(eventbrite: FakeEventbrite):
+        event = linked_event()
+        eventbrite.orders["o-1"] = order("o-1", attendee("a-1"))
+        apply_order("o-1")
+        eventbrite.orders["o-1"] = order("o-1", attendee("a-1", email="grace@example.com"))
+
+        apply_order("o-1")
+
+        assert [r.email for r in event.rsvps.all()] == ["grace@example.com"]
+
+
+def describe_the_event_lock():
+    @pytest.mark.postgres_only
+    def it_locks_the_event_row_before_reading_its_rows(eventbrite: FakeEventbrite):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        linked_event()
+        eventbrite.orders["o-1"] = order("o-1", attendee("a-1"))
+
+        with CaptureQueriesContext(connection) as queries:
+            apply_order("o-1")
+
+        locks = [q["sql"] for q in queries.captured_queries if "FOR UPDATE" in q["sql"]]
+        assert '"membership_communityevent"' in locks[0]
+        assert '"membership_eventrsvp"' in locks[1]
+
+
 def describe_a_refund_or_a_change():
     def it_removes_the_row_once_every_ticket_of_that_email_is_refunded(eventbrite: FakeEventbrite):
         event = linked_event()
@@ -327,6 +373,22 @@ def describe_rsvp_guest_on_an_eventbrite_email():
         assert rsvp.pk == held.pk
         assert rows(event) == [("ada@example.com", "Ada Lovelace", 2, Source.EVENTBRITE, "o-1")]
         assert event.rsvps.get().note == ""
+
+    def it_updates_an_eventbrite_row_once_the_event_is_unlinked():
+        event = CommunityEventFactory(community=True)
+        held = EventRSVPFactory(
+            event=event,
+            guest=True,
+            email="ada@example.com",
+            party_size=2,
+            source=Source.EVENTBRITE,
+            eventbrite_order_id="o-1",
+        )
+
+        rsvp = event.rsvp_guest(name="Ada Lovelace", email="ada@example.com", party_size=4)
+
+        assert rsvp.pk == held.pk
+        assert rows(event) == [("ada@example.com", "Ada Lovelace", 4, Source.EVENTBRITE, "o-1")]
 
 
 def describe_orders_that_are_not_for_a_linked_event():

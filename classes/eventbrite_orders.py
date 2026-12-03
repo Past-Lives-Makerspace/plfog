@@ -142,7 +142,7 @@ def mirror_event_listing(
             # Eventbrite may leave a ticket's email out; the mirror skips such a ticket.
             email = str(profile.get("email") or "")
             tickets.append(EventbriteTicket(order_id=order_id, email=email, name=name, live=live))
-    return len(orders), event.mirror_eventbrite_listing(tickets)
+    return len(orders), event.mirror_eventbrite_listing(tickets, fetched_order_ids=set(orders))
 
 
 def pull_event_orders(event: CommunityEvent) -> tuple[int, int]:
