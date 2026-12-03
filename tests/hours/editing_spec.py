@@ -149,10 +149,11 @@ def describe_open_to():
         retired.is_active = False
         retired.save()
         form = hours_formset(_context(person), dated=False).forms[0]
-        assert [block.key for block in form.blocks] == ["tours", f"rule-{rule.pk}"]
-        assert form[f"rule-{rule.pk}-on"].value() is True
-        assert (str(retired.pk), retired.name) in form.fields[f"rule-{rule.pk}-orientation_type"].choices
-        assert ("75", "75 minutes") in form.fields[f"rule-{rule.pk}-slot_minutes"].choices
+        kind = f"guild-{retired.guild_id}"
+        assert [block.key for block in form.blocks] == ["tours", kind]
+        assert form[f"{kind}-on"].value() is True
+        assert (str(retired.pk), retired.name) in form.fields[f"{kind}-orientation_type"].choices
+        assert ("75", "75 minutes") in form.fields[f"{kind}-slot_minutes"].choices
         assert form["tours-on"].value() is False
 
     def it_keeps_a_saved_time_off_the_half_hour():
@@ -182,12 +183,96 @@ def describe_every_week():
         client = signed_in(person)
         _autosave(client, _post(person, [_new(person, weekday="1", start_time="10:00", end_time="12:00")]))
         rule = OrientationAvailability.objects.get()
-        row = _saved(person, start_time="09:00", **{"tours-on": None, f"rule-{rule.pk}-seats": "2"})
+        row = _saved(person, start_time="09:00", **{"tours-on": None, f"guild-{rule.guild_id}-seats": "2"})
         response = _autosave(client, _post(person, [row], initial=1))
         assert response.status_code == 200
         hours = Hours.objects.get()
         assert hours.start_time == time(9) and not TourHours.objects.exists()
         assert hours.orientation_rules.get().seats == 2
+
+    def it_keeps_a_sets_names_from_the_save_that_creates_it():
+        person, guild = _orientor()
+        _autosave(signed_in(person), _post(person, [_new(person, weekday="1", start_time="10:00", end_time="12:00")]))
+        form = hours_formset(_context(person), dated=False).forms[0]
+        assert [block.key for block in form.blocks] == ["tours", f"guild-{guild.pk}"]
+
+    def it_names_a_second_row_of_one_owner_by_its_row():
+        person, guild = _orientor()
+        _autosave(signed_in(person), _post(person, [_new(person, weekday="1", start_time="10:00", end_time="12:00")]))
+        first = OrientationAvailability.objects.get()
+        other = OrientationTypeFactory(guild=guild, name="Screen Print")
+        first.pk = None
+        first.orientation_type = other
+        first.save()
+        form = hours_formset(_context(person), dated=False).forms[0]
+        assert [block.key for block in form.blocks] == ["tours", f"guild-{guild.pk}", f"rule-{first.pk}"]
+        row = _saved(person, **{f"rule-{first.pk}-seats": "0"})
+        errors = json.loads(_autosave(signed_in(person), _post(person, [row], initial=1)).content)["errors"]
+        assert list(errors) == [f"weekly-0-rule-{first.pk}-seats"]
+
+    def describe_the_next_save_of_a_set_just_created():
+        """The page keeps posting the names a new set rendered with until it reloads (#1419, Feedback #52, #53)."""
+
+        def _created(person: Member, **changes: Any) -> tuple[Client, dict[str, Any]]:
+            client = signed_in(person)
+            row = _new(person, weekday="1", start_time="10:00", end_time="12:00")
+            _autosave(client, _post(person, [row]))
+            row = {**row, "weekly-0-id": str(Hours.objects.get().pk)}
+            for name, value in changes.items():
+                row.pop(f"weekly-0-{name}", None)
+                if value is not None:
+                    row[f"weekly-0-{name}"] = value
+            return client, row
+
+        def it_unticks_tours_and_keeps_the_orientation():
+            person, guild = _orientor()
+            client, row = _created(person, **{"tours-on": None})
+            response = _autosave(client, _post(person, [row], initial=1))
+            assert json.loads(response.content)["saved"] is True
+            assert not TourHours.objects.exists()
+            assert OrientationAvailability.objects.get().is_active
+
+        def it_saves_a_change_with_tours_on_and_pauses_nothing():
+            person, guild = _orientor()
+            client, row = _created(person, **{f"guild-{guild.pk}-seats": "2"})
+            assert _autosave(client, _post(person, [row], initial=1)).status_code == 200
+            rule = OrientationAvailability.objects.get()
+            assert rule.is_active and rule.seats == 2
+            assert TourHours.objects.count() == 1
+
+        def it_changes_the_orientation():
+            person, guild = _orientor()
+            other = OrientationTypeFactory(guild=guild, name="Screen Print")
+            client, row = _created(person, **{f"guild-{guild.pk}-orientation_type": str(other.pk)})
+            assert _autosave(client, _post(person, [row], initial=1)).status_code == 200
+            assert OrientationAvailability.objects.get().orientation_type == other
+
+        def it_saves_any_orientation_as_any_time_in_the_window():
+            person, guild = _orientor()
+            client, row = _created(person, **{"tours-on": None, f"guild-{guild.pk}-orientation_type": ""})
+            response = _autosave(client, _post(person, [row], initial=1))
+            assert json.loads(response.content)["saved"] is True
+            rule = OrientationAvailability.objects.get()
+            assert rule.orientation_type is None and rule.is_open and rule.is_active
+
+    def it_saves_any_orientation_with_fixed_start_times_as_a_window():
+        person, guild = _orientor()
+        row = _new(
+            person,
+            weekday="1",
+            start_time="10:00",
+            end_time="12:00",
+            **{"tours-on": None, f"guild-{guild.pk}-orientation_type": "", f"guild-{guild.pk}-booking_style": "fixed"},
+        )
+        assert json.loads(_autosave(signed_in(person), _post(person, [row])).content)["saved"] is True
+        rule = OrientationAvailability.objects.get()
+        assert rule.orientation_type is None and rule.booking_style == OrientationAvailability.BookingStyle.OPEN
+
+    def it_switches_the_window_on_when_any_orientation_is_picked():
+        person, guild = _orientor()
+        form = hours_formset(_context(person), dated=False).empty_form
+        select = str(form[f"guild-{guild.pk}-orientation_type"])
+        assert "style = &#x27;open&#x27;" in select
 
     def it_repeats_every_other_week_from_a_start_day():
         person, _ = _orientor()
@@ -226,12 +311,24 @@ def describe_every_week():
 
     def it_puts_a_kinds_problem_in_its_block():
         person, guild = _orientor()
+        second = GuildFactory(name="Clay Guild", guild_lead=person)
+        GuildOrientationSettingsFactory(guild=second)
+        OrientationTypeFactory(guild=second, name="Wheel Intro")
         row = _new(
             person, weekday="1", start_time="10:00", end_time="12:00", **{f"guild-{guild.pk}-orientation_type": ""}
         )
         errors = json.loads(_autosave(signed_in(person), _post(person, [row])).content)["errors"]
-        assert errors[f"weekly-0-guild-{guild.pk}-orientation_type"] == ["Pick an orientation."]
-        tours = _new(person, weekday="1", start_time="10:00", end_time="10:30", **{f"guild-{guild.pk}-on": None})
+        assert errors[f"weekly-0-guild-{guild.pk}-booking_style"] == [
+            "Any time in the window needs these hours to itself. Untick Clay Guild orientations here, "
+            "or pick Fixed start times."
+        ]
+        tours = _new(
+            person,
+            weekday="1",
+            start_time="10:00",
+            end_time="10:30",
+            **{f"guild-{guild.pk}-on": None, f"guild-{second.pk}-on": None},
+        )
         errors = json.loads(_autosave(signed_in(person), _post(person, [tours])).content)["errors"]
         assert errors["weekly-0-tours-tour_minutes"] == ["These hours are shorter than one tour."]
         nothing = _new(
@@ -239,7 +336,7 @@ def describe_every_week():
             weekday="1",
             start_time="10:00",
             end_time="12:00",
-            **{f"guild-{guild.pk}-on": None, "tours-on": None},
+            **{f"guild-{guild.pk}-on": None, f"guild-{second.pk}-on": None, "tours-on": None},
         )
         errors = json.loads(_autosave(signed_in(person), _post(person, [nothing])).content)["errors"]
         assert errors["weekly-0-__all__"] == ["Tick at least one thing these hours are open to, or delete them."]

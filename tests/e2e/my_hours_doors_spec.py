@@ -223,10 +223,10 @@ def describe_every_door():
         rule = OrientationAvailability.objects.get(weekday=2)
         wednesday = rows.nth(1)
         wednesday.locator("[data-hours-set-edit]").click()
-        paused = wednesday.locator(f'[data-hours-kind="rule-{rule.pk}"]')
+        paused = wednesday.locator(f'[data-hours-kind="guild-{rule.guild_id}"]')
         paused.wait_for()
         expect(paused).to_contain_text("Paused. Tick it to offer it again with these settings.")
-        _capture(page, "my-hours-paused", f'[data-hours-kind="rule-{rule.pk}"]')
+        _capture(page, "my-hours-paused", f'[data-hours-kind="guild-{rule.guild_id}"]')
         paused.locator(".pl-toggle").click()
         page.wait_for_function(
             "() => { const pill = document.querySelector('[data-tour-save-status=\"weekly\"]');"
