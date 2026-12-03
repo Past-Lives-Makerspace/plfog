@@ -1,0 +1,9 @@
+bump = "minor"
+audience = ["admins"]
+date = "2026-12-02"
+title = "A new door code drafts its announcement for you"
+changes = [
+  "Saving a new door code on Home now drafts an urgent announcement to every member, including members who never logged in, and opens it so you can preview it and send.",
+  "The email shows the new code in a large gold box, like the login code email.",
+]
+guidance = "none"
