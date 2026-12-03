@@ -33,6 +33,7 @@ def describe_site_activity_categories():
             "Spaces",
             "Equipment reservations",
             "Tours",
+            "Features",
             "Meetings",
             "Wiki",
         ]

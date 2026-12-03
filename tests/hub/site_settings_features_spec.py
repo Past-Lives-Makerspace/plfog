@@ -21,7 +21,7 @@ from django.test import Client
 from django.urls import reverse
 
 from core.features import FEATURES, FEATURES_BY_KEY, FeatureState
-from core.models import FeatureSwitch, SiteConfiguration
+from core.models import FeatureSwitch, SiteActivity, SiteConfiguration
 
 pytestmark = pytest.mark.django_db
 
@@ -156,6 +156,51 @@ def describe_the_updated_by_stamp():
         client.post(URL, _settings_post(states={"equipment": FeatureState.HIDDEN}))
         assert FeatureSwitch.objects.get(feature_key="equipment").updated_by is not None
         assert FeatureSwitch.objects.get(feature_key="teach").updated_by is None
+
+
+def describe_the_feature_switched_activity_row():
+    def it_logs_who_moved_a_feature_and_the_state_it_left(client: Client):
+        user = _superuser(client, "hider")
+        client.post(URL, _settings_post(states={"orientations": FeatureState.HIDDEN}))
+        row = SiteActivity.objects.get(kind=SiteActivity.Kind.FEATURE_SWITCHED)
+        assert row.actor == user
+        assert row.target == FeatureSwitch.objects.get(feature_key="orientations")
+        assert row.line.headline == "Orientations switched from On to Hidden"
+
+    def it_keeps_the_hiders_row_after_someone_turns_it_back_on(client: Client):
+        hider = _superuser(client, "hider2")
+        client.post(URL, _settings_post(states={"orientations": FeatureState.HIDDEN}))
+        client.logout()
+        _superuser(client, "restorer")
+        client.post(URL, _settings_post(states={"orientations": FeatureState.ON}))
+        rows = SiteActivity.objects.filter(kind=SiteActivity.Kind.FEATURE_SWITCHED).order_by("pk")
+        assert [(r.actor.username, r.line.headline) for r in rows] == [
+            (hider.username, "Orientations switched from On to Hidden"),
+            ("restorer", "Orientations switched from Hidden to On"),
+        ]
+
+    def it_logs_nothing_when_only_the_coming_soon_message_changed(client: Client):
+        _superuser(client)
+        client.post(URL, _settings_post(messages={"voting": "Launching soon"}))
+        assert FeatureSwitch.objects.get(feature_key="voting").message == "Launching soon"
+        assert not SiteActivity.objects.filter(kind=SiteActivity.Kind.FEATURE_SWITCHED).exists()
+
+    def it_logs_nothing_for_a_save_that_changed_no_feature(client: Client):
+        _superuser(client)
+        client.post(URL, _settings_post())
+        assert not SiteActivity.objects.filter(kind=SiteActivity.Kind.FEATURE_SWITCHED).exists()
+
+    def it_links_the_line_to_manage_features(client: Client):
+        _superuser(client)
+        client.post(URL, _settings_post(states={"spaces": FeatureState.SOON}))
+        row = SiteActivity.objects.get(kind=SiteActivity.Kind.FEATURE_SWITCHED)
+        assert row.target.activity_url == URL
+        assert row.target.describe_activity_log(row).headline == "Spaces switched from On to Coming soon"
+
+    def it_falls_back_to_the_key_and_raw_states_for_a_retired_feature():
+        switch = FeatureSwitch.objects.create(feature_key="retired_thing", state=FeatureState.ON)
+        row = SiteActivity.log(SiteActivity.Kind.FEATURE_SWITCHED, target=switch, payload={"from": "x", "to": "on"})
+        assert row.line.headline == "retired_thing switched from x to On"
 
 
 def describe_when_the_formset_is_not_posted():
