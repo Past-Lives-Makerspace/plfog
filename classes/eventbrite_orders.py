@@ -35,6 +35,7 @@ if TYPE_CHECKING:
     from django.contrib.auth.models import User
 
     from classes.forms import FinishRegistrationForm
+    from membership.models import CommunityEvent
 
 logger = logging.getLogger(__name__)
 
@@ -100,10 +101,52 @@ def apply_order(order_id: str) -> None:
     event_id = str(field(order, "event_id"))
     offering = ClassOffering.objects.exclude(eventbrite_event_id="").filter(eventbrite_event_id=event_id).first()
     if offering is None:
-        logger.info("Eventbrite order %s is for event %s, which no plfog class lists.", order_id, event_id)
+        # membership never imports classes, so the event side is reached lazily from here (#832).
+        from membership.models import CommunityEvent
+
+        event = CommunityEvent.objects.exclude(eventbrite_event_id="").filter(eventbrite_event_id=event_id).first()
+        if event is None:
+            logger.info("Eventbrite order %s is for event %s, which no plfog class lists.", order_id, event_id)
+            return
+        apply_event_order(event, order_id, order)
         return
     for attendee in field(order, "attendees"):
         _apply_attendee(offering, order_id, attendee)
+
+
+def apply_event_order(event: CommunityEvent, order_id: str, order: dict[str, Any]) -> int:
+    """Mirror one fetched order onto a linked calendar event's guest list; returns the rows added (#832).
+
+    Guest list rows only: no Registration, account, waiver or email, and nothing is sent.
+    """
+    from membership.models import EventbriteTicket
+
+    tickets: list[EventbriteTicket] = []
+    for attendee in field(order, "attendees"):
+        profile = field(attendee, "profile")
+        name = f"{field(profile, 'first_name')} {field(profile, 'last_name')}".strip()
+        live = not (bool(field(attendee, "refunded")) or bool(field(attendee, "cancelled")))
+        tickets.append(EventbriteTicket(email=str(field(profile, "email")), name=name, live=live))
+    return event.mirror_eventbrite_order(order_id, tickets)
+
+
+def pull_event_orders(event: CommunityEvent) -> tuple[int, int]:
+    """Apply every order of the event's linked Eventbrite listing; returns (orders, rows added).
+
+    For orders the webhook answered before the link existed. Each order goes through the same
+    mirror as a webhook delivery, so running it twice adds nothing.
+
+    Raises:
+        EventbriteError: Sync is off, the event is not linked, or Eventbrite could not be read.
+    """
+    if not event.eventbrite_event_id:
+        raise EventbriteError(f"Event {event.pk} has no Eventbrite event id.")
+    client = EventbriteClient.from_settings()
+    if not client.enabled:
+        raise EventbriteError(EventbriteSync.SYNC_OFF)
+    orders = client.list_event_orders(event.eventbrite_event_id)
+    added = sum(apply_event_order(event, str(field(order, "id")), order) for order in orders)
+    return len(orders), added
 
 
 def _apply_attendee(offering: ClassOffering, order_id: str, attendee: dict[str, Any]) -> None:

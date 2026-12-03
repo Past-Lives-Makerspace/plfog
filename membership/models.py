@@ -10732,6 +10732,18 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
         ),
     )
 
+    # --- Eventbrite orders (#832 part 2a) --------------------------------------
+    eventbrite_event_id = models.CharField(
+        max_length=64,
+        blank=True,
+        default="",
+        db_default="",
+        help_text=(
+            "The Eventbrite event id of a listing made by hand in Eventbrite for this event. Set it, and "
+            "Eventbrite orders for that listing arrive on the guest list. Blank when the event is not on Eventbrite."
+        ),
+    )
+
     # --- Announcement scheduling + reminders ----------------------------------
     publish_at = models.DateTimeField(
         null=True,
@@ -12568,6 +12580,54 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
         )
         return rsvp
 
+    def mirror_eventbrite_order(self, order_id: str, tickets: "Sequence[EventbriteTicket]") -> int:
+        """Make this event's guest list match one Eventbrite order as it stands now (#832 part 2a).
+
+        One row per attendee email, ``party_size`` the tickets still live under that email, so
+        the people count matches what Eventbrite sold. A redelivery changes nothing; an email
+        whose tickets are all refunded or cancelled loses its row. Only this order's own
+        Eventbrite rows are ever changed or removed: a row the email already holds through
+        another door (the public page, staff, an earlier order) is left as it is. The rows are
+        written with plain saves, which send nothing. Returns how many rows were added.
+        """
+        live: dict[str, int] = {}
+        names: dict[str, str] = {}
+        for ticket in tickets:
+            email = EventRSVP.normalise_email(ticket.email)
+            live[email] = live.get(email, 0) + (1 if ticket.live else 0)
+            if ticket.live or email not in names:
+                names[email] = ticket.name.strip()[:120]
+        ours = Q(member=None, source=EventRSVP.Source.EVENTBRITE, eventbrite_order_id=order_id)
+        added = 0
+        for email, count in live.items():
+            if count == 0:
+                self.rsvps.filter(ours, email=email).delete()
+                continue
+            rsvp, created = EventRSVP.objects.get_or_create(
+                event=self,
+                member=None,
+                email=email,
+                defaults={
+                    "name": names[email],
+                    "party_size": count,
+                    "source": EventRSVP.Source.EVENTBRITE,
+                    "eventbrite_order_id": order_id,
+                },
+            )
+            if created:
+                added += 1
+            elif rsvp.source != EventRSVP.Source.EVENTBRITE or rsvp.eventbrite_order_id != order_id:
+                logger.info(
+                    "Eventbrite order %s: RSVP %s on event %s already holds that email; left as it is.",
+                    order_id,
+                    rsvp.pk,
+                    self.pk,
+                )
+            elif rsvp.party_size != count:
+                rsvp.party_size = count
+                rsvp.save(update_fields=["party_size"])
+        return added
+
     def reconcile_interested(self, interested_discord_ids: "set[str]") -> bool:
         """Reconcile Discord's Interested list into this event's RSVPs. Pure DB, no HTTP.
 
@@ -12658,6 +12718,14 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
 
 #: The most people one RSVP may bring, the guest form's and the member select's top choice.
 MAX_RSVP_PARTY_SIZE = 6
+
+
+class EventbriteTicket(NamedTuple):
+    """One ticket of an Eventbrite order, as :meth:`CommunityEvent.mirror_eventbrite_order` reads it."""
+
+    email: str
+    name: str
+    live: bool
 
 
 class EventRSVP(models.Model):

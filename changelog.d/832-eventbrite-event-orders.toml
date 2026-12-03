@@ -1,0 +1,10 @@
+bump = "minor"
+date = "2026-12-03"
+title = "Eventbrite tickets for an event show on its guest list"
+audience = ["admins"]
+feature = "admin.events"
+guidance = "none"
+changes = [
+  "When an event is linked to its Eventbrite listing, each Eventbrite order adds a guest list row with the number of tickets bought.",
+  "A refund on Eventbrite takes that row off the guest list. Nobody gets an email or an account from it.",
+]
