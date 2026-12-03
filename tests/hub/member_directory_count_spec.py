@@ -2,7 +2,7 @@
 
 A member sees only the active members who chose to appear (or hold a must-show role), so their
 line says how many are listed and that listing is a choice. An admin sees every active member,
-so their line says active members and that members see fewer. Before this the line read
+so their line still says active members (the admin banner below explains why). Before this the line read
 "N active members" for everyone, which read as the size of the membership.
 """
 
@@ -50,12 +50,12 @@ def describe_the_directory_count_line():
         MemberFactory(full_legal_name="Unlisted", show_in_directory=False)
         assert _count_line(client) == "2 members listed. Members choose whether they appear."
 
-    def it_tells_an_admin_every_active_member_and_that_members_see_fewer(client: Client):
+    def it_tells_an_admin_every_active_member(client: Client):
         _login(client, "admin1", Member.FogRole.ADMIN)
         MemberFactory(full_legal_name="Listed One", show_in_directory=True)
         MemberFactory(full_legal_name="Unlisted", show_in_directory=False)
         # Admins are must-show, so the viewer counts too: two others plus themself.
-        assert _count_line(client) == "3 active members. Members see only those who choose to appear."
+        assert _count_line(client) == "3 active members."
 
     def it_says_member_in_the_singular_for_one(client: Client):
         _login(client, "viewer2", Member.FogRole.MEMBER)
