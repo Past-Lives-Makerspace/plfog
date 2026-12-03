@@ -1,0 +1,11 @@
+/* Guild logos: every color guild logo wears a thin white edge, the same
+   sticker edge as the Discord guild emojis, so its dark outline reads on the dark theme and
+   on the navy sidebar. Matched by path so every template, present and future, gets it; the
+   B/W logos are already white and stay as drawn. The hashed static name keeps "_color". */
+img[src*="/guild_logos/"][src*="_color"] {
+    filter:
+        drop-shadow(1px 0 0 #fff)
+        drop-shadow(-1px 0 0 #fff)
+        drop-shadow(0 1px 0 #fff)
+        drop-shadow(0 -1px 0 #fff);
+}

@@ -1,0 +1,11 @@
+bump = "minor"
+date = "2026-12-02"
+audience = ["admins"]
+feature = "admin.site-activity"
+guidance = "link"
+title = "Every tour booking change shows in the activity log"
+changes = [
+  "When a tour is requested, confirmed, declined, handed off or lapsed, cancelled, moved, or marked attended or no show, the Activity feed and the leadership activity channel on Discord get one line saying what happened.",
+  "A booking confirmed at once posts a single Tour confirmed line.",
+  "Each line links to that booking's notes on the Tours page, and the Activity feed's Category filter has a new Tours choice.",
+]

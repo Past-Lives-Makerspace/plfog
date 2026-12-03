@@ -95,13 +95,17 @@ def activity_name(activity: SiteActivity) -> str:
 
     An actor with a member row by their preferred name only (:attr:`Member.activity_log_name`,
     ``Member #<id>`` without one), an account with none as ``User #<id>``. With no actor, the
-    target's ``activity_log_name`` (a registrant), else "": the line then names nobody, never
-    "System" or "Not recorded", which tell leadership nothing.
+    target's ``activity_log_name`` (a registrant, a tour's visitor), else "": the line then names
+    nobody, never "System" or "Not recorded", which tell leadership nothing. A job's doing
+    (:attr:`SiteActivity.is_automatic`, a tour request lapsing) names nobody either: the target's
+    person did not do it.
     """
     actor = activity.actor
     if actor is not None:
         member = getattr(actor, "member", None)
         return member.activity_log_name if member is not None else f"User #{actor.pk}"
+    if activity.is_automatic:
+        return ""
     if name := getattr(activity.target, "activity_log_name", ""):
         return str(name)
     return ""
@@ -153,7 +157,7 @@ def run_dates(run_ids: Sequence[int]) -> str:
 
 
 def activity_message(activity: SiteActivity, runs: Sequence[int] = ()) -> str:
-    """The one Discord line for ``activity``: its headline, who acted, and its link in angle brackets.
+    """The one Discord line for ``activity``: its headline, who acted, and a masked "Link" to its page.
 
     The feed's wording, with every member named by preferred name only (:func:`activity_headline`,
     :func:`activity_name`). A class line names its run's date after the headline, or the dates of
@@ -162,7 +166,7 @@ def activity_message(activity: SiteActivity, runs: Sequence[int] = ()) -> str:
     A line with nobody to name (a job's doing) is its headline and link alone.
 
     The headline and the name are escaped (:func:`escape_line_text`), so a member's words show as
-    typed; the link sits in ``<>`` so Discord shows no preview card under a log line.
+    typed; the URL shows as the word Link, and sits in ``<>`` inside it so Discord shows no preview card.
     """
     headline = escape_line_text(activity_headline(activity))
     run = class_run(activity)
@@ -173,7 +177,7 @@ def activity_message(activity: SiteActivity, runs: Sequence[int] = ()) -> str:
         parts.append(escape_line_text(name))
     link = activity_link(activity)
     if link:
-        parts.append(f"<{link}>")
+        parts.append(f"[Link](<{link}>)")
     return SEPARATOR.join(parts)
 
 

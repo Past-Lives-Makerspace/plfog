@@ -1292,7 +1292,7 @@ def tour_booking_mark(request: HttpRequest, pk: int) -> HttpResponse:
     if outcome not in OUTCOMES:
         return HttpResponseBadRequest("Unknown outcome.")
     try:
-        booking = mark_tour_outcome(booking, outcome)
+        booking = mark_tour_outcome(booking, outcome, actor=cast("User", request.user))
     except TourLockedError as exc:
         text, tone = STAFF_LOCKED_MESSAGES[exc.reason], "error"
         booking.refresh_from_db()

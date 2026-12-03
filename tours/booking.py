@@ -33,6 +33,7 @@ from core.services.guest_account import find_user_for_email
 from membership.models import AdminCapability, Member
 from membership.permission_setup import SetupState
 from tours import signals
+from tours.activity import log_tour_change
 from tours.availability import open_tour_at, tour_at
 from tours.models import FacilityTourSettings, TourBooking, TourBookingNote, TourGuideSettings
 
@@ -225,7 +226,9 @@ def book_tour(
             source=source,
             status=TourBooking.Status.PENDING if request else TourBooking.Status.BOOKED,
         )
-        _after_commit(booking, signals.REQUESTED if request else signals.BOOKED)
+        change = signals.REQUESTED if request else signals.BOOKED
+        log_tour_change(booking, change)
+        _after_commit(booking, change)
         _join_newsletter(booking)
         if request:
             from tours.tasks import lapse_tour_request
@@ -396,6 +399,7 @@ def _move(
         locked.status = TourBooking.Status.PENDING
         changed.append("status")
     locked.save(update_fields=changed)
+    log_tour_change(locked, signals.MOVED, previous_starts_at=previous_starts_at)
     _after_commit(
         locked,
         signals.REQUESTED if request else signals.MOVED,
@@ -439,6 +443,7 @@ def cancel_tour_by_visitor(booking: TourBooking, *, now: datetime | None = None)
         locked.sequence += 1
         locked.save(update_fields=["status", "cancelled_at", "cancelled_by", "sequence"])
         gather_notes(group, locked)
+        log_tour_change(locked, signals.CANCELLED)
         _after_commit(locked, signals.CANCELLED, was_request=was_request)
     return locked
 
@@ -550,6 +555,8 @@ def lapse_request(booking_id: int, *, now: datetime | None = None) -> TourBookin
             row.cancelled_by = None
             row.save(update_fields=["status", "cancelled_at", "cancelled_by"])
             _after_commit(row, signals.LAPSED, tell_visitor=row is rows[0])
+        # One line for the visitor's request, on the row that carries their link, as a cancel logs once.
+        log_tour_change(rows[0], signals.LAPSED)
         gather_notes(group, rows[0])
     return rows[0]
 
@@ -577,6 +584,7 @@ def confirm_tour_request(booking: TourBooking, *, actor: User, now: datetime | N
         locked.request_group = None
         locked.sequence += 1
         locked.save(update_fields=["status", "request_group", "sequence"])
+        log_tour_change(locked, signals.CONFIRMED, actor=actor)
         _after_commit(locked, signals.CONFIRMED, actor=actor)
     return locked
 
@@ -625,6 +633,7 @@ def decline_tour_request(
         # The notes go with the visitor's link: to the row now holding it, or stay here on the last
         # decline. After the save, so this row, no longer pending, points on.
         gather_notes(group, others[0] if others else locked)
+        log_tour_change(locked, signals.DECLINED, actor=actor)
         _after_commit(locked, signals.DECLINED, actor=actor, staff_message=message.strip(), tell_visitor=not others)
     return locked
 
@@ -973,6 +982,7 @@ def cancel_tour_by_staff(
         locked.cancelled_by = actor
         locked.sequence += 1
         locked.save(update_fields=["status", "cancelled_at", "cancelled_by", "sequence"])
+        log_tour_change(locked, signals.CANCELLED, actor=actor)
         _after_commit(locked, signals.CANCELLED, actor=actor, staff_message=message.strip())
     return locked
 
@@ -981,14 +991,17 @@ def cancel_tour_by_staff(
 OUTCOMES: tuple[str, ...] = (TourBooking.Status.ATTENDED, TourBooking.Status.NO_SHOW)
 
 
-def mark_tour_outcome(booking: TourBooking, outcome: str, *, now: datetime | None = None) -> TourBooking:
+def mark_tour_outcome(
+    booking: TourBooking, outcome: str, *, actor: User | None = None, now: datetime | None = None
+) -> TourBooking:
     """Mark a tour that has started attended or no show (#949); either can be changed later.
 
     Attended stamps the visitor's ``UserProfile.completed_tour_at`` (the tour's start) when the
     booking is linked to an account whose stamp is still empty; an earlier stamp is never
     overwritten. No show never stamps; correcting attended to no show clears the stamp only when
     it is this tour's own (equal to its start).
-    Nobody is emailed.
+    Nobody is emailed. A new mark, first or changed, logs its row (#1410) naming ``actor``, who
+    marked it; marking a tour what it already is logs nothing more.
 
     Raises:
         ValueError: ``outcome`` is not attended or no show.
@@ -1004,8 +1017,11 @@ def mark_tour_outcome(booking: TourBooking, outcome: str, *, now: datetime | Non
         if locked.starts_at > moment:
             raise TourLockedError("upcoming")
         was_attended = locked.status == TourBooking.Status.ATTENDED
+        changed = locked.status != outcome
         locked.status = outcome
         locked.save(update_fields=["status"])
+        if changed:
+            log_tour_change(locked, outcome, actor=actor)
         if locked.user is not None:
             if outcome == TourBooking.Status.ATTENDED:
                 _stamp_completed_tour(locked.user, locked.starts_at)

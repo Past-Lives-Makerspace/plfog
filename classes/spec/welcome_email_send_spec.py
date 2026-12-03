@@ -6,6 +6,7 @@ import pytest
 
 from classes.emails import send_class_welcome_email, send_class_welcome_email_test
 from classes.factories import ClassOfferingFactory, RegistrationFactory
+from classes.models import ClassOffering
 
 pytestmark = pytest.mark.django_db
 
@@ -50,3 +51,9 @@ def describe_send_class_welcome_email_test():
         assert mailoutbox[0].to == ["me@example.com"]
         assert "Test" in mailoutbox[0].subject
         assert "Bring an apron." in mailoutbox[0].body
+
+
+def describe_the_welcome_email_body_field():
+    def it_tells_instructors_links_work():
+        help_text = ClassOffering._meta.get_field("welcome_email_body").help_text
+        assert "Links work too, such as a form to fill out before class." in help_text

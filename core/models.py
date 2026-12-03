@@ -2228,6 +2228,18 @@ class SiteActivity(models.Model):
         # and the two self serve kinds above, which keep their labels for the rows already written.
         PERMISSION_GRANTED = "permission_granted", "Permission granted"
         PERMISSION_REMOVED = "permission_removed", "Permission removed"
+        # A facility tour's life (#1410), one row per happening, written only through
+        # tours.activity.log_tour_change. Handed off is written by #1409 (an unconfirmed request
+        # passed to another guide); it is added here so that needs no migration of its own.
+        TOUR_REQUESTED = "tour_requested", "Tour requested"
+        TOUR_CONFIRMED = "tour_confirmed", "Tour confirmed"
+        TOUR_DECLINED = "tour_declined", "Tour declined"
+        TOUR_HANDED_OFF = "tour_handed_off", "Tour handed off"
+        TOUR_LAPSED = "tour_lapsed", "Tour lapsed"
+        TOUR_CANCELLED = "tour_cancelled", "Tour cancelled"
+        TOUR_MOVED = "tour_moved", "Tour moved"
+        TOUR_ATTENDED = "tour_attended", "Tour attended"
+        TOUR_NO_SHOW = "tour_no_show", "Tour no show"
 
     actor = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -2503,6 +2515,20 @@ SITE_ACTIVITY_CATEGORIES: dict[str, tuple[str, tuple[SiteActivity.Kind, ...]]] =
             _Kind.RESERVATION_HAPPENED,
         ),
     ),
+    "tours": (
+        "Tours",
+        (
+            _Kind.TOUR_REQUESTED,
+            _Kind.TOUR_CONFIRMED,
+            _Kind.TOUR_DECLINED,
+            _Kind.TOUR_HANDED_OFF,
+            _Kind.TOUR_LAPSED,
+            _Kind.TOUR_CANCELLED,
+            _Kind.TOUR_MOVED,
+            _Kind.TOUR_ATTENDED,
+            _Kind.TOUR_NO_SHOW,
+        ),
+    ),
     "meetings": ("Meetings", (_Kind.MEETING_APPROVED, _Kind.MEETING_UNLOCKED, _Kind.MEETING_UNPUBLISHED)),
     "wiki": (
         "Wiki",
@@ -2540,6 +2566,15 @@ ACTIVITY_LOG_KINDS: frozenset[SiteActivity.Kind] = frozenset(
         _Kind.CLASS_REGISTRATION_CANCELLED,
         _Kind.PERMISSION_GRANTED,
         _Kind.PERMISSION_REMOVED,
+        _Kind.TOUR_REQUESTED,
+        _Kind.TOUR_CONFIRMED,
+        _Kind.TOUR_DECLINED,
+        _Kind.TOUR_HANDED_OFF,
+        _Kind.TOUR_LAPSED,
+        _Kind.TOUR_CANCELLED,
+        _Kind.TOUR_MOVED,
+        _Kind.TOUR_ATTENDED,
+        _Kind.TOUR_NO_SHOW,
     }
 )
 del _Kind
