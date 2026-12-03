@@ -1,0 +1,39 @@
+# Upgrades arrive as reviewable PRs (#1434). Python packages are pinned in requirements.txt and
+# requirements-dev.txt, compiled from the .in files by `make lock`; when a Dependabot PR fails
+# the lint job's "Compiled requirements match the .in files" step, run `make lock` on its branch
+# and push the result.
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: "/"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      # Minor and patch releases land together in one weekly PR; a major release gets its own.
+      python-minor-and-patch:
+        update-types: [minor, patch]
+    ignore:
+      # The ceilings in requirements.in are deliberate; each is lifted by hand with its reason.
+      - dependency-name: django
+        versions: [">=6.1"]
+      - dependency-name: stripe
+        versions: [">=16"]
+      - dependency-name: sentry-sdk
+        versions: [">=3"]
+      - dependency-name: django-tasks-db
+        versions: [">=0.14"]
+      - dependency-name: django-oauth-toolkit
+        versions: [">=4"]
+      - dependency-name: discord-py
+        versions: [">=3"]
+      - dependency-name: ruff
+        versions: [">=0.16"]
+
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+    groups:
+      github-actions:
+        patterns: ["*"]

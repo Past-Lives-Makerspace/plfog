@@ -1,0 +1,23 @@
+# Test and local-dev packages, compiled with `make lock` into requirements-dev.txt.
+# The constraint keeps every production package at the version production installs.
+-c requirements.txt
+-r requirements.in
+pytest>=8.0
+pytest-django>=4.9
+pytest-describe>=2.2
+pytest-cov>=6.0
+pytest-xdist>=3.8
+pytest-split>=0.11
+diff-cover>=11.0
+ruff>=0.8,<0.16
+mypy>=1.13
+django-stubs>=5.1
+types-requests>=2.32
+factory-boy>=3.3
+Faker>=33.0
+respx>=0.21
+# Local dev only (shell_plus and friends); settings.py adds it to INSTALLED_APPS when installed.
+django-extensions>=3.2
+playwright>=1.49
+pytest-playwright>=0.5
+axe-playwright-python>=0.1

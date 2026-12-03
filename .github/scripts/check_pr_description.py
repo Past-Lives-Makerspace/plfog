@@ -49,7 +49,7 @@ _UI_PREFIXES = ("templates/", "static/css/", "static/js/")
 _PICTURE_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg")
 #: Changed lines here are generated or not code (nor is any ``.md``), so they do not count toward the size target.
 _UNCOUNTED_PREFIXES = ("changelog.d/", "changelog/", "mockups/", "static/help/")
-_UNCOUNTED_NAMES = ("uv.lock", "package-lock.json", "poetry.lock")
+_UNCOUNTED_NAMES = ("requirements.txt", "requirements-dev.txt", "package-lock.json", "poetry.lock")
 #: Where specs and their fixtures live: the top level ``tests/`` tree and each app's ``spec/``.
 _SPEC_DIRS = ("tests/",)
 

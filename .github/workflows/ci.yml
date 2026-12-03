@@ -90,7 +90,7 @@ jobs:
 
       - name: Install coverage and diff-cover
         if: steps.shards.outputs.ran == 'true'
-        run: pip install "coverage>=7.6" "diff-cover>=11.0"
+        run: pip install -c requirements-dev.txt coverage diff-cover
 
       - uses: actions/download-artifact@v4
         if: steps.shards.outputs.ran == 'true'
@@ -164,6 +164,18 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements-dev.txt
+
+      # requirements.txt and requirements-dev.txt are compiled from the .in files by `make lock`
+      # (#1434). An .in edit without the recompile would ship ranges CI never resolved, so this
+      # recompiles and fails on any difference. uv is pinned so its output format cannot drift.
+      - name: Compiled requirements match the .in files
+        run: |
+          pip install uv==0.11.21
+          make lock
+          git diff --exit-code requirements.txt requirements-dev.txt || {
+            echo "::error::requirements.txt or requirements-dev.txt is out of date with its .in file. Run make lock and commit the result."
+            exit 1
+          }
 
       - name: Ruff check
         run: ruff check .
