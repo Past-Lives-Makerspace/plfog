@@ -1,0 +1,7 @@
+bump = "patch"
+date = "2026-12-03"
+audience = "internal"
+title = "The Confirming Bookings card on My Hours carries its What's New button"
+changes = [
+  "The nightly spec that walks every What's New key found no button for Confirming Bookings on My Hours; the card's title now has one.",
+]

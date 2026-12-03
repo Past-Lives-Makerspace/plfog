@@ -29,6 +29,12 @@
 .pl-tours-panel__head .pl-tours-panel__title {
     margin: 0;
 }
+/* A title with its What's New button beside it, kept together on the head's left. */
+.pl-tours-panel__heading {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+}
 /* A refused row's error, which the autosave puts at the top of the row, clear of its summary line. */
 .pl-tours-row > .pl-field-errors {
     margin: 0 0 0.5rem;
