@@ -27,12 +27,13 @@ def feed_queryset() -> QuerySet[SiteActivity]:
     target's registrant, so both come with the rows. An orientation booking or space request words
     its own row (``SiteActivity.line``), so each comes with what that reads: its member and
     orientation, its thread for a request's note, its space; a reservation its member and
-    equipment, a seat its class (#1330). The Activity Feed and Home's Admin tab (#1360) both read it.
+    equipment, a seat its class (#1330), a tour its guide (#1410). The Activity Feed and Home's Admin tab (#1360) both read it.
     """
     from django.contrib.contenttypes.prefetch import GenericPrefetch
 
     from classes.models import Registration
     from membership.models import EquipmentReservation, OrientationBooking, SpaceRequest
+    from tours.models import TourBooking
 
     return (
         SiteActivity.objects.exclude(SiteActivity.stray_rows())
@@ -47,6 +48,7 @@ def feed_queryset() -> QuerySet[SiteActivity]:
                     SpaceRequest.objects.select_related("requester", "space"),
                     EquipmentReservation.objects.select_related("member", "equipment"),
                     Registration.objects.select_related("class_offering"),
+                    TourBooking.objects.select_related("guide"),
                 ],
             )
         )
