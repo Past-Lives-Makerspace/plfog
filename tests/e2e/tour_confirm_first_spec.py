@@ -110,6 +110,8 @@ def describe_confirm_first():
         assert TourGuideSettings.confirms_first(guide)
         assert TourGuideSettings.objects.get(guide=guide).min_notice_minutes == 60 * 60
         card.scroll_into_view_if_needed()
+        if CAPTURE_DIR:
+            shoot(page, Path(CAPTURE_DIR) / "step-1.png", target="tours.confirm-mode")
         _capture(page, "my-hours-card")
         _no_sideways_scroll(page)
 
