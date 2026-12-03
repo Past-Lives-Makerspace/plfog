@@ -105,6 +105,7 @@ from classes.forms import (
     ClassSaleForm,
     ClassSessionFormSet,
     ClassSettingsForm,
+    ClassShareAccessForm,
     LiveClassSessionFormSet,
     DiscountCodeForm,
     DiscountCodeReassignForm,
@@ -4078,10 +4079,10 @@ def class_share_access(request: HttpRequest, pk: int) -> HttpResponse:
     offering = get_object_or_404(ClassOffering, pk=pk)
     if _preview_access(request, offering) is None:
         return HttpResponseForbidden("You can only share your own classes.")
-    choice = request.POST.get("access")
-    if choice not in ("private", "link"):
+    form = ClassShareAccessForm(request.POST)
+    if not form.is_valid():
         return HttpResponseBadRequest("Choose Private or Anyone with the link.")
-    offering.set_link_sharing(anyone_with_link=choice == "link")
+    offering.set_link_sharing(anyone_with_link=form.anyone_with_link())
     if offering.is_shared_by_link:
         messages.success(request, "Anyone with the link can see this preview now.")
     else:

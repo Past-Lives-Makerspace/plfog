@@ -45,7 +45,7 @@ appends and runs it on the first boosted arrival here (FRONTEND.md, Scripts unde
       {% csrf_token %}
       <label for="class-share-access">Access</label>
       <div class="cp-share-access__row">
-        <select id="class-share-access" name="access" @change="$el.form.requestSubmit()" data-share-access>
+        <select id="class-share-access" name="access" @change="$el.form.requestSubmit()" data-share-access data-guidance-target="classes.share-access">
           <option value="private"{% if not offering.is_shared_by_link %} selected{% endif %}>Private (you and admins)</option>
           <option value="link"{% if offering.is_shared_by_link %} selected{% endif %}>Anyone with the link</option>
         </select>

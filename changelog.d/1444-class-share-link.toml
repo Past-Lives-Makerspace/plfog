@@ -2,10 +2,20 @@ bump = "minor"
 date = "2026-12-03"
 audience = ["instructors", "guild-leads", "admins"]
 feature = "classes.teach"
-guidance = "link"
+guidance = "shots"
+target = "classes.share-access"
 title = "Share a class preview with anyone"
 changes = [
   "A class preview has an Access setting, like a Google Doc: Private, or Anyone with the link.",
   "Anyone with the link sees the class page without logging in, even while it is a draft.",
   "Reset Link gives the class a new link and the old one stops working.",
 ]
+
+[[shots]]
+caption = "On your class preview, set Access to Anyone with the link."
+
+[[shots]]
+caption = "Press Copy and send the link. No account needed to open it."
+
+[[shots]]
+caption = "If the link gets out, Reset Link makes a new one and the old one stops working."

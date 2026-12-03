@@ -150,6 +150,13 @@ def describe_changing_access():
         draft.refresh_from_db()
         assert draft.share_token is None
 
+    def it_refuses_a_post_with_no_choice(owner, draft, client):
+        client.force_login(owner.user)
+        response = client.post(reverse("classes:class_share_access", kwargs={"pk": draft.pk}))
+        assert response.status_code == 400
+        draft.refresh_from_db()
+        assert draft.share_token is None
+
     def it_is_post_only(owner, draft, client):
         client.force_login(owner.user)
         assert client.get(reverse("classes:class_share_access", kwargs={"pk": draft.pk})).status_code == 405

@@ -1966,6 +1966,23 @@ class ClassCancelForm(forms.Form):
         return reason
 
 
+class ClassShareAccessForm(forms.Form):
+    """The class preview banner's Access select (#1433): Private, or Anyone with the link."""
+
+    PRIVATE = "private"
+    LINK = "link"
+
+    access = forms.ChoiceField(
+        choices=[(PRIVATE, "Private (you and admins)"), (LINK, "Anyone with the link")],
+        label="Access",
+        help_text="Private: only you and admins see the preview. Anyone with the link: no login needed.",
+    )
+
+    def anyone_with_link(self) -> bool:
+        """Whether the valid form chose Anyone with the link; call only after ``is_valid()``."""
+        return self.cleaned_data["access"] == self.LINK
+
+
 class ClassReviewDecisionForm(forms.Form):
     """Reviewer's decision form on the tokenized review page.
 
