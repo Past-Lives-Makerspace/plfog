@@ -559,10 +559,13 @@ def describe_a_guest_row():
         assert rsvp.contact_email == "sam@example.com"
         assert rsvp.contact_phone == "971"
 
-    def it_is_read_only_only_as_an_eventbrite_row():
-        eventbrite = _guest(_future_event(), source=EventRSVP.Source.EVENTBRITE, eventbrite_order_id="order-1")
+    def it_is_read_only_only_as_an_eventbrite_row_of_a_linked_event():
+        linked = _future_event(eventbrite_event_id="ev-1")
+        eventbrite = _guest(linked, source=EventRSVP.Source.EVENTBRITE, eventbrite_order_id="order-1")
         assert eventbrite.is_read_only is True
-        assert _guest(_future_event()).is_read_only is False
+        assert _guest(linked).is_read_only is False
+        unlinked = _guest(_future_event(), source=EventRSVP.Source.EVENTBRITE, eventbrite_order_id="order-2")
+        assert unlinked.is_read_only is False
 
     def it_checks_in_and_undoes():
         rsvp = _guest(_future_event())

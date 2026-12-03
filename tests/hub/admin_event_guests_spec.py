@@ -172,7 +172,7 @@ def describe_the_roster():
 
     def it_offers_remove_to_every_row_but_eventbrite(client: Client):
         _admin(client)
-        event = CommunityEventFactory(community=True)
+        event = CommunityEventFactory(community=True, eventbrite_event_id="ev-1")
         guest = _guest(event)
         order = _guest(event, source=Source.EVENTBRITE, eventbrite_order_id="order-1")
         body = _body(client, event)
@@ -183,6 +183,14 @@ def describe_the_roster():
         assert reverse("hub_admin_event_guest_remove", args=[event.pk, order.pk]) not in body
         # Check in stays available on every row, the Eventbrite one included.
         assert body.count("data-guest-check-in") == 2
+
+    def it_offers_remove_on_an_eventbrite_row_once_the_event_is_unlinked(client: Client):
+        _admin(client)
+        event = CommunityEventFactory(community=True)
+        order = _guest(event, source=Source.EVENTBRITE, eventbrite_order_id="order-1")
+        body = _body(client, event)
+        assert f"'remove-guest-{order.pk}'" in body
+        assert reverse("hub_admin_event_guest_remove", args=[event.pk, order.pk]) in body
 
     def it_stays_flat_as_rows_grow(client: Client):
         _admin(client)
@@ -307,6 +315,27 @@ def describe_add_a_guest():
         assert rsvp.pk == existing.pk
         assert (rsvp.party_size, rsvp.note, rsvp.source) == (3, "Plus one", Source.SITE)
 
+    def it_says_an_eventbrite_guest_is_already_on_the_list_and_changes_nothing(client: Client):
+        _admin(client)
+        event = CommunityEventFactory(community=True, eventbrite_event_id="ev-1")
+        held = _guest(
+            event,
+            name="Lee P",
+            email="lee@example.com",
+            party_size=2,
+            source=Source.EVENTBRITE,
+            eventbrite_order_id="o-1",
+        )
+        with patch.object(CommunityEvent, "refresh_discord_announcement") as refresh:
+            resp = client.post(reverse("hub_admin_event_guest_add", args=[event.pk]), dict(_GOOD), **HX)
+        assert resp.status_code == 204
+        refresh.assert_not_called()
+        rsvp = event.rsvps.get()
+        assert (rsvp.pk, rsvp.party_size, rsvp.note, rsvp.source) == (held.pk, 2, "", Source.EVENTBRITE)
+        assert [m.message for m in get_messages(resp.wsgi_request)] == [
+            "Lee P is already on the list through Eventbrite. Nothing was changed."
+        ]
+
 
 def describe_remove():
     def _remove_url(event: CommunityEvent, rsvp: EventRSVP) -> str:
@@ -323,9 +352,20 @@ def describe_remove():
         assert not event.rsvps.exists()
         assert [m.message for m in get_messages(resp.wsgi_request)] == ["Removed Lee P."]
 
-    def it_refuses_an_eventbrite_row(client: Client):
+    def it_removes_an_eventbrite_row_once_the_event_is_unlinked(client: Client):
         _admin(client)
         event = CommunityEventFactory(community=True)
+        order = _guest(event, name="Ada L", source=Source.EVENTBRITE, eventbrite_order_id="order-1")
+        with patch.object(CommunityEvent, "refresh_discord_announcement") as refresh:
+            resp = client.post(_remove_url(event, order))
+        assert resp.status_code == 302
+        assert refresh.called
+        assert not event.rsvps.exists()
+        assert [m.message for m in get_messages(resp.wsgi_request)] == ["Removed Ada L."]
+
+    def it_refuses_an_eventbrite_row(client: Client):
+        _admin(client)
+        event = CommunityEventFactory(community=True, eventbrite_event_id="ev-1")
         order = _guest(event, source=Source.EVENTBRITE, eventbrite_order_id="order-1")
         resp = client.post(_remove_url(event, order))
         assert resp.status_code == 302

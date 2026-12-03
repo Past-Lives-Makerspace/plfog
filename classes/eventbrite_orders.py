@@ -35,6 +35,7 @@ if TYPE_CHECKING:
     from django.contrib.auth.models import User
 
     from classes.forms import FinishRegistrationForm
+    from membership.models import CommunityEvent
 
 logger = logging.getLogger(__name__)
 
@@ -100,10 +101,65 @@ def apply_order(order_id: str) -> None:
     event_id = str(field(order, "event_id"))
     offering = ClassOffering.objects.exclude(eventbrite_event_id="").filter(eventbrite_event_id=event_id).first()
     if offering is None:
-        logger.info("Eventbrite order %s is for event %s, which no plfog class lists.", order_id, event_id)
+        # membership never imports classes, so the event side is reached lazily from here (#832).
+        from membership.models import CommunityEvent
+
+        event = CommunityEvent.objects.exclude(eventbrite_event_id="").filter(eventbrite_event_id=event_id).first()
+        if event is None:
+            logger.info("Eventbrite order %s is for event %s, which no plfog class lists.", order_id, event_id)
+            return
+        mirror_event_listing(event, client, fresh=order)
         return
     for attendee in field(order, "attendees"):
         _apply_attendee(offering, order_id, attendee)
+
+
+def mirror_event_listing(
+    event: CommunityEvent, client: EventbriteClient, *, fresh: dict[str, Any] | None = None
+) -> tuple[int, int]:
+    """Mirror every order of a linked event's listing onto its guest list; returns (orders, rows added).
+
+    The one path for the webhook and the pull (#832 part 2a): a row's party size is its email's
+    live tickets across every order, so it is read from the whole listing, never one order.
+    ``fresh`` is the order a webhook just fetched; it stands in for the listing's copy, in case
+    the list has not caught up with it yet. Guest list rows only: no Registration, account,
+    waiver or email.
+
+    Raises:
+        EventbriteError: The listing's orders could not be read; nothing changed.
+    """
+    from membership.models import EventbriteTicket
+
+    orders = {str(field(order, "id")): order for order in client.list_event_orders(event.eventbrite_event_id)}
+    if fresh is not None:
+        orders[str(field(fresh, "id"))] = fresh
+    tickets: list[EventbriteTicket] = []
+    for order_id, order in orders.items():
+        for attendee in field(order, "attendees"):
+            profile = field(attendee, "profile")
+            name = f"{field(profile, 'first_name')} {field(profile, 'last_name')}".strip()
+            live = not (bool(field(attendee, "refunded")) or bool(field(attendee, "cancelled")))
+            # Eventbrite may leave a ticket's email out; the mirror skips such a ticket.
+            email = str(profile.get("email") or "")
+            tickets.append(EventbriteTicket(order_id=order_id, email=email, name=name, live=live))
+    return len(orders), event.mirror_eventbrite_listing(tickets, fetched_order_ids=set(orders))
+
+
+def pull_event_orders(event: CommunityEvent) -> tuple[int, int]:
+    """Apply every order of the event's linked Eventbrite listing; returns (orders, rows added).
+
+    For orders the webhook answered before the link existed. It is the webhook's own mirror,
+    so running it twice adds nothing.
+
+    Raises:
+        EventbriteError: Sync is off, the event is not linked, or Eventbrite could not be read.
+    """
+    if not event.eventbrite_event_id:
+        raise EventbriteError(f"Event {event.pk} has no Eventbrite event id.")
+    client = EventbriteClient.from_settings()
+    if not client.enabled:
+        raise EventbriteError(EventbriteSync.SYNC_OFF)
+    return mirror_event_listing(event, client)
 
 
 def _apply_attendee(offering: ClassOffering, order_id: str, attendee: dict[str, Any]) -> None:

@@ -377,6 +377,22 @@ class EventbriteClient:
         """The order with its attendees: one attendee per ticket, each with its own costs and profile."""
         return self._call("GET", f"/orders/{order_id}/", params={"expand": "attendees"})
 
+    def list_event_orders(self, event_id: str) -> list[dict[str, Any]]:
+        """Every order of an event with its attendees, refunded and cancelled ones included, every page read.
+
+        ``status=all_not_deleted`` keeps the refunded orders in the list, so a pull removes
+        their rows as the webhook would; Eventbrite pages with a ``continuation`` token.
+        """
+        orders: list[dict[str, Any]] = []
+        params: dict[str, str] = {"expand": "attendees", "status": "all_not_deleted"}
+        while True:
+            page = self._call("GET", f"/events/{event_id}/orders/", params=params)
+            orders.extend(field(page, "orders"))
+            pagination = field(page, "pagination")
+            if not field(pagination, "has_more_items"):
+                return orders
+            params = {**params, "continuation": str(field(pagination, "continuation"))}
+
     def refund_order(self, order_id: str, body: dict[str, Any]) -> dict[str, Any]:
         return self._call("POST", f"/orders/{order_id}/refunds/", json=body)
 

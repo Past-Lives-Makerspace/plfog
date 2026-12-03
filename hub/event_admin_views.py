@@ -301,7 +301,8 @@ def hub_admin_event_guest_add(request: HttpRequest, pk: int) -> HttpResponse:
 
     From the modal (an htmx POST) an invalid form comes back into the modal body with its
     errors, and a saved one answers ``HX-Redirect`` to the tab so the page reloads with the
-    new row and the toast. A plain POST re-renders the tab or redirects to it.
+    new row and the toast. A plain POST re-renders the tab or redirects to it. An email already
+    on the list through Eventbrite changes nothing and says so.
     """
     event = get_object_or_404(_managed_events(), pk=pk)
     guests_url = reverse("hub_admin_event_guests", args=[event.pk])
@@ -311,8 +312,12 @@ def hub_admin_event_guest_add(request: HttpRequest, pk: int) -> HttpResponse:
             return render(request, "hub/admin/_event_guest_add_form.html", {"event": event, "staff_form": form})
         return _render_guest_list(request, event, staff_form=form)
     rsvp = form.save(event)
-    event.refresh_discord_announcement()
-    messages.success(request, f"Added {rsvp.staff_label}.")
+    if rsvp.is_read_only:
+        # rsvp_guest hands back an Eventbrite row unchanged: the order decides its people (#832).
+        messages.info(request, f"{rsvp.staff_label} is already on the list through Eventbrite. Nothing was changed.")
+    else:
+        event.refresh_discord_announcement()
+        messages.success(request, f"Added {rsvp.staff_label}.")
     if wants_fragment(request):
         response = HttpResponse(status=204)
         response["HX-Redirect"] = guests_url
