@@ -1,0 +1,11 @@
+bump = "minor"
+date = "2026-12-03"
+audience = ["instructors", "guild-leads", "admins"]
+feature = "classes.teach"
+guidance = "link"
+title = "Share a class preview with anyone"
+changes = [
+  "A class preview has an Access setting, like a Google Doc: Private, or Anyone with the link.",
+  "Anyone with the link sees the class page without logging in, even while it is a draft.",
+  "Reset Link gives the class a new link and the old one stops working.",
+]
