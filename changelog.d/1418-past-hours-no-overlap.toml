@@ -1,0 +1,8 @@
+bump = "patch"
+date = "2026-12-02"
+audience = ["members", "orientors"]
+title = "Hours on past dates no longer block new weekly hours"
+changes = [
+  "On My Hours, saving weekly hours no longer says they overlap tours or orientations on a date that has already passed.",
+]
+requests = [51]

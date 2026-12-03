@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any
 
 from django.core.exceptions import ValidationError
 from django.db.models import Q
+from django.utils import timezone
 
 from hours.models import Hours, TimeKey
 from membership.models import Equipment, Guild, OrientationAvailability, OrientationType
@@ -225,7 +226,9 @@ class HoursEdit:
         if tour is None:
             return
         self._check_row(tour, TOURS, add, exclude=["guide", "hours"])
-        for other in TourHours.objects.filter(guide=self.member).exclude(pk=tour.pk):
+        # Hours on a date already gone never clash: My Hours hides them, so they could not be deleted (#1418).
+        current = Q(date__isnull=True) | Q(date__gte=timezone.localdate())
+        for other in TourHours.objects.filter(current, guide=self.member).exclude(pk=tour.pk):
             if tour.overlaps(other):
                 add(TOURS, None, f"These hours overlap your tours {_when(other)}. You give one tour at a time.")
 

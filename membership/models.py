@@ -16255,7 +16255,7 @@ class OrientationAvailability(FollowsHours, models.Model):
         overlap: the Events Guild publishes two orientations over the same hours on
         purpose. The check is by weekday alone, so two cadences that never fall on the
         same date still clash; that is the conservative reading. Shared rows (no
-        orientor), paused rows and a row with no times yet take no part.
+        orientor), paused rows, a row with no times yet and hours on a date already gone take no part.
         """
         if self.orienter_id is None or not self.is_active or self.start_time is None or self.end_time is None:
             return None
@@ -16266,6 +16266,8 @@ class OrientationAvailability(FollowsHours, models.Model):
             start_time__lt=self.end_time,
             end_time__gt=self.start_time,
         ).exclude(pk__in={self.pk, *self.overlap_skip_pks} - {None})
+        # Hours on a date already gone never clash: My Hours hides them, so they could not be deleted (#1418).
+        others = others.filter(Q(date__isnull=True) | Q(date__gte=timezone.localdate()))
         if self.date is not None:
             # Hours on one date meet a repeating row of its weekday, and other hours on that date only.
             others = others.filter(Q(date__isnull=True) | Q(date=self.date))
