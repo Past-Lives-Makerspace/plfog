@@ -25,6 +25,11 @@ if TYPE_CHECKING:
     from django.contrib.auth.models import User
 
 
+# The toast for a save of the code already stored, and for a changed code that drafted its announcement (#1416).
+SAVED_MESSAGE = "Door code saved. Members see it now."
+DRAFTED_MESSAGE = f"{SAVED_MESSAGE} This is its announcement to every member: preview it, then send."
+
+
 def _my_home() -> str:
     """My Home: the Door Code lives there, and an admin's Home opens on the Admin tab (#1360)."""
     return f"{reverse('hub_home')}?tab=mine"
@@ -40,7 +45,8 @@ def hub_admin_door_code(request: HttpRequest) -> HttpResponse:
         return redirect(_my_home())
     user: User = request.user  # type: ignore[assignment]  # @fog_admin_required guarantees a User
     draft = form.save(by=user, now=timezone.now())
-    messages.success(request, "Door code saved. Members see it now.")
     if draft is None:
+        messages.success(request, SAVED_MESSAGE)
         return redirect(_my_home())
+    messages.success(request, DRAFTED_MESSAGE)
     return redirect("hub_compose_resume", draft_pk=draft.pk)

@@ -420,7 +420,9 @@ def describe_saving_a_new_code():
         assert config.door_code_changed_by == admin
         assert config.door_code_changed_at is not None
         assert config.door_code_changed_at >= before
-        assert [str(m) for m in get_messages(response.wsgi_request)] == ["Door code saved. Members see it now."]
+        assert [str(m) for m in get_messages(response.wsgi_request)] == [
+            "Door code saved. Members see it now. This is its announcement to every member: preview it, then send."
+        ]
 
         member_client = Client()
         _login(member_client, "doorreader")
@@ -653,6 +655,9 @@ def describe_the_drafted_announcement():
         assert "<strong>4242#</strong>" in draft.body
         assert "1111#" not in draft.body
         assert draft.author == second_admin
+        assert [str(m) for m in get_messages(response.wsgi_request)] == [
+            "Door code saved. Members see it now. This is its announcement to every member: preview it, then send."
+        ]
 
     @pytest.mark.parametrize("trait", ["queued", "sent"])
     def it_drafts_a_new_one_once_the_last_is_queued_or_sent(client: Client, trait: str):
