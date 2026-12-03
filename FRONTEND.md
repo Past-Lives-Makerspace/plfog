@@ -529,6 +529,7 @@ All under `static/css/`. The pattern in use: one stylesheet per surface, linked 
 | `components.css` | `hub/base.html`, `admin/base.html` | Every reusable `pl-` component: buttons, modal, toast, toggle, form fields, help bubble. Shared by hub and admin. |
 | `hub.css` | `hub/base.html` and the class screens | Hub layout, sidebar, topbar, and the hub page styles that accumulated before per-page files existed. It is the monolith (over 300 KB); add nothing page-specific to it. |
 | `style.css` | `base.html` | Public pages: login, signup, landing. |
+| `guild-logos.css` | `hub/base.html`, `classes/base_public.html` | The thin white edge every color guild logo wears (`img` whose path has `/guild_logos/` and `_color`), so its dark outline reads on the dark theme and the navy sidebar. B/W logos are excluded. |
 | `unfold-custom.css` | `plfog/settings.py` (Unfold config) | Django admin overrides only. |
 | `cms-public.css` | `classes/base_public.html`, `guilds/base_public.html` | The public class catalog and public guild pages. |
 | `cms-guilds.css` | `guilds/base_public.html` | Public guild pages, on top of `cms-public.css`. |
