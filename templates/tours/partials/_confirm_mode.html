@@ -12,7 +12,7 @@ target, is_self.
   {% csrf_token %}
   <input type="hidden" name="guide" value="{{ target.pk }}">
   <div class="pl-tours-panel__head" data-card-head>
-    <span class="pl-tours-panel__heading"><h2 class="hub-detail-label pl-tours-panel__title">Confirming Bookings</h2>{% whats_new_button "tours.confirm-mode" %}</span>
+    <div class="pl-tours-panel__heading"><h2 class="hub-detail-label pl-tours-panel__title">Confirming Bookings</h2>{% whats_new_button "tours.confirm-mode" %}</div>
     {% include "tours/partials/_save_status.html" with key="confirm" %}
   </div>
   <p class="hub-text-muted pl-tours-panel__intro">What happens when a visitor books {% if is_self %}one of your tours{% else %}one of {{ target.staff_label }}'s tours{% endif %} on the website.</p>
