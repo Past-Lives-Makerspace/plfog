@@ -1,6 +1,7 @@
 bump = "minor"
 date = "2026-12-02"
 audience = ["members", "admins"]
+feature = "tours.confirm-mode"
 guidance = "none"
 title = "A tour request nobody confirms goes to another free guide"
 changes = [
