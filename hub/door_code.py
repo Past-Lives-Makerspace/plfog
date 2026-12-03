@@ -13,8 +13,10 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 from django import forms
+from django.db import transaction
 
 from core.models import SiteConfiguration
+from membership.models import AnnouncementDraft
 from membership.names import user_name_or_email
 
 if TYPE_CHECKING:
@@ -91,8 +93,17 @@ class DoorCodeForm(forms.Form):
         # message covers a code that really is too long.
         self.fields["door_code"].widget.attrs.pop("maxlength", None)
 
-    def save(self, *, by: User, now: datetime) -> SiteConfiguration:
-        """Store the code; who saved it and when are stamped only when it changed."""
-        config = SiteConfiguration.load()
-        config.set_door_code(self.cleaned_data["door_code"], by=by, now=now)
-        return config
+    def save(self, *, by: User, now: datetime) -> AnnouncementDraft | None:
+        """Store the code and draft its announcement to every member (#1416).
+
+        Who saved it and when are stamped only when it changed, and only then is the
+        announcement drafted (:meth:`AnnouncementDraft.draft_door_code`), in the same transaction.
+
+        Returns:
+            The drafted announcement, or None when the code was already the stored one.
+        """
+        code = self.cleaned_data["door_code"]
+        with transaction.atomic():
+            if not SiteConfiguration.load().set_door_code(code, by=by, now=now):
+                return None
+            return AnnouncementDraft.draft_door_code(code, by=by)
