@@ -113,10 +113,10 @@ def describe_a_paused_orientation():
         form = hours_formset(_context(person), dated=False).forms[0]
         block = next(block for block in form.blocks if block.rule == rule)
         assert block.hint == PAUSED_HINT
-        assert form[f"rule-{rule.pk}-on"].value() is False
-        assert form[f"rule-{rule.pk}-seats"].value() == 3
+        assert form[f"guild-{guild.pk}-on"].value() is False
+        assert form[f"guild-{guild.pk}-seats"].value() == 3
         # The paused row stands for its guild: no second block for it.
-        assert [b.key for b in form.blocks] == ["tours", f"rule-{rule.pk}"]
+        assert [b.key for b in form.blocks] == ["tours", f"guild-{guild.pk}"]
 
     def it_stays_hidden_once_the_person_no_longer_gives_that_kind():
         person = make_guide()
@@ -145,7 +145,7 @@ def describe_a_paused_orientation():
                     data[f"weekly-0-{name}"] = "on"
             elif value is not None:
                 data[f"weekly-0-{name}"] = value.isoformat() if isinstance(value, date) else str(value)
-        data[f"weekly-0-rule-{rule.pk}-on"] = "on"
+        data[f"weekly-0-guild-{guild.pk}-on"] = "on"
         response = signed_in(person).post(reverse("hours:save"), data, HTTP_X_AUTOSAVE="1")
         assert response.status_code == 200
         rule.refresh_from_db()

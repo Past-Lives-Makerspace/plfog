@@ -147,11 +147,13 @@ class OrientationOffer:
     seats: int = 4
     slot_minutes: int | None = None
     buffer_minutes: int = 0
+    #: The Open To block it was posted from, where its problems go; empty means the owner's key.
+    name: str = ""
 
     @property
     def key(self) -> str:
-        """The offer's own name in a problem list: ``rule-<pk>`` for a saved row, the owner's key for a new one."""
-        return f"rule-{self.rule.pk}" if self.rule is not None else self.owner.key
+        """The offer's own name in a problem list: its block's, else its owner's key."""
+        return self.name or self.owner.key
 
 
 @dataclass

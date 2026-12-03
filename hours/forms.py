@@ -153,11 +153,15 @@ class HoursSetForm(forms.Form):
             if rule.is_active or Owner.of(rule).key in held
         ]
         offered: set[str] = set()
-        for rule in rules:
+        for rule in sorted(rules, key=lambda rule: rule.pk):
             owner = Owner.of(rule)
+            # A saved row keeps the name its block had before the save, its owner's, so the page posts the
+            # names it rendered and the next autosave reads them (#1419). A set made here holds one row per
+            # owner; only a second row of one owner (two fixed orientations over the same hours) is rule-<pk>.
+            key = owner.key if owner.key not in offered else f"rule-{rule.pk}"
             offered.add(owner.key)
             hint = _orientation_hint(owner) if rule.is_active else PAUSED_HINT
-            blocks.append(Block(f"rule-{rule.pk}", owner.label, hint, owner, rule))
+            blocks.append(Block(key, owner.label, hint, owner, rule))
         for owner in context.owners:
             if owner.key not in offered:
                 blocks.append(Block(owner.key, owner.label, _orientation_hint(owner), owner))
@@ -185,6 +189,10 @@ class HoursSetForm(forms.Form):
             required=False,
             label="Orientation",
             choices=[("", "Any orientation"), *choices] if block.offers_open else choices,
+            # Any orientation is a window's alone (ck_orientavail_any_type_open), so picking it picks the window (#1419).
+            widget=forms.Select(attrs={"x-on:change": "if ($event.target.value === '') style = 'open'"})
+            if block.offers_open
+            else None,
         )
         if block.offers_open:
             self.fields[f"{name}booking_style"] = forms.ChoiceField(
@@ -323,13 +331,18 @@ class HoursSetForm(forms.Form):
             on = bool(cleaned.get(f"{name}on"))
             if not on and block.rule is None:
                 continue
+            orientation_type = self.type_choices[block.key].get(cleaned.get(f"{name}orientation_type") or 0)
+            style = cleaned.get(f"{name}booking_style") or _FIXED
+            if block.offers_open and orientation_type is None:
+                style = OrientationAvailability.BookingStyle.OPEN  # Any orientation is a window's alone (#1419)
             offers.append(
                 OrientationOffer(
                     owner=cast(Owner, block.owner),
                     on=on,
                     rule=block.rule,
-                    orientation_type=self.type_choices[block.key].get(cleaned.get(f"{name}orientation_type") or 0),
-                    booking_style=cleaned.get(f"{name}booking_style") or _FIXED,
+                    name=block.key,
+                    orientation_type=orientation_type,
+                    booking_style=style,
                     seats=cleaned.get(f"{name}seats") or 4,
                     slot_minutes=cleaned.get(f"{name}slot_minutes"),
                     buffer_minutes=cleaned.get(f"{name}buffer_minutes") or 0,

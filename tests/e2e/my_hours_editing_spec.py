@@ -10,7 +10,9 @@ then saves the set away. With the mockup's data, the first set opened is the app
 
 from __future__ import annotations
 
+import os
 from datetime import time, timedelta
+from pathlib import Path
 
 from django.urls import reverse
 from django.utils import timezone
@@ -37,6 +39,23 @@ def _saved_past(page, count: int) -> None:
 def _saves(page) -> int:
     page.wait_for_function("() => document.querySelector('[data-guild-autosave]').plGuildAutosave.pending === 0")
     return int(page.locator('[data-tour-save-status="weekly"]').get_attribute("data-saves") or 0)
+
+
+def _capture_1419(page, locator) -> None:
+    """The Open To block after Any orientation, dark and light, when CAPTURE_1419_DIR is set."""
+    folder = os.environ.get("CAPTURE_1419_DIR")
+    if not folder:
+        return
+    Path(folder).mkdir(parents=True, exist_ok=True)
+    for theme in ("dark", "light"):
+        page.evaluate(
+            "(t) => t === 'light' ? document.documentElement.setAttribute('data-theme', 'light')"
+            " : document.documentElement.removeAttribute('data-theme')",
+            theme,
+        )
+        page.wait_for_timeout(400)
+        locator.screenshot(path=str(Path(folder) / f"1419-any-orientation-{theme}.png"))
+    page.evaluate("() => document.documentElement.removeAttribute('data-theme')")
 
 
 def describe_my_hours_editing():
@@ -100,6 +119,41 @@ def describe_my_hours_editing():
         page.evaluate("() => { Alpine.$data(document.body).sidebarOpen = false; }")
         page.wait_for_timeout(300)
         assert page.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth")
+
+    def it_keeps_editing_a_set_it_just_created(live_server, page, login_via_code):
+        """Feedback #52, #53 (#1419): Tours off and Any orientation both save before any reload."""
+        robin = _robin()
+        guild = GuildFactory(name="Printmaking Guild", guild_lead=robin)
+        GuildOrientationSettingsFactory(guild=guild)
+        OrientationTypeFactory(guild=guild, name="Complete Beginner to Printmaking")
+        login_via_code(EMAIL)
+        page.set_viewport_size(DESKTOP)
+        page.goto(f"{live_server.url}{reverse('hours:my_hours')}")
+        page.locator("[data-hours-add]").click()
+        row = page.locator("[data-hours-weekly] [data-hours-set]").first
+        row.locator("[data-hours-set-body]").wait_for(state="visible")
+        row.locator('select[name="weekly-0-weekday"]').select_option("0")
+        row.locator('select[name="weekly-0-start_time"]').select_option("11:00")
+        before = _saves(page)
+        row.locator('select[name="weekly-0-end_time"]').select_option("18:00")
+        _saved_past(page, before + 1)
+
+        before = _saves(page)
+        row.locator('[data-hours-kind="tours"] .pl-toggle').click()
+        _saved_past(page, before + 1)
+        assert not TourHours.objects.exists()
+        assert OrientationAvailability.objects.get().is_active
+        assert not row.locator(".pl-field-error").count()
+
+        block = row.locator(f'[data-hours-kind="guild-{guild.pk}"]')
+        before = _saves(page)
+        block.locator(f'select[name="weekly-0-guild-{guild.pk}-orientation_type"]').select_option("")
+        _saved_past(page, before + 1)
+        assert block.locator('input[type="radio"][value="open"]').is_checked()
+        rule = OrientationAvailability.objects.get()
+        assert rule.orientation_type is None and rule.is_open and rule.is_active
+        assert not row.locator(".pl-field-error").count()
+        _capture_1419(page, block)
 
     def it_opens_a_set_as_the_mockup_draws_it(live_server, page, login_via_code, settings):
         settings.GOOGLE_OAUTH_CLIENT_ID = "client-id"
