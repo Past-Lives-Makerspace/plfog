@@ -20,7 +20,7 @@ from django.db.models.functions import Coalesce
 from django.utils import timezone
 from django.utils.functional import cached_property
 
-from core.features import DEFAULT_SOON_MESSAGE, FEATURES, FeatureState, FeatureView
+from core.features import DEFAULT_SOON_MESSAGE, FEATURES, FEATURES_BY_KEY, FeatureState, FeatureView
 from core.files import delete_orphan_on_replace
 from core.scheduled_jobs import Trigger
 from core.threads import ThreadMessage, ThreadOpening, ThreadPhoto
@@ -2258,6 +2258,9 @@ class SiteActivity(models.Model):
         TOUR_MOVED = "tour_moved", "Tour moved"
         TOUR_ATTENDED = "tour_attended", "Tour attended"
         TOUR_NO_SHOW = "tour_no_show", "Tour no show"
+        # An admin moved a member feature between On, Coming soon and Hidden on Manage Features,
+        # one row per feature, so "who hid it" outlives the switch's own updated_by stamp.
+        FEATURE_SWITCHED = "feature_switched", "Feature switched"
 
     actor = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -2547,6 +2550,7 @@ SITE_ACTIVITY_CATEGORIES: dict[str, tuple[str, tuple[SiteActivity.Kind, ...]]] =
             _Kind.TOUR_NO_SHOW,
         ),
     ),
+    "features": ("Features", (_Kind.FEATURE_SWITCHED,)),
     "meetings": ("Meetings", (_Kind.MEETING_APPROVED, _Kind.MEETING_UNLOCKED, _Kind.MEETING_UNPUBLISHED)),
     "wiki": (
         "Wiki",
@@ -2593,6 +2597,7 @@ ACTIVITY_LOG_KINDS: frozenset[SiteActivity.Kind] = frozenset(
         _Kind.TOUR_MOVED,
         _Kind.TOUR_ATTENDED,
         _Kind.TOUR_NO_SHOW,
+        _Kind.FEATURE_SWITCHED,
     }
 )
 del _Kind
@@ -3856,6 +3861,43 @@ class FeatureSwitch(models.Model):
 
     def __str__(self) -> str:
         return f"{self.feature_key} ({self.get_state_display()})"
+
+    def save_change(self, *, by: Any) -> None:
+        """Save an admin's edit of this switch, stamping ``updated_by`` with ``by``.
+
+        A state change also logs a Feature switched activity row naming the state it left, read
+        from the stored row, because the stamp alone is overwritten by whoever flips it next.
+        """
+        stored = FeatureSwitch.objects.filter(pk=self.pk).values_list("state", flat=True).first()
+        previous_state = stored if stored is not None else FeatureState.ON
+        self.updated_by = by
+        self.save()
+        if self.state != previous_state:
+            SiteActivity.log(
+                SiteActivity.Kind.FEATURE_SWITCHED,
+                actor=by,
+                target=self,
+                payload={"from": previous_state, "to": self.state},
+            )
+
+    @property
+    def activity_url(self) -> str:
+        """Where a feature switched line links: Manage Features."""
+        from django.urls import reverse
+
+        return reverse("hub_admin_features")
+
+    def describe_activity(self, activity: SiteActivity) -> ActivityLine:
+        """The Activity Feed's line for a switch: which feature, and the state it left and took."""
+        feature = FEATURES_BY_KEY.get(self.feature_key)
+        name = feature.name if feature is not None else self.feature_key
+        labels = dict(FeatureState.choices)
+        before, after = labels[activity.payload["from"]], labels[activity.payload["to"]]
+        return ActivityLine(headline=f"{name} switched from {before} to {after}")
+
+    def describe_activity_log(self, activity: SiteActivity) -> ActivityLine:
+        """:meth:`describe_activity` for the Discord activity log: it names no member, so the same line."""
+        return self.describe_activity(activity)
 
 
 class FeedbackRequestError(Exception):

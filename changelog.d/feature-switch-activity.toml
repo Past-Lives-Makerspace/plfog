@@ -1,0 +1,10 @@
+bump = "minor"
+date = "2026-12-03"
+audience = ["admins"]
+feature = "admin.site-activity"
+guidance = "link"
+title = "Hiding or showing a feature shows in the activity log"
+changes = [
+  "When an admin moves a feature between On, Coming soon and Hidden on Manage Features, the Activity feed and the leadership activity channel on Discord get one line naming who did it and the state it left, such as Orientations switched from On to Hidden.",
+  "The line stays after someone turns the feature back on, and the Activity feed's Category filter has a new Features choice.",
+]

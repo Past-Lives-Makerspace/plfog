@@ -97,6 +97,7 @@ def describe_ACTIVITY_LOG_KINDS():
             kinds.TOUR_MOVED,
             kinds.TOUR_ATTENDED,
             kinds.TOUR_NO_SHOW,
+            kinds.FEATURE_SWITCHED,
         } == ACTIVITY_LOG_KINDS
         assert kinds.LOGIN not in ACTIVITY_LOG_KINDS
 

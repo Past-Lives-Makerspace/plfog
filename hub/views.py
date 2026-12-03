@@ -44,7 +44,13 @@ from classes.access import class_access
 from classes.models import Category, ClassOffering
 from core.htmx import wants_fragment
 from core.features import is_on
-from core.models import BiometricCredential, FeedbackRequest, HeroCropMixin, QueuedDiscordMessage, SiteConfiguration
+from core.models import (
+    BiometricCredential,
+    FeedbackRequest,
+    HeroCropMixin,
+    QueuedDiscordMessage,
+    SiteConfiguration,
+)
 from hub.permission_setup_views import page_setups
 from hours.links import to_my_hours
 from hub.view_as import ALL_ROLES, ROLE_ADMIN, ROLE_GUEST, ROLE_MEMBER, SESSION_ROLE_KEY, ViewAs, fog_admin_required
@@ -10408,11 +10414,10 @@ def _unmatched_row_errors(formset: Any, key_field: str) -> list[str]:
 
 
 def _save_feature_formset(formset: Any, user: User) -> None:
-    """Save a valid Features formset, stamping ``updated_by`` on each changed row so it records
-    who turned a feature off: the question somebody always asks afterwards."""
+    """Save a valid Features formset through :meth:`FeatureSwitch.save_change`, which stamps who
+    changed each row and logs a state change: the question somebody always asks afterwards."""
     for row in formset.save(commit=False):
-        row.updated_by = user
-        row.save()
+        row.save_change(by=user)
 
 
 def _build_automation_rows(formset: Any) -> list[dict[str, Any]]:
