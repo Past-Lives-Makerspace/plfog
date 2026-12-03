@@ -411,9 +411,6 @@ SCHEDULED_JOBS: list[ScheduledJob] = [
         command="post_weekly_calendar_digest",
         schedule_label="Mon ~6 AM",
         cadence=Cadence.WEEKLY,
-        excluded_cadences=(
-            (Cadence.MONTHLY, "Lists only the next 7 days, so a run a month apart never posts the other three weeks."),
-        ),
     ),
     ScheduledJob(
         key="announce_new_classes",
@@ -431,9 +428,6 @@ SCHEDULED_JOBS: list[ScheduledJob] = [
         command="post_weekly_classes_digest",
         schedule_label="Mon ~6 AM",
         cadence=Cadence.WEEKLY,
-        excluded_cadences=(
-            (Cadence.MONTHLY, "Lists only the next 7 days, so a run a month apart never posts the other three weeks."),
-        ),
     ),
     ScheduledJob(
         key="sync_discord_roles",

@@ -98,8 +98,6 @@ _EXCLUDED = {
     "send_orientation_bill_reminders": (_M,),
     "announce_calendar_events": (_W, _M),
     "announce_new_classes": (_W, _M),
-    "post_weekly_calendar_digest": (_M,),
-    "post_weekly_classes_digest": (_M,),
     "send_email_poll_reminders": (_W, _M),
     "send_staff_digests": (_D, _W, _M),
     "send_lease_expiry_reminders": (_D, _W, _M),
