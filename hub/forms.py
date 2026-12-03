@@ -2111,12 +2111,14 @@ CalendarFeedFormSet = forms.modelformset_factory(
 )
 
 
-# The Automations page (#922). One ``enabled`` toggle per scheduled job, saved by the
-# page's Save. The row set is fixed by the code registry (not user-managed), so ``extra=0``
-# and no add/delete — admins pause or run jobs, they don't add or remove them.
+# The Automations page (#922). One row per scheduled job, saved by the page's Save: its
+# ``enabled`` toggle and its frequency (#1427). The row set is fixed by the code registry (not
+# user-managed), so ``extra=0`` and no add/delete — admins pause or run jobs, they don't add or remove them.
 class ScheduledJobStateForm(forms.ModelForm):
-    """One job's controls on Site Settings → Automations: on or off, and how often it runs when
-    the job offers a choice. A job with a fixed schedule has no frequency field at all."""
+    """One job's controls on Automations: on or off, and how often it runs.
+
+    An always on job (``toggleable=False``) has no ``enabled`` field, so saving its frequency can
+    never pause it. A job with its own cron (``EXTERNAL``) has no frequency field."""
 
     class Meta:
         model = ScheduledJobState
@@ -2127,6 +2129,8 @@ class ScheduledJobStateForm(forms.ModelForm):
 
         super().__init__(*args, **kwargs)
         job = JOBS_BY_KEY.get(self.instance.task_key)
+        if job is not None and not job.toggleable:
+            del self.fields["enabled"]
         if job is None or not job.cadence_choices:
             del self.fields["cadence"]
             return
@@ -2139,6 +2143,13 @@ class ScheduledJobStateForm(forms.ModelForm):
         )
         if not self.is_bound:
             self.initial["cadence"] = job.cadence_from({job.key: self.instance.cadence})
+
+    def clean_cadence(self) -> str:
+        """The pick, saved blank when it is the job's own frequency, so the row keeps meaning "its own schedule"."""
+        from core.scheduled_jobs import JOBS_BY_KEY
+
+        pick = cast(str, self.cleaned_data["cadence"])
+        return "" if pick == JOBS_BY_KEY[self.instance.task_key].cadence else pick
 
 
 ScheduledJobStateFormSet: type[forms.BaseModelFormSet] = forms.modelformset_factory(

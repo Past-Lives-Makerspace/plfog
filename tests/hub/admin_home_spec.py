@@ -594,11 +594,22 @@ def describe_is_late():
             ("daily", timedelta(hours=49), True),
             ("weekly", timedelta(days=13), False),
             ("weekly", timedelta(days=15), True),
+            ("hourly", timedelta(minutes=119), False),
+            ("hourly", timedelta(minutes=121), True),
+            ("monthly", timedelta(days=61), False),
+            ("monthly", timedelta(days=63), True),
         ],
     )
     def it_allows_twice_the_cadence(now: datetime, cadence: str, age: timedelta, late: bool):
         run = _run("ok", started=now - age - timedelta(minutes=1), finished=now - age)
         assert is_late(run, cadence, now) is late
+
+    def it_knows_every_cadence_a_job_can_run_at(now: datetime):
+        # An admin may pick any of these (#1427); a missing one would raise on the Admin tab.
+        from core.scheduled_jobs import Cadence
+
+        run = _run("ok", started=now, finished=now)
+        assert [is_late(run, cadence, now) for cadence in Cadence.values] == [False] * len(Cadence.values)
 
 
 def describe_the_new_members_card():

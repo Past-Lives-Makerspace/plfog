@@ -13,6 +13,7 @@ from core.factories import ScheduledJobStateFactory, ScheduledTaskRunFactory
 from core.models import ScheduledTaskRun
 from core.scheduled_jobs import (
     JOBS_BY_KEY,
+    PICKABLE_CADENCES,
     SCHEDULED_JOBS,
     Cadence,
     Trigger,
@@ -86,6 +87,25 @@ _DISPATCHER_DAILY = {
     "prune_task_results",
 }
 _DISPATCHER_WEEKLY = {"post_weekly_calendar_digest", "post_weekly_classes_digest"}
+
+# The frequencies each job cannot run at (#1427), with the reason in the registry.
+_D, _W, _M = Cadence.DAILY, Cadence.WEEKLY, Cadence.MONTHLY
+_EXCLUDED = {
+    "send_voting_reminders": (_D, _W, _M),
+    "send_email_poll_reminders": (_W, _M),
+    "send_staff_digests": (_D, _W, _M),
+    "send_lease_expiry_reminders": (_D, _W, _M),
+    "send_class_reminders": (Cadence.HOURLY, _D, _W, _M),
+    "enforce_class_minimums": (Cadence.HOURLY, _D, _W, _M),
+    "send_event_reminders": (Cadence.HOURLY, _D, _W, _M),
+    "send_tour_reminders": (Cadence.HOURLY, _D, _W, _M),
+    "send_payouts": (_W, _M),
+    "release_orientation_card_holds": (_W, _M),
+    "start_mailchimp_series": (_W, _M),
+    "send_wiki_guild_digest": (_W,),
+    "send_kiln_use_report": (_W,),
+    "process_discord_removals": (Cadence.ALWAYS, Cadence.HOURLY, _M),
+}
 
 
 def describe_registry():
@@ -296,21 +316,69 @@ def describe_record_run():
 
 
 def describe_frequency_choice():
-    def it_offers_daily_and_weekly_for_the_removal_job_only():
-        offering = [job.key for job in SCHEDULED_JOBS if job.cadence_choices]
-        assert offering == ["process_discord_removals"]
-        assert JOBS_BY_KEY["process_discord_removals"].cadence_choices == (Cadence.DAILY, Cadence.WEEKLY)
+    def it_offers_hourly_and_monthly_beside_the_old_three():
+        assert PICKABLE_CADENCES == ("always", "hourly", "daily", "weekly", "monthly")
+        assert Cadence.HOURLY.label == "Hourly"
+        assert Cadence.MONTHLY.label == "Monthly (1st, ~6 AM PT)"
+
+    def it_offers_every_pickable_frequency_unless_the_job_names_why_not():
+        for job in SCHEDULED_JOBS:
+            if job.cadence == Cadence.EXTERNAL:
+                continue
+            excluded = [cadence for cadence, _reason in job.excluded_cadences]
+            assert job.cadence_choices == tuple(c for c in PICKABLE_CADENCES if c not in excluded), job.key
+
+    def it_excludes_only_the_frequencies_each_job_cannot_work_at():
+        # Kept by hand, like the dispatcher tuples: an exclusion added or dropped must be a decision.
+        excluded = {
+            job.key: tuple(cadence for cadence, _reason in job.excluded_cadences)
+            for job in SCHEDULED_JOBS
+            if job.excluded_cadences
+        }
+        assert excluded == _EXCLUDED
+
+    def it_gives_every_exclusion_a_reason_and_a_real_frequency():
+        for job in SCHEDULED_JOBS:
+            for cadence, reason in job.excluded_cadences:
+                assert cadence in PICKABLE_CADENCES, job.key
+                assert reason.strip(), job.key
+
+    def it_always_offers_the_jobs_own_frequency():
+        # Each job starts at its current frequency (#1427), so that must be one of its choices.
+        for job in SCHEDULED_JOBS:
+            if job.cadence != Cadence.EXTERNAL:
+                assert job.cadence in job.cadence_choices, job.key
+
+    def it_keeps_the_airtable_pull_without_a_choice():
+        assert JOBS_BY_KEY["airtable_pull"].cadence_choices == ()
 
     def it_falls_back_to_the_jobs_own_cadence():
         job = JOBS_BY_KEY["process_discord_removals"]
         assert job.cadence_from({}) == Cadence.WEEKLY
         assert job.cadence_from({job.key: "daily"}) == Cadence.DAILY
-        assert job.cadence_from({job.key: "always"}) == Cadence.WEEKLY
+        assert job.cadence_from({job.key: "monthly"}) == Cadence.WEEKLY  # excluded for this job
+        assert job.cadence_from({job.key: "yearly"}) == Cadence.WEEKLY
+        assert job.cadence_from({job.key: "external"}) == Cadence.WEEKLY
+
+    def it_labels_the_row_by_the_frequency_it_runs_at():
+        job = JOBS_BY_KEY["send_staff_digests"]
+        assert job.schedule_label_for(Cadence.ALWAYS) == "Every 15 min (sends from 8 AM)"
+        assert job.schedule_label_for(Cadence.HOURLY) == "Hourly"
+        assert JOBS_BY_KEY["sync_all_sources"].schedule_label_for(Cadence.MONTHLY) == "Monthly (1st, ~6 AM PT)"
 
     @pytest.mark.django_db
     def it_reads_the_admins_pick_from_the_state_row():
         ScheduledJobStateFactory(task_key="process_discord_removals", cadence="daily")
         assert current_cadence("process_discord_removals") == Cadence.DAILY
+
+    @pytest.mark.django_db
+    def it_starts_every_job_at_its_own_frequency():
+        from core.models import ScheduledJobState
+
+        ScheduledJobState.objects.sync_registry()
+        assert {job.key: current_cadence(job.key) for job in SCHEDULED_JOBS} == {
+            job.key: job.cadence for job in SCHEDULED_JOBS
+        }
 
 
 def describe_alert_unrecovered_failures():

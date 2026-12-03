@@ -10345,15 +10345,15 @@ def _discord_editor_querysets() -> tuple[Any, Any]:
 
 
 def _automation_jobstate_queryset() -> Any:
-    """State rows for the toggleable jobs — non-toggleable ``bill_tabs`` is Run-now only, so it
-    has no editable toggle (Decision 2). Seeds any missing rows first so the formset always has
-    one to bind (feeds pattern; the panel is always in the DOM)."""
+    """State rows for every registry job: an always on job (``bill_tabs``) binds a row too, for its
+    frequency, though its form has no toggle (#1427). Seeds any missing rows first so the formset
+    always has one to bind (feeds pattern; the panel is always in the DOM). A retired job's row
+    stays out, because it has no card to post it."""
     from core.models import ScheduledJobState
-    from core.scheduled_jobs import SCHEDULED_JOBS
+    from core.scheduled_jobs import JOBS_BY_KEY
 
     ScheduledJobState.objects.sync_registry()
-    toggleable_keys = [job.key for job in SCHEDULED_JOBS if job.toggleable]
-    return ScheduledJobState.objects.filter(task_key__in=toggleable_keys)
+    return ScheduledJobState.objects.filter(task_key__in=list(JOBS_BY_KEY))
 
 
 def _feature_switch_queryset() -> Any:
@@ -10416,19 +10416,29 @@ def _save_feature_formset(formset: Any, user: User) -> None:
 
 
 def _build_automation_rows(formset: Any) -> list[dict[str, Any]]:
-    """Pair every registry job with its bound toggle form (matched by ``task_key``, never by
-    position — §11 #4), its frequency picker when the job offers one, and its latest run, so the
-    Automations page loops once."""
-    from core.models import ScheduledTaskRun
+    """Pair every registry job with its bound form (matched by ``task_key``, never by position —
+    §11 #4), its frequency picker, the schedule text for the frequency it runs at, and its latest
+    run, so the Automations page loops once."""
+    from core.models import ScheduledJobState, ScheduledTaskRun
     from core.scheduled_jobs import SCHEDULED_JOBS
 
     forms_by_key = {form.instance.task_key: form for form in formset.forms}
     latest = ScheduledTaskRun.objects.latest_per_task()
+    # Read from the table, not the forms: a refused save leaves the form's instance holding the refused pick.
+    chosen = ScheduledJobState.objects.cadences()
     rows: list[dict[str, Any]] = []
     for job in SCHEDULED_JOBS:
         form = forms_by_key.get(job.key)
         frequency = form["cadence"] if form is not None and "cadence" in form.fields else None
-        rows.append({"job": job, "form": form, "frequency": frequency, "last_run": latest.get(job.key)})
+        rows.append(
+            {
+                "job": job,
+                "form": form,
+                "frequency": frequency,
+                "schedule": job.schedule_label_for(job.cadence_from(chosen)),
+                "last_run": latest.get(job.key),
+            }
+        )
     return rows
 
 

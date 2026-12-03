@@ -424,8 +424,11 @@ def _new_members(rng: DateRange, now: datetime, limit: int | None) -> tuple[list
 #: How long a job may go without a run before it is late: twice its cadence (Felix's rule, #1360).
 _LATE_AFTER: dict[str, timedelta] = {
     "always": timedelta(minutes=30),
+    "hourly": timedelta(hours=2),
     "daily": timedelta(hours=48),
     "weekly": timedelta(days=14),
+    # Twice the longest month.
+    "monthly": timedelta(days=62),
     # The Airtable pull is its own nightly cron.
     "external": timedelta(hours=48),
 }

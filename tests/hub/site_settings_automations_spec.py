@@ -16,7 +16,8 @@ from django.urls import reverse
 
 from core.factories import ScheduledTaskRunFactory
 from core.models import ScheduledJobState, ScheduledTaskRun, SiteConfiguration
-from core.scheduled_jobs import SCHEDULED_JOBS, Trigger
+from core.scheduled_jobs import JOBS_BY_KEY, SCHEDULED_JOBS, Cadence, Trigger
+from tests.hub.settings_posts import jobstate_formset_post
 
 pytestmark = pytest.mark.django_db
 
@@ -32,22 +33,19 @@ def _superuser(client: Client):
 
 
 def _jobstate_post_data(disabled_keys: tuple[str, ...] = ()) -> dict[str, str]:
-    """Build the jobstate formset POST from the current rows (ordered like the formset). A key in
-    ``disabled_keys`` omits its checkbox (unchecked = off)."""
-    ScheduledJobState.objects.sync_registry()
-    toggleable = [job.key for job in SCHEDULED_JOBS if job.toggleable]
-    rows = list(ScheduledJobState.objects.filter(task_key__in=toggleable).order_by("task_key"))
-    data = {
-        "jobstates-TOTAL_FORMS": str(len(rows)),
-        "jobstates-INITIAL_FORMS": str(len(rows)),
-        "jobstates-MIN_NUM_FORMS": "0",
-        "jobstates-MAX_NUM_FORMS": "1000",
-    }
-    for i, row in enumerate(rows):
-        data[f"jobstates-{i}-id"] = str(row.pk)
-        if row.task_key not in disabled_keys:
-            data[f"jobstates-{i}-enabled"] = "on"
+    """Build the jobstate formset POST from the current rows (ordered like the formset), each
+    frequency as it stands. A key in ``disabled_keys`` omits its checkbox (unchecked = off)."""
+    data = jobstate_formset_post()
+    for key in disabled_keys:
+        data.pop(f"jobstates-{_index_of(key)}-enabled")
     return data
+
+
+def _index_of(key: str) -> int:
+    """The formset row of ``key``: every registry job, in the database's ``task_key`` order, as the formset reads it."""
+    ScheduledJobState.objects.sync_registry()
+    rows = ScheduledJobState.objects.filter(task_key__in=list(JOBS_BY_KEY)).order_by("task_key")
+    return list(rows.values_list("task_key", flat=True)).index(key)
 
 
 def _settings_post(**overrides: str) -> dict[str, str]:
@@ -300,8 +298,7 @@ def describe_a_retired_job_key():
         assert response.status_code == 200
         html = response.content.decode()
         assert _RETIRED not in html
-        toggleable = sum(1 for job in SCHEDULED_JOBS if job.toggleable)
-        assert f'name="jobstates-TOTAL_FORMS" value="{toggleable}"' in html
+        assert f'name="jobstates-TOTAL_FORMS" value="{len(SCHEDULED_JOBS)}"' in html
 
     def it_saves_the_toggles_with_the_retired_state_row_present(client: Client):
         _superuser(client)
@@ -390,35 +387,130 @@ def describe_a_row_that_no_longer_exists():
 
 
 def describe_frequency_picker():
-    def _removal_index() -> int:
-        ScheduledJobState.objects.sync_registry()
-        toggleable = [job.key for job in SCHEDULED_JOBS if job.toggleable]
-        keys = list(
-            ScheduledJobState.objects.filter(task_key__in=toggleable)
-            .order_by("task_key")
-            .values_list("task_key", flat=True)
-        )
-        return keys.index("process_discord_removals")
+    def _options(html: str, key: str) -> list[tuple[str, bool]]:
+        """The (value, selected) options of ``key``'s frequency dropdown."""
+        select = re.search(rf'<select name="jobstates-{_index_of(key)}-cadence"[^>]*>(.*?)</select>', html, re.S)
+        assert select is not None, f"no frequency dropdown for {key}"
+        return [(value, bool(sel)) for value, sel in re.findall(r'<option value="([^"]*)"( selected)?>', select[1])]
 
-    def it_offers_daily_and_weekly_for_the_removal_job(client: Client):
+    def it_offers_every_job_its_frequencies_starting_at_its_own(client: Client):
         _superuser(client)
         html = client.get(URL).content.decode()
-        index = _removal_index()
+        for job in SCHEDULED_JOBS:
+            if job.cadence == Cadence.EXTERNAL:
+                continue
+            options = _options(html, job.key)
+            assert [value for value, _sel in options] == list(job.cadence_choices), job.key
+            assert [value for value, sel in options if sel] == [job.cadence], job.key
+
+    def it_labels_the_five_frequencies_as_the_ticket_names_them(client: Client):
+        _superuser(client)
+        html = client.get(URL).content.decode()
+        for label in (
+            "Every 15 minutes",
+            "Hourly",
+            "Daily (~6 AM PT)",
+            "Weekly (Mon ~6 AM PT)",
+            "Monthly (1st, ~6 AM PT)",
+        ):
+            assert f">{label}</option>" in html
+
+    def it_gives_the_always_on_jobs_a_dropdown_but_no_switch(client: Client):
+        _superuser(client)
+        html = client.get(URL).content.decode()
+        index = _index_of("bill_tabs")
         assert f'name="jobstates-{index}-cadence"' in html
-        assert '<option value="weekly" selected>Weekly (Mon ~6 AM PT)</option>' in html
-        assert '<option value="daily">Once daily (~6 AM PT)</option>' in html
+        assert f'name="jobstates-{index}-enabled"' not in html
 
-    def it_shows_a_fixed_schedule_as_text_for_other_jobs(client: Client):
+    def it_keeps_the_airtable_pull_on_its_own_schedule_with_no_dropdown(client: Client):
         _superuser(client)
         html = client.get(URL).content.decode()
-        assert len(re.findall(r'name="jobstates-\d+-cadence"', html)) == 1
+        assert f'name="jobstates-{_index_of("airtable_pull")}-cadence"' not in html
+        assert '<span class="pl-automation-schedule" data-schedule="airtable_pull">Nightly ~3 AM</span>' in html
 
     def it_saves_the_admins_pick(client: Client):
         _superuser(client)
-        client.post(URL, data=_settings_post(**{f"jobstates-{_removal_index()}-cadence": "daily"}))
+        client.post(URL, data=_settings_post(**{f"jobstates-{_index_of('process_discord_removals')}-cadence": "daily"}))
         assert ScheduledJobState.objects.get(task_key="process_discord_removals").cadence == "daily"
 
-    def it_refuses_a_frequency_the_job_does_not_offer(client: Client):
+    def it_saves_a_pick_for_an_always_on_job_without_pausing_it(client: Client):
         _superuser(client)
-        client.post(URL, data=_settings_post(**{f"jobstates-{_removal_index()}-cadence": "always"}))
+        response = client.post(URL, data=_settings_post(**{f"jobstates-{_index_of('bill_tabs')}-cadence": "hourly"}))
+        assert response.status_code == 302
+        row = ScheduledJobState.objects.get(task_key="bill_tabs")
+        assert (row.cadence, row.enabled) == ("hourly", True)
+
+    def it_saves_the_jobs_own_frequency_as_blank(client: Client):
+        ScheduledJobState.objects.sync_registry()
+        ScheduledJobState.objects.filter(task_key="sync_discord_guild_roles").update(cadence="hourly")
+        _superuser(client)
+        key = f"jobstates-{_index_of('sync_discord_guild_roles')}-cadence"
+        client.post(URL, data=_settings_post(**{key: "always"}))
+        assert ScheduledJobState.objects.get(task_key="sync_discord_guild_roles").cadence == ""
+
+    def it_leaves_every_default_unchanged_on_a_plain_save(client: Client):
+        _superuser(client)
+        client.post(URL, data=_settings_post())
+        assert ScheduledJobState.objects.cadences() == {}
+
+    def it_carries_the_existing_removals_pick_through_the_page(client: Client):
+        ScheduledJobState.objects.sync_registry()
+        ScheduledJobState.objects.filter(task_key="process_discord_removals").update(cadence="daily")
+        _superuser(client)
+        html = client.get(URL).content.decode()
+        assert ("daily", True) in _options(html, "process_discord_removals")
+        client.post(URL, data=_settings_post())
+        assert ScheduledJobState.objects.get(task_key="process_discord_removals").cadence == "daily"
+
+    @pytest.mark.parametrize("pick", ["yearly", "external", "<script>"])
+    def it_refuses_a_frequency_the_job_does_not_offer(client: Client, pick: str):
+        _superuser(client)
+        key = f"jobstates-{_index_of('process_discord_removals')}-cadence"
+        response = client.post(URL, data=_settings_post(**{key: pick}))
+        assert response.status_code == 200
+        assert "Select a valid choice" in response.content.decode()
         assert ScheduledJobState.objects.get(task_key="process_discord_removals").cadence == ""
+
+    def it_refuses_a_frequency_the_job_excludes(client: Client):
+        _superuser(client)
+        key = f"jobstates-{_index_of('send_class_reminders')}-cadence"
+        response = client.post(URL, data=_settings_post(**{key: "hourly"}))
+        assert response.status_code == 200
+        assert ScheduledJobState.objects.get(task_key="send_class_reminders").cadence == ""
+
+    def it_refuses_a_non_admin_pick(client: Client):
+        from django.contrib.auth.models import User
+
+        User.objects.create_user(username="plain", email="plain@x.com", password="p")
+        client.login(username="plain", password="p")
+        data = jobstate_formset_post()
+        data[f"jobstates-{_index_of('sync_discord_guild_roles')}-cadence"] = "hourly"
+        response = client.post(URL, data=data)
+        assert response.status_code == 403
+        assert ScheduledJobState.objects.get(task_key="sync_discord_guild_roles").cadence == ""
+
+    def describe_the_schedule_label():
+        def it_shows_the_jobs_own_label_at_its_own_frequency(client: Client):
+            _superuser(client)
+            html = client.get(URL).content.decode()
+            assert (
+                '<span class="pl-automation-schedule" data-schedule="send_staff_digests">Every 15 min (sends from 8 AM)</span>'
+                in html
+            )
+
+        def it_follows_the_chosen_frequency(client: Client):
+            _superuser(client)
+            client.post(
+                URL, data=_settings_post(**{f"jobstates-{_index_of('sync_discord_guild_roles')}-cadence": "hourly"})
+            )
+            html = client.get(URL).content.decode()
+            assert '<span class="pl-automation-schedule" data-schedule="sync_discord_guild_roles">Hourly</span>' in html
+
+        def it_keeps_the_saved_label_when_a_pick_is_refused(client: Client):
+            _superuser(client)
+            key = f"jobstates-{_index_of('sync_discord_guild_roles')}-cadence"
+            html = client.post(URL, data=_settings_post(**{key: "yearly"})).content.decode()
+            assert (
+                '<span class="pl-automation-schedule" data-schedule="sync_discord_guild_roles">Every 15 min</span>'
+                in html
+            )
