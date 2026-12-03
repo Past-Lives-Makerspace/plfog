@@ -8,14 +8,15 @@ Each due job is:
 - skipped if it's ``EXTERNAL`` (it has its own Render cron — e.g. ``airtable_pull``),
 - skipped if it's ``DAILY`` and it isn't ~6 AM Portland (UTC hour 13),
 - skipped if it's ``WEEKLY`` and it isn't Monday ~6 AM Portland (UTC weekday 0, hour 13),
-- skipped if it's ``DAILY``/``WEEKLY`` and already succeeded this window (the cron ticks ~4x
-  inside the qualifying hour, so without this each digest posts ~4 times — the dedup runs it
-  once per window while still letting a FAILED run retry in-window),
+- skipped if it's ``MONTHLY`` and it isn't the 1st ~6 AM Portland (UTC day 1, hour 13),
+- skipped if it's ``HOURLY``/``DAILY``/``WEEKLY``/``MONTHLY`` and already succeeded this window
+  (each window is one UTC hour, which the cron ticks ~4x, so without this each digest posts ~4
+  times — the dedup runs it once per window while still letting a FAILED run retry in-window),
 - skipped if an admin has paused it (``is_enabled`` is false),
 - otherwise run inside ``record_run`` (which writes a ScheduledTaskRun row) and its own
   try/except, so one failure cannot block the rest.
 
-A failed ALWAYS run alerts the Webmasters at once. A failed DAILY/WEEKLY run does not, because
+A failed ALWAYS or HOURLY run alerts the Webmasters at once. A failed DAILY/WEEKLY/MONTHLY run does not, because
 a later tick in the window retries it (#933): on each tick of the hour after the window
 (``ALERT_UTC_HOUR``), the jobs whose window it was alert if they failed and never recovered.
 The alert ledger lets one through per job per Pacific day, so the repeat ticks send nothing.
@@ -39,6 +40,7 @@ from core.healthchecks import HealthcheckRun, report_to_healthchecks
 from core.models import ScheduledJobState
 from core.scheduled_jobs import (
     SCHEDULED_JOBS,
+    WINDOWED_CADENCES,
     Cadence,
     Trigger,
     alert_unrecovered_failures,
@@ -49,7 +51,26 @@ from core.scheduled_jobs import (
 
 DAILY_UTC_HOUR = 13  # ~6 AM Portland
 WEEKLY_UTC_WEEKDAY = 0  # Monday (WEEKLY jobs run Mondays at DAILY_UTC_HOUR)
-ALERT_UTC_HOUR = DAILY_UTC_HOUR + 1  # a DAILY/WEEKLY failure no retry fixed alerts in this hour
+MONTHLY_UTC_DAY = 1  # the 1st (MONTHLY jobs run on it at DAILY_UTC_HOUR)
+ALERT_UTC_HOUR = DAILY_UTC_HOUR + 1  # a DAILY/WEEKLY/MONTHLY failure no retry fixed alerts in this hour
+# The windowed cadences whose failure waits for the window's end before alerting (#933). HOURLY
+# alerts at once, like ALWAYS: its window is every hour, so there is no quiet hour after it.
+HELD_ALERT_CADENCES = (Cadence.DAILY, Cadence.WEEKLY, Cadence.MONTHLY)
+
+
+def _outside_window(cadence: str, now: datetime) -> str:
+    """Why ``cadence`` does not run at ``now`` (the skip note), or ``""`` when ``now`` is in its window.
+
+    ALWAYS and HOURLY run on every tick (HOURLY once per hour, by the window dedup); the rest
+    qualify only in their UTC hour on their day.
+    """
+    if cadence == Cadence.DAILY and now.hour != DAILY_UTC_HOUR:
+        return f"daily, not {DAILY_UTC_HOUR}:xx UTC"
+    if cadence == Cadence.WEEKLY and (now.weekday() != WEEKLY_UTC_WEEKDAY or now.hour != DAILY_UTC_HOUR):
+        return f"weekly, not Monday {DAILY_UTC_HOUR}:xx UTC"
+    if cadence == Cadence.MONTHLY and (now.day != MONTHLY_UTC_DAY or now.hour != DAILY_UTC_HOUR):
+        return f"monthly, not the 1st {DAILY_UTC_HOUR}:xx UTC"
+    return ""
 
 
 class Command(BaseCommand):
@@ -73,17 +94,15 @@ class Command(BaseCommand):
             if cadence == Cadence.EXTERNAL:
                 # Runs from its own Render cron, which records around its own work.
                 continue
-            if cadence == Cadence.DAILY and now.hour != DAILY_UTC_HOUR:
-                self.stdout.write(f"  – {job.key} skipped (daily, not {DAILY_UTC_HOUR}:xx UTC)")
+            outside = _outside_window(cadence, now)
+            if outside:
+                self.stdout.write(f"  – {job.key} skipped ({outside})")
                 continue
-            if cadence == Cadence.WEEKLY and (now.weekday() != WEEKLY_UTC_WEEKDAY or now.hour != DAILY_UTC_HOUR):
-                self.stdout.write(f"  – {job.key} skipped (weekly, not Monday {DAILY_UTC_HOUR}:xx UTC)")
-                continue
-            # DAILY/WEEKLY jobs qualify for the whole DAILY_UTC_HOUR, but the cron ticks ~4x within
-            # it. Run each at most once per window: skip if it already succeeded since the top of
-            # this hour — which, given the hour gate above, is the start of today's / this Monday's
-            # window. ALWAYS jobs are exempt (they run every tick); a FAILED run still retries.
-            if cadence in (Cadence.DAILY, Cadence.WEEKLY) and has_succeeded_since(
+            # Windowed jobs qualify for a whole UTC hour, but the cron ticks ~4x within it. Run each
+            # at most once per window: skip if it already succeeded since the top of this hour —
+            # which, given the gates above, is the start of this hour's / today's / this Monday's /
+            # this month's window. ALWAYS jobs are exempt (they run every tick); a FAILED run still retries.
+            if cadence in WINDOWED_CADENCES and has_succeeded_since(
                 job.key, now.replace(minute=0, second=0, microsecond=0)
             ):
                 self.stdout.write(f"  – {job.key} skipped (already ran this window)")
@@ -92,9 +111,7 @@ class Command(BaseCommand):
                 self.stdout.write(f"  – {job.key} disabled")
                 continue
             try:
-                with record_run(
-                    job.key, trigger=Trigger.SCHEDULED, defer_alert=cadence in (Cadence.DAILY, Cadence.WEEKLY)
-                ):
+                with record_run(job.key, trigger=Trigger.SCHEDULED, defer_alert=cadence in HELD_ALERT_CADENCES):
                     call_command(job.command, stdout=self.stdout, stderr=self.stderr)
                 self.stdout.write(f"  ✓ {job.key}")
                 healthcheck.note(f"ok {job.key}")
@@ -118,6 +135,7 @@ class Command(BaseCommand):
             for job in SCHEDULED_JOBS
             if job.cadence_from(chosen) == Cadence.DAILY
             or (job.cadence_from(chosen) == Cadence.WEEKLY and now.weekday() == WEEKLY_UTC_WEEKDAY)
+            or (job.cadence_from(chosen) == Cadence.MONTHLY and now.day == MONTHLY_UTC_DAY)
         ]
         window_start = now.replace(hour=DAILY_UTC_HOUR, minute=0, second=0, microsecond=0)
         for key in alert_unrecovered_failures(window_keys, window_start, window_start + timedelta(hours=1)):

@@ -269,8 +269,134 @@ def describe_admin_chosen_frequency():
         assert "process_discord_removals" in _tasks_called(hour=13, day=5)
 
     def it_ignores_a_pick_the_job_does_not_offer():
-        ScheduledJobStateFactory(task_key="process_discord_removals", enabled=True, cadence="always")
+        ScheduledJobStateFactory(task_key="process_discord_removals", enabled=True, cadence="yearly")
         assert "process_discord_removals" not in _tasks_called(hour=9, day=1)
+        assert "process_discord_removals" in _tasks_called(hour=13, day=5)
+
+    def it_runs_an_always_on_job_at_the_admins_pick():
+        ScheduledJobStateFactory(task_key="sync_discord_guild_roles", enabled=True, cadence="daily")
+        assert "sync_discord_guild_roles" not in _tasks_called(hour=9, day=1)
+        assert "sync_discord_guild_roles" in _tasks_called(hour=13, day=1)
+
+
+def _called_at(moment: datetime) -> list[str]:
+    """Run the dispatcher at ``moment`` (any timezone-aware time) with ``call_command`` mocked."""
+    with (
+        patch("core.management.commands.run_scheduled_tasks.call_command") as cc,
+        patch("core.management.commands.run_scheduled_tasks.timezone.now", return_value=moment),
+    ):
+        call_command("run_scheduled_tasks")
+    return [c.args[0] for c in cc.call_args_list]
+
+
+def _boom_on(key: str):
+    """A ``call_command`` side effect that raises for ``key`` only."""
+
+    def run(cmd: str, *args, **kwargs) -> None:
+        if cmd == key:
+            raise RuntimeError("down")
+
+    return run
+
+
+def _ran(key: str, at: datetime, status: str = ScheduledTaskRun.Status.OK) -> None:
+    ScheduledTaskRunFactory(task_key=key, status=status, started_at=at)
+
+
+def describe_hourly_frequency():
+    KEY = "sync_discord_guild_roles"
+    TEN = datetime(2026, 1, 7, 10, 0, tzinfo=UTC)
+
+    @pytest.fixture(autouse=True)
+    def _hourly():
+        ScheduledJobStateFactory(task_key=KEY, enabled=True, cadence="hourly")
+
+    def it_runs_at_the_first_tick_of_any_hour():
+        assert KEY in _called_at(TEN + timedelta(minutes=0))
+
+    def it_runs_once_per_hour():
+        _ran(KEY, TEN + timedelta(minutes=1))
+        assert KEY not in _called_at(TEN + timedelta(minutes=45))
+        assert KEY in _called_at(TEN + timedelta(hours=1))
+
+    def it_retries_in_the_hour_after_a_failed_run():
+        _ran(KEY, TEN + timedelta(minutes=1), ScheduledTaskRun.Status.FAILED)
+        assert KEY in _called_at(TEN + timedelta(minutes=15))
+
+    def it_alerts_a_failed_hourly_run_at_once():
+        with (
+            patch(
+                "core.management.commands.run_scheduled_tasks.call_command",
+                side_effect=_boom_on(KEY),
+            ),
+            patch("core.management.commands.run_scheduled_tasks.timezone.now", return_value=TEN),
+            patch("core.scheduled_jobs.alert_webmasters") as alert,
+        ):
+            call_command("run_scheduled_tasks")
+        assert [c.args[0].task_key for c in alert.call_args_list] == [KEY]
+
+    def it_runs_in_each_utc_hour_of_the_fall_back_night():
+        # 2026-11-01: Pacific 1 AM happens twice, at 08:00 and 09:00 UTC. The window is the UTC
+        # hour, so each runs once, and neither blocks the other.
+        first = datetime(2026, 11, 1, 8, 5, tzinfo=UTC)
+        assert KEY in _called_at(first)
+        _ran(KEY, first)
+        assert KEY not in _called_at(first + timedelta(minutes=30))
+        assert KEY in _called_at(datetime(2026, 11, 1, 9, 5, tzinfo=UTC))
+
+
+def describe_monthly_frequency():
+    KEY = "sync_all_sources"
+    FIRST = datetime(2026, 2, 1, 13, 0, tzinfo=UTC)
+
+    @pytest.fixture(autouse=True)
+    def _monthly():
+        ScheduledJobStateFactory(task_key=KEY, enabled=True, cadence="monthly")
+
+    def it_runs_on_the_1st_at_1300_utc():
+        assert KEY in _called_at(FIRST)
+
+    def it_skips_every_other_day_and_hour():
+        assert KEY not in _called_at(FIRST + timedelta(days=1))  # the 2nd, 13:00
+        assert KEY not in _called_at(FIRST - timedelta(hours=1))  # the 1st, 12:00
+        assert KEY not in _called_at(FIRST + timedelta(hours=1))  # the 1st, 14:00
+
+    def it_reads_the_1st_in_utc_not_pacific():
+        # 13:00 UTC on Jan 31 is 5 AM Pacific Jan 31; 13:00 UTC Feb 1 is 5 AM Pacific Feb 1.
+        assert KEY not in _called_at(FIRST - timedelta(days=1))
+        # A Pacific timestamp for the 1st at 5 AM is the same window.
+        from zoneinfo import ZoneInfo
+
+        assert KEY in _called_at(datetime(2026, 2, 1, 5, 30, tzinfo=ZoneInfo("America/Los_Angeles")).astimezone(UTC))
+
+    def it_runs_once_per_window():
+        _ran(KEY, FIRST + timedelta(minutes=2))
+        assert KEY not in _called_at(FIRST + timedelta(minutes=45))
+
+    def it_retries_in_the_window_after_a_failed_run():
+        _ran(KEY, FIRST + timedelta(minutes=2), ScheduledTaskRun.Status.FAILED)
+        assert KEY in _called_at(FIRST + timedelta(minutes=15))
+
+    def it_holds_a_failed_run_alert_for_the_hour_after_the_window():
+        with (
+            patch(
+                "core.management.commands.run_scheduled_tasks.call_command",
+                side_effect=_boom_on(KEY),
+            ),
+            patch("core.management.commands.run_scheduled_tasks.timezone.now", return_value=FIRST),
+            patch("core.scheduled_jobs.alert_webmasters") as alert,
+        ):
+            call_command("run_scheduled_tasks")
+        assert alert.call_args_list == []
+        with patch("core.scheduled_jobs.alert_webmasters") as alert:
+            _called_at(FIRST + timedelta(hours=1))
+        assert [c.args[0].task_key for c in alert.call_args_list] == [KEY]
+
+    def it_does_not_alert_after_the_window_on_another_day():
+        _ran(KEY, FIRST + timedelta(days=1), ScheduledTaskRun.Status.FAILED)
+        with patch("core.scheduled_jobs.alert_webmasters") as alert:
+            _called_at(FIRST + timedelta(days=1, hours=1))
+        assert alert.call_args_list == []
 
 
 def describe_healthchecks_reporting():

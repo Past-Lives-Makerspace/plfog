@@ -1,0 +1,9 @@
+bump = "minor"
+audience = ["admins"]
+date = "2026-12-03"
+title = "Pick how often each automation runs"
+changes = [
+  "Every automation in Automations now has a frequency menu: every 15 minutes, hourly, daily, weekly or monthly on the 1st.",
+  "Each one starts at the frequency it runs at today, so nothing changes until you pick.",
+  "A few automations leave out a frequency they cannot keep, such as reminders that must go out close to the class.",
+]
