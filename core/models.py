@@ -3823,6 +3823,22 @@ class FeatureSwitch(models.Model):
     def __str__(self) -> str:
         return f"{self.feature_key} ({self.get_state_display()})"
 
+    def save_change(self, *, by: Any, previous_state: str) -> None:
+        """Save an admin's edit of this switch, stamping ``updated_by`` with ``by``.
+
+        A state change also logs a Feature switched activity row naming the state it left,
+        because the stamp alone is overwritten by whoever flips the feature next.
+        """
+        self.updated_by = by
+        self.save()
+        if self.state != previous_state:
+            SiteActivity.log(
+                SiteActivity.Kind.FEATURE_SWITCHED,
+                actor=by,
+                target=self,
+                payload={"from": previous_state, "to": self.state},
+            )
+
     @property
     def activity_url(self) -> str:
         """Where a feature switched line links: Manage Features."""
@@ -3835,8 +3851,7 @@ class FeatureSwitch(models.Model):
         feature = FEATURES_BY_KEY.get(self.feature_key)
         name = feature.name if feature is not None else self.feature_key
         labels = dict(FeatureState.choices)
-        before = labels.get(activity.payload.get("from", ""), activity.payload.get("from", ""))
-        after = labels.get(activity.payload.get("to", ""), activity.payload.get("to", ""))
+        before, after = labels[activity.payload["from"]], labels[activity.payload["to"]]
         return ActivityLine(headline=f"{name} switched from {before} to {after}")
 
     def describe_activity_log(self, activity: SiteActivity) -> ActivityLine:

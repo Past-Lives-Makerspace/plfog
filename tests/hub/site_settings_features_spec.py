@@ -197,10 +197,12 @@ def describe_the_feature_switched_activity_row():
         assert row.target.activity_url == URL
         assert row.target.describe_activity_log(row).headline == "Spaces switched from On to Coming soon"
 
-    def it_falls_back_to_the_key_and_raw_states_for_a_retired_feature():
+    def it_names_a_retired_feature_by_its_key():
         switch = FeatureSwitch.objects.create(feature_key="retired_thing", state=FeatureState.ON)
-        row = SiteActivity.log(SiteActivity.Kind.FEATURE_SWITCHED, target=switch, payload={"from": "x", "to": "on"})
-        assert row.line.headline == "retired_thing switched from x to On"
+        switch.state = FeatureState.HIDDEN
+        switch.save_change(by=None, previous_state=FeatureState.ON)
+        row = SiteActivity.objects.get(kind=SiteActivity.Kind.FEATURE_SWITCHED)
+        assert row.line.headline == "retired_thing switched from On to Hidden"
 
 
 def describe_when_the_formset_is_not_posted():

@@ -49,7 +49,6 @@ from core.models import (
     FeedbackRequest,
     HeroCropMixin,
     QueuedDiscordMessage,
-    SiteActivity,
     SiteConfiguration,
 )
 from hub.permission_setup_views import page_setups
@@ -10415,23 +10414,11 @@ def _unmatched_row_errors(formset: Any, key_field: str) -> list[str]:
 
 
 def _save_feature_formset(formset: Any, user: User) -> None:
-    """Save a valid Features formset, stamping ``updated_by`` on each changed row so it records
-    who turned a feature off: the question somebody always asks afterwards.
-
-    A state change also writes a Feature switched activity row naming the state it left, because
-    the stamp alone is overwritten by whoever turns the feature back on.
-    """
-    before = {form.instance.pk: form.initial.get("state") for form in formset.initial_forms}
+    """Save a valid Features formset through :meth:`FeatureSwitch.save_change`, which stamps who
+    changed each row and logs a state change: the question somebody always asks afterwards."""
+    previous = {form.instance.pk: form.initial["state"] for form in formset.initial_forms}
     for row in formset.save(commit=False):
-        row.updated_by = user
-        row.save()
-        if before.get(row.pk) != row.state:
-            SiteActivity.log(
-                SiteActivity.Kind.FEATURE_SWITCHED,
-                actor=user,
-                target=row,
-                payload={"from": before.get(row.pk), "to": row.state},
-            )
+        row.save_change(by=user, previous_state=previous[row.pk])
 
 
 def _build_automation_rows(formset: Any) -> list[dict[str, Any]]:
