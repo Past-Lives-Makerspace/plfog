@@ -24,7 +24,7 @@ local SQLite and proves nothing.
     DATABASE_URL="$PROD_DATABASE_URL" .venv/bin/python manage.py shell -c "..."
 
 From `core.models.FeedbackRequest` (`pk`): `subject`, `message`, `status`, `github_issue_url`,
-`status_changed_at`, the sender's first name, and every `comments` row (with its `photos` count). A request
+`status_changed_at`, and every `comments` row (with its `photos` count). A request
 already answered with the same news gets nothing new: say so and stop.
 
 Then find the work: the issue in `github_issue_url`, or a fragment that lists the request
@@ -49,10 +49,10 @@ Not planned, Not a bug and Backlog are Felix's calls. Never pick them on your ow
 
 ## 3. Write one sentence
 
-A greeting with their first name, then the verdict and where to go, in Felix's voice as
+The verdict and where to go, never the sender's name (Felix finds it creepy), in Felix's voice as
 `~/Code/plfog/felix-persona.md` (a local file, not in the repo) describes it (read it first). What each verdict says:
 
-- **Live:** the path by its real labels, the way the page says them. "yo Priya its live!! go to Teaching
+- **Live:** the path by its real labels, the way the page says them. "its live!! go to Teaching
   then My Classes and hit Email Students"
 - **Building or Planned:** what is coming in the member's words, never a date. **Backlog:** that it is
   on the list for later, never a date.

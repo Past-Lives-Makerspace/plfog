@@ -24,7 +24,7 @@ it prints the host first). Use `FeedbackRequest.objects.open().with_thread()` fr
 requests named. That covers every request not closed, plus closed ones the sender has replied to since.
 
 For each, collect `pk`, `category`, `status`, `subject`, `message`, `github_issue_url`, `created_at`, the
-sender's first name, every comment (author, date, body, photo count) and the request's own photo count.
+every comment (author, date, body, photo count) and the request's own photo count.
 
 Skip one whose last word is already Felix's and whose status is past Received: it is waiting on work,
 not on triage. List it in the report as "waiting on #N" and move on. A sender reply since
@@ -69,7 +69,7 @@ production, which status the member sees.
 
 Put the drafted reply in each option's `preview`, exactly as it would be sent, with its character count
 under it. The reply follows `~/Code/plfog/felix-persona.md` (a local file, not in the repo): read it before writing
-any. Hard rules: 160 characters at most, the sender's first name, buttons and tabs named exactly as the
+any. Hard rules: 160 characters at most, never the sender's name (Felix finds it creepy), buttons and tabs named exactly as the
 page labels them, and every clause true. If the route is Build now or File only, the reply does not
 promise a date.
 
