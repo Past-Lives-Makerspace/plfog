@@ -1,0 +1,8 @@
+bump = "patch"
+audience = ["admins"]
+date = "2026-12-03"
+title = "Discord pings start fresh when turned back on"
+changes = [
+  "Turning Discord pings to Spotlight back on in Automations now picks up only pings posted from that moment, instead of every ping sent while it was off.",
+  "Messages already waiting for review stay where they are.",
+]
