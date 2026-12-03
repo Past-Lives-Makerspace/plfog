@@ -383,8 +383,8 @@ def _move(
 
     A visitor's move onto a tour whose guide confirms first (#1408) becomes a request, as a new
     website booking does in :func:`book_tour`: it holds its seats, the visitor and the guide get the
-    request emails, the guide it left hears it moved away, and its lapse is queued for the confirm
-    by time. Staff moves stay booked.
+    request emails, the guide it left hears it moved away, and its hand off is queued for the confirm
+    by time, counted from the move (``requested_at``, #1409). Staff moves stay booked.
     """
     if staff:
         tour = open_tour_at(guide, starts_at, lock=True, now=now, staff=True, moving=locked)
@@ -414,8 +414,10 @@ def _move(
         locked.drop_trade()
         changed += list(TourBooking.TRADE_FIELDS)
     if request:
+        # The request is made now (#1409): its guide has 48 hours from the move, at most until 24 before.
         locked.status = TourBooking.Status.PENDING
-        changed.append("status")
+        locked.requested_at = now
+        changed += ["status", "requested_at"]
     locked.save(update_fields=changed)
     log_tour_change(locked, signals.MOVED, previous_starts_at=previous_starts_at)
     _after_commit(

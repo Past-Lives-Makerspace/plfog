@@ -41,6 +41,7 @@ from tours.booking import (
     lapse_request,
     reschedule_tour,
 )
+from tours.tasks import lapse_tour_request
 from tours.models import TourBooking, TourGuideSettings, TourHours, TourLapse, TourPriorityHours
 
 pytestmark = pytest.mark.django_db
@@ -589,3 +590,45 @@ def describe_the_visitor_pages():
         assert _key(other, 17) in html and _key(gina, 17) not in html
         control = Client(HTTP_HOST=HOST).get(reverse("tours_public:reschedule", args=[theirs.self_serve_token]) + path)
         assert _key(gina, 17) in control.content.decode()
+
+
+def describe_a_visitors_move_onto_a_confirm_first_guide():
+    """#1414 made such a move a request; its clock starts at the move (#1409)."""
+
+    @pytest.fixture
+    def mine(first: Member, alex: Member) -> TourBooking:
+        _hours(alex, WEDNESDAY)
+        return TourBookingFactory(guide=alex, starts_at=local(WEDNESDAY, 16), visitor_email=SAM, visitor_name="Sam R")
+
+    def _queued(booking: TourBooking) -> list[Any]:
+        return [
+            result
+            for result in lapse_tour_request.get_backend().results
+            if result.task.func is lapse_tour_request.func and result.args == [booking.pk]
+        ]
+
+    def it_gives_the_guide_48_hours_from_the_move(
+        mine: TourBooking, first: Member, settings: Any, django_capture_on_commit_callbacks: Any
+    ):
+        settings.TASKS = {"default": {"BACKEND": "django.tasks.backends.dummy.DummyBackend"}}
+        lapse_tour_request.get_backend().clear()
+        with django_capture_on_commit_callbacks(execute=True):
+            moved = reschedule_tour(mine, guide=first, starts_at=local(SATURDAY, 16), now=NOW)
+        moved.refresh_from_db()
+        assert (moved.status, moved.guide, moved.requested_at) == (TourBooking.Status.PENDING, first, NOW)
+        assert moved.confirm_by == NOW.astimezone(UTC) + timedelta(hours=48)
+        (queued,) = _queued(moved)
+        assert queued.task.run_after == moved.confirm_by
+
+    def it_stops_24_hours_before_a_tour_sooner_than_that(
+        mine: TourBooking, first: Member, settings: Any, django_capture_on_commit_callbacks: Any
+    ):
+        settings.TASKS = {"default": {"BACKEND": "django.tasks.backends.dummy.DummyBackend"}}
+        lapse_tour_request.get_backend().clear()
+        with django_capture_on_commit_callbacks(execute=True):
+            moved = reschedule_tour(mine, guide=first, starts_at=local(WEDNESDAY, 17), now=NOW)
+        moved.refresh_from_db()
+        assert moved.requested_at == NOW
+        assert moved.confirm_by == local(WEDNESDAY, 17).astimezone(UTC) - timedelta(hours=24)
+        (queued,) = _queued(moved)
+        assert queued.task.run_after == moved.confirm_by
