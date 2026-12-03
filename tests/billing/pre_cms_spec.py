@@ -22,7 +22,7 @@ from billing.reconciliation import (
     RecipientKind,
     ReconciliationResult,
     build_reconciliation,
-    owed_lines,
+    owed_shares,
     registration_payouts,
     result_from_snapshot,
     stream_reconciliation_csv,
@@ -172,7 +172,7 @@ def describe_reconciliation():
         assert result.producers_total_cents == 0
         assert result.pl_total_cents == 0
         assert not any(result.groups[kind] for kind in RecipientKind)
-        assert owed_lines(result) == []
+        assert owed_shares(result) == []
 
     def it_counts_only_the_plfog_paid_signup_on_a_mixed_imported_class():
         instructor = _instructor()
@@ -185,7 +185,7 @@ def describe_reconciliation():
         assert (result.pre_cms_count, result.pre_cms_total_cents) == (1, 10000)
         row = _instructor_row(result, instructor)
         assert (row.total_cents, row.transaction_count, row.owed_now_cents) == (3500, 1, 3500)
-        assert [(line.source_pk) for line in owed_lines(result)] == [new.pk]
+        assert [line.source_pk for line, _key in owed_shares(result)] == [new.pk]
 
     def it_badges_a_recorded_payout_on_an_imported_signup_not_owed():
         instructor = _instructor()
@@ -210,11 +210,12 @@ def describe_reconciliation():
         new = _signup(offering, imported=False, paid_at=NOW - timedelta(days=40), payer="New")
         result = build_reconciliation(window=OCTOBER, adjustments={})
         assert [line.source_pk for line in result.due_earlier_lines] == [new.pk]
-        assert old.pk not in {line.source_pk for line in owed_lines(result)}
+        assert old.pk not in {line.source_pk for line, _key in owed_shares(result)}
 
     def it_gives_transaction_detail_the_same_not_owed_state():
         reg = _signup(_offering(_instructor()), imported=True)
-        assert registration_payouts([reg.pk])[reg.pk].state == LineState.PRE_CMS
+        [part] = registration_payouts([reg.pk])[reg.pk]
+        assert part.payout.state == LineState.PRE_CMS
 
     def describe_scoped_reports():
         def it_gives_the_instructor_no_share_of_an_imported_signup():
@@ -279,12 +280,14 @@ def describe_reconciliation_pages():
         admin = _admin(client)
         row = _owed_row(reg, paid_by_hand_at=NOW - timedelta(days=1), paid_by_hand_by=User.objects.get())
         before = _frozen(row)
-        response = admin.post(reverse("billing_reconciliation_undo_paid", args=["class", reg.pk]))
+        response = admin.post(
+            reverse("billing_reconciliation_undo_paid", args=["class", reg.pk]), {"payee": row.payee_id}
+        )
         assert response.status_code == 204
         assert "not owed" in response.headers["HX-Trigger"]
         assert _frozen(row) == before
         with pytest.raises(ShareNotOwedError):
-            payouts.undo_paid_by_hand("class", reg.pk)
+            payouts.undo_paid_by_hand("class", reg.pk, row.payee_id)
         assert _frozen(row) == before
 
     def it_lists_the_imported_signup_and_its_subtotal_on_the_print_view(client: Client):
@@ -396,9 +399,9 @@ def describe_run_payouts():
 
     def it_refuses_to_mark_an_imported_share_paid_by_hand():
         reg = _signup(_offering(_instructor()), imported=True)
-        _owed_row(reg)
+        row = _owed_row(reg)
         with pytest.raises(ShareNotOwedError):
-            payouts.mark_paid_by_hand([("class", reg.pk)], by=None, now=NOW)
+            payouts.mark_paid_by_hand([("class", reg.pk, row.payee_id)], by=None, now=NOW)
         assert Payout.objects.get(registration=reg).paid_by_hand_at is None
 
 

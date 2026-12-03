@@ -15,7 +15,7 @@ setup (the badge) the first time every required step is done.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
 from django.urls import reverse
@@ -90,6 +90,9 @@ class SetupFacts:
     #: A done step's own line ("rjames@pastlives.space"), shown after "Done ·".
     notes: dict[str, str] = field(default_factory=dict)
     stats: tuple[SetupStat, ...] = ()
+    #: A step's bullets worded for this member, in place of the spec's ``how`` (Tour Guide's
+    #: reading step names the guide's own Confirm First or Confirm Automatically, #1408).
+    how: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -372,7 +375,8 @@ class SetupState:
 def _step_views(spec: PermissionSetupSpec, row: PermissionSetup, facts: SetupFacts) -> tuple[StepView, ...]:
     views: list[StepView] = []
     opened = False
-    for number, step in enumerate(spec.steps, start=1):
+    for number, spec_step in enumerate(spec.steps, start=1):
+        step = replace(spec_step, how=facts.how[spec_step.key]) if spec_step.key in facts.how else spec_step
         unavailable = step.key in facts.unavailable
         done = not unavailable and (step.key in row.read_steps if step.got_it else step.key in facts.done)
         skipped = not done and not unavailable and step.optional and step.key in row.skipped_steps

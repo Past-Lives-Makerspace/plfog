@@ -294,14 +294,26 @@ _VISITOR_EMAILS: dict[str, tuple[str, str]] = {
 _NO_INVITE: frozenset[str] = frozenset({signals.REQUESTED, signals.DECLINED, signals.LAPSED})
 
 
-def send_visitor_email(booking: TourBooking, change: str, *, was_request: bool = False, **extra: Any) -> None:
+def send_visitor_email(
+    booking: TourBooking, change: str, *, was_request: bool = False, retract: bool = False, **extra: Any
+) -> None:
     """Email the visitor that their tour was requested, booked, confirmed, moved, declined or cancelled.
 
     Every one but a request, its decline, and a request's cancel (``was_request``) carries the calendar invite.
+    ``retract`` (#1408: a booked tour the visitor moved onto a Confirm First guide's time, now a request)
+    attaches a ``METHOD:CANCEL`` in its place, so the old time leaves their calendar; the move raised the
+    SEQUENCE, and the confirm raises it again, so the confirmed invite always outranks the retraction.
     """
     template, subject = _VISITOR_EMAILS[change]
     cancelled = change == signals.CANCELLED
     invite = change not in _NO_INVITE and not was_request
+    attachments: list[tuple[str, str | bytes, str]]
+    if invite:
+        attachments = [_ics_attachment(booking, cancelled=cancelled)]
+    elif retract:
+        attachments = [_ics_attachment(booking, cancelled=True)]
+    else:
+        attachments = []
     emit_with_email_shell(
         VISITOR_EVENT,
         target=booking,
@@ -310,7 +322,7 @@ def send_visitor_email(booking: TourBooking, change: str, *, was_request: bool =
         text_template=f"tours/emails/{template}.txt",
         html_template=f"tours/emails/{template}.html",
         template_context=visitor_context(booking, was_request=was_request, **extra),
-        attachments=[_ics_attachment(booking, cancelled=cancelled)] if invite else [],
+        attachments=attachments,
         email_to=booking.visitor_email,
         period=f"tour:{booking.pk}:{change}:{booking.sequence}",
         recipient_user_ids=set(),
@@ -563,6 +575,7 @@ def announce(
             booking,
             change,
             was_request=was_request,
+            retract=change == signals.REQUESTED and previous_starts_at is not None,
             previous_when=when_label(previous_starts_at) if previous_starts_at else "",
             staff_message=staff_message,
             by_staff=actor is not None,
@@ -581,6 +594,9 @@ def announce(
         _tell_guide_staff_cancelled(booking, actor, staff_message)
         return
     if change in (signals.BOOKED, signals.REQUESTED):
+        # A visitor's move onto a Confirm First guide's tour is a request (#1408): the guide it left hears it moved.
+        if previous_guide is not None and previous_guide.pk != booking.guide_id:
+            tell_guide_changed(booking, previous_guide, signals.MOVED, previous_starts_at=previous_starts_at)
         tell_guide_booked(booking, booking.guide, shared_with=shared_with)
         return
     if change == signals.CANCELLED:

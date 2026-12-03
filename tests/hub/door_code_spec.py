@@ -24,8 +24,8 @@ from django.utils import timezone
 
 from core.models import SiteConfiguration
 from hub.door_code import BLANK_MESSAGE, DoorCodeView
-from membership.models import Member
-from tests.membership.factories import GuildFactory, MembershipPlanFactory
+from membership.models import AnnouncementDraft, Member
+from tests.membership.factories import AnnouncementDraftFactory, GuildFactory, MembershipPlanFactory
 
 pytestmark = pytest.mark.django_db
 
@@ -413,13 +413,16 @@ def describe_saving_a_new_code():
         response = client.post(SAVE, {"door_code": FAKE_CODE})
 
         assert response.status_code == 302
-        assert response["Location"] == MY_HOME
+        # A changed code lands on its drafted announcement (#1416).
+        assert response["Location"] == reverse("hub_compose_resume", args=[AnnouncementDraft.objects.get().pk])
         config = SiteConfiguration.load()
         assert config.door_code == FAKE_CODE
         assert config.door_code_changed_by == admin
         assert config.door_code_changed_at is not None
         assert config.door_code_changed_at >= before
-        assert [str(m) for m in get_messages(response.wsgi_request)] == ["Door code saved. Members see it now."]
+        assert [str(m) for m in get_messages(response.wsgi_request)] == [
+            "Door code saved. Members see it now. This is its announcement to every member: preview it, then send."
+        ]
 
         member_client = Client()
         _login(member_client, "doorreader")
@@ -598,3 +601,95 @@ def describe_door_code_view_read_model():
 
     def it_is_always_shown_to_admins():
         assert DoorCodeView(code="", changed_at=None, can_change=True).is_shown is True
+
+
+def describe_the_drafted_announcement():
+    """#1416: a changed door code drafts its announcement to every member and opens it in the composer."""
+
+    def it_drafts_one_unsent_site_announcement_with_the_defaults_and_opens_it(client: Client):
+        _set_code("1111#")
+        admin = _admin(client)
+
+        response = client.post(SAVE, {"door_code": FAKE_CODE})
+
+        draft = AnnouncementDraft.objects.get()
+        assert response["Location"] == reverse("hub_compose_resume", args=[draft.pk])
+        assert (draft.sent_at, draft.send_requested_at) == (None, None)
+        assert draft.author == admin
+        assert draft.audience == AnnouncementDraft.Audience.SITE
+        assert draft.kind == AnnouncementDraft.Kind.EMAIL
+        assert draft.title == "Urgent: New Door Code Changed"
+        assert draft.written_subject == "New Door Code Changed"
+        assert draft.code == FAKE_CODE
+        assert (draft.mark_as_urgent, draft.include_never_logged_in) == (True, True)
+        assert (draft.send_email, draft.push_enabled, draft.discord_enabled) == (True, True, False)
+        assert draft.body == (
+            "<p>The door code changed. The new door code is <strong>4242#</strong>.</p>"
+            "<p>The current door code is always on the Door Code card on Home.</p>"
+        )
+
+    def it_opens_the_draft_in_the_composer(client: Client):
+        _admin(client)
+        response = client.post(SAVE, {"door_code": FAKE_CODE}, follow=True)
+        draft = AnnouncementDraft.objects.get()
+        assert f'name="draft_pk" value="{draft.pk}"' in response.content.decode()
+
+    def it_escapes_the_code_in_the_message(client: Client):
+        _admin(client)
+        client.post(SAVE, {"door_code": "<b>12&3"})
+        assert "<strong>&lt;b&gt;12&amp;3</strong>" in AnnouncementDraft.objects.get().body
+
+    def it_updates_the_waiting_draft_when_another_new_code_is_saved(client: Client):
+        _admin(client)
+        client.post(SAVE, {"door_code": "1111#"})
+        first = AnnouncementDraft.objects.get()
+        other = Client()
+        second_admin = _admin(other, "dooradmin2", "Quibble Admin")
+
+        response = other.post(SAVE, {"door_code": FAKE_CODE})
+
+        draft = AnnouncementDraft.objects.get()
+        assert draft.pk == first.pk
+        assert response["Location"] == reverse("hub_compose_resume", args=[draft.pk])
+        assert draft.code == FAKE_CODE
+        assert "<strong>4242#</strong>" in draft.body
+        assert "1111#" not in draft.body
+        assert draft.author == second_admin
+        assert [str(m) for m in get_messages(response.wsgi_request)] == [
+            "Door code saved. Members see it now. This is its announcement to every member: preview it, then send."
+        ]
+
+    @pytest.mark.parametrize("trait", ["queued", "sent"])
+    def it_drafts_a_new_one_once_the_last_is_queued_or_sent(client: Client, trait: str):
+        _admin(client)
+        gone = AnnouncementDraftFactory(code="1111#", **{trait: True})
+
+        client.post(SAVE, {"door_code": FAKE_CODE})
+
+        new = AnnouncementDraft.objects.exclude(pk=gone.pk).get()
+        assert new.code == FAKE_CODE
+        gone.refresh_from_db()
+        assert gone.code == "1111#"
+
+    def it_leaves_other_unsent_drafts_alone(client: Client):
+        _admin(client)
+        other = AnnouncementDraftFactory()
+        client.post(SAVE, {"door_code": FAKE_CODE})
+        other.refresh_from_db()
+        assert other.code == ""
+        assert AnnouncementDraft.objects.exclude(pk=other.pk).get().code == FAKE_CODE
+
+    def it_drafts_nothing_and_stays_home_for_the_code_already_stored(client: Client):
+        _set_code()
+        _admin(client)
+
+        response = client.post(SAVE, {"door_code": FAKE_CODE})
+
+        assert response["Location"] == MY_HOME
+        assert not AnnouncementDraft.objects.exists()
+        assert [str(m) for m in get_messages(response.wsgi_request)] == ["Door code saved. Members see it now."]
+
+    def it_drafts_nothing_for_a_refused_code(client: Client):
+        _admin(client)
+        client.post(SAVE, {"door_code": "   "})
+        assert not AnnouncementDraft.objects.exists()

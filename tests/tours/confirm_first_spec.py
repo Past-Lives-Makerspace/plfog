@@ -1,8 +1,7 @@
 """Confirm First (#1166): a guide's bookings wait as requests holding their seats until they confirm or decline.
 
-No guide can choose it since #1309 (the My Hours card is gone); the request machinery stays for the
-No preference pool (#1255) behind Tour Settings' ``guides_share_hours``, so these specs set the
-mode on the row directly.
+A guide picks it on My Hours' Confirming Bookings card (#1408, ``confirm_mode_card_spec.py``); these
+specs set the mode on the row directly.
 """
 
 from __future__ import annotations
@@ -123,7 +122,8 @@ def describe_the_tour_guide_permission_email():
     def it_describes_the_choice():
         # permission_grants_spec holds that the email carries this line word for word.
         how = AdminCapability.GUIDES[AdminCapability.Capability.TOUR_GUIDE].how
-        assert "confirmed automatically, so there is nothing to confirm" in how and "Confirm First" not in how
+        assert "confirmed at once, unless you pick Confirm First on My Hours" in how
+        assert "nothing to confirm" not in how
 
 
 def describe_booking_a_guide_who_confirms_first():

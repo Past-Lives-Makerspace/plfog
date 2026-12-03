@@ -378,6 +378,23 @@ def describe_HoursEdit():
             dated = HoursEdit(person, None, _key(day=day, start=9, end=11), TourOffer(60, 4)).problems()
             assert dated[TOURS]["__all__"][0].startswith(f"These hours overlap your tours on {day:%a, %b} {day.day}")
 
+        def it_lets_weekly_tours_stand_over_tour_hours_on_a_date_already_gone():
+            # Feedback #51 (#1418): a past Sunday blocked weekly Sundays, and My Hours hides it.
+            person = make_guide()
+            gone = _next(6, weeks=-2)
+            TourHoursFactory(guide=person, date=gone, weekday=6, start_time=time(11), end_time=time(20))
+            assert HoursEdit(person, None, _key(weekday=6, start=10, end=20), TourOffer(60, 4)).problems() == {}
+
+        def it_still_refuses_weekly_tours_over_tour_hours_dated_today_or_later():
+            person = make_guide()
+            today = timezone.localdate()
+            TourHoursFactory(guide=person, date=today, weekday=today.weekday(), start_time=time(11), end_time=time(20))
+            ahead = _next(today.weekday())
+            TourHoursFactory(guide=person, date=ahead, weekday=ahead.weekday(), start_time=time(9), end_time=time(10))
+            key = _key(weekday=today.weekday(), start=9, end=20)
+            clashes = HoursEdit(person, None, key, TourOffer(60, 4)).problems()[TOURS]["__all__"]
+            assert len(clashes) == 2
+
         def it_puts_a_kind_rows_own_problems_under_it():
             person, owner = _orientor()
             problems = HoursEdit(

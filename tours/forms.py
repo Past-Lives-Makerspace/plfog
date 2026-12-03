@@ -331,6 +331,31 @@ class TourNoticeForm(forms.ModelForm):
         )
 
 
+class TourConfirmModeForm(forms.ModelForm):
+    """My Hours' Confirming Bookings card (#1408): Confirm Automatically or Confirm First.
+
+    Two radio choices, each with its one line from :attr:`TourGuideSettings.MODE_SUMMARIES`. Confirm
+    First makes a website booking a request until the guide confirms or declines it; the kiosk
+    always books at once.
+    """
+
+    class Meta:
+        model = TourGuideSettings
+        fields = ("confirm_mode",)
+        widgets = {"confirm_mode": forms.RadioSelect}
+        labels = {"confirm_mode": "Confirming bookings"}
+        help_texts = {
+            "confirm_mode": (
+                "Applies to bookings on the website. Bookings at the front desk kiosk are always confirmed at once."
+            )
+        }
+
+    @property
+    def choice_hints(self) -> dict[str, str]:
+        """One line per choice for ``components/radio_group.html``, keyed by the choice's value."""
+        return {str(mode): line for mode, line in TourGuideSettings.MODE_SUMMARIES.items()}
+
+
 class StaffRescheduleForm(StaffTourMessageForm):
     """The staff reschedule's confirm (#949): the tour picked (an ``OpenTour.key``) and the optional note."""
 

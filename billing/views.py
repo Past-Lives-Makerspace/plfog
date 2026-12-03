@@ -1265,16 +1265,28 @@ def _reconciliation_refresh(message: str, toast_type: str) -> HttpResponse:
     return response
 
 
+def _posted_payee(request: HttpRequest) -> int | None:
+    """The member pk a line's Mark paid or Undo posts as ``payee`` (#780), or None when missing or not a number."""
+    raw = request.POST.get("payee", "")
+    return int(raw) if raw.isdigit() else None
+
+
 @fog_admin_required
 @require_POST
 def reconciliation_mark_paid(request: HttpRequest, source_kind: str, source_pk: int) -> HttpResponse:
-    """Mark one Transaction Detail line's Owed now share paid by hand (#1249) -> 204 + toast + refresh."""
+    """Mark one Owed now share of a Transaction Detail line paid by hand (#1249) -> 204 + toast + refresh.
+
+    The posted ``payee`` names whose share: a class's instructors each have one (#780).
+    """
     from billing.payouts import ShareNotOwedError, mark_paid_by_hand
 
     if source_kind not in _PAID_BY_HAND_LINE_KINDS:
         raise Http404
+    payee_pk = _posted_payee(request)
+    if payee_pk is None:
+        return HttpResponse("Malformed payee.", status=400)
     try:
-        mark_paid_by_hand([(source_kind, source_pk)], by=request.user)
+        mark_paid_by_hand([(source_kind, source_pk, payee_pk)], by=request.user)
     except ShareNotOwedError:
         return _reconciliation_refresh("This share is no longer in Owed now, so nothing was marked.", "error")
     return _reconciliation_refresh("Marked paid by hand.", "success")
@@ -1309,13 +1321,17 @@ def reconciliation_mark_row_paid(request: HttpRequest, recipient_kind: str, memb
 @fog_admin_required
 @require_POST
 def reconciliation_undo_paid(request: HttpRequest, source_kind: str, source_pk: int) -> HttpResponse:
-    """Put one line's share marked paid by hand back in Owed now (#1249) -> 204 + toast + refresh."""
+    """Put one share marked paid by hand back in Owed now (#1249) -> 204 + toast + refresh; the posted ``payee``
+    names whose share (#780)."""
     from billing.payouts import ShareNotOwedError, undo_paid_by_hand
 
     if source_kind not in _PAID_BY_HAND_LINE_KINDS:
         raise Http404
+    payee_pk = _posted_payee(request)
+    if payee_pk is None:
+        return HttpResponse("Malformed payee.", status=400)
     try:
-        undo_paid_by_hand(source_kind, source_pk)
+        undo_paid_by_hand(source_kind, source_pk, payee_pk)
     except Payout.DoesNotExist:
         raise Http404 from None
     except ShareNotOwedError as exc:

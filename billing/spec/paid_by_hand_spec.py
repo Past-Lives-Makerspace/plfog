@@ -23,6 +23,7 @@ from billing.payouts import Earning, LineState, ShareNotOwedError, mark_paid_by_
 from billing.reconciliation import (
     RecipientKind,
     ReconciliationResult,
+    ShareKey,
     build_reconciliation,
     mark_row_paid_by_hand,
     result_from_snapshot,
@@ -91,6 +92,16 @@ def _payout(reg: Registration, status: str, **fields: Any) -> Payout:
     )
 
 
+def _share(reg: Registration) -> ShareKey:
+    """The one instructor's share of ``reg`` (#780: a share is a registration and a payee)."""
+    return ("class", reg.pk, reg.class_offering.instructor_list[0].pk)
+
+
+def _payee(reg: Registration) -> dict[str, str]:
+    """What a line's Mark paid or Undo posts: whose share (#780)."""
+    return {"payee": str(_share(reg)[2])}
+
+
 def _row(result: ReconciliationResult, member: Member) -> Any:
     return next(alloc for alloc in result.groups[RecipientKind.INSTRUCTOR] if alloc.recipient_id == member.pk)
 
@@ -122,7 +133,7 @@ def describe_marking_one_share() -> None:
     def it_records_a_share_owed_with_no_payout_row_yet_and_tells_nobody() -> None:
         reg = _registration(_instructor())
         user = User.objects.create_user(username="t2", password="x")
-        assert mark_paid_by_hand([("class", reg.pk)], by=user) == 1
+        assert mark_paid_by_hand([_share(reg)], by=user) == 1
         payout = Payout.objects.get(registration=reg)
         assert payout.status == Payout.Status.OWED_MANUALLY
         assert payout.owed_reason == Payout.OwedReason.NOT_CONNECTED
@@ -133,7 +144,7 @@ def describe_marking_one_share() -> None:
         reg = _registration(_instructor())
         payout = _payout(reg, Payout.Status.OWED_MANUALLY, owed_reason=Payout.OwedReason.NOT_THROUGH_STRIPE)
         Payout.objects.filter(pk=payout.pk).update(due_at=NOW - timedelta(days=30))
-        mark_paid_by_hand([("class", reg.pk)], by=None)
+        mark_paid_by_hand([_share(reg)], by=None)
         payout.refresh_from_db()
         assert payout.paid_by_hand_at == NOW
         assert payout.due_at == datetime(2026, 10, 17, 18, tzinfo=UTC)  # the share's own Earning.due_at
@@ -142,12 +153,12 @@ def describe_marking_one_share() -> None:
         reg = _registration(_instructor())
         content = _table(client)
         assert "data-recon-mark-paid" in content
-        assert f"open-confirm', 'mark-paid-class-{reg.pk}'" in content
+        assert f"open-confirm', 'mark-paid-class-{reg.pk}-{_share(reg)[2]}'" in content
         assert reverse("billing_reconciliation_mark_paid", args=["class", reg.pk]) in content
 
     def it_marks_it_from_the_view_with_a_toast_and_a_refresh(client: Client, admin: User) -> None:
         reg = _registration(_instructor())
-        response = client.post(reverse("billing_reconciliation_mark_paid", args=["class", reg.pk]))
+        response = client.post(reverse("billing_reconciliation_mark_paid", args=["class", reg.pk]), _payee(reg))
         assert response.status_code == 204
         assert _triggers(response)["showToast"] == {"message": "Marked paid by hand.", "type": "success"}
         assert "reconciliation-changed" in _triggers(response)
@@ -155,7 +166,7 @@ def describe_marking_one_share() -> None:
 
     def it_refuses_a_share_no_longer_owed_with_an_error_toast(client: Client, admin: User) -> None:
         reg = _registration(_instructor(), class_at=NOW + timedelta(days=5))
-        response = client.post(reverse("billing_reconciliation_mark_paid", args=["class", reg.pk]))
+        response = client.post(reverse("billing_reconciliation_mark_paid", args=["class", reg.pk]), _payee(reg))
         assert _triggers(response)["showToast"]["type"] == "error"
         assert not Payout.objects.filter(registration=reg).exists()
 
@@ -166,7 +177,7 @@ def describe_marking_one_share() -> None:
         reg = _registration(_instructor())
         User.objects.create_user(username="member", password="pass")
         client.login(username="member", password="pass")
-        response = client.post(reverse("billing_reconciliation_mark_paid", args=["class", reg.pk]))
+        response = client.post(reverse("billing_reconciliation_mark_paid", args=["class", reg.pk]), _payee(reg))
         assert response.status_code != 204
         assert not Payout.objects.filter(registration=reg).exists()
 
@@ -266,7 +277,7 @@ def describe_the_paid_by_hand_column() -> None:
         instructor = _instructor()
         reg = _registration(instructor)
         _registration(instructor)
-        mark_paid_by_hand([("class", reg.pk)], by=None)
+        mark_paid_by_hand([_share(reg)], by=None)
         row = _row(build_reconciliation(window=OCTOBER), instructor)
         assert (row.owed_now_cents, row.paid_by_hand_cents) == (7000, 7000)
 
@@ -275,7 +286,7 @@ def describe_the_paid_by_hand_column() -> None:
         reg = _registration(
             instructor, paid_at=datetime(2026, 9, 20, 18, tzinfo=UTC), class_at=datetime(2026, 10, 5, 18, tzinfo=UTC)
         )
-        mark_paid_by_hand([("class", reg.pk)], by=None)
+        mark_paid_by_hand([_share(reg)], by=None)
         october = build_reconciliation(window=OCTOBER)
         row = _row(october, instructor)
         assert (row.total_cents, row.owed_now_cents, row.paid_by_hand_cents) == (0, 0, 7000)
@@ -285,7 +296,7 @@ def describe_the_paid_by_hand_column() -> None:
 
     def it_shows_the_column_on_the_tab_and_the_print_page(client: Client, admin: User) -> None:
         reg = _registration(_instructor())
-        mark_paid_by_hand([("class", reg.pk)], by=None)
+        mark_paid_by_hand([_share(reg)], by=None)
         content = _table(client)
         assert ">Paid by hand</th>" in content
         assert "data-recon-paid-by-hand>$70.00</td>" in content
@@ -296,7 +307,7 @@ def describe_the_paid_by_hand_column() -> None:
     def it_adds_the_column_to_the_csv() -> None:
         instructor = _instructor()
         reg = _registration(instructor)
-        mark_paid_by_hand([("class", reg.pk)], by=None)
+        mark_paid_by_hand([_share(reg)], by=None)
         body = b"".join(stream_reconciliation_csv(build_reconciliation(window=OCTOBER)).streaming_content).decode()
         row = next(r for r in csv.DictReader(io.StringIO(body)) if r["Recipient"] == instructor.display_name)
         assert (row["Owed now"], row["Paid by hand"]) == ("0.00", "70.00")
@@ -317,7 +328,7 @@ def describe_the_badge_and_the_ledger() -> None:
     def it_badges_the_line_with_the_day_it_was_marked() -> None:
         reg = _registration(_instructor())
         user = User.objects.create_user(username="marker", password="x")
-        mark_paid_by_hand([("class", reg.pk)], by=user)
+        mark_paid_by_hand([_share(reg)], by=user)
         payout = _line(build_reconciliation(window=OCTOBER), reg).payout
         assert (payout.badge.label, payout.badge.tone) == ("Paid by hand Oct 20", "muted")
         assert payout.export_label == "Paid by hand 2026-10-20"
@@ -327,7 +338,7 @@ def describe_the_badge_and_the_ledger() -> None:
     def it_keeps_the_recorded_due_date_when_the_class_moves_after() -> None:
         instructor = _instructor()
         reg = _registration(instructor)
-        mark_paid_by_hand([("class", reg.pk)], by=None)
+        mark_paid_by_hand([_share(reg)], by=None)
         ClassSession.objects.filter(class_offering=reg.class_offering).update(
             starts_at=NOW + timedelta(days=30), ends_at=NOW + timedelta(days=30, hours=2)
         )
@@ -341,7 +352,7 @@ def describe_undo() -> None:
 
     def it_shows_undo_paid_on_a_marked_line(client: Client, admin: User) -> None:
         reg = _registration(_instructor())
-        mark_paid_by_hand([("class", reg.pk)], by=None)
+        mark_paid_by_hand([_share(reg)], by=None)
         content = _table(client)
         assert "data-recon-undo-paid" in content
         assert reverse("billing_reconciliation_undo_paid", args=["class", reg.pk]) in content
@@ -350,8 +361,8 @@ def describe_undo() -> None:
     def it_puts_the_share_back_in_owed_now(client: Client, admin: User) -> None:
         instructor = _instructor()
         reg = _registration(instructor)
-        mark_paid_by_hand([("class", reg.pk)], by=admin)
-        response = client.post(reverse("billing_reconciliation_undo_paid", args=["class", reg.pk]))
+        mark_paid_by_hand([_share(reg)], by=admin)
+        response = client.post(reverse("billing_reconciliation_undo_paid", args=["class", reg.pk]), _payee(reg))
         assert response.status_code == 204
         assert _triggers(response)["showToast"] == {"message": "Back in Owed now.", "type": "success"}
         payout = Payout.objects.get(registration=reg)
@@ -362,19 +373,22 @@ def describe_undo() -> None:
     def it_refuses_a_share_not_marked_paid(client: Client, admin: User) -> None:
         reg = _registration(_instructor())
         _payout(reg, Payout.Status.OWED_MANUALLY)
-        response = client.post(reverse("billing_reconciliation_undo_paid", args=["class", reg.pk]))
+        response = client.post(reverse("billing_reconciliation_undo_paid", args=["class", reg.pk]), _payee(reg))
         assert _triggers(response)["showToast"]["type"] == "error"
 
     def it_404s_a_line_with_no_recorded_share_or_no_producer(client: Client, admin: User) -> None:
         reg = _registration(_instructor())
-        assert client.post(reverse("billing_reconciliation_undo_paid", args=["class", reg.pk])).status_code == 404
+        assert (
+            client.post(reverse("billing_reconciliation_undo_paid", args=["class", reg.pk]), _payee(reg)).status_code
+            == 404
+        )
         assert client.post(reverse("billing_reconciliation_undo_paid", args=["tab", 1])).status_code == 404
 
     def it_raises_from_the_service_when_nothing_is_marked() -> None:
         reg = _registration(_instructor())
         _payout(reg, Payout.Status.OWED_MANUALLY)
         with pytest.raises(ValueError, match="not marked paid by hand"):
-            undo_paid_by_hand("class", reg.pk)
+            undo_paid_by_hand("class", reg.pk, _share(reg)[2])
 
 
 def describe_only_a_share_in_owed_now() -> None:
@@ -387,26 +401,26 @@ def describe_only_a_share_in_owed_now() -> None:
         reg = _registration(_instructor())
         _payout(reg, status)
         with pytest.raises(ShareNotOwedError):
-            mark_paid_by_hand([("class", reg.pk)], by=None)
+            mark_paid_by_hand([_share(reg)], by=None)
         assert Payout.objects.get(registration=reg).paid_by_hand_at is None
 
     def it_refuses_a_share_not_yet_due() -> None:
         reg = _registration(_instructor(), class_at=NOW + timedelta(days=5))
         with pytest.raises(ShareNotOwedError):
-            mark_paid_by_hand([("class", reg.pk)], by=None)
+            mark_paid_by_hand([_share(reg)], by=None)
 
     def it_refuses_a_share_already_paid() -> None:
         reg = _registration(_instructor())
-        mark_paid_by_hand([("class", reg.pk)], by=None)
+        mark_paid_by_hand([_share(reg)], by=None)
         with pytest.raises(ShareNotOwedError):
-            mark_paid_by_hand([("class", reg.pk)], by=None)
+            mark_paid_by_hand([_share(reg)], by=None)
 
     def it_marks_nothing_when_one_share_of_a_batch_is_refused() -> None:
         instructor = _instructor()
         owed = _registration(instructor)
         upcoming = _registration(instructor, class_at=NOW + timedelta(days=5))
         with pytest.raises(ShareNotOwedError):
-            mark_paid_by_hand([("class", owed.pk), ("class", upcoming.pk)], by=None)
+            mark_paid_by_hand([_share(owed), _share(upcoming)], by=None)
         assert not Payout.objects.exists()
 
     def it_hides_mark_paid_on_lines_not_owed(client: Client, admin: User) -> None:
@@ -422,7 +436,7 @@ def describe_only_a_share_in_owed_now() -> None:
     def it_never_sends_or_re_owes_a_share_marked_paid() -> None:
         instructor = _instructor()
         reg = _registration(instructor)
-        mark_paid_by_hand([("class", reg.pk)], by=None)
+        mark_paid_by_hand([_share(reg)], by=None)
         # Payouts go on and the payee connects before the payment: unrecorded, this share would now go through Stripe.
         bs = BillingSettings.load()
         bs.connect_enabled = True
@@ -454,7 +468,7 @@ def describe_only_a_share_in_owed_now() -> None:
         reg = _registration(_instructor())
         _payout(reg, Payout.Status.OWED_MANUALLY, owed_reason=Payout.OwedReason.TRANSFER_FAILED, owed_since=NOW)
         assert Payout.objects.needs_attention().count() == 1
-        mark_paid_by_hand([("class", reg.pk)], by=None)
+        mark_paid_by_hand([_share(reg)], by=None)
         assert not Payout.objects.needs_attention().exists()
 
 
@@ -482,7 +496,7 @@ def describe_a_share_a_past_snapshot_counted() -> None:
         reg = _registration(
             instructor, paid_at=datetime(2026, 10, 2, 18, tzinfo=UTC), class_at=datetime(2026, 10, 5, 18, tzinfo=UTC)
         )
-        mark_paid_by_hand([("class", reg.pk)], by=None)
+        mark_paid_by_hand([_share(reg)], by=None)
         snapshot = ReconciliationSnapshot.take(
             period_start=date(2026, 10, 1), period_end=date(2026, 10, 19), title="Oct"
         )
@@ -518,24 +532,24 @@ def describe_a_lost_race() -> None:
 
     def it_refuses_a_share_marked_paid_between_the_read_and_the_lock() -> None:
         reg = _registration(_instructor())
-        mark_paid_by_hand([("class", reg.pk)], by=None)
+        mark_paid_by_hand([_share(reg)], by=None)
         # The second request read the share as owed before the first one's write landed.
         with patch("billing.payouts._line_state", return_value=LineState.OWED), pytest.raises(ShareNotOwedError):
-            mark_paid_by_hand([("class", reg.pk)], by=None)
+            mark_paid_by_hand([_share(reg)], by=None)
 
     def it_answers_a_double_click_with_a_toast(client: Client, admin: User) -> None:
         reg = _registration(_instructor())
-        mark_paid_by_hand([("class", reg.pk)], by=None)
+        mark_paid_by_hand([_share(reg)], by=None)
         url = reverse("billing_reconciliation_mark_paid", args=["class", reg.pk])
         with patch("billing.payouts._line_state", return_value=LineState.OWED):
-            response = client.post(url)
+            response = client.post(url, _payee(reg))
         assert response.status_code == 204
         assert _triggers(response)["showToast"]["type"] == "error"
 
     def it_answers_a_row_stripe_found_nothing_left_to_send_on_with_a_toast(client: Client, admin: User) -> None:
         reg = _registration(_instructor())
         _payout(reg, Payout.Status.NOTHING_DUE)
-        response = client.post(reverse("billing_reconciliation_mark_paid", args=["class", reg.pk]))
+        response = client.post(reverse("billing_reconciliation_mark_paid", args=["class", reg.pk]), _payee(reg))
         assert response.status_code == 204
         assert _triggers(response)["showToast"]["type"] == "error"
         assert Payout.objects.get(registration=reg).paid_by_hand_at is None
@@ -548,5 +562,5 @@ def describe_a_lost_race() -> None:
             patch.object(Earning, "payout", new_callable=PropertyMock, return_value=None),
             pytest.raises(ShareNotOwedError),
         ):
-            mark_paid_by_hand([("class", reg.pk)], by=None)
+            mark_paid_by_hand([_share(reg)], by=None)
         assert Payout.objects.get(registration=reg).paid_by_hand_at is None

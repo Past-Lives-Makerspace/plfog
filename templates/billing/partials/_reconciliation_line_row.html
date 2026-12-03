@@ -10,7 +10,8 @@
               {% if not reconciliation_scoped %}
               {% if line.payee_kept_share %}<span class="pl-badge pl-badge--warn">Payee kept share</span>{% endif %}
               {% if line.note %}<span class="pl-text-muted" style="font-size:0.75rem">({{ line.note }})</span>{% endif %}
-              {% if line.payout %}<span class="pl-recon-payout" data-line-payout-state="{{ line.payout.state }}"><span class="pl-status-badge pl-status-badge--{{ line.payout.badge.tone }}">{{ line.payout.badge.label }}</span></span>{% endif %}
+              {# One badge per producer share; a class whose instructors split its share names each one (#780). #}
+              {% for part in line.payout_parts %}<span class="pl-recon-payout" data-line-payout-state="{{ part.payout.state }}" data-line-payout-payee="{{ part.payee_pk }}">{% if line.is_split %}{{ part.label }}: {% endif %}<span class="pl-status-badge pl-status-badge--{{ part.payout.badge.tone }}">{{ part.payout.badge.label }}</span></span>{% endfor %}
               {% endif %}
             </td>
             <td class="text-right">{{ line.gross_cents|cents_as_dollars }}</td>
@@ -21,20 +22,23 @@
             {% else %}
             <td class="text-right">
               <div class="pl-row-actions">
-              {% if line.payout.owed %}
-              {% with pk_str=line.source_pk|stringformat:"s" %}{% with mark_id="mark-paid-"|add:line.source_kind|add:"-"|add:pk_str %}
-              <button type="button" class="pl-btn pl-btn--primary pl-btn--sm" data-recon-mark-paid
-                      @click="$dispatch('open-confirm', '{{ mark_id }}')">Mark paid</button>
+              {% for part in line.payout_parts %}
+              {% if part.payout.owed %}
+              {% with pk_str=line.source_pk|stringformat:"s" payee_str=part.payee_pk|stringformat:"s" %}{% with mark_id="mark-paid-"|add:line.source_kind|add:"-"|add:pk_str|add:"-"|add:payee_str %}
+              <button type="button" class="pl-btn pl-btn--primary pl-btn--sm" data-recon-mark-paid{% if line.is_split and forloop.first %} data-guidance-target="reconciliation.split-mark-paid"{% endif %}
+                      @click="$dispatch('open-confirm', '{{ mark_id }}')">{% if line.is_split %}Mark {{ part.label }} paid{% else %}Mark paid{% endif %}</button>
               {% url 'billing_reconciliation_mark_paid' line.source_kind line.source_pk as mark_url %}
               {# JS mode: a teleported hx-post form is not wired by htmx after the table refresh swaps it in. #}
-              {% with mark_js="htmx.ajax('POST', '"|add:mark_url|add:"', {swap: 'none'})" %}
+              {% with mark_js="htmx.ajax('POST', '"|add:mark_url|add:"', {swap: 'none', values: {payee: '"|add:payee_str|add:"'}})" %}
               {% include "components/confirm_modal.html" with confirm_id=mark_id confirm_title="Mark this share paid by hand?" confirm_message="It leaves Owed now and counts in Paid by hand. Nobody is told, and nothing is sent." confirm_js=mark_js confirm_button_text="Mark paid" confirm_button_style="primary" %}
               {% endwith %}{% endwith %}{% endwith %}
-              {% elif line.payout.paid_by_hand %}
+              {% elif part.payout.paid_by_hand %}
               <button type="button" class="pl-btn pl-btn--secondary pl-btn--sm" data-recon-undo-paid
                       hx-post="{% url 'billing_reconciliation_undo_paid' line.source_kind line.source_pk %}"
-                      hx-swap="none">Undo paid</button>
+                      hx-vals='{"payee": "{{ part.payee_pk }}"}'
+                      hx-swap="none">{% if line.is_split %}Undo {{ part.label }} paid{% else %}Undo paid{% endif %}</button>
               {% endif %}
+              {% endfor %}
               {% if line.omitted %}
               <button type="button" class="pl-btn pl-btn--secondary pl-btn--sm"
                       hx-post="{% url 'billing_reconciliation_clear' line.source_kind line.source_pk %}"

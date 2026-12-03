@@ -41,7 +41,7 @@ from hub.view_as import ViewAs, hours_access_required
 from membership.models import AdminCapability, Member
 from membership.permission_setup import SetupState
 from tours import google
-from tours.forms import TourCalendarChoiceForm, TourNoticeForm
+from tours.forms import TourCalendarChoiceForm, TourConfirmModeForm, TourNoticeForm
 from tours.models import FacilityTourSettings, TourCalendarConnection, TourGuideSettings
 from tours.priority import my_hours_notes
 
@@ -193,6 +193,7 @@ def _render(
         add_dates.picked = [add]
     is_self = target.pk == viewer.pk
     connection = TourCalendarConnection.objects.filter(guide=target).first()
+    guide_settings = TourGuideSettings.objects.filter(guide=target).first()
     return render(
         request,
         "hours/my_hours.html",
@@ -217,7 +218,8 @@ def _render(
             "gcal_form": TourCalendarChoiceForm(connection=connection)
             if is_self and context.gives_tours and connection is not None and not connection.is_broken
             else None,
-            "notice_form": TourNoticeForm(instance=TourGuideSettings.objects.filter(guide=target).first()),
+            "notice_form": TourNoticeForm(instance=guide_settings),
+            "confirm_form": TourConfirmModeForm(instance=guide_settings),
             "gcal_configured": google.is_configured(),
             "open_kinds": open_all.kinds(target, gives_tours=context.gives_tours, owners=context.owners),
             "priority_notes": my_hours_notes(target, is_self=is_self) if page.gives_tours else [],

@@ -83,6 +83,7 @@ from tours.forms import (
     StaffRescheduleForm,
     StaffTourMessageForm,
     TourCalendarChoiceForm,
+    TourConfirmModeForm,
     TourNoteForm,
     TourNoticeForm,
     TourPriorityHoursFormSet,
@@ -212,6 +213,30 @@ def tour_notice_save(request: HttpRequest) -> HttpResponse:
     if wants_autosave(request):
         return autosave_saved()
     messages.success(request, "Booking notice saved.")
+    return redirect(_hours_url(_viewer(request), target))
+
+
+@tour_guide_access_required
+@require_POST
+def tour_confirm_mode_save(request: HttpRequest) -> HttpResponse:
+    """Save whether the guide's website bookings wait for their Confirm (#1408): the Confirming Bookings card.
+
+    Built like :func:`tour_notice_save`: the card saves itself on change, an autosave post answers
+    JSON and a refusal a 422 under the field; without the script, a flash and a redirect back to
+    My Hours. An admin sets anyone's through the posted ``guide``; a guide only their own.
+    """
+    target = _target_guide(request, request.POST.get("guide", ""))
+    instance = TourGuideSettings.objects.filter(guide=target).first() or TourGuideSettings(guide=target)
+    form = TourConfirmModeForm(request.POST, instance=instance)
+    if not form.is_valid():
+        if wants_autosave(request):
+            return autosave_refused(form)
+        messages.error(request, str(next(iter(form.errors.values()))[0]))
+        return redirect(_hours_url(_viewer(request), target))
+    form.save()
+    if wants_autosave(request):
+        return autosave_saved()
+    messages.success(request, "Confirming bookings saved.")
     return redirect(_hours_url(_viewer(request), target))
 
 
@@ -349,7 +374,8 @@ GIVE_TOURS_TUTORIAL = (
             "lobby.",
             "You get an email, a bell and a push for each booking, and an email and a bell when a visitor moves or "
             "cancels.",
-            "There is nothing to confirm: a tour booked in your hours is booked, and it goes on your Google Calendar "
+            "A tour booked in your hours is confirmed at once, unless you pick Confirm First on My Hours; then each "
+            "booking waits for you to press Confirm or Decline on Upcoming. A confirmed tour goes on your Google Calendar "
             "when you connect one.",
             "Reschedule or cancel from the Upcoming tab: press the ... on the tour for Edit Time, or Cancel "
             "Tour. The visitor is emailed, with your note if you add one.",

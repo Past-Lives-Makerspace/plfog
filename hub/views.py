@@ -5553,6 +5553,8 @@ def _compose_preview_draft(request: HttpRequest) -> AnnouncementDraft:
         discord_post_as_me=bool(request.POST.get("discord_post_as_me")),
         funding_snapshot=handled.funding_snapshot if handled is not None else None,
         results_of_poll=handled.results_of_poll if handled is not None else None,
+        # The code box comes only from the saved draft (#1416): no composer field sets a code.
+        code=handled.code if handled is not None else "",
     )
     draft.title = draft.title_from_subject(request.POST.get("subject") or "")
     return draft

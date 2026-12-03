@@ -1,7 +1,7 @@
 """End-to-end: a Tour Guide on Confirm First confirms one request and declines another (#1166).
 
-The guide is on Confirm First (set on the row: no guide can choose it since #1309). Two visitors book on the website, so both wait as
-requests: the guide's email offers Confirm and Decline, and Upcoming shows each request with those
+The guide picks Confirm First on My Hours' Confirming Bookings card (#1408), which saves itself. Two visitors
+book on the website, so both wait as requests: the guide's email offers Confirm and Decline, and Upcoming shows each request with those
 buttons. Confirm books the first (the visitor gets the confirmation with its calendar invite);
 Decline, with a message, frees the second's seats and tells that visitor. On the tours host a
 visitor who books such a guide's tour lands on Request Sent with Cancel My Request alone. At a
@@ -21,6 +21,7 @@ from django.contrib.auth.models import User
 from django.core import mail
 from django.urls import reverse
 from django.utils import timezone
+from playwright.sync_api import expect
 
 from membership.models import AdminCapability, Member
 from tests.e2e.guidance import shoot
@@ -99,11 +100,20 @@ def describe_confirm_first():
         login_via_code(GUIDE_EMAIL)
         page.set_viewport_size(DESKTOP)
 
-        # No guide can choose Confirm First since #1309; the requests the No preference pool (#1255)
-        # still makes, behind Tour Settings' switch, are answered the same way, so the mode is set here.
-        TourGuideSettings.objects.create(
-            guide=guide, confirm_mode=TourGuideSettings.ConfirmMode.FIRST, min_notice_minutes=60 * 60
-        )
+        TourGuideSettings.objects.create(guide=guide, min_notice_minutes=60 * 60)
+        # The guide picks Confirm First on My Hours (#1408): the card saves itself and shows its pill.
+        page.goto(f"{live_server.url}{reverse('hours:my_hours')}")
+        card = page.locator("[data-tour-confirm-mode]")
+        expect(card.locator('input[value="automatic"]')).to_be_checked()
+        card.locator("label.pl-radio-option", has_text="Confirm First").click()
+        page.locator('[data-tour-save-status="confirm"]').get_by_text("Saved", exact=True).wait_for()
+        assert TourGuideSettings.confirms_first(guide)
+        assert TourGuideSettings.objects.get(guide=guide).min_notice_minutes == 60 * 60
+        card.scroll_into_view_if_needed()
+        if CAPTURE_DIR:
+            shoot(page, Path(CAPTURE_DIR) / "step-1.png", target="tours.confirm-mode")
+        _capture(page, "my-hours-card")
+        _no_sideways_scroll(page)
 
         mail.outbox = []
         sam = book_tour(guide=guide, starts_at=local(day, 16), visitor=Visitor("Sam Rivera", "sam@example.com", "", 2))
