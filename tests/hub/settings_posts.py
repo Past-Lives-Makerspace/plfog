@@ -7,7 +7,7 @@ here and overrides that field. A checkbox left out of a body reads as off.
 from __future__ import annotations
 
 from core.models import FeatureSwitch, ScheduledJobState, SiteConfiguration
-from core.scheduled_jobs import SCHEDULED_JOBS
+from core.scheduled_jobs import JOBS_BY_KEY
 
 
 def _management(prefix: str, count: int) -> dict[str, str]:
@@ -53,12 +53,16 @@ def features_post(**overrides: str) -> dict[str, str]:
 
 
 def jobstate_formset_post() -> dict[str, str]:
-    """Every toggleable job's switch, on, in the formset's order."""
+    """Every registry job's row in the formset's order: each switch on, each frequency as it stands."""
     ScheduledJobState.objects.sync_registry()
-    toggleable = [job.key for job in SCHEDULED_JOBS if job.toggleable]
-    rows = list(ScheduledJobState.objects.filter(task_key__in=toggleable).order_by("task_key"))
+    chosen = ScheduledJobState.objects.cadences()
+    rows = list(ScheduledJobState.objects.filter(task_key__in=list(JOBS_BY_KEY)).order_by("task_key"))
     data = _management("jobstates", len(rows))
     for index, row in enumerate(rows):
+        job = JOBS_BY_KEY[row.task_key]
         data[f"jobstates-{index}-id"] = str(row.pk)
-        data[f"jobstates-{index}-enabled"] = "on"
+        if job.toggleable:
+            data[f"jobstates-{index}-enabled"] = "on"
+        if job.cadence_choices:
+            data[f"jobstates-{index}-cadence"] = job.cadence_from(chosen)
     return data

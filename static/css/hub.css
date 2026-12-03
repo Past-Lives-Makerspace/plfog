@@ -792,7 +792,8 @@ a:hover { color: var(--hub-link-hover); }
 .pl-automation-list { display: flex; flex-direction: column; gap: 0.75rem; }
 .pl-automation-card {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto auto auto auto;
+    /* Fixed widths after the name (#1427): every row's menu, last run and switch start at the same x. */
+    grid-template-columns: minmax(0, 1fr) 13rem 6.5rem 5.5rem auto;
     align-items: center;
     gap: 1rem;
     padding: 1rem;
@@ -833,14 +834,14 @@ a:hover { color: var(--hub-link-hover); }
     color: var(--hub-text-muted);
 }
 .pl-automation-schedule { color: var(--hub-text); font-size: 0.85rem; white-space: nowrap; }
-.pl-automation-frequency { margin: 0; }
-.pl-automation-frequency select { min-width: 9rem; font-size: 0.85rem; }
+.pl-automation-frequency { margin: 0; align-self: stretch; }
+.hub-form-group.pl-automation-frequency select { font-size: 0.85rem; padding: 0.5rem 0.625rem; }
 .pl-automation-lastrun { display: flex; flex-direction: column; gap: 0.2rem; }
 .pl-automation-time { color: var(--hub-text-muted); font-size: 0.78rem; }
 .pl-automation-error {
     color: #f0a0a0;
     font-size: 0.75rem;
-    max-width: 220px;
+    max-width: 100%;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;

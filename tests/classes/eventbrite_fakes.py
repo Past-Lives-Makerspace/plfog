@@ -25,6 +25,8 @@ class FakeEventbrite:
         self.calls: list[tuple[str, tuple[Any, ...]]] = []
         self.fail: dict[str, EventbriteError] = {}
         self.orders: dict[str, dict[str, Any]] = {}
+        # What list_event_orders answers, per Eventbrite event id (#832 part 2a).
+        self.event_orders: dict[str, list[dict[str, Any]]] = {}
         self.quantity_sold = 0
         self.timeout = 10.0
 
@@ -42,6 +44,10 @@ class FakeEventbrite:
     def get_order(self, order_id: str) -> dict[str, Any]:
         self._record("get_order", order_id)
         return self.orders[order_id]
+
+    def list_event_orders(self, event_id: str) -> list[dict[str, Any]]:
+        self._record("list_event_orders", event_id)
+        return self.event_orders[event_id]
 
     def get_ticket_class(self, event_id: str, ticket_class_id: str) -> dict[str, Any]:
         self._record("get_ticket_class", event_id, ticket_class_id)

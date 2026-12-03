@@ -1248,3 +1248,30 @@ def describe_the_listing_description_spacing():
         text = _sent(routes["description"])["modules"][0]["data"]["body"]["text"]
         assert text.startswith("<p>Go Batty!</p><p>Wear cotton.</p><p>Sessions:</p>")
         assert "<br>" not in text
+
+
+def describe_list_event_orders():
+    @respx.mock
+    def it_reads_every_page_with_attendees_and_refunded_orders_included():
+        route = respx.get(f"{API_BASE}/events/ev-1/orders/").mock(
+            side_effect=[
+                httpx.Response(
+                    200,
+                    json={"orders": [{"id": "o-1"}], "pagination": {"has_more_items": True, "continuation": "c-2"}},
+                ),
+                httpx.Response(200, json={"orders": [{"id": "o-2"}], "pagination": {"has_more_items": False}}),
+            ]
+        )
+
+        assert _client().list_event_orders("ev-1") == [{"id": "o-1"}, {"id": "o-2"}]
+
+        first, second = (dict(call.request.url.params) for call in route.calls)
+        assert first == {"expand": "attendees", "status": "all_not_deleted"}
+        assert second == {"expand": "attendees", "status": "all_not_deleted", "continuation": "c-2"}
+
+    @respx.mock
+    def it_raises_on_a_page_without_orders():
+        respx.get(f"{API_BASE}/events/ev-1/orders/").respond(json={"pagination": {"has_more_items": False}})
+
+        with pytest.raises(EventbriteError, match="has no 'orders'"):
+            _client().list_event_orders("ev-1")

@@ -10,8 +10,8 @@ registry, the admin list can never drift out of sync with what actually runs.
 should run even a paused job. Both wrap each run in ``record_run``, so every run —
 scheduled or manual — is recorded uniformly.
 
-A failure alerts the Webmasters at once, except a scheduled DAILY or WEEKLY run: its
-window retries it, so the dispatcher holds that alert and sends it after the window only
+A failure alerts the Webmasters at once, except a scheduled DAILY, WEEKLY or MONTHLY run:
+its window retries it, so the dispatcher holds that alert and sends it after the window only
 if no retry recovered (``alert_unrecovered_failures``, #933).
 """
 
@@ -48,9 +48,18 @@ if TYPE_CHECKING:
 
 class Cadence(models.TextChoices):
     ALWAYS = "always", "Every 15 minutes"  # dispatcher, every tick
-    DAILY = "daily", "Once daily (~6 AM PT)"  # dispatcher, only when UTC hour == 13
+    HOURLY = "hourly", "Hourly"  # dispatcher, once per UTC hour
+    DAILY = "daily", "Daily (~6 AM PT)"  # dispatcher, only when UTC hour == 13
     WEEKLY = "weekly", "Weekly (Mon ~6 AM PT)"  # dispatcher, only Mondays when UTC hour == 13
+    MONTHLY = "monthly", "Monthly (1st, ~6 AM PT)"  # dispatcher, only on the 1st when UTC hour == 13
     EXTERNAL = "external", "Own schedule"  # separate Render cron (airtable_pull)
+
+
+# The frequencies an admin may pick for a job on Automations, in the dropdown's order (#1427).
+PICKABLE_CADENCES: tuple[str, ...] = (Cadence.ALWAYS, Cadence.HOURLY, Cadence.DAILY, Cadence.WEEKLY, Cadence.MONTHLY)
+
+# The cadences that run once per window (one UTC hour), a failed run retrying within it.
+WINDOWED_CADENCES: tuple[str, ...] = (Cadence.HOURLY, Cadence.DAILY, Cadence.WEEKLY, Cadence.MONTHLY)
 
 
 class Trigger(models.TextChoices):
@@ -77,14 +86,42 @@ class ScheduledJob:
     # and labelling an email job that way would be false to the admin reading it.
     confirm_before_run: bool = False
     default_enabled: bool = True  # False → OFF until an admin turns it on; absence of a state row means OFF, not ON
-    # The frequencies an admin may pick on Automations. Empty → the schedule is fixed at ``cadence``.
-    cadence_choices: tuple[str, ...] = ()
+    # The pickable frequencies this job's own logic cannot work at, each as (cadence, reason).
+    # Every other one is offered on Automations (#1427: every job gets every frequency it can run at).
+    excluded_cadences: tuple[tuple[str, str], ...] = ()
+
+    @property
+    def cadence_choices(self) -> tuple[str, ...]:
+        """The frequencies an admin may pick on Automations: every pickable one this job does not
+        exclude. Empty for an ``EXTERNAL`` job, whose schedule is its own cron."""
+        if self.cadence == Cadence.EXTERNAL:
+            return ()
+        excluded = {cadence for cadence, _reason in self.excluded_cadences}
+        return tuple(cadence for cadence in PICKABLE_CADENCES if cadence not in excluded)
 
     def cadence_from(self, chosen: dict[str, str]) -> str:
         """The frequency this job runs at: the admin's pick from ``chosen`` when it is one this
         job offers, else its own ``cadence``."""
         pick = chosen.get(self.key, "")
         return pick if pick in self.cadence_choices else self.cadence
+
+
+# Reasons shared by several jobs' ``excluded_cadences`` (#1427).
+_NEXT_15_MINUTES = (
+    "Sends only what falls due in the next 15 minutes (core.events.scheduling), so a wider gap skips "
+    "the sends in between for good."
+)
+_MORNING_ONLY = "Sends only from {hour} AM Pacific, and the daily, weekly and monthly runs come at 5 or 6 AM."
+_TEN_A_RUN = (
+    "Posts at most 10 new ones a run (ANNOUNCE_CAP) and marks the rest posted without posting them, and "
+    "skips any that started since the last run, so a week apart loses most of them."
+)
+_HOURLY_AND_BELOW = (Cadence.HOURLY, Cadence.DAILY, Cadence.WEEKLY, Cadence.MONTHLY)
+
+
+def _excluding(cadences: tuple[str, ...], reason: str) -> tuple[tuple[str, str], ...]:
+    """``excluded_cadences`` entries for several frequencies that share one reason."""
+    return tuple((cadence, reason) for cadence in cadences)
 
 
 SCHEDULED_JOBS: list[ScheduledJob] = [
@@ -95,6 +132,8 @@ SCHEDULED_JOBS: list[ScheduledJob] = [
         command="send_voting_reminders",
         schedule_label="Every 15 min",
         cadence=Cadence.ALWAYS,
+        # Each reminder falls due exactly on the hour, which only the quarter hour tick before it catches.
+        excluded_cadences=_excluding(_HOURLY_AND_BELOW, _NEXT_15_MINUTES),
     ),
     ScheduledJob(
         key="take_cycle_snapshot",
@@ -105,6 +144,12 @@ SCHEDULED_JOBS: list[ScheduledJob] = [
         command="take_cycle_snapshot",
         schedule_label="Every 15 min",
         cadence=Cadence.ALWAYS,
+        excluded_cadences=(
+            (
+                Cadence.WEEKLY,
+                "Counts the votes as they stand when it runs, so a run up to a week after the month closes counts the new month's changes.",
+            ),
+        ),
     ),
     ScheduledJob(
         key="rollup_page_views",
@@ -138,6 +183,10 @@ SCHEDULED_JOBS: list[ScheduledJob] = [
         command="send_email_poll_reminders",
         schedule_label="Every 15 min",
         cadence=Cadence.ALWAYS,
+        excluded_cadences=_excluding(
+            (Cadence.WEEKLY, Cadence.MONTHLY),
+            "The reminder goes 1 to 3 days before the poll closes, so a run a week apart mostly finds it closed.",
+        ),
     ),
     ScheduledJob(
         key="draft_email_poll_results",
@@ -160,6 +209,7 @@ SCHEDULED_JOBS: list[ScheduledJob] = [
         # Not toggleable: review requests no longer email on their own (#894), so pausing
         # this would leave reviewers with the bell alone and nothing saying so.
         toggleable=False,
+        excluded_cadences=_excluding((Cadence.DAILY, Cadence.WEEKLY, Cadence.MONTHLY), _MORNING_ONLY.format(hour=8)),
     ),
     ScheduledJob(
         key="take_reconciliation_snapshot",
@@ -176,6 +226,7 @@ SCHEDULED_JOBS: list[ScheduledJob] = [
         command="send_lease_expiry_reminders",
         schedule_label="Every 15 min (sends from 9 AM)",
         cadence=Cadence.ALWAYS,
+        excluded_cadences=_excluding((Cadence.DAILY, Cadence.WEEKLY, Cadence.MONTHLY), _MORNING_ONLY.format(hour=9)),
     ),
     ScheduledJob(
         key="auto_complete_orientations",
@@ -200,6 +251,7 @@ SCHEDULED_JOBS: list[ScheduledJob] = [
         command="send_class_reminders",
         schedule_label="Every 15 min",
         cadence=Cadence.ALWAYS,
+        excluded_cadences=_excluding(_HOURLY_AND_BELOW, _NEXT_15_MINUTES),
     ),
     ScheduledJob(
         key="enforce_class_minimums",
@@ -211,6 +263,7 @@ SCHEDULED_JOBS: list[ScheduledJob] = [
         command="enforce_class_minimums",
         schedule_label="Every 15 min",
         cadence=Cadence.ALWAYS,
+        excluded_cadences=_excluding(_HOURLY_AND_BELOW, _NEXT_15_MINUTES),
     ),
     ScheduledJob(
         key="publish_due_events",
@@ -241,6 +294,7 @@ SCHEDULED_JOBS: list[ScheduledJob] = [
         command="send_event_reminders",
         schedule_label="Every 15 min",
         cadence=Cadence.ALWAYS,
+        excluded_cadences=_excluding(_HOURLY_AND_BELOW, _NEXT_15_MINUTES),
     ),
     ScheduledJob(
         key="send_tour_reminders",
@@ -249,6 +303,7 @@ SCHEDULED_JOBS: list[ScheduledJob] = [
         command="send_tour_reminders",
         schedule_label="Every 15 min",
         cadence=Cadence.ALWAYS,
+        excluded_cadences=_excluding(_HOURLY_AND_BELOW, _NEXT_15_MINUTES),
     ),
     ScheduledJob(
         key="send_tour_follow_ups",
@@ -286,6 +341,10 @@ SCHEDULED_JOBS: list[ScheduledJob] = [
         # Like bill_tabs: BillingSettings.connect_enabled is the switch, so no second, hidden one here.
         toggleable=False,
         money_job=True,
+        excluded_cadences=_excluding(
+            (Cadence.WEEKLY, Cadence.MONTHLY),
+            "A share still unsent 3 days after it falls due is given up and owed by hand (PAYOUT_SEND_WINDOW).",
+        ),
     ),
     ScheduledJob(
         key="bill_tabs",
@@ -296,6 +355,10 @@ SCHEDULED_JOBS: list[ScheduledJob] = [
         cadence=Cadence.ALWAYS,
         toggleable=False,
         money_job=True,
+        excluded_cadences=_excluding(
+            (Cadence.WEEKLY, Cadence.MONTHLY),
+            "Charges only on the billing day set in Payments, which a Monday or a 1st run reaches only by chance.",
+        ),
     ),
     ScheduledJob(
         key="retry_calendar_pushes",
@@ -339,6 +402,7 @@ SCHEDULED_JOBS: list[ScheduledJob] = [
         command="announce_calendar_events",
         schedule_label="Every 15 min",
         cadence=Cadence.ALWAYS,
+        excluded_cadences=_excluding((Cadence.WEEKLY, Cadence.MONTHLY), _TEN_A_RUN),
     ),
     ScheduledJob(
         key="post_weekly_calendar_digest",
@@ -355,6 +419,7 @@ SCHEDULED_JOBS: list[ScheduledJob] = [
         command="announce_new_classes",
         schedule_label="Every 15 min",
         cadence=Cadence.ALWAYS,
+        excluded_cadences=_excluding((Cadence.WEEKLY, Cadence.MONTHLY), _TEN_A_RUN),
     ),
     ScheduledJob(
         key="post_weekly_classes_digest",
@@ -406,6 +471,10 @@ SCHEDULED_JOBS: list[ScheduledJob] = [
         command="start_mailchimp_series",
         schedule_label="Daily ~6 AM",
         cadence=Cadence.DAILY,
+        excluded_cadences=_excluding(
+            (Cadence.WEEKLY, Cadence.MONTHLY),
+            "Starts a series only for a class or tour in the last 3 days, so a week apart misses most of them.",
+        ),
     ),
     ScheduledJob(
         key="refresh_class_states",
@@ -456,6 +525,10 @@ SCHEDULED_JOBS: list[ScheduledJob] = [
         command="release_orientation_card_holds",
         schedule_label="Every 15 min",
         cadence=Cadence.ALWAYS,
+        excluded_cadences=_excluding(
+            (Cadence.WEEKLY, Cadence.MONTHLY),
+            "Must release the hold on day 6, before Stripe drops it on day 7; a week apart misses that day.",
+        ),
     ),
     ScheduledJob(
         key="release_reservation_payment_holds",
@@ -526,6 +599,12 @@ SCHEDULED_JOBS: list[ScheduledJob] = [
         command="send_orientation_bill_reminders",
         schedule_label="Daily ~6 AM",
         cadence=Cadence.DAILY,
+        excluded_cadences=(
+            (
+                Cadence.MONTHLY,
+                "Sends only the latest step due, so a run a month apart skips the 7 and 14 day reminders.",
+            ),
+        ),
     ),
     ScheduledJob(
         key="send_wiki_guild_digest",
@@ -537,6 +616,9 @@ SCHEDULED_JOBS: list[ScheduledJob] = [
         command="send_wiki_guild_digest",
         schedule_label="Daily (digest on the 1st)",
         cadence=Cadence.DAILY,
+        excluded_cadences=(
+            (Cadence.WEEKLY, "Sends only on the 1st, which a Monday run reaches about one month in seven."),
+        ),
     ),
     ScheduledJob(
         key="send_kiln_use_report",
@@ -549,6 +631,9 @@ SCHEDULED_JOBS: list[ScheduledJob] = [
         command="send_kiln_use_report",
         schedule_label="Daily (report on the 1st)",
         cadence=Cadence.DAILY,
+        excluded_cadences=(
+            (Cadence.WEEKLY, "Sends only on the 1st, which a Monday run reaches about one month in seven."),
+        ),
     ),
     ScheduledJob(
         key="send_overdue_review_alerts",
@@ -580,6 +665,10 @@ SCHEDULED_JOBS: list[ScheduledJob] = [
         command="check_task_queue",
         schedule_label="Every 15 min",
         cadence=Cadence.ALWAYS,
+        excluded_cadences=_excluding(
+            (Cadence.WEEKLY, Cadence.MONTHLY),
+            "Alerts the task failures of the last day only (FAILURES_LOOK_BACK), so a run a week apart misses most.",
+        ),
     ),
     # Must stay after sync_all_sources: daily jobs run in list order, and the check reads the
     # Google rows that import brings in (#953).
@@ -637,8 +726,11 @@ SCHEDULED_JOBS: list[ScheduledJob] = [
         command="process_discord_removals",
         schedule_label="Weekly",
         cadence=Cadence.WEEKLY,
-        cadence_choices=(Cadence.DAILY, Cadence.WEEKLY),
         default_enabled=False,
+        excluded_cadences=_excluding(
+            (Cadence.ALWAYS, Cadence.HOURLY, Cadence.MONTHLY),
+            "Its warning's wait is set for daily and weekly only (DiscordRemoval.FORMER_WAITS).",
+        ),
     ),
 ]
 
@@ -666,8 +758,8 @@ def current_cadence(key: str) -> str:
 def has_succeeded_since(key: str, since: datetime) -> bool:
     """Whether a job already completed OK at or after ``since``.
 
-    The dispatcher uses this to make DAILY/WEEKLY jobs run once per window instead of once
-    per 15-minute tick: those cadences qualify for a whole UTC hour, so the cron fires them
+    The dispatcher uses this to make windowed jobs (``WINDOWED_CADENCES``) run once per window
+    instead of once per 15-minute tick: those cadences qualify for a whole UTC hour, so the cron fires them
     ~4 times each window otherwise (the duplicate #classes digests were this bug). A FAILED
     run does not count, so a transient failure still retries within the same window — which
     is exactly how a job recovers mid-window once its underlying cause is fixed.
@@ -693,8 +785,8 @@ def record_run(
     ``ScheduledTaskRun``: the dispatcher, ``airtable_pull``, and the Run-now view all use it.
 
     A failure also alerts the Webmasters (:func:`alert_webmasters`) before the re-raise, for
-    every trigger, unless ``defer_alert`` is set. The dispatcher sets it for a DAILY or WEEKLY
-    run, whose failure a later tick in the window retries; the window's end decides that
+    every trigger, unless ``defer_alert`` is set. The dispatcher sets it for a DAILY, WEEKLY or
+    MONTHLY run, whose failure a later tick in the window retries; the window's end decides that
     alert instead (:func:`alert_unrecovered_failures`). The alert never raises, so the job's
     own exception is what propagates.
     """
@@ -756,7 +848,7 @@ def alert_webmasters(run: ScheduledTaskRun, exc: Exception | None = None) -> Non
     later person, so a failing email would otherwise cost the push and the other
     Webmasters their alerts. The bell and push slots are already claimed when the email
     pass runs, so it sends the email alone. An email that fails releases its slot and is
-    retried on the job's next alert that day: its next failure, or for a held DAILY or WEEKLY
+    retried on the job's next alert that day: its next failure, or for a held DAILY, WEEKLY or MONTHLY
     alert the next tick after its window.
 
     ``exc`` is ``None`` when the alert comes after the window, from the run row alone; it only
@@ -915,7 +1007,7 @@ def alert_unrecovered_failures(keys: list[str], since: datetime, until: datetime
     """Alert the Webmasters for each job in ``keys`` whose scheduled runs failed in the window
     ``since`` to ``until`` and that has no OK run since ``since``; return the keys alerted.
 
-    The dispatcher calls this after the DAILY/WEEKLY window, on each tick of the hour after it
+    The dispatcher calls this after the DAILY/WEEKLY/MONTHLY window, on each tick of the hour after it
     (#933). A failure a later tick recovered stays silent; one that never recovered alerts with
     the window's last failed run, so the alert names the last error. The repeat ticks send
     nothing new, because :func:`alert_webmasters` lets one alert per job per Pacific day through.

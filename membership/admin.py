@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+from typing import Any, cast
+
+from django import forms
+from django.apps import apps
 from django.contrib import admin
 from django.db.models import QuerySet
 from django.http import HttpRequest
@@ -8,7 +12,16 @@ from django.utils.safestring import mark_safe
 from unfold.admin import ModelAdmin, TabularInline
 
 from .forms import MemberAdminForm
-from .models import FundingSnapshot, Member, MemberEmail, MemberSkill, Skill, SkillCategory, VotePreference
+from .models import (
+    CommunityEvent,
+    FundingSnapshot,
+    Member,
+    MemberEmail,
+    MemberSkill,
+    Skill,
+    SkillCategory,
+    VotePreference,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -409,6 +422,56 @@ class MemberSkillAdmin(ModelAdmin):
     list_filter = ("skill__category",)
     search_fields = ("member__full_legal_name", "skill__name")
     autocomplete_fields = ("member", "skill")
+
+
+# ---------------------------------------------------------------------------
+# CommunityEventAdmin: the Eventbrite link only (#832 part 2a)
+# ---------------------------------------------------------------------------
+
+
+class CommunityEventAdminForm(forms.ModelForm):
+    """The Eventbrite id alone, refused when another event or a class already lists it."""
+
+    class Meta:
+        model = CommunityEvent
+        fields = ["eventbrite_event_id"]
+
+    def clean_eventbrite_event_id(self) -> str:
+        """One plfog row per Eventbrite listing, or its orders would land on the wrong guest list."""
+        value = cast(str, self.cleaned_data["eventbrite_event_id"]).strip()
+        if not value:
+            return value
+        if CommunityEvent.objects.exclude(pk=self.instance.pk).filter(eventbrite_event_id=value).exists():
+            raise forms.ValidationError("Another calendar event already uses this Eventbrite event id.")
+        # By app label: membership never imports classes.
+        if apps.get_model("classes", "ClassOffering").objects.filter(eventbrite_event_id=value).exists():
+            raise forms.ValidationError("A class already uses this Eventbrite event id.")
+        return value
+
+
+@admin.register(CommunityEvent)
+class CommunityEventAdmin(ModelAdmin):
+    """Link a calendar event to a listing made by hand in Eventbrite; everything else is read only.
+
+    Events are made, edited and deleted in Manage Events, which runs the Google, Discord and
+    announcement work a save here would skip, so this page edits one column and nothing else.
+    """
+
+    form = CommunityEventAdminForm
+    list_display = ("title", "starts_at", "eventbrite_event_id")
+    search_fields = ("title", "eventbrite_event_id")
+    fields = ("title", "starts_at", "eventbrite_event_id")
+    readonly_fields = ("title", "starts_at")
+
+    def has_add_permission(self, request: HttpRequest) -> bool:
+        return False
+
+    def has_delete_permission(self, request: HttpRequest, obj: CommunityEvent | None = None) -> bool:
+        return False
+
+    def save_model(self, request: HttpRequest, obj: CommunityEvent, form: Any, change: bool) -> None:
+        """Write the Eventbrite id alone, so a sync that saved meanwhile is never overwritten."""
+        obj.save(update_fields=["eventbrite_event_id"])
 
 
 # ---------------------------------------------------------------------------

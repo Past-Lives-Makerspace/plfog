@@ -12,9 +12,9 @@
 <div class="hub-card" x-data data-settings-page="automations">
   <h1 class="hub-page-title pl-settings-page__title">Automations</h1>
   <p class="pl-settings-page__lead">
-    Every scheduled background job: what it does, when it last ran, and whether it's on. Jobs are defined
-    by the app; you can pause one or run it now, but not add or remove them. Pausing a job stops it running
-    on schedule until you turn it back on.
+    Every scheduled background job: what it does, how often and when it last ran, and whether it's on. Jobs
+    are defined by the app; you can pause one, change how often it runs or run it now, but not add or remove
+    them. Pausing a job stops it running on schedule until you turn it back on.
   </p>
 
   {% comment %}
@@ -36,7 +36,7 @@
 
     <div class="pl-automation-list">
       {% for row in automation_rows %}
-      <div class="pl-automation-card{% if row.form and not row.form.instance.enabled %} pl-automation-card--paused{% endif %}">
+      <div class="pl-automation-card{% if row.form and row.job.toggleable and not row.form.instance.enabled %} pl-automation-card--paused{% endif %}">
 
         <div class="pl-automation-main">
           <div class="pl-automation-name">
@@ -45,7 +45,7 @@
             {% if row.job.confirm_before_run %}<span class="pl-automation-badge">emails members</span>{% endif %}
           </div>
           <div class="pl-automation-desc">{{ row.job.description }}</div>
-          {% if row.form and not row.form.instance.enabled %}
+          {% if row.form and row.job.toggleable and not row.form.instance.enabled %}
           <div class="pl-automation-paused">Paused. Won't run on schedule.</div>
           {% endif %}
         </div>
@@ -58,7 +58,7 @@
               {{ row.frequency }}
             </div>
           {% else %}
-            <span class="pl-automation-schedule">{{ row.job.schedule_label }}</span>
+            <span class="pl-automation-schedule" data-schedule="{{ row.job.key }}">{{ row.job.schedule_label }}</span>
           {% endif %}
         </div>
 
@@ -87,11 +87,11 @@
 
         <div class="pl-automation-cell">
           <span class="pl-automation-cell-label">Status</span>
-          {% if row.form %}
-            <div hidden>{{ row.form.id }}</div>
-            {% include "components/toggle.html" with field=row.form.enabled %}
-          {% else %}
+          {% if row.form %}<div hidden>{{ row.form.id }}</div>{% endif %}
+          {% if not row.job.toggleable %}
             <span class="hub-pill hub-pill--primary">Always on</span>
+          {% elif row.form %}
+            {% include "components/toggle.html" with field=row.form.enabled %}
           {% endif %}
           {% include "hub/admin/_settings_row_errors.html" with form=row.form %}
         </div>
