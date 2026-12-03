@@ -8,7 +8,7 @@ import logging
 import re
 import secrets
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from django.conf import settings
@@ -1645,6 +1645,10 @@ class QueuedDiscordMessage(models.Model):
         return sanitize_announcement_html(f"<p>{body}</p>")
 
 
+#: The Discord epoch, the first moment of 2015 in UTC; snowflakes count milliseconds from it.
+DISCORD_EPOCH = datetime(2015, 1, 1, tzinfo=UTC)
+
+
 class DiscordChannelCursor(models.Model):
     """The newest Discord message ``queue_discord_pings`` has read in one channel (#943).
 
@@ -1660,6 +1664,20 @@ class DiscordChannelCursor(models.Model):
 
     def __str__(self) -> str:
         return f"Channel {self.channel_id} read to {self.last_message_id}"
+
+    @classmethod
+    def skip_to(cls, moment: datetime) -> int:
+        """Move every channel's cursor to ``moment``, so the next read takes only messages posted after it (#1426).
+
+        Discord pages by any snowflake, and a snowflake is milliseconds since the Discord epoch shifted
+        left 22 bits, so one made from ``moment`` sits after every message posted before it.
+
+        Returns:
+            How many cursors moved.
+        """
+        # Integer milliseconds: a float timestamp can round a millisecond down.
+        snowflake = ((moment - DISCORD_EPOCH) // timedelta(milliseconds=1)) << 22
+        return cls.objects.update(last_message_id=str(snowflake), updated_at=timezone.now())
 
 
 class CalendarFeed(models.Model):
@@ -3656,6 +3674,10 @@ class AutomationAction(models.Model):
         )
 
 
+#: The job that queues Discord pings for review in Spotlight (#943); turning it back on skips the backlog (#1426).
+DISCORD_PINGS_JOB = "queue_discord_pings"
+
+
 class ScheduledJobStateManager(models.Manager["ScheduledJobState"]):
     """The current ON/OFF state per job. Absence of a row falls back to the job's registry default
     (``ScheduledJob.default_enabled``) — enabled for most jobs, but off for a default-off job."""
@@ -3736,6 +3758,23 @@ class ScheduledJobState(models.Model):
     def __str__(self) -> str:
         state = "enabled" if self.enabled else "disabled"
         return f"{self.task_key} ({state})"
+
+    def save(self, *args: Any, **kwargs: Any) -> None:
+        """Save, and when this turns the Discord pings job back on, skip what was posted while it was off (#1426).
+
+        Every path that flips a job goes through here (``set_enabled``, the Automations formset, the
+        Django admin), so turning pings on anywhere moves every channel cursor to now and the next run
+        queues only messages posted after it. Messages already waiting are left as they are.
+        """
+        resuming = (
+            self.task_key == DISCORD_PINGS_JOB
+            and self.enabled
+            and not ScheduledJobState.objects.is_enabled(self.task_key)
+        )
+        with transaction.atomic():
+            super().save(*args, **kwargs)
+            if resuming:
+                DiscordChannelCursor.skip_to(timezone.now())
 
 
 class FeatureSwitchManager(models.Manager["FeatureSwitch"]):

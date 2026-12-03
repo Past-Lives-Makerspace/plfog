@@ -7,8 +7,10 @@ after its cursor. Nothing here reaches the network.
 from __future__ import annotations
 
 import logging
+from datetime import UTC, datetime
 from io import StringIO
 from typing import Any
+from unittest.mock import patch
 
 import httpx
 import pytest
@@ -25,7 +27,14 @@ from core.integrations.discord_channel import (
     server_channels,
     server_roles,
 )
-from core.models import Announcement, DiscordChannelCursor, QueuedDiscordMessage, SiteConfiguration
+from core.models import (
+    DISCORD_PINGS_JOB,
+    Announcement,
+    DiscordChannelCursor,
+    QueuedDiscordMessage,
+    ScheduledJobState,
+    SiteConfiguration,
+)
 from tests.membership.factories import GuildFactory, MemberFactory
 
 pytestmark = pytest.mark.django_db
@@ -451,6 +460,57 @@ def describe_queue_discord_pings():
             queue_discord_pings()
 
             assert len(asked[GENERAL]) == 5
+
+    def describe_after_being_turned_back_on():
+        """#1426: turning the job on skips every ping posted while it was off."""
+
+        @respx.mock
+        def it_queues_only_the_pings_posted_after_it_was_turned_on():
+            resumed = datetime(2026, 12, 3, 18, 0, tzinfo=UTC)
+            resumed_ms = int(resumed.timestamp() * 1000) - 1420070400000
+            while_off, after_on = str((resumed_ms - 60_000) << 22), str((resumed_ms + 60_000) << 22)
+            ScheduledJobState.objects.set_enabled(DISCORD_PINGS_JOB, False)
+            _read_from(GENERAL, "50")
+            with patch("django.utils.timezone.now", return_value=resumed):
+                ScheduledJobState.objects.set_enabled(DISCORD_PINGS_JOB, True)
+            # Discord answers only what comes after the cursor; the ping sent while off is before it.
+            asked = _mock_server(
+                [_channel(GENERAL, after_on)], {GENERAL: [[_message(after_on, "@everyone Kiln open")]]}
+            )
+
+            assert queue_discord_pings() == 1
+
+            assert asked == {GENERAL: [str(resumed_ms << 22)]}
+            assert int(while_off) < int(asked[GENERAL][0]) < int(after_on)
+            assert QueuedDiscordMessage.objects.get().discord_message_id == after_on
+
+        @respx.mock
+        def it_drops_a_page_a_running_tick_read_from_behind_the_cursor_turning_on_moved():
+            resumed = datetime(2026, 12, 3, 18, 0, tzinfo=UTC)
+            resumed_at = str((int(resumed.timestamp() * 1000) - 1420070400000) << 22)
+            after_on = str(int(resumed_at) + 1)
+            _read_from(GENERAL, "50")
+            asked: list[str] = []
+
+            def answer(request: httpx.Request) -> httpx.Response:
+                asked.append(request.url.params["after"])
+                if len(asked) == 1:
+                    # Pings are turned back on while this tick reads the backlog from 50.
+                    DiscordChannelCursor.skip_to(resumed)
+                    return httpx.Response(200, json=[_message("51", "@everyone Sent while off")])
+                return httpx.Response(200, json=[_message(after_on, "@everyone Kiln open")])
+
+            respx.get(f"{API_BASE}/guilds/{SERVER}/channels").mock(
+                return_value=httpx.Response(200, json=[_channel(GENERAL, after_on)])
+            )
+            respx.get(f"{API_BASE}/guilds/{SERVER}/roles").mock(return_value=httpx.Response(200, json=ROLES))
+            respx.get(f"{API_BASE}/channels/{GENERAL}/messages").mock(side_effect=answer)
+
+            assert queue_discord_pings() == 1
+
+            assert asked == ["50", resumed_at]
+            assert list(QueuedDiscordMessage.objects.values_list("discord_message_id", flat=True)) == [after_on]
+            assert DiscordChannelCursor.objects.get(channel_id=GENERAL).last_message_id == after_on
 
     def describe_rate_limits():
         @respx.mock
