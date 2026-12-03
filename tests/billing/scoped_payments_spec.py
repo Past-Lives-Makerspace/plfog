@@ -392,15 +392,16 @@ def describe_an_instructor():
         assert _ledger_keys(client) == taught
         assert _report_keys(client) == taught
 
-    def it_sees_its_own_share_which_is_nothing_where_a_co_instructor_is_paid(client: Client, world: dict[str, Any]):
+    def it_sees_its_own_part_of_a_class_it_co_teaches(client: Client, world: dict[str, Any]):
+        # #780: the two instructors split the $70.00 instructor share evenly.
         member = _login(client, world["teacher"])
         result = client.get(_REPORTS).context["reconciliation"]
         shares = {line.source_pk: line.viewer_share_cents for line in result.lines}
-        assert shares[world["co_taught"].pk] == 0
+        assert shares[world["co_taught"].pk] == 3500
         assert shares[world["own_class"].pk] == 7000
         assert _recipients(client) == {("instructor", member.pk)}
-        assert result.producers_total_cents == 7000
-        assert result.viewer_share_total_cents == 7000
+        assert result.producers_total_cents == 10500
+        assert result.viewer_share_total_cents == 10500
 
     def it_has_no_tab_rows_and_no_guild_payout_card(client: Client, world: dict[str, Any]):
         _login(client, world["teacher"])

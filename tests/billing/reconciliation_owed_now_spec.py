@@ -516,8 +516,7 @@ def describe_a_transfer_stripe_is_retrying():
         instructor = failed.class_offering.instructor
         frozen = _row(result_from_snapshot(snapshot), RecipientKind.INSTRUCTOR, instructor)
         assert (frozen.owed_now_cents, frozen.retrying_cents) == (7000, 0)
-        failed.payout.refresh_from_db()
-        assert failed.payout.status == Payout.Status.OWED_MANUALLY
+        assert failed.payouts.get().status == Payout.Status.OWED_MANUALLY
 
 
 NOV_1 = datetime(2026, 11, 1, 9, 0, tzinfo=UTC)  # 2 AM in Portland: October is over

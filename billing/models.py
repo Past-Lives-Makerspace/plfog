@@ -1510,10 +1510,17 @@ class PaymentRefund(models.Model):
         ),
     )
     share_reversed_cents = models.PositiveIntegerField(
-        default=0, help_text="How much of the sent share Stripe took back from the payee for this refund."
+        default=0,
+        help_text="How much of the sent shares Stripe took back from the payees for this refund (``share_reversals``).",
     )
     stripe_transfer_reversal_id = models.CharField(
-        max_length=64, blank=True, default="", help_text="The Stripe transfer reversal (trr_...) that took it back."
+        max_length=64,
+        blank=True,
+        default="",
+        help_text=(
+            "Set once the take back is done: the first Stripe transfer reversal (trr_...) that took a share back "
+            "(every one is a ``ShareReversal``), or ``none`` when nothing was left to take."
+        ),
     )
     share_reversal_error = models.TextField(
         blank=True,
@@ -2326,6 +2333,10 @@ class Payout(models.Model):
     the reason. The amount is the reconciliation split (``billing.reconciliation.ShareSource``)
     at the moment it fell due. One row per earning, so a rerun can never send twice; the
     Stripe idempotency key is per row and attempt.
+
+    A registration has one row per instructor (#780), all made together when its share falls
+    due: those rows' payees, in pk order, are who splits its instructor share from then on, so
+    editing the class's instructors later never moves money already recorded.
     """
 
     class Status(models.TextChoices):
@@ -2345,13 +2356,16 @@ class Payout(models.Model):
     SETTLED_STATUSES = (Status.SENT, Status.TAKEN_BACK)
     """Statuses whose recorded ``due_at`` is final: the transfer happened (#985, ``is_settled``)."""
 
-    registration = models.OneToOneField(
+    registration = models.ForeignKey(
         "classes.Registration",
         null=True,
         blank=True,
         on_delete=models.PROTECT,
-        related_name="payout",
-        help_text="The class registration this share comes from (exactly one source is set).",
+        related_name="payouts",
+        help_text=(
+            "The class registration this share comes from (exactly one source is set). One row per "
+            "instructor (#780): a class's instructors split its instructor share evenly."
+        ),
     )
     orientation_booking = models.OneToOneField(
         "membership.OrientationBooking",
@@ -2552,6 +2566,7 @@ class Payout(models.Model):
                 ),
                 name="payout_exactly_one_source",
             ),
+            models.UniqueConstraint(fields=["registration", "payee"], name="payout_reg_payee_once"),
         ]
 
     def __str__(self) -> str:
@@ -2760,6 +2775,40 @@ class Payout(models.Model):
         self.save(update_fields=["status", "owed_reason", "failure_reason", "attempted_at", "owed_since"])
         notify_admins_payout_failed(self, owed=True)
         return True
+
+
+class ShareReversal(models.Model):
+    """One sent share a refund took back from its payee: a Stripe transfer reversal (#780).
+
+    A class with two instructors sent two shares, so one refund reverses two transfers. Each
+    is recorded as it lands, so a retry after one landed and the other got no answer reverses
+    only the other. ``PaymentRefund.share_reversed_cents`` is the sum of a refund's rows.
+    """
+
+    refund = models.ForeignKey(
+        "billing.PaymentRefund",
+        on_delete=models.PROTECT,
+        related_name="share_reversals",
+        help_text="The refund whose part of the share was taken back.",
+    )
+    payout = models.ForeignKey(
+        Payout,
+        on_delete=models.PROTECT,
+        related_name="reversals",
+        help_text="The sent share it was taken back from.",
+    )
+    stripe_transfer_reversal_id = models.CharField(
+        max_length=64, help_text="The Stripe transfer reversal (trr_...) that took it back."
+    )
+    amount_cents = models.PositiveIntegerField(help_text="How much of this share the refund took back, in cents.")
+    created_at = models.DateTimeField(auto_now_add=True, help_text="When the reversal was recorded.")
+
+    class Meta:
+        ordering = ["pk"]
+        constraints = [models.UniqueConstraint(fields=["refund", "payout"], name="share_reversal_once")]
+
+    def __str__(self) -> str:
+        return f"${self.amount_cents / 100:.2f} taken back from payout {self.payout_id} for refund {self.refund_id}"
 
 
 # ---------------------------------------------------------------------------

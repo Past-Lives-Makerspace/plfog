@@ -18,7 +18,8 @@ from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from enum import Enum
-from typing import TYPE_CHECKING, Any, Iterable, Iterator, cast
+from operator import attrgetter
+from typing import TYPE_CHECKING, Any, Iterable, Iterator, Sequence, cast
 
 from django.http import StreamingHttpResponse
 from django.utils import timezone
@@ -27,7 +28,7 @@ if TYPE_CHECKING:
     from billing.models import BillingSettings, PayoutAccount, ReconciliationSnapshot, TabCharge, TransactionAdjustment
     from billing.payments_panel import PanelWindow
     from billing.payouts import LinePayout, PayoutBadge
-    from membership.models import Guild
+    from membership.models import Guild, Member
 
 _HUNDRED = Decimal("100")
 _ONE = Decimal("1")
@@ -101,6 +102,9 @@ _PRODUCER_KINDS = frozenset({"instructor", "orientator", "manager", "cubby_payee
 RecipientKey = tuple[str, "int | None"]
 # An adjustment lookup key: (source_kind, source_pk) — source_pk is always a real int.
 AdjustmentKey = tuple[str, int]
+# One producer share of one payment (#780): (source_kind, source_pk, payee member pk). A class with
+# two instructors has two shares on one line.
+ShareKey = tuple[str, int, int]
 
 
 def split_cents(amount_cents: int, percents: dict[str, Decimal]) -> dict[str, int]:
@@ -130,6 +134,24 @@ def split_cents(amount_cents: int, percents: dict[str, Decimal]) -> dict[str, in
     return shares
 
 
+def split_evenly(amount_cents: int, parts: int) -> list[int]:
+    """``amount_cents`` in ``parts`` equal whole cent parts that sum exactly to it (#780).
+
+    The first part takes the remainder: a class's first listed instructor gets the odd cent.
+    """
+    base, remainder = divmod(amount_cents, parts)
+    return [base + remainder, *([base] * (parts - 1))]
+
+
+@dataclass(frozen=True)
+class PayoutPart:
+    """One producer share of a Transaction Detail line and how it is paid, for the template (#780)."""
+
+    payee_pk: int
+    label: str
+    payout: LinePayout
+
+
 @dataclass(frozen=True)
 class TransactionLine:
     """One contributing payment, with its per-recipient split resolved."""
@@ -149,7 +171,9 @@ class TransactionLine:
     unassigned: bool = False  # an unset producer or guild rolled its share to Past Lives
     note: str = ""
     payee_kept_share: bool = False  # refunded after its share was sent, and the payee kept it (#662)
-    payout: LinePayout | None = None  # live tab only: how its producer share is paid (#905)
+    # Live tab only: how each producer share is paid (#905), by recipient key. One entry, except a
+    # class whose instructors split its share (#780), which has one per instructor.
+    payouts: dict[RecipientKey, LinePayout] = field(default_factory=dict)
     stripe_payment_intent_id: str = ""  # blank for money Stripe never saw (a staff Mark as Paid)
     # What Stripe kept and what reached the bank, refunds included (#984). None means unknown:
     # no fee record yet, Stripe not read yet, or not a Stripe payment. Never read None as zero.
@@ -161,6 +185,27 @@ class TransactionLine:
     # A class signup the old class site took (#1003): shown, badged Drupal / pre-CMS, under its own
     # subtotal, and counted in no total, split or payout column.
     pre_cms: bool = False
+
+    @property
+    def payout(self) -> LinePayout | None:
+        """The state of the line's one producer share, or None when it has none (#905).
+
+        Raises:
+            ValueError: the line's share is split between several payees (#780); read ``payouts``.
+        """
+        if len(self.payouts) > 1:
+            raise ValueError(f"{self.source_kind} line {self.source_pk} has {len(self.payouts)} producer shares.")
+        return next(iter(self.payouts.values()), None)
+
+    @property
+    def payout_parts(self) -> list[PayoutPart]:
+        """Each producer share with its payee and state, in the order the line credits them (#780)."""
+        return [PayoutPart(cast(int, key[1]), self.labels[key], state) for key, state in self.payouts.items()]
+
+    @property
+    def is_split(self) -> bool:
+        """True when several payees split the line's producer share (#780): each part shows its payee's name."""
+        return len(self.payouts) > 1
 
 
 @dataclass
@@ -407,8 +452,7 @@ def _member_share_line(
     item: str,
     gross_cents: int,
     refunded_cents: int,
-    producer_key: RecipientKey | None,
-    producer_label: str | None,
+    producers: Sequence[tuple[RecipientKey, str]],
     producer_role: str,
     guild_key: RecipientKey | None,
     guild_label: str | None,
@@ -418,8 +462,10 @@ def _member_share_line(
 ) -> TransactionLine:
     """Build one class, orientation or reservation line, rolling any unset recipient's share to Past Lives.
 
-    ``producer_role`` is "instructor", "orientator" or "manager" (its percent key); ``guild_key``
-    is the guild recipient or None. Unset producer/guild shares roll to PL with a note.
+    ``producers`` are the (key, label) pairs that split the producer share evenly, the first
+    taking the odd cent (``split_evenly``, #780): one, or a class's instructors. ``producer_role``
+    is "instructor", "orientator" or "manager" (its percent key); ``guild_key`` is the guild
+    recipient or None. No producer, or an unset guild, rolls that share to PL with a note.
     """
     net_cents = gross_cents - refunded_cents
     effective, overridden, notes = _effective_percents(percents, adjustment, (producer_role, "guild", "pl"))
@@ -434,8 +480,10 @@ def _member_share_line(
         labels[key] = label
 
     unassigned = False
-    if producer_key is not None and producer_label is not None:
-        _credit(producer_key, producer_label, shares_by_role[producer_role])
+    if producers:
+        parts = split_evenly(shares_by_role[producer_role], len(producers))
+        for (key, label), cents in zip(producers, parts, strict=True):
+            _credit(key, label, cents)
     else:
         _credit(pl_key, PL_LABEL, shares_by_role[producer_role])
         notes.append(f"{producer_role} unset -> Past Lives")
@@ -481,10 +529,35 @@ def _class_lines(
         .with_pre_cms()
         .filter(amount_paid_cents__gt=0)
         .filter(confirmed_at__gte=window.start_dt, confirmed_at__lt=window.end_dt)
-        .select_related("class_offering__instructor", "class_offering__category__guild", "member")
-        .prefetch_related("refunds")
+        .select_related("class_offering__category__guild", "member")
+        .prefetch_related("refunds", *class_line_prefetches())
     )
     return [_class_line(reg, percents, adjustments, pre_cms=reg.is_pre_cms) for reg in registrations]
+
+
+def class_line_prefetches() -> tuple[Any, ...]:
+    """What ``class_payees`` reads, for a registration queryset's ``prefetch_related`` (#780)."""
+    from django.db.models import Prefetch
+
+    from billing.models import Payout
+
+    return (
+        Prefetch("payouts", queryset=Payout.objects.select_related("payee", "counted_owed_in")),
+        "class_offering__instructor_rows",
+    )
+
+
+def class_payees(reg: Any) -> list[Member]:
+    """Who splits ``reg``'s instructor share (#780), first listed first.
+
+    Once its share is recorded, the payees of its ``Payout`` rows in the order they were made,
+    so editing the class's instructors afterwards never moves money already recorded. Before
+    that, the class's instructors as listed now. Load ``class_line_prefetches`` first.
+    """
+    rows = sorted(reg.payouts.all(), key=attrgetter("pk"))
+    if rows:
+        return [row.payee for row in rows]
+    return reg.class_offering.instructor_list
 
 
 def _class_line(
@@ -495,13 +568,14 @@ def _class_line(
     *,
     pre_cms: bool = False,
 ) -> TransactionLine:
-    """One paid registration's line. ``reg`` needs its offering, instructor, guild, member and refunds loaded.
+    """One paid registration's line. ``reg`` needs its offering, guild, member and refunds loaded, and
+    ``class_line_prefetches``.
 
-    ``pre_cms`` marks an old class site signup (#1003, ``RegistrationQuerySet.with_pre_cms``); it
-    changes no share, only whether the line counts.
+    The instructor share splits evenly among ``class_payees`` (#780). ``pre_cms`` marks an old
+    class site signup (#1003, ``RegistrationQuerySet.with_pre_cms``); it changes no share, only
+    whether the line counts.
     """
     offering = reg.class_offering
-    instructor = offering.instructor
     guild = offering.category.guild
     guest_name = f"{reg.first_name} {reg.last_name}".strip()
     payer_name = reg.member.finance_name if reg.member is not None else (guest_name or reg.email)
@@ -513,8 +587,7 @@ def _class_line(
         item=offering.title,
         gross_cents=reg.amount_paid_cents,
         refunded_cents=reg.amount_refunded_cents if refunded_cents is None else refunded_cents,
-        producer_key=("instructor", instructor.id) if instructor is not None else None,
-        producer_label=instructor.finance_name if instructor is not None else None,
+        producers=[(("instructor", member.pk), member.finance_name) for member in class_payees(reg)],
         producer_role="instructor",
         guild_key=("guild", guild.id) if guild is not None else None,
         guild_label=guild.name if guild is not None else None,
@@ -558,8 +631,7 @@ def _orientation_line(
         item=f"Orientation — {booking.orientation_type.owner_name}",
         gross_cents=booking.amount_paid_cents,
         refunded_cents=booking.amount_refunded_cents if refunded_cents is None else refunded_cents,
-        producer_key=("orientator", orientator.id) if orientator is not None else None,
-        producer_label=orientator.finance_name if orientator is not None else None,
+        producers=[(("orientator", orientator.id), orientator.finance_name)] if orientator is not None else [],
         producer_role="orientator",
         guild_key=("guild", booking.guild.id) if booking.guild is not None else None,
         guild_label=booking.guild.name if booking.guild is not None else None,
@@ -614,8 +686,7 @@ def _reservation_line(
         item=f"Reservation, {equipment.name}",
         gross_cents=reservation.amount_paid_cents,
         refunded_cents=reservation.amount_refunded_cents if refunded_cents is None else refunded_cents,
-        producer_key=("manager", payee.id) if payee is not None else None,
-        producer_label=payee.finance_name if payee is not None else None,
+        producers=[(("manager", payee.id), payee.finance_name)] if payee is not None else [],
         producer_role="manager",
         guild_key=("guild", guild.id) if guild is not None else None,
         guild_label=guild.name if guild is not None else None,
@@ -708,13 +779,17 @@ class ShareSource:
         self._cubby_percents = _cubby_percents(settings_obj)
         self._adjustments = TransactionAdjustment.objects.as_map()
 
-    def for_registration(self, reg: Any, refunded_cents: int | None = None) -> int:
-        """The instructor's share of ``reg`` in cents, collected less refunds so far (or less ``refunded_cents``)."""
+    def for_registration(self, reg: Any, payee: Member, refunded_cents: int | None = None) -> int:
+        """``payee``'s part of ``reg``'s instructor share in cents (#780), collected less refunds so far (or less
+        ``refunded_cents``). ``payee`` is one of ``class_payees(reg)``.
+
+        Raises:
+            KeyError: ``payee`` does not split this registration's share.
+        """
         line = _class_line(reg, self._class_percents, self._adjustments, refunded_cents)
-        instructor = reg.class_offering.instructor
-        if line.omitted or instructor is None:
+        if line.omitted:
             return 0
-        return line.shares[("instructor", instructor.id)]
+        return line.shares[("instructor", payee.pk)]
 
     def for_booking(self, booking: Any, refunded_cents: int | None = None) -> int:
         """The orientor's share of ``booking`` in cents, collected less refunds so far (or less ``refunded_cents``)."""
@@ -739,16 +814,16 @@ class ShareSource:
             return 0
         return line.shares[("cubby_payee", payee.id)]
 
-    def for_source(self, kind: str, source: Any, refunded_cents: int | None = None) -> int:
-        """The producer's share of one payment by its source kind: ``"class"``, ``"orientation"``,
-        ``"reservation"`` or ``"cubby"``."""
+    def for_payout(self, payout: Any, refunded_cents: int | None = None) -> int:
+        """The share ``payout`` records, as the split reads it now: a class's part for its payee (#780)."""
+        if payout.registration_id is not None:
+            return self.for_registration(payout.registration, payout.payee, refunded_cents)
         share = {
-            "class": self.for_registration,
             "orientation": self.for_booking,
             "reservation": self.for_reservation,
             "cubby": self.for_cubby_payment,
-        }[kind]
-        return share(source, refunded_cents)
+        }[payout.source_kind]
+        return share(payout.source, refunded_cents)
 
 
 def _tab_lines(
@@ -998,30 +1073,38 @@ def _due_earlier_lines(
     from django.db.models.functions import Greatest
 
     from billing.models import ReconciliationSnapshot
-    from billing.payouts import fell_due_between, in_snapshot
+    from billing.payouts import fell_due_between, in_snapshot, unique_rows
     from classes.models import Registration
     from membership.models import CubbyPayment, EquipmentReservation, OrientationBooking
 
     # Fell due in the window, became owed by hand in it after a give up, or counted by its snapshot.
-    due = (
-        fell_due_between(window.start_dt, min(window.end_dt, now + timedelta(microseconds=1)))
-        | Q(payout__owed_since__gte=window.start_dt, payout__owed_since__lt=window.end_dt)
-        | Q(payout__counted_owed_in__period_end__gte=window.start, payout__counted_owed_in__period_end__lte=window.end)
-    )
-    registrations = (
+    def due(relation: str) -> Q:
+        return (
+            fell_due_between(window.start_dt, min(window.end_dt, now + timedelta(microseconds=1)), relation)
+            | Q(**{f"{relation}__owed_since__gte": window.start_dt, f"{relation}__owed_since__lt": window.end_dt})
+            | Q(
+                **{
+                    f"{relation}__counted_owed_in__period_end__gte": window.start,
+                    f"{relation}__counted_owed_in__period_end__lte": window.end,
+                }
+            )
+        )
+
+    # A registration has a row per instructor (#780), so the join can list it once per row.
+    registrations = unique_rows(
         Registration.objects.without_pre_cms()
         .filter(amount_paid_cents__gt=0, confirmed_at__lt=window.start_dt)
         .annotate(due_base=Greatest(Min("class_offering__sessions__starts_at"), "confirmed_at"))
-        .filter(due)
-        .select_related("class_offering__instructor", "class_offering__category__guild", "member")
-        .prefetch_related("refunds")
+        .filter(due("payouts"))
+        .select_related("class_offering__category__guild", "member")
+        .prefetch_related("refunds", *class_line_prefetches())
     )
     bookings = (
         OrientationBooking.objects.filter(amount_paid_cents__gt=0)
         .filter(OrientationBooking.money_before_q(window.start_dt))
         .exclude(status=OrientationBooking.Status.PENDING_PAYMENT)
         .annotate(due_base=Greatest("slot__starts_at", OrientationBooking.money_at_expression()))
-        .filter(due)
+        .filter(due("payout"))
         .select_related("guild", "member", "oriented_by", "orientation_type__guild", "orientation_type__equipment")
         .prefetch_related("refunds")
     )
@@ -1029,7 +1112,7 @@ def _due_earlier_lines(
         EquipmentReservation.objects.filter(amount_paid_cents__gt=0, created_at__lt=window.start_dt)
         .exclude(status=EquipmentReservation.Status.PENDING_PAYMENT)
         .annotate(due_base=Greatest("starts_at", "created_at"))
-        .filter(due)
+        .filter(due("payout"))
         .select_related("equipment__payee", "equipment__guild", "member", "payout__payee")
         .prefetch_related("refunds")
     )
@@ -1037,7 +1120,7 @@ def _due_earlier_lines(
     cubby_payments = (
         CubbyPayment.objects.filter(paid_at__lt=window.start_dt)
         .annotate(due_base=F("paid_at"))
-        .filter(due)
+        .filter(due("payout"))
         .select_related("rental__cubby__unit__guild", "rental__member", "payee")
     )
     lines = [
@@ -1057,25 +1140,33 @@ def _due_earlier_lines(
 
 
 def _in_window(line: TransactionLine, window: PanelWindow) -> TransactionLine:
-    """``line`` with its payout state as ``window`` shows it (``LinePayout.for_window``)."""
-    if line.payout is None:
+    """``line`` with each producer share's state as ``window`` shows it (``LinePayout.for_window``)."""
+    if not line.payouts:
         return line
-    return replace(line, payout=line.payout.for_window(window.start_dt, window.end_dt))
+    return replace(
+        line, payouts={key: state.for_window(window.start_dt, window.end_dt) for key, state in line.payouts.items()}
+    )
 
 
 def _owed_for(line: TransactionLine, window: PanelWindow) -> bool:
-    """True when ``line``'s producer share counts in ``window``'s Owed now (``LinePayout.owed_in``)."""
-    return line.payout is not None and line.payout.owed_in(window.start_dt, window.end_dt)
+    """True when a producer share of ``line`` counts in ``window``'s Owed now (``LinePayout.owed_in``)."""
+    return any(state.owed_in(window.start_dt, window.end_dt) for state in line.payouts.values())
 
 
 def _paid_for(line: TransactionLine, window: PanelWindow) -> bool:
-    """True when ``line``'s producer share counts in ``window``'s Paid by hand (``LinePayout.paid_in``, #1249)."""
-    return line.payout is not None and line.payout.paid_in(window.start_dt, window.end_dt)
+    """True when a producer share of ``line`` counts in ``window``'s Paid by hand (``LinePayout.paid_in``, #1249)."""
+    return any(state.paid_in(window.start_dt, window.end_dt) for state in line.payouts.values())
 
 
-def owed_lines(result: ReconciliationResult) -> list[TransactionLine]:
-    """Every line whose producer share ``result`` counts in Owed now: paid in its window, or paid earlier."""
-    return [line for line in [*result.lines, *result.due_earlier_lines] if _owed_for(line, result.window)]
+def owed_shares(result: ReconciliationResult) -> list[tuple[TransactionLine, RecipientKey]]:
+    """Every producer share ``result`` counts in Owed now, paid in its window or earlier, with its line (#780)."""
+    window = result.window
+    return [
+        (line, key)
+        for line in [*result.lines, *result.due_earlier_lines]
+        for key, state in line.payouts.items()
+        if state.owed_in(window.start_dt, window.end_dt)
+    ]
 
 
 def parse_line_keys(raw: str) -> set[AdjustmentKey]:
@@ -1107,14 +1198,15 @@ def mark_row_paid_by_hand(
 
     keys = {
         (line.source_kind, line.source_pk)
-        for line in owed_lines(build_reconciliation(window=window))
-        if any(key == recipient for key, _cents in _producer_shares(line))
+        for line, key in owed_shares(build_reconciliation(window=window))
+        if key == recipient
     }
     if not keys:
         raise ShareNotOwedError("Nothing on this row is in Owed now, so nothing was marked.")
     if keys != confirmed:
         raise ShareNotOwedError("Owed now changed since the page loaded, so nothing was marked. Check the new total.")
-    return mark_paid_by_hand(keys, by=by)
+    payee_pk = cast(int, recipient[1])
+    return mark_paid_by_hand({(kind, pk, payee_pk) for kind, pk in keys}, by=by)
 
 
 def _split_by_weight(total: int, weights: list[int]) -> list[int]:
@@ -1168,12 +1260,12 @@ def _attach_payouts(
     accounts = producer_accounts(
         cast(int, key[1]) for line in lines for key in line.shares if key[0] in _PRODUCER_KINDS
     )
-    payouts_by_line = line_payouts(lines, accounts, now)
-    return [_with_payout(line, payouts_by_line) for line in lines], accounts
+    states = line_payouts(lines, accounts, now)
+    return [_with_payout(line, states) for line in lines], accounts
 
 
-def registration_payouts(registration_pks: Iterable[int]) -> dict[int, LinePayout]:
-    """What Transaction Detail shows for each registration's instructor share, by registration pk (#910).
+def registration_payouts(registration_pks: Iterable[int]) -> dict[int, list[PayoutPart]]:
+    """What Transaction Detail shows for each registration's instructor shares, by registration pk (#910, #780).
 
     Each paid, confirmed registration gets the same line Reconciliation builds for it (split,
     refunds, adjustments) and goes through the same ``_attach_payouts``, so the two always agree.
@@ -1188,31 +1280,35 @@ def registration_payouts(registration_pks: Iterable[int]) -> dict[int, LinePayou
         Registration.objects.with_pre_cms()
         .filter(pk__in=pks, amount_paid_cents__gt=0)
         .filter(confirmed_at__isnull=False)
-        .select_related("class_offering__instructor", "class_offering__category__guild", "member")
-        .prefetch_related("refunds")
+        .select_related("class_offering__category__guild", "member")
+        .prefetch_related("refunds", *class_line_prefetches())
     )
     percents = _class_percents(BillingSettings.load())
     adjustments = TransactionAdjustment.objects.filter(source_kind="class", source_pk__in=pks).as_map()
     lines, _accounts = _attach_payouts(
         [_class_line(reg, percents, adjustments, pre_cms=reg.is_pre_cms) for reg in registrations], timezone.now()
     )
-    return {line.source_pk: line.payout for line in lines if line.payout is not None}
+    return {line.source_pk: line.payout_parts for line in lines if line.payouts}
 
 
-def _with_payout(line: TransactionLine, payouts_by_line: dict[AdjustmentKey, LinePayout]) -> TransactionLine:
-    """``line`` with its producer share's payout state (#905), the same state that split it into the columns.
+def _with_payout(line: TransactionLine, states: dict[ShareKey, LinePayout]) -> TransactionLine:
+    """``line`` with each producer share's payout state (#905, #780), the same states that split it into the columns.
 
-    A line with no earning but a producer share still to pay (a class with no sessions, say)
-    has not happened, so it is Not yet due with no date (#985), or Not owed for an old class site
-    signup (#1003); an omitted line, or one with no producer share left, gets no state.
+    A share with no earning but cents still to pay (a class with no sessions, say) has not
+    happened, so it is Not yet due with no date (#985), or Not owed for an old class site signup
+    (#1003); an omitted line, or a share with nothing left, gets no state.
     """
     from billing.payouts import NOT_DUE_UNDATED, NOT_OWED_PRE_CMS
 
-    state = payouts_by_line.get((line.source_kind, line.source_pk))
-    if state is None and not line.omitted:
-        if any(cents for key, cents in line.shares.items() if key[0] in _PRODUCER_KINDS):
+    payouts: dict[RecipientKey, LinePayout] = {}
+    for key, cents in _producer_shares(line):
+        # Absent when the share has no earning (no sessions yet, nothing left to pay, or omitted).
+        state = states.get((line.source_kind, line.source_pk, cast(int, key[1])))
+        if state is None and not line.omitted and cents:
             state = NOT_OWED_PRE_CMS if line.pre_cms else NOT_DUE_UNDATED
-    return line if state is None else replace(line, payout=state)
+        if state is not None:
+            payouts[key] = state
+    return replace(line, payouts=payouts) if payouts else line
 
 
 def _badge_producers(
@@ -1258,11 +1354,10 @@ class _ProducerSplit:
     owed_keys: dict[RecipientKey, list[AdjustmentKey]] = field(default_factory=dict)
 
     def add_paid(self, line: TransactionLine, window: PanelWindow) -> None:
-        """Count a line paid in ``window`` by its payout state; Owed now only if it also fell due in ``window``."""
-        payout = line.payout
-        if payout is None:
-            return
-        for key, cents in _producer_shares(line):
+        """Count each producer share of a line paid in ``window`` by its own payout state (#780); Owed now
+        only if it also fell due in ``window``."""
+        for key, payout in line.payouts.items():  # a share with no state (nothing left to pay) counts nowhere
+            cents = line.shares[key]
             if payout.through_stripe:
                 self.stripe[key] = self.stripe.get(key, 0) + cents
             elif payout.not_due:
@@ -1271,19 +1366,21 @@ class _ProducerSplit:
                     self.next_due[key] = payout.due_at
             elif payout.retrying:
                 self.retrying[key] = self.retrying.get(key, 0) + cents
-            elif _paid_for(line, window):
+            elif payout.paid_in(window.start_dt, window.end_dt):
                 self.paid_by_hand[key] = self.paid_by_hand.get(key, 0) + cents
-            elif _owed_for(line, window):
+            elif payout.owed_in(window.start_dt, window.end_dt):
                 self.owed_now[key] = self.owed_now.get(key, 0) + cents
                 self.owed_keys.setdefault(key, []).append((line.source_kind, line.source_pk))
 
-    def add_due_earlier(self, line: TransactionLine) -> None:
-        """Count a line paid before the window that fell due in it, to Owed now, or Paid by hand once marked (#1249)."""
-        paid = cast("LinePayout", line.payout).paid_by_hand
-        column = self.paid_by_hand if paid else self.owed_now
-        for key, cents in _producer_shares(line):
-            column[key] = column.get(key, 0) + cents
-            if not paid:
+    def add_due_earlier(self, line: TransactionLine, window: PanelWindow) -> None:
+        """Count each share of a line paid before ``window`` that fell due in it, to Owed now, or Paid by hand once
+        marked (#1249). A share of the same line owed or paid in other dates counts nothing here (#780)."""
+        for key, payout in line.payouts.items():
+            cents = line.shares[key]
+            if payout.paid_in(window.start_dt, window.end_dt):
+                self.paid_by_hand[key] = self.paid_by_hand.get(key, 0) + cents
+            elif payout.owed_in(window.start_dt, window.end_dt):
+                self.owed_now[key] = self.owed_now.get(key, 0) + cents
                 self.owed_keys.setdefault(key, []).append((line.source_kind, line.source_pk))
 
 
@@ -1338,7 +1435,7 @@ def _aggregate_lines(
                 counts[key] = counts.get(key, 0) + 1
         split.add_paid(line, window)
     for line in due_earlier:
-        split.add_due_earlier(line)
+        split.add_due_earlier(line, window)
         labels.update(line.labels)
     return _Aggregate(
         totals, counts, labels, grand_total, unassigned_note_count, omitted_count, split, pre_cms_total, pre_cms_count
@@ -1346,7 +1443,7 @@ def _aggregate_lines(
 
 
 def _producer_shares(line: TransactionLine) -> list[tuple[RecipientKey, int]]:
-    """``line``'s producer share as (key, cents): at most one, an instructor, orientor or manager."""
+    """``line``'s producer shares as (key, cents): one orientor, manager or cubby payee, or each instructor (#780)."""
     return [(key, cents) for key, cents in line.shares.items() if key[0] in _PRODUCER_KINDS]
 
 

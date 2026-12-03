@@ -212,15 +212,15 @@ def send_payouts_invite(payout: Payout) -> None:
     )
 
 
-def notify_admins_reversal_failed(refund: PaymentRefund, reason: str) -> None:
+def notify_admins_reversal_failed(refund: PaymentRefund, reason: str, payout: Payout) -> None:
     """Tell the Billing Administrators, once per refund, that taking a sent share back did not happen (#662, part 3).
 
     Stripe refused it (Past Lives covers the refund and Reconciliation flags the line), or
-    could not be reached for three days (plfog keeps trying).
+    could not be reached for three days (plfog keeps trying). ``payout`` is the share it stopped
+    on: one of a class's instructors' (#780), or the one share.
     """
     from core.events.emit import emit
 
-    payout = refund.source_object.payout
     emit(
         "billing.payout_reversal_failed_admin",
         actor=None,

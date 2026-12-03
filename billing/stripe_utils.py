@@ -669,10 +669,11 @@ def find_payout_transfer(*, payout_pk: int, created_after: datetime) -> str | No
     return None
 
 
-def reverse_transfer(*, transfer_id: str, amount_cents: int, refund_pk: int) -> str:
+def reverse_transfer(*, transfer_id: str, amount_cents: int, refund_pk: int, payout_pk: int) -> str:
     """Take ``amount_cents`` of a sent share back from the payee: a transfer reversal (#662, part 3).
 
-    Keyed ``payout-reversal-<refund pk>`` and tagged with ``refund_pk`` metadata, so a replay
+    Keyed ``payout-reversal-<refund pk>-<payout pk>``, since one refund may reverse each of a
+    class's instructors' transfers (#780), and tagged with ``refund_pk`` metadata, so a replay
     returns the same reversal and ``find_transfer_reversal`` can find it after the key expires.
     Returns the ``trr_...`` id. Stripe errors propagate.
     """
@@ -680,7 +681,7 @@ def reverse_transfer(*, transfer_id: str, amount_cents: int, refund_pk: int) -> 
     reversal = client.v1.transfers.reversals.create(
         transfer_id,
         params={"amount": amount_cents, "metadata": {"refund_pk": str(refund_pk)}},
-        options={"idempotency_key": f"payout-reversal-{refund_pk}"},
+        options={"idempotency_key": f"payout-reversal-{refund_pk}-{payout_pk}"},
     )
     return reversal.id
 
