@@ -23,7 +23,7 @@ from django.utils import timezone
 from playwright.sync_api import expect
 
 from core.models import SiteConfiguration, TourState
-from membership.models import Member
+from membership.models import AnnouncementDraft, Member
 from tests.membership.factories import MembershipPlanFactory
 
 LONG_CODE = "1234567890#ABCDEFGH#"
@@ -167,7 +167,15 @@ def describe_tap_to_reveal():
         form.get_by_label("Door code").fill("  4242#  ")
         form.get_by_role("button", name="Save").click()
 
+        # A changed code drafts its announcement and opens it in the composer (#1416).
+        expect(page).to_have_url(re.compile(r"/announcements/compose/\d+/$"))
+        draft = AnnouncementDraft.objects.get(code="4242#")
+        assert page.url.endswith(reverse("hub_compose_resume", args=[draft.pk]))
         expect(page.locator(".plt-toast", has_text="Door code saved.")).to_be_visible()
+        assert draft.sent_at is None
+
+        _home(page, live_server, width)
+        box = page.locator(_shown_box(width))
         expect(box.locator("[data-door-code]")).to_be_hidden()
         box.locator("[data-door-code-toggle]").click()
         expect(box.locator("[data-door-code]")).to_have_text("4242#")
