@@ -484,6 +484,34 @@ def describe_queue_discord_pings():
             assert int(while_off) < int(asked[GENERAL][0]) < int(after_on)
             assert QueuedDiscordMessage.objects.get().discord_message_id == after_on
 
+        @respx.mock
+        def it_drops_a_page_a_running_tick_read_from_behind_the_cursor_turning_on_moved():
+            resumed = datetime(2026, 12, 3, 18, 0, tzinfo=UTC)
+            resumed_at = str((int(resumed.timestamp() * 1000) - 1420070400000) << 22)
+            after_on = str(int(resumed_at) + 1)
+            _read_from(GENERAL, "50")
+            asked: list[str] = []
+
+            def answer(request: httpx.Request) -> httpx.Response:
+                asked.append(request.url.params["after"])
+                if len(asked) == 1:
+                    # Pings are turned back on while this tick reads the backlog from 50.
+                    DiscordChannelCursor.skip_to(resumed)
+                    return httpx.Response(200, json=[_message("51", "@everyone Sent while off")])
+                return httpx.Response(200, json=[_message(after_on, "@everyone Kiln open")])
+
+            respx.get(f"{API_BASE}/guilds/{SERVER}/channels").mock(
+                return_value=httpx.Response(200, json=[_channel(GENERAL, after_on)])
+            )
+            respx.get(f"{API_BASE}/guilds/{SERVER}/roles").mock(return_value=httpx.Response(200, json=ROLES))
+            respx.get(f"{API_BASE}/channels/{GENERAL}/messages").mock(side_effect=answer)
+
+            assert queue_discord_pings() == 1
+
+            assert asked == ["50", resumed_at]
+            assert list(QueuedDiscordMessage.objects.values_list("discord_message_id", flat=True)) == [after_on]
+            assert DiscordChannelCursor.objects.get(channel_id=GENERAL).last_message_id == after_on
+
     def describe_rate_limits():
         @respx.mock
         def it_stops_the_tick_and_keeps_the_cursors_already_moved(caplog: Any):

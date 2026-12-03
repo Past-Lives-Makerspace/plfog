@@ -175,3 +175,14 @@ def describe_DiscordChannelCursor_skip_to():
         after = (int(RESUMED_AT.timestamp() * 1000) + 1 - 1420070400000) << 22
 
         assert before < int(DiscordChannelCursor.objects.get().last_message_id) < after
+
+    def it_counts_whole_milliseconds_without_a_float():
+        moment = datetime(2026, 12, 3, 18, 0, 0, 999_999, tzinfo=UTC)
+        DiscordChannelCursor.objects.create(channel_id="10", last_message_id="50")
+
+        DiscordChannelCursor.skip_to(moment)
+
+        stored = int(DiscordChannelCursor.objects.get().last_message_id)
+        # 18:00:00.999999 on 2026-12-03 is 376250400999 whole milliseconds after the Discord epoch.
+        assert stored >> 22 == 376250400999
+        assert stored & ((1 << 22) - 1) == 0

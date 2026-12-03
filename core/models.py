@@ -8,7 +8,7 @@ import logging
 import re
 import secrets
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from django.conf import settings
@@ -1645,8 +1645,8 @@ class QueuedDiscordMessage(models.Model):
         return sanitize_announcement_html(f"<p>{body}</p>")
 
 
-#: The Discord epoch (the first moment of 2015, UTC) in milliseconds; snowflakes count from it.
-DISCORD_EPOCH_MS = 1420070400000
+#: The Discord epoch, the first moment of 2015 in UTC; snowflakes count milliseconds from it.
+DISCORD_EPOCH = datetime(2015, 1, 1, tzinfo=UTC)
 
 
 class DiscordChannelCursor(models.Model):
@@ -1675,7 +1675,8 @@ class DiscordChannelCursor(models.Model):
         Returns:
             How many cursors moved.
         """
-        snowflake = (int(moment.timestamp() * 1000) - DISCORD_EPOCH_MS) << 22
+        # Integer milliseconds: a float timestamp can round a millisecond down.
+        snowflake = ((moment - DISCORD_EPOCH) // timedelta(milliseconds=1)) << 22
         return cls.objects.update(last_message_id=str(snowflake), updated_at=timezone.now())
 
 
