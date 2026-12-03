@@ -5,7 +5,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("membership", "0300_announcementdraft_code"),
+        ("membership", "0301_communityevent_eventbrite_event_id"),
     ]
 
     operations = [
