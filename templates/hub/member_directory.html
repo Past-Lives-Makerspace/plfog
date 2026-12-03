@@ -13,7 +13,7 @@
 {# Its What's New button is Get Set Up's (#1167): the badges finishing it earns show on these cards. #}
 {% include "components/page_header.html" with title="Member Directory" description="Find other members, see their skills, and connect — you control what of yours appears here from your Settings." new_key="permissions.get-set-up" %}
 </div>
-<p class="hub-text-muted" style="margin-bottom: 1rem;">{{ members|length }} active member{{ members|length|pluralize }}.</p>
+<p class="hub-text-muted" style="margin-bottom: 1rem;" data-directory-count>{% if is_admin %}{{ members|length }} active member{{ members|length|pluralize }}.{% else %}{{ members|length }} member{{ members|length|pluralize }} listed. Members choose whether they appear.{% endif %}</p>
 
 <form method="get" class="pl-directory-filters" data-help-key="directory.search-filter">
     <label class="pl-filter-field">

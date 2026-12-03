@@ -1,0 +1,6 @@
+bump = "patch"
+date = "2026-12-03"
+title = "The Member Directory count says who it counts"
+changes = [
+  "The line above the Member Directory now says how many members are listed, and that each member chooses whether they appear. It used to read as the number of active members.",
+]
