@@ -88,6 +88,8 @@ def process_removals(now: datetime | None = None) -> RemovalPassStats:
 
 #: How long a suspended member's kick waits after a temporary Discord error before it is tried again.
 SUSPENDED_KICK_RETRY = timedelta(minutes=15)
+#: How long after the first try a suspended member's kick stops retrying and ends as Removal failed.
+SUSPENDED_KICK_GIVE_UP = timedelta(hours=24)
 
 
 @task
@@ -99,15 +101,18 @@ def kick_suspended_member(member_id: int, removal_id: int | None = None) -> None
     acts on that row only while it is still Queued, so an admin's Cancel stops the retries. A
     blank bot token or server id skips, as the pass does.
 
+    A temporary Discord error is tried again every :data:`SUSPENDED_KICK_RETRY` until
+    :data:`SUSPENDED_KICK_GIVE_UP` after the row was opened, then the row ends as Removal failed.
+    The task fails, and so alerts the Webmasters, at most twice per row: on the first failure
+    and when it gives up. The retries in between fail quietly (each is an ``AutomationAction``).
+
     Raises:
-        SuspendedKickRetryError: A temporary Discord error. The same row is enqueued again
-            after :data:`SUSPENDED_KICK_RETRY`, and the failed task alerts the Webmasters.
-        SuspendedKickError: Discord refused (403). The row is Removal failed and the task
-            alerts the Webmasters.
+        SuspendedKickRetryError: The first try hit a temporary Discord error; a retry is queued.
+        SuspendedKickError: Discord refused (403), or the retries ran out. The row is Removal failed.
     """
     from core.models import SiteConfiguration
     from core.tasks import enqueue_at_on_commit
-    from membership.models import DiscordRemoval, Member, SuspendedKickRetryError
+    from membership.models import DiscordRemoval, Member, SuspendedKickError, SuspendedKickRetryError
 
     if bot_disabled("suspended member removal"):
         return
@@ -121,11 +126,19 @@ def kick_suspended_member(member_id: int, removal_id: int | None = None) -> None
         removal = DiscordRemoval.objects.filter(pk=removal_id, source=DiscordRemoval.Source.SUSPENDED).first()
     if removal is None:
         return
+    now = timezone.now()
     try:
-        removal.remove_suspended_now(server_id, timezone.now())
-    except SuspendedKickRetryError:
-        enqueue_at_on_commit(kick_suspended_member, timezone.now() + SUSPENDED_KICK_RETRY, member_id, removal.pk)
-        raise
+        removal.remove_suspended_now(server_id, now)
+    except SuspendedKickRetryError as exc:
+        if now - removal.created_at >= SUSPENDED_KICK_GIVE_UP:
+            if removal.give_up_suspended_kick("Gave up after 24 hours of Discord errors."):
+                raise SuspendedKickError(
+                    f"Removing {removal.subject} from Discord failed for 24 hours; gave up (Removal failed)."
+                ) from exc
+            return
+        enqueue_at_on_commit(kick_suspended_member, now + SUSPENDED_KICK_RETRY, member_id, removal.pk)
+        if removal_id is None:
+            raise
 
 
 def _claim(pk: int, status: str) -> DiscordRemoval | None:

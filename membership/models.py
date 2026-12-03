@@ -9935,12 +9935,17 @@ class DiscordRemoval(models.Model):
     def keep_reason(self) -> str:
         """Why this person must not be warned or removed after all, or ``""`` to go ahead.
 
-        A Former row removes only a Former member, and a Suspended row (#1432) only a Suspended
-        one: a member Airtable or an admin has since moved to any other status is kept.
+        A Former row removes only a Former member. A Suspended row (#1432) removes a Suspended or a
+        Former one, since Former is removed too and they were meant to go at once. A member Airtable
+        or an admin has since moved to any other status is kept.
         """
-        removable = Member.Status.SUSPENDED if self.source == self.Source.SUSPENDED else Member.Status.FORMER
-        if self.member is not None and self.member.status != removable:
-            return f"No longer {removable.label}: now {self.member.get_status_display()}."
+        removable: tuple[str, ...]
+        if self.source == self.Source.SUSPENDED:
+            removable, was = (Member.Status.SUSPENDED, Member.Status.FORMER), Member.Status.SUSPENDED.label
+        else:
+            removable, was = (Member.Status.FORMER,), Member.Status.FORMER.label
+        if self.member is not None and self.member.status not in removable:
+            return f"No longer {was}: now {self.member.get_status_display()}."
         if Member.objects.filter(discord_user_id=self.discord_user_id, status=Member.Status.ACTIVE).exists():
             return "Their Discord is connected to an active member."
         return ""
@@ -10057,6 +10062,19 @@ class DiscordRemoval(models.Model):
         if row.status == self.Status.KICK_FAILED:
             raise SuspendedKickError(f"Discord refused to remove {row.subject} (403): the bot's role is too low.")
         raise SuspendedKickRetryError(f"Removing {row.subject} from Discord failed; it will be tried again.")
+
+    def give_up_suspended_kick(self, detail: str) -> bool:
+        """End this Suspended row as Removal failed once its retries run out (#1432).
+
+        Returns True when it was still Queued and is now Removal failed.
+        """
+        ended = DiscordRemoval.objects.filter(pk=self.pk, status=self.Status.QUEUED).update(
+            status=self.Status.KICK_FAILED
+        )
+        if ended:
+            self.status = self.Status.KICK_FAILED
+            self._record(AutomationAction.Kind.DISCORD_KICK, AutomationAction.Result.FAILED, detail)
+        return bool(ended)
 
     def send_warning(self, now: datetime_type) -> bool:
         """Send the warning DM and start the wait before the kick. Returns False when it must be retried.

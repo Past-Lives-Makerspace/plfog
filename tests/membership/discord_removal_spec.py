@@ -1037,3 +1037,75 @@ def describe_removing_a_suspended_member():
         assert row.keep_reason() == ""
         member.status = Member.Status.ACTIVE
         assert row.keep_reason() == "No longer Suspended: now Active."
+
+
+def describe_a_suspended_removal_awaiting_a_retry():
+    """#1432 review round 2: a Queued Suspended row that a later status change or a long outage meets."""
+
+    @respx.mock
+    def it_still_removes_a_member_who_turned_former_meanwhile_with_no_dm():
+        from membership.discord_removal import kick_suspended_member
+
+        member = MemberFactory(discord_user_id="240", status=Member.Status.SUSPENDED)
+        removal = DiscordRemoval.objects.queue_for_suspended(member)
+        assert removal is not None
+        member.status = Member.Status.FORMER
+        member.save()
+        assert DiscordRemoval.objects.count() == 1
+        dm = respx.post(DM_OPEN).mock(return_value=httpx.Response(200, json={"id": "dm1"}))
+        kick = respx.delete(url__regex=KICK_RE).mock(return_value=httpx.Response(204))
+
+        kick_suspended_member.call(member.pk, removal.pk)
+
+        removal.refresh_from_db()
+        assert removal.status == DiscordRemoval.Status.KICKED
+        assert kick.called
+        assert not dm.called
+
+    @pytest.mark.parametrize("status", [Member.Status.ACTIVE, Member.Status.INVITED, Member.Status.GUEST])
+    def it_closes_for_a_member_who_is_back_in_good_standing(status: str):
+        member = MemberFactory(discord_user_id="241", status=Member.Status.SUSPENDED)
+        removal = DiscordRemoval.objects.queue_for_suspended(member)
+        assert removal is not None
+        member.status = status
+        assert removal.keep_reason().startswith("No longer Suspended")
+
+    def it_closes_when_an_active_member_now_holds_that_discord_id():
+        member = MemberFactory(discord_user_id="242", status=Member.Status.SUSPENDED)
+        removal = DiscordRemoval.objects.queue_for_suspended(member)
+        assert removal is not None
+        MemberFactory(discord_user_id="242", status=Member.Status.ACTIVE)
+        assert removal.keep_reason() == "Their Discord is connected to an active member."
+
+    @respx.mock
+    def it_retries_for_24_hours_then_gives_up_alerting_twice(django_capture_on_commit_callbacks):
+        from datetime import timedelta as td
+        from unittest.mock import patch
+
+        from membership.discord_removal import kick_suspended_member
+
+        member = MemberFactory(discord_user_id="243")
+        respx.delete(url__regex=KICK_RE).mock(return_value=httpx.Response(503))
+
+        with patch("core.tasks.alert_task_failed") as alert, patch("core.tasks.enqueue_at_on_commit") as retry:
+            with django_capture_on_commit_callbacks(execute=True):
+                _suspend(member)
+            removal = DiscordRemoval.objects.get()
+            assert (alert.call_count, retry.call_count) == (1, 1)
+
+            for _ in range(3):
+                kick_suspended_member.enqueue(member.pk, removal.pk)
+            removal.refresh_from_db()
+            assert removal.status == DiscordRemoval.Status.QUEUED
+            assert (alert.call_count, retry.call_count) == (1, 4)
+
+            DiscordRemoval.objects.filter(pk=removal.pk).update(created_at=timezone.now() - td(hours=24, minutes=1))
+            kick_suspended_member.enqueue(member.pk, removal.pk)
+
+            removal.refresh_from_db()
+            assert removal.status == DiscordRemoval.Status.KICK_FAILED
+            assert (alert.call_count, retry.call_count) == (2, 4)
+            assert "24 hours" in " ".join(alert.call_args.kwargs["error_lines"])
+
+            kick_suspended_member.enqueue(member.pk, removal.pk)
+            assert (alert.call_count, retry.call_count) == (2, 4)
