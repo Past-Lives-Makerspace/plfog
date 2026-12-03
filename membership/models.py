@@ -2606,7 +2606,8 @@ class Member(models.Model):
         # Cleans up the orphaned profile_photo file when the user replaces it, queues a
         # member who just turned Former for removal from Discord (#898), and clears the
         # admins' teaching-application bell when a member leaves ACTIVE (#894 part 3), and
-        # retires their open orientation times after commit (#1129).
+        # retires their open orientation times after commit (#1129). A suspension removes them from
+        # Discord at once, and a status change not made by the Airtable pull is pushed back (#1432).
         # Every path that changes a member's status (the Airtable pull, an admin's edit)
         # saves through here.
         delete_orphan_on_replace(self, "profile_photo")
@@ -2621,6 +2622,17 @@ class Member(models.Model):
             writes_status
             and (self._state.adding or self._loaded_status != self.status)
             and (self._loaded_status in tagged or self.status in tagged)
+        )
+        moved_status = writes_status and (self._state.adding or self._loaded_status != self.status)
+        # #1432: a suspension removes their linked Discord at once, whoever saved it (admin or pull).
+        kick_from_discord = moved_status and self.status == self.Status.SUSPENDED and bool(self.discord_user_id)
+        # #1432: a portal status change goes to Airtable (Status only), or the next pull reverts it.
+        # The pull and the backfill mark what they save with ``_skip_airtable_sync``: Airtable already has it.
+        push_status = (
+            moved_status
+            and not self._state.adding
+            and bool(self.airtable_record_id)
+            and not getattr(self, "_skip_airtable_sync", False)
         )
         granted_teaching = self._granting_teaching(kwargs.get("update_fields"))
         if granted_teaching:
@@ -2648,6 +2660,16 @@ class Member(models.Model):
             from core.tasks import enqueue_on_commit
 
             enqueue_on_commit(sync_member_mailchimp_tags, self.pk)
+        if kick_from_discord:
+            from core.tasks import enqueue_on_commit
+            from membership.discord_removal import kick_suspended_member
+
+            enqueue_on_commit(kick_suspended_member, self.pk)
+        if push_status:
+            from airtable_sync.service import push_member_status
+            from core.tasks import enqueue_on_commit
+
+            enqueue_on_commit(push_member_status, self.pk)
         if left_active and writes_status:
             # Only an Active member runs orientations (#1129): their open times go in every guild
             # and on every tool once the status change commits. Robust, so a failing sweep never
@@ -9731,6 +9753,39 @@ class DiscordRemovalQuerySet(models.QuerySet["DiscordRemoval"]):
         )
         return removal
 
+    def remove_suspended(self, member: Member, server_id: str, now: datetime_type) -> DiscordRemoval | None:
+        """Remove ``member``, who was just suspended, from the Discord server at once (#1432).
+
+        No warning DM and no wait, and it never waits on the weekly removal job. Nothing happens
+        when they are no longer Suspended or have no Discord linked. An open Former row for the
+        same Discord account is closed first, since only one open row per account is allowed.
+        The new row is never left Queued, so the weekly job can never send it a warning DM: a
+        Discord or network error moves it to Removal failed for an admin to see.
+        """
+        discord_user_id = (member.discord_user_id or "").strip()
+        if member.status != Member.Status.SUSPENDED or not discord_user_id:
+            return None
+        with transaction.atomic():
+            for row in self.open().select_for_update(of=("self",)).filter(discord_user_id=discord_user_id):
+                row.close("Suspended, so removed from Discord at once instead.")
+            removal = self.create(
+                member=member,
+                discord_user_id=discord_user_id,
+                discord_username=member.discord_handle,
+                source=DiscordRemoval.Source.SUSPENDED,
+                warn_on=timezone.localdate(now),
+            )
+            removal._record(
+                AutomationAction.Kind.REMOVAL_QUEUED,
+                AutomationAction.Result.OK,
+                "Suspended: removed from Discord at once, with no warning DM.",
+            )
+            removal.remove_from_server(server_id, now)
+            if removal.status == DiscordRemoval.Status.QUEUED:
+                removal.status = DiscordRemoval.Status.KICK_FAILED
+                removal.save(update_fields=["status"])
+        return removal
+
     def queue_for_cleanup(self, discord_user_id: str, username: str) -> DiscordRemoval:
         """Queue one Discord account from Felix's one-time cleanup list, warned today."""
         removal = self.create(
@@ -9774,7 +9829,9 @@ class RemovalNotOpenError(Exception):
 class DiscordRemoval(models.Model):
     """One person queued to be warned by DM and then removed from the Discord server (#898).
 
-    A member who turns Former with Discord linked is queued by :meth:`Member.save`. The
+    A member who is suspended with Discord linked is removed at once, with no DM (#1432,
+    :meth:`DiscordRemovalQuerySet.remove_suspended`). A member who turns Former with Discord
+    linked is queued by :meth:`Member.save`. The
     ``process_discord_removals`` job sends the warning on ``warn_on`` and removes them once
     ``kick_after`` passes, unless they are active again by then, in which case the row closes.
     An admin can cancel an open row. Every step is an :class:`core.models.AutomationAction`.
@@ -9783,6 +9840,7 @@ class DiscordRemoval(models.Model):
     class Source(models.TextChoices):
         FORMER = "former", "Membership ended"
         CLEANUP = "cleanup", "Cleanup list"
+        SUSPENDED = "suspended", "Suspended"
 
     class Status(models.TextChoices):
         QUEUED = "queued", "Queued"
@@ -9870,11 +9928,12 @@ class DiscordRemoval(models.Model):
     def keep_reason(self) -> str:
         """Why this person must not be warned or removed after all, or ``""`` to go ahead.
 
-        Only Former is removable: a member Airtable has since made Active, Paused (Suspended) or
-        Pending (Invited), or anything else, is kept.
+        A Former row removes only a Former member, and a Suspended row (#1432) only a Suspended
+        one: a member Airtable or an admin has since moved to any other status is kept.
         """
-        if self.member is not None and self.member.status != Member.Status.FORMER:
-            return f"No longer Former: now {self.member.get_status_display()}."
+        removable = Member.Status.SUSPENDED if self.source == self.Source.SUSPENDED else Member.Status.FORMER
+        if self.member is not None and self.member.status != removable:
+            return f"No longer {removable.label}: now {self.member.get_status_display()}."
         if Member.objects.filter(discord_user_id=self.discord_user_id, status=Member.Status.ACTIVE).exists():
             return "Their Discord is connected to an active member."
         return ""

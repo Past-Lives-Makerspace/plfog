@@ -810,12 +810,6 @@ class SiteConfiguration(models.Model):
         help_text="Shown when a guest account (made when booking a class) tries to sign in to the member site. "
         "The support email is shown under it. Blank uses the built in sentence.",
     )
-    suspended_members_locked_out = models.BooleanField(
-        default=True,
-        verbose_name="Lock out suspended members",
-        help_text="When on, a suspended member cannot sign in to the member site and sees the message below. "
-        "Former members are always locked out.",
-    )
     kiln_tickets_open = models.BooleanField(
         default=False,
         db_default=False,
@@ -830,7 +824,7 @@ class SiteConfiguration(models.Model):
         blank=True,
         default="Your membership is paused right now, so this account cannot sign in to the member site.",
         verbose_name="Suspended member sign in message",
-        help_text="Shown when a suspended member tries to sign in while suspended members are locked out. "
+        help_text="Shown when a suspended member tries to sign in to the member site. "
         "The support email is shown under it. Blank uses the built in sentence.",
     )
     help_page_enabled = models.BooleanField(

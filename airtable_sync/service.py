@@ -1,7 +1,9 @@
 """Airtable sync service — push/pull/delete for each synced model.
 
 All functions short-circuit when AIRTABLE_SYNC_ENABLED is False.
-Errors are logged but never raised — AT is a secondary data store.
+Errors are logged but never raised — AT is a secondary data store. The one exception is
+:func:`push_member_status_to_airtable` (#1432): Airtable is the source of truth for a member's
+status, so a failed push raises and its task's failure alert reaches the Webmasters.
 """
 
 from __future__ import annotations
@@ -11,11 +13,13 @@ from typing import TYPE_CHECKING
 
 from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
+from django.tasks import task
 
 from airtable_sync.client import get_table
 from airtable_sync.config import (
     GUILD_VOTES_TABLE_ID,
     LEASES_TABLE_ID,
+    MEMBER_STATUS_TO_AT,
     MEMBERS_TABLE_ID,
     SPACES_TABLE_ID,
     VOTING_SESSIONS_TABLE_ID,
@@ -63,6 +67,38 @@ def sync_member_to_airtable(member: Member) -> str | None:
     except Exception:
         logger.exception("Airtable sync failed for Member pk=%s", member.pk)
         return None
+
+
+def push_member_status_to_airtable(member: Member) -> bool:
+    """Write only ``member``'s Status to their existing Airtable record (#1432).
+
+    Every other member field belongs to Airtable, so nothing else is sent, and a member with no
+    Airtable record gets none made. A guest has no Airtable status and is skipped.
+
+    Returns:
+        True when the Status was written; False when sync is off or there is nothing to write.
+
+    Raises:
+        Exception: Whatever the Airtable client raised, so the task fails and alerts.
+    """
+    if not _sync_enabled() or not member.airtable_record_id or member.status not in MEMBER_STATUS_TO_AT:
+        return False
+    get_table(MEMBERS_TABLE_ID).update(member.airtable_record_id, {"Status": MEMBER_STATUS_TO_AT[member.status]})
+    logger.info("Pushed Status to Airtable Member %s (pk=%s)", member.airtable_record_id, member.pk)
+    return True
+
+
+@task
+def push_member_status(member_id: int) -> None:
+    """Push a member's status, as it stands when this runs, to Airtable (#1432).
+
+    Enqueued by :meth:`Member.save` on a status change the Airtable pull did not make, so the
+    next pull reads the same status back instead of reverting it. Safe to run twice: it writes
+    the current status, never a remembered one.
+    """
+    from membership.models import Member
+
+    push_member_status_to_airtable(Member.objects.get(pk=member_id))
 
 
 def delete_member_from_airtable(record_id: str) -> None:

@@ -168,7 +168,7 @@ def describe_signing_in_by_code():
         assert _signed_in_user_id(client) == str(user.pk)
 
     def describe_a_suspended_member():
-        def it_is_turned_away_with_its_own_message_by_default(client):
+        def it_is_turned_away_with_its_own_message(client):
             user = _user_with_status("paused", Member.Status.SUSPENDED)
 
             response = _sign_in_by_code(client, user.email)
@@ -179,15 +179,14 @@ def describe_signing_in_by_code():
             assert SUSPENDED_COPY in page
             assert FORMER_COPY not in page
 
-        def it_signs_in_when_the_switch_is_off(client):
-            config = SiteConfiguration.load()
-            config.suspended_members_locked_out = False
-            config.save()
-            user = _user_with_status("paused_ok", Member.Status.SUSPENDED)
+        def it_is_turned_away_from_a_members_page_it_is_already_signed_in_to(client):
+            user = _user_with_status("paused_in", Member.Status.SUSPENDED)
+            client.force_login(user)
 
-            _sign_in_by_code(client, user.email)
+            response = client.get(reverse("hub_home"))
 
-            assert _signed_in_user_id(client) == str(user.pk)
+            assert response.status_code == 302
+            assert response["Location"] == _locked_url("suspended")
 
 
 @pytest.fixture()
@@ -547,12 +546,13 @@ def describe_the_messages():
         with pytest.raises(Http404):
             lockout_message("")
 
-    def it_saves_the_messages_and_the_switch_from_site_settings(client):
+    def it_saves_the_messages_from_site_settings_and_offers_no_suspended_switch(client):
         User.objects.create_superuser(username="settings_admin", email="settings_admin@x.com", password="p")
         client.login(username="settings_admin", password="p")
         page = client.get(reverse("hub_admin_site_settings"))
         assert b'id="id_former_member_signin_message"' in page.content
-        assert b'id="id_suspended_members_locked_out"' in page.content
+        assert b'id="id_suspended_members_locked_out"' not in page.content
+        assert b"Lock out suspended members" not in page.content
         assert b'id="id_suspended_member_signin_message"' in page.content
 
         response = client.post(
@@ -578,7 +578,6 @@ def describe_the_messages():
         config = SiteConfiguration.load()
         assert config.former_member_signin_message == "Edited former copy."
         assert config.suspended_member_signin_message == "Edited paused copy."
-        assert config.suspended_members_locked_out is False
         assert "Edited former copy." in client.get(_locked_url("former")).content.decode()
 
 
@@ -594,12 +593,9 @@ def describe_lockout_reason():
         assert lockout_reason(_user_with_status("r_i", Member.Status.INVITED)) is None
         assert lockout_reason(_user_with_status("r_a", Member.Status.ACTIVE)) is None
 
-    def it_does_not_lock_out_a_suspended_member_when_the_switch_is_off():
-        config = SiteConfiguration.load()
-        config.suspended_members_locked_out = False
-        config.save()
-
-        assert lockout_reason(_user_with_status("r_s_off", Member.Status.SUSPENDED)) is None
+    def it_locks_out_a_suspended_member_with_no_switch():
+        assert not hasattr(SiteConfiguration.load(), "suspended_members_locked_out")
+        assert lockout_reason(_user_with_status("r_s_always", Member.Status.SUSPENDED)) == "suspended"
 
 
 GUEST_COPY = "This account is for booking classes. Membership is separate: email us to become a member."
@@ -710,3 +706,17 @@ def describe_a_guest_account():
 
             assert response.status_code == 302
             assert SiteConfiguration.load().guest_member_signin_message == "Edited guest copy."
+
+
+def describe_the_member_edit_page():
+    """#1432: the edit page says which status and which role lock someone out."""
+
+    def it_says_suspended_locks_out_and_removes_from_discord_and_guest_locks_out(client):
+        User.objects.create_superuser(username="edit_admin", email="edit_admin@x.com", password="p")
+        client.login(username="edit_admin", password="p")
+        member = MemberFactory()
+
+        page = client.get(reverse("hub_admin_member_edit", args=[member.pk])).content.decode()
+
+        assert "Suspended locks them out of the member site and removes them from Discord at once." in page
+        assert "Guest locks them out of the member site." in page

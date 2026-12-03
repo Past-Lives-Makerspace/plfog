@@ -14,7 +14,7 @@ The rule reads ``Member.status``, never ``User.is_active``:
 
 - FORMER is always locked out, staff and superusers included.
 - GUEST (an account made from a class booking, #654) is always locked out the same way.
-- SUSPENDED is locked out while ``SiteConfiguration.suspended_members_locked_out`` is on.
+- SUSPENDED is always locked out the same way (#1432; it was behind a Site Settings switch).
 - INVITED and ACTIVE are not, and neither is a user with no Member row.
 """
 
@@ -45,13 +45,8 @@ def lockout_reason(user: object) -> str | None:
 
     from membership.models import Member
 
-    if member.status in (Member.Status.FORMER, Member.Status.GUEST):
+    if member.status in (Member.Status.FORMER, Member.Status.GUEST, Member.Status.SUSPENDED):
         return str(member.status)
-    if member.status == Member.Status.SUSPENDED:
-        from core.models import SiteConfiguration
-
-        if SiteConfiguration.load().suspended_members_locked_out:
-            return str(Member.Status.SUSPENDED)
     return None
 
 

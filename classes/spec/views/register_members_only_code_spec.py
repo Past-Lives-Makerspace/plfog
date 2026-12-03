@@ -27,20 +27,11 @@ from membership.models import Member
 
 pytestmark = pytest.mark.django_db
 
-#: Signed in buyers who are not Active but still reach the register page: Invited, and Suspended
-#: once an admin switches the suspended lockout off. The form spec covers every status directly.
-REACHES_PAGE = [Member.Status.INVITED, Member.Status.SUSPENDED]
+#: Signed in buyers who are not Active but still reach the register page: Invited only, since
+#: Suspended is always locked out (#1432). The form spec covers every status directly.
+REACHES_PAGE = [Member.Status.INVITED]
 #: Statuses the lockout middleware sends to the locked page before checkout is ever shown.
 LOCKED_OUT = [Member.Status.FORMER, Member.Status.GUEST, Member.Status.SUSPENDED]
-
-
-@pytest.fixture
-def suspended_not_locked_out(db):
-    from core.models import SiteConfiguration
-
-    config = SiteConfiguration.load()
-    config.suspended_members_locked_out = False
-    config.save(update_fields=["suspended_members_locked_out"])
 
 
 @pytest.fixture
@@ -106,7 +97,7 @@ def describe_the_price_refresh():
         assert 'Next: <span id="reg-submit-label">$100</span>' in body
 
     @pytest.mark.parametrize("status", REACHES_PAGE)
-    def it_quotes_full_price_to_a_signed_in_buyer_who_is_not_active(client, offering, status, suspended_not_locked_out):
+    def it_quotes_full_price_to_a_signed_in_buyer_who_is_not_active(client, offering, status):
         _sign_in(client, status)
         assert '<div class="total">$100</div>' in _total(_refresh(client, offering))
 
@@ -127,7 +118,7 @@ def describe_checkout():
         assert not Registration.objects.filter(class_offering=offering).exists()
 
     @pytest.mark.parametrize("status", REACHES_PAGE)
-    def it_refuses_a_signed_in_buyer_who_is_not_active(client, offering, status, suspended_not_locked_out):
+    def it_refuses_a_signed_in_buyer_who_is_not_active(client, offering, status):
         _sign_in(client, status)
         response = _checkout(client, offering)
         assert response.status_code == 200

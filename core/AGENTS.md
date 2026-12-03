@@ -52,7 +52,7 @@ The allauth adapter (`plfog/adapters.py`) checks this before allowing new signup
 
 ## Member Lockout (#409)
 
-`core/member_lockout.py` holds the one rule: `lockout_reason(user)` returns `former` or `guest` (always, staff included; a guest is an account made from a class booking, #654) or `suspended` (while `SiteConfiguration.suspended_members_locked_out` is on), else None. It reads `Member.status`, never `User.is_active`, and knows nothing about surfaces; the three gates decide that:
+`core/member_lockout.py` holds the one rule: `lockout_reason(user)` returns `former` or `guest` (always, staff included; a guest is an account made from a class booking, #654) or `suspended` (always since #1432, which removed its Site Settings switch), else None. It reads `Member.status`, never `User.is_active`, and knows nothing about surfaces; the three gates decide that:
 
 - `AdminRedirectAccountAdapter.pre_login` refuses sign-in on the members surface only, so a former member can still sign in on book for their class receipts. A guest is the exception (#691): while `kiln_tickets_open` is on, it signs in on members to file kiln tickets.
 - `biometric_unlock` always refuses (the app is the members site) and revokes the credentials.

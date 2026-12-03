@@ -8,6 +8,9 @@ kick the same person twice; the status change and its action record commit toget
 
 On staging, or anywhere the bot token is blank, the pass returns before it touches a row, so
 a copied queue never moves forward without Discord hearing about it.
+
+A suspended member is not queued for this pass: :func:`kick_suspended_member` removes them as soon
+as the suspension commits, with no DM (#1432).
 """
 
 from __future__ import annotations
@@ -19,6 +22,7 @@ from typing import TYPE_CHECKING
 
 import httpx
 from django.db import transaction
+from django.tasks import task
 from django.utils import timezone
 
 from core.events.discord_dm import bot_disabled
@@ -80,6 +84,27 @@ def process_removals(now: datetime | None = None) -> RemovalPassStats:
     if failed:
         raise RemovalPassError(f"{failed} of {handled} Discord removal steps failed; see the history page.")
     return RemovalPassStats(ran=True, handled=handled)
+
+
+@task
+def kick_suspended_member(member_id: int) -> None:
+    """Remove a member who was just suspended from the Discord server, with no DM (#1432).
+
+    Enqueued by :meth:`Member.save` once the suspension commits, so it never waits on the weekly
+    pass or its on switch. A blank bot token or server id skips, as the pass does. Safe to run
+    twice: a member already gone reads as removed, and one no longer Suspended is left alone.
+    """
+    from core.models import SiteConfiguration
+    from membership.models import DiscordRemoval, Member
+
+    if bot_disabled("suspended member removal"):
+        return
+    server_id = SiteConfiguration.load().discord_server_id.strip()
+    if not server_id:
+        logger.warning("Discord suspended member removal skipped: no Discord server id in Site Settings.")
+        return
+    member = Member.objects.get(pk=member_id)
+    DiscordRemoval.objects.remove_suspended(member, server_id, timezone.now())
 
 
 def _claim(pk: int, status: str) -> DiscordRemoval | None:

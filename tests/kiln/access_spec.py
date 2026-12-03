@@ -12,7 +12,6 @@ from django.http import HttpResponse
 from django.test import Client, RequestFactory
 from django.urls import reverse
 
-from core.models import SiteConfiguration
 from kiln import access
 from kiln.access import (
     KilnNav,
@@ -33,13 +32,6 @@ MINE = reverse("kiln:mine")
 GUEST = Member.Status.GUEST
 FORMER = Member.Status.FORMER
 SUSPENDED = Member.Status.SUSPENDED
-
-
-@pytest.fixture
-def suspensions_lock_out(db):
-    config = SiteConfiguration.load()
-    config.suspended_members_locked_out = True
-    config.save()
 
 
 def describe_kiln_guild():
@@ -82,13 +74,16 @@ def describe_is_crew():
 
 
 def describe_who_files_tickets():
-    @pytest.mark.parametrize("status", [Member.Status.ACTIVE, Member.Status.INVITED, SUSPENDED, GUEST])
+    @pytest.mark.parametrize("status", [Member.Status.ACTIVE, Member.Status.INVITED, GUEST])
     def it_admits_members_the_portal_admits_and_guests(make_member, status):
         assert can_file_tickets(make_member(status=status))
 
     def it_refuses_a_former_member_and_nobody(make_member):
         assert not can_file_tickets(make_member(status=FORMER))
         assert not can_file_tickets(None)
+
+    def it_refuses_a_suspended_member(make_member):
+        assert not can_file_tickets(make_member(status=SUSPENDED))
 
 
 def describe_maker_type():
@@ -185,7 +180,7 @@ def describe_the_guest_gate():
         assert response.status_code == 302
         assert response["Location"] == f"{reverse('account_locked')}?reason=former"
 
-    def it_keeps_a_suspended_member_locked_out_of_the_kiln_while_suspensions_lock(make_member, suspensions_lock_out):
+    def it_keeps_a_suspended_member_locked_out_of_the_kiln(make_member):
         response = signed_in(make_member(status=SUSPENDED)).get(MINE)
 
         assert response["Location"] == f"{reverse('account_locked')}?reason=suspended"
@@ -244,7 +239,7 @@ def describe_signing_in():
         assert response["Location"] == f"{reverse('account_locked')}?reason=former"
         assert client.session.get("_auth_user_id") is None
 
-    def it_still_turns_away_a_suspended_member_while_suspensions_lock(make_member, suspensions_lock_out):
+    def it_still_turns_away_a_suspended_member(make_member):
         suspended = make_member(status=SUSPENDED)
         client = Client()
 
