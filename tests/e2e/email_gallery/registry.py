@@ -1034,7 +1034,7 @@ STRUCTURAL_EMAILS: list[GalleryEmail] = [
         section="Guilds & Orientations",
         renderer=Renderer.SHELL_TEMPLATE,
         trigger_note=(
-            "Sent by the lapse task queued for a request's confirm by time (24 hours before the tour, #1166) when the guide never answered: the request is cancelled and its seats freed."
+            "Sent by the hand off task queued for a request's confirm by time (the earlier of 48 hours after the request and 24 hours before the tour, #1409) when the guide never answered and no other guide was free then: the request is cancelled and its seats freed."
         ),
         edit_pointer=_tpl("tours/emails", "visitor_lapsed"),
         audience="The visitor who asked for the tour (by address).",
@@ -1064,7 +1064,7 @@ STRUCTURAL_EMAILS: list[GalleryEmail] = [
         section="Guilds & Orientations",
         renderer=Renderer.SHELL_TEMPLATE,
         trigger_note=(
-            "Sent to the guide (with a bell) when a request of theirs reached its confirm by time unanswered and was cancelled (#1166)."
+            "Sent to the guide (with a bell) when a request of theirs reached its confirm by time unanswered and no other guide was free then, so it was cancelled (#1166, #1409)."
         ),
         edit_pointer=_tpl("tours/emails", "guide_changed"),
         audience="The tour's guide.",
@@ -1072,6 +1072,21 @@ STRUCTURAL_EMAILS: list[GalleryEmail] = [
         text_template="tours/emails/guide_changed.txt",
         html_template="tours/emails/guide_changed.html",
         context_builder="tour_guide_lapsed_context",
+    ),
+    GalleryEmail(
+        key="tour_guide_handed_off",
+        name="Tour request handed off (guide)",
+        section="Guilds & Orientations",
+        renderer=Renderer.SHELL_TEMPLATE,
+        trigger_note=(
+            "Sent to the guide (with a bell) when a request of theirs reached its confirm by time unanswered and went to another guide free then (#1409). The visitor gets the booked email and the new guide New tour booked."
+        ),
+        edit_pointer=_tpl("tours/emails", "guide_changed"),
+        audience="The guide who let the request lapse.",
+        event_keys=frozenset({"tour.visitor_changed"}),
+        text_template="tours/emails/guide_changed.txt",
+        html_template="tours/emails/guide_changed.html",
+        context_builder="tour_guide_handed_off_context",
     ),
     GalleryEmail(
         key="tour_guide_request",

@@ -44,7 +44,7 @@ show them in local time through the ``date`` filter as always).
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 
@@ -56,7 +56,15 @@ from hours.busy import busy_spans
 from hours.follow import lock_person
 from membership.models import Member
 from tours.calendar_sync import overlaps
-from tours.models import FacilityTourSettings, TourBooking, TourGuideSettings, TourHours, TourPriorityHours
+from tours.models import (
+    CONFIRM_BEFORE_HOURS,
+    FacilityTourSettings,
+    TourBooking,
+    TourGuideSettings,
+    TourHours,
+    TourLapse,
+    TourPriorityHours,
+)
 
 
 @dataclass(frozen=True)
@@ -95,7 +103,7 @@ class BookingWindow:
 
     ``first_day`` is today and ``last_day`` is today plus the horizon (both local, both included,
     as the equipment horizon counts it). ``earliest_start`` is now: a tour that has not started.
-    The minimum notice is each guide's own since #1312 (:func:`_guide_earliest`), applied to
+    The minimum notice is each guide's own since #1312 (:class:`_WebsiteRules`), applied to
     website visitors only; Tour Settings' is the default, never a floor.
     """
 
@@ -143,15 +151,38 @@ def _offered(
     return window.admits(starts_at) and not overlaps(starts_at, ends_at, busy)
 
 
-def _guide_earliest(
-    guide_ids: Iterable[int], now: datetime, tour_settings: FacilityTourSettings
-) -> dict[int, datetime]:
-    """The earliest start a website visitor may book with each listed guide (#1312): now plus their own notice.
+@dataclass(frozen=True)
+class _WebsiteRules:
+    """What binds a website visitor beyond the window: each guide's own notice (#1312), and no zero window request (#1409).
 
-    A guide who never set one has Tour Settings' default; 0 is no notice. One query.
+    Empty for staff and the kiosk, whom neither binds.
     """
-    notices = TourGuideSettings.notice_minutes_by_guide(guide_ids, tour_settings)
-    return {guide_id: now + timedelta(minutes=minutes) for guide_id, minutes in notices.items()}
+
+    now: datetime
+    earliest: dict[int, datetime]
+    confirm_first: frozenset[int]
+
+    @classmethod
+    def none(cls, now: datetime) -> _WebsiteRules:
+        return cls(now=now, earliest={}, confirm_first=frozenset())
+
+    @classmethod
+    def load(cls, guide_ids: Iterable[int], now: datetime, tour_settings: FacilityTourSettings) -> _WebsiteRules:
+        """The rules for the listed guides at ``now``; a guide who never set a notice has Tour Settings' default. One query."""
+        notices, first = TourGuideSettings.website_rules_by_guide(guide_ids, tour_settings)
+        earliest = {guide_id: now + timedelta(minutes=minutes) for guide_id, minutes in notices.items()}
+        return cls(now=now, earliest=earliest, confirm_first=first)
+
+    def too_soon(self, guide_id: int, starts_at: datetime) -> bool:
+        """Whether a website visitor may not book this guide's tour at ``starts_at`` now.
+
+        Inside the guide's own notice, or (#1409, Felix) a Confirm First guide's tour whose confirm by
+        time would already have come: nobody could answer it, so it is not offered. Another guide's
+        tour at that time, which no such rule binds, still is.
+        """
+        if starts_at < self.earliest.get(guide_id, starts_at):
+            return True
+        return guide_id in self.confirm_first and starts_at - timedelta(hours=CONFIRM_BEFORE_HOURS) <= self.now
 
 
 @dataclass(frozen=True)
@@ -266,6 +297,7 @@ def open_tours(
     staff: bool = False,
     guide_notice: bool = True,
     moving: TourBooking | None = None,
+    skip_guides: Collection[int] = (),
 ) -> list[OpenTour]:
     """The tours that can be booked from ``first_day`` to ``last_day`` (local days, both included).
 
@@ -297,6 +329,10 @@ def open_tours(
         staff: a guide or an admin is choosing, so no minimum notice applies (#949), nor the
             guide's Google Calendar busy times (#951), and every guide's tours are listed.
         moving: the booking being moved, whose own seats and claim count nowhere.
+        skip_guides: guides whose tours are left out before anything is picked (#1409): the guides
+            who let this visitor's request lapse, and for a hand off the request's own guide. A
+            time only they give drops out; a time another guide gives too goes to that guide. A
+            skipped guide's booked tour still blocks what overlaps it: one tour runs at a time.
 
     Returns:
         The tours, soonest first, guides by name within a start time.
@@ -318,20 +354,21 @@ def open_tours(
     first, before = _local_midnight(first_day), _local_midnight(last_day + timedelta(days=1))
     booked = _booked(first, before, moving)
     busy = busy_spans(guide_ids, first, before, tours=False, google_busy=not staff)
-    earliest = _guide_earliest(guide_ids, moment, tour_settings) if guide_notice and not staff else {}
+    on_website = guide_notice and not staff
+    rules = _WebsiteRules.load(guide_ids, moment, tour_settings) if on_website else _WebsiteRules.none(moment)
     offered: list[tuple[TourHours, OpenTour]] = []
     seen: set[tuple[int, datetime]] = set()
     day = first_day
     while day <= last_day:
         for row in rows:
-            if not row.applies_on(day):
+            if row.guide_id in skip_guides or not row.applies_on(day):
                 continue
             for span_start, span_end in row.carve_spans(day):
                 starts_at, ends_at = span_start.astimezone(UTC), span_end.astimezone(UTC)
                 key = (row.guide_id, starts_at)
                 # A guide's rows never overlap through the editor; one written another way must not
                 # offer the same tour twice.
-                too_soon = starts_at < earliest.get(row.guide_id, starts_at)
+                too_soon = rules.too_soon(row.guide_id, starts_at)
                 if key in seen or too_soon or not _offered(window, starts_at, ends_at, busy[row.guide_id]):
                     continue
                 seen.add(key)
@@ -434,6 +471,7 @@ def tour_at(
     now: datetime | None = None,
     guide_notice: bool = True,
     moving: TourBooking | None = None,
+    skip_guides: Collection[int] = (),
 ) -> OpenTour | None:
     """The tour visitors get at ``starts_at``, whoever gives it, full or not; None when nobody can (#1312).
 
@@ -445,7 +483,8 @@ def tour_at(
     the first booking claims the time for one guide and every later one joins that tour. With
     ``lock`` the guide it picks is person locked (:func:`hours.follow.lock_person`) and the time
     read again, until the guide it picks is one already locked: an orientation that landed on them
-    meanwhile is seen, and none can land until this transaction ends.
+    meanwhile is seen, and none can land until this transaction ends. ``skip_guides`` (#1409) are
+    never picked (:func:`open_tours`).
 
     Raises:
         RuntimeError: ``lock`` outside a transaction, where the lock would end at once.
@@ -456,9 +495,39 @@ def tour_at(
     day = timezone.localdate(starts_at)
     locked: set[int] = set()
     while True:
-        tours = open_tours(day, day, include_full=True, now=now, guide_notice=guide_notice, moving=moving)
+        tours = open_tours(
+            day, day, include_full=True, now=now, guide_notice=guide_notice, moving=moving, skip_guides=skip_guides
+        )
         tour = next((tour for tour in tours if tour.starts_at == starts_at), None)
         if not lock or tour is None or tour.guide.pk in locked:
             return tour
         lock_person(tour.guide.pk)
         locked.add(tour.guide.pk)
+
+
+def hand_off_tour(request: TourBooking, *, now: datetime) -> OpenTour | None:
+    """The tour of another guide free at ``request``'s start, to hand the unanswered request to (#1409); else None.
+
+    The guide a fresh booking would get (:func:`tour_at`, so Priority Hours, then the fewest upcoming
+    tours, ``request`` counting nowhere), among every guide but the request's own whose hours yield
+    a tour at that very start with room for the party: not on a day off, busy or shown busy on their
+    Google Calendar, and with no other tour then. No minimum notice: the time was already held. A
+    guide with a booked tour at that time is not free, and while anyone's booked tour overlaps the
+    time no other tour may run, so then nobody is. A picked guide whose tour is too small for the
+    party is passed over for the next. Every guide the visitor is skipping (:class:`TourLapse`) is
+    skipped too, so a hand off never places them with one. Takes :func:`lock_bookings` and the
+    picked guide's person lock.
+
+    Raises:
+        RuntimeError: outside a transaction, where the lock would end at once.
+    """
+    skip = set(TourLapse.objects.guides_to_skip(request.visitor_email, now))
+    if request.guide_id is not None:
+        skip.add(request.guide_id)
+    while True:
+        tour = tour_at(request.starts_at, lock=True, now=now, guide_notice=False, moving=request, skip_guides=skip)
+        if tour is None or tour.seats_taken:
+            return None
+        if tour.seats >= request.party_size:
+            return tour
+        skip.add(tour.guide.pk)

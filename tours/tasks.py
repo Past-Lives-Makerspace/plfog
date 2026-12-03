@@ -7,10 +7,11 @@ from django.tasks import task
 
 @task
 def lapse_tour_request(booking_id: int) -> None:
-    """Cancel the request if its guide has not answered by its confirm by time (#1166).
+    """Hand the request to another free guide, or cancel it, if its guide has not answered by its confirm by time (#1409).
 
-    Queued for that moment (``run_after``) when the request is made, never polled. Safe to run
-    twice: a request already answered, cancelled or not yet due is left alone.
+    Queued for that moment (``run_after``) when the request is made, never polled
+    (:func:`tours.booking.lapse_request`). Safe to run twice: a request already answered,
+    cancelled, handed off or not yet due is left alone.
     """
     from tours.booking import lapse_request
 

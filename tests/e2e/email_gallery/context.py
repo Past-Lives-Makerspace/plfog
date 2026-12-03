@@ -1197,6 +1197,18 @@ def tour_guide_lapsed_context(data: SampleData) -> dict[str, Any]:
     }
 
 
+def tour_guide_handed_off_context(data: SampleData) -> dict[str, Any]:
+    """Mirrors ``tours.notify.tell_guide_changed`` for a request handed to another free guide (#1409)."""
+    from tours.models import TourBooking
+    from tours.notify import guide_context, short_when
+
+    booking = _tour_booking(data, status=TourBooking.Status.BOOKED)
+    return {
+        "subject": f"Tour request handed off: {short_when(booking.starts_at)}",
+        "template_context": guide_context(booking, change="handed_off", new_guide_name="Alex"),
+    }
+
+
 def tour_guide_request_context(data: SampleData) -> dict[str, Any]:
     """Mirrors ``tours.notify.tell_guide_booked`` for a request (#1166)."""
     from tours.models import TourBooking

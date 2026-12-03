@@ -8,7 +8,7 @@ knows it wants them.
 
 Arguments: ``booking`` (the saved row) and ``change``, one of :data:`BOOKED`, :data:`MOVED`,
 :data:`CANCELLED`, or for a guide who confirms first (#1166) :data:`REQUESTED`, :data:`CONFIRMED`,
-:data:`DECLINED` and :data:`LAPSED`, and for a No preference request (#1255) :data:`TAKEN`. A move also passes ``previous_guide`` and ``previous_starts_at``; a move to
+:data:`DECLINED`, :data:`LAPSED` and :data:`HANDED_OFF` (#1409), and for a No preference request (#1255) :data:`TAKEN`. A move also passes ``previous_guide`` and ``previous_starts_at``; a move to
 another guide's tour (a visitor's, or an admin's reassignment, #949) has ``previous_guide`` apart
 from ``booking.guide``. A change a Tour Guide or an admin made from the Tours page (#949) also
 passes ``actor`` (the User) and ``staff_message``; receivers take ``**kwargs``.
@@ -27,8 +27,11 @@ REQUESTED = "requested"
 CONFIRMED = "confirmed"
 #: The guide declined a request: its seats are free again.
 DECLINED = "declined"
-#: Nobody answered a request by its confirm by time, 24 hours before the tour: it was cancelled.
+#: Nobody answered a request by its hand off moment, and no other guide was free then: it was cancelled.
 LAPSED = "lapsed"
+#: Nobody answered a request by its hand off moment (#1409): it went to another guide free then,
+#: booked. Passes ``previous_guide``, the guide who let it lapse.
+HANDED_OFF = "handed_off"
 #: Another guide confirmed a No preference request first (#1255): this guide's copy of it was cancelled.
 TAKEN = "taken"
 

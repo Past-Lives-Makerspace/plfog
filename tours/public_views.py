@@ -44,7 +44,7 @@ from tours.booking import (
     reschedule_tour,
 )
 from tours.forms import TourBookingForm
-from tours.models import MAX_HORIZON_DAYS, MAX_SEATS, TOUR_ADDRESS, FacilityTourSettings, TourBooking
+from tours.models import MAX_HORIZON_DAYS, MAX_SEATS, TOUR_ADDRESS, FacilityTourSettings, TourBooking, TourLapse
 from tours.notify import guide_first_name, guide_notice, short_when, support_email, when_label
 from tours.picker import build_picker, find_tour, guide_and_start
 
@@ -79,15 +79,25 @@ def tours_surface_only(view: View) -> View:
     return wrapped
 
 
-def all_open_tours(*, kiosk: bool = False, moving: TourBooking | None = None) -> list[OpenTour]:
+def all_open_tours(*, kiosk: bool = False, moving: TourBooking | None = None, email: str = "") -> list[OpenTour]:
     """Every tour visitors can book now (``open_tours`` clamps the range to the horizon and notice).
 
     A guide's Google Calendar busy times (#951) come from the cache the ``sync_tour_calendars`` job
-    keeps: no visitor page or kiosk screen ever waits on Google.
+    keeps: no visitor page or kiosk screen ever waits on Google. With the visitor's ``email`` known,
+    the guides it is skipping (#1409, :class:`TourLapse`) are left out, as booking leaves them out.
     """
-    today = timezone.localdate()
+    now = timezone.now()
+    today = timezone.localdate(now)
+    skip = TourLapse.objects.guides_to_skip(email, now)
     # Each guide's own minimum notice (#1312) binds website bookings, never a kiosk walk in.
-    return open_tours(today, today + timedelta(days=MAX_HORIZON_DAYS), guide_notice=not kiosk, moving=moving)
+    return open_tours(
+        today,
+        today + timedelta(days=MAX_HORIZON_DAYS),
+        guide_notice=not kiosk,
+        moving=moving,
+        now=now,
+        skip_guides=skip,
+    )
 
 
 def _prefill(request: HttpRequest) -> dict[str, str]:
@@ -225,7 +235,7 @@ def book(request: HttpRequest) -> HttpResponse:
             # Token free on purpose: the booking is the visitor's to open from their own email.
             return render_page(request, "tours/public/already.html", {"message": ALREADY_BOOKED_MESSAGE})
         if attempt.error:
-            tours = all_open_tours()
+            tours = all_open_tours(email=request.POST.get("email", ""))
     else:
         chosen = find_tour(tours, request.GET.get("tour", ""))
         attempt = Attempt() if chosen is None else booking_form(request, chosen)
@@ -371,7 +381,7 @@ def reschedule(request: HttpRequest, token: str) -> HttpResponse:
     tours = [
         tour
         # Their own booking claims nothing here (#1312), and their own start is never offered back.
-        for tour in all_open_tours(moving=booking)
+        for tour in all_open_tours(moving=booking, email=booking.visitor_email)
         if tour.seats_left >= booking.party_size and tour.starts_at != booking.starts_at
     ]
     chosen = None if error else find_tour(tours, request.GET.get("tour", ""))

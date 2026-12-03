@@ -1,4 +1,4 @@
-{% autoescape off %}{% if change == "taken" %}Tour request taken{% elif change == "lapsed" %}Tour request lapsed{% elif change == "cancelled" %}Tour cancelled{% elif change == "accepted" %}New tour time accepted{% elif change == "kept" %}Tour time kept{% elif change == "unavailable" %}New tour time no longer open{% else %}Tour moved{% endif %}
+{% autoescape off %}{% if change == "taken" %}Tour request taken{% elif change == "handed_off" %}Tour request handed off{% elif change == "lapsed" %}Tour request lapsed{% elif change == "cancelled" %}Tour cancelled{% elif change == "accepted" %}New tour time accepted{% elif change == "kept" %}Tour time kept{% elif change == "unavailable" %}New tour time no longer open{% else %}Tour moved{% endif %}
 
 {% if change == "accepted" %}{{ booking.visitor_name }} accepted the new time. Their tour for {{ people }} moved from {{ previous_when }} to {{ proposed_when }}{% if booking.guide %}, with {{ booking.guide.staff_label }}{% endif %}, and they have an updated calendar invite.
 
@@ -8,7 +8,9 @@
 
 {% elif change == "taken" %}{{ taken_by_name }} confirmed {{ booking.visitor_name }}'s request for {{ people }} on {{ when }} first, so it is off your list. Nothing is needed from you.
 
-{% elif change == "lapsed" %}{{ booking.visitor_name }}'s request for {{ people }} on {{ when }} was not confirmed by its confirm by time, 24 hours before the tour. We cancelled it, freed the seats and told the visitor.
+{% elif change == "handed_off" %}{{ booking.visitor_name }}'s request for {{ people }} on {{ when }} was not confirmed by its confirm by time, so it went to {{ new_guide_name }}, who was free then. It is booked with them now and off your list.
+
+{% elif change == "lapsed" %}{{ booking.visitor_name }}'s request for {{ people }} on {{ when }} was not confirmed by its confirm by time, and no other guide was free then. We cancelled it, freed the seats and told the visitor.
 
 {% elif actor_name %}{{ actor_name }} cancelled {{ booking.visitor_name }}'s tour for {{ people }} on {{ when }}. The visitor has been emailed and the seats are open again.
 
