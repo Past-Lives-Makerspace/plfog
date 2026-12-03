@@ -62,6 +62,7 @@ from core.models import (
     EventDelivery,
     HeroCropMixin,
     SiteActivity,
+    SiteConfiguration,
     StaffRequestMixin,
 )
 from core.threads import ThreadMessage, ThreadPhoto
@@ -6867,6 +6868,12 @@ def resolve_channel_webhook(channel: str, guild: "Guild | None" = None) -> str:
 #: The widest an announcement's picture shows in the email: the branded card's content column.
 _EMAIL_IMAGE_WIDTH = 530
 
+# The longest code an announcement carries: the door code's own limit (#1416).
+DOOR_CODE_MAX_LENGTH = cast(int, SiteConfiguration._meta.get_field("door_code").max_length)
+
+# The subject of the announcement a changed door code drafts; urgent, so its title gains "Urgent: " (#1416).
+DOOR_CODE_ANNOUNCEMENT_SUBJECT = "New Door Code Changed"
+
 #: What an announcement's image upload says when the file is not a picture we can open and re-encode (#1064).
 ANNOUNCEMENT_IMAGE_INVALID = "That file is not an image we can open. Choose a JPG, PNG, WEBP, GIF or HEIC image."
 
@@ -6901,6 +6908,23 @@ def reencode_announcement_image(upload: Any) -> "ContentFile":
     return content
 
 
+def announcement_code_box_html(code: str) -> str:
+    """The login code email's code box around ``code`` (#1416), for an announcement's email.
+
+    Copied from ``templates/account/email/login_code_message.html``: a navy ``#092E4C`` card
+    holding the code at 36px, bold, gold ``#EEB44B`` and letter spaced 0.3em on a faint gold
+    panel. App-built, never author input through the sanitizer (which drops every style); the
+    code is escaped.
+    """
+    return (
+        '<div style="margin:0 0 20px;padding:24px 20px;background-color:#092E4C;border-radius:12px;'
+        'text-align:center;" data-announcement-code>'
+        '<div style="padding:16px 0;background-color:rgba(238, 180, 75, 0.1);border-radius:8px;">'
+        f'<span style="font-size:36px;font-weight:700;letter-spacing:0.3em;color:#EEB44B;">{escape(code)}</span>'
+        "</div></div>"
+    )
+
+
 def build_announcement_email_html(
     title: str,
     body: str,
@@ -6911,6 +6935,7 @@ def build_announcement_email_html(
     results_html: str = "",
     footer_html: str = "",
     image_url: str = "",
+    code: str = "",
 ) -> str:
     """Branded announcement email HTML — one builder for the preview and the real send.
 
@@ -6923,8 +6948,10 @@ def build_announcement_email_html(
     ``card_html`` (a featured class's card, right under the message) nor ``footer_html``, the
     last line of the message (a past students email's stop line). ``image_url`` is the
     announcement's picture (#1064), absolute, shown above the message at the card's width with the
-    title as its alt text; blank leaves the email exactly as it was. The branded shell wraps the
-    whole fragment. Shared by the compose wizard's live preview and the EMAIL override handed
+    title as its alt text; blank leaves the email exactly as it was. ``code`` is an app-set code
+    (a new door code, #1416) shown right above the message in the login code email's box
+    (:func:`announcement_code_box_html`); blank leaves the email exactly as it was. The branded
+    shell wraps the whole fragment. Shared by the compose wizard's live preview and the EMAIL override handed
     to the spine, so the two are byte-faithful.
     """
     from django.utils.html import escape
@@ -6945,6 +6972,8 @@ def build_announcement_email_html(
             f'style="display:block;width:100%;max-width:{_EMAIL_IMAGE_WIDTH}px;height:auto;'
             'margin:0 0 20px;border:0;border-radius:8px;" data-announcement-image>'
         )
+    if code:
+        fragment += announcement_code_box_html(code)
     fragment += render_rich_email_body(body)
     fragment += card_html
     fragment += results_html
@@ -7453,6 +7482,16 @@ class AnnouncementDraft(models.Model):
         help_text=(
             "Optional picture (#1064): above the message in the email, in the Discord embed, and on the "
             "guild page card for a guild send. Never in push or the bell."
+        ),
+    )
+    code = models.CharField(
+        max_length=DOOR_CODE_MAX_LENGTH,
+        blank=True,
+        default="",
+        db_default="",
+        help_text=(
+            "A code set by the app only (a new door code, #1416), shown in the email above the message in "
+            "the login code email's gold box. Blank for every other announcement. No composer field sets it."
         ),
     )
     created_at = models.DateTimeField(auto_now_add=True, help_text="When the draft was first created.")
@@ -8326,6 +8365,7 @@ class AnnouncementDraft(models.Model):
                 results_html=results_html,
                 footer_html=footer_html,
                 image_url=self.image_url,
+                code=self.code,
             ),
             trigger_kind=self._trigger_kind(),
             stop_link=stop_link,
@@ -8448,6 +8488,50 @@ class AnnouncementDraft(models.Model):
                 EmailPoll.save_for_draft(draft, poll)
             else:
                 EmailPoll.objects.filter(draft=draft).delete()
+        return draft
+
+    @classmethod
+    def draft_door_code(cls, code: str, *, by: "User") -> "AnnouncementDraft":
+        """Draft the announcement of a new door code, or bring the one still waiting up to date (#1416).
+
+        The draft is site wide, reaches members who never logged in too, is urgent, emails and
+        pushes but skips Discord, and carries ``code`` for the email's code box. Its message
+        names the code as text too, so push, the bell and a client that blocks styling carry it.
+        A resumable door code draft (unsent and not queued) gets the new code and message instead
+        of a second draft. Nothing is sent: the draft waits for an admin's Send.
+
+        Args:
+            code: The new door code, already trimmed by the form.
+            by: The admin who saved the code; the draft's author.
+        """
+        body = format_html(
+            "<p>The door code changed. The new door code is <strong>{}</strong>.</p>"
+            "<p>The current door code is always on the Door Code card on Home.</p>",
+            code,
+        )
+        waiting = (
+            cls.objects.resumable().filter(audience=cls.Audience.SITE).exclude(code="").order_by("-updated_at").first()
+        )
+        if waiting is not None:
+            waiting.code = code
+            waiting.body = body
+            waiting.author = by
+            waiting.save(update_fields=["code", "body", "author", "updated_at"])
+            return waiting
+        draft = cls(
+            author=by,
+            kind=cls.Kind.EMAIL,
+            audience=cls.Audience.SITE,
+            code=code,
+            body=body,
+            mark_as_urgent=True,
+            include_never_logged_in=True,
+            send_email=True,
+            push_enabled=True,
+            discord_enabled=False,
+        )
+        draft.title = draft.title_from_subject(DOOR_CODE_ANNOUNCEMENT_SUBJECT)
+        draft.save()
         return draft
 
     @classmethod
