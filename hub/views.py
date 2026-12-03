@@ -10416,9 +10416,8 @@ def _unmatched_row_errors(formset: Any, key_field: str) -> list[str]:
 def _save_feature_formset(formset: Any, user: User) -> None:
     """Save a valid Features formset through :meth:`FeatureSwitch.save_change`, which stamps who
     changed each row and logs a state change: the question somebody always asks afterwards."""
-    previous = {form.instance.pk: form.initial["state"] for form in formset.initial_forms}
     for row in formset.save(commit=False):
-        row.save_change(by=user, previous_state=previous[row.pk])
+        row.save_change(by=user)
 
 
 def _build_automation_rows(formset: Any) -> list[dict[str, Any]]:

@@ -197,10 +197,16 @@ def describe_the_feature_switched_activity_row():
         assert row.target.activity_url == URL
         assert row.target.describe_activity_log(row).headline == "Spaces switched from On to Coming soon"
 
+    def it_counts_an_unsaved_switch_as_leaving_on():
+        switch = FeatureSwitch(feature_key="brand_new", state=FeatureState.SOON)
+        switch.save_change(by=None)
+        row = SiteActivity.objects.get(kind=SiteActivity.Kind.FEATURE_SWITCHED)
+        assert row.payload == {"from": FeatureState.ON, "to": FeatureState.SOON}
+
     def it_names_a_retired_feature_by_its_key():
         switch = FeatureSwitch.objects.create(feature_key="retired_thing", state=FeatureState.ON)
         switch.state = FeatureState.HIDDEN
-        switch.save_change(by=None, previous_state=FeatureState.ON)
+        switch.save_change(by=None)
         row = SiteActivity.objects.get(kind=SiteActivity.Kind.FEATURE_SWITCHED)
         assert row.line.headline == "retired_thing switched from On to Hidden"
 

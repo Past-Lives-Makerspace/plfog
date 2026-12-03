@@ -3823,12 +3823,14 @@ class FeatureSwitch(models.Model):
     def __str__(self) -> str:
         return f"{self.feature_key} ({self.get_state_display()})"
 
-    def save_change(self, *, by: Any, previous_state: str) -> None:
+    def save_change(self, *, by: Any) -> None:
         """Save an admin's edit of this switch, stamping ``updated_by`` with ``by``.
 
-        A state change also logs a Feature switched activity row naming the state it left,
-        because the stamp alone is overwritten by whoever flips the feature next.
+        A state change also logs a Feature switched activity row naming the state it left, read
+        from the stored row, because the stamp alone is overwritten by whoever flips it next.
         """
+        stored = FeatureSwitch.objects.filter(pk=self.pk).values_list("state", flat=True).first()
+        previous_state = stored if stored is not None else FeatureState.ON
         self.updated_by = by
         self.save()
         if self.state != previous_state:
