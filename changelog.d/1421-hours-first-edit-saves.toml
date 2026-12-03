@@ -1,6 +1,7 @@
 bump = "patch"
 date = "2026-12-02"
 audience = ["orientors"]
+feature = "hours.my-hours"
 title = "My Hours saves your next change to hours you just added"
 changes = [
   "On My Hours, changing a set of hours right after adding it now saves: unticking Tours keeps your orientations, and a new orientation or booking style takes effect without reloading the page.",
