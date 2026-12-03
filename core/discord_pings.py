@@ -9,7 +9,8 @@ live here.
 Skipped: bots and webhooks (plfog's own posts among them), @here alone, and channels the
 member role (``SiteConfiguration.discord_member_role_id``) cannot see, except a guild's own
 channel for a ping of that guild. With no member role set, nothing is read. A channel's first
-sighting records its newest message and queues nothing. A 429 that outlasts the one retry
+sighting records its newest message and queues nothing. A cursor only moves forward: a page read
+from behind where the stored cursor now stands is dropped and read again from there (#1426). A 429 that outlasts the one retry
 stops the tick; the cursors already moved stay, and the next tick carries on from them.
 """
 
@@ -199,10 +200,16 @@ def _read_channel(
     for _page in range(MAX_PAGES_PER_CHANNEL):
         if int(cursor.last_message_id) >= int(newest):
             break
-        messages = channel_messages_after(channel["id"], cursor.last_message_id)
+        read_from = cursor.last_message_id
+        messages = channel_messages_after(channel["id"], read_from)
         if not messages:
             break
         with transaction.atomic():
+            stored = DiscordChannelCursor.objects.select_for_update().get(pk=cursor.pk)
+            if int(stored.last_message_id) > int(read_from):
+                # Moved ahead while this page was read (pings turned back on, #1426): never write it back.
+                cursor = stored
+                continue
             queued += sum(_queue(server, channel, message, empty) for message in messages)
             cursor.last_message_id = messages[-1]["id"]
             cursor.save(update_fields=["last_message_id", "updated_at"])
