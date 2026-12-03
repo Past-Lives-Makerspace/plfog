@@ -1,6 +1,6 @@
 {% autoescape off %}Hi {{ greeting_name }},
 
-We are sorry, your guide did not confirm your tour request for Past Lives Makerspace in time, so it is cancelled. Please pick another time.
+We are sorry, that time is not available for your Past Lives Makerspace tour, so your request is cancelled. Please request another appointment.
 
 {% include "tours/emails/_tour.txt" %}
 

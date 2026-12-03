@@ -34,8 +34,8 @@ from membership.models import AdminCapability, Member
 from membership.permission_setup import SetupState
 from tours import signals
 from tours.activity import log_tour_change
-from tours.availability import open_tour_at, tour_at
-from tours.models import FacilityTourSettings, TourBooking, TourBookingNote, TourGuideSettings
+from tours.availability import hand_off_tour, open_tour_at, tour_at
+from tours.models import FacilityTourSettings, TourBooking, TourBookingNote, TourGuideSettings, TourLapse
 
 if TYPE_CHECKING:
     from django.contrib.auth.models import User
@@ -99,7 +99,7 @@ STAFF_LOCKED_MESSAGES: dict[str, str] = {
     "past": "This tour has already started, so it can no longer be moved or cancelled.",
     "upcoming": "This tour has not started yet. Mark it after it starts.",
     "answered": "This request was already answered.",
-    "lapsed": "The confirm by time has passed, so this request was cancelled and the visitor told.",
+    "lapsed": "The confirm by time has passed, so this request went to another guide or was cancelled.",
     "request": "Confirm or decline this request first.",
     "taken": "Another guide already took this request.",
 }
@@ -197,18 +197,24 @@ def book_tour(
     :class:`TourAlreadyBookedError` and sends nothing. It never hands back the first booking, whose
     token would let anyone who knows the email see and cancel it.
 
+    For 30 days after a guide let this email's request lapse (#1409, :class:`TourLapse`), that
+    guide is skipped: a time only they give is unavailable, and one another guide gives goes to them.
+    A request is stamped ``requested_at`` and its hand off is queued for its confirm by time.
+
     Raises:
         TourUnavailableError: no tour of that guide's is bookable at that start now.
         TourFullError: the tour has fewer seats left than ``visitor.party_size``.
         TourAlreadyBookedError: this exact booking was just made (a double press of Book).
     """
     account = _account_for(user, visitor)
+    moment = now or timezone.now()
     with transaction.atomic():
         kiosk = source == TourBooking.Source.KIOSK
-        tour = tour_at(starts_at, lock=True, now=now, guide_notice=not kiosk)
+        skip = TourLapse.objects.guides_to_skip(visitor.email, moment)
+        tour = tour_at(starts_at, lock=True, now=now, guide_notice=not kiosk, skip_guides=skip)
         if tour is None:
             raise TourUnavailableError(GONE_MESSAGE)
-        if _is_repeat(tour.guide, tour.starts_at, visitor, now or timezone.now()):
+        if _is_repeat(tour.guide, tour.starts_at, visitor, moment):
             raise TourAlreadyBookedError(ALREADY_BOOKED_MESSAGE)
         if tour.seats_left < visitor.party_size:
             raise TourFullError(tour.seats_left)
@@ -225,6 +231,7 @@ def book_tour(
             user=account,
             source=source,
             status=TourBooking.Status.PENDING if request else TourBooking.Status.BOOKED,
+            requested_at=moment if request else None,
         )
         change = signals.REQUESTED if request else signals.BOOKED
         log_tour_change(booking, change)
@@ -360,14 +367,15 @@ def _move(
 ) -> TourBooking:
     """Move a locked booking onto the tour at ``starts_at``, inside the caller's transaction.
 
-    The visitor's own move lands on whoever holds that time, as a booking does (#1312); staff (an
-    accepted proposal) move it to the guide they picked, refused when another guide's booked tour
-    overlaps it.
+    The visitor's own move lands on whoever holds that time, as a booking does (#1312), skipping a
+    guide who let their request lapse in the last 30 days (#1409); staff (an accepted proposal) move
+    it to the guide they picked, refused when another guide's booked tour overlaps it.
     """
     if staff:
         tour = open_tour_at(guide, starts_at, lock=True, now=now, staff=True, moving=locked)
     else:
-        tour = tour_at(starts_at, lock=True, now=now, moving=locked)
+        skip = TourLapse.objects.guides_to_skip(locked.visitor_email, now)
+        tour = tour_at(starts_at, lock=True, now=now, moving=locked, skip_guides=skip)
     if tour is None:
         raise TourUnavailableError(GONE_MESSAGE)
     # A visitor moving to their own start would only hand it to another guide; staff may (a hand off).
@@ -511,14 +519,24 @@ def _locked_request(booking: TourBooking, now: datetime) -> TourBooking:
 
 
 def lapse_request(booking_id: int, *, now: datetime | None = None) -> TourBooking | None:
-    """Cancel a request its guide did not answer by its confirm by time (#1166), freeing its seats.
+    """Hand a request its guide did not answer by its confirm by time to another free guide, else cancel it (#1409).
 
-    Run by :func:`tours.tasks.lapse_tour_request`, queued for the confirm by time when the request
-    was made. Safe to run twice and a no-op for a request already answered, cancelled, or (run
-    early) not yet due. The visitor is told it could not be confirmed, the guide that it lapsed.
+    Run by :func:`tours.tasks.lapse_tour_request`, queued for the confirm by time (the hand off
+    moment, :attr:`TourBooking.confirm_by`) when the request was made. Locked as every answer is
+    (:func:`_lock_group`, then the row), so a Confirm, a Decline, the visitor's Cancel and this
+    never both win. Safe to run twice, and a no-op for a request already answered, cancelled, or
+    (run early) not yet due.
+
+    When another guide is free then (:func:`tours.availability.hand_off_tour`, the guide a fresh
+    booking would get), the same row becomes their booked tour, so the visitor's link, notes and
+    Google Calendar event follow it: the visitor gets the booked email with the invite naming the new
+    guide, the new guide "New tour booked", the original guide that it was handed off. With nobody
+    free it is cancelled: the visitor is told that time is not available, the guide that it lapsed.
+    Either way the guide who let it lapse is skipped for that visitor's email for 30 days
+    (:class:`TourLapse`). A No preference request (#1255) lapses for every guide at once, as before.
 
     Returns:
-        The cancelled booking, or None when there was nothing to do.
+        The handed off or cancelled booking, or None when there was nothing to do.
     """
     moment = now or timezone.now()
     with transaction.atomic():
@@ -527,6 +545,11 @@ def lapse_request(booking_id: int, *, now: datetime | None = None) -> TourBookin
         locked = TourBooking.objects.select_for_update().filter(pk=booking_id).first()
         if locked is None or not locked.is_request or moment < locked.confirm_by:
             return None
+        TourLapse.record(locked, moment)
+        if not group:
+            tour = hand_off_tour(locked, now=moment)
+            if tour is not None:
+                return _hand_off(locked, tour.guide, tour.ends_at)
         # A No preference request (#1255) lapses for every guide at once; the visitor hears once,
         # on the row that carries their link (the first still pending).
         rows = [row for row in group if row.is_request] or [locked]
@@ -540,6 +563,23 @@ def lapse_request(booking_id: int, *, now: datetime | None = None) -> TourBookin
         log_tour_change(rows[0], signals.LAPSED)
         gather_notes(group, rows[0])
     return rows[0]
+
+
+def _hand_off(locked: TourBooking, guide: Member, ends_at: datetime) -> TourBooking:
+    """Make the locked request ``guide``'s booked tour at the same start (#1409), inside the caller's transaction.
+
+    The same row, as a trade moves one (#1308). Its seats were held all along, so nothing is
+    counted again. SEQUENCE goes up so the visitor's calendar takes the invite as the newest copy.
+    """
+    previous_guide = locked.guide
+    locked.guide = guide
+    locked.ends_at = ends_at
+    locked.status = TourBooking.Status.BOOKED
+    locked.sequence += 1
+    locked.save(update_fields=["guide", "ends_at", "status", "sequence"])
+    log_tour_change(locked, signals.HANDED_OFF)
+    _after_commit(locked, signals.HANDED_OFF, previous_guide=previous_guide)
+    return locked
 
 
 def confirm_tour_request(booking: TourBooking, *, actor: User, now: datetime | None = None) -> TourBooking:

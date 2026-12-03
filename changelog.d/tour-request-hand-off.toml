@@ -1,0 +1,10 @@
+bump = "minor"
+date = "2026-12-02"
+audience = ["members", "admins"]
+guidance = "none"
+title = "A tour request nobody confirms goes to another free guide"
+changes = [
+  "A Confirm First guide now has 48 hours to answer a tour request, or until 24 hours before the tour if that comes sooner.",
+  "If they have not answered by then, the tour goes to another guide who was free at that time, picked the same way as any new booking, and the visitor gets their usual confirmation naming the new guide.",
+  "If no other guide was free, the request is cancelled and the visitor is asked to request another time. For the next 30 days, times only that guide holds are not offered to them.",
+]

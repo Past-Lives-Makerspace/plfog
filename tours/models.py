@@ -625,8 +625,12 @@ class TourPriorityHours(models.Model):
         )
 
 
-#: A request (#1166) must be confirmed this many hours before its tour, or it lapses.
+#: A request (#1166) must be confirmed this many hours before its tour, or it is handed off (#1409).
 CONFIRM_BEFORE_HOURS = 24
+#: ... and within this many hours of being made, whichever comes first (#1409).
+CONFIRM_WITHIN_HOURS = 48
+#: How long a visitor's bookings skip a guide who let their request lapse (#1409).
+LAPSE_SKIP_DAYS = 30
 
 
 class TourGuideSettings(models.Model):
@@ -761,10 +765,13 @@ class TourBookingQuerySet(models.QuerySet["TourBooking"]):
     def awaiting_guide(self, guide: Member, now: datetime) -> TourBookingQuerySet:
         """Home's Tour Requests Waiting on You (#1213): ``guide``'s own requests still answerable, soonest first.
 
-        A request whose confirm by time has passed is left out even before its lapse task runs, so
-        a row never offers an answer :func:`tours.booking.confirm_tour_request` would refuse.
+        A request whose confirm by time has passed is left out even before its hand off task runs,
+        so a row never offers an answer :func:`tours.booking.confirm_tour_request` would refuse.
+        The SQL twin of :attr:`TourBooking.confirm_by`.
         """
+        recent = Q(requested_at__isnull=True) | Q(requested_at__gt=now - timedelta(hours=CONFIRM_WITHIN_HOURS))
         return self.filter(
+            recent,
             guide=guide,
             status=TourBooking.Status.PENDING,
             starts_at__gt=now + timedelta(hours=CONFIRM_BEFORE_HOURS),
@@ -1104,6 +1111,14 @@ class TourBooking(models.Model):
             "row asks a guide to send it by hand, and a send that lands clears this."
         ),
     )
+    requested_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text=(
+            "When the visitor's request was made (#1409): its guide has 48 hours from then, and at most until 24 "
+            "hours before the tour, to answer. Empty for a booking that was never a request."
+        ),
+    )
     created_at = models.DateTimeField(auto_now_add=True, help_text="When it was booked.")
 
     objects = TourBookingQuerySet.as_manager()
@@ -1179,8 +1194,17 @@ class TourBooking(models.Model):
 
     @property
     def confirm_by(self) -> datetime:
-        """When a request (#1166) lapses unless its guide answers: 24 hours before the tour, in UTC."""
-        return self.starts_at.astimezone(UTC) - timedelta(hours=CONFIRM_BEFORE_HOURS)
+        """A request's hand off moment (#1409), in UTC: its guide answers before it, or it goes to another guide.
+
+        The earlier of 48 hours after the request was made and 24 hours before the tour, never before
+        the request was made: one made less than 24 hours ahead is handled at once. A row with no
+        ``requested_at`` (made before #1409) keeps the 24 hours before the tour alone.
+        """
+        before_tour = self.starts_at.astimezone(UTC) - timedelta(hours=CONFIRM_BEFORE_HOURS)
+        if self.requested_at is None:
+            return before_tour
+        requested = self.requested_at.astimezone(UTC)
+        return max(requested, min(requested + timedelta(hours=CONFIRM_WITHIN_HOURS), before_tour))
 
     @property
     def is_request(self) -> bool:
@@ -1593,6 +1617,64 @@ class TourBooking(models.Model):
 
 
 # --- Google Calendar per guide (#951) -----------------------------------------------------------
+
+
+class TourLapseQuerySet(models.QuerySet["TourLapse"]):
+    def guides_to_skip(self, email: str, now: datetime) -> frozenset[int]:
+        """The guides who let a request by ``email`` lapse in the last 30 days (#1409); empty for a blank email."""
+        address = normalize_visitor_email(email)
+        if not address:
+            return frozenset()
+        since = now - timedelta(days=LAPSE_SKIP_DAYS)
+        return frozenset(self.filter(visitor_email=address, lapsed_at__gt=since).values_list("guide_id", flat=True))
+
+
+def normalize_visitor_email(email: str) -> str:
+    """A visitor's email as :class:`TourLapse` keys it: trimmed and lower case."""
+    return email.strip().lower()
+
+
+class TourLapse(models.Model):
+    """A guide let a visitor's request pass its hand off moment unanswered (#1409).
+
+    For 30 days from ``lapsed_at`` a booking by that email, on the website or at the kiosk, never
+    lands with that guide (:meth:`TourLapseQuerySet.guides_to_skip`, read by
+    :func:`tours.booking.book_tour` and a visitor's reschedule): a time only they hold is not
+    offered, and a time another guide can give goes to the other guide. Nobody else's bookings
+    are touched. One row per email and guide; a later lapse moves ``lapsed_at`` on.
+    """
+
+    visitor_email = models.EmailField(
+        max_length=254, help_text="The visitor's email, trimmed and lower case, as their request carried it."
+    )
+    guide = models.ForeignKey(
+        Member,
+        on_delete=models.CASCADE,
+        related_name="tour_lapses",
+        help_text="The guide who did not answer the request in time.",
+    )
+    lapsed_at = models.DateTimeField(help_text="The request's hand off moment; the skip lasts 30 days from it.")
+
+    objects = TourLapseQuerySet.as_manager()
+
+    class Meta:
+        constraints: ClassVar[list[models.BaseConstraint]] = [
+            models.UniqueConstraint(fields=["visitor_email", "guide"], name="uq_tourlapse_email_guide"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.visitor_email} skips {self.guide} from {timezone.localtime(self.lapsed_at):%Y-%m-%d}"
+
+    @classmethod
+    def record(cls, booking: TourBooking, at: datetime) -> None:
+        """Remember that ``booking``'s guide let its request lapse at ``at``; nothing for a request with no guide."""
+        if booking.guide_id is None:
+            return
+        cls.objects.update_or_create(
+            visitor_email=normalize_visitor_email(booking.visitor_email),
+            guide_id=booking.guide_id,
+            defaults={"lapsed_at": at},
+        )
 
 
 class TourCalendarConnectionQuerySet(models.QuerySet["TourCalendarConnection"]):

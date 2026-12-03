@@ -44,7 +44,7 @@ show them in local time through the ``date`` filter as always).
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 
@@ -266,6 +266,7 @@ def open_tours(
     staff: bool = False,
     guide_notice: bool = True,
     moving: TourBooking | None = None,
+    skip_guides: Collection[int] = (),
 ) -> list[OpenTour]:
     """The tours that can be booked from ``first_day`` to ``last_day`` (local days, both included).
 
@@ -297,6 +298,10 @@ def open_tours(
         staff: a guide or an admin is choosing, so no minimum notice applies (#949), nor the
             guide's Google Calendar busy times (#951), and every guide's tours are listed.
         moving: the booking being moved, whose own seats and claim count nowhere.
+        skip_guides: guides whose tours are left out before anything is picked (#1409): the guides
+            who let this visitor's request lapse, and for a hand off the request's own guide. A
+            time only they give drops out; a time another guide gives too goes to that guide. A
+            skipped guide's booked tour still blocks what overlaps it: one tour runs at a time.
 
     Returns:
         The tours, soonest first, guides by name within a start time.
@@ -324,7 +329,7 @@ def open_tours(
     day = first_day
     while day <= last_day:
         for row in rows:
-            if not row.applies_on(day):
+            if row.guide_id in skip_guides or not row.applies_on(day):
                 continue
             for span_start, span_end in row.carve_spans(day):
                 starts_at, ends_at = span_start.astimezone(UTC), span_end.astimezone(UTC)
@@ -434,6 +439,7 @@ def tour_at(
     now: datetime | None = None,
     guide_notice: bool = True,
     moving: TourBooking | None = None,
+    skip_guides: Collection[int] = (),
 ) -> OpenTour | None:
     """The tour visitors get at ``starts_at``, whoever gives it, full or not; None when nobody can (#1312).
 
@@ -445,7 +451,8 @@ def tour_at(
     the first booking claims the time for one guide and every later one joins that tour. With
     ``lock`` the guide it picks is person locked (:func:`hours.follow.lock_person`) and the time
     read again, until the guide it picks is one already locked: an orientation that landed on them
-    meanwhile is seen, and none can land until this transaction ends.
+    meanwhile is seen, and none can land until this transaction ends. ``skip_guides`` (#1409) are
+    never picked (:func:`open_tours`).
 
     Raises:
         RuntimeError: ``lock`` outside a transaction, where the lock would end at once.
@@ -456,9 +463,35 @@ def tour_at(
     day = timezone.localdate(starts_at)
     locked: set[int] = set()
     while True:
-        tours = open_tours(day, day, include_full=True, now=now, guide_notice=guide_notice, moving=moving)
+        tours = open_tours(
+            day, day, include_full=True, now=now, guide_notice=guide_notice, moving=moving, skip_guides=skip_guides
+        )
         tour = next((tour for tour in tours if tour.starts_at == starts_at), None)
         if not lock or tour is None or tour.guide.pk in locked:
             return tour
         lock_person(tour.guide.pk)
         locked.add(tour.guide.pk)
+
+
+def hand_off_tour(request: TourBooking, *, now: datetime) -> OpenTour | None:
+    """The tour of another guide free at ``request``'s start, to hand the unanswered request to (#1409); else None.
+
+    The guide a fresh booking would get (:func:`tour_at`, so Priority Hours, then the fewest upcoming
+    tours, ``request`` counting nowhere), among every guide but the request's own whose hours yield
+    a tour at that very start with room for the party: not on a day off, busy or shown busy on their
+    Google Calendar, and with no other tour then. No minimum notice: the time was already held. A
+    guide with a booked tour at that time is not free, and while anyone's booked tour overlaps the
+    time no other tour may run, so then nobody is. A picked guide whose tour is too small for the
+    party is passed over for the next. Takes :func:`lock_bookings` and the picked guide's person lock.
+
+    Raises:
+        RuntimeError: outside a transaction, where the lock would end at once.
+    """
+    skip = {request.guide_id} if request.guide_id is not None else set()
+    while True:
+        tour = tour_at(request.starts_at, lock=True, now=now, guide_notice=False, moving=request, skip_guides=skip)
+        if tour is None or tour.seats_taken:
+            return None
+        if tour.seats >= request.party_size:
+            return tour
+        skip.add(tour.guide.pk)

@@ -287,6 +287,8 @@ _VISITOR_EMAILS: dict[str, tuple[str, str]] = {
     signals.CONFIRMED: ("visitor_confirmed", "Your Past Lives tour is confirmed: {when}"),
     signals.DECLINED: ("visitor_declined", "Your Past Lives tour request for {when}"),
     signals.LAPSED: ("visitor_lapsed", "We could not confirm your Past Lives tour on {when}"),
+    # Handed to another free guide (#1409): the visitor is simply booked, with the invite naming them.
+    signals.HANDED_OFF: ("visitor_confirmed", "Your Past Lives tour is booked: {when}"),
 }
 #: The visitor's emails that carry no calendar invite: nothing is on their calendar yet (#1166).
 _NO_INVITE: frozenset[str] = frozenset({signals.REQUESTED, signals.DECLINED, signals.LAPSED})
@@ -485,6 +487,10 @@ def tell_guide_changed(
     if change == signals.TAKEN:
         title, subject = "Tour request taken", f"Tour request taken: {when}"
         body = f"{guide_first_name(taken_by)} confirmed {booking.visitor_name}'s request for {when}, so it is off your list."
+    elif change == signals.HANDED_OFF:
+        title, subject = "Tour request handed off", f"Tour request handed off: {when}"
+        new_guide = guide_first_name(booking.guide)
+        body = f"{booking.visitor_name}'s request for {when} was not confirmed in time, so it went to {new_guide}."
     elif change == signals.LAPSED:
         title, subject = "Tour request lapsed", f"Tour request lapsed: {when}"
         body = f"{booking.visitor_name}'s request for {when} was not confirmed in time, so it was cancelled."
@@ -510,6 +516,7 @@ def tell_guide_changed(
             actor_name=actor_name,
             staff_message=staff_message,
             taken_by_name=guide_first_name(taken_by) if taken_by is not None else "",
+            new_guide_name=guide_first_name(booking.guide),
         ),
         in_app_title=title,
         in_app_body=body,
@@ -547,6 +554,9 @@ def announce(
     A No preference request (#1255) has one row per guide: the visitor hears once (``tell_visitor``
     on the row carrying their link), each guide on their own row; ``shared_with`` names the other
     guides on a new request, and ``taken_by`` the guide who confirmed it first.
+
+    A request handed to another guide (#1409) books the visitor as any booking does, tells the new
+    guide "New tour booked", and tells ``previous_guide`` it was handed off.
     """
     if tell_visitor:
         send_visitor_email(
@@ -559,6 +569,10 @@ def announce(
             note_label=note_label(actor),
         )
     if answered_proposal or change in (signals.CONFIRMED, signals.DECLINED):
+        return
+    if change == signals.HANDED_OFF:
+        tell_guide_booked(booking, booking.guide)
+        tell_guide_changed(booking, previous_guide, change)
         return
     if change in (signals.LAPSED, signals.TAKEN):
         tell_guide_changed(booking, booking.guide, change, taken_by=taken_by)
