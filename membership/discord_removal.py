@@ -9,15 +9,15 @@ kick the same person twice; the status change and its action record commit toget
 On staging, or anywhere the bot token is blank, the pass returns before it touches a row, so
 a copied queue never moves forward without Discord hearing about it.
 
-A suspended member is not queued for this pass: :func:`kick_suspended_member` removes them as soon
-as the suspension commits, with no DM (#1432).
+A suspended member's row is never warned by this pass: :func:`kick_suspended_member` removes them
+as soon as the suspension commits, with no DM, and retries a temporary Discord error itself (#1432).
 """
 
 from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
 import httpx
@@ -86,16 +86,28 @@ def process_removals(now: datetime | None = None) -> RemovalPassStats:
     return RemovalPassStats(ran=True, handled=handled)
 
 
+#: How long a suspended member's kick waits after a temporary Discord error before it is tried again.
+SUSPENDED_KICK_RETRY = timedelta(minutes=15)
+
+
 @task
-def kick_suspended_member(member_id: int) -> None:
+def kick_suspended_member(member_id: int, removal_id: int | None = None) -> None:
     """Remove a member who was just suspended from the Discord server, with no DM (#1432).
 
     Enqueued by :meth:`Member.save` once the suspension commits, so it never waits on the weekly
-    pass or its on switch. A blank bot token or server id skips, as the pass does. Safe to run
-    twice: a member already gone reads as removed, and one no longer Suspended is left alone.
+    pass or its on switch. The first run opens the removal row; a retry passes ``removal_id`` and
+    acts on that row only while it is still Queued, so an admin's Cancel stops the retries. A
+    blank bot token or server id skips, as the pass does.
+
+    Raises:
+        SuspendedKickRetryError: A temporary Discord error. The same row is enqueued again
+            after :data:`SUSPENDED_KICK_RETRY`, and the failed task alerts the Webmasters.
+        SuspendedKickError: Discord refused (403). The row is Removal failed and the task
+            alerts the Webmasters.
     """
     from core.models import SiteConfiguration
-    from membership.models import DiscordRemoval, Member
+    from core.tasks import enqueue_at_on_commit
+    from membership.models import DiscordRemoval, Member, SuspendedKickRetryError
 
     if bot_disabled("suspended member removal"):
         return
@@ -103,8 +115,17 @@ def kick_suspended_member(member_id: int) -> None:
     if not server_id:
         logger.warning("Discord suspended member removal skipped: no Discord server id in Site Settings.")
         return
-    member = Member.objects.get(pk=member_id)
-    DiscordRemoval.objects.remove_suspended(member, server_id, timezone.now())
+    if removal_id is None:
+        removal = DiscordRemoval.objects.queue_for_suspended(Member.objects.get(pk=member_id))
+    else:
+        removal = DiscordRemoval.objects.filter(pk=removal_id, source=DiscordRemoval.Source.SUSPENDED).first()
+    if removal is None:
+        return
+    try:
+        removal.remove_suspended_now(server_id, timezone.now())
+    except SuspendedKickRetryError:
+        enqueue_at_on_commit(kick_suspended_member, timezone.now() + SUSPENDED_KICK_RETRY, member_id, removal.pk)
+        raise
 
 
 def _claim(pk: int, status: str) -> DiscordRemoval | None:

@@ -153,6 +153,42 @@ def describe_the_member_edit_page():
         member.refresh_from_db()
         assert member.status == Member.Status.FORMER
 
+    def it_keeps_a_suspended_member_suspended_when_saved_for_another_reason(
+        client, settings, django_capture_on_commit_callbacks
+    ):
+        """#1432: Guest is pre-selected for a Suspended member; an untouched role must not make them Former."""
+        from unittest.mock import MagicMock, patch
+
+        from membership.models import DiscordRemoval
+
+        settings.AIRTABLE_SYNC_ENABLED = True
+        _sign_in_admin(client)
+        member = MemberFactory(
+            full_legal_name="Sol Suspendedmember",
+            status=Member.Status.SUSPENDED,
+            discord_user_id="333",
+            airtable_record_id="recSUSPENDED0001",
+        )
+        page = client.get(reverse("hub_admin_member_edit", args=[member.pk]))
+        assert page.context["form"]["role"].initial == Member.ADMIN_ROLE_GUEST
+        table = MagicMock()
+
+        with patch("airtable_sync.service.get_table", return_value=table):
+            with django_capture_on_commit_callbacks(execute=True):
+                response = client.post(
+                    reverse("hub_admin_member_edit", args=[member.pk]),
+                    data={
+                        **_edit_data(member, status=Member.Status.SUSPENDED, role=Member.ADMIN_ROLE_GUEST),
+                        "pronouns": "they/them",
+                    },
+                )
+
+        assert response.status_code == 302
+        member.refresh_from_db()
+        assert (member.status, member.pronouns) == (Member.Status.SUSPENDED, "they/them")
+        table.update.assert_not_called()
+        assert not DiscordRemoval.objects.exists()
+
 
 def describe_member_counts():
     def it_leaves_guests_out_of_the_active_member_queryset():

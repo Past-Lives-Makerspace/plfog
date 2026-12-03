@@ -2385,8 +2385,10 @@ class Member(models.Model):
         elif picked_role == self.ADMIN_ROLE_GUEST:
             self.fog_role = self.FogRole.MEMBER
             # The edit page pre-selects Guest for every member who is not active and saves the
-            # role on every edit, so a guest account (#654) must stay a guest, not become Former.
-            if not keep_status and self.status != self.Status.GUEST:
+            # role on every edit, so a guest account (#654) must stay a guest, and a Suspended member
+            # Suspended (#1432), not become Former. Only an Active or Invited member reaches Guest
+            # by a role change, so only they turn Former here.
+            if not keep_status and self.status not in (self.Status.GUEST, self.Status.SUSPENDED):
                 self.status = self.Status.FORMER
         else:
             self.fog_role = picked_role
@@ -9718,8 +9720,10 @@ class DiscordRemovalQuerySet(models.QuerySet["DiscordRemoval"]):
         return self.filter(status__in=DiscordRemoval.OPEN_STATUSES)
 
     def due_warnings(self, today: date_type) -> DiscordRemovalQuerySet:
-        """Queued rows whose warning day has come."""
-        return self.filter(status=DiscordRemoval.Status.QUEUED, warn_on__lte=today)
+        """Queued rows whose warning day has come. A Suspended row is never warned (#1432)."""
+        return self.filter(status=DiscordRemoval.Status.QUEUED, warn_on__lte=today).exclude(
+            source=DiscordRemoval.Source.SUSPENDED
+        )
 
     def due_kicks(self, now: datetime_type) -> DiscordRemovalQuerySet:
         """Warned rows whose wait after the DM is over."""
@@ -9753,14 +9757,13 @@ class DiscordRemovalQuerySet(models.QuerySet["DiscordRemoval"]):
         )
         return removal
 
-    def remove_suspended(self, member: Member, server_id: str, now: datetime_type) -> DiscordRemoval | None:
-        """Remove ``member``, who was just suspended, from the Discord server at once (#1432).
+    def queue_for_suspended(self, member: Member) -> DiscordRemoval | None:
+        """Open the removal of ``member``, who was just suspended, for an immediate kick (#1432).
 
-        No warning DM and no wait, and it never waits on the weekly removal job. Nothing happens
-        when they are no longer Suspended or have no Discord linked. An open Former row for the
-        same Discord account is closed first, since only one open row per account is allowed.
-        The new row is never left Queued, so the weekly job can never send it a warning DM: a
-        Discord or network error moves it to Removal failed for an admin to see.
+        Nothing is opened when they are no longer Suspended or have no Discord linked. An open
+        Former row for the same Discord account is closed first, since only one open row per
+        account is allowed. The row is never warned: the weekly job leaves Suspended rows alone,
+        and :meth:`DiscordRemoval.remove_suspended_now` kicks it.
         """
         discord_user_id = (member.discord_user_id or "").strip()
         if member.status != Member.Status.SUSPENDED or not discord_user_id:
@@ -9773,17 +9776,13 @@ class DiscordRemovalQuerySet(models.QuerySet["DiscordRemoval"]):
                 discord_user_id=discord_user_id,
                 discord_username=member.discord_handle,
                 source=DiscordRemoval.Source.SUSPENDED,
-                warn_on=timezone.localdate(now),
+                warn_on=timezone.localdate(),
             )
             removal._record(
                 AutomationAction.Kind.REMOVAL_QUEUED,
                 AutomationAction.Result.OK,
                 "Suspended: removed from Discord at once, with no warning DM.",
             )
-            removal.remove_from_server(server_id, now)
-            if removal.status == DiscordRemoval.Status.QUEUED:
-                removal.status = DiscordRemoval.Status.KICK_FAILED
-                removal.save(update_fields=["status"])
         return removal
 
     def queue_for_cleanup(self, discord_user_id: str, username: str) -> DiscordRemoval:
@@ -9824,6 +9823,14 @@ class DiscordRemovalQuerySet(models.QuerySet["DiscordRemoval"]):
 
 class RemovalNotOpenError(Exception):
     """An admin tried to cancel a removal the job already ran, closed or someone cancelled."""
+
+
+class SuspendedKickError(Exception):
+    """Discord refused to remove a suspended member (403): the row is Removal failed (#1432)."""
+
+
+class SuspendedKickRetryError(SuspendedKickError):
+    """A temporary Discord or network error: the row stays open and the kick is tried again (#1432)."""
 
 
 class DiscordRemoval(models.Model):
@@ -10026,6 +10033,30 @@ class DiscordRemoval(models.Model):
         detail = "Put back on the server." if outcome is JoinOutcome.ADDED else "Already back on the server."
         self._record(kind, AutomationAction.Result.OK, detail)
         return True
+
+    def remove_suspended_now(self, server_id: str, now: datetime_type) -> None:
+        """Kick this Suspended row's member now, under a row lock (#1432). A row no longer Queued
+        (cancelled by an admin, closed, or already removed) is left alone.
+
+        Raises:
+            SuspendedKickRetryError: A 429, 5xx or network error; the row stays Queued for a retry.
+            SuspendedKickError: Discord refused (403); the row is Removal failed.
+        """
+        with transaction.atomic():
+            row = (
+                DiscordRemoval.objects.select_for_update(of=("self",))
+                .select_related("member")
+                .filter(pk=self.pk, status=self.Status.QUEUED)
+                .first()
+            )
+            if row is None:
+                return
+            removed = row.remove_from_server(server_id, now)
+        if removed:
+            return
+        if row.status == self.Status.KICK_FAILED:
+            raise SuspendedKickError(f"Discord refused to remove {row.subject} (403): the bot's role is too low.")
+        raise SuspendedKickRetryError(f"Removing {row.subject} from Discord failed; it will be tried again.")
 
     def send_warning(self, now: datetime_type) -> bool:
         """Send the warning DM and start the wait before the kick. Returns False when it must be retried.

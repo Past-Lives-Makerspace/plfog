@@ -792,8 +792,8 @@ class SiteConfiguration(models.Model):
         verbose_name="Registration-off message",
         help_text="Shown under the disabled Register button when class registration is off.",
     )
-    # #409: who the members site turns away, and what they read. Former members are always
-    # locked out; suspended ones only while the switch is on. See core/member_lockout.py.
+    # #409: who the members site turns away, and what they read. Former and suspended members
+    # are always locked out (#1432 removed the suspended switch). See core/member_lockout.py.
     former_member_signin_message = models.TextField(
         blank=True,
         default="Your membership is no longer active, so this account can no longer sign in to the member site.",
