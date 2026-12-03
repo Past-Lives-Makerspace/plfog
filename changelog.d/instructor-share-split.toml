@@ -1,10 +1,18 @@
 bump = "minor"
 date = "2026-12-02"
 audience = ["instructors", "admins"]
-guidance = "none"
+feature = "admin.reconciliation"
+guidance = "shots"
+target = "reconciliation.split-mark-paid"
 title = "Classes with more than one instructor pay each of them"
 changes = [
   "A class's instructor share is split evenly among all of its instructors, so co instructors are each paid their part instead of the first one getting it all.",
   "Each instructor gets their own payout, sent through Stripe or marked paid by hand on its own, and a refund takes back each part in proportion.",
   "Payouts already made stay as they are. A class with one instructor pays exactly as before.",
 ]
+
+[[shots]]
+caption = "On Reconciliation, each instructor of a shared class has their own row with their part of the share."
+
+[[shots]]
+caption = "Under Transaction Detail, press Mark paid with the instructor's name to mark only their part paid by hand."

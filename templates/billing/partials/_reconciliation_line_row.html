@@ -25,7 +25,7 @@
               {% for part in line.payout_parts %}
               {% if part.payout.owed %}
               {% with pk_str=line.source_pk|stringformat:"s" payee_str=part.payee_pk|stringformat:"s" %}{% with mark_id="mark-paid-"|add:line.source_kind|add:"-"|add:pk_str|add:"-"|add:payee_str %}
-              <button type="button" class="pl-btn pl-btn--primary pl-btn--sm" data-recon-mark-paid
+              <button type="button" class="pl-btn pl-btn--primary pl-btn--sm" data-recon-mark-paid{% if line.is_split and forloop.first %} data-guidance-target="reconciliation.split-mark-paid"{% endif %}
                       @click="$dispatch('open-confirm', '{{ mark_id }}')">{% if line.is_split %}Mark {{ part.label }} paid{% else %}Mark paid{% endif %}</button>
               {% url 'billing_reconciliation_mark_paid' line.source_kind line.source_pk as mark_url %}
               {# JS mode: a teleported hx-post form is not wired by htmx after the table refresh swaps it in. #}
