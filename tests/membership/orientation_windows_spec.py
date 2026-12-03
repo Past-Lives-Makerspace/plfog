@@ -253,6 +253,23 @@ def describe_overlap_refusal():
         blank = OrientationAvailability(guild=guild, orienter=amber, booking_style=OPEN, weekday=MONDAY)
         assert blank.overlapping_rule() is None
 
+    def it_ignores_hours_on_a_date_already_gone():
+        # Feedback #51 (#1418): My Hours hides past dated hours, so they must not block weekly ones.
+        guild, amber, _type = _guild_with_orienter()
+        gone = timezone.localdate() - timedelta(days=14)
+        _open_row(guild, amber, date=gone, weekday=gone.weekday())
+        _open_row(guild, amber, weekday=gone.weekday()).clean()
+
+    def it_still_refuses_hours_dated_today_or_later():
+        guild, amber, _type = _guild_with_orienter()
+        today = timezone.localdate()
+        dated = _open_row(guild, amber, date=today, weekday=today.weekday())
+        assert _open_row(guild, amber, weekday=today.weekday()).overlapping_rule() == dated
+        ahead = today + timedelta(days=7)
+        later = _open_row(guild, amber, date=ahead, weekday=ahead.weekday(), start_time=time(19), end_time=time(20))
+        weekly = _open_row(guild, amber, weekday=ahead.weekday(), start_time=time(18, 30), end_time=time(21))
+        assert weekly.overlapping_rule() == later
+
     def it_names_the_clashing_row():
         guild, amber, _type = _guild_with_orienter()
         first = _open_row(guild, amber, weekday=MONDAY)
