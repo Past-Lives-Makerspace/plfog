@@ -1,5 +1,6 @@
 bump = "patch"
 audience = ["admins"]
+feature = "home.spotlight"
 date = "2026-12-03"
 title = "Discord pings start fresh when turned back on"
 changes = [
