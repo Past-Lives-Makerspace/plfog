@@ -108,33 +108,48 @@ def apply_order(order_id: str) -> None:
         if event is None:
             logger.info("Eventbrite order %s is for event %s, which no plfog class lists.", order_id, event_id)
             return
-        apply_event_order(event, order_id, order)
+        mirror_event_listing(event, client, fresh=order)
         return
     for attendee in field(order, "attendees"):
         _apply_attendee(offering, order_id, attendee)
 
 
-def apply_event_order(event: CommunityEvent, order_id: str, order: dict[str, Any]) -> int:
-    """Mirror one fetched order onto a linked calendar event's guest list; returns the rows added (#832).
+def mirror_event_listing(
+    event: CommunityEvent, client: EventbriteClient, *, fresh: dict[str, Any] | None = None
+) -> tuple[int, int]:
+    """Mirror every order of a linked event's listing onto its guest list; returns (orders, rows added).
 
-    Guest list rows only: no Registration, account, waiver or email, and nothing is sent.
+    The one path for the webhook and the pull (#832 part 2a): a row's party size is its email's
+    live tickets across every order, so it is read from the whole listing, never one order.
+    ``fresh`` is the order a webhook just fetched; it stands in for the listing's copy, in case
+    the list has not caught up with it yet. Guest list rows only: no Registration, account,
+    waiver or email.
+
+    Raises:
+        EventbriteError: The listing's orders could not be read; nothing changed.
     """
     from membership.models import EventbriteTicket
 
+    orders = {str(field(order, "id")): order for order in client.list_event_orders(event.eventbrite_event_id)}
+    if fresh is not None:
+        orders[str(field(fresh, "id"))] = fresh
     tickets: list[EventbriteTicket] = []
-    for attendee in field(order, "attendees"):
-        profile = field(attendee, "profile")
-        name = f"{field(profile, 'first_name')} {field(profile, 'last_name')}".strip()
-        live = not (bool(field(attendee, "refunded")) or bool(field(attendee, "cancelled")))
-        tickets.append(EventbriteTicket(email=str(field(profile, "email")), name=name, live=live))
-    return event.mirror_eventbrite_order(order_id, tickets)
+    for order_id, order in orders.items():
+        for attendee in field(order, "attendees"):
+            profile = field(attendee, "profile")
+            name = f"{field(profile, 'first_name')} {field(profile, 'last_name')}".strip()
+            live = not (bool(field(attendee, "refunded")) or bool(field(attendee, "cancelled")))
+            # Eventbrite may leave a ticket's email out; the mirror skips such a ticket.
+            email = str(profile.get("email") or "")
+            tickets.append(EventbriteTicket(order_id=order_id, email=email, name=name, live=live))
+    return len(orders), event.mirror_eventbrite_listing(tickets)
 
 
 def pull_event_orders(event: CommunityEvent) -> tuple[int, int]:
     """Apply every order of the event's linked Eventbrite listing; returns (orders, rows added).
 
-    For orders the webhook answered before the link existed. Each order goes through the same
-    mirror as a webhook delivery, so running it twice adds nothing.
+    For orders the webhook answered before the link existed. It is the webhook's own mirror,
+    so running it twice adds nothing.
 
     Raises:
         EventbriteError: Sync is off, the event is not linked, or Eventbrite could not be read.
@@ -144,9 +159,7 @@ def pull_event_orders(event: CommunityEvent) -> tuple[int, int]:
     client = EventbriteClient.from_settings()
     if not client.enabled:
         raise EventbriteError(EventbriteSync.SYNC_OFF)
-    orders = client.list_event_orders(event.eventbrite_event_id)
-    added = sum(apply_event_order(event, str(field(order, "id")), order) for order in orders)
-    return len(orders), added
+    return mirror_event_listing(event, client)
 
 
 def _apply_attendee(offering: ClassOffering, order_id: str, attendee: dict[str, Any]) -> None:

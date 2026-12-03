@@ -7,7 +7,8 @@ from typing import Any
 import pytest
 from django.contrib.admin.sites import site
 
-from membership.admin import CommunityEventAdmin
+from classes.factories import ClassOfferingFactory
+from membership.admin import CommunityEventAdmin, CommunityEventAdminForm
 from membership.models import CommunityEvent
 from tests.membership.factories import CommunityEventFactory
 
@@ -44,3 +45,43 @@ def describe_CommunityEventAdmin():
             "Winter Market",
             "d-1",
         )
+
+
+def describe_CommunityEventAdminForm():
+    def _form(event: CommunityEvent, value: str) -> CommunityEventAdminForm:
+        return CommunityEventAdminForm(data={"eventbrite_event_id": value}, instance=event)
+
+    def it_saves_a_free_id_trimmed():
+        event = CommunityEventFactory(community=True)
+        form = _form(event, " 2004404169829 ")
+
+        assert form.is_valid(), form.errors
+        assert form.cleaned_data["eventbrite_event_id"] == "2004404169829"
+
+    def it_accepts_a_blank_id_to_unlink():
+        CommunityEventFactory(community=True, eventbrite_event_id="")
+        event = CommunityEventFactory(community=True, eventbrite_event_id="ev-1")
+
+        assert _form(event, "").is_valid()
+
+    def it_keeps_the_events_own_id():
+        event = CommunityEventFactory(community=True, eventbrite_event_id="ev-1")
+
+        assert _form(event, "ev-1").is_valid()
+
+    def it_refuses_an_id_another_event_uses():
+        CommunityEventFactory(community=True, eventbrite_event_id="ev-1")
+        form = _form(CommunityEventFactory(community=True), "ev-1")
+
+        assert not form.is_valid()
+        assert form.errors["eventbrite_event_id"] == ["Another calendar event already uses this Eventbrite event id."]
+
+    def it_refuses_an_id_a_class_uses():
+        ClassOfferingFactory(eventbrite_event_id="ev-1")
+        form = _form(CommunityEventFactory(community=True), "ev-1")
+
+        assert not form.is_valid()
+        assert form.errors["eventbrite_event_id"] == ["A class already uses this Eventbrite event id."]
+
+    def it_is_the_admins_form():
+        assert CommunityEventAdmin.form is CommunityEventAdminForm

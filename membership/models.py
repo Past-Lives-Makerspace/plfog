@@ -12557,7 +12557,16 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
         note from Add a guest: ``None`` leaves whatever staff wrote, a string (blank included)
         replaces it, so the public page never wipes a note. The partial unique constraint makes
         a concurrent duplicate lose to the first insert, which ``update_or_create`` then updates.
+        An email already on the list through Eventbrite gets its Eventbrite row back unchanged,
+        since that row is read only (#832).
         """
+        held = self.rsvps.filter(
+            member=None, email=EventRSVP.normalise_email(email), source=EventRSVP.Source.EVENTBRITE
+        ).first()
+        if held is not None:
+            # An Eventbrite row is read only: it comes and goes with the order (#832). The person is
+            # already on the list, so the form answers as a repeat would, and the row stays as it is.
+            return held
         person: dict[str, Any] = {
             "name": name.strip(),
             "phone": phone.strip(),
@@ -12580,52 +12589,77 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
         )
         return rsvp
 
-    def mirror_eventbrite_order(self, order_id: str, tickets: "Sequence[EventbriteTicket]") -> int:
-        """Make this event's guest list match one Eventbrite order as it stands now (#832 part 2a).
-
-        One row per attendee email, ``party_size`` the tickets still live under that email, so
-        the people count matches what Eventbrite sold. A redelivery changes nothing; an email
-        whose tickets are all refunded or cancelled loses its row. Only this order's own
-        Eventbrite rows are ever changed or removed: a row the email already holds through
-        another door (the public page, staff, an earlier order) is left as it is. The rows are
-        written with plain saves, which send nothing. Returns how many rows were added.
-        """
+    @staticmethod
+    def _eventbrite_tally(
+        tickets: "Sequence[EventbriteTicket]",
+    ) -> "tuple[dict[str, int], dict[str, EventbriteTicket]]":
+        """Live tickets per normalised email (zero kept), and each email's first live ticket."""
         live: dict[str, int] = {}
-        names: dict[str, str] = {}
+        first_live: dict[str, EventbriteTicket] = {}
         for ticket in tickets:
             email = EventRSVP.normalise_email(ticket.email)
-            live[email] = live.get(email, 0) + (1 if ticket.live else 0)
-            if ticket.live or email not in names:
-                names[email] = ticket.name.strip()[:120]
-        ours = Q(member=None, source=EventRSVP.Source.EVENTBRITE, eventbrite_order_id=order_id)
-        added = 0
-        for email, count in live.items():
-            if count == 0:
-                self.rsvps.filter(ours, email=email).delete()
+            if not email:
+                logger.warning("Eventbrite order %s has a ticket with no email; skipped.", ticket.order_id)
                 continue
-            rsvp, created = EventRSVP.objects.get_or_create(
-                event=self,
-                member=None,
-                email=email,
-                defaults={
-                    "name": names[email],
-                    "party_size": count,
-                    "source": EventRSVP.Source.EVENTBRITE,
-                    "eventbrite_order_id": order_id,
-                },
-            )
-            if created:
-                added += 1
-            elif rsvp.source != EventRSVP.Source.EVENTBRITE or rsvp.eventbrite_order_id != order_id:
-                logger.info(
-                    "Eventbrite order %s: RSVP %s on event %s already holds that email; left as it is.",
-                    order_id,
-                    rsvp.pk,
-                    self.pk,
-                )
-            elif rsvp.party_size != count:
-                rsvp.party_size = count
-                rsvp.save(update_fields=["party_size"])
+            live.setdefault(email, 0)
+            if ticket.live:
+                live[email] += 1
+                first_live.setdefault(email, ticket)
+        return live, first_live
+
+    def mirror_eventbrite_listing(self, tickets: "Sequence[EventbriteTicket]") -> int:
+        """Make this event's Eventbrite rows match every ticket of its linked listing (#832 part 2a).
+
+        ``tickets`` is every ticket of every order of the listing, refunded and cancelled ones
+        included. Each email gets one row whose ``party_size`` is its live tickets across all
+        orders, carrying the order of its first live ticket, so a second order under one email
+        adds to the count and refunding one order leaves the other's people counted. An
+        Eventbrite row whose email has no live ticket left (a refund, or an order whose email
+        changed) is removed. Rows from every other door are never touched: an email already on
+        the list through the public page, staff, a button or the hub keeps that row as it is.
+        A ticket with no email is skipped, since a guest row must carry one. The rows are written
+        with plain saves, which send nothing; when any row changed, the announcement embed's
+        count is refreshed on the task queue after the commit. Returns how many rows were added.
+        """
+        from core.tasks import enqueue_on_commit
+        from membership.event_tasks import refresh_event_announcement
+
+        live, first_live = self._eventbrite_tally(tickets)
+        added = changed = 0
+        with transaction.atomic():
+            ours = {
+                rsvp.email: rsvp
+                for rsvp in self.rsvps.select_for_update().filter(member=None, source=EventRSVP.Source.EVENTBRITE)
+            }
+            gone = [rsvp.pk for email, rsvp in ours.items() if not live.get(email)]
+            if gone:
+                changed += EventRSVP.objects.filter(pk__in=gone).delete()[0]
+            for email, ticket in first_live.items():
+                wanted = {
+                    "name": ticket.name.strip()[:120],
+                    "party_size": live[email],
+                    "eventbrite_order_id": ticket.order_id,
+                }
+                rsvp = ours.get(email)
+                if rsvp is None:
+                    rsvp, created = EventRSVP.objects.get_or_create(
+                        event=self, member=None, email=email, defaults={**wanted, "source": EventRSVP.Source.EVENTBRITE}
+                    )
+                    if created:
+                        added += 1
+                    else:
+                        logger.info(
+                            "RSVP %s on event %s already holds an Eventbrite email; left as it is.", rsvp.pk, self.pk
+                        )
+                    continue
+                stale = [key for key, value in wanted.items() if getattr(rsvp, key) != value]
+                if stale:
+                    for key in stale:
+                        setattr(rsvp, key, wanted[key])
+                    rsvp.save(update_fields=stale)
+                    changed += 1
+            if added or changed:
+                enqueue_on_commit(refresh_event_announcement, self.pk)
         return added
 
     def reconcile_interested(self, interested_discord_ids: "set[str]") -> bool:
@@ -12721,8 +12755,9 @@ MAX_RSVP_PARTY_SIZE = 6
 
 
 class EventbriteTicket(NamedTuple):
-    """One ticket of an Eventbrite order, as :meth:`CommunityEvent.mirror_eventbrite_order` reads it."""
+    """One ticket of an Eventbrite order, as :meth:`CommunityEvent.mirror_eventbrite_listing` reads it."""
 
+    order_id: str
     email: str
     name: str
     live: bool
