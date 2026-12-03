@@ -10417,28 +10417,17 @@ def _save_feature_formset(formset: Any, user: User) -> None:
 
 def _build_automation_rows(formset: Any) -> list[dict[str, Any]]:
     """Pair every registry job with its bound form (matched by ``task_key``, never by position —
-    §11 #4), its frequency picker, the schedule text for the frequency it runs at, and its latest
-    run, so the Automations page loops once."""
-    from core.models import ScheduledJobState, ScheduledTaskRun
+    §11 #4), its frequency menu when it has one, and its latest run, so the Automations page loops once."""
+    from core.models import ScheduledTaskRun
     from core.scheduled_jobs import SCHEDULED_JOBS
 
     forms_by_key = {form.instance.task_key: form for form in formset.forms}
     latest = ScheduledTaskRun.objects.latest_per_task()
-    # Read from the table, not the forms: a refused save leaves the form's instance holding the refused pick.
-    chosen = ScheduledJobState.objects.cadences()
     rows: list[dict[str, Any]] = []
     for job in SCHEDULED_JOBS:
         form = forms_by_key.get(job.key)
         frequency = form["cadence"] if form is not None and "cadence" in form.fields else None
-        rows.append(
-            {
-                "job": job,
-                "form": form,
-                "frequency": frequency,
-                "schedule": job.schedule_label_for(job.cadence_from(chosen)),
-                "last_run": latest.get(job.key),
-            }
-        )
+        rows.append({"job": job, "form": form, "frequency": frequency, "last_run": latest.get(job.key)})
     return rows
 
 

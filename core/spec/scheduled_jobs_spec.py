@@ -91,7 +91,15 @@ _DISPATCHER_WEEKLY = {"post_weekly_calendar_digest", "post_weekly_classes_digest
 # The frequencies each job cannot run at (#1427), with the reason in the registry.
 _D, _W, _M = Cadence.DAILY, Cadence.WEEKLY, Cadence.MONTHLY
 _EXCLUDED = {
-    "send_voting_reminders": (_D, _W, _M),
+    "send_voting_reminders": (Cadence.HOURLY, _D, _W, _M),
+    "take_cycle_snapshot": (_W,),
+    "bill_tabs": (_W, _M),
+    "check_task_queue": (_W, _M),
+    "send_orientation_bill_reminders": (_M,),
+    "announce_calendar_events": (_W, _M),
+    "announce_new_classes": (_W, _M),
+    "post_weekly_calendar_digest": (_M,),
+    "post_weekly_classes_digest": (_M,),
     "send_email_poll_reminders": (_W, _M),
     "send_staff_digests": (_D, _W, _M),
     "send_lease_expiry_reminders": (_D, _W, _M),
@@ -359,12 +367,6 @@ def describe_frequency_choice():
         assert job.cadence_from({job.key: "monthly"}) == Cadence.WEEKLY  # excluded for this job
         assert job.cadence_from({job.key: "yearly"}) == Cadence.WEEKLY
         assert job.cadence_from({job.key: "external"}) == Cadence.WEEKLY
-
-    def it_labels_the_row_by_the_frequency_it_runs_at():
-        job = JOBS_BY_KEY["send_staff_digests"]
-        assert job.schedule_label_for(Cadence.ALWAYS) == "Every 15 min (sends from 8 AM)"
-        assert job.schedule_label_for(Cadence.HOURLY) == "Hourly"
-        assert JOBS_BY_KEY["sync_all_sources"].schedule_label_for(Cadence.MONTHLY) == "Monthly (1st, ~6 AM PT)"
 
     @pytest.mark.django_db
     def it_reads_the_admins_pick_from_the_state_row():

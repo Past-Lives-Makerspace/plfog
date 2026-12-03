@@ -2138,7 +2138,7 @@ class ScheduledJobStateForm(forms.ModelForm):
         self.fields["cadence"] = forms.ChoiceField(
             label="Frequency",
             choices=[(value, labels[value]) for value in job.cadence_choices],
-            required=False,
+            # Required: a POST that leaves the frequency out is refused, never read as a reset to the default.
             initial=job.cadence_from({job.key: self.instance.cadence}),
         )
         if not self.is_bound:

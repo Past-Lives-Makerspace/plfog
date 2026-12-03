@@ -99,10 +99,6 @@ class ScheduledJob:
         excluded = {cadence for cadence, _reason in self.excluded_cadences}
         return tuple(cadence for cadence in PICKABLE_CADENCES if cadence not in excluded)
 
-    def schedule_label_for(self, cadence: str) -> str:
-        """The row's schedule text at ``cadence``: the job's own label at its own cadence, else the frequency's."""
-        return self.schedule_label if cadence == self.cadence else Cadence(cadence).label
-
     def cadence_from(self, chosen: dict[str, str]) -> str:
         """The frequency this job runs at: the admin's pick from ``chosen`` when it is one this
         job offers, else its own ``cadence``."""
@@ -116,6 +112,10 @@ _NEXT_15_MINUTES = (
     "the sends in between for good."
 )
 _MORNING_ONLY = "Sends only from {hour} AM Pacific, and the daily, weekly and monthly runs come at 5 or 6 AM."
+_TEN_A_RUN = (
+    "Posts at most 10 new ones a run (ANNOUNCE_CAP) and marks the rest posted without posting them, and "
+    "skips any that started since the last run, so a week apart loses most of them."
+)
 _HOURLY_AND_BELOW = (Cadence.HOURLY, Cadence.DAILY, Cadence.WEEKLY, Cadence.MONTHLY)
 
 
@@ -132,10 +132,8 @@ SCHEDULED_JOBS: list[ScheduledJob] = [
         command="send_voting_reminders",
         schedule_label="Every 15 min",
         cadence=Cadence.ALWAYS,
-        excluded_cadences=_excluding(
-            (Cadence.DAILY, Cadence.WEEKLY, Cadence.MONTHLY),
-            "Each reminder falls due on the hour in a 15 minute window, which a 6 AM run never reaches.",
-        ),
+        # Each reminder falls due exactly on the hour, which only the quarter hour tick before it catches.
+        excluded_cadences=_excluding(_HOURLY_AND_BELOW, _NEXT_15_MINUTES),
     ),
     ScheduledJob(
         key="take_cycle_snapshot",
@@ -146,6 +144,12 @@ SCHEDULED_JOBS: list[ScheduledJob] = [
         command="take_cycle_snapshot",
         schedule_label="Every 15 min",
         cadence=Cadence.ALWAYS,
+        excluded_cadences=(
+            (
+                Cadence.WEEKLY,
+                "Counts the votes as they stand when it runs, so a run up to a week after the month closes counts the new month's changes.",
+            ),
+        ),
     ),
     ScheduledJob(
         key="rollup_page_views",
@@ -351,6 +355,10 @@ SCHEDULED_JOBS: list[ScheduledJob] = [
         cadence=Cadence.ALWAYS,
         toggleable=False,
         money_job=True,
+        excluded_cadences=_excluding(
+            (Cadence.WEEKLY, Cadence.MONTHLY),
+            "Charges only on the billing day set in Payments, which a Monday or a 1st run reaches only by chance.",
+        ),
     ),
     ScheduledJob(
         key="retry_calendar_pushes",
@@ -394,6 +402,7 @@ SCHEDULED_JOBS: list[ScheduledJob] = [
         command="announce_calendar_events",
         schedule_label="Every 15 min",
         cadence=Cadence.ALWAYS,
+        excluded_cadences=_excluding((Cadence.WEEKLY, Cadence.MONTHLY), _TEN_A_RUN),
     ),
     ScheduledJob(
         key="post_weekly_calendar_digest",
@@ -402,6 +411,9 @@ SCHEDULED_JOBS: list[ScheduledJob] = [
         command="post_weekly_calendar_digest",
         schedule_label="Mon ~6 AM",
         cadence=Cadence.WEEKLY,
+        excluded_cadences=(
+            (Cadence.MONTHLY, "Lists only the next 7 days, so a run a month apart never posts the other three weeks."),
+        ),
     ),
     ScheduledJob(
         key="announce_new_classes",
@@ -410,6 +422,7 @@ SCHEDULED_JOBS: list[ScheduledJob] = [
         command="announce_new_classes",
         schedule_label="Every 15 min",
         cadence=Cadence.ALWAYS,
+        excluded_cadences=_excluding((Cadence.WEEKLY, Cadence.MONTHLY), _TEN_A_RUN),
     ),
     ScheduledJob(
         key="post_weekly_classes_digest",
@@ -418,6 +431,9 @@ SCHEDULED_JOBS: list[ScheduledJob] = [
         command="post_weekly_classes_digest",
         schedule_label="Mon ~6 AM",
         cadence=Cadence.WEEKLY,
+        excluded_cadences=(
+            (Cadence.MONTHLY, "Lists only the next 7 days, so a run a month apart never posts the other three weeks."),
+        ),
     ),
     ScheduledJob(
         key="sync_discord_roles",
@@ -589,6 +605,12 @@ SCHEDULED_JOBS: list[ScheduledJob] = [
         command="send_orientation_bill_reminders",
         schedule_label="Daily ~6 AM",
         cadence=Cadence.DAILY,
+        excluded_cadences=(
+            (
+                Cadence.MONTHLY,
+                "Sends only the latest step due, so a run a month apart skips the 7 and 14 day reminders.",
+            ),
+        ),
     ),
     ScheduledJob(
         key="send_wiki_guild_digest",
@@ -649,6 +671,10 @@ SCHEDULED_JOBS: list[ScheduledJob] = [
         command="check_task_queue",
         schedule_label="Every 15 min",
         cadence=Cadence.ALWAYS,
+        excluded_cadences=_excluding(
+            (Cadence.WEEKLY, Cadence.MONTHLY),
+            "Alerts the task failures of the last day only (FAILURES_LOOK_BACK), so a run a week apart misses most.",
+        ),
     ),
     # Must stay after sync_all_sources: daily jobs run in list order, and the check reads the
     # Google rows that import brings in (#953).

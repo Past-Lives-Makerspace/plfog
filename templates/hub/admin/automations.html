@@ -57,8 +57,9 @@
               <label class="sr-only" for="{{ row.frequency.id_for_label }}">How often {{ row.job.name }} runs</label>
               {{ row.frequency }}
             </div>
+          {% else %}
+            <span class="pl-automation-schedule" data-schedule="{{ row.job.key }}">{{ row.job.schedule_label }}</span>
           {% endif %}
-          <span class="pl-automation-schedule" data-schedule="{{ row.job.key }}">{{ row.schedule }}</span>
         </div>
 
         <div class="pl-automation-cell">

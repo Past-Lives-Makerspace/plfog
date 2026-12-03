@@ -471,6 +471,17 @@ def describe_frequency_picker():
         assert "Select a valid choice" in response.content.decode()
         assert ScheduledJobState.objects.get(task_key="process_discord_removals").cadence == ""
 
+    def it_refuses_a_save_that_leaves_the_frequency_out_and_keeps_the_pick(client: Client):
+        ScheduledJobState.objects.sync_registry()
+        ScheduledJobState.objects.filter(task_key="sync_discord_guild_roles").update(cadence="hourly")
+        _superuser(client)
+        data = _settings_post()
+        del data[f"jobstates-{_index_of('sync_discord_guild_roles')}-cadence"]
+        response = client.post(URL, data=data)
+        assert response.status_code == 200
+        assert "data-row-errors" in response.content.decode()
+        assert ScheduledJobState.objects.get(task_key="sync_discord_guild_roles").cadence == "hourly"
+
     def it_refuses_a_frequency_the_job_excludes(client: Client):
         _superuser(client)
         key = f"jobstates-{_index_of('send_class_reminders')}-cadence"
@@ -490,27 +501,14 @@ def describe_frequency_picker():
         assert ScheduledJobState.objects.get(task_key="sync_discord_guild_roles").cadence == ""
 
     def describe_the_schedule_label():
-        def it_shows_the_jobs_own_label_at_its_own_frequency(client: Client):
+        def it_keeps_a_text_label_only_where_there_is_no_menu(client: Client):
             _superuser(client)
             html = client.get(URL).content.decode()
-            assert (
-                '<span class="pl-automation-schedule" data-schedule="send_staff_digests">Every 15 min (sends from 8 AM)</span>'
-                in html
-            )
+            assert re.findall(r'data-schedule="([^"]+)"', html) == ["airtable_pull"]
 
-        def it_follows_the_chosen_frequency(client: Client):
-            _superuser(client)
-            client.post(
-                URL, data=_settings_post(**{f"jobstates-{_index_of('sync_discord_guild_roles')}-cadence": "hourly"})
-            )
-            html = client.get(URL).content.decode()
-            assert '<span class="pl-automation-schedule" data-schedule="sync_discord_guild_roles">Hourly</span>' in html
-
-        def it_keeps_the_saved_label_when_a_pick_is_refused(client: Client):
+        def it_follows_the_chosen_frequency_in_the_menu(client: Client):
             _superuser(client)
             key = f"jobstates-{_index_of('sync_discord_guild_roles')}-cadence"
-            html = client.post(URL, data=_settings_post(**{key: "yearly"})).content.decode()
-            assert (
-                '<span class="pl-automation-schedule" data-schedule="sync_discord_guild_roles">Every 15 min</span>'
-                in html
-            )
+            client.post(URL, data=_settings_post(**{key: "hourly"}))
+            html = client.get(URL).content.decode()
+            assert [value for value, sel in _options(html, "sync_discord_guild_roles") if sel] == ["hourly"]
