@@ -4661,7 +4661,7 @@ class AdminCapability(models.Model):
             "Admins can open its run history from the alert."
         ),
         Capability.TOUR_GUIDE: (
-            "Gives tours to friends, family and walk ins, and sees every tour on the Tours page. "
+            "Gives tours to friends and family, and sees every tour on the Tours page. "
             "Not offered to visitors who book."
         ),
         Capability.FULL_TOUR_GUIDE: (
