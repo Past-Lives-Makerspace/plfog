@@ -13,6 +13,7 @@ import httpx
 import pytest
 import respx
 from django.core.management import call_command
+from django.utils import timezone
 
 from core.models import AutomationAction, SiteConfiguration
 from core.scheduled_jobs import Trigger, record_run
@@ -834,3 +835,312 @@ def describe_needs_discord_rejoin():
         Member.objects.filter(pk=removal.member.pk).update(status=Member.Status.ACTIVE, discord_user_id="")
         assert Member.objects.get(pk=removal.member.pk).needs_discord_rejoin is True
         assert DiscordRemoval.objects.awaiting_rejoin(MemberFactory(), "") is None
+
+
+def _suspend(member: Member) -> None:
+    member.status = Member.Status.SUSPENDED
+    member.save()
+
+
+def describe_removing_a_suspended_member():
+    """#1432: a suspension removes their linked Discord as soon as it commits, with no DM."""
+
+    @pytest.mark.parametrize("before", [Member.Status.ACTIVE, Member.Status.INVITED, Member.Status.FORMER])
+    @respx.mock
+    def it_kicks_them_right_after_commit_with_no_dm(django_capture_on_commit_callbacks, before: str):
+        member = MemberFactory(discord_user_id="222", discord_handle="paused", status=before)
+        DiscordRemoval.objects.all().delete()
+        dm = respx.post(DM_OPEN).mock(return_value=httpx.Response(200, json={"id": "dm1"}))
+        kick = respx.delete(url__regex=KICK_RE).mock(return_value=httpx.Response(204))
+
+        with django_capture_on_commit_callbacks(execute=True):
+            _suspend(member)
+
+        assert not dm.called
+        assert kick.calls.last.request.url.path.endswith("/members/222")
+        assert kick.calls.last.request.headers["X-Audit-Log-Reason"] == "Past Lives: Suspended"
+        removal = DiscordRemoval.objects.get(source=DiscordRemoval.Source.SUSPENDED)
+        assert (removal.member, removal.discord_user_id, removal.discord_username) == (member, "222", "paused")
+        assert removal.status == DiscordRemoval.Status.KICKED
+        assert removal.warned_at is None
+        kinds = set(AutomationAction.objects.filter(member=member).values_list("kind", flat=True))
+        assert {AutomationAction.Kind.REMOVAL_QUEUED, AutomationAction.Kind.DISCORD_KICK} <= kinds
+
+    @respx.mock
+    def it_kicks_them_while_the_weekly_job_is_off(django_capture_on_commit_callbacks):
+        from core.scheduled_jobs import is_enabled
+
+        assert not is_enabled("process_discord_removals")
+        member = MemberFactory(discord_user_id="223")
+        kick = respx.delete(url__regex=KICK_RE).mock(return_value=httpx.Response(204))
+
+        with django_capture_on_commit_callbacks(execute=True):
+            _suspend(member)
+
+        assert kick.called
+
+    def it_enqueues_nothing_before_the_save_commits(django_capture_on_commit_callbacks):
+        member = MemberFactory(discord_user_id="224")
+
+        with django_capture_on_commit_callbacks(execute=False) as callbacks:
+            _suspend(member)
+
+        assert callbacks
+        assert not DiscordRemoval.objects.filter(source=DiscordRemoval.Source.SUSPENDED).exists()
+
+    @respx.mock
+    def it_does_nothing_without_discord_linked(django_capture_on_commit_callbacks):
+        member = MemberFactory(discord_user_id="")
+        kick = respx.delete(url__regex=KICK_RE).mock(return_value=httpx.Response(204))
+
+        with django_capture_on_commit_callbacks(execute=True):
+            _suspend(member)
+
+        assert not kick.called
+        assert not DiscordRemoval.objects.exists()
+
+    @respx.mock
+    def it_does_not_kick_again_on_a_save_that_keeps_them_suspended(django_capture_on_commit_callbacks):
+        member = MemberFactory(discord_user_id="225", status=Member.Status.SUSPENDED)
+        kick = respx.delete(url__regex=KICK_RE).mock(return_value=httpx.Response(204))
+        member = Member.objects.get(pk=member.pk)
+
+        with django_capture_on_commit_callbacks(execute=True):
+            member.pronouns = "they/them"
+            member.save()
+
+        assert not kick.called
+
+    @respx.mock
+    def it_closes_their_open_former_row_and_removes_them_at_once(django_capture_on_commit_callbacks):
+        member = _former("226")
+        former_row = DiscordRemoval.objects.get()
+        dm = respx.post(DM_OPEN).mock(return_value=httpx.Response(200, json={"id": "dm1"}))
+        respx.delete(url__regex=KICK_RE).mock(return_value=httpx.Response(204))
+
+        with django_capture_on_commit_callbacks(execute=True):
+            _suspend(member)
+
+        former_row.refresh_from_db()
+        assert former_row.status == DiscordRemoval.Status.CLOSED
+        assert DiscordRemoval.objects.get(source=DiscordRemoval.Source.SUSPENDED).status == (
+            DiscordRemoval.Status.KICKED
+        )
+        assert not dm.called
+
+    @respx.mock
+    @pytest.mark.parametrize(
+        "failure",
+        [httpx.Response(429, json={"retry_after": 1}), httpx.Response(503), httpx.ConnectError("down")],
+        ids=["429", "503", "network"],
+    )
+    def it_retries_a_temporary_error_and_alerts_the_webmasters(
+        django_capture_on_commit_callbacks, failure: object
+    ) -> None:
+        from unittest.mock import patch
+
+        from membership.discord_removal import SUSPENDED_KICK_RETRY, kick_suspended_member
+
+        member = MemberFactory(discord_user_id="227")
+        route = respx.delete(url__regex=KICK_RE)
+        if isinstance(failure, Exception):
+            route.mock(side_effect=failure)
+        else:
+            route.mock(return_value=failure)
+
+        with (
+            patch("core.tasks.alert_task_failed") as alert,
+            patch("core.tasks.enqueue_at_on_commit") as retry,
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            _suspend(member)
+
+        removal = DiscordRemoval.objects.get()
+        assert removal.status == DiscordRemoval.Status.QUEUED
+        assert not DiscordRemoval.objects.due_warnings(date(2099, 1, 1)).exists()
+        alert.assert_called_once()
+        assert alert.call_args.kwargs["task_path"].endswith("kick_suspended_member")
+        task, run_after, *args = retry.call_args.args
+        assert task is kick_suspended_member
+        assert args == [member.pk, removal.pk]
+        assert run_after - SUSPENDED_KICK_RETRY <= timezone.now()
+
+        route.mock(return_value=httpx.Response(204), side_effect=None)
+        kick_suspended_member.call(member.pk, removal.pk)
+
+        removal.refresh_from_db()
+        assert removal.status == DiscordRemoval.Status.KICKED
+        assert DiscordRemoval.objects.count() == 1
+
+    @respx.mock
+    def it_stops_retrying_a_row_an_admin_cancelled():
+        from membership.discord_removal import kick_suspended_member
+
+        member = MemberFactory(discord_user_id="233", status=Member.Status.SUSPENDED)
+        removal = DiscordRemoval.objects.queue_for_suspended(member)
+        assert removal is not None
+        removal.cancel(by=None)
+        kick = respx.delete(url__regex=KICK_RE).mock(return_value=httpx.Response(204))
+
+        kick_suspended_member.call(member.pk, removal.pk)
+
+        assert not kick.called
+        assert DiscordRemoval.objects.get().status == DiscordRemoval.Status.CANCELLED
+
+    @respx.mock
+    def it_ends_a_refusal_as_removal_failed_and_alerts_the_webmasters(django_capture_on_commit_callbacks):
+        from unittest.mock import patch
+
+        member = MemberFactory(discord_user_id="228")
+        respx.delete(url__regex=KICK_RE).mock(return_value=httpx.Response(403))
+
+        with (
+            patch("core.tasks.alert_task_failed") as alert,
+            patch("core.tasks.enqueue_at_on_commit") as retry,
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            _suspend(member)
+
+        assert DiscordRemoval.objects.get().status == DiscordRemoval.Status.KICK_FAILED
+        alert.assert_called_once()
+        assert "403" in " ".join(alert.call_args.kwargs["error_lines"])
+        retry.assert_not_called()
+
+    @respx.mock
+    def it_skips_with_a_blank_bot_token_or_server_id(settings, django_capture_on_commit_callbacks):
+        kick = respx.delete(url__regex=KICK_RE).mock(return_value=httpx.Response(204))
+        settings.DISCORD_BOT_TOKEN = ""
+        with django_capture_on_commit_callbacks(execute=True):
+            _suspend(MemberFactory(discord_user_id="229"))
+        settings.DISCORD_BOT_TOKEN = "bot-tok"
+        config = SiteConfiguration.load()
+        config.discord_server_id = ""
+        config.save()
+        with django_capture_on_commit_callbacks(execute=True):
+            _suspend(MemberFactory(discord_user_id="230"))
+
+        assert not kick.called
+        assert not DiscordRemoval.objects.exists()
+
+    def it_leaves_alone_a_member_no_longer_suspended_when_it_runs():
+        member = MemberFactory(discord_user_id="231")
+
+        assert DiscordRemoval.objects.queue_for_suspended(member) is None
+        assert not DiscordRemoval.objects.exists()
+
+    @respx.mock
+    def it_keeps_a_suspended_row_only_while_they_stay_suspended():
+        member = MemberFactory(discord_user_id="232", status=Member.Status.SUSPENDED)
+        row = DiscordRemoval.objects.create(
+            member=member, discord_user_id="232", source=DiscordRemoval.Source.SUSPENDED, warn_on=date(2026, 12, 3)
+        )
+        assert row.keep_reason() == ""
+        member.status = Member.Status.ACTIVE
+        assert row.keep_reason() == "No longer Suspended: now Active."
+
+
+def describe_a_suspended_removal_awaiting_a_retry():
+    """#1432 review round 2: a Queued Suspended row that a later status change or a long outage meets."""
+
+    @respx.mock
+    def it_still_removes_a_member_who_turned_former_meanwhile_with_no_dm():
+        from membership.discord_removal import kick_suspended_member
+
+        member = MemberFactory(discord_user_id="240", status=Member.Status.SUSPENDED)
+        removal = DiscordRemoval.objects.queue_for_suspended(member)
+        assert removal is not None
+        member.status = Member.Status.FORMER
+        member.save()
+        assert DiscordRemoval.objects.count() == 1
+        dm = respx.post(DM_OPEN).mock(return_value=httpx.Response(200, json={"id": "dm1"}))
+        kick = respx.delete(url__regex=KICK_RE).mock(return_value=httpx.Response(204))
+
+        kick_suspended_member.call(member.pk, removal.pk)
+
+        removal.refresh_from_db()
+        assert removal.status == DiscordRemoval.Status.KICKED
+        assert kick.called
+        assert not dm.called
+
+    @pytest.mark.parametrize("status", [Member.Status.ACTIVE, Member.Status.INVITED, Member.Status.GUEST])
+    def it_closes_for_a_member_who_is_back_in_good_standing(status: str):
+        member = MemberFactory(discord_user_id="241", status=Member.Status.SUSPENDED)
+        removal = DiscordRemoval.objects.queue_for_suspended(member)
+        assert removal is not None
+        member.status = status
+        assert removal.keep_reason().startswith("No longer Suspended")
+
+    def it_closes_when_an_active_member_now_holds_that_discord_id():
+        member = MemberFactory(discord_user_id="242", status=Member.Status.SUSPENDED)
+        removal = DiscordRemoval.objects.queue_for_suspended(member)
+        assert removal is not None
+        MemberFactory(discord_user_id="242", status=Member.Status.ACTIVE)
+        assert removal.keep_reason() == "Their Discord is connected to an active member."
+
+    @respx.mock
+    def it_retries_for_24_hours_then_gives_up_alerting_twice(django_capture_on_commit_callbacks):
+        from datetime import timedelta as td
+        from unittest.mock import patch
+
+        from membership.discord_removal import kick_suspended_member
+
+        member = MemberFactory(discord_user_id="243")
+        respx.delete(url__regex=KICK_RE).mock(return_value=httpx.Response(503))
+
+        with patch("core.tasks.alert_task_failed") as alert, patch("core.tasks.enqueue_at_on_commit") as retry:
+            with django_capture_on_commit_callbacks(execute=True):
+                _suspend(member)
+            removal = DiscordRemoval.objects.get()
+            assert (alert.call_count, retry.call_count) == (1, 1)
+
+            for _ in range(3):
+                kick_suspended_member.enqueue(member.pk, removal.pk)
+            removal.refresh_from_db()
+            assert removal.status == DiscordRemoval.Status.QUEUED
+            assert (alert.call_count, retry.call_count) == (1, 4)
+
+            DiscordRemoval.objects.filter(pk=removal.pk).update(created_at=timezone.now() - td(hours=24, minutes=1))
+            kick_suspended_member.enqueue(member.pk, removal.pk)
+
+            removal.refresh_from_db()
+            assert removal.status == DiscordRemoval.Status.KICK_FAILED
+            assert (alert.call_count, retry.call_count) == (2, 4)
+            assert "24 hours" in " ".join(alert.call_args.kwargs["error_lines"])
+
+            kick_suspended_member.enqueue(member.pk, removal.pk)
+            assert (alert.call_count, retry.call_count) == (2, 4)
+
+    @respx.mock
+    def it_does_nothing_for_a_retry_whose_row_is_gone():
+        from membership.discord_removal import kick_suspended_member
+
+        member = MemberFactory(discord_user_id="244", status=Member.Status.SUSPENDED)
+        kick = respx.delete(url__regex=KICK_RE).mock(return_value=httpx.Response(204))
+
+        kick_suspended_member.call(member.pk, 999_999)
+
+        assert not kick.called
+        assert not DiscordRemoval.objects.exists()
+
+    def it_gives_up_quietly_on_a_row_an_admin_cancelled_meanwhile(monkeypatch):
+        from datetime import timedelta as td
+
+        from membership.discord_removal import kick_suspended_member
+        from membership.models import SuspendedKickRetryError
+
+        member = MemberFactory(discord_user_id="245", status=Member.Status.SUSPENDED)
+        removal = DiscordRemoval.objects.queue_for_suspended(member)
+        assert removal is not None
+        DiscordRemoval.objects.filter(pk=removal.pk).update(created_at=timezone.now() - td(hours=25))
+
+        def cancelled_while_kicking(self: DiscordRemoval, server_id: str, now: datetime) -> None:
+            self.cancel(by=None)
+            raise SuspendedKickRetryError("Discord was down.")
+
+        monkeypatch.setattr(DiscordRemoval, "remove_suspended_now", cancelled_while_kicking)
+
+        kick_suspended_member.call(member.pk, removal.pk)
+
+        removal.refresh_from_db()
+        assert removal.status == DiscordRemoval.Status.CANCELLED
+        assert not AutomationAction.objects.filter(kind=AutomationAction.Kind.DISCORD_KICK).exists()

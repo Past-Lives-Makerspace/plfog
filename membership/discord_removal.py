@@ -8,17 +8,21 @@ kick the same person twice; the status change and its action record commit toget
 
 On staging, or anywhere the bot token is blank, the pass returns before it touches a row, so
 a copied queue never moves forward without Discord hearing about it.
+
+A suspended member's row is never warned by this pass: :func:`kick_suspended_member` removes them
+as soon as the suspension commits, with no DM, and retries a temporary Discord error itself (#1432).
 """
 
 from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
 import httpx
 from django.db import transaction
+from django.tasks import task
 from django.utils import timezone
 
 from core.events.discord_dm import bot_disabled
@@ -80,6 +84,61 @@ def process_removals(now: datetime | None = None) -> RemovalPassStats:
     if failed:
         raise RemovalPassError(f"{failed} of {handled} Discord removal steps failed; see the history page.")
     return RemovalPassStats(ran=True, handled=handled)
+
+
+#: How long a suspended member's kick waits after a temporary Discord error before it is tried again.
+SUSPENDED_KICK_RETRY = timedelta(minutes=15)
+#: How long after the first try a suspended member's kick stops retrying and ends as Removal failed.
+SUSPENDED_KICK_GIVE_UP = timedelta(hours=24)
+
+
+@task
+def kick_suspended_member(member_id: int, removal_id: int | None = None) -> None:
+    """Remove a member who was just suspended from the Discord server, with no DM (#1432).
+
+    Enqueued by :meth:`Member.save` once the suspension commits, so it never waits on the weekly
+    pass or its on switch. The first run opens the removal row; a retry passes ``removal_id`` and
+    acts on that row only while it is still Queued, so an admin's Cancel stops the retries. A
+    blank bot token or server id skips, as the pass does.
+
+    A temporary Discord error is tried again every :data:`SUSPENDED_KICK_RETRY` until
+    :data:`SUSPENDED_KICK_GIVE_UP` after the row was opened, then the row ends as Removal failed.
+    The task fails, and so alerts the Webmasters, at most twice per row: on the first failure
+    and when it gives up. The retries in between fail quietly (each is an ``AutomationAction``).
+
+    Raises:
+        SuspendedKickRetryError: The first try hit a temporary Discord error; a retry is queued.
+        SuspendedKickError: Discord refused (403), or the retries ran out. The row is Removal failed.
+    """
+    from core.models import SiteConfiguration
+    from core.tasks import enqueue_at_on_commit
+    from membership.models import DiscordRemoval, Member, SuspendedKickError, SuspendedKickRetryError
+
+    if bot_disabled("suspended member removal"):
+        return
+    server_id = SiteConfiguration.load().discord_server_id.strip()
+    if not server_id:
+        logger.warning("Discord suspended member removal skipped: no Discord server id in Site Settings.")
+        return
+    if removal_id is None:
+        removal = DiscordRemoval.objects.queue_for_suspended(Member.objects.get(pk=member_id))
+    else:
+        removal = DiscordRemoval.objects.filter(pk=removal_id, source=DiscordRemoval.Source.SUSPENDED).first()
+    if removal is None:
+        return
+    now = timezone.now()
+    try:
+        removal.remove_suspended_now(server_id, now)
+    except SuspendedKickRetryError as exc:
+        if now - removal.created_at >= SUSPENDED_KICK_GIVE_UP:
+            if removal.give_up_suspended_kick("Gave up after 24 hours of Discord errors."):
+                raise SuspendedKickError(
+                    f"Removing {removal.subject} from Discord failed for 24 hours; gave up (Removal failed)."
+                ) from exc
+            return
+        enqueue_at_on_commit(kick_suspended_member, now + SUSPENDED_KICK_RETRY, member_id, removal.pk)
+        if removal_id is None:
+            raise
 
 
 def _claim(pk: int, status: str) -> DiscordRemoval | None:

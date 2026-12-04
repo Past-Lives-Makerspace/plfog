@@ -1,0 +1,11 @@
+bump = "minor"
+audience = ["admins"]
+date = "2026-12-03"
+title = "Suspended means out of everything"
+changes = [
+  "Setting a member to Suspended now locks them out of the member site every time, with no switch to forget in Site Settings.",
+  "Suspending a member removes them from the Discord server right away.",
+  "A suspended member can no longer submit kiln tickets.",
+  "A status you set on a member stays put: the nightly Airtable update no longer switches them back.",
+  "The member edit page now says what Suspended and Guest do.",
+]

@@ -345,7 +345,7 @@ class MemberLockoutMiddleware:
     Runs after AuthenticationMiddleware and before MemberAgreementMiddleware, so a locked-out
     member is never bounced to the agreement. Cost: one Member lookup per authenticated
     request, the same cached ``request.user.member`` the agreement middleware and hub views
-    read. Only a status of FORMER or SUSPENDED goes on to load SiteConfiguration.
+    read. The rule reads no SiteConfiguration; only a guest goes on to load it, for the kiln switch.
     """
 
     MEMBERS_EXEMPT_PREFIXES = ("/static/", "/health/")

@@ -1,12 +1,13 @@
 # airtable_sync app
 
-Bidirectional Airtable sync. Pulls Member/Space/Lease records INTO Django; pushes VotePreference/FundingSnapshot OUT to Airtable.
+Bidirectional Airtable sync. Pulls Member/Space/Lease records INTO Django; pushes VotePreference/FundingSnapshot, and a member's Status alone (#1432), OUT to Airtable.
 
 ## Direction Summary
 
 | Data | Direction | Trigger |
 |------|-----------|---------|
 | Member, Space, Lease | Airtable → Django | `airtable_pull` management command |
+| Member Status only | Django → Airtable | `Member.save()` on a portal status change enqueues `push_member_status` (#1432); never any other field, never a new record |
 | VotePreference | Django → Airtable | `VotePreference.save()` / `VotePreference.delete()` |
 | FundingSnapshot | Django → Airtable | `FundingSnapshot.save()` |
 

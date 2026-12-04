@@ -1242,7 +1242,7 @@ class MemberAdminEditForm(NameShownFieldMixin, forms.ModelForm):
         label="Role",
         help_text=(
             "Admin / Member set the hierarchy role. Guild authority comes from leading or staffing a guild. "
-            "Guest deactivates the member (no hub access). "
+            "Guest locks them out of the member site. "
             "Instructor is now a permission on the Permissions tab, not a role."
         ),
     )
@@ -1266,6 +1266,7 @@ class MemberAdminEditForm(NameShownFieldMixin, forms.ModelForm):
         labels = {"name_shown_to_members": "Name other members see"}
         help_texts = {
             "name_shown_to_members": "Staff always see both names. With no preferred name, members see the legal name.",
+            "status": "Suspended locks them out of the member site and removes them from Discord at once.",
         }
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
@@ -1854,7 +1855,6 @@ class SiteSettingsForm(_OwnFieldErrorsOnly):
             "registration_mode",
             "former_member_signin_message",
             "guest_member_signin_message",
-            "suspended_members_locked_out",
             "kiln_tickets_open",
             "suspended_member_signin_message",
             "sync_classes_enabled",

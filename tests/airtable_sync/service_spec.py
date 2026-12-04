@@ -7,6 +7,8 @@ to Airtable on save.
 
 from __future__ import annotations
 
+import pytest
+from membership.models import Member
 from tests.membership.factories import (
     FundingSnapshotFactory,
     GuildFactory,
@@ -22,6 +24,7 @@ from airtable_sync.service import (
     delete_snapshot_from_airtable,
     delete_space_from_airtable,
     delete_vote_from_airtable,
+    push_member_status_to_airtable,
     sync_lease_to_airtable,
     sync_member_to_airtable,
     sync_snapshot_to_airtable,
@@ -240,3 +243,113 @@ def describe_sync_snapshot_to_airtable():
         mock_airtable_table.create.side_effect = Exception("API error")
         snapshot = FundingSnapshotFactory(airtable_record_id=None)
         assert snapshot.pk is not None
+
+
+# ---------------------------------------------------------------------------
+# Member status push (#1432): a portal status change goes to Airtable, Status only
+# ---------------------------------------------------------------------------
+
+
+def _change_status(member: Member, status: str, *, from_pull: bool = False) -> None:
+    member = Member.objects.get(pk=member.pk)
+    if from_pull:
+        member._skip_airtable_sync = True  # type: ignore[attr-defined]
+    member.status = status
+    member.save()
+
+
+def describe_push_member_status_to_airtable():
+    def it_short_circuits_when_disabled(db, mock_airtable_table):
+        member = MemberFactory(airtable_record_id="recSTATUS0000001", status=Member.Status.SUSPENDED)
+        assert push_member_status_to_airtable(member) is False
+        mock_airtable_table.update.assert_not_called()
+
+    @pytest.mark.parametrize(
+        ("status", "at_status"),
+        [
+            (Member.Status.SUSPENDED, "Paused"),
+            (Member.Status.ACTIVE, "Active"),
+            (Member.Status.FORMER, "Former"),
+            (Member.Status.INVITED, "Pending"),
+        ],
+    )
+    def it_writes_the_status_field_alone(db, enable_airtable_sync, mock_airtable_table, status, at_status):
+        member = MemberFactory(airtable_record_id="recSTATUS0000001", status=status)
+        assert push_member_status_to_airtable(member) is True
+        mock_airtable_table.update.assert_called_once_with("recSTATUS0000001", {"Status": at_status})
+
+    def it_never_creates_a_record(db, enable_airtable_sync, mock_airtable_table):
+        member = MemberFactory(airtable_record_id=None, status=Member.Status.SUSPENDED)
+        assert push_member_status_to_airtable(member) is False
+        mock_airtable_table.create.assert_not_called()
+        mock_airtable_table.update.assert_not_called()
+
+    def it_skips_a_guest_which_has_no_airtable_status(db, enable_airtable_sync, mock_airtable_table):
+        member = MemberFactory(airtable_record_id="recSTATUS0000001", status=Member.Status.GUEST)
+        assert push_member_status_to_airtable(member) is False
+        mock_airtable_table.update.assert_not_called()
+
+    def it_raises_an_airtable_error_so_the_task_alerts(db, enable_airtable_sync, mock_airtable_table):
+        mock_airtable_table.update.side_effect = RuntimeError("API error")
+        member = MemberFactory(airtable_record_id="recSTATUS0000001", status=Member.Status.SUSPENDED)
+        with pytest.raises(RuntimeError):
+            push_member_status_to_airtable(member)
+
+
+def describe_a_portal_status_change():
+    @pytest.mark.parametrize("status", [Member.Status.SUSPENDED, Member.Status.FORMER, Member.Status.INVITED])
+    def it_pushes_status_only_after_commit(
+        db, enable_airtable_sync, mock_airtable_table, django_capture_on_commit_callbacks, status
+    ):
+        member = MemberFactory(airtable_record_id="recSTATUS0000002", status=Member.Status.ACTIVE)
+
+        with django_capture_on_commit_callbacks(execute=True):
+            _change_status(member, status)
+
+        mock_airtable_table.update.assert_called_once_with(
+            "recSTATUS0000002", {"Status": {"suspended": "Paused", "former": "Former", "invited": "Pending"}[status]}
+        )
+
+    def it_pushes_nothing_when_the_status_did_not_change(
+        db, enable_airtable_sync, mock_airtable_table, django_capture_on_commit_callbacks
+    ):
+        member = MemberFactory(airtable_record_id="recSTATUS0000003", status=Member.Status.ACTIVE)
+
+        with django_capture_on_commit_callbacks(execute=True):
+            member = Member.objects.get(pk=member.pk)
+            member.pronouns = "she/her"
+            member.save()
+
+        mock_airtable_table.update.assert_not_called()
+
+    def it_pushes_nothing_for_a_change_the_airtable_pull_made(
+        db, enable_airtable_sync, mock_airtable_table, django_capture_on_commit_callbacks
+    ):
+        member = MemberFactory(airtable_record_id="recSTATUS0000004", status=Member.Status.ACTIVE)
+
+        with django_capture_on_commit_callbacks(execute=True):
+            _change_status(member, Member.Status.SUSPENDED, from_pull=True)
+
+        mock_airtable_table.update.assert_not_called()
+
+    def it_pushes_nothing_for_a_member_with_no_airtable_record(
+        db, enable_airtable_sync, mock_airtable_table, django_capture_on_commit_callbacks
+    ):
+        member = MemberFactory(airtable_record_id=None, status=Member.Status.ACTIVE)
+
+        with django_capture_on_commit_callbacks(execute=True):
+            _change_status(member, Member.Status.SUSPENDED)
+
+        mock_airtable_table.update.assert_not_called()
+        mock_airtable_table.create.assert_not_called()
+
+    def it_survives_the_next_pull(db, enable_airtable_sync, mock_airtable_table, django_capture_on_commit_callbacks):
+        """The pull reads back what the push wrote, so the suspension stays (member 829, 2026-12-03)."""
+        from airtable_sync.config import member_from_airtable
+
+        member = MemberFactory(airtable_record_id="recSTATUS0000005", status=Member.Status.ACTIVE)
+        with django_capture_on_commit_callbacks(execute=True):
+            _change_status(member, Member.Status.SUSPENDED)
+        pushed = mock_airtable_table.update.call_args.args[1]
+
+        assert member_from_airtable(pushed)["status"] == Member.Status.SUSPENDED

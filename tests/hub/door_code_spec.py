@@ -389,11 +389,9 @@ def describe_who_never_sees_the_code():
         assert FAKE_CODE.encode() not in response.content
         assert BOX not in response.content
 
-    @pytest.mark.parametrize("status", [Member.Status.SUSPENDED, Member.Status.INVITED])
-    def it_hides_it_on_home_itself_when_the_lockout_lets_them_in(client: Client, status: str):
-        config = _set_code()
-        config.suspended_members_locked_out = False
-        config.save()
+    def it_hides_it_on_home_itself_from_an_invited_member_the_lockout_lets_in(client: Client):
+        _set_code()
+        status = Member.Status.INVITED
         _login(client, f"door{status}", status=status)
 
         response = client.get(MY_HOME)

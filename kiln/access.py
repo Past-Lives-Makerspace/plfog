@@ -35,9 +35,8 @@ if TYPE_CHECKING:
 # What the breadcrumbs call the kiln guild, so no page pays a query for its name.
 KILN_GUILD_LABEL = "Ceramics Guild"
 
-# Every status that files tickets. FORMER never does. A suspended member files tickets only
-# while the portal admits them (the lockout middleware decides that before any kiln view).
-_MAKER_STATUSES = (Member.Status.ACTIVE, Member.Status.INVITED, Member.Status.SUSPENDED, Member.Status.GUEST)
+# Every status that files tickets. FORMER and SUSPENDED never do (#1432).
+_MAKER_STATUSES = (Member.Status.ACTIVE, Member.Status.INVITED, Member.Status.GUEST)
 
 
 def kiln_guild() -> Guild | None:

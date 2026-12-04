@@ -146,7 +146,7 @@ class AdminRedirectAccountAdapter(DefaultAccountAdapter):
     ) -> Any:
         """Turn away a locked-out member, then mark a matching invite accepted on signup.
 
-        A former (or, by setting, suspended) member on the members surface is sent to the
+        A former or suspended member on the members surface is sent to the
         lockout page instead of being logged in, and the half-finished login-code stage is
         cleared so their next attempt starts clean. Other surfaces sign them in: the book site
         keeps their class receipts (#409, ``core/member_lockout.py``). While the kiln launch
