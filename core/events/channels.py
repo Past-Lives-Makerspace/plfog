@@ -57,7 +57,7 @@ from core.push import send_web_push
 from core.urls_util import member_absolute_url, notification_click_url
 
 if TYPE_CHECKING:
-    from datetime import date, datetime, timedelta
+    from datetime import datetime, timedelta
 
     from django.contrib.auth.models import User
 
@@ -531,6 +531,7 @@ class DigestAdapter:
         ).order_by("created_at")
         by_target: dict[str, list[EventDelivery]] = {}
         from core.events.registry import registered_rows
+        from core.events.resolvers import REPEATS_WHILE_OPEN
 
         # A row queued for a since retired event is skipped, never a KeyError (#1113).
         kept, left_out = cls._drop_decided(registered_rows(pending))
@@ -547,9 +548,11 @@ class DigestAdapter:
                 continue
             wanted, switched_off = cls._drop_switched_off(users[user_pk], rows)
             left_out[target_ref] += switched_off
-            if wanted and cls._send(users[user_pk], wanted, current.date(), left_out=left_out[target_ref]):
+            if wanted and cls._send(users[user_pk], wanted, current, left_out=left_out[target_ref]):
                 ids = [row.pk for row in wanted]
-                EventDelivery.objects.filter(pk__in=ids).update(status=EventDelivery.Status.SENT)
+                # A line that repeats while its request is open stays queued for tomorrow (#1467).
+                once = [row.pk for row in wanted if row.event_key not in REPEATS_WHILE_OPEN]
+                EventDelivery.objects.filter(pk__in=once).update(status=EventDelivery.Status.SENT)
                 sent[target_ref] = ids
         return sent
 
@@ -596,8 +599,8 @@ class DigestAdapter:
         return [row for row in rows if row.event_key in wanted_keys], len({digest_line_key(row) for row in dropped})
 
     @staticmethod
-    def _send(user: User, rows: list[EventDelivery], day: date, *, left_out: int) -> bool:
-        """Send ``user`` the digest of ``rows`` unless they already had one on ``day``.
+    def _send(user: User, rows: list[EventDelivery], now: datetime, *, left_out: int) -> bool:
+        """Send ``user`` the digest of ``rows`` unless they already had one on ``now``'s Pacific date.
 
         A sent digest's ledger row records its subject and how many requests it carried and
         left out (:meth:`core.models.EventDelivery.record_digest`), for the Email Queue tab.
@@ -614,7 +617,7 @@ class DigestAdapter:
         address = notification_email_for(user)
         if not address.strip():
             return False
-        target_ref, period = f"user:{user.pk}", f"digest:{day.isoformat()}"
+        target_ref, period = f"user:{user.pk}", f"digest:{now.date().isoformat()}"
         try:
             row, created = EventDelivery.objects.get_or_create(
                 event_key=DIGEST_TRIGGER_KIND, target_ref=target_ref, channel=Channel.EMAIL.value, period=period
@@ -623,7 +626,7 @@ class DigestAdapter:
             return False
         if not created:
             return False
-        context = digest_context(rows)
+        context = digest_context(rows, now=now)
         log = send_email(
             to=address,
             subject=str(context["subject"]),
@@ -682,8 +685,8 @@ def digest_line_key(row: EventDelivery) -> str:
     return row.period if is_always_included(row.event_key) else row.url
 
 
-def digest_context(rows: list[EventDelivery]) -> dict[str, object]:
-    """The staff digest template context for ``rows``, oldest first.
+def digest_context(rows: list[EventDelivery], *, now: datetime | None = None) -> dict[str, object]:
+    """The staff digest template context for ``rows``, oldest first, as sent at ``now`` (default: now).
 
     One line per request (:func:`digest_line_key`): a request queued twice (the original ask
     and a Remind lead) shows once, with the newest row's line ("Reminded by ..."). Lines group under
@@ -692,13 +695,16 @@ def digest_context(rows: list[EventDelivery]) -> dict[str, object]:
     the updates ("Action Needed: 1 Request Awaiting You, plus 11 Updates").
     """
     from core.events.registry import get_event
+    from core.events.resolvers import digest_bodies
 
     newest_by_url = {digest_line_key(row): row for row in rows}
+    # Most lines are frozen at queue time; a few are written as of the send (#1467).
+    bodies = digest_bodies(list(newest_by_url.values()), now or timezone.now())
     request_sections: dict[str, list[dict[str, str]]] = {}
     update_sections: dict[str, list[dict[str, str]]] = {}
     for row in newest_by_url.values():
         # Senders pass the bell's link, often a path; the email needs a host (#894 part 3).
-        line = {"title": row.title, "body": row.body, "url": member_absolute_url(row.url)}
+        line = {"title": row.title, "body": bodies[row.pk], "url": member_absolute_url(row.url)}
         group = update_sections if is_heads_up(row.event_key) else request_sections
         group.setdefault(get_event(row.event_key).label, []).append(line)
     count = len(newest_by_url)
