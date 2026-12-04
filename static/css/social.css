@@ -374,11 +374,17 @@
     margin: 1.5rem 0;
 }
 
-/* One preview card per column, as many columns as fit. */
+/* Instagram's feed width: a card is never wider than a phone's post, on every tab. */
+:root {
+    --pl-social-card-width: 380px;
+}
+
+/* Cards side by side at feed width, as many as fit (2 or 3 on a desktop, 1 on a phone), each with its actions under it. */
 .pl-social-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-    gap: 1.5rem;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), var(--pl-social-card-width)));
+    justify-content: start;
+    gap: 1.75rem 1.5rem;
     align-items: start;
 }
 
@@ -387,6 +393,8 @@
     flex-direction: column;
     gap: 0.75rem;
     min-width: 0;
+    width: 100%;
+    max-width: var(--pl-social-card-width);
 }
 
 .pl-social-item__meta {
@@ -541,7 +549,7 @@
 
 .pl-social-post {
     display: grid;
-    grid-template-columns: 340px minmax(0, 1fr);
+    grid-template-columns: minmax(0, var(--pl-social-card-width)) minmax(0, 1fr);
     gap: 1.5rem 2rem;
     align-items: start;
 }
@@ -550,6 +558,11 @@
     .pl-social-post {
         grid-template-columns: minmax(0, 1fr);
     }
+}
+
+.pl-social-post__card {
+    width: 100%;
+    max-width: var(--pl-social-card-width);
 }
 
 .pl-social-post__side {

@@ -30,7 +30,8 @@ Context: form (social.forms.MemberEditForm), submission, files ([{id, name, url,
     <form method="post" novalidate data-social-edit-mine
           x-data="{ files: JSON.parse(document.getElementById('pl-social-edit-files').textContent), move(from, to) { const moved = this.files.splice(from, 1)[0]; this.files.splice(to, 0, moved); }, remove(index) { this.files.splice(index, 1); } }">
         {% csrf_token %}
-        {% if form.non_field_errors %}<p class="pl-social-error" role="alert" data-social-error>{{ form.non_field_errors|first }}</p>{% endif %}
+        {% if form.non_field_errors %}<p class="pl-social-error" role="alert" data-social-error>{{ form.non_field_errors|first }}</p>
+        {% elif form.order.errors %}<p class="pl-social-error" role="alert" data-social-error>{{ form.order.errors|first }}</p>{% endif %}
         {% include "components/form_field.html" with field=form.caption %}
         {% include "components/form_field.html" with field=form.instagram_handles %}
         <input type="hidden" name="order" value="{{ form.order.value|default_if_none:'' }}" :value="files.map(file => file.id).join(',')">

@@ -7,7 +7,12 @@ from typing import TYPE_CHECKING, Any
 
 from django.urls import reverse
 
-from hub.view_as import has_social_archive_access, has_social_calendar_access, has_social_manager_access
+from hub.view_as import (
+    has_social_archive_access,
+    has_social_calendar_access,
+    has_social_manager_access,
+    has_social_submit_access,
+)
 
 if TYPE_CHECKING:
     from django.http import HttpRequest
@@ -41,11 +46,11 @@ def social_tabs(request: HttpRequest, current: str) -> dict[str, Any]:
 
     Read by ``social/partials/_top.html`` and ``social/partials/_post_card.html``.
 
-    Submit a Post is every member's (its own gate decides who reaches it); Inbox is the Social
+    Submit a Post is every active member's and admins' (``has_social_submit_access``); Inbox is the Social
     Media Managers' and admins'; Content Calendar is every member's, read only, and the team's;
     Archive is the team's and the Archive Viewers'. A viewer with one tab gets no row at all.
     """
-    tabs = [SUBMIT]
+    tabs = [SUBMIT] if has_social_submit_access(request) else []
     if has_social_manager_access(request):
         tabs.append(INBOX)
     if has_social_calendar_access(request):

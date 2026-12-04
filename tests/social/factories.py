@@ -31,3 +31,18 @@ class AssetFactory(factory.django.DjangoModelFactory):
     content_type = "image/jpeg"
     size_bytes = 2_000_000
     key = factory.LazyFunction(lambda: f"inbox/{uuid.uuid4().hex}.jpg")
+
+
+def make_post(*, files: int = 1, **fields: object) -> Submission:
+    """A complete submission (every file arrived) in carousel order, with ``fields`` set on it."""
+    from django.utils import timezone
+
+    submission: Submission = SubmissionFactory(**fields)
+    for position in range(files):
+        AssetFactory(
+            submission=submission,
+            position=position,
+            original_name=f"IMG_{position + 1:04d}.jpg",
+            uploaded_at=timezone.now(),
+        )
+    return submission

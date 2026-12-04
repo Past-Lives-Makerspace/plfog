@@ -87,10 +87,14 @@ def describe_the_choices():
             AdminCapability.CLASS_REVIEWER,
         }
 
-    def it_has_a_card_for_every_permission_but_full_tour_guide():
+    def it_has_a_card_for_every_permission_but_full_tour_guide_and_the_social_media_two():
         # #1451: Full Tour Guide is set up on Tour Guide's card, which it always comes with, so it has none.
+        # #1457: Social Media Manager and Social Archive Viewer have no Get Set Up card yet; their grant
+        # email links the Inbox and the Archive (AdminCapability.GUIDES).
         assert [value for value in SetupPermission.values if spec_for(value) is None] == [
-            SetupPermission.FULL_TOUR_GUIDE
+            SetupPermission.FULL_TOUR_GUIDE,
+            SetupPermission.SOCIAL_MEDIA_MANAGER,
+            SetupPermission.SOCIAL_ARCHIVE_VIEWER,
         ]
 
 
