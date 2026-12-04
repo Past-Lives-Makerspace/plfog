@@ -25,6 +25,9 @@ if TYPE_CHECKING:
 
     from membership.models import Member
 
+#: Past Lives' Instagram account, named on the post preview.
+INSTAGRAM_HANDLE = "pastlivesmakerspace"
+
 #: The start endpoint's answer while the private bucket is not set (the page shows Submissions Open Soon).
 CLOSED_MESSAGE = "Submissions open soon. Nothing was sent."
 
@@ -60,6 +63,7 @@ def submit(request: HttpRequest) -> HttpResponse:
         {
             "form": SubmitContentForm(),
             "storage_ready": uploads.is_configured(),
+            "instagram_handle": INSTAGRAM_HANDLE,
             "config": _page_config(),
             "limits": {
                 "files": instagram_limits.MAX_FILES_PER_POST,

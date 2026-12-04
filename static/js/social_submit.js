@@ -41,6 +41,22 @@
     return (text.match(pattern) || []).length;
   }
 
+  // Instagram cuts a caption at about this many characters behind "more" in the feed.
+  var CAPTION_PREVIEW_CHARACTERS = 125;
+
+  function escapeHtml(text) {
+    return text.replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+
+  // The caption as Instagram shows it: escaped first, then #tags and @tags in its link colour.
+  function linked(text) {
+    return escapeHtml(text)
+      .replace(HASHTAG, function (match, before) { return before + '<span class="pl-ig__link">' + match.slice(before.length) + "</span>"; })
+      .replace(MENTION, function (match, before) { return before + '<span class="pl-ig__link">' + match.slice(before.length) + "</span>"; });
+  }
+
   function handlesIn(box) {
     return box.split(/[\s,]+/).map(function (word) { return word.replace(/^@+/, ""); }).filter(Boolean);
   }
@@ -112,6 +128,8 @@
         phase: "form",
         error: "",
         dragging: false,
+        slide: 0,
+        captionOpen: false,
         max: { characters: config.maxCharacters, hashtags: config.maxHashtags, mentions: config.maxMentions },
         get characters() {
           return Array.from(this.caption).length;
@@ -122,10 +140,28 @@
         get mentions() {
           return count(MENTION, this.caption) + handlesIn(this.handles).length;
         },
+        get tagged() {
+          return handlesIn(this.handles);
+        },
+        get captionCut() {
+          return !this.captionOpen && Array.from(this.caption).length > CAPTION_PREVIEW_CHARACTERS;
+        },
+        get captionHtml() {
+          var text = this.captionCut ? Array.from(this.caption).slice(0, CAPTION_PREVIEW_CHARACTERS).join("") + "…" : this.caption;
+          return linked(text);
+        },
+        go(step) {
+          var last = this.files.length - 1;
+          this.slide = Math.min(last, Math.max(0, this.slide + step));
+        },
         add(fileList) {
           Array.from(fileList || []).forEach(function (file) {
             nextId += 1;
-            this.files.push({ id: nextId, file: file, name: file.name, sizeLabel: sizeLabel(file.size), progress: 0, state: "Waiting" });
+            var kind = contentType(file).indexOf("video/") === 0 ? "video" : "photo";
+            this.files.push({
+              id: nextId, file: file, name: file.name, sizeLabel: sizeLabel(file.size), progress: 0, state: "Waiting",
+              kind: kind, url: URL.createObjectURL(file), unviewable: false,
+            });
           }, this);
           this.error = "";
         },
@@ -134,9 +170,14 @@
           if (this.phase !== "sending") this.add(event.dataTransfer.files);
         },
         remove(index) {
+          URL.revokeObjectURL(this.files[index].url);
           this.files.splice(index, 1);
+          this.slide = Math.min(this.slide, Math.max(0, this.files.length - 1));
         },
         reset() {
+          this.files.forEach(function (entry) { URL.revokeObjectURL(entry.url); });
+          this.slide = 0;
+          this.captionOpen = false;
           this.caption = "";
           this.handles = "";
           this.files = [];

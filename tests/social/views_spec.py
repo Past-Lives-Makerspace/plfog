@@ -87,6 +87,16 @@ def describe_submit_page():
             "maxMentions": 20,
         }
 
+    def it_previews_the_post_as_instagram_shows_it_under_past_lives_name(r2):
+        content = signed_in(_member()).get(SUBMIT).content.decode()
+        preview = content.split("data-social-preview")[1].split("</aside>")[0]
+        assert preview.count('<span class="pl-ig__name">pastlivesmakerspace</span>') == 2
+        assert 'x-html="captionHtml"' in preview and 'x-show="captionCut"' in preview
+        assert 'x-for="(entry, index) in files"' in preview
+
+    def it_shows_no_preview_while_submissions_are_closed(dark):
+        assert "data-social-preview" not in signed_in(_member()).get(SUBMIT).content.decode()
+
     def it_lights_the_social_media_entry(dark):
         content = signed_in(_member()).get(SUBMIT).content.decode()
         assert f'href="{SUBMIT}" class="hub-sidebar__link active" data-nav="social"' in content
