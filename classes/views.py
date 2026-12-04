@@ -2471,6 +2471,8 @@ def _composer_context(
         # The Share & Print card shows the flyer button and QR downloads only when this
         # request may print them: published, or an admin looking at a draft.
         "can_print_marketing": saved is not None and can_print_class_marketing(request, saved),
+        # A Discount Codes page's QR & Flyer lands here with ?qr_code= (#1452).
+        "qr_code": _picked_share_code(request, saved),
         **_missing_context(missing, verb),
         **_composer_discounts_context(saved, is_admin, can_view_discount_codes),
         # The class's messages (#975), under Where Your Class Is.
@@ -2977,6 +2979,8 @@ def _teach_published_class_edit(request: HttpRequest, offering: ClassOffering, t
             # A live class is where the flyer and QR unlock, and this is the only teach
             # page a live class lands on, so the Share & Print card renders here.
             "can_print_marketing": can_print_class_marketing(request, offering),
+            # A Discount Codes page's QR & Flyer lands here with ?qr_code= (#1452).
+            "qr_code": _picked_share_code(request, offering),
             "sessions": list(offering.sessions.order_by("starts_at")),
             # The dated class's scheduler, for its own instructors only; a session that has
             # already started is locked there.
@@ -3153,6 +3157,52 @@ def teach_registrations_email(request: HttpRequest) -> HttpResponse:
     return redirect(f"{reverse('hub_compose')}?{params.urlencode()}")
 
 
+def _picked_share_code(request: HttpRequest, offering: ClassOffering | None) -> DiscountCode | None:
+    """The code ``?qr_code=`` asks Share & Print to open with (#1452), when it is live on ``offering``, else ``None``.
+
+    A link that went stale (the code switched off since) opens the plain card rather than failing.
+    """
+    raw = request.GET["qr_code"].strip().upper() if "qr_code" in request.GET else ""
+    if offering is None or not raw:
+        return None
+    return offering.share_discount_codes().filter(code=raw).first()
+
+
+def _qr_flyer_menus(member: Member, codes: Iterable[DiscountCode | None]) -> dict[int, list[ClassOffering]]:
+    """Each live class or instructor code's QR & Flyer menu (#1452): ``member``'s published classes it works on.
+
+    Keyed by the code's pk. A site wide code, or one that does not work at checkout, has no
+    entry and no action; an empty list is a code that works on none of them yet, whose action
+    shows disabled with the reason. One query for the classes, whatever the number of codes.
+    """
+    classes = ClassOffering.objects.for_instructor(member)
+    runs = list(
+        classes.filter(status=ClassOffering.Status.PUBLISHED)
+        .exclude(pk__in=classes.completed().values("pk"))
+        .prefetch_related("instructor_rows", "sessions")
+        .order_by("title", "pk")
+    )
+    menus: dict[int, list[ClassOffering]] = {}
+    for code in codes:
+        if code is None or not (code.is_active and code.is_approved):
+            continue
+        if code.class_offering_id is None and code.instructor_id is None:
+            continue
+        menus[code.pk] = [
+            run
+            for run in runs
+            if run.pk == code.class_offering_id
+            or any(row.member_id == code.instructor_id for row in run.instructor_rows.all())
+        ]
+    return menus
+
+
+def _made_code(request: HttpRequest, codes: Iterable[DiscountCode]) -> DiscountCode | None:
+    """The code ``?made=`` names among ``codes``, the one New Code just saved (#1452), else ``None``."""
+    raw = request.GET["made"] if "made" in request.GET else ""
+    return next((code for code in codes if str(code.pk) == raw), None)
+
+
 def _personal_code_context(member: Member) -> dict[str, Any]:
     """The personal code card's one key (#1065): ``member``'s personal code while it works, else ``None``.
 
@@ -3201,13 +3251,15 @@ def teach_discount_codes(request: HttpRequest) -> HttpResponse:
     if manages_codes:
         # The codes they made list under Your Codes, with their controls; never twice.
         working_codes = working_codes.exclude(created_by=request.user)
-    own_codes = (
+    own_codes = list(
         DiscountCode.objects.filter(created_by=request.user)
         .select_related("class_offering", "instructor")
         .order_by("code")
         if manages_codes
         else DiscountCode.objects.none()
     )
+    working = list(working_codes)
+    qr_menus = _qr_flyer_menus(teaching_member, [personal["personal_code"], *working, *own_codes])
     return render(
         request,
         "classes/teach/discount_codes.html",
@@ -3215,9 +3267,12 @@ def teach_discount_codes(request: HttpRequest) -> HttpResponse:
             "active_tab": "my_discount_codes",
             "instructor": teaching_member,
             **personal,
-            "working_codes": working_codes,
+            "working_codes": working,
             "manages_codes": manages_codes,
             "own_codes": own_codes,
+            # QR & Flyer on every live code aimed at their classes (#1452), and the one just made.
+            "qr_menus": qr_menus,
+            "made_code": _made_code(request, [code for code in own_codes if code.pk in qr_menus]),
         },
     )
 
@@ -3237,11 +3292,12 @@ def teach_discount_code_create(request: HttpRequest) -> HttpResponse:
     )
     came_from = form.initial_offering
     if request.method == "POST" and form.is_valid():
-        form.save()
+        code = form.save()
         messages.success(request, "Code is live.")
+        # ?made= puts "Make a QR or flyer with it" over the list it lands on (#1452).
         if came_from is not None:
-            return redirect("classes:teach_class_discount_codes", pk=came_from.pk)
-        return redirect("classes:teach_discount_codes")
+            return redirect(f"{reverse('classes:teach_class_discount_codes', args=[came_from.pk])}?made={code.pk}")
+        return redirect(f"{reverse('classes:teach_discount_codes')}?made={code.pk}")
     return render(
         request,
         "classes/teach/discount_code_form.html",
@@ -3854,6 +3910,8 @@ def teach_class_discount_codes(request: HttpRequest, pk: int) -> HttpResponse:
     ``can_view_discount_codes`` already carries that flag, so the page and the tab strip
     read one answer.
     """
+    from membership.permissions import can_print_class_marketing
+
     access: ClassAccess = request.class_access  # type: ignore[attr-defined]
     if not access.can_view_discount_codes:
         if access.role == ROLE_INSTRUCTOR:
@@ -3867,12 +3925,21 @@ def teach_class_discount_codes(request: HttpRequest, pk: int) -> HttpResponse:
     if access.role == ROLE_INSTRUCTOR:
         # An instructor sees the codes that work, plus their own to fix (#1065).
         codes = codes.filter(Q(is_active=True, is_approved=True) | Q(created_by=request.user))
+    rows = list(codes)
+    can_print = can_print_class_marketing(request, offering)
+    # QR & Flyer (#1452): on each code Share & Print may print, for a viewer who may edit the class.
+    share_code_ids = set(offering.share_discount_codes().values_list("pk", flat=True)) if access.can_edit else set()
     return render(
         request,
         "classes/teach/class_discount_codes.html",
         {
             **_class_screen_context(request, offering, "discount_codes"),
-            "codes": codes,
+            "codes": rows,
+            "share_code_ids": share_code_ids,
+            "can_print_marketing": can_print,
+            "made_code": _made_code(request, [code for code in rows if code.pk in share_code_ids])
+            if can_print
+            else None,
         },
     )
 
@@ -6442,10 +6509,11 @@ def admin_discount_code_create(request: HttpRequest) -> HttpResponse:
         request.POST or None, scoped_to=scoped_to, created_by=request.user, offers_members_only=True
     )
     if request.method == "POST" and form.is_valid():
-        form.save()
+        code = form.save()
         messages.success(request, "Discount code created.")
         if scoped_to is not None:
-            return redirect("classes:teach_class_discount_codes", pk=scoped_to.pk)
+            # ?made= puts "Make a QR or flyer with it" over the class's codes (#1452).
+            return redirect(f"{reverse('classes:teach_class_discount_codes', args=[scoped_to.pk])}?made={code.pk}")
         return redirect("classes:admin_discount_codes")
     return render(
         request,

@@ -2281,6 +2281,21 @@ class ClassOffering(HeroCropMixin, models.Model):
 
         return f"{self.qr_url}?{urlencode({'discount_code': code.code})}"
 
+    def share_print_path(self, code: "DiscountCode") -> str:
+        """This class's Share & Print with ``code`` already picked (#1452): the Discount Codes pages' QR & Flyer.
+
+        The composer lands on its last step, where the card sits; the live class page ignores
+        ``step``. The page checks the code again, so a stale link opens the plain card.
+        """
+        from urllib.parse import urlencode
+
+        from django.urls import reverse
+
+        from classes.composer import STEP_COUNT
+
+        query = urlencode({"step": STEP_COUNT, "qr_code": code.code})
+        return f"{reverse('classes:teach_class_edit', args=[self.pk])}?{query}#share-print"
+
     @property
     def marketing_unlocked(self) -> bool:
         """True once the class may be marketed in print: the flyer and the QR downloads.
