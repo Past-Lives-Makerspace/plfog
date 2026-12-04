@@ -411,6 +411,19 @@ def describe_teach_composer_get():
             assert 'id="hero-preview"' in field, mode
             assert field.index("cropInput.value = ''") < field.index("window.initHeroCropper()"), mode
 
+    def it_asks_for_a_photo_that_also_works_as_a_square_in_both_modes(instructor_fixture, client):
+        # The class's Instagram post (#1457) frames a square from the middle of the crop box, so the
+        # photo step says so, on a new class and on an edit alike.
+        client.force_login(instructor_fixture.user)
+        offering = ClassOfferingFactory(instructor=instructor_fixture, status=Status.DRAFT)
+        for url in (
+            reverse("classes:teach_class_create"),
+            reverse("classes:teach_class_edit", kwargs={"pk": offering.pk}),
+        ):
+            field = client.get(url).content.decode().split("data-hero-image-field")[1].split('id="hero-preview"')[0]
+            assert "data-hero-square-hint" in field, url
+            assert "uses a square from the middle" in field, url
+
     def it_points_the_card_frames_at_a_freshly_uploaded_photo(instructor_fixture, client):
         # Issue #547: the instant upload on a saved class replaces the original and its copy on
         # the server, while the frames still show the copy with the deleted original behind

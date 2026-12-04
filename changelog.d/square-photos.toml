@@ -1,0 +1,8 @@
+bump = "patch"
+audience = ["instructors"]
+date = "2026-12-04"
+title = "The photo step tells you how your class looks on Instagram"
+changes = [
+  "When you add a class photo, the composer now says the class's Instagram post uses a square from the middle of your crop.",
+  "Pick a photo with the work in the center and some room around it, so both the class page and the post look right.",
+]
