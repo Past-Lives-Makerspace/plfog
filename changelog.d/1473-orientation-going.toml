@@ -2,7 +2,8 @@ bump = "minor"
 date = "2026-12-04"
 audience = ["members", "guild-staff"]
 feature = "guild.orientations"
-guidance = "link"
+guidance = "shots"
+target = "guild.orientation-going"
 title = "See how many people are going to an orientation, and join them"
 changes = [
   "On a guild's Orientations tab, times other members already booked that still have seats come first and say how many people are going.",
@@ -10,3 +11,12 @@ changes = [
   "Only the number is shown, never who is going.",
   "Guild staff can turn this off in the guild's orientation settings.",
 ]
+
+[[shots]]
+caption = "On a guild's page, the Get Involved card shows how many people are going to the soonest orientation with seats left. Press it."
+
+[[shots]]
+caption = "The Orientations tab lists times people are going to first. Press Request to join them."
+
+[[shots]]
+caption = "Guild staff can turn off Show how many people are going in the guild's orientation settings."

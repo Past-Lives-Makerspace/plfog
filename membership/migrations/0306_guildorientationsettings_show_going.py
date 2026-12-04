@@ -3,8 +3,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("membership", "0304_delete_meeting_children_and_communityeventdraft"),
-        ("membership", "0304_waiting_digest_lines_repeat"),
+        ("membership", "0305_merge_waiting_digest_and_dead_code"),
     ]
 
     operations = [

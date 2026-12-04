@@ -349,7 +349,7 @@
                 {% if show_orientation and not orientation_all_done %}
                 {% if orientation_going_slot %}
                 {# People going (#1473): the soonest time others booked with seats left, opening the Orientations tab at its type, highlighted as a ?type= link does. #}
-                <button type="button" class="pl-orient-going-card" data-orientation-going-card="{{ orientation_going_slot.orientation_type_id }}"
+                <button type="button" class="pl-orient-going-card" data-guidance-target="guild.orientation-going" data-orientation-going-card="{{ orientation_going_slot.orientation_type_id }}"
                         @click="section = 'orientations'; $nextTick(() => { const el = document.getElementById('orientation-type-{{ orientation_going_slot.orientation_type_id }}'); el?.classList.add('pl-orient-type--highlight'); el?.scrollIntoView({ behavior: 'smooth' }); })">
                     <span class="pl-orient-going">{{ orientation_going_slot.going }} {{ orientation_going_slot.going|pluralize:"person,people" }} going, join them</span>
                     <span class="pl-orient-going-card__what">{{ orientation_going_slot.orientation_type.name }}, {{ orientation_going_slot.starts_at|date:"D M j" }}, {{ orientation_going_slot.starts_at|time:"g:i A" }}</span>
