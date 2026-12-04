@@ -3,27 +3,53 @@
 A line already sent once goes back in the queue while its request is still requested, so it
 rides tomorrow's digest too (a request whose time has passed is dropped there by the still-open
 check). Every such line keeps only who was asked; the digest writes the rest at each send.
+
+Reverse rebuilds the old frozen line from the booking's slot. Statuses stay as they are: the
+old code marks a queued line sent after its next digest, so a requeued line goes out once more.
 """
 
 from django.db import migrations
+from django.utils import dateformat, timezone
 
 WAITING = "orientation.waiting_to_lead"
 OLD_MIDDLE = "Nobody has answered it yet. "
 
 
-def requeue_waiting_lines(apps, schema_editor) -> None:  # noqa: ANN001
+def _lines(apps):  # noqa: ANN001, ANN202
     EventDelivery = apps.get_model("core", "EventDelivery")
+    return list(EventDelivery.objects.filter(event_key=WAITING, channel="digest"))
+
+
+def _booking_pk(row) -> int:  # noqa: ANN001
+    return int(row.period.split(":")[1])
+
+
+def requeue_waiting_lines(apps, schema_editor) -> None:  # noqa: ANN001
     OrientationBooking = apps.get_model("membership", "OrientationBooking")
-    rows = list(EventDelivery.objects.filter(event_key=WAITING, channel="digest"))
-    booking_pks = {int(row.period.split(":")[1]) for row in rows}
+    rows = _lines(apps)
     requested = set(
-        OrientationBooking.objects.filter(pk__in=booking_pks, status="requested").values_list("pk", flat=True)
+        OrientationBooking.objects.filter(pk__in={_booking_pk(row) for row in rows}, status="requested").values_list(
+            "pk", flat=True
+        )
     )
     for row in rows:
         row.body = row.body.partition(OLD_MIDDLE)[2] or row.body
-        if row.status == "sent" and int(row.period.split(":")[1]) in requested:
+        if row.status == "sent" and _booking_pk(row) in requested:
             row.status = "pending"
         row.save(update_fields=["body", "status"])
+
+
+def restore_frozen_lines(apps, schema_editor) -> None:  # noqa: ANN001
+    OrientationBooking = apps.get_model("membership", "OrientationBooking")
+    rows = _lines(apps)
+    bookings = OrientationBooking.objects.select_related("slot").in_bulk({_booking_pk(row) for row in rows})
+    for row in rows:
+        if OLD_MIDDLE in row.body or _booking_pk(row) not in bookings:
+            continue
+        local = timezone.localtime(bookings[_booking_pk(row)].slot.starts_at)
+        when = f"{dateformat.format(local, 'l, F j')} at {dateformat.time_format(local, 'g:i A')}"
+        row.body = f"For {when}. {OLD_MIDDLE}{row.body}"
+        row.save(update_fields=["body"])
 
 
 class Migration(migrations.Migration):
@@ -33,5 +59,5 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
-        migrations.RunPython(requeue_waiting_lines, migrations.RunPython.noop),
+        migrations.RunPython(requeue_waiting_lines, restore_frozen_lines),
     ]

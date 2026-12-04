@@ -733,3 +733,29 @@ def describe_the_requeue_migration():
         )
         assert (row.status, row.body) == ("pending", "Olive Quartzorient and Otto Quartzorient were asked to respond.")
         assert booking.pk
+
+    def it_reverses_to_the_old_frozen_line_and_leaves_the_status(cx: Ceramics):
+        booking = OrientationBookingFactory(slot=OrientationSlotFactory(guild=cx.guild), member=cx.asker)
+        row = _sent_line(cx, booking)
+        old_body = (
+            f"For {orientations._when(booking.slot.starts_at)}. Nobody has answered it yet."
+            " Olive Quartzorient was asked to respond."
+        )
+        EventDelivery.objects.filter(pk=row.pk).update(body=old_body)
+
+        _MIGRATION.requeue_waiting_lines(apps, None)
+        _MIGRATION.restore_frozen_lines(apps, None)
+        _MIGRATION.restore_frozen_lines(apps, None)
+
+        row.refresh_from_db()
+        assert (row.status, row.body) == ("pending", old_body)
+
+    def it_reverses_nothing_for_a_line_whose_booking_is_gone(cx: Ceramics):
+        booking = OrientationBookingFactory(slot=OrientationSlotFactory(guild=cx.guild), member=cx.asker)
+        row = _sent_line(cx, booking)
+        EventDelivery.objects.filter(pk=row.pk).update(period="booking:999999:waiting", body="Nobody could be asked.")
+
+        _MIGRATION.restore_frozen_lines(apps, None)
+
+        row.refresh_from_db()
+        assert row.body == "Nobody could be asked."
