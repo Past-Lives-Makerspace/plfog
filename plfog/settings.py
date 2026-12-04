@@ -500,6 +500,9 @@ _R2_READY = all([R2_ACCOUNT_ID, R2_BUCKET_NAME, R2_ACCESS_KEY_ID, R2_SECRET_ACCE
 # bucket above is served publicly, and the social archive is for members with clearance only. Read
 # through short-lived signed URLs, never a public one. Blank keeps the Social uploads dark.
 SOCIAL_R2_BUCKET_NAME = os.environ.get("SOCIAL_R2_BUCKET_NAME", "")
+# Local development only: an S3-compatible server to stand in for R2 (e.g. moto_server at
+# http://127.0.0.1:9000), so Submit Content can be tried end to end on a laptop. Blank is real R2.
+SOCIAL_R2_ENDPOINT_URL = os.environ.get("SOCIAL_R2_ENDPOINT_URL", "")
 
 # The guild whose kiln the kiln tickets serve (#691): its staff are the kiln crew. Production's
 # Ceramics Guild carries this slug; an environment variable points a preview at another guild.

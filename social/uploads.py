@@ -72,14 +72,19 @@ def client() -> Any:
         SocialStorageNotConfigured: The bucket or any R2 key is blank.
     """
     import boto3
+    from botocore.config import Config
 
     bucket_name()
+    # A local stand-in (SOCIAL_R2_ENDPOINT_URL) is addressed by path, http://host/bucket/key, since
+    # it has no per-bucket hostnames; real R2 keeps boto3's default.
+    local = settings.SOCIAL_R2_ENDPOINT_URL
     return boto3.client(
         "s3",
-        endpoint_url=f"https://{settings.R2_ACCOUNT_ID}.r2.cloudflarestorage.com",
+        endpoint_url=local or f"https://{settings.R2_ACCOUNT_ID}.r2.cloudflarestorage.com",
         aws_access_key_id=settings.R2_ACCESS_KEY_ID,
         aws_secret_access_key=settings.R2_SECRET_ACCESS_KEY,
         region_name="auto",
+        config=Config(s3={"addressing_style": "path"}) if local else None,
     )
 
 

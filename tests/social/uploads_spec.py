@@ -39,6 +39,12 @@ def describe_client():
     def it_talks_to_the_r2_account(r2):
         assert uploads.client().meta.endpoint_url == "https://acct.r2.cloudflarestorage.com"
 
+    def it_talks_to_a_local_stand_in_by_path_when_one_is_set(r2):
+        r2.SOCIAL_R2_ENDPOINT_URL = "http://127.0.0.1:9000"
+        made = uploads.client()
+        assert made.meta.endpoint_url == "http://127.0.0.1:9000"
+        assert made.meta.config.s3 == {"addressing_style": "path"}
+
 
 def describe_presign():
     def it_signs_an_upload_capped_at_the_assets_limit_and_type(r2):
