@@ -33,8 +33,8 @@ install: ## Install the pinned Python dependencies (production plus test and dev
 # stays put unless its range no longer allows it; to move one on purpose, delete its line from
 # the .txt first, or run uv with --upgrade-package NAME. CI's lint job runs this and fails on a diff.
 lock: ## Compile requirements*.in into the pinned requirements*.txt (needs uv)
-	uv pip compile --quiet requirements.in -o requirements.txt --python-version 3.13 --custom-compile-command "make lock"
-	uv pip compile --quiet requirements-dev.in -o requirements-dev.txt --python-version 3.13 --custom-compile-command "make lock"
+	uv pip compile --quiet requirements.in -o requirements.txt --python-version 3.13 --python-platform x86_64-manylinux_2_28 --custom-compile-command "make lock"
+	uv pip compile --quiet requirements-dev.in -o requirements-dev.txt --python-version 3.13 --python-platform x86_64-manylinux_2_28 --custom-compile-command "make lock"
 
 db-up: ## Start PostgreSQL via Docker Compose
 	docker compose up -d
