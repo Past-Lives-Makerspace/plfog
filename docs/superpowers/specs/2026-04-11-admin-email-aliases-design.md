@@ -131,7 +131,7 @@ Layout:
 Email aliases for Penina Sharon                         ← Back to member page
 ─────────────────────────────────────────────────────────────────────────────
 Email                           Primary   Verified    Actions
-peninasharon@gmail.com          ✓         ✓           [Toggle verified] [Remove]
+member.alias@example.com        ✓         ✓           [Toggle verified] [Remove]
 writersguild@pastlives.space              ✓           [Set primary] [Toggle verified] [Remove]
 ─────────────────────────────────────────────────────────────────────────────
 

@@ -6,7 +6,7 @@ membership ended is warned on the next pass and removed on the one after. Every 
 and re-checked against the status it was picked for, so two overlapping passes never DM or
 kick the same person twice; the status change and its action record commit together.
 
-On staging, or anywhere the bot token is blank, the pass returns before it touches a row, so
+Anywhere the bot token is blank, the pass returns before it touches a row, so
 a copied queue never moves forward without Discord hearing about it.
 
 A suspended member's row is never warned by this pass: :func:`kick_suspended_member` removes them

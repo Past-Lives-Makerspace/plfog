@@ -36,7 +36,7 @@ def describe_email_shell_headers():
         assert "site_urls" in source.split("\n", 1)[0]
 
     def it_renders_the_configured_host(settings, db):
-        settings.MEMBER_BASE_URL = "https://staging.pastlives.space"
+        settings.MEMBER_BASE_URL = "https://portal.example.test"
         html = render_to_string("account/email/login_code_message.html", {"code": "123456"})
-        assert 'href="https://staging.pastlives.space"' in html
+        assert 'href="https://portal.example.test"' in html
         assert "members.pastlives.space" not in html

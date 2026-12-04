@@ -34,8 +34,8 @@ def _server(*names: str) -> None:
 
 
 def describe_discord_cleanup_list():
-    def it_refuses_on_staging(settings):
-        settings.IS_STAGING = True
+    def it_refuses_with_a_blank_bot_token(settings):
+        settings.DISCORD_BOT_TOKEN = ""
         with pytest.raises(CommandError, match="nothing was sent"):
             call_command("discord_cleanup_list", "ghost")
 

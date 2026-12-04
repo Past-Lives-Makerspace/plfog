@@ -10,8 +10,7 @@ Callers gate themselves on ``SiteConfiguration.discord_calendar_posts_enabled`` 
 ``discord_calendar_channel_id`` before calling; this module just posts and raises
 :class:`DiscordChannelError` on any failure so a scheduled run records FAILED loudly.
 
-The one exception is a blank bot token (unset, or ENVIRONMENT=staging, whose copied
-Site Settings still name the channels): every entry point here is then a logged no-op
+The one exception is a blank bot token (unset): every entry point here is then a logged no-op
 that returns its "nothing sent" value before any request is built.
 """
 

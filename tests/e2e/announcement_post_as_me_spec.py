@@ -41,7 +41,6 @@ def _screenshot(page, theme: str) -> None:
 def describe_posting_on_discord_as_me():
     def it_shows_the_leads_discord_name_and_picture_once_switched_on(live_server, page, login_via_code, settings):
         settings.DISCORD_BOT_TOKEN = "bot-tok"
-        settings.IS_STAGING = False
         cache.clear()
         MembershipPlanFactory()
         guild = GuildFactory(

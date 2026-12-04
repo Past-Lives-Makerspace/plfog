@@ -1,7 +1,7 @@
 """Specs for the portal activity log on Discord (#1330): the seam, the line, and the plain post.
 
 A ``SiteActivity`` row whose kind is in ``ACTIVITY_LOG_KINDS`` queues one post on commit to Site
-Settings' Activity log webhook; blank or staging posts nothing; a slow or failing Discord never
+Settings' Activity log webhook; blank posts nothing; a slow or failing Discord never
 reaches the caller (AC 1 and 9).
 """
 
@@ -128,15 +128,6 @@ def describe_the_seam():
     @respx.mock
     def it_posts_nothing_when_the_webhook_is_blank(django_capture_on_commit_callbacks):
         route = respx.route().mock(return_value=httpx.Response(204))
-        with django_capture_on_commit_callbacks(execute=True):
-            SiteActivity.log(SiteActivity.Kind.CLASS_PUBLISHED)
-        assert not route.called
-
-    @respx.mock
-    def it_never_posts_on_staging(settings, django_capture_on_commit_callbacks):
-        settings.IS_STAGING = True
-        _turn_on()
-        route = respx.post(_WEBHOOK).mock(return_value=httpx.Response(204))
         with django_capture_on_commit_callbacks(execute=True):
             SiteActivity.log(SiteActivity.Kind.CLASS_PUBLISHED)
         assert not route.called
@@ -380,13 +371,6 @@ def describe_post_text():
     def it_is_off_for_a_blank_webhook():
         route = respx.route().mock(return_value=httpx.Response(204))
         assert post_text("", "hello") is PostOutcome.OFF
-        assert not route.called
-
-    @respx.mock
-    def it_is_off_on_staging(settings):
-        settings.IS_STAGING = True
-        route = respx.post(_WEBHOOK).mock(return_value=httpx.Response(204))
-        assert post_text(_WEBHOOK, "hello") is PostOutcome.OFF
         assert not route.called
 
     @respx.mock

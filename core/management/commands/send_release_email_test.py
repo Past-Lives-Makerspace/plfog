@@ -6,9 +6,9 @@ from R2), then delivers it directly via ``core.email.send`` — NOT through the
 notification spine — so the real send's dedup period is never consumed.
 
 Usage (Render one-off job):
-    python manage.py send_release_email_test --to plazajosue2@gmail.com
+    python manage.py send_release_email_test --to you@example.com
     # Span several release lines (matches the real --confirm send's scope):
-    python manage.py send_release_email_test --to plazajosue2@gmail.com --lines 0.20,0.21
+    python manage.py send_release_email_test --to you@example.com --lines 0.20,0.21
 """
 
 from __future__ import annotations

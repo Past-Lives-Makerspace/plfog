@@ -5,7 +5,7 @@ The one seam is :meth:`core.models.SiteActivity.log`: a row whose kind is in
 commits. The task posts the row's Activity Feed wording (:attr:`SiteActivity.line`), who did
 it, and an absolute link to the thing in the portal, to Site Settings' Activity log webhook.
 Through the durable queue, never inline: a slow or failing Discord never reaches the page or
-job that wrote the row (#845). Blank webhook or staging posts nothing. A post Discord certainly
+job that wrote the row (#845). A blank webhook posts nothing. A post Discord certainly
 did not take (no connection, a 429, a 502 or a 503) is retried a few times with backoff; one it
 may have stored (a read timeout, any other 5xx) counts as done, so a line never posts twice.
 

@@ -6,7 +6,7 @@
 The usernames are arguments, never committed. Each is matched exactly (case ignored) against
 the server's member list; the work is :func:`membership.discord_removal.run_cleanup_list`, and
 the run and every step show on the Remove ex-members from Discord history page. Refuses to run
-where the bot token is blank (staging).
+where the bot token is blank.
 """
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ class Command(BaseCommand):
 
         usernames = list(dict.fromkeys(name.strip().lstrip("@").lower() for name in options["usernames"]))
         if bot_disabled("cleanup list"):
-            raise CommandError("The bot token is blank (unset, or staging), so nothing was sent.")
+            raise CommandError("The bot token is blank (unset), so nothing was sent.")
         server_id = SiteConfiguration.load().discord_server_id.strip()
         if not server_id:
             raise CommandError("No Discord server id in Site Settings, so nothing was sent.")

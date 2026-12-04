@@ -499,8 +499,8 @@ def describe_send_tour_follow_ups_command():
 
 
 def describe_failed_send_error():
-    def it_raises_when_staging_holds_every_recipient_back(dayzie: Member):
-        held = TransactionalEmailLog(status=TransactionalEmailLog.Status.SUPPRESSED, error_message="")
+    def it_raises_with_the_status_when_the_failure_has_no_message(dayzie: Member):
+        held = TransactionalEmailLog(status=TransactionalEmailLog.Status.FAILED, error_message="")
         with patch("tours.notify.send_email", return_value=held):
             with pytest.raises(FollowUpNotSentError):
                 send_follow_up(_past(dayzie), sender=dayzie)

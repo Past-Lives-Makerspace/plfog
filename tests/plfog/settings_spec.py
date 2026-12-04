@@ -702,10 +702,3 @@ def describe_healthchecks_ping_url():
                 monkeypatch, {"HEALTHCHECKS_PING_URL": f" {url} ", "ENVIRONMENT": None, "SENTRY_DSN": None}
             )
         assert settings_module.HEALTHCHECKS_PING_URL == url
-
-    def it_is_blank_on_staging_even_when_set(monkeypatch):
-        with patch("sentry_sdk.init"):
-            settings_module = _reload_settings(
-                monkeypatch, {"HEALTHCHECKS_PING_URL": url, "ENVIRONMENT": "staging", "SENTRY_DSN": None}
-            )
-        assert settings_module.HEALTHCHECKS_PING_URL == ""

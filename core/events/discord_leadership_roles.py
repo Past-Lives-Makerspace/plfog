@@ -28,7 +28,7 @@ set (guild member roles, Member, anything else) is never touched, and a second r
 nothing. Member access roles (``discord_member_role_id`` and every guild's
 ``discord_role_ids``) are never managed, even if an id was typed into both places. Every Discord
 call is the best-effort idiom of :mod:`core.events.discord_roles`, with a 429 waited out and tried
-once more (this is background work, never a web request), and a blank bot token (staging) sends
+once more (this is background work, never a web request), and a blank bot token sends
 nothing. A call that still fails, or a 403 (the bot's role sits below a managed role, the likeliest
 setup mistake), is not raised where it happens: the task bodies raise :class:`LeadershipRoleSyncError`
 at the end, after every other change was tried, so the task is recorded FAILED and the Webmasters

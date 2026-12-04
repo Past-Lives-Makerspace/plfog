@@ -30,7 +30,6 @@ _USER_URL = f"https://discord.com/api/v10/users/{_USER_ID}"
 @pytest.fixture(autouse=True)
 def _bot_token_and_clean_cache(settings) -> Iterator[None]:
     settings.DISCORD_BOT_TOKEN = "bot-tok"
-    settings.IS_STAGING = False
     cache.clear()
     yield
     cache.clear()

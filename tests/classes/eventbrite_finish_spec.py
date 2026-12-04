@@ -504,19 +504,6 @@ def describe_resending_the_finish_email():
         assert result.tried == 1
         assert [m.to for m in mail.outbox] == [[fresh.email]]
 
-    def it_does_not_retry_a_send_the_environment_suppressed():
-        ticket = _ticket(class_offering=listed_class())
-        TransactionalEmailLog.objects.create(
-            to_email="ada@example.com",
-            subject=eventbrite_finish_subject(ticket.class_offering),
-            trigger_kind="classes.eventbrite_finish_registration",
-            status=TransactionalEmailLog.Status.SUPPRESSED,
-        )
-
-        _retry()
-
-        assert mail.outbox == []
-
     def it_sends_the_newest_seats_first_up_to_the_limit():
         _ticket(email="older@example.com", class_offering=listed_class())
         newer = _ticket(email="newer@example.com", class_offering=listed_class())

@@ -370,11 +370,6 @@ def describe_process_removals():
         assert process_removals(_morning(date(2026, 10, 23))).ran is False
         assert DiscordRemoval.objects.get().status == DiscordRemoval.Status.QUEUED
 
-    def it_does_nothing_on_staging(settings):
-        settings.IS_STAGING = True
-        _former(cancellation_date=date(2026, 10, 1))
-        assert process_removals(_morning(date(2026, 10, 23))).ran is False
-
     def it_does_nothing_without_a_server_id():
         config = SiteConfiguration.load()
         config.discord_server_id = ""

@@ -137,7 +137,7 @@ def describe_connect_puts_the_person_on_the_server():
 
     @respx.mock
     def it_still_links_and_sends_nothing_when_the_bot_is_off(settings):
-        # Staging: the bot token answers blank, so the join is never sent.
+        # A blank bot token: the join is never sent.
         _configure(settings)
         settings.DISCORD_BOT_TOKEN = ""
         user = _user("fb14off")

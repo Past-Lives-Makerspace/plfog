@@ -28,7 +28,7 @@ class Command(BaseCommand):
 
     def handle(self, *args: Any, **options: Any) -> None:
         if not google.is_configured():
-            self.stdout.write("Google Calendar for tour guides is not set up (no OAuth client, or staging).")
+            self.stdout.write("Google Calendar for tour guides is not set up (no OAuth client).")
             return
         report = calendar_sync.run()
         writes = report.writes

@@ -74,7 +74,7 @@ The portal keeps six Mailchimp tags current so Mailchimp's email series start an
 
 ## Cron health reporting (`core/healthchecks.py`)
 
-`report_to_healthchecks()` wraps the body of each Render cron command (`run_scheduled_tasks`, `airtable_pull`) and pings its Healthchecks check: `/start` on entry, then success, or `/fail` when the body raised or the command called `run.fail(...)` for an error it caught and carried on past (the dispatcher does this for each failed job, since it exits 0 either way). The POST body, cut to its last 10,000 bytes, is the run's log. `HEALTHCHECKS_PING_URL` is set per cron service in the Render dashboard (it is a secret; the repo is public); blank, the default and always on staging, pings nothing. A ping that fails is a logged warning and never changes the run; Render runs a cron without a shell, which is why the ping lives in Python rather than in `cmd && curl`.
+`report_to_healthchecks()` wraps the body of each Render cron command (`run_scheduled_tasks`, `airtable_pull`) and pings its Healthchecks check: `/start` on entry, then success, or `/fail` when the body raised or the command called `run.fail(...)` for an error it caught and carried on past (the dispatcher does this for each failed job, since it exits 0 either way). The POST body, cut to its last 10,000 bytes, is the run's log. `HEALTHCHECKS_PING_URL` is set per cron service in the Render dashboard (it is a secret; the repo is public); blank, the default, pings nothing. A ping that fails is a logged warning and never changes the run; Render runs a cron without a shell, which is why the ping lives in Python rather than in `cmd && curl`.
 
 ## Guidance (#1007: `core/guidance.py`, `core/whats_new.py`, `core/templatetags/guidance.py`)
 
