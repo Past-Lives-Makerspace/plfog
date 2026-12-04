@@ -242,7 +242,12 @@ def _boosted_click(page, path: str, *, selector: str | None = None) -> None:
 
 
 def _drag(page, locator, dx: float, dy: float) -> None:
-    """Press on an element's centre, move by (dx, dy), release — a real pointer drag."""
+    """Press on an element's centre, move by (dx, dy), release — a real pointer drag.
+
+    Waits first for the editor to have wired its stage (``plStageReady``, set by space_map_editor.js): a visible
+    marker is not a booted editor, and once pages got lighter (#1436) a drag could land before the script ran.
+    """
+    page.wait_for_function("() => !!(document.querySelector('[data-editor-stage]') || {}).plStageReady")
     box = locator.bounding_box()
     assert box, "the marker is not laid out, so there is nothing to drag"
     start_x = box["x"] + box["width"] / 2
