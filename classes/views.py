@@ -487,8 +487,8 @@ def _class_detail_context(request: HttpRequest, offering: ClassOffering) -> dict
         .prefetch_related("instructor_rows")[:3]
     )
 
-    # If the class has NO specific image (real or legacy), it falls back to the category image.
-    has_no_class_image = not offering.image and not offering.legacy_image_url
+    # If the class has NO specific image, it falls back to the category image.
+    has_no_class_image = not offering.image
     can_edit_category = bool(
         has_no_class_image and offering.category.hero_image and can_edit_category_perm(request, offering.category)
     )
@@ -3814,62 +3814,6 @@ def teach_class_registrations_table(request: HttpRequest, pk: int) -> HttpRespon
         "classes/teach/partials/class_registrations_table.html",
         _teach_registrations_context(request, offering),
     )
-
-
-@class_screen_required
-@require_POST
-def teach_class_email(request: HttpRequest, pk: int) -> HttpResponse:
-    """Send a manual email to selected registrants of one class.
-
-    Bounces back to the Registrations tab with a flash message on both success and validation
-    error. It gates on ``can_send_email``, the capability the Send Email button reads, **and on
-    ``can_view_registrations`` besides** — so it is deliberately narrower than that button
-    rather than equal to it, and this docstring used to claim the two could not disagree.
-
-    The extra conjunct is what #371 item 1 made necessary. This form emails *selected
-    registrants*: its checkboxes live at the foot of the
-    Registrations tab, and its payload is a list of registration ids. A guild lead now holds
-    ``can_send_email`` on a class in their guild and still, by ruling 12, holds no roster — so
-    on the capability alone this endpoint would start admitting a viewer who can never see the
-    form, never see a checkbox, and whose every POST would fail
-    :class:`~classes.forms.TeachEmailForm` validation for want of a registration they are
-    allowed to name. Admitting them would be the surface-shown-action-refused shape #371 exists
-    to remove, rebuilt on the endpoint that models it best. The composer
-    (``hub_compose?audience=class:<pk>&lock=1``) is that population's surface, and it has its
-    own per-person picker.
-
-    Two forms, as before the merge and for the same reason: an admin's send is anchored to the
-    class and signed by them (:class:`AdminClassEmailForm`), while an instructor's is bounded
-    to the registrations of classes they actually teach (:class:`TeachEmailForm`), so a
-    hostile client cannot post someone else's registration ids at it.
-    """
-    from classes.forms import AdminClassEmailForm, TeachEmailForm
-
-    access: ClassAccess = request.class_access  # type: ignore[attr-defined]
-    if not (access.can_send_email and access.can_view_registrations):
-        raise Http404("This class's registrants are not this viewer's to email.")
-    offering: ClassOffering = request.class_offering  # type: ignore[attr-defined]
-    sender: Member | None = getattr(request.user, "member", None)
-    form: AdminClassEmailForm | TeachEmailForm
-    if access.can_administer:
-        form = AdminClassEmailForm(request.POST, offering=offering)
-    else:
-        form = TeachEmailForm(request.POST, teaching_member=sender)
-        # Narrow the instructor's form to THIS class: it otherwise spans every class they
-        # teach, which would let one class's tab email another class's registrants (and
-        # mis-anchor the audit record).
-        field = form.fields["registration_ids"]
-        field.queryset = field.queryset.filter(class_offering=offering)  # type: ignore[attr-defined]
-    if not form.is_valid():
-        first_error = next(iter(form.errors.values()))[0] if form.errors else "Couldn't send the message."
-        messages.error(request, str(first_error))
-        return redirect("classes:teach_class_registrations", pk=offering.pk)
-    message = form.send(sender_member=sender) if isinstance(form, AdminClassEmailForm) else form.send()
-    messages.success(
-        request,
-        f"Sent '{message.subject}' to {message.recipient_count} recipient(s).",
-    )
-    return redirect("classes:teach_class_registrations", pk=offering.pk)
 
 
 @class_screen_required

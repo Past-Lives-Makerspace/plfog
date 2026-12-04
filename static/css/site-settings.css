@@ -102,20 +102,10 @@
 .pl-settings-section__title--spaced { margin-bottom: 0.5rem; }
 .pl-settings-section__desc { margin: 0; color: var(--hub-text-muted); font-size: 0.875rem; }
 .pl-settings-section__desc--spaced { margin-bottom: 1rem; }
-.pl-settings-section__pill { margin: 0 0 0.5rem; }
-.pl-settings-muted { color: var(--hub-text-muted); }
 
 .pl-agreement-count { margin: 0; font-weight: 600; color: var(--hub-text); }
 
-/* Manage CMS: Sync Now with its progress bar, and the instructor match table. */
-.pl-sync-now {
-  display: flex;
-  flex-direction: column;
-  gap: 0.6rem;
-  align-items: flex-start;
-  max-width: 320px;
-}
-.pl-sync-now__hint { display: block; margin-top: 0.5rem; color: var(--hub-text-muted); }
+/* Manage CMS: the instructor match table. */
 .pl-cms-match { width: 100%; border-collapse: collapse; }
 .pl-cms-match th,
 .pl-cms-match td { padding: 0.5rem; border-bottom: 1px solid var(--hub-border); text-align: left; }
@@ -126,8 +116,7 @@
 .pl-cms-match__unmatched { font-style: italic; }
 .pl-cms-match__unmatched td { border-bottom: 0; }
 
-/* Run now and Sync Now: the spinner on the pressed button, and Sync Now's estimated progress
-   bar (estimate = the last run's duration). Driven by hub/admin/_run_now_script.html. */
+/* Run now: the spinner on the pressed button. Driven by hub/admin/_run_now_script.html. */
 [data-run-now] .sync-spinner {
   display: none; width: 14px; height: 14px; margin-right: 6px; vertical-align: -2px;
   border: 2px solid rgba(255, 255, 255, 0.45); border-top-color: #fff; border-radius: 50%;
@@ -136,15 +125,3 @@
 [data-run-now].is-syncing .sync-spinner { display: inline-block; }
 [data-run-now][disabled] { opacity: 0.85; cursor: progress; }
 @keyframes sync-spin { to { transform: rotate(360deg); } }
-#sync-now-wrap .sync-progress {
-  width: 100%; height: 6px; border-radius: 3px; overflow: hidden;
-  background: var(--hub-border, #e5e7eb);
-}
-#sync-now-wrap .sync-progress__fill {
-  height: 100%; width: 0; border-radius: 3px;
-  background: linear-gradient(90deg, #60a5fa, #34d399); transition: width 0.25s linear;
-}
-#sync-now-wrap .sync-progress__fill.is-indeterminate {
-  width: 35% !important; animation: sync-indet 1.1s ease-in-out infinite;
-}
-@keyframes sync-indet { 0% { margin-left: -35%; } 100% { margin-left: 100%; } }

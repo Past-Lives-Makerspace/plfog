@@ -24,16 +24,12 @@ from core.events.discord_commands import (
     dispatch,
     dispatch_component,
     dispatch_modal,
-    guild_disambiguation_reply,
     register,
     register_component,
     register_modal,
-    resolve_guild,
     resolve_member,
 )
 from core.events.discord_interactions import error_reply, reply
-from membership.models import GuildMembership
-from tests.membership.factories import GuildFactory
 
 pytestmark = pytest.mark.django_db
 
@@ -127,41 +123,6 @@ def describe_resolve_member():
 
     def it_returns_none_when_no_user_id_is_present():
         assert resolve_member({}) is None
-
-
-def describe_resolve_guild():
-    def it_prefers_an_explicit_guild_option_over_channel_inference():
-        GuildFactory(name="Channel Guild", discord_channel_id="chan1")
-        option_guild = GuildFactory(name="Option Guild")
-        interaction = {"channel_id": "chan1", "data": {"options": [{"name": "guild", "value": option_guild.pk}]}}
-        assert resolve_guild(interaction) == option_guild
-
-    def it_falls_back_to_channel_mapping_without_an_explicit_option():
-        guild = GuildFactory(name="Chan Only", discord_channel_id="chan2")
-        # A decoy non-"guild" option is present but ignored, so channel inference is used.
-        interaction = {"channel_id": "chan2", "data": {"options": [{"name": "note", "value": "hi"}]}}
-        assert resolve_guild(interaction) == guild
-
-    def it_returns_none_when_neither_option_nor_channel_maps():
-        assert resolve_guild({"channel_id": "unknown", "data": {}}) is None
-
-
-def describe_guild_disambiguation_reply():
-    def it_lists_the_members_guilds_ephemerally(linked_member):
-        member = linked_member()
-        GuildMembership.objects.record_app_join(GuildFactory(name="Alpha"), member)
-        GuildMembership.objects.record_app_join(GuildFactory(name="Beta"), member)
-        result = guild_disambiguation_reply(member)
-        assert result["data"]["flags"] == 64
-        assert "You follow: " in result["data"]["content"]
-        assert "You're in" not in result["data"]["content"]
-        assert "Alpha" in result["data"]["content"]
-        assert "Beta" in result["data"]["content"]
-
-    def it_handles_a_member_with_no_guilds():
-        result = guild_disambiguation_reply(None)
-        assert result["data"]["flags"] == 64
-        assert "couldn't tell which guild" in result["data"]["content"]
 
 
 def describe_dispatch():

@@ -385,16 +385,6 @@ def strip_leadership_roles(discord_user_id: str) -> None:
     strip_managed_roles(discord_user_id).raise_if_failed(f"Discord account {discord_user_id}")
 
 
-@task
-def remove_retired_role(role_id: str) -> None:
-    """Retired by #1270: per guild lead roles are no longer managed, so nothing is taken off anyone.
-
-    Kept so a task the previous release enqueued (a guild lead role id changed in Site Settings)
-    still imports and finishes; remove it in a later release.
-    """
-    del role_id
-
-
 def strip_on_commit(discord_user_id: str) -> None:
     """Enqueue :func:`strip_leadership_roles` for this Discord id after commit; a blank id does nothing."""
     user_id = (discord_user_id or "").strip()

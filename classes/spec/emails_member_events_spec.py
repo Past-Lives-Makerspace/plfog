@@ -13,7 +13,7 @@ import pytest
 from django.core import mail
 
 from classes.emails import (
-    send_reminder_email,
+    build_class_reminder_occurrence,
     send_waitlist_joined_confirmation,
     send_waitlist_spot_opened,
 )
@@ -88,12 +88,17 @@ def describe_send_waitlist_spot_opened():
         assert rows.first().title == "A waitlist spot opened up"
 
 
-def describe_send_reminder_email():
+def _send_reminder(reg, session) -> None:
+    """Fire a reminder now, bypassing the timing gate, as the scheduler does when it is due."""
+    build_class_reminder_occurrence(reg, session, hours_before=0).fire()
+
+
+def describe_class_reminder_occurrence():
     def it_sends_one_reminder_email_and_one_in_app_row():
         reg, member_user, offering = _linked_registration(status=Registration.Status.CONFIRMED)
         session = ClassSessionFactory(class_offering=offering)
 
-        send_reminder_email(reg, session)
+        _send_reminder(reg, session)
 
         assert len(mail.outbox) == 1
         assert mail.outbox[0].to == ["buyer@example.com"]
@@ -108,8 +113,8 @@ def describe_send_reminder_email():
         reg, member_user, offering = _linked_registration(status=Registration.Status.CONFIRMED)
         session = ClassSessionFactory(class_offering=offering)
 
-        send_reminder_email(reg, session)
-        send_reminder_email(reg, session)
+        _send_reminder(reg, session)
+        _send_reminder(reg, session)
 
         assert len(mail.outbox) == 1
         assert Notification.objects.filter(trigger="class_reminder", user=member_user).count() == 1
@@ -124,7 +129,7 @@ def describe_send_reminder_email():
         offering.save(update_fields=["welcome_email_enabled", "welcome_email_subject", "welcome_email_body"])
         session = ClassSessionFactory(class_offering=offering)
 
-        send_reminder_email(reg, session)
+        _send_reminder(reg, session)
 
         html = mail.outbox[0].alternatives[0][0]
         assert "an apron</strong>" in html  # rendered as a real tag (may carry an inline style)

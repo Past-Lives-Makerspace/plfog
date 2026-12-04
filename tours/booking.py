@@ -140,12 +140,6 @@ class Visitor:
         boxes = {"wants_studio": self.wants_studio, "wants_newsletter": self.wants_newsletter}
         return {**answers, **boxes, "studio_description": self.studio_description.strip()}
 
-    @property
-    def first_and_last(self) -> tuple[str, str]:
-        """The name split at its first space, for a new account's first and last name."""
-        first, _, last = self.name.strip().partition(" ")
-        return first, last.strip()
-
 
 def _join_newsletter(booking: TourBooking) -> None:
     """Subscribe the visitor in Mailchimp once the booking commits, when they ticked the box (#35)."""
@@ -386,6 +380,51 @@ def walk_in_tour(walk_in: WalkIn, *, guide: Member | None, now: datetime | None 
             from tours import notify
 
             transaction.on_commit(lambda: notify.tell_guide_checked_in(booking), robust=True)
+    return booking
+
+
+def add_tour(visitor: WalkIn, *, guide: Member, starts_at: datetime, party_size: int, actor: User) -> TourBooking:
+    """Add a Tour (#1451): a Tour Guide (or an admin, for any guide) puts a tour in by hand.
+
+    Booked at once with source ``added``, for Tour Settings' default length; no hours, seats or
+    notice gate it, and it may be in the past: a guide logs a tour they already gave, which lands on
+    Past to be marked. Once it commits, for a tour still to come, the visitor gets the usual confirmed
+    email with its calendar invite when they gave an email (a blank address is skipped); a past one
+    emails the visitor nothing. The guide hears "New tour booked" unless they added it themself, and
+    the Google Calendar seam runs as for any booking. The booking
+    links to the account its email belongs to, as a website booking does.
+    """
+    email = visitor.email.strip()
+    with transaction.atomic():
+        booking = TourBooking.objects.create(
+            guide=guide,
+            starts_at=starts_at,
+            ends_at=starts_at + timedelta(minutes=FacilityTourSettings.load().default_tour_minutes),
+            party_size=party_size,
+            visitor_name=visitor.name.strip(),
+            visitor_preferred_name=visitor.preferred_name.strip(),
+            visitor_email=email,
+            visitor_phone=visitor.phone.strip(),
+            guest_notes=visitor.notes.strip(),
+            user=find_user_for_email(email),
+            status=TourBooking.Status.BOOKED,
+            source=TourBooking.Source.ADDED,
+        )
+        from tours import notify
+
+        to_come = starts_at > timezone.now()
+
+        def announce() -> None:
+            if to_come:
+                notify.send_visitor_email(booking, signals.BOOKED)
+            if guide.user_id != actor.pk:
+                notify.tell_guide_booked(booking, guide)
+
+        def seam() -> None:
+            signals.tour_booking_changed.send(sender=TourBooking, booking=booking, change=signals.BOOKED)
+
+        transaction.on_commit(announce, robust=True)
+        transaction.on_commit(seam, robust=True)
     return booking
 
 

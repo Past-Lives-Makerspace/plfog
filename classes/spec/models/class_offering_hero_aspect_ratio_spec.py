@@ -21,7 +21,6 @@ from PIL import Image
 from classes.factories import ClassOfferingFactory
 from classes.models import ClassOffering
 
-LEGACY = "https://classes.pastlives.space/sites/default/files/glen.jpg"
 STUB_PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
 
 
@@ -140,5 +139,4 @@ def describe_hero_aspect_ratio():
     def describe_without_an_uploaded_file():
         def it_is_the_crop_boxs_shape(db):
             with _no_file_reads():
-                assert ClassOfferingFactory(image="", legacy_image_url=LEGACY).hero_aspect_ratio == "16 / 9"
                 assert ClassOfferingFactory(image="").hero_aspect_ratio == "16 / 9"

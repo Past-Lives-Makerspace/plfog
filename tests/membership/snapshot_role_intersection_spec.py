@@ -1,7 +1,5 @@
 """Specs that lock in the new snapshot semantics and role-intersection behavior.
 
-See docs/superpowers/plans/2026-04-09-funding-snapshot-overhaul.md.
-
 The schema already makes ``Member.member_type`` and ``Member.fog_role`` fully
 orthogonal fields — an admin can be work-trade or an
 employee, etc. These specs prove that:

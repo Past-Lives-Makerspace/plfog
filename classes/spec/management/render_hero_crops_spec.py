@@ -14,7 +14,6 @@ from classes.models import ClassOffering
 
 pytestmark = pytest.mark.django_db
 
-LEGACY = "https://classes.pastlives.space/sites/default/files/glen.jpg"
 BOX = {"hero_crop_x": 0, "hero_crop_y": 0, "hero_crop_w": 400, "hero_crop_h": 225}
 
 
@@ -41,7 +40,7 @@ def describe_render_hero_crops_command():
         pending = _cropped_before_the_column_existed()
         focal_point = ClassOfferingFactory(hero_crop_x=30, hero_crop_y=70, hero_crop_w=0, hero_crop_h=0)
         no_box = ClassOfferingFactory()
-        imported = ClassOfferingFactory(image="", legacy_image_url=LEGACY, **BOX)
+        no_photo = ClassOfferingFactory(image="", **BOX)
         done = ClassOfferingFactory(image__width=1000, image__height=600, **BOX)
         done_copy = done.hero_cropped.name
 
@@ -51,7 +50,7 @@ def describe_render_hero_crops_command():
         assert "Rendered 1 hero crops." in out.getvalue()
         pending.refresh_from_db()
         assert _copy_size(pending) == (400, 225)
-        for untouched in (focal_point, no_box, imported):
+        for untouched in (focal_point, no_box, no_photo):
             untouched.refresh_from_db()
             assert not untouched.hero_cropped, untouched
         done.refresh_from_db()

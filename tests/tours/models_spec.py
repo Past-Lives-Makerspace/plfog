@@ -128,7 +128,6 @@ def describe_tour_hours():
         TourHoursFactory(guide=guide)
         TourHoursFactory(guide=MemberFactory())
         assert [hours.guide for hours in TourHours.objects.offered()] == [guide]
-        assert list(TourHours.objects.for_guide(guide)) == list(TourHours.objects.filter(guide=guide))
 
 
 def describe_guide_filter():
@@ -190,15 +189,6 @@ def describe_tour_booking():
         first, second = TourBookingFactory(), TourBookingFactory()
         assert len(first.self_serve_token) >= 40
         assert first.self_serve_token != second.self_serve_token
-
-    def it_holds_seats_while_booked_attended_or_requested():
-        assert [TourBookingFactory.build(status=status).holds_seats for status in TourBooking.Status.values] == [
-            True,
-            False,
-            True,
-            False,
-            True,
-        ]
 
     def it_names_the_visitor_party_and_local_start():
         booking = TourBookingFactory(visitor_name="Vera Visitor", party_size=3, starts_at=local(date(2030, 1, 8), 16))

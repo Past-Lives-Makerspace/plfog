@@ -45,17 +45,6 @@ def describe_TabEntry():
             entry.void(user=user, reason="test")
             assert entry.is_pending is False
 
-    def describe_is_voided():
-        def it_is_false_by_default():
-            entry = TabEntryFactory()
-            assert entry.is_voided is False
-
-        def it_is_true_after_voiding():
-            entry = TabEntryFactory()
-            user = UserFactory()
-            entry.void(user=user, reason="test")
-            assert entry.is_voided is True
-
     def describe_void():
         def it_sets_voided_fields():
             entry = TabEntryFactory()

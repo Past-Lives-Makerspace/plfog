@@ -10,10 +10,11 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Iterable
-from datetime import time
+from datetime import datetime, time
 from typing import TYPE_CHECKING, Any, cast
 
 from django import forms
+from django.utils import timezone
 
 from membership.models import Member
 
@@ -38,6 +39,7 @@ from tours.models import (
 )
 
 if TYPE_CHECKING:
+    from tours.booking import WalkIn
     from tours.models import TourBooking
 
 _NARROW = "pl-tours-input--narrow"
@@ -249,13 +251,11 @@ REACH_YOU_MESSAGE = "Add an email or a phone number so we can reach you."
 SET_THIS_LATER = "later"
 
 
-class WalkInForm(forms.Form):
-    """Walk In at the front desk kiosk (#1451): who is here without a booking, and who will show them around.
+class VisitorDetailsForm(forms.Form):
+    """Who the visitor is (#1451): what Walk In and Add a Tour both take.
 
-    Name is required, and an email or a phone (:data:`REACH_YOU_MESSAGE`). The guide select lists every
-    Tour Guide of either tier (:func:`tours.models.tour_guide_filter`) by first name, a last initial
-    added where two share one, after Set This Later, which is the default. Nothing autocompletes: the
-    browser must never offer the last visitor's details.
+    Name is required, and an email or a phone (:data:`REACH_YOU_MESSAGE`); the name they go by and
+    notes are optional. Nothing autocompletes: the browser must never offer the last visitor's details.
     """
 
     name = forms.CharField(max_length=200, label="Your name (required)")
@@ -269,6 +269,34 @@ class WalkInForm(forms.Form):
         help_text="What you make, or what you're hoping to see. Your guide reads it.",
         widget=forms.Textarea(attrs={"rows": 3}),
     )
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.fields["phone"].widget = forms.TextInput(attrs={"type": "tel"})
+        for bound in self.fields.values():
+            bound.widget.attrs["autocomplete"] = "off"
+
+    def clean(self) -> dict[str, Any]:
+        cleaned = super().clean() or {}
+        if "email" not in self.errors and not cleaned.get("email") and not cleaned.get("phone", "").strip():
+            self.add_error("email", REACH_YOU_MESSAGE)
+        return cleaned
+
+    def visitor(self) -> WalkIn:
+        """The visitor as :mod:`tours.booking` takes them (call after ``is_valid``)."""
+        from tours.booking import WalkIn
+
+        data = self.cleaned_data
+        return WalkIn(data["name"], data["preferred_name"], data["email"], data["phone"], data["notes"])
+
+
+class WalkInForm(VisitorDetailsForm):
+    """Walk In at the front desk kiosk (#1451): who is here without a booking, and who will show them around.
+
+    The guide select lists every Tour Guide of either tier (:func:`tours.models.tour_guide_filter`) by
+    first name, a last initial added where two share one, after Set This Later, which is the default.
+    """
+
     guide = forms.ChoiceField(
         label="Your guide", help_text="Not sure? Pick Set This Later and a guide will come find you."
     )
@@ -280,19 +308,67 @@ class WalkInForm(forms.Form):
         field = cast(forms.ChoiceField, self.fields["guide"])
         field.choices = [(SET_THIS_LATER, "Set This Later"), *guide_choices(self.guides.values())]
         field.initial = SET_THIS_LATER
-        self.fields["phone"].widget = forms.TextInput(attrs={"type": "tel"})
-        for bound in self.fields.values():
-            bound.widget.attrs["autocomplete"] = "off"
+        field.widget.attrs["autocomplete"] = "off"
 
     def clean_guide(self) -> Member | None:
         """The picked guide, or None for Set This Later (the field has refused anything else)."""
         raw = self.cleaned_data["guide"]
         return None if raw == SET_THIS_LATER else self.guides[int(raw)]
 
+
+class AddTourForm(VisitorDetailsForm):
+    """Add a Tour (#1451): a Tour Guide puts a tour in by hand, the visitor's details plus when and how many.
+
+    The walk in's fields, worded for the guide, then date, a half hour start time and party size. Any
+    date: a guide logs a tour they already gave as well as one to come. The guide is the viewer; an admin picks any Tour Guide of either tier instead (``guide``, shown to
+    admins only, starting on themselves when they are one). ``starts_at`` and ``tour_guide`` come out
+    of :meth:`clean`.
+    """
+
+    day = forms.DateField(
+        label="Date",
+        widget=forms.DateInput(
+            attrs={
+                "type": "date",
+                "class": "pl-tours-add__date",
+                # FRONTEND rule 14: the whole field opens the picker.
+                "@click": "(() => { try { $el.showPicker() } catch (e) {} })()",
+            }
+        ),
+    )
+    start_time = forms.ChoiceField(label="Start time", choices=half_hour_time_choices(required=True))
+    party_size = forms.TypedChoiceField(
+        coerce=int, label="How many people", choices=[(str(size), str(size)) for size in range(1, MAX_SEATS + 1)]
+    )
+    guide = forms.ChoiceField(label="Guide", help_text="Who gives the tour. They hear about it unless it is you.")
+
+    def __init__(self, *args: Any, viewer: Member, is_admin: bool, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.viewer = viewer
+        self.fields["name"].label = "Visitor's name (required)"
+        self.fields["preferred_name"].label = "The name they go by"
+        self.fields["notes"].label = "What brings them here?"
+        self.fields["notes"].help_text = "What they make, or what they're hoping to see."
+        self.fields["email"].help_text = "For a tour still to come, they get the confirmation and calendar invite here."
+        self.fields["day"].initial = timezone.localdate()
+        if not is_admin:
+            del self.fields["guide"]
+            self.guides: dict[int, Member] = {}
+            return
+        self.guides = {member.pk: member for member in Member.objects.filter(tour_guide_filter()).distinct()}
+        field = cast(forms.ChoiceField, self.fields["guide"])
+        field.choices = [("", "Pick a guide"), *guide_choices(self.guides.values())]
+        field.initial = str(viewer.pk) if viewer.pk in self.guides else ""
+        field.widget.attrs["autocomplete"] = "off"
+
     def clean(self) -> dict[str, Any]:
-        cleaned = super().clean() or {}
-        if "email" not in self.errors and not cleaned.get("email") and not cleaned.get("phone", "").strip():
-            self.add_error("email", REACH_YOU_MESSAGE)
+        cleaned = super().clean()
+        guide = self.guides[int(cleaned["guide"])] if cleaned.get("guide") else self.viewer
+        cleaned["tour_guide"] = guide
+        if cleaned.get("day") and cleaned.get("start_time"):
+            cleaned["starts_at"] = timezone.make_aware(
+                datetime.combine(cleaned["day"], _parse_time_choice(cleaned["start_time"]))
+            )
         return cleaned
 
 

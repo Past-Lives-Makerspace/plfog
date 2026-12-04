@@ -216,7 +216,7 @@ def describe_member_directory():
         The template accesses ``member.primary_email`` several times per row. Without
         a ``Prefetch`` of the primary allauth EmailAddress, this would fire N queries
         per member. See ``hub.views.member_directory`` and
-        docs/superpowers/specs/2026-04-07-user-email-aliases-design.md.
+        the Email Model section of membership/AGENTS.md.
         """
         from django.db import connection
         from django.test.utils import CaptureQueriesContext

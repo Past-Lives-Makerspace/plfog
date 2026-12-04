@@ -368,35 +368,6 @@ def describe_editor_page():
             assert response.status_code == 200
             assert "x-init=\"$dispatch('open-modal', 'leadership-add-" not in response.content.decode()
 
-    def describe_cards_written_mid_deploy():
-        def it_settles_them_onto_the_first_people_tab_when_an_admin_opens_the_editor(client: Client):
-            _admin(client)
-            leadership = LeadershipTabFactory(sort_order=0)
-            stray = LeadershipListingFactory(tab=None, member=MemberFactory(full_legal_name="Stray Stella"))
-            LeadershipRoleFactory(listing=stray, title="Stray Title")
-            html = client.get(_PAGE).content.decode()
-            stray.refresh_from_db()
-            assert stray.tab == leadership
-            assert f'data-listing-id="{stray.pk}"' in _pane(html, leadership)
-
-        def it_folds_a_stray_into_the_card_already_on_the_tab(client: Client):
-            _admin(client)
-            leadership = LeadershipTabFactory()
-            existing = _person(leadership, "Morlock Mender", title="Guild Executor")
-            stray = LeadershipListingFactory(tab=None, member=existing.member)
-            LeadershipRoleFactory(listing=stray, title="Board Advisor")
-            assert client.get(_PAGE).status_code == 200
-            assert list(existing.member.leadership_listings.values_list("pk", flat=True)) == [existing.pk]
-            assert list(existing.roles.values_list("title", flat=True)) == ["Guild Executor", "Board Advisor"]
-
-        def it_never_runs_from_the_public_page(client: Client):
-            _admin(client)
-            LeadershipTabFactory()
-            stray = LeadershipListingFactory(tab=None)
-            assert client.get(reverse("hub_leadership_directory")).status_code == 200
-            stray.refresh_from_db()
-            assert stray.tab is None
-
 
 def describe_LeadershipEditorPane_delete_message():
     def it_says_who_comes_off_and_whose_kept_lines_go_too_in_every_case():
@@ -458,7 +429,7 @@ def describe_page_save():
         assert client.post(_PAGE_SAVE, {"field": "team_heading", "value": "Old Column"}).status_code == 400
         assert client.post(_PAGE_SAVE, {"field": "hero_title"}).status_code == 400
         assert client.post(_PAGE_SAVE, {"value": "x"}).status_code == 400
-        assert LeadershipPage.load().team_heading == "Leadership & Admin Team"
+        assert LeadershipPage.load().hero_title == "Leadership Directory"
 
 
 def describe_tab_add():

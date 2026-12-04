@@ -136,17 +136,12 @@ def describe_render_png():
 
     @pytest.mark.parametrize("fmt", FORMATS)
     def it_draws_the_branded_placeholder_for_a_class_with_no_photo(fmt, drawn, db):
-        offering = ClassOfferingFactory(title="Zebra Craft", image="", legacy_image_url="")
+        offering = ClassOfferingFactory(title="Zebra Craft", image="")
         image = _image(render_png(offering, fmt))
         assert image.getpixel((40, 40)) == NAVY
         assert drawn[0][1] == "Z"
         assert drawn[0][2].size == LAYOUTS[fmt].initial_size
         assert GOLD in {color for _, color in image.crop((0, 0, 1080, 560)).getcolors(1_000_000)}
-
-    def it_uses_the_placeholder_for_a_legacy_cms_photo(drawn, db):
-        offering = ClassOfferingFactory(title="Old Class", image="", legacy_image_url="https://legacy.example/hero.jpg")
-        render_png(offering, InstagramFormat.STORY)
-        assert drawn[0][1] == "O"
 
     def it_uses_the_placeholder_when_the_photo_cannot_be_read(drawn, caplog, db):
         offering = ClassOfferingFactory(title="Missing Photo")

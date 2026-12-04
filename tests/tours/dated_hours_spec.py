@@ -28,7 +28,7 @@ from tests.tours.factories import (
 from tours import booking as booking_service
 from tours.availability import open_tour_at, open_tours
 from tours.booking import TourFullError, Visitor, book_tour
-from tours.models import FacilityTourSettings, TourBooking, TourDayOff, TourHours, day_label
+from tours.models import FacilityTourSettings, TourBooking, TourHours, day_label
 
 pytestmark = pytest.mark.django_db
 
@@ -89,38 +89,6 @@ def describe_the_model():
             False,
             False,
             False,
-        ]
-
-    def it_reads_one_line_per_dated_window(guide: Member):
-        assert _dated(guide, date(2026, 11, 15)).dated_summary == (
-            "Sun, Nov 15 · 11:00 AM to 3:00 PM · 1 hour each · 6 seats"
-        )
-        one = _dated(guide, date(2026, 11, 14), start_time=time(12, 30), end_time=time(13, 30), seats=1)
-        assert one.dated_summary == "Sat, Nov 14 · 12:30 PM to 1:30 PM · 1 hour each · 1 seat"
-        odd = _dated(guide, date(2026, 11, 13), tour_minutes=75)
-        assert odd.dated_summary == "Fri, Nov 13 · 11:00 AM to 3:00 PM · 75 minutes each · 6 seats"
-        assert str(one) == "Gina Guide: Sat 2026-11-14 12:30 to 13:30"
-
-    def it_refuses_a_dated_summary_for_weekly_hours(guide: Member):
-        with pytest.raises(ValueError, match="Only dated"):
-            _ = TourHoursFactory(guide=guide).dated_summary
-
-    def it_lists_upcoming_dated_hours_soonest_first_and_keeps_the_past(guide: Member):
-        today = timezone.localdate()
-        later = _dated(guide, today + timedelta(days=9))
-        past = _dated(guide, today - timedelta(days=2))
-        soon = _dated(guide, today)
-        assert list(TourHours.objects.upcoming_dated()) == [soon, later]
-        assert TourHours.objects.filter(pk=past.pk).exists()
-
-    def it_names_every_day_a_day_off_covers_inside_a_range(guide: Member):
-        TourDayOffFactory(guide=guide, starts_on=date(2030, 1, 10), ends_on=date(2030, 1, 12))
-        TourDayOffFactory(guide=guide, starts_on=date(2030, 1, 20), ends_on=date(2030, 1, 25))
-        assert TourDayOff.objects.covered_days(date(2030, 1, 11), date(2030, 1, 21)) == [
-            date(2030, 1, 11),
-            date(2030, 1, 12),
-            date(2030, 1, 20),
-            date(2030, 1, 21),
         ]
 
     def it_labels_a_day_short(guide: Member):

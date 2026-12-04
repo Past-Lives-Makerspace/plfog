@@ -66,13 +66,6 @@ LEASE_TYPE_FROM_AT: dict[str, str] = {v: k for k, v in LEASE_TYPE_TO_AT.items()}
 # ---------------------------------------------------------------------------
 
 
-def _date_to_str(d: date | None) -> str | None:
-    """Convert a date to ISO string for Airtable, or None."""
-    if d is None:
-        return None
-    return d.isoformat()
-
-
 def _decimal_to_float(d: Decimal | None) -> float | None:
     """Convert Decimal to float for Airtable JSON, or None."""
     if d is None:
@@ -90,39 +83,6 @@ def _str_to_date(s: str | None) -> date | None:
 # ---------------------------------------------------------------------------
 # Member mapping
 # ---------------------------------------------------------------------------
-
-
-def member_to_airtable(member: Any) -> dict[str, Any]:
-    """Convert a Member instance to Airtable writable fields."""
-    fields: dict[str, Any] = {
-        "Member Name": member.preferred_name or member.full_legal_name,
-        # NOTE: We read the stored _pre_signup_email field here, not member.primary_email,
-        # because Airtable is the source of truth for unlinked members. The primary_email
-        # property would re-enter allauth for linked members and we don't want to change
-        # what we push upstream. See specs/2026-04-07-user-email-aliases-design.md.
-        "Email": member._pre_signup_email,
-        "Phone": member.phone,
-        "Status": MEMBER_STATUS_TO_AT[member.status],
-        "Role": MEMBER_TYPE_TO_AT[member.member_type],
-        "Join Date": _date_to_str(member.join_date),
-        "Cancellation Date": _date_to_str(member.cancellation_date),
-        "Notes": member.notes,
-        "Emergency Contact": member.emergency_contact_name,
-        "Emergency Contact Phone": member.emergency_contact_phone,
-        "Emergency Contact Relationship": member.emergency_contact_relationship,
-    }
-    # Legal name (if different) — AT stores legal name separately when preferred_name is the display
-    if member.preferred_name:
-        fields["Legal name (if different)"] = member.full_legal_name
-    else:
-        fields["Legal name (if different)"] = ""
-
-    # MembershipPlan → select field + currency
-    if hasattr(member, "membership_plan") and member.membership_plan:
-        fields["Membership Plan"] = member.membership_plan.name
-        fields["Monthly Membership $"] = _decimal_to_float(member.membership_plan.monthly_price)
-
-    return fields
 
 
 def member_from_airtable(fields: dict[str, Any], record_id: str = "") -> dict[str, Any]:
@@ -221,33 +181,6 @@ def space_from_airtable(fields: dict[str, Any]) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 # Lease mapping
 # ---------------------------------------------------------------------------
-
-
-def lease_to_airtable(lease: Any) -> dict[str, Any]:
-    """Convert a Lease instance to Airtable writable fields.
-
-    Linked record fields (Member, Space) require the related object's airtable_record_id.
-    """
-    fields: dict[str, Any] = {
-        "Monthly Rent": _decimal_to_float(lease.monthly_rent),
-        "Deposit Required": _decimal_to_float(lease.deposit_required),
-        "Deposit Paid Date": _date_to_str(lease.deposit_paid_date),
-        "Start Date": _date_to_str(lease.start_date),
-        "End Date": _date_to_str(lease.end_date),
-        "Lease Type": LEASE_TYPE_TO_AT[lease.lease_type],
-        "Notes": lease.notes or "",
-    }
-
-    # Linked record: Member
-    tenant = lease.tenant
-    if tenant and hasattr(tenant, "airtable_record_id") and tenant.airtable_record_id:
-        fields["Member"] = [tenant.airtable_record_id]
-
-    # Linked record: Space
-    if lease.space and lease.space.airtable_record_id:
-        fields["Space"] = [lease.space.airtable_record_id]
-
-    return fields
 
 
 def lease_from_airtable(fields: dict[str, Any]) -> dict[str, Any]:

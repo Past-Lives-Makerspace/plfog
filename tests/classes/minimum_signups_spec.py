@@ -807,7 +807,7 @@ def describe_a_date_change_that_would_close_registration():
         client.force_login(admin)
         payload = {key: value for key, value in form.data.items()}
         payload.update({"action": "save", "faq-TOTAL_FORMS": "0", "faq-INITIAL_FORMS": "0"})
-        response = client.post(reverse("classes:admin_class_edit", kwargs={"pk": offering.pk}), payload)
+        response = client.post(reverse("classes:teach_class_edit", kwargs={"pk": offering.pk}), payload)
         assert response.status_code == 200
         from classes.forms import MINIMUM_SIGNUPS_CLOSE_WOULD_CANCEL_MESSAGE
 

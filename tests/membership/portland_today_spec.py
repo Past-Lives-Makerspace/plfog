@@ -20,6 +20,7 @@ from django.utils import timezone
 from classes.factories import UserFactory
 from core.models import Notification
 from hub.home import build_home_context
+from membership.models import Lease
 from tests.membership.factories import (
     CommunityEventFactory,
     LeaseFactory,
@@ -57,13 +58,13 @@ def describe_space_agreements():
         lease = LeaseFactory(start_date=DAY - timedelta(days=30), end_date=DAY)
 
         assert lease.is_active is True
-        assert list(lease.tenant.active_leases) == [lease]
+        assert list(Lease.objects.active()) == [lease]
 
     def it_is_not_active_on_the_evening_before_it_starts():
         lease = LeaseFactory(start_date=DAY + timedelta(days=1), end_date=None)
 
         assert lease.is_active is False
-        assert list(lease.tenant.active_leases) == []
+        assert list(Lease.objects.active()) == []
 
     def it_sends_the_reminder_thirty_portland_days_out():
         member = UserFactory().member  # type: ignore[attr-defined]

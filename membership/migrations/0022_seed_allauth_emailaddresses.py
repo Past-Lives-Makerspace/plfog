@@ -1,6 +1,6 @@
 """Seed allauth.account.EmailAddress rows from existing Member emails.
 
-See docs/superpowers/specs/2026-04-07-user-email-aliases-design.md.
+See the Email Model section of membership/AGENTS.md.
 
 For every Member that has a linked User, this migration:
 1. Creates a primary verified EmailAddress for Member._pre_signup_email

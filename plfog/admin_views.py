@@ -45,8 +45,6 @@ def invite_member(request: HttpRequest) -> HttpResponse:
 # Dedicated page at /admin/members/<pk>/aliases/ that lets staff manage
 # allauth.EmailAddress rows for a linked Member's User. Mirrors the Snapshot
 # Analyzer pattern (GET page + POST action endpoints, all redirecting back).
-#
-# See docs/superpowers/specs/2026-04-11-admin-email-aliases-design.md.
 
 
 @staff_member_required

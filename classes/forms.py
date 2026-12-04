@@ -37,8 +37,6 @@ from classes.models import (
     ClassSession,
     ClassSettings,
     DiscountCode,
-    InstructorMessage,
-    InstructorMessageRecipient,
     InstructorResource,
     Registration,
     RegistrationAnswer,
@@ -149,15 +147,7 @@ class _HeroCropMixin:
     def add_hero_crop_field(self) -> None:
         instance = getattr(self, "instance", None)
         initial = ""
-        # No box is offered on an imported photo, so none is pre-filled: posting it back
-        # would overwrite a focal point set with Adjust on the preview.
-        if (
-            instance
-            and instance.pk
-            and instance.hero_crop_w
-            and instance.hero_crop_h
-            and not instance.has_imported_photo_only
-        ):
+        if instance and instance.pk and instance.hero_crop_w and instance.hero_crop_h:
             initial = json.dumps(
                 {
                     "x": instance.hero_crop_x or 0,
@@ -3137,155 +3127,6 @@ class RosterSelectionForm(forms.Form):
         so there is always exactly one non-field error to show.
         """
         return str(self.non_field_errors()[0])
-
-
-class TeachEmailForm(forms.Form):
-    """Form for a teaching member to send a manual email to selected registrants of one of their classes.
-
-    Recipient selection is bounded to ``Registration.objects.filter(class_offering__instructors=teaching_member)``
-    so the form will not accept registration IDs outside the teaching member's own
-    classes even if a hostile client submits them.
-    """
-
-    subject = forms.CharField(max_length=255, label="Subject")
-    body = forms.CharField(widget=forms.Textarea(attrs={"rows": 8}), label="Message")
-    registration_ids = forms.ModelMultipleChoiceField(
-        queryset=Registration.objects.none(),
-        widget=forms.CheckboxSelectMultiple,
-        label="Recipients",
-    )
-    bcc_self = forms.BooleanField(required=False, initial=True, label="Send me a copy", help_text="BCC your own email.")
-
-    def __init__(self, *args, teaching_member: "Member", **kwargs) -> None:
-        super().__init__(*args, **kwargs)
-        self.teaching_member = teaching_member
-        self.fields["registration_ids"].queryset = Registration.objects.filter(  # type: ignore[attr-defined]  # ModelMultipleChoiceField has queryset
-            class_offering__instructors=teaching_member,
-        ).select_related("class_offering")
-
-    def send(self) -> InstructorMessage:
-        """Send the email and record the InstructorMessage + recipient audit rows.
-
-        Returns the created InstructorMessage. Caller is responsible for any
-        success/error flash messages. Routes through the ``core.email.send``
-        choke-point (Decision 8) so the send is audited in ``TransactionalEmailLog``
-        instead of bypassing it; registrants stay BCC'd (private) and the test suite
-        can still assert on ``mail.outbox``.
-        """
-        from django.db import transaction
-
-        from core.email import send as send_email
-
-        registrations = list(self.cleaned_data["registration_ids"])
-        # All selected regs share the same class_offering only if the teaching member
-        # is sending to a single class. We anchor the message to the first
-        # registration's class — typical UX is one class at a time.
-        offering = registrations[0].class_offering
-        bcc_emails = [r.email for r in registrations]
-        bcc_self = self.cleaned_data.get("bcc_self", True)
-        teaching_member_email = (self.teaching_member.primary_email or "").strip()
-        to_addresses = [teaching_member_email] if teaching_member_email else []
-        if (
-            bcc_self
-            and teaching_member_email
-            and teaching_member_email not in bcc_emails
-            and teaching_member_email not in to_addresses
-        ):
-            bcc_emails.append(teaching_member_email)
-
-        send_email(
-            to=to_addresses,
-            subject=self.cleaned_data["subject"],
-            trigger_kind="classes.instructor_message",
-            text_body=self.cleaned_data["body"],
-            bcc=bcc_emails,
-        )
-
-        with transaction.atomic():
-            message = InstructorMessage.objects.create(
-                instructor=self.teaching_member,
-                sent_by=self.teaching_member,
-                class_offering=offering,
-                subject=self.cleaned_data["subject"],
-                body=self.cleaned_data["body"],
-                recipient_count=len(registrations),
-                bcc_self=bool(bcc_self),
-            )
-            InstructorMessageRecipient.objects.bulk_create(
-                [InstructorMessageRecipient(message=message, registration=r, email=r.email) for r in registrations]
-            )
-        return message
-
-
-class AdminClassEmailForm(forms.Form):
-    """Form for an admin to email registrants of a specific class.
-
-    Scoped to one ClassOffering (not instructor-scoped). Excludes cancelled/refunded
-    registrations from the selectable queryset.
-    """
-
-    subject = forms.CharField(max_length=255, label="Subject")
-    body = forms.CharField(widget=forms.Textarea(attrs={"rows": 6}), label="Message")
-    registration_ids = forms.ModelMultipleChoiceField(
-        queryset=Registration.objects.none(),
-        widget=forms.CheckboxSelectMultiple,
-        label="Recipients",
-    )
-    bcc_self = forms.BooleanField(required=False, initial=True, label="Send me a copy")
-
-    def __init__(self, *args, offering: ClassOffering, **kwargs) -> None:
-        super().__init__(*args, **kwargs)
-        self.offering = offering
-        self.fields["registration_ids"].queryset = (  # type: ignore[attr-defined]  # ModelMultipleChoiceField has queryset
-            Registration.objects.filter(
-                class_offering=offering,
-            )
-            .exclude(
-                status__in=[Registration.Status.CANCELLED, Registration.Status.REFUNDED],
-            )
-            .select_related("class_offering")
-        )
-
-    def send(self, *, sender_member: Member | None = None) -> InstructorMessage:
-        """Send the admin class email + record the audit rows.
-
-        Routes through the ``core.email.send`` choke-point (Decision 8) so the send
-        is audited in ``TransactionalEmailLog``; registrants stay BCC'd.
-        """
-        from django.db import transaction
-
-        from core.email import send as send_email
-
-        registrations = list(self.cleaned_data["registration_ids"])
-        bcc_emails = [r.email for r in registrations]
-        bcc_self = self.cleaned_data.get("bcc_self", True)
-        sender_email = (sender_member.primary_email if sender_member else "") or ""
-        to_addresses = [sender_email] if sender_email else []
-        if bcc_self and sender_email and sender_email not in bcc_emails:
-            bcc_emails.append(sender_email)
-
-        send_email(
-            to=to_addresses,
-            subject=self.cleaned_data["subject"],
-            trigger_kind="classes.admin_message",
-            text_body=self.cleaned_data["body"],
-            bcc=bcc_emails,
-        )
-
-        with transaction.atomic():
-            message = InstructorMessage.objects.create(
-                instructor=None,
-                sent_by=sender_member,
-                class_offering=self.offering,
-                subject=self.cleaned_data["subject"],
-                body=self.cleaned_data["body"],
-                recipient_count=len(registrations),
-                bcc_self=bool(bcc_self),
-            )
-            InstructorMessageRecipient.objects.bulk_create(
-                [InstructorMessageRecipient(message=message, registration=r, email=r.email) for r in registrations]
-            )
-        return message
 
 
 class RegistrationMoveForm(forms.Form):

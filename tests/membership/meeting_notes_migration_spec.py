@@ -28,6 +28,12 @@ def _migrate(target: str):
     return executor.loader.project_state([(_APP, target)]).apps
 
 
+def _head() -> None:
+    """Every app back at its latest migration, so later specs see the real schema (and 0304's drops)."""
+    executor = MigrationExecutor(connection)
+    executor.migrate(executor.loader.graph.leaf_nodes())
+
+
 def _make_guild(apps, name: str):
     return apps.get_model(_APP, "Guild").objects.create(name=name, slug=name.lower().replace(" ", "-"))
 
@@ -88,7 +94,7 @@ def describe_migration_0112_migrate_meeting_notes():
             assert special.approved_by_id is None
             assert special.created_by_id is None
         finally:
-            _migrate(_AFTER)
+            _head()
 
     def it_copies_attachments_pointing_at_the_same_stored_files():
         try:
@@ -114,7 +120,7 @@ def describe_migration_0112_migrate_meeting_notes():
             assert rows[1].url == "https://docs.example/minutes"
             assert [row.sort_order for row in rows] == [1, 2]
         finally:
-            _migrate(_AFTER)
+            _head()
 
     def it_is_idempotent_and_a_re_run_creates_nothing():
         try:
@@ -130,7 +136,7 @@ def describe_migration_0112_migrate_meeting_notes():
 
             assert Meeting.objects.count() == before_count
         finally:
-            _migrate(_AFTER)
+            _head()
 
     def it_reverse_deletes_only_migrated_meetings_and_leaves_sources_untouched():
         try:
@@ -155,4 +161,4 @@ def describe_migration_0112_migrate_meeting_notes():
             source_attachments = apps.get_model(_APP, "GuildMeetingNoteAttachment").objects.filter(note_id=note.pk)
             assert source_attachments.count() == 1
         finally:
-            _migrate(_AFTER)
+            _head()

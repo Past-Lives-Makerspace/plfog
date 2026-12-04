@@ -16,7 +16,6 @@ from classes.templatetags.classes_tags import (
     recurrence_label,
     session_duration_words,
     session_time_range,
-    short_date_list,
     sort_header,
     spots_class,
     strip_date_suffix,
@@ -335,32 +334,6 @@ def describe_initials():
 
 
 # ---------------------------------------------------------------------------
-# classes_settings (simple_tag — requires DB)
-# ---------------------------------------------------------------------------
-
-
-pytestmark_db = pytest.mark.django_db
-
-
-def describe_classes_settings():
-    @pytest.mark.django_db
-    def it_returns_the_class_settings_singleton():
-        from classes.models import ClassSettings
-        from classes.templatetags.classes_tags import classes_settings
-
-        result = classes_settings()
-        assert isinstance(result, ClassSettings)
-
-    @pytest.mark.django_db
-    def it_returns_the_same_singleton_on_repeated_calls():
-        from classes.templatetags.classes_tags import classes_settings
-
-        first = classes_settings()
-        second = classes_settings()
-        assert first.pk == second.pk
-
-
-# ---------------------------------------------------------------------------
 # strip_date_suffix
 # ---------------------------------------------------------------------------
 
@@ -478,45 +451,6 @@ def describe_recurrence_label():
         sessions = [_session_at(4, 18, 30), _session_at(4, 18, 30)]
         result = recurrence_label(sessions)
         assert ":30" in result
-
-
-# ---------------------------------------------------------------------------
-# short_date_list
-# ---------------------------------------------------------------------------
-
-
-def describe_short_date_list():
-    def _session_at_date(year: int, month: int, day: int):
-        starts_at = datetime(year, month, day, 18, 0, tzinfo=dt_timezone.utc)
-        return SimpleNamespace(starts_at=starts_at)
-
-    def it_returns_empty_string_for_empty_list():
-        assert short_date_list([]) == ""
-
-    def it_formats_a_single_session():
-        result = short_date_list([_session_at_date(2025, 6, 7)])
-        assert "Jun" in result or "Jul" in result  # depends on localtime offset
-        assert result  # non-empty
-
-    def it_formats_two_sessions_comma_separated():
-        sessions = [_session_at_date(2025, 6, 7), _session_at_date(2025, 6, 14)]
-        result = short_date_list(sessions)
-        assert "," in result
-
-    def it_shows_at_most_three_dates_without_overflow_marker():
-        sessions = [_session_at_date(2025, 6, d) for d in (7, 14, 21)]
-        result = short_date_list(sessions)
-        assert "more" not in result
-
-    def it_appends_overflow_marker_for_more_than_three():
-        sessions = [_session_at_date(2025, 6, d) for d in (7, 14, 21, 28)]
-        result = short_date_list(sessions)
-        assert "+1 more" in result
-
-    def it_counts_overflow_correctly_for_five_sessions():
-        sessions = [_session_at_date(2025, 6, d) for d in (7, 14, 21, 28, 30)]
-        result = short_date_list(sessions)
-        assert "+2 more" in result
 
 
 # ---------------------------------------------------------------------------

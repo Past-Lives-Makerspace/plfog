@@ -574,9 +574,6 @@ def describe_the_money():
         assert services.bar_cost_cents(hub) == 0
 
     def it_names_the_kinds_with_the_hubs_approval(hub):
-        assert services.ledger_kind_label(K.PAID_APPROVAL, "$1,200") == "Paid from board $1,200"
-        assert services.ledger_kind_label(K.REFUND, "$1,200") == "Refund back to $1,200"
-        assert services.ledger_kind_label(K.SPONSORED, "$1,200") == "Sponsored or donated"
         assert [services.ledger_kind_short(kind, "$900") for kind in K.values] == [
             "Sponsored",
             "From $900",

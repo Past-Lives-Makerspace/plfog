@@ -92,14 +92,6 @@ def describe_class_overview_tab():
         # The per-class tab strip is present.
         assert reverse("classes:teach_class_registrations", kwargs={"pk": offering.pk}).encode() in resp.content
 
-    def it_no_longer_shows_the_inline_student_email_form(admin_user, client, db):
-        offering = ClassOfferingFactory()
-        RegistrationFactory(class_offering=offering)
-        client.force_login(admin_user)
-        resp = client.get(reverse("classes:teach_class_detail", kwargs={"pk": offering.pk}))
-        # The bulk-email POST form moved to the Registrations tab; Overview no longer posts to admin_class_email.
-        assert reverse("classes:teach_class_email", kwargs={"pk": offering.pk}).encode() not in resp.content
-
     def it_counts_only_confirmed_in_the_capacity_row(admin_user, client, db):
         offering = ClassOfferingFactory(capacity=1)
         RegistrationFactory(class_offering=offering, status=Registration.Status.CONFIRMED)

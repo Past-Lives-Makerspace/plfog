@@ -32,7 +32,7 @@ from core.events.discord_interactions import (
 if TYPE_CHECKING:
     from django.http import HttpRequest
 
-    from membership.models import Guild, Member
+    from membership.models import Member
 
 logger = logging.getLogger(__name__)
 
@@ -210,36 +210,6 @@ def _option_value(interaction: Interaction, name: str) -> object | None:
         if option.get("name") == name:
             return option.get("value")
     return None
-
-
-def resolve_guild(interaction: Interaction) -> Guild | None:
-    """The guild a guild-scoped command targets: explicit ``guild`` option beats channel.
-
-    1. An explicit ``guild`` option (its value = the guild's pk) wins outright.
-    2. Else the guild mapped to ``interaction.channel_id`` (channel auto-detect).
-    3. Neither → ``None`` (the caller shows the disambiguation reply, §5.6).
-    """
-    from membership.models import Guild
-
-    explicit = _option_value(interaction, "guild")
-    if explicit:
-        return Guild.objects.filter(pk=str(explicit)).first()
-    return Guild.objects.for_discord_channel(interaction.get("channel_id", ""))
-
-
-def guild_disambiguation_reply(member: Member | None) -> dict:
-    """The ephemeral "I couldn't tell which guild you mean" reply (§6 Reply E).
-
-    Lists the guilds the member belongs to so they can rerun the command in the right
-    channel or pass the ``guild`` option. Never a silent no-op.
-    """
-    guilds = [gm.guild for gm in member.guild_memberships.select_related("guild").all()] if member is not None else []
-    content = (
-        "I couldn't tell which guild you mean. Run this in your guild's Discord channel, or add the `guild` option."
-    )
-    if guilds:
-        content += "\n\nYou follow: " + ", ".join(g.name for g in guilds) + "."
-    return reply(content, ephemeral=True)
 
 
 # --- Dispatch -----------------------------------------------------------------

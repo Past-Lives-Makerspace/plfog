@@ -24,7 +24,7 @@ def ensure_user_has_member(sender: type, instance: Any, created: bool, **kwargs:
     After linking (or creating) a Member, also promotes any pre-signup
     ``MemberEmail`` staging rows for that member into
     ``allauth.account.EmailAddress`` so the user can log in via any of them.
-    See ``docs/superpowers/specs/2026-04-07-user-email-aliases-design.md``.
+    See the Email Model section of ``membership/AGENTS.md``.
 
     Gated on ``created=True``: every branch of this signal is only meaningful
     on the first save of a User. Re-running ``migrate_to_user`` on subsequent
@@ -188,15 +188,14 @@ def _log_vote_activity(sender: type, instance: VotePreference, created: bool, **
 def _connect_request_bell_clearing() -> None:
     """A staff request deleted unanswered stops asking in the bell (#894 part 3).
 
-    ``pre_delete`` fires for a single delete, a queryset delete and a cascade (a guild, a
-    meeting, a member going away), which no decision method sees.
+    ``pre_delete`` fires for a single delete, a queryset delete and a cascade (a guild or a
+    member going away), which no decision method sees.
     """
     from django.db.models.signals import pre_delete
 
     from core.signals import clear_request_bells_on_delete
     from membership.models import (
         CommunityEvent,
-        MeetingItemProposal,
         SpaceRequest,
         WikiPage,
         WikiReport,
@@ -205,7 +204,6 @@ def _connect_request_bell_clearing() -> None:
     for model in (
         SpaceRequest,
         CommunityEvent,
-        MeetingItemProposal,
         WikiReport,
         WikiPage,
     ):

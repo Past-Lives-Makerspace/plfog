@@ -672,9 +672,8 @@ STRUCTURAL_EMAILS: list[GalleryEmail] = [
         section="Guilds & Orientations",
         renderer=Renderer.SHELL_TEMPLATE,
         trigger_note=(
-            "Sent once in a person's life when they first become a guild lead or join a guild's staff, "
-            "or by welcome_existing_guild_staff for everyone already running a guild (#1076). Maps their "
-            "tools and the rule that guild business runs through the Member Portal."
+            "Sent once in a person's life when they first become a guild lead or join a guild's staff "
+            "(#1076). Maps their tools and the rule that guild business runs through the Member Portal."
         ),
         edit_pointer=_tpl("membership/emails", "guild_staff_welcome"),
         audience="The member just made a guild lead or staff member.",
@@ -1582,8 +1581,6 @@ _REGISTERED_INLINE_KINDS: dict[str, str] = {
 # trigger_kinds deliberately NOT carded, each with the reason.
 _INLINE_EMAIL_ALLOWLIST: dict[str, str] = {
     "classes.welcome_email_test": "identical body to the welcome card with a [Test] subject prefix",
-    "classes.instructor_message": "instructor free-text 'email the class' blast — author-written, no app copy",
-    "classes.admin_message": "admin free-text 'email the class' blast — author-written, no app copy",
     "release_email.test": "test-send of the release email to one admin — same copy as the release_update card",
     "announcement.test": "test-send of the announcement composer — same copy as the announcement card",
     "hub.beta_feedback": "member-authored free-text feedback forwarded to staff — no app copy to approve",

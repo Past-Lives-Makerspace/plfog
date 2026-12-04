@@ -1,6 +1,6 @@
 """Admin inline behavior for the MemberEmail staging table.
 
-See docs/superpowers/specs/2026-04-07-user-email-aliases-design.md.
+See the Email Model section of membership/AGENTS.md.
 """
 
 from __future__ import annotations

@@ -17,7 +17,7 @@ from django.utils import timezone
 
 from core.models import AutomationAction, SiteConfiguration
 from core.scheduled_jobs import Trigger, record_run
-from membership.discord_removal import RemovalPassError, process_removals, put_on_server, run_cleanup_list
+from membership.discord_removal import RemovalPassError, process_removals, put_on_server
 from membership.models import (
     DISCORD_CLEANUP_TEXT,
     DISCORD_REMOVAL_TASK_KEY,
@@ -478,20 +478,19 @@ def _kicked(**kwargs: object) -> DiscordRemoval:
     return removal
 
 
-def describe_cleanup_rows():
-    def it_queues_one_warned_today(monkeypatch):
-        monkeypatch.setattr("django.utils.timezone.localdate", lambda: date(2026, 10, 23))
-        removal = DiscordRemoval.objects.queue_for_cleanup("222", "ghost")
-        assert (removal.source, removal.warn_on, removal.member) == (
-            DiscordRemoval.Source.CLEANUP,
-            date(2026, 10, 23),
-            None,
-        )
-        action = AutomationAction.objects.get()
-        assert (action.subject, action.detail) == ("ghost", "On the one-time cleanup list.")
+def _cleanup_row() -> DiscordRemoval:
+    """A row from the one-time cleanup list (#898), whose command is gone; its rows stay."""
+    return DiscordRemoval.objects.create(
+        discord_user_id="222",
+        discord_username="ghost",
+        source=DiscordRemoval.Source.CLEANUP,
+        warn_on=timezone.localdate(),
+    )
 
+
+def describe_cleanup_rows():
     def it_uses_the_tickets_text_and_mentions_felix():
-        removal = DiscordRemoval.objects.queue_for_cleanup("222", "ghost")
+        removal = _cleanup_row()
         assert removal.warning_text() == DISCORD_CLEANUP_TEXT
         assert "<@150063478210691081>" in DISCORD_CLEANUP_TEXT
         assert removal.warning_mentions() == ("150063478210691081",)
@@ -503,7 +502,7 @@ def describe_cleanup_rows():
     @respx.mock
     def it_sends_the_mention_and_waits_three_days():
         post = _mock_dm()
-        removal = DiscordRemoval.objects.queue_for_cleanup("222", "ghost")
+        removal = _cleanup_row()
         now = _morning(date(2026, 10, 23))
         assert removal.send_warning(now) is True
         body = post.calls.last.request.read().decode()
@@ -764,46 +763,6 @@ def describe_put_on_server_member_role():
         respx.put(JOIN).mock(return_value=httpx.Response(204))
         respx.put(MEMBER_ROLE).mock(side_effect=httpx.ConnectError("no route"))
         assert put_on_server(MemberFactory(), "111", "t") is True
-
-
-def describe_run_cleanup_list():
-    IDS = {"ghost": "222", "active": "333", "queued": "444"}
-
-    def _setup() -> None:
-        MemberFactory(discord_user_id="333", status=Member.Status.ACTIVE)
-        DiscordRemoval.objects.queue_for_cleanup("444", "queued")
-        AutomationAction.objects.all().delete()
-
-    def it_reports_without_writing_on_a_dry_run():
-        _setup()
-        result = run_cleanup_list(["ghost", "active", "queued", "nobody"], IDS, dry_run=True)
-        assert result.lines == [
-            "ghost: would be warned and queued",
-            "active: connected to an active member",
-            "queued: already queued",
-            "nobody: nobody on the server has this username",
-        ]
-        assert DiscordRemoval.objects.count() == 1
-        assert not AutomationAction.objects.exists()
-
-    @respx.mock
-    def it_warns_and_queues_the_rest_and_records_the_skips():
-        _setup()
-        _mock_dm()
-        result = run_cleanup_list(["ghost", "active", "nobody"], IDS, dry_run=False)
-        assert result.failed == 0
-        assert result.lines[0].startswith("ghost: warned, removal due ")
-        row = DiscordRemoval.objects.get(discord_user_id="222")
-        assert (row.status, row.source, row.discord_username) == ("warned", "cleanup", "ghost")
-        skipped = AutomationAction.objects.filter(result=AutomationAction.Result.SKIPPED)
-        assert sorted(a.subject for a in skipped) == ["active", "nobody"]
-
-    @respx.mock
-    def it_counts_a_failed_dm_and_leaves_the_row_queued():
-        respx.post(DM_OPEN).mock(return_value=httpx.Response(500))
-        result = run_cleanup_list(["ghost"], IDS, dry_run=False)
-        assert (result.failed, result.lines) == (1, ["ghost: DM failed"])
-        assert DiscordRemoval.objects.get().status == DiscordRemoval.Status.QUEUED
 
 
 def describe_needs_discord_rejoin():
