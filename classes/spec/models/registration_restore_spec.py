@@ -182,39 +182,63 @@ def describe_restore_refusal():
                 registration.restore_refusal == "A refund for this signup failed. Retry or settle it before restoring."
             )
 
-        def it_refuses_while_an_on_time_self_cancel_refund_is_still_owed():
-            offering = _class(starts_in=timedelta(days=5))
-            registration = _paid_cancelled(offering, cancelled_at=timezone.now(), cancellation_reason="self-serve")
+        def _self_cancelled(offering: ClassOffering) -> Registration:
+            """A paid signup its registrant cancelled from their page; any refund task it queued has not run."""
+            registration = _paid_cancelled(
+                offering, status=Registration.Status.CONFIRMED, cancelled_at=None, cancellation_reason=""
+            )
+            with patch("core.tasks.enqueue_in_transaction"):
+                registration.cancel_by_registrant(actor=None)
+            return registration
+
+        def it_refuses_while_a_queued_self_cancel_refund_has_not_run():
+            registration = _self_cancelled(_class(starts_in=timedelta(days=5)))
             assert registration.self_cancel_refund_owed is True
             assert registration.restore_refusal == on_its_way
 
-        def it_owes_nothing_on_a_late_self_cancel():
-            registration = _paid_cancelled(
-                _class(starts_in=timedelta(hours=40)), cancelled_at=timezone.now(), cancellation_reason="self-serve"
-            )
+        def it_restores_a_self_serve_cancel_made_before_the_record_existed(staff):
+            registration = _paid_cancelled(_class(), cancellation_reason="self-serve", cancelled_at=timezone.now())
             assert registration.self_cancel_refund_owed is False
             assert registration.restore_refusal == ""
 
-        def it_owes_nothing_once_the_refund_has_gone_through():
-            registration = _refunded(_class(), cancellation_reason="self-serve")
+            registration.restore(actor=staff)
+
+            assert registration.status == Registration.Status.CONFIRMED
+            assert registration.amount_paid_cents == 37500
+            assert _restored_activity(registration).payload == {"charge": "kept"}
+
+        def it_owes_nothing_after_a_late_self_cancel_is_rescheduled():
+            offering = _class(starts_in=timedelta(hours=30))
+            registration = _self_cancelled(offering)
+            later = timezone.now() + timedelta(days=10)
+            offering.sessions.update(starts_at=later, ends_at=later + timedelta(hours=2))
+
+            assert registration.self_cancel_refund_owed is False
+            assert registration.restore_refusal == ""
+
+        def it_stops_owing_once_the_task_has_made_its_refund_row():
+            registration = _self_cancelled(_class())
+            PaymentRefund.objects.create(
+                registration=registration, amount_cents=37500, status=PaymentRefund.Status.PENDING
+            )
+            assert registration.self_cancel_refund_owed is False
+            assert registration.restore_refusal == on_its_way
+
+        def it_stops_owing_once_the_row_is_no_longer_cancelled():
+            registration = _self_cancelled(_class())
+            Registration.objects.filter(pk=registration.pk).update(status=Registration.Status.REFUNDED)
+            registration.refresh_from_db()
             assert registration.self_cancel_refund_owed is False
 
-        def it_owes_nothing_on_a_staff_cancel():
-            registration = _paid_cancelled(_class(), cancellation_reason="Moved to spring")
+        def it_reads_only_the_latest_cancel():
+            registration = _self_cancelled(_class())
+            PaymentRefund.objects.create(
+                registration=registration, amount_cents=10000, status=PaymentRefund.Status.SUCCEEDED
+            )
+            Registration.objects.filter(pk=registration.pk).update(status=Registration.Status.CONFIRMED)
+            registration.refresh_from_db()
+            registration.cancel(reason="Removed by staff")
             assert registration.self_cancel_refund_owed is False
-
-        def it_owes_nothing_on_an_unpaid_self_cancel():
-            registration = _cancelled(_class(), amount_paid_cents=6500, cancellation_reason="self-serve")
-            assert registration.self_cancel_refund_owed is False
-
-        def it_owes_nothing_without_a_recorded_cancel_time():
-            registration = _paid_cancelled(_class(), cancelled_at=None, cancellation_reason="self-serve")
-            assert registration.self_cancel_refund_owed is False
-
-        def it_owes_the_refund_on_a_class_with_no_dated_session():
-            offering = ClassOfferingFactory(status=ClassOffering.Status.PUBLISHED)
-            registration = _paid_cancelled(offering, cancellation_reason="self-serve")
-            assert registration.self_cancel_refund_owed is True
 
     def describe_when_the_waitlist_was_offered_the_seat():
         offered = "Someone on the waitlist was offered this spot. Restore once their time to claim it has passed."

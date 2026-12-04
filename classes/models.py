@@ -7586,7 +7586,7 @@ class Registration(models.Model):
 
         send_removal_notice(self, was_waitlisted=was_waitlisted)
 
-    def cancel(self, reason: str = "", actor: "User | None" = None) -> None:
+    def cancel(self, reason: str = "", actor: "User | None" = None, *, refund_queued: bool = False) -> None:
         """Cancel this registration and record who did it.
 
         ``actor`` is the authenticated user who triggered the cancellation —
@@ -7594,6 +7594,10 @@ class Registration(models.Model):
         page. It is threaded into the activity log so the audit feed shows a
         name rather than "System". ``None`` when no human acted (e.g. an
         automated path).
+
+        ``refund_queued`` records on the cancel's activity row that a refund was queued with it
+        (:meth:`cancel_by_registrant`, #1450), so :attr:`self_cancel_refund_owed` reads a fact
+        rather than inferring one from dates that a reschedule can move.
         """
         previously_held_a_spot = self.status in (self.Status.CONFIRMED, self.Status.PENDING)
         was_confirmed = self.status == self.Status.CONFIRMED
@@ -7609,7 +7613,10 @@ class Registration(models.Model):
             class_offering=self.class_offering,
             registration=self,
             actor=actor,
-            payload={"reason": reason} if reason else {},
+            payload={
+                **({"reason": reason} if reason else {}),
+                **({"refund_queued": True} if refund_queued else {}),
+            },
             # Only a confirmed seat's cancel reaches the site feed and the activity log (#1330): an
             # abandoned checkout, released here by the hold sweep, was never a registration.
             mirror=was_confirmed,
@@ -7833,18 +7840,22 @@ class Registration(models.Model):
 
     @property
     def self_cancel_refund_owed(self) -> bool:
-        """True while the refund an on-time self cancel queued has not resolved (#1450).
+        """True while a refund queued with this row's latest cancel has not started (#1450).
 
-        A self-serve cancel 48 hours or more before the first session queues a full refund; until it
-        succeeds the row stays CANCELLED with money left to refund. A PENDING or FAILED refund is
-        read from its own ledger row; this covers the queued task that has not run yet.
+        Read from the record :meth:`cancel_by_registrant` writes, never inferred: the latest
+        REGISTRATION_CANCELLED activity carries ``refund_queued``, the row is still CANCELLED, and no
+        refund row (any status) has been made since. Once the task runs, its PENDING, FAILED or
+        SUCCEEDED ledger row speaks for the refund. A cancel from before this record existed, or a
+        late one, has no flag, so a reschedule can never turn it into "owed".
         """
-        if self.status != self.Status.CANCELLED or self.cancellation_reason != "self-serve":
+        if self.status != self.Status.CANCELLED:
             return False
-        if not self.refund_payment_intent_id or self.refundable_cents <= 0 or self.cancelled_at is None:
+        cancel = (
+            self.activity.filter(kind=CmsActivity.Kind.REGISTRATION_CANCELLED).order_by("-created_at", "-pk").first()
+        )
+        if cancel is None or "refund_queued" not in cancel.payload:
             return False
-        starts = self.class_offering.earliest_session_at
-        return starts is None or starts - self.cancelled_at >= SELF_CANCEL_REFUND_NOTICE
+        return not self.refunds.filter(created_at__gte=cancel.created_at).exists()
 
     def cancel_by_registrant(self, actor: "User | None") -> int:
         """The registrant cancels their own signup; 48 hours or more ahead, what they paid comes back.
@@ -7868,7 +7879,7 @@ class Registration(models.Model):
             raise RegistrationStateError("This registration is already cancelled.")
         refund_cents = self.self_cancel_refund_cents
         with transaction.atomic():
-            self.cancel(reason="self-serve", actor=actor)
+            self.cancel(reason="self-serve", actor=actor, refund_queued=bool(refund_cents))
             if refund_cents:
                 enqueue_in_transaction(refund_self_cancelled_payment, self.pk)
         return refund_cents

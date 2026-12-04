@@ -19,7 +19,7 @@ from billing.exceptions import RefundError
 from billing.models import PaymentRefund
 from classes.exceptions import RegistrationStateError
 from classes.factories import ClassOfferingFactory, ClassSessionFactory, RegistrationFactory
-from classes.models import ClassOffering, Registration
+from classes.models import ClassOffering, CmsActivity, Registration
 from classes.tasks import SELF_CANCEL_REFUND_REASON, refund_self_cancelled_payment
 
 pytestmark = pytest.mark.django_db
@@ -113,6 +113,19 @@ def describe_cancel_by_registrant():
         with patch("core.tasks.enqueue_in_transaction") as enqueue:
             registration.cancel_by_registrant(actor=None)
         enqueue.assert_called_once_with(refund_self_cancelled_payment, registration.pk)
+
+    def it_records_on_the_cancel_that_a_refund_was_queued(mock_create):
+        registration = _paid(_class_starting_in(timedelta(days=3)))
+        with patch("core.tasks.enqueue_in_transaction"):
+            registration.cancel_by_registrant(actor=None)
+        cancel = CmsActivity.objects.get(kind=CmsActivity.Kind.REGISTRATION_CANCELLED, registration=registration)
+        assert cancel.payload == {"reason": "self-serve", "refund_queued": True}
+
+    def it_records_no_refund_on_a_late_cancel(mock_create):
+        registration = _paid(_class_starting_in(timedelta(hours=20)))
+        registration.cancel_by_registrant(actor=None)
+        cancel = CmsActivity.objects.get(kind=CmsActivity.Kind.REGISTRATION_CANCELLED, registration=registration)
+        assert cancel.payload == {"reason": "self-serve"}
 
     def it_cancels_inside_48_hours_and_refunds_nothing(mock_create):
         registration = _paid(_class_starting_in(timedelta(hours=20)))
