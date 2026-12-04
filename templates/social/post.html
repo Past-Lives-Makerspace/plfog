@@ -93,7 +93,7 @@ tab, tabs, instagram_handle.
                 <ol class="pl-social-files-list">
                     {% for slide in card.slides %}
                     <li>
-                        <span class="pl-social-files-list__name">{{ slide.asset.original_name }}</span>
+                        <span class="pl-social-files-list__name"><span class="pl-social-files-list__order">{{ forloop.counter }}.</span> {{ slide.asset.original_name }}</span>
                         <span class="pl-social-files-list__size">{{ slide.asset.size_bytes|filesizeformat }}</span>
                         <a href="{% url 'social:download' slide.asset.pk %}" class="pl-btn pl-btn--secondary pl-btn--sm" hx-boost="false" data-pl-download data-social-download="{{ slide.asset.pk }}">Download</a>
                     </li>
@@ -119,7 +119,7 @@ tab, tabs, instagram_handle.
 
             <section class="pl-social-panel" x-data="{ copied: false }" data-social-copy>
                 <h2 class="pl-social-panel__title">Caption</h2>
-                <textarea class="pl-social-copy__text" x-ref="text" readonly rows="6" aria-label="Caption to copy">{{ submission.caption_to_copy }}</textarea>
+                <textarea class="pl-input pl-social-copy__text" x-ref="text" readonly rows="6" aria-label="Caption to copy">{{ submission.caption_to_copy }}</textarea>
                 <button type="button" class="pl-btn pl-btn--primary pl-btn--sm" @click="$refs.text.select(); window.isSecureContext && navigator.clipboard ? navigator.clipboard.writeText($refs.text.value) : document.execCommand('copy'); copied = true" x-text="copied ? 'Copied!' : 'Copy Caption'" data-social-copy-button>Copy Caption</button>
             </section>
 
@@ -142,7 +142,7 @@ tab, tabs, instagram_handle.
                     {% csrf_token %}
                     <label for="pl-social-day" class="pl-form-label">Post On</label>
                     <div class="pl-social-schedule__row">
-                        <input type="date" id="pl-social-day" name="day" value="{{ submission.scheduled_for|date:'Y-m-d' }}" min="{{ today|date:'Y-m-d' }}" required>
+                        <input class="pl-input" type="date" id="pl-social-day" name="day" value="{{ submission.scheduled_for|date:'Y-m-d' }}" min="{{ today|date:'Y-m-d' }}" required>
                         <button type="submit" class="pl-btn pl-btn--secondary pl-btn--sm">Move</button>
                     </div>
                 </form>

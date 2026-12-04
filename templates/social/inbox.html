@@ -75,7 +75,7 @@ Context: change_requests (PostCards), cards (each {card, caption_form}), boost_f
                 {% csrf_token %}
                 <label for="pl-social-day-{{ submission.pk }}" class="pl-form-label">Post On</label>
                 <div class="pl-social-schedule__row">
-                    <input type="date" id="pl-social-day-{{ submission.pk }}" name="day" min="{{ today|date:'Y-m-d' }}" required>
+                    <input class="pl-input" type="date" id="pl-social-day-{{ submission.pk }}" name="day" min="{{ today|date:'Y-m-d' }}" required>
                     <button type="submit" class="pl-btn pl-btn--primary pl-btn--sm">Schedule</button>
                 </div>
                 <details class="pl-social-edit pl-social-boost-fields" data-social-boost-fields>

@@ -597,8 +597,9 @@
 }
 
 .pl-social-files-list {
+    list-style: none;
     margin: 0 0 0.75rem;
-    padding-left: 1.5rem;
+    padding-left: 0;
     display: flex;
     flex-direction: column;
     gap: 0.5rem;
@@ -667,12 +668,6 @@
     grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
     gap: 0.5rem 0.75rem;
     margin-bottom: 0.75rem;
-}
-
-.pl-social-boost-grid input {
-    display: block;
-    width: 100%;
-    margin-top: 0.25rem;
 }
 
 .pl-social-boost-fields {
@@ -770,4 +765,13 @@
 
 .pl-social-mine {
     margin-top: 2rem;
+}
+
+.pl-social-files-list__order {
+    font-weight: 600;
+    color: var(--hub-text-muted);
+}
+
+.pl-social-boost-grid .pl-input {
+    margin-top: 0.25rem;
 }
