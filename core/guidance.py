@@ -818,6 +818,17 @@ _GUIDANCE_LIST = (
         ),
     ),
     Guidance(
+        key="tours.add-tour",
+        title="Add a Tour",
+        url_name="tours:upcoming",
+        target="tours.add-tour",
+        steps=(
+            "Press Tours in the sidebar. On Upcoming, press + Add a Tour.",
+            "Type the visitor's name and an email or a phone, then the date, start time and how many people.",
+            "Press Save. A tour still to come goes on Upcoming, and a visitor who gave an email gets the confirmation with a calendar invite. One you already gave goes on Past to mark.",
+        ),
+    ),
+    Guidance(
         key="tours.give",
         title="Give Tours",
         url_name="tours:give",
