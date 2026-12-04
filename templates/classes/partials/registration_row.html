@@ -8,7 +8,7 @@ Context:
   can_manage                  — the viewer may act on this row (all four tabs pass True)
   viewer_has_refund_authority — fog-admin or REFUNDS holder (refund buttons)
 {% endcomment %}
-<tr id="reg-row-{{ reg.pk }}"{% if reg.status == 'cancelled' or reg.status == 'refunded' %} style="opacity:0.5;"{% endif %}>
+<tr id="reg-row-{{ reg.pk }}"{% if reg.status == 'cancelled' or reg.status == 'refunded' %} class="pl-row--inactive"{% endif %}>
     <td>
         <a href="{% url 'classes:admin_registration_detail' pk=reg.pk %}">{{ reg.first_name }} {{ reg.last_name }}</a>
         {% if reg.pronouns %} <span style="color:var(--hub-text-muted); font-size:0.8rem;">({{ reg.pronouns }})</span>{% endif %}
@@ -42,7 +42,7 @@ Context:
     </td>
     <td>{{ reg.registered_at|date:"M j, Y" }}</td>
     {% if can_manage or viewer_has_refund_authority %}
-    <td>
+    <td class="pl-row-menu-cell">
         {% include "components/row_actions.html" with menu_include="classes/partials/registration_row_menu.html" menu_label="Actions for "|add:reg.first_name|add:" "|add:reg.last_name %}
     </td>
     {% endif %}

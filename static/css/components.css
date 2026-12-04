@@ -110,6 +110,15 @@ body:has(.pl-modal-backdrop:not([style*="display: none"])) :is(.hub-feedback-fab
     flex: 1;
 }
 
+/* Opt-in: two long labelled choices wrap onto full-width rows rather than overflow a small
+   modal (the roster's Restore choice, #1450). */
+.pl-modal__actions--wrap {
+    flex-wrap: wrap;
+}
+.pl-modal__actions--wrap .pl-btn {
+    flex: 1 1 auto;
+}
+
 /* First-login welcome modal (nudges profile setup) */
 .pl-welcome-modal__lead {
     margin: 0;
@@ -1785,6 +1794,13 @@ select[multiple] option:checked {
 [data-theme="light"] .pl-row-menu__trigger:hover,
 [data-theme="light"] .pl-row-menu__trigger:focus-visible {
     background-color: rgba(0, 0, 0, 0.06);
+}
+
+/* A cancelled or refunded roster row reads as inactive. The cells are dimmed, never the row
+   and never the actions cell: opacity on an ancestor makes a stacking context, which pinned the
+   open menu under the rows after it (#1450). */
+.pl-row--inactive > td:not(.pl-row-menu-cell) {
+    opacity: 0.5;
 }
 
 .pl-row-menu__menu {

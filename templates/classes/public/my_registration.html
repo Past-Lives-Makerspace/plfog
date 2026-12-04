@@ -96,10 +96,11 @@
         </div>
 
         {% if can_self_cancel %}
-          <form method="post" action="{% url 'classes:my_registration_cancel' token=registration.self_serve_token %}" style="margin-top:18px" onsubmit="return confirm('Cancel your registration?{% if registration.self_cancel_refund_cents %} You\'ll be refunded {{ registration.self_cancel_refund_cents|cents_as_dollars }}.{% elif registration.stripe_payment_id and registration.self_cancel_is_late %} Cancelling within 48 hours of class is not refunded.{% endif %} You can re-register if spots are still available.')">
+          {# hx-boost="false": a boosted submit ignores onsubmit's answer, so Cancel on the dialog would still cancel (#1450). #}
+          <form method="post" action="{% url 'classes:my_registration_cancel' token=registration.self_serve_token %}" hx-boost="false" data-self-cancel-form style="margin-top:18px" onsubmit="return confirm('Cancel your registration?{% if registration.self_cancel_refund_cents %} You\'ll be refunded {{ registration.self_cancel_refund_cents|cents_as_dollars }}.{% elif registration.stripe_payment_id and registration.self_cancel_is_late %} Cancelling within 48 hours of class is not refunded.{% endif %} You can re-register if spots are still available.')">
             {% csrf_token %}
             <button type="submit" class="hub-btn hub-btn--sm hub-btn--danger">Cancel my registration</button>
-            <div style="font-size:11px;color:var(--text3);margin-top:6px">Refunds for paid registrations are handled by an admin — email info@pastlives.space.</div>
+            {% if registration.self_cancel_refund_cents %}<div style="font-size:11px;color:var(--text3);margin-top:6px" data-self-cancel-refund>If you cancel, you'll be refunded {{ registration.self_cancel_refund_cents|cents_as_dollars }}.</div>{% elif registration.stripe_payment_id and registration.self_cancel_is_late %}<div style="font-size:11px;color:var(--text3);margin-top:6px" data-self-cancel-refund>Cancelling within 48 hours of class is not refunded.</div>{% endif %}
           </form>
         {% endif %}
       </div>

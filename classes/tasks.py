@@ -178,10 +178,14 @@ def refund_cancelled_class_payment(registration_id: int) -> None:
 def refund_self_cancelled_payment(registration_id: int) -> None:
     """Refund what is left of a registrant's payment after they cancelled 48 or more hours ahead (#1450).
 
-    Queued by :meth:`Registration.cancel_by_registrant`. Skip rules and failure handling:
-    :func:`_refund_what_is_left`, the same as a cancelled class's refund.
+    Queued by :meth:`Registration.cancel_by_registrant`. Skips a row that is no longer CANCELLED
+    when it runs: staff may have restored it, and a refund landing on a confirmed seat would flip
+    it back to REFUNDED. Otherwise the skip rules and failure handling are
+    :func:`_refund_what_is_left`'s, the same as a cancelled class's refund.
     """
     registration = Registration.objects.select_related("class_offering").get(pk=registration_id)
+    if registration.status != Registration.Status.CANCELLED:
+        return
     _refund_what_is_left(registration, reason=SELF_CANCEL_REFUND_REASON)
 
 

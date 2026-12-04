@@ -137,6 +137,14 @@ def describe_cancel_by_registrant():
 
 
 def describe_refund_self_cancelled_payment():
+    def it_skips_a_row_staff_restored_before_it_ran(mock_create):
+        registration = _paid(_class_starting_in(timedelta(days=3)), status=Registration.Status.CONFIRMED)
+        refund_self_cancelled_payment.call(registration.pk)
+        mock_create.assert_not_called()
+        registration.refresh_from_db()
+        assert registration.status == Registration.Status.CONFIRMED
+        assert not registration.refunds.exists()
+
     def it_skips_a_signup_with_nothing_left_to_refund(mock_create):
         registration = _paid(_class_starting_in(timedelta(days=3)), status=Registration.Status.CANCELLED)
         PaymentRefund.objects.create(

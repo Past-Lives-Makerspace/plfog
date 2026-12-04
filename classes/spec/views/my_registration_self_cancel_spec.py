@@ -77,6 +77,31 @@ def describe_self_cancel_confirm_copy():
         assert "Cancel your registration? You can re-register if spots are still available." in html
 
 
+def describe_line_under_the_cancel_button():
+    def _line(html: str) -> str:
+        start = html.find("data-self-cancel-refund>")
+        return "" if start == -1 else html[start + len("data-self-cancel-refund>") : html.index("</div>", start)]
+
+    def it_says_the_refund_48_hours_or_more_ahead(client):
+        html = _page(client, _signup(timedelta(days=3)))
+        assert _line(html) == "If you cancel, you'll be refunded $375.00."
+        assert "handled by an admin" not in html
+
+    def it_says_a_late_cancel_is_not_refunded(client):
+        html = _page(client, _signup(timedelta(hours=30)))
+        assert _line(html) == LATE
+        assert "handled by an admin" not in html
+
+    def it_says_nothing_on_an_unpaid_signup(client):
+        html = _page(client, _signup(timedelta(hours=30), stripe_payment_id="", amount_paid_cents=6500))
+        assert _line(html) == ""
+        assert "handled by an admin" not in html
+
+    def it_keeps_the_cancel_form_out_of_htmx_boost_so_the_dialog_decides(client):
+        html = _page(client, _signup(timedelta(days=3)))
+        assert 'hx-boost="false" data-self-cancel-form' in html
+
+
 def describe_my_registration_cancel():
     def it_cancels_and_refunds_48_hours_or_more_ahead(client, mock_create, django_capture_on_commit_callbacks):
         registration = _signup(timedelta(days=3))

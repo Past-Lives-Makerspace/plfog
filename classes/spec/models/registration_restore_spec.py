@@ -25,6 +25,7 @@ from classes.factories import (
 )
 from classes.models import (
     ClassOffering,
+    ClassSettings,
     CmsActivity,
     Registration,
     RegistrationAnswer,
@@ -53,7 +54,8 @@ def _cancelled(offering: ClassOffering, **overrides: Any) -> Registration:
         "first_name": "Rae",
         "email": f"rae-{next(_serial)}@example.com",
         "cancelled_at": timezone.now(),
-        "cancellation_reason": "self-serve",
+        # A staff cancel: an on-time self-serve one owes a refund, which refuses a Restore.
+        "cancellation_reason": "Removed by staff",
     }
     defaults.update(overrides)
     return RegistrationFactory(**defaults)
@@ -160,6 +162,98 @@ def describe_restore_refusal():
         registration = _cancelled(offering, email="twice@example.com")
         RegistrationFactory(class_offering=offering, email="twice@example.com", status=Registration.Status.CONFIRMED)
         assert registration.restore_refusal == "Rae already has a signup for this class."
+
+    def describe_when_a_refund_is_in_flight():
+        on_its_way = "A refund for this signup is still on its way. Restore once it has gone through."
+
+        def it_refuses_while_a_refund_is_pending_at_stripe():
+            registration = _paid_cancelled(_class())
+            PaymentRefund.objects.create(
+                registration=registration, amount_cents=37500, status=PaymentRefund.Status.PENDING
+            )
+            assert registration.restore_refusal == on_its_way
+
+        def it_refuses_while_a_refund_has_failed():
+            registration = _paid_cancelled(_class())
+            PaymentRefund.objects.create(
+                registration=registration, amount_cents=37500, status=PaymentRefund.Status.FAILED
+            )
+            assert (
+                registration.restore_refusal == "A refund for this signup failed. Retry or settle it before restoring."
+            )
+
+        def it_refuses_while_an_on_time_self_cancel_refund_is_still_owed():
+            offering = _class(starts_in=timedelta(days=5))
+            registration = _paid_cancelled(offering, cancelled_at=timezone.now(), cancellation_reason="self-serve")
+            assert registration.self_cancel_refund_owed is True
+            assert registration.restore_refusal == on_its_way
+
+        def it_owes_nothing_on_a_late_self_cancel():
+            registration = _paid_cancelled(
+                _class(starts_in=timedelta(hours=40)), cancelled_at=timezone.now(), cancellation_reason="self-serve"
+            )
+            assert registration.self_cancel_refund_owed is False
+            assert registration.restore_refusal == ""
+
+        def it_owes_nothing_once_the_refund_has_gone_through():
+            registration = _refunded(_class(), cancellation_reason="self-serve")
+            assert registration.self_cancel_refund_owed is False
+
+        def it_owes_nothing_on_a_staff_cancel():
+            registration = _paid_cancelled(_class(), cancellation_reason="Moved to spring")
+            assert registration.self_cancel_refund_owed is False
+
+        def it_owes_nothing_on_an_unpaid_self_cancel():
+            registration = _cancelled(_class(), amount_paid_cents=6500, cancellation_reason="self-serve")
+            assert registration.self_cancel_refund_owed is False
+
+        def it_owes_nothing_without_a_recorded_cancel_time():
+            registration = _paid_cancelled(_class(), cancelled_at=None, cancellation_reason="self-serve")
+            assert registration.self_cancel_refund_owed is False
+
+        def it_owes_the_refund_on_a_class_with_no_dated_session():
+            offering = ClassOfferingFactory(status=ClassOffering.Status.PUBLISHED)
+            registration = _paid_cancelled(offering, cancellation_reason="self-serve")
+            assert registration.self_cancel_refund_owed is True
+
+    def describe_when_the_waitlist_was_offered_the_seat():
+        offered = "Someone on the waitlist was offered this spot. Restore once their time to claim it has passed."
+
+        def _notified(offering: ClassOffering, hours_ago: float) -> Registration:
+            return RegistrationFactory(
+                class_offering=offering,
+                status=Registration.Status.WAITLISTED,
+                waitlist_notified_at=timezone.now() - timedelta(hours=hours_ago),
+            )
+
+        def it_refuses_while_open_claims_cover_the_free_seats():
+            offering = _class(capacity=2)
+            RegistrationFactory(class_offering=offering, status=Registration.Status.CONFIRMED)
+            _notified(offering, hours_ago=1)
+            registration = _paid_cancelled(offering, cancellation_reason="staff")
+            assert registration.restore_refusal == offered
+
+        def it_allows_when_there_are_more_free_seats_than_open_claims():
+            offering = _class(capacity=3)
+            _notified(offering, hours_ago=1)
+            registration = _paid_cancelled(offering, cancellation_reason="staff")
+            assert registration.restore_refusal == ""
+
+        def it_allows_once_the_claim_window_has_passed():
+            settings = ClassSettings.load()
+            settings.waitlist_claim_window_hours = 24
+            settings.save()
+            offering = _class(capacity=1)
+            _notified(offering, hours_ago=30)
+            registration = _paid_cancelled(offering, cancellation_reason="staff")
+            assert offering.outstanding_waitlist_claims() == 0
+            assert registration.restore_refusal == ""
+
+        def it_ignores_a_waitlister_never_notified():
+            offering = _class(capacity=1)
+            RegistrationFactory(class_offering=offering, status=Registration.Status.WAITLISTED)
+            registration = _paid_cancelled(offering, cancellation_reason="staff")
+            assert registration.restore_refusal == ""
 
 
 def describe_restore():

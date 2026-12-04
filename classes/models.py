@@ -3770,6 +3770,17 @@ class ClassOffering(HeroCropMixin, models.Model):
             .values_list("email", flat=True)
         )
 
+    def outstanding_waitlist_claims(self) -> int:
+        """Waitlisted people emailed a claim link whose time to claim has not run out (#1450).
+
+        Each holds a promise of a freed seat for ``ClassSettings.waitlist_claim_window_hours``,
+        though the seat itself is not held; a staff Restore must not take it from them.
+        """
+        window = timedelta(hours=ClassSettings.load().waitlist_claim_window_hours)
+        return self.registrations.filter(
+            status=Registration.Status.WAITLISTED, waitlist_notified_at__gte=timezone.now() - window
+        ).count()
+
     def promote_next_from_waitlist(self) -> "Registration | None":
         """Notify the next waitlisted person when a confirmed spot opens.
 
@@ -7820,6 +7831,21 @@ class Registration(models.Model):
             return 0
         return max(0, self.refundable_cents)
 
+    @property
+    def self_cancel_refund_owed(self) -> bool:
+        """True while the refund an on-time self cancel queued has not resolved (#1450).
+
+        A self-serve cancel 48 hours or more before the first session queues a full refund; until it
+        succeeds the row stays CANCELLED with money left to refund. A PENDING or FAILED refund is
+        read from its own ledger row; this covers the queued task that has not run yet.
+        """
+        if self.status != self.Status.CANCELLED or self.cancellation_reason != "self-serve":
+            return False
+        if not self.refund_payment_intent_id or self.refundable_cents <= 0 or self.cancelled_at is None:
+            return False
+        starts = self.class_offering.earliest_session_at
+        return starts is None or starts - self.cancelled_at >= SELF_CANCEL_REFUND_NOTICE
+
     def cancel_by_registrant(self, actor: "User | None") -> int:
         """The registrant cancels their own signup; 48 hours or more ahead, what they paid comes back.
 
@@ -7879,7 +7905,13 @@ class Registration(models.Model):
 
     @property
     def restore_refusal(self) -> str:
-        """Why staff cannot Restore this registration now, or ``""`` when they can."""
+        """Why staff cannot Restore this registration now, or ``""`` when they can.
+
+        A refund still owed, PENDING or FAILED refuses: landing on a restored seat, its full-refund
+        bookkeeping would flip the person back to REFUNDED and free their seat.
+        """
+        from billing.models import PaymentRefund
+
         offering = self.class_offering
         if not self.can_offer_restore:
             return "Only a cancelled or refunded signup made on this site can be restored."
@@ -7887,10 +7919,17 @@ class Registration(models.Model):
             return "This class is cancelled."
         if offering.flexible_window_ended if offering.is_flexible else offering.has_started:
             return "This class has already started."
-        if offering.spots_remaining == 0:
+        spots = offering.spots_remaining
+        if spots == 0:
             return "This class has no seat left."
+        if spots is not None and offering.outstanding_waitlist_claims() >= spots:
+            return "Someone on the waitlist was offered this spot. Restore once their time to claim it has passed."
         if offering.live_registration_for_email(self.email):
             return f"{self.first_name} already has a signup for this class."
+        if self.self_cancel_refund_owed or any(r.status == PaymentRefund.Status.PENDING for r in self.refunds.all()):
+            return "A refund for this signup is still on its way. Restore once it has gone through."
+        if self.refund_state == "failed":
+            return "A refund for this signup failed. Retry or settle it before restoring."
         return ""
 
     def restore(self, actor: "User | None", charge: RegistrationRestoreCharge | None = None) -> "Registration":

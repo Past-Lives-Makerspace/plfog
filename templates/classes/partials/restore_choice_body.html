@@ -1,7 +1,7 @@
 {% load classes_tags %}
 {# Restore choice for a signup whose money was refunded or never paid (#1450); body of components/modal.html. Context: reg. #}
 <p>{% if reg.amount_refunded_cents %}{{ reg.first_name }} was refunded {{ reg.amount_refunded_cents|cents_as_dollars }}.{% else %}{{ reg.first_name }} never paid for this signup.{% endif %} Send a payment link to hold their seat with {{ reg.restore_price_cents|cents_as_dollars }} due, or confirm them with no charge and email their confirmation.</p>
-<form method="post" action="{% url 'classes:registration_restore' reg.pk %}" class="pl-modal__actions" data-restore-choice="{{ reg.pk }}">
+<form method="post" action="{% url 'classes:registration_restore' reg.pk %}" class="pl-modal__actions pl-modal__actions--wrap" data-restore-choice="{{ reg.pk }}">
     {% csrf_token %}
     <button type="submit" name="charge" value="no_charge" class="pl-btn pl-btn--secondary">Confirm with No Charge</button>
     <button type="submit" name="charge" value="payment_link" class="pl-btn pl-btn--primary">Send Payment Link</button>
