@@ -132,7 +132,7 @@ def describe_give_tours():
         # #1451: Become a Tour Guide grants Limited, which has no tour hours; the first step says what they do.
         content = signed_in(plain).get(GIVE).content.decode()
         first = content.split('data-tutorial-step="1"')[1].split('data-tutorial-step="2"')[0]
-        assert "Getting Started" in first and "walk ins" in first and "friends and family" in first
+        assert "Getting Started" in first and "friends and family" in first and "Full Tour Guides" in first
         assert "On My Hours" not in first and "Every Week" not in first
         assert "<strong>Set your hours.</strong>" not in content
         assert "press Become a Tour Guide and set your hours" not in content

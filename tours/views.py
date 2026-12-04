@@ -374,8 +374,7 @@ GIVE_TOURS_TUTORIAL = (
     TutorialStep(
         "Getting Started",
         (
-            "You start by giving tours to people who are already here: friends and family you bring, and walk ins "
-            "who pick you at the lobby kiosk.",
+            "You start by giving tours to friends and family you bring to Past Lives.",
             "Every tour shows on the Upcoming tab of the Tours page, with Notes the guides share.",
             "Tours visitors book online go to Full Tour Guides, who set tour hours. An admin can make you one later.",
             "The Calendar tab shows every Full Tour Guide's hours and the days nobody covers yet.",
