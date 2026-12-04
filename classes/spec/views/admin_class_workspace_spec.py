@@ -10,7 +10,7 @@ from __future__ import annotations
 from django.urls import reverse
 
 from classes.factories import ClassOfferingFactory, DiscountCodeFactory, RegistrationFactory
-from classes.models import Registration
+from classes.models import DiscountCode, Registration
 
 
 def describe_class_registrations_tab():
@@ -129,4 +129,8 @@ def describe_class_scoped_discount_code_create():
             {"code": "BACK10", "discount_pct": 10, "is_active": "on"},
         )
         assert resp.status_code == 302
-        assert resp["Location"] == reverse("classes:teach_class_discount_codes", kwargs={"pk": offering.pk})
+        made = DiscountCode.objects.get(code="BACK10")
+        assert (
+            resp["Location"]
+            == f"{reverse('classes:teach_class_discount_codes', kwargs={'pk': offering.pk})}?made={made.pk}"
+        )

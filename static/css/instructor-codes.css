@@ -155,3 +155,88 @@
     gap: 0.5rem;
     margin: 1.5rem 0 0;
 }
+
+/* Your Codes scrolls sideways on a phone, so its row actions stay reachable (#1452). */
+.pl-instructor-codes__scroll {
+    overflow-x: auto;
+}
+
+/* QR & Flyer (#1452): a live code's dialog of the published classes it works on
+   (classes/_components/qr_flyer_menu.html), or the action disabled with its reason. */
+.pl-qr-flyer__cell {
+    text-align: right;
+    white-space: nowrap;
+}
+
+.pl-qr-flyer--none {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.pl-qr-flyer__reason {
+    color: var(--hub-text-muted);
+    font-size: 0.8125rem;
+    white-space: normal;
+}
+
+.pl-qr-flyer__lead {
+    margin: 0 0 0.75rem;
+    color: var(--hub-text-muted);
+    font-size: 0.9rem;
+    white-space: normal;
+}
+
+.pl-qr-flyer__list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.pl-qr-flyer__item {
+    display: block;
+    padding: 0.75rem 0.875rem;
+    border: 1px solid var(--hub-border-strong);
+    border-radius: 8px;
+    color: var(--hub-text);
+    text-align: left;
+    text-decoration: none;
+    white-space: normal;
+}
+
+.pl-qr-flyer__item:hover,
+.pl-qr-flyer__item:focus-visible {
+    border-color: var(--color-tuscan-yellow);
+    color: var(--hub-text);
+    text-decoration: none;
+}
+
+.pl-qr-flyer__name {
+    display: block;
+    font-weight: 600;
+}
+
+.pl-qr-flyer__when {
+    display: block;
+    margin-top: 2px;
+    color: var(--hub-text-muted);
+    font-size: 0.8125rem;
+}
+
+/* After New Code saves a live code: one line offering a QR or flyer with it. */
+.pl-code-made {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.75rem;
+    margin: 0 0 1.25rem;
+    padding: 0.875rem 1.125rem;
+    background: var(--hub-surface);
+    border: 1px solid var(--hub-border-strong);
+    border-left: 4px solid var(--hub-success, #4caf50);
+    border-radius: 10px;
+    color: var(--hub-text);
+}

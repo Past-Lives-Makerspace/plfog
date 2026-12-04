@@ -1,0 +1,8 @@
+{% load classes_tags %}
+{# The QR & Flyer dialog's body (#1452): one link per published class the code works on. #}
+<p class="pl-qr-flyer__lead">Pick a class. Its Share &amp; Print opens with {{ code.code }} picked.</p>
+<ul class="pl-qr-flyer__list" role="list">
+  {% for run, url in items %}
+  <li><a class="pl-qr-flyer__item" href="{{ url }}" data-qr-flyer-class="{{ run.pk }}"><span class="pl-qr-flyer__name">{{ run.title }}</span>{% with ses=run.sessions.all|upcoming_sessions %}{% if ses %}<span class="pl-qr-flyer__when">{{ ses|session_date_range }}</span>{% endif %}{% endwith %}</a></li>
+  {% endfor %}
+</ul>
