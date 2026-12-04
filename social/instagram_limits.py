@@ -1,4 +1,4 @@
-"""What Instagram accepts, as the one place the Social tab reads it from (#1457).
+"""What Instagram accepts, as the one place the Social Media tab reads it from (#1457).
 
 Every number here is Instagram's own, from Meta's publishing docs (checked 2026-12-04):
 https://developers.facebook.com/docs/instagram-platform/content-publishing/ and the IG user

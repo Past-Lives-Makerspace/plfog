@@ -1,4 +1,4 @@
-"""The Social tab's content library (#1457).
+"""The Social Media tab's content library (#1457).
 
 A :class:`Submission` is one thing a member wants posted: the files and the copy that go
 with them. Its :class:`Asset` rows are the files, in carousel order, each uploaded by the

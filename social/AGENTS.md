@@ -1,4 +1,4 @@
-# social: the Social tab (#1457)
+# social: the Social Media tab (#1457)
 
 PLM's content library for its social accounts. Any member sends in photos, videos and post copy;
 the Social Media Managers turn them into posts, which a person shares to Instagram by hand for now.

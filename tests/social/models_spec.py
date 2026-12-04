@@ -1,4 +1,4 @@
-"""The Social tab's submissions and their files (#1457)."""
+"""The Social Media tab's submissions and their files (#1457)."""
 
 from __future__ import annotations
 

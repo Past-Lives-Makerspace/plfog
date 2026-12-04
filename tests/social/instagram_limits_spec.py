@@ -1,4 +1,4 @@
-"""Instagram's limits as the Social tab enforces them (#1457)."""
+"""Instagram's limits as the Social Media tab enforces them (#1457)."""
 
 from __future__ import annotations
 

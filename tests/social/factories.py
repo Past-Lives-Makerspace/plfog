@@ -1,4 +1,4 @@
-"""factory-boy factories for the Social tab (#1457)."""
+"""factory-boy factories for the Social Media tab (#1457)."""
 
 from __future__ import annotations
 
