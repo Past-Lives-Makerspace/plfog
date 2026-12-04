@@ -701,3 +701,92 @@ def describe_kiosk_back_names_and_busy():
         assert loading == LOADING
         assert restored == IDLE
         _at_home(page, live_server)
+
+
+def describe_kiosk_walk_in():
+    """Walk In (#1451): someone here without a booking, on the keyboard alone and with a mouse."""
+
+    def it_logs_a_walk_in_from_the_keyboard_alone_and_one_set_for_later(live_server, page, settings):
+        settings.TOURS_HOSTS = [urlparse(live_server.url).hostname]
+        settings.TOURS_BASE_URL = live_server.url
+        wren = _member("wren-walk-in@example.com", "Wren Halloway")
+        wren.admin_capabilities.create(capability=AdminCapability.Capability.TOUR_GUIDE)
+        key = FacilityTourSettings.load().rotate_kiosk_key()
+        page.set_viewport_size(CAIRN)
+        page.clock.install()
+        page.add_init_script(NO_MOUSE)
+        page.goto(f"{live_server.url}{HOME}?key={key}")
+        _at_home(page, live_server)
+
+        # Home: the third card is two arrow presses along; Enter opens it, Escape goes home.
+        _focused(page, '[data-kiosk-go="check-in"]')
+        page.keyboard.press("ArrowRight")
+        page.keyboard.press("ArrowRight")
+        _focused(page, '[data-kiosk-go="walk-in"]')
+        page.keyboard.press("Enter")
+        _screen(page, "walk-in")
+        _focused(page, "#id_name")
+        page.keyboard.press("Escape")
+        _at_home(page, live_server)
+        page.keyboard.press("ArrowRight")
+        page.keyboard.press("ArrowRight")
+        page.keyboard.press("Enter")
+        _screen(page, "walk-in")
+
+        # A name alone is refused: the page comes back with the name kept and the keyboard on the email.
+        _focused(page, "#id_name")
+        page.keyboard.type("Odessa Thorn")
+        page.keyboard.press("Enter")
+        _screen(page, "walk-in")
+        expect(page.get_by_text("Add an email or a phone number so we can reach you.")).to_be_visible()
+        expect(page.locator("#id_name")).to_have_value("Odessa Thorn")
+        _focused(page, "#id_email")
+        assert not TourBooking.objects.exists()
+
+        # Phone, then the guide select (Set This Later first; Down picks Wren), then Check In.
+        page.keyboard.press("Tab")
+        _focused(page, "#id_phone")
+        page.keyboard.type("555 0100")
+        page.keyboard.press("Tab")
+        _focused(page, "#id_notes")
+        page.keyboard.press("Tab")
+        _focused(page, "#id_guide")
+        expect(page.locator("#id_guide")).to_have_value("later")
+        page.keyboard.press("ArrowDown")
+        expect(page.locator("#id_guide")).to_have_value(str(wren.pk))
+        page.keyboard.press("Tab")
+        _focused(page, "[data-kiosk-walk-in-submit]")
+        page.keyboard.press("Enter")
+        _welcomed(page, live_server, "Odessa", "Wren will be right with you.")
+        page.clock.resume()
+        _focused(page, "[data-kiosk-done-button]")
+        page.keyboard.press("Enter")
+        _at_home(page, live_server)
+        walked = TourBooking.objects.get()
+        assert (walked.source, walked.guide, walked.visitor_phone, walked.party_size) == (
+            "walk_in",
+            wren,
+            "555 0100",
+            1,
+        )
+        assert walked.checked_in_at is not None
+        assert Notification.objects.filter(user=wren.user, trigger="tour.checked_in").count() == 1
+
+        # With a mouse: Set This Later, an email only, and the welcome goes home on its own.
+        page.evaluate("() => window.__plMouse(true)")
+        page.locator('[data-kiosk-go="walk-in"]').click()
+        _screen(page, "walk-in")
+        page.locator("#id_name").fill("Pell Wrenfield")
+        page.locator("#id_preferred_name").fill("Pell")
+        page.locator("#id_email").fill("pell@example.com")
+        page.locator("[data-kiosk-walk-in-submit]").click()
+        _welcomed(page, live_server, "Pell", "Someone will be right with you.")
+        _goes_home_on_its_own(page, live_server, "welcome")
+        later = TourBooking.objects.exclude(pk=walked.pk).get()
+        assert (later.guide, later.visitor_email, later.visitor_phone) == (None, "pell@example.com", "")
+        # The back button brings no visitor back: the welcome was shown once, the form comes back empty.
+        page.go_back()
+        _screen(page, "walk-in")
+        expect(page.locator("#id_name")).to_have_value("")
+        expect(page.locator("#id_email")).to_have_value("")
+        expect(page.locator("[data-kiosk-welcome]")).to_have_count(0)

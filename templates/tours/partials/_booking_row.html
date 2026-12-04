@@ -1,6 +1,7 @@
 {% comment %}
 One booking in the Tours page's Upcoming or Past table (#949, a table row since #1274): when, the visitor
-with their party, email and phone (tap to mail or call), the guide ("You" for the viewer's own), the
+with their party, email and phone (tap to mail or call; a walk in may give only one, #1451), the guide ("You" for the viewer's own)
+and where the tour came from (booking.source_note: the kiosk, a walk in, added by a guide), the
 status with a request's confirm by time (#1166), the guides a No preference request also went to
 (#1255, booking.shared_with), a kiosk check in and the note count, then the "..." menu
 (partials/_booking_menu.html). Its id is the anchor the guide's request email, the bells and the
@@ -22,12 +23,12 @@ tab ("upcoming" or "past"), is_admin, viewer_pk (the viewer's member pk).
   <td data-label="Visitor">
     <span class="pl-bookings-table__name">{{ booking.visitor_name }}</span>
     <span class="pl-bookings-table__owner">{{ booking.party_label }}</span>
-    {% if booking.can_see_contact %}<span class="pl-bookings-table__owner pl-tours-row__contact"><a href="mailto:{{ booking.visitor_email }}" data-tour-booking-email>{{ booking.visitor_email }}</a>{% if booking.visitor_phone %}<span aria-hidden="true"> · </span><a href="tel:{{ booking.visitor_phone_href }}" data-tour-booking-phone>{{ booking.visitor_phone }}</a>{% endif %}</span>{% endif %}
+    {% if booking.can_see_contact %}<span class="pl-bookings-table__owner pl-tours-row__contact">{% if booking.visitor_email %}<a href="mailto:{{ booking.visitor_email }}" data-tour-booking-email>{{ booking.visitor_email }}</a>{% endif %}{% if booking.visitor_email and booking.visitor_phone %}<span aria-hidden="true"> · </span>{% endif %}{% if booking.visitor_phone %}<a href="tel:{{ booking.visitor_phone_href }}" data-tour-booking-phone>{{ booking.visitor_phone }}</a>{% endif %}</span>{% endif %}
     {% if booking.can_see_contact and booking.guest_answers %}<span class="pl-bookings-table__owner pl-tours-row__answers" data-tour-booking-answers>{% for label, answer in booking.guest_answers %}<span class="pl-tours-row__answer"><strong>{{ label }}:</strong> {{ answer }}</span>{% endfor %}</span>{% endif %}
   </td>
   <td data-label="Guide">
     <span class="pl-bookings-table__name" data-tour-booking-guide>{% if not booking.guide %}No guide{% elif booking.guide_id == viewer_pk %}You{% else %}{{ booking.guide.staff_label }}{% endif %}</span>
-    {% if booking.source == "kiosk" %}<span class="pl-bookings-table__owner">Booked at the kiosk</span>{% endif %}
+    {% if booking.source_note %}<span class="pl-bookings-table__owner" data-tour-booking-source="{{ booking.source }}">{{ booking.source_note }}</span>{% endif %}
   </td>
   <td data-label="Status" class="pl-bookings-table__status">
     <span class="hub-pill {% if booking.is_request %}hub-pill--warn{% elif booking.status == 'attended' or tab == 'upcoming' %}hub-pill--ok{% elif booking.status == 'no_show' %}hub-pill--danger{% else %}hub-pill--neutral{% endif %}" data-tour-booking-status="{{ booking.status }}">{% if tab == "past" and booking.status == "booked" %}Not Marked{% elif tab == "upcoming" and booking.status == "booked" %}Confirmed{% else %}{{ booking.get_status_display }}{% endif %}</span>

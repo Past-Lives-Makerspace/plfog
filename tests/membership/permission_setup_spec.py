@@ -14,6 +14,7 @@ import importlib
 from datetime import timedelta
 
 import pytest
+from django.template.loader import render_to_string
 from django.apps import apps as django_apps
 from django.utils import timezone
 
@@ -118,6 +119,12 @@ def describe_SetupState_load():
             assert state.open_step is not None
             assert state.open_step.step.key == tour_setup.LEARN
             assert len(state.counted) == 2
+
+        def it_numbers_only_the_steps_they_have(google_on):
+            state = _load(_guide(full=False))
+            assert [view.number for view in state.steps] == [0, 0, 1, 2]
+            html = render_to_string("hub/partials/_permission_setup.html", {"setup": state, "spec": state.spec})
+            assert "Step 1 of 2" in html and "of 4" not in html
 
         def it_reads_how_a_tour_day_goes_without_the_line_about_posting_hours():
             learn = _load(_guide(full=False)).steps[2]

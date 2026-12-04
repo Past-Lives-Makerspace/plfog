@@ -177,6 +177,12 @@ html:has(> body.tours-kiosk) .pl-tours-loading__bar {
     max-width: 800px;
 }
 
+/* The home's three choices (#1451): I Booked a Tour, Schedule a Tour and Walk In side by side. */
+.cp-page .pl-kiosk__choices--three {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    max-width: 1400px;
+}
+
 .cp-page .pl-kiosk__choice {
     display: flex;
     flex-direction: column;
@@ -411,12 +417,76 @@ html:has(> body.tours-kiosk) .pl-tours-loading__bar {
     padding: 1.25rem;
 }
 
+/* Walk In (#1451): components/form_field.html inside the kiosk's reg-field, two fields a row, kiosk sized. */
+.cp-page .pl-kiosk__walk-in {
+    max-width: 1100px;
+}
+
+.cp-page .pl-kiosk__walk-in-lead {
+    margin: 0 0 1.5rem;
+    font-size: 20px;
+    color: var(--text2);
+}
+
+.cp-page .pl-kiosk__walk-in-error {
+    margin: 0 0 1.5rem;
+    font-size: 18px;
+}
+
+.cp-page .pl-kiosk__walk-in-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1.5rem 2rem;
+}
+
+.cp-page .pl-kiosk__walk-in-wide {
+    grid-column: 1 / -1;
+}
+
+.cp-page .pl-kiosk .pl-form-group {
+    margin: 0;
+}
+
+.cp-page .pl-kiosk .reg-field .pl-form-label {
+    margin-bottom: 0.5rem;
+    font-size: 16px;
+}
+
+.cp-page .pl-kiosk .reg-field textarea {
+    font-size: 20px;
+    padding: 0.875rem 1rem;
+}
+
+.cp-page .pl-kiosk .pl-field-errors {
+    list-style: none;
+    margin: 0.75rem 0 0;
+    padding: 0;
+}
+
+.cp-page .pl-kiosk .pl-field-errors .pl-field-error {
+    color: var(--red);
+    font-size: 18px;
+    font-weight: 700;
+}
+
+.cp-page .pl-kiosk .pl-field-hint {
+    margin: 0.5rem 0 0;
+    color: var(--text3);
+    font-size: 16px;
+}
+
+.cp-page .pl-kiosk .reg-field [aria-invalid="true"] {
+    border-color: var(--red);
+}
+
 /* Narrower than cairn (a laptop opening the kiosk link): one column, nothing sideways. */
 @media (max-width: 900px) {
     .cp-page .pl-kiosk {
         padding: 1rem;
     }
 
+    .cp-page .pl-kiosk__walk-in-grid,
+    .cp-page .pl-kiosk__choices--three,
     .cp-page .pl-kiosk__choices,
     .cp-page .pl-kiosk__ways,
     .cp-page .pl-kiosk__names,
