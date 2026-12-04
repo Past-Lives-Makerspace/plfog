@@ -176,6 +176,11 @@ urlpatterns = [
         name="admin_new_class_eventbrite_check",
     ),
     path("admin/<int:pk>/preview/", views.class_preview, name="class_preview"),
+    # The preview's Access control and Reset Link (#1433), and the unlisted link they hand out.
+    # share/<token>/ is two segments, so no <slug:> route below can swallow it.
+    path("admin/<int:pk>/share-access/", views.class_share_access, name="class_share_access"),
+    path("admin/<int:pk>/share-reset/", views.class_share_reset, name="class_share_reset"),
+    path("share/<str:token>/", views.class_shared_preview, name="class_shared_preview"),
     path("admin/<int:pk>/approve/", views.admin_class_approve, name="admin_class_approve"),
     path("admin/<int:pk>/review/", views.admin_class_review, name="admin_class_review"),
     # Tokenized review page — emailed reviewers act without a hub login.

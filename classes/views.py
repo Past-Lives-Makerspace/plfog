@@ -7,7 +7,7 @@ import logging
 from collections.abc import Iterable
 from datetime import datetime, timedelta
 from functools import wraps
-from typing import TYPE_CHECKING, Any, Callable, NotRequired, TypedDict, cast
+from typing import TYPE_CHECKING, Any, Callable, NamedTuple, NotRequired, TypedDict, cast
 
 from django.conf import settings
 from django.contrib import messages
@@ -36,6 +36,7 @@ from django.http import (
     Http404,
     HttpRequest,
     HttpResponse,
+    HttpResponseBadRequest,
     HttpResponseForbidden,
     HttpResponsePermanentRedirect,
     JsonResponse,
@@ -104,6 +105,7 @@ from classes.forms import (
     ClassSaleForm,
     ClassSessionFormSet,
     ClassSettingsForm,
+    ClassShareAccessForm,
     LiveClassSessionFormSet,
     DiscountCodeForm,
     DiscountCodeReassignForm,
@@ -3963,31 +3965,80 @@ def _render_class_preview(
     is_instructor: bool = False,
     can_edit_offering: bool = False,
     edit_url: str | None = None,
+    can_share: bool = False,
+    is_shared_view: bool = False,
 ) -> HttpResponse:
     """Render the public class detail page in preview mode (drafts included).
 
-    Shared by the login-gated owner/admin preview and the token-authorized
-    reviewer preview. ``is_preview`` makes the public template show its
-    "preview" banner and bypass the published-only gating. The page content
-    itself comes from :func:`_class_detail_context`, the same builder the public
-    page uses, so the preview never drifts from what a member will see.
+    Shared by the login-gated owner/admin preview, the token-authorized reviewer preview and
+    the unlisted share link (#1433). ``is_preview`` makes the public template show its
+    "preview" banner and bypass the published-only gating. The page content itself comes
+    from :func:`_class_detail_context`, the same builder the public page uses, so the preview
+    never drifts from what a member will see.
+
+    Args:
+        can_share: show the banner's Access control (only the owner's own, unframed preview).
+        is_shared_view: the page was opened through the share link, so it carries no controls
+            at all, not even the hero Adjust a logged in category editor would otherwise get.
     """
     context = _class_detail_context(request, offering)
+    is_framed = request.GET.get("framed") == "1"
     context.update(
         {
             # ``?framed=1`` drops the hub sidebar and every topbar so the review page's
             # iframe shows the class page itself, not a page nested inside another page.
             # Read here rather than in a context processor: only the preview is framed,
             # and no other surface should be strippable by a query parameter.
-            "is_framed": request.GET.get("framed") == "1",
+            "is_framed": is_framed,
             "can_edit_offering": can_edit_offering,
             "edit_url": edit_url,
             "is_admin": is_admin,
             "is_instructor": is_instructor,
             "is_preview": True,
+            # The framed preview sits inside the review page, which has its own controls.
+            "can_share": can_share and not is_framed,
+            "is_shared_view": is_shared_view,
         }
     )
+    if is_shared_view:
+        context["can_edit_category"] = False
     return render(request, "classes/public/detail.html", context)
+
+
+class _PreviewAccess(NamedTuple):
+    """What a signed in visitor may do on a class's preview (see :func:`_preview_access`)."""
+
+    is_admin: bool
+    is_instructor: bool
+    can_edit: bool
+
+
+def _preview_access(request: HttpRequest, offering: ClassOffering) -> _PreviewAccess | None:
+    """Who may preview a class, and so share it (#1433): ``None`` for anyone else.
+
+    The owning instructor, the lead of the category's guild, any actual admin, or a CMS
+    Administrator (CLASS_APPROVER holder, whose review page embeds the preview). The preview
+    and the share link's Access and Reset posts all ask here, so the three cannot drift.
+    """
+    from membership.models import AdminCapability, Member as MemberModel
+
+    from hub.view_as import ROLE_ADMIN
+
+    view_as = getattr(request, "view_as", None)
+    is_admin = view_as is not None and view_as.has_actual(ROLE_ADMIN)
+    assert request.user.is_authenticated  # every caller is @login_required
+    user_member = MemberModel.objects.filter(user=request.user).first()
+    can_edit = is_admin or (user_member is not None and user_member.can_edit_class(offering))
+    is_class_approver = user_member is not None and user_member.has_admin_capability(
+        AdminCapability.Capability.CLASS_APPROVER
+    )
+    if not (can_edit or is_class_approver):
+        return None
+    return _PreviewAccess(
+        is_admin=is_admin,
+        is_instructor=user_member is not None and offering.teaches(user_member),
+        can_edit=can_edit,
+    )
 
 
 @login_required
@@ -3995,51 +4046,76 @@ def _render_class_preview(
 def class_preview(request: HttpRequest, pk: int) -> HttpResponse:
     """Preview the public detail page for any class — including drafts.
 
-    Access: the assigned instructor (owner), any actual admin, or a CMS
-    Administrator (CLASS_APPROVER holder — their review page embeds this
-    preview). The view renders ``classes/public/detail.html`` but skips the
-    ``status=published`` filter so drafts/pending can be reviewed before going
-    live. A banner is rendered at the top so it's clear this is a preview.
+    Access: see :func:`_preview_access`. The view renders ``classes/public/detail.html`` but
+    skips the ``status=published`` filter so drafts/pending can be reviewed before going
+    live. A banner is rendered at the top so it's clear this is a preview, and it carries the
+    Access control for the share link (#1433).
     """
     offering = get_object_or_404(
         ClassOffering.objects.select_related("category", "instructor").prefetch_related("sessions", "gallery_images"),
         pk=pk,
     )
-    from membership.models import Member as MemberModel
-
-    from hub.view_as import ROLE_ADMIN
-
-    view_as = getattr(request, "view_as", None)
-    # Admins always get edit rights for heroes.
-    is_admin = view_as is not None and view_as.has_actual(ROLE_ADMIN)
-
-    assert request.user.is_authenticated  # @login_required guarantees a real User
-    user_member = MemberModel.objects.filter(user=request.user).first()
-    is_instructor = user_member is not None and offering.teaches(user_member)
-
-    from membership.models import AdminCapability
-
-    is_class_approver = user_member is not None and user_member.has_admin_capability(
-        AdminCapability.Capability.CLASS_APPROVER
-    )
-    # The owning instructor, the lead of the category's guild, any admin, or a
-    # CMS Administrator (whose review page embeds this preview) may preview.
-    if not (is_admin or is_class_approver or (user_member is not None and user_member.can_edit_class(offering))):
+    access = _preview_access(request, offering)
+    if access is None:
         return HttpResponseForbidden("You can only preview your own classes.")
-
-    edit_url = None
-    if is_admin or (user_member is not None and user_member.can_edit_class(offering)):
-        # Instructors and guild leads manage the class from the teaching portal.
-        # A CMS Administrator gets no edit link — they review, they don't edit.
-        edit_url = _class_page_edit_url(request, offering)
+    # Instructors and guild leads manage the class from the teaching portal.
+    # A CMS Administrator gets no edit link — they review, they don't edit.
+    edit_url = _class_page_edit_url(request, offering) if access.can_edit else None
     return _render_class_preview(
         request,
         offering,
-        is_admin=is_admin,
-        is_instructor=is_instructor,
+        is_admin=access.is_admin,
+        is_instructor=access.is_instructor,
         can_edit_offering=True,
         edit_url=edit_url,
+        can_share=True,
     )
+
+
+@login_required
+@require_POST
+def class_share_access(request: HttpRequest, pk: int) -> HttpResponse:
+    """Set a class preview's Access (#1433): ``access=private`` or ``access=link``."""
+    offering = get_object_or_404(ClassOffering, pk=pk)
+    if _preview_access(request, offering) is None:
+        return HttpResponseForbidden("You can only share your own classes.")
+    form = ClassShareAccessForm(request.POST)
+    if not form.is_valid():
+        return HttpResponseBadRequest("Choose Private or Anyone with the link.")
+    offering.set_link_sharing(anyone_with_link=form.anyone_with_link())
+    if offering.is_shared_by_link:
+        messages.success(request, "Anyone with the link can see this preview now.")
+    else:
+        messages.success(request, "This preview is private again. The old link no longer works.")
+    return redirect("classes:class_preview", pk=offering.pk)
+
+
+@login_required
+@require_POST
+def class_share_reset(request: HttpRequest, pk: int) -> HttpResponse:
+    """Swap a class preview's share link for a new one (#1433); the old link returns 404."""
+    offering = get_object_or_404(ClassOffering, pk=pk)
+    if _preview_access(request, offering) is None:
+        return HttpResponseForbidden("You can only share your own classes.")
+    try:
+        offering.reset_share_link()
+    except ValueError:
+        return HttpResponseBadRequest("This preview is private, so it has no link to reset.")
+    messages.success(request, "Link reset. The old link no longer works.")
+    return redirect("classes:class_preview", pk=offering.pk)
+
+
+def class_shared_preview(request: HttpRequest, token: str) -> HttpResponse:
+    """The class preview through its unlisted share link (#1433): no login, no controls.
+
+    Drafts included, read only, ``noindex`` like every preview. A made up, reset or
+    switched-off token is a 404, and the class number never appears in the link.
+    """
+    offering = get_object_or_404(
+        ClassOffering.objects.select_related("category", "instructor").prefetch_related("sessions", "gallery_images"),
+        share_token=token,
+    )
+    return _render_class_preview(request, offering, is_shared_view=True)
 
 
 @xframe_options_sameorigin

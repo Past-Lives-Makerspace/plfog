@@ -1958,6 +1958,17 @@ class ClassOffering(HeroCropMixin, models.Model):
             "publicly bookable. The stamp survives unpublish/republish so a class never re-announces."
         ),
     )
+    share_token = models.CharField(
+        max_length=64,
+        unique=True,
+        null=True,
+        blank=True,
+        help_text=(
+            "The random key in this class's unlisted preview link, /classes/share/<token>/ (#1433). "
+            "NULL = Private: only the people who can already preview the class see it. A new "
+            "token is minted each time the preview is shared or its link is reset."
+        ),
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     legacy_cms_id = models.CharField(
@@ -2177,6 +2188,57 @@ class ClassOffering(HeroCropMixin, models.Model):
         from classes.emails import _absolute_url
 
         return _absolute_url(self.public_path)
+
+    @property
+    def is_shared_by_link(self) -> bool:
+        """Whether anyone with the preview's share link may see it (#1433); False is Private."""
+        return self.share_token is not None
+
+    @property
+    def share_url(self) -> str:
+        """Absolute URL of the unlisted preview link (#1433), on the book surface, or "" while Private."""
+        if self.share_token is None:
+            return ""
+        from django.urls import reverse
+
+        from classes.emails import _absolute_url
+
+        return _absolute_url(reverse("classes:class_shared_preview", kwargs={"token": self.share_token}))
+
+    def set_link_sharing(self, *, anyone_with_link: bool) -> None:
+        """Set the preview's Access (#1433): Private, or Anyone with the link.
+
+        Private clears the token, so the old link returns 404. Switching to Anyone mints a
+        fresh token, never the old one; choosing Anyone while already shared keeps the live
+        link, so resubmitting the form cannot break a link someone was already sent.
+
+        Args:
+            anyone_with_link: True for Anyone with the link, False for Private.
+        """
+        if not anyone_with_link:
+            self.share_token = None
+            self.save(update_fields=["share_token", "updated_at"])
+        elif not self.is_shared_by_link:
+            self._mint_share_token()
+
+    def reset_share_link(self) -> str:
+        """Swap the share link for a new one (#1433): the old one returns 404.
+
+        Returns:
+            The new token.
+
+        Raises:
+            ValueError: the preview is Private, so there is no link to reset.
+        """
+        if not self.is_shared_by_link:
+            raise ValueError(f"Class offering {self.pk} is Private; there is no share link to reset.")
+        return self._mint_share_token()
+
+    def _mint_share_token(self) -> str:
+        """Save a new random share token and return it."""
+        self.share_token = secrets.token_urlsafe(32)
+        self.save(update_fields=["share_token", "updated_at"])
+        return self.share_token
 
     @property
     def qr_url(self) -> str:
@@ -4871,6 +4933,9 @@ class ClassOffering(HeroCropMixin, models.Model):
         self.eventbrite_enabled = False
         self.eventbrite_rules_agreed_by = None
         self.eventbrite_rules_agreed_at = None
+        # The share link is this class's alone (#1433): a copy starts Private, and the unique
+        # column would refuse the copy anyway.
+        self.share_token = None
 
     def _copy_photos_and_faqs_from(self, source_pk: int) -> None:
         """Re-point the source's gallery and FAQ rows at this freshly saved clone, and copy its listings.
