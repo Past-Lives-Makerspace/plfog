@@ -1,0 +1,21 @@
+bump = "minor"
+date = "2026-12-04"
+audience = ["members", "admins"]
+feature = "tours.give"
+target = "tours.start-tutorial"
+guidance = "shots"
+title = "Walk ins check in at the lobby kiosk"
+changes = [
+  "The lobby kiosk has a third choice, Walk In, for someone here without a booking. They type their name and an email or a phone, and pick their Tour Guide or Set This Later.",
+  "The guide they pick gets a bell, an email and a push, the same as a check in. Walk ins get no emails.",
+  "A walk in set for later shows on Upcoming with no guide. Any Tour Guide can press I'm Giving This Tour in its menu to take it.",
+]
+
+[[shots]]
+caption = "At the lobby kiosk, Walk In is the third choice."
+
+[[shots]]
+caption = "A walk in types their name and an email or a phone, then picks their guide or Set This Later."
+
+[[shots]]
+caption = "On Upcoming, a walk in with no guide offers I'm Giving This Tour in its menu."

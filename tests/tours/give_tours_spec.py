@@ -133,6 +133,7 @@ def describe_give_tours():
         content = signed_in(plain).get(GIVE).content.decode()
         first = content.split('data-tutorial-step="1"')[1].split('data-tutorial-step="2"')[0]
         assert "Getting Started" in first and "friends and family" in first and "Full Tour Guides" in first
+        assert "walk ins who pick you at the lobby kiosk" in first  # #1451 part 2
         assert "On My Hours" not in first and "Every Week" not in first
         assert "<strong>Set your hours.</strong>" not in content
         assert "press Become a Tour Guide and set your hours" not in content

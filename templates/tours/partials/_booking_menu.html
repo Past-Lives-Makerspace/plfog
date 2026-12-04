@@ -7,12 +7,19 @@ Time (the Edit Time modal), Trade this tour (the tour-trade modal, #1308) and Ca
 and Take this tour (its confirm, #1308) to anyone but its guide while no trade is open. Past: Mark Attended and Mark No Show, posted
 over htmx so the row comes back, then on an attended or not marked tour Send Follow Up (#1345), which
 reads Send Follow Up Again behind its confirm once one went. Every row offers Notes, which loads the booking's thread into the page's
-Notes modal; a row the viewer may not act on offers Notes alone.
+Notes modal; a row the viewer may not act on offers Notes alone. A booked tour with no guide, not yet
+over, offers I'm Giving This Tour (#1451) to any Tour Guide of either tier (booking.can_give).
 {% endcomment %}
 {% with pks=booking.pk|stringformat:"s" %}
 <button type="button" class="pl-row-menu__item" role="menuitem" data-tour-notes="{{ booking.pk }}"
         hx-get="{% url 'tours:booking_notes' booking.pk %}?next={{ notes_next|urlencode }}" hx-target="#tour-notes-body" hx-swap="innerHTML"
         @click="closeAndRefocus(); document.getElementById('tour-notes-body').innerHTML = 'Loading…'; $dispatch('open-modal', 'tour-notes')">Notes</button>
+{% if tab == "upcoming" and booking.can_give %}
+<form method="post" action="{% url 'tours:booking_give' booking.pk %}" hx-post="{% url 'tours:booking_give' booking.pk %}">
+  {% csrf_token %}
+  <button type="submit" class="pl-row-menu__item" role="menuitem" data-tour-give="{{ booking.pk }}">I'm Giving This Tour</button>
+</form>
+{% endif %}
 {% if tab == "upcoming" and booking.is_request %}
 {% if booking.can_answer %}
 <div class="pl-row-menu__divider" role="separator"></div>

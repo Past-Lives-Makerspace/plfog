@@ -333,6 +333,83 @@ def check_in_tour(booking: TourBooking, *, now: datetime | None = None) -> tuple
     return locked, True
 
 
+# --- Walk ins (#1451) ------------------------------------------------------------------------------
+
+NOT_A_GUIDE_MESSAGE = "Only Tour Guides can give a tour."
+ALREADY_GIVEN_MESSAGE = "Someone is already giving this tour."
+NO_LONGER_GIVEN_MESSAGE = "This tour is over or was cancelled."
+
+
+class GiveRefusedError(TourBookingError):
+    """I'm Giving This Tour cannot claim the tour; ``str()`` is what the guide reads."""
+
+
+@dataclass(frozen=True)
+class WalkIn:
+    """Someone here without a booking, as the kiosk's Walk In form took them (#1451)."""
+
+    name: str
+    preferred_name: str
+    email: str
+    phone: str
+    notes: str
+
+
+def walk_in_tour(walk_in: WalkIn, *, guide: Member | None, now: datetime | None = None) -> TourBooking:
+    """Log a walk in at the kiosk (#1451): a tour starting now, confirmed and checked in, for one.
+
+    It lasts Tour Settings' default tour length. ``guide`` is the Tour Guide they picked, who gets the
+    checked in bell, email and push (:func:`tours.notify.tell_guide_checked_in`); None is Set This
+    Later, which tells nobody and waits on Upcoming for a guide to press I'm Giving This Tour
+    (:func:`give_tour`). The visitor is emailed nothing, and nothing goes to Google Calendar. The
+    booking links to the account its email belongs to, as a website booking does.
+    """
+    moment = now or timezone.now()
+    email = walk_in.email.strip()
+    with transaction.atomic():
+        booking = TourBooking.objects.create(
+            guide=guide,
+            starts_at=moment,
+            ends_at=moment + timedelta(minutes=FacilityTourSettings.load().default_tour_minutes),
+            party_size=1,
+            visitor_name=walk_in.name.strip(),
+            visitor_preferred_name=walk_in.preferred_name.strip(),
+            visitor_email=email,
+            visitor_phone=walk_in.phone.strip(),
+            guest_notes=walk_in.notes.strip(),
+            user=find_user_for_email(email),
+            status=TourBooking.Status.BOOKED,
+            source=TourBooking.Source.WALK_IN,
+            checked_in_at=moment,
+        )
+        if guide is not None:
+            from tours import notify
+
+            transaction.on_commit(lambda: notify.tell_guide_checked_in(booking), robust=True)
+    return booking
+
+
+def give_tour(booking: TourBooking, *, guide: Member, now: datetime | None = None) -> TourBooking:
+    """I'm Giving This Tour (#1451): a Tour Guide of either tier becomes the guide of a tour that has none.
+
+    Decided on the row-locked booking, so of two guides pressing at once only the first gets it.
+
+    Raises:
+        GiveRefusedError: ``guide`` holds no Tour Guide grant, the tour already has a guide, or it is
+            over or cancelled.
+    """
+    if not guide.has_admin_capability(AdminCapability.Capability.TOUR_GUIDE):
+        raise GiveRefusedError(NOT_A_GUIDE_MESSAGE)
+    moment = now or timezone.now()
+    with transaction.atomic():
+        locked = TourBooking.objects.select_for_update().get(pk=booking.pk)
+        if not locked.can_be_given_by_anyone(moment):
+            raise GiveRefusedError(ALREADY_GIVEN_MESSAGE if locked.guide_id else NO_LONGER_GIVEN_MESSAGE)
+        locked.guide = guide
+        locked.save(update_fields=["guide"])
+    return locked
+
+
 def _locked_for_change(booking: TourBooking, now: datetime) -> TourBooking:
     """The booking's row, locked, after checking the visitor may still change it online."""
     locked = TourBooking.objects.select_for_update().get(pk=booking.pk)

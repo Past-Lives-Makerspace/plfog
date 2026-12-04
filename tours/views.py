@@ -63,6 +63,7 @@ from tours.booking import (
     OUTCOMES,
     STAFF_LOCKED_MESSAGES,
     TRADE_REFUSALS,
+    GiveRefusedError,
     NotYourTradeError,
     TourBookingError,
     TourLockedError,
@@ -71,6 +72,7 @@ from tours.booking import (
     cancel_tour_by_staff,
     confirm_tour_request,
     decline_tour_request,
+    give_tour,
     lock_for_note,
     mark_tour_outcome,
     offer_take,
@@ -374,7 +376,8 @@ GIVE_TOURS_TUTORIAL = (
     TutorialStep(
         "Getting Started",
         (
-            "You start by giving tours to friends and family you bring to Past Lives.",
+            "You start by giving tours to people who are already here: friends and family you bring, and walk ins "
+            "who pick you at the lobby kiosk.",
             "Every tour shows on the Upcoming tab of the Tours page, with Notes the guides share.",
             "Tours visitors book online go to Full Tour Guides, who set tour hours. An admin can make you one later.",
             "The Calendar tab shows every Full Tour Guide's hours and the days nobody covers yet.",
@@ -654,8 +657,12 @@ def _with_row_rights(request: HttpRequest, bookings: list[TourBooking]) -> list[
     viewer = _viewer(request)
     viewer_pk = viewer.pk
     is_admin = _is_admin(request)
-    # Only a Full Tour Guide may take another guide's tour (#1451).
-    takes_tours = viewer.has_admin_capability(AdminCapability.Capability.FULL_TOUR_GUIDE)
+    now = timezone.now()
+    held = set(viewer.admin_capabilities.values_list("capability", flat=True))
+    # Only a Full Tour Guide may take another guide's tour; a Tour Guide of either tier may give one
+    # with no guide (#1451, I'm Giving This Tour).
+    takes_tours = AdminCapability.Capability.FULL_TOUR_GUIDE in held
+    gives_tours = AdminCapability.Capability.TOUR_GUIDE in held
     for booking in bookings:
         booking.can_act = is_admin or booking.guide_id == viewer_pk  # type: ignore[attr-defined]
         booking.can_answer = booking.is_request and booking.guide_id == viewer_pk  # type: ignore[attr-defined]
@@ -672,6 +679,7 @@ def _with_row_rights(request: HttpRequest, bookings: list[TourBooking]) -> list[
             and booking.guide_id != viewer_pk
             and not booking.has_open_trade
         )
+        booking.can_give = gives_tours and booking.can_be_given_by_anyone(now)  # type: ignore[attr-defined]
         # Felix (#1274): any active member may become a Tour Guide (#1278), so a visitor's email and
         # phone reach only their own guide and the admins; never rendered for anyone else.
         booking.can_see_contact = booking.can_act  # type: ignore[attr-defined]
@@ -1053,6 +1061,20 @@ def tour_booking_trade(request: HttpRequest, pk: int) -> HttpResponse:
         request,
         f"We offered {booking.visitor_name}'s tour to {guide_first_name(to)}. It stays yours until they accept.",
     )
+    return _done(request)
+
+
+@tour_guide_access_required
+@require_POST
+def tour_booking_give(request: HttpRequest, pk: int) -> HttpResponse:
+    """I'm Giving This Tour (#1451): the viewer, a Tour Guide of either tier, becomes the guide of a tour with none."""
+    booking = get_object_or_404(TourBooking, pk=pk)
+    try:
+        give_tour(booking, guide=_viewer(request))
+    except GiveRefusedError as exc:
+        messages.error(request, str(exc))
+        return _done(request)
+    messages.success(request, f"{booking.visitor_name}'s tour is yours.")
     return _done(request)
 
 

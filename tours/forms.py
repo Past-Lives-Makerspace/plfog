@@ -8,6 +8,8 @@ which is the guided tours' toggle.
 
 from __future__ import annotations
 
+from collections import Counter
+from collections.abc import Iterable
 from datetime import time
 from typing import TYPE_CHECKING, Any, cast
 
@@ -32,6 +34,7 @@ from tours.models import (
     TourPriorityHours,
     guide_filter,
     notice_label,
+    tour_guide_filter,
 )
 
 if TYPE_CHECKING:
@@ -238,6 +241,73 @@ class TourBookingForm(forms.Form):
     def honeypot_tripped(self) -> bool:
         """Whether the hidden field came back filled: a bot, answered as if nothing went wrong."""
         return bool(str(self.data.get("website", "")).strip())
+
+
+#: The Walk In form's refusal when neither an email nor a phone came (#1451), the ticket's words.
+REACH_YOU_MESSAGE = "Add an email or a phone number so we can reach you."
+#: The guide select's choice for a walk in who does not know who will show them around (#1451).
+SET_THIS_LATER = "later"
+
+
+class WalkInForm(forms.Form):
+    """Walk In at the front desk kiosk (#1451): who is here without a booking, and who will show them around.
+
+    Name is required, and an email or a phone (:data:`REACH_YOU_MESSAGE`). The guide select lists every
+    Tour Guide of either tier (:func:`tours.models.tour_guide_filter`) by first name, a last initial
+    added where two share one, after Set This Later, which is the default. Nothing autocompletes: the
+    browser must never offer the last visitor's details.
+    """
+
+    name = forms.CharField(max_length=200, label="Your name (required)")
+    preferred_name = forms.CharField(max_length=200, required=False, label="The name you go by")
+    email = forms.EmailField(required=False, label="Email")
+    phone = forms.CharField(max_length=40, required=False, label="Phone")
+    notes = forms.CharField(
+        max_length=1000,
+        required=False,
+        label="Anything we should know?",
+        help_text="What you make, or what you're hoping to see. Your guide reads it.",
+        widget=forms.Textarea(attrs={"rows": 3}),
+    )
+    guide = forms.ChoiceField(
+        label="Your guide", help_text="Not sure? Pick Set This Later and a guide will come find you."
+    )
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        guides = Member.objects.filter(tour_guide_filter()).distinct()
+        self.guides = {member.pk: member for member in guides}
+        field = cast(forms.ChoiceField, self.fields["guide"])
+        field.choices = [(SET_THIS_LATER, "Set This Later"), *guide_choices(self.guides.values())]
+        field.initial = SET_THIS_LATER
+        self.fields["phone"].widget = forms.TextInput(attrs={"type": "tel"})
+        for bound in self.fields.values():
+            bound.widget.attrs["autocomplete"] = "off"
+
+    def clean_guide(self) -> Member | None:
+        """The picked guide, or None for Set This Later (the field has refused anything else)."""
+        raw = self.cleaned_data["guide"]
+        return None if raw == SET_THIS_LATER else self.guides[int(raw)]
+
+    def clean(self) -> dict[str, Any]:
+        cleaned = super().clean() or {}
+        if "email" not in self.errors and not cleaned.get("email") and not cleaned.get("phone", "").strip():
+            self.add_error("email", REACH_YOU_MESSAGE)
+        return cleaned
+
+
+def guide_choices(guides: Iterable[Member]) -> list[tuple[str, str]]:
+    """``(pk, first name)`` for each guide, by first name; two who share one get a last initial (#1451)."""
+    from tours.notify import guide_first_name
+
+    named = [(guide_first_name(guide) or guide.staff_label, guide) for guide in guides]
+    counts = Counter(first.casefold() for first, _guide in named)
+    labels = []
+    for first, guide in named:
+        last = guide.staff_label.split()[-1] if len(guide.staff_label.split()) > 1 else ""
+        label = f"{first} {last[:1]}." if counts[first.casefold()] > 1 and last else first
+        labels.append((str(guide.pk), label))
+    return sorted(labels, key=lambda choice: choice[1].casefold())
 
 
 #: The longest note staff can add to a visitor's moved or cancelled email (#949).

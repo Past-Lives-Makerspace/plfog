@@ -98,8 +98,8 @@ def name_matches(typed: str, booked: str) -> bool:
 
 
 def todays_tours(today: date) -> TourBookingQuerySet:
-    """Today's tours still booked: the only ones the kiosk lists or matches."""
-    return TourBooking.objects.booked_on_day(today).select_related("guide")
+    """Today's tours still booked: the only ones the kiosk lists or matches. Never a walk in (#1451): it checked in as it came."""
+    return TourBooking.objects.booked_on_day(today).exclude(source=TourBooking.Source.WALK_IN).select_related("guide")
 
 
 def find_by_email(email: str, today: date) -> list[TourBooking]:
