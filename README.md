@@ -213,7 +213,7 @@ Not sure where something lives? Start with the map below.
 - **[CODEBASE_INDEX.md](CODEBASE_INDEX.md)** — full app map: models, URLs, integrations.
 - **[FRONTEND.md](FRONTEND.md)** — component library, design system, page-building rules.
 - **[STANDARDS.md](STANDARDS.md)** — coding standards, testing rules and known traps, for every contributor.
-- **[AGENTS.md](AGENTS.md)** — project operations: releases, changelog, automated review. `CLAUDE.md` and `.cursorrules` link to it.
+- **[AGENTS.md](AGENTS.md)** — project operations: releases, changelog, automated review. `CLAUDE.md` links to it.
 - Each Django app (`core/`, `membership/`, `hub/`, …) has its own `AGENTS.md` with per-app detail.
 
 ---

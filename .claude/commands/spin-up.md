@@ -36,7 +36,7 @@ Usage: `/spin-up` (current branch) or `/spin-up feat/some-branch` (check that br
 
 5. Report the login steps to Jo:
    - Open **http://pastlives.test:8000/**
-   - Sign in as a real member — Jo's own account is **plazajosue2@gmail.com**
+   - Sign in as a real member: Felix's own member account (his login email)
    - Grab the login code from **http://localhost:8025** (mailpit)
    - Then open the page in question, e.g. `http://pastlives.test:8000/settings/?tab=notifications`
 
