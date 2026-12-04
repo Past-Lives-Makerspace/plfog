@@ -1,0 +1,95 @@
+"""The Social tab's submissions and their files (#1457)."""
+
+from __future__ import annotations
+
+import pytest
+from django.utils import timezone
+
+from social.instagram_limits import MAX_RAW_PHOTO_BYTES, MAX_VIDEO_BYTES, InstagramLimitError
+from social.models import Asset, FileSpec, Submission
+from tests.membership.factories import MemberFactory
+from tests.social.factories import AssetFactory, SubmissionFactory
+
+pytestmark = pytest.mark.django_db
+
+PHOTO = FileSpec("IMG_0001.HEIC", "image/heic", 3_000_000)
+VIDEO = FileSpec("clip.mov", "video/quicktime", 80_000_000, duration_seconds=42.5)
+
+
+def describe_Submission_start():
+    def it_records_the_submission_and_its_files_in_carousel_order():
+        member = MemberFactory()
+        submission = Submission.start(
+            member=member, caption="Wheel night #ceramics", instagram_handles=["maker.one"], files=[PHOTO, VIDEO]
+        )
+        assert submission.submitted_by == member
+        assert submission.status == Submission.Status.INBOX
+        assert submission.instagram_handles == ["maker.one"]
+        photo, video = submission.assets.all()
+        assert (photo.position, photo.kind, photo.content_type) == (0, Asset.Kind.PHOTO, "image/heic")
+        assert (video.position, video.kind, video.duration_seconds) == (1, Asset.Kind.VIDEO, 42.5)
+        assert photo.key.startswith("inbox/") and photo.key.endswith(".heic")
+        assert photo.key != video.key
+        assert photo.uploaded_at is None
+
+    def it_writes_nothing_when_a_file_is_refused():
+        too_big = FileSpec("long.mp4", "video/mp4", MAX_VIDEO_BYTES + 1, duration_seconds=30)
+        with pytest.raises(InstagramLimitError):
+            Submission.start(member=MemberFactory(), caption="", instagram_handles=[], files=[PHOTO, too_big])
+        assert not Submission.all_objects.exists()
+        assert not Asset.objects.exists()
+
+    def it_refuses_a_caption_before_looking_at_files():
+        with pytest.raises(InstagramLimitError, match="characters"):
+            Submission.start(member=MemberFactory(), caption="x" * 2201, instagram_handles=[], files=[PHOTO])
+
+    def it_refuses_no_files():
+        with pytest.raises(InstagramLimitError, match="text-only"):
+            Submission.start(member=MemberFactory(), caption="hi", instagram_handles=[], files=[])
+
+    def it_refuses_a_video_whose_length_the_browser_could_not_read():
+        unread = FileSpec("clip.mp4", "video/mp4", 1000)
+        with pytest.raises(InstagramLimitError, match="Couldn't read how long 'clip.mp4' is"):
+            Submission.start(member=MemberFactory(), caption="", instagram_handles=[], files=[unread])
+
+
+def describe_Submission():
+    def it_names_its_submitter():
+        submission = SubmissionFactory()
+        assert submission.submitted_by is not None
+        assert str(submission) == f"Submission {submission.pk} from {submission.submitted_by.display_name}"
+
+    def it_survives_its_submitter():
+        submission = SubmissionFactory(submitted_by=None)
+        assert str(submission) == f"Submission {submission.pk} from a former member"
+
+    def it_hides_a_soft_deleted_submission_and_can_restore_it():
+        submission = SubmissionFactory()
+        submission.delete_softly()
+        assert submission.deleted_at is not None
+        assert not Submission.objects.filter(pk=submission.pk).exists()
+        assert Submission.all_objects.filter(pk=submission.pk).exists()
+        submission.restore()
+        assert Submission.objects.filter(pk=submission.pk).exists()
+
+    def it_is_complete_only_when_every_file_arrived():
+        asset = AssetFactory()
+        AssetFactory(submission=asset.submission, position=1, uploaded_at=timezone.now())
+        assert not asset.submission.is_complete
+        asset.uploaded_at = timezone.now()
+        asset.save()
+        assert asset.submission.is_complete
+
+
+def describe_Asset():
+    def it_names_its_place_in_the_carousel():
+        asset = AssetFactory(position=2)
+        assert str(asset) == f"Photo 3 of submission {asset.submission_id}"
+
+    def it_keys_a_file_with_no_extension_as_bin():
+        asset = Asset.for_spec(SubmissionFactory(), 0, FileSpec("photo", "image/jpeg", 10), Asset.Kind.PHOTO)
+        assert asset.key.endswith(".bin")
+
+    def it_caps_each_kind_at_its_own_limit():
+        assert AssetFactory.build(kind=Asset.Kind.PHOTO).max_bytes == MAX_RAW_PHOTO_BYTES
+        assert AssetFactory.build(kind=Asset.Kind.VIDEO).max_bytes == MAX_VIDEO_BYTES
