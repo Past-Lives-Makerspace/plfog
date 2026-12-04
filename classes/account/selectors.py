@@ -101,4 +101,10 @@ def paid_registrations(user) -> QuerySet[Registration]:
     Free-class registrations (no Stripe payment) are excluded by design;
     the design has a dedicated empty state for users who only booked free classes.
     """
-    return _registrations_for(user).exclude(stripe_payment_id="").order_by("-confirmed_at").distinct()
+    return (
+        _registrations_for(user)
+        .exclude(stripe_payment_id="")
+        .prefetch_related("refunds")
+        .order_by("-confirmed_at")
+        .distinct()
+    )

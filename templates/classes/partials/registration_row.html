@@ -21,14 +21,15 @@ Context:
     <td>
         {{ reg.get_status_display }}
         {% if reg.refund_state == "failed" %}<span class="pl-status-badge pl-status-badge--fail">Refund failed</span>
-        {% elif reg.refund_state == "partial" %}<span class="pl-status-badge pl-status-badge--warn">Partially refunded</span>{% endif %}
+        {% elif reg.refund_state == "partial" %}<span class="pl-status-badge pl-status-badge--warn">Partially refunded</span>
+        {% elif reg.refund_state == "full" and reg.status != "refunded" %}<span class="pl-status-badge pl-status-badge--muted" data-roster-flag="refunded">Refunded</span>{% endif %}
     </td>
     <td>
         {% if reg.payment_due_cents > 0 %}
             {% if reg.is_unpaid %}
                 <span class="pl-status-badge pl-status-badge--warn">Unpaid · {{ reg.balance_due_cents|cents_as_dollars }}</span>
             {% else %}
-                <span class="pl-status-badge pl-status-badge--ok">Paid {{ reg.amount_paid_cents|cents_as_dollars }}</span>
+                <span class="pl-status-badge pl-status-badge--ok">Paid {{ reg.net_paid_cents|cents_as_dollars }}</span>
             {% endif %}
             {% if reg.payment_link_sent_at %}
                 <div class="pl-paid-note">Link sent {{ reg.payment_link_sent_at|date:"M j" }}</div>
@@ -36,7 +37,7 @@ Context:
                 <div class="pl-paid-note pl-paid-note--warn">No email sent yet</div>
             {% endif %}
         {% else %}
-            {{ reg.amount_paid_cents|cents_as_dollars }}
+            {{ reg.net_paid_cents|cents_as_dollars }}
         {% endif %}
     </td>
     <td>{{ reg.registered_at|date:"M j, Y" }}</td>

@@ -4237,7 +4237,9 @@ def admin_overview(request: HttpRequest) -> HttpResponse:
         .order_by("-waiting")
     )
 
-    recent_registrations = registrations.select_related("class_offering").order_by("-registered_at")[:8]
+    recent_registrations = (
+        registrations.select_related("class_offering").prefetch_related("refunds").order_by("-registered_at")[:8]
+    )
 
     # Daily registration series across the window, bounded so long ranges stay legible.
     chart_days = min(range_days or 30, 90)
@@ -4263,7 +4265,8 @@ def admin_overview(request: HttpRequest) -> HttpResponse:
         "needs_attention": len(waiting_on_you) + len(with_guild_leads),
         "new_regs": registrations.count(),
         "active_registrations": confirmed.count(),
-        "collected": confirmed.aggregate(total=Sum("amount_paid_cents"))["total"] or 0,
+        # Net of refunds (#1450): a refunded signup restored with no charge is confirmed again.
+        "collected": confirmed.net_paid_cents_total(),
     }
 
     return render(
@@ -5799,7 +5802,7 @@ def admin_registrations(request: HttpRequest) -> HttpResponse:
     # The Class Date column and its sort: the class's sessions, the same span the admin
     # Classes list shows as Date(s). Annotated here rather than in _filter_registrations so
     # the CSV export keeps its own columns.
-    rows = filtered.annotate(
+    rows = filtered.prefetch_related("refunds").annotate(
         class_first_session=Min("class_offering__sessions__starts_at"),
         class_last_session=Max("class_offering__sessions__starts_at"),
     )

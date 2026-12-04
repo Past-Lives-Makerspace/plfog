@@ -39,7 +39,7 @@ from django.db.models import (
     When,
 )
 from django.db.models.fields.files import ImageFieldFile
-from django.db.models.functions import Cast, Coalesce, Now, NullIf
+from django.db.models.functions import Cast, Coalesce, Greatest, Now, NullIf
 from django.utils import timezone
 from django.utils.formats import date_format
 from django.utils.html import strip_tags
@@ -6819,6 +6819,17 @@ class RegistrationQuerySet(models.QuerySet["Registration"]):
             window | scheduled | (flexible & no_window & booked)
         )
 
+    def net_paid_cents_total(self) -> int:
+        """Sum of :attr:`Registration.net_paid_cents` across these rows, in one query (#1450).
+
+        Money refunded is not money collected, whatever the row's status: a refunded registration
+        staff restored with no charge is CONFIRMED again and keeps its gross ``amount_paid_cents``.
+        """
+        rows = self._with_succeeded_refund_cents().annotate(
+            _net_paid_cents=Greatest(F("amount_paid_cents") - F("_succeeded_refund_cents"), Value(0))
+        )
+        return int(rows.aggregate(total=Coalesce(Sum("_net_paid_cents"), 0))["total"])
+
     def seat_holding(self) -> "RegistrationQuerySet":
         """Rows still occupying a place: confirmed, pending payment, or waitlisted."""
         return self.filter(status__in=SEAT_HOLDING_REGISTRATION_STATUSES)
@@ -7648,6 +7659,16 @@ class Registration(models.Model):
         from billing.models import PaymentRefund
 
         return sum(r.amount_cents for r in self.refunds.all() if r.status == PaymentRefund.Status.SUCCEEDED)
+
+    @property
+    def net_paid_cents(self) -> int:
+        """What this registration paid and kept: ``amount_paid_cents`` less succeeded refunds, never below 0.
+
+        What every screen and export shows as paid (#1450): a refunded registration staff restored
+        with no charge is CONFIRMED again, and its gross amount would read as money still held.
+        Iterates the refunds through :attr:`amount_refunded_cents`, so a list prefetches them.
+        """
+        return max(0, self.amount_paid_cents - self.amount_refunded_cents)
 
     @property
     def refundable_cents(self) -> int:

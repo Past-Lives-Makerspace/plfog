@@ -68,7 +68,7 @@
           </div>
           <div class="dc-icard">
             <div class="dc-lbl">Status</div>
-            <div class="dc-txt">{{ registration.get_status_display }}{% if registration.amount_paid_cents %} · paid {{ registration.amount_paid_cents|cents_as_price }}{% endif %}</div>
+            <div class="dc-txt">{{ registration.get_status_display }}{% if registration.net_paid_cents %} · paid {{ registration.net_paid_cents|cents_as_price }}{% elif registration.amount_refunded_cents %} · refunded{% endif %}</div>
           </div>
         </div>
 

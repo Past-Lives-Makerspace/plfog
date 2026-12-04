@@ -83,7 +83,7 @@ def stream_registrations_query_csv(
     writer = csv.writer(pseudo)
     registrations = (
         registrations.select_related("class_offering")
-        .prefetch_related("class_offering__instructor_rows")
+        .prefetch_related("class_offering__instructor_rows", "refunds")
         .annotate(
             class_first_session=Min("class_offering__sessions__starts_at"),
             class_last_session=Max("class_offering__sessions__starts_at"),
@@ -132,7 +132,7 @@ def _registration_cells(reg: Registration, parts: list[PayoutPart]) -> list[str]
         reg.registered_at.date().isoformat(),
         reg.get_status_display(),
         reg.phone,
-        f"{reg.amount_paid_cents / 100:.2f}",
+        f"{reg.net_paid_cents / 100:.2f}",
     ]
 
 
