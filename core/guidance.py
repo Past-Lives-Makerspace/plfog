@@ -825,7 +825,7 @@ _GUIDANCE_LIST = (
         steps=(
             "Press Tours in the sidebar. On Upcoming, press + Add a Tour.",
             "Type the visitor's name and an email or a phone, then the date, start time and how many people.",
-            "Press Save. The tour goes on Upcoming, and a visitor who gave an email gets the confirmation with a calendar invite.",
+            "Press Save. A tour still to come goes on Upcoming, and a visitor who gave an email gets the confirmation with a calendar invite. One you already gave goes on Past to mark.",
         ),
     ),
     Guidance(

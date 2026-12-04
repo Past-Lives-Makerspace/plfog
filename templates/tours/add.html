@@ -15,7 +15,7 @@ Context: form (tours.forms.AddTourForm), and _page_top's (tours.views._setup).
 {% include "tours/partials/_page_top.html" with tab="add" %}
 <div class="hub-card pl-tours-add" data-tours-add-page>
   <h2 class="pl-tours-add__title">Add a Tour</h2>
-  <p class="hub-text-muted pl-tours-add__lead">For a tour nobody booked online: friends, family, or someone you are showing around. It goes on Upcoming like any booking.</p>
+  <p class="hub-text-muted pl-tours-add__lead">For a tour nobody booked online: friends, family, or someone you are showing around, still to come or already given. It goes on Upcoming, or on Past to mark, like any booking.</p>
   <form method="post" action="{% url 'tours:add' %}" autocomplete="off" novalidate data-tours-add-form data-pl-busy-submit>
     {% csrf_token %}
     {% if form.non_field_errors %}<div class="pl-form-error" role="alert">{{ form.non_field_errors|join:" " }}</div>{% endif %}

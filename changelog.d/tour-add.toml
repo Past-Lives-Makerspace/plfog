@@ -8,7 +8,7 @@ title = "Add a tour by hand on the Tours page"
 changes = [
   "Upcoming has + Add a Tour for every Tour Guide: put in a tour nobody booked online, such as friends or family you are showing around.",
   "Type the visitor's name and an email or a phone, then the date, start time and how many people. Admins also pick the guide.",
-  "Save puts it on Upcoming like any booking. A visitor who gave an email gets the usual confirmation with a calendar invite.",
+  "Save puts it on Upcoming like any booking, or on Past to mark Attended for a tour you already gave. For a tour still to come, a visitor who gave an email gets the usual confirmation with a calendar invite.",
 ]
 
 [[shots]]
