@@ -8,13 +8,13 @@
     <div class="pl-eb-facts__row"><dt>Last checked</dt><dd data-eventbrite-checked>{{ offering.eventbrite_checked_at|date:"M j, Y, g:i A" }}</dd></div>
   </dl>
   {% if offering.eventbrite_listing_down and stage != 'taken_down' %}
-  <p class="pl-eb-callout pl-eb-callout--danger" data-eventbrite-down>Eventbrite shows this listing as a draft, so nobody can buy a ticket there. It was unpublished or taken down on Eventbrite.</p>
+  <p class="pl-eb-callout pl-eb-callout--danger" data-eventbrite-down>{% if offering.eventbrite_status == 'deleted' %}Eventbrite no longer has this listing, so nobody can buy a ticket there. It was deleted on Eventbrite.{% else %}Eventbrite shows this listing as a draft, so nobody can buy a ticket there. It was unpublished or taken down on Eventbrite.{% endif %}</p>
   {% endif %}
   <div class="pl-report pl-eb-insight">
     <svg width="0" height="0" class="sr-only pl-report-icons" aria-hidden="true" focusable="false">
       <symbol id="eb-i-receipt" viewBox="0 0 24 24"><path d="M5 2h14v20l-3-2-2 2-2-2-2 2-2-2-3 2z"/><path d="M9 7h6M9 11h6M9 15h4"/></symbol>
       <symbol id="eb-i-people" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6.5 6.5-6.5s6.5 2.9 6.5 6.5"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18 13.8c2.1.8 3.5 3 3.5 5.7"/></symbol>
-      <symbol id="eb-i-cart" viewBox="0 0 24 24"><circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/><path d="M2 3h3l2.6 12.4a2 2 0 0 0 2 1.6h8.2a2 2 0 0 0 2-1.6L21 7H6"/></symbol>
+      <symbol id="eb-i-undo" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></symbol>
     </svg>
     <div class="pl-report-tiles">
       <div class="hub-card pl-report-tile pl-report-tile--3" data-tile="placed">
@@ -27,11 +27,11 @@
         <span class="pl-report-tile__label">Attendees</span>
         <span class="pl-report-tile__value" data-total="attendees">{{ offering.eventbrite_attendees }}</span>
       </div>
-      <div class="hub-card pl-report-tile pl-report-tile--5" data-tile="unfinished">
-        <span class="pl-report-tile__icon"><svg class="pl-report-ico" aria-hidden="true"><use href="#eb-i-cart"/></svg></span>
-        <span class="pl-report-tile__label">Unfinished checkouts</span>
-        <span class="pl-report-tile__value" data-total="unfinished">{{ offering.eventbrite_unfinished_orders }}</span>
-        <span class="pl-report-tile__note">Started checkout and left</span>
+      <div class="hub-card pl-report-tile pl-report-tile--5" data-tile="cancelled">
+        <span class="pl-report-tile__icon"><svg class="pl-report-ico" aria-hidden="true"><use href="#eb-i-undo"/></svg></span>
+        <span class="pl-report-tile__label">Refunded or cancelled</span>
+        <span class="pl-report-tile__value" data-total="cancelled">{{ offering.eventbrite_cancelled_orders }}</span>
+        <span class="pl-report-tile__note">Orders refunded or cancelled</span>
       </div>
     </div>
   </div>

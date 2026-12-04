@@ -775,7 +775,7 @@ def describe_sales_on_eventbrite():
             eventbrite_status=ClassOffering.EventbriteEventStatus.LIVE,
             eventbrite_placed_orders=4,
             eventbrite_attendees=6,
-            eventbrite_unfinished_orders=9,
+            eventbrite_cancelled_orders=9,
             eventbrite_newest_order_at=datetime(2026, 12, 3, 20, 15, tzinfo=UTC),
             eventbrite_checked_at=datetime(2026, 12, 4, 14, 0, tzinfo=UTC),
         )
@@ -786,7 +786,7 @@ def describe_sales_on_eventbrite():
         assert 'data-eventbrite-status="live">Live</span>' in html
         assert 'data-total="placed">4</span>' in html
         assert 'data-total="attendees">6</span>' in html
-        assert 'data-total="unfinished">9</span>' in html
+        assert 'data-total="cancelled">9</span>' in html
         assert "data-eventbrite-newest>Dec 3, 2026, 12:15 PM</dd>" in html
         assert "data-eventbrite-checked>Dec 4, 2026, 6:00 AM</dd>" in html
         assert "data-eventbrite-down" not in html
@@ -818,6 +818,17 @@ def describe_sales_on_eventbrite():
             'href="https://www.eventbrite.com/e/ev-9" target="_blank" rel="noopener" data-eventbrite-listing-link'
             in html
         )
+
+    def it_flags_a_published_listing_deleted_on_eventbrite(client: Client):
+        from django.utils import timezone
+
+        offering = _listed(eventbrite_published=True, eventbrite_status="deleted", eventbrite_checked_at=timezone.now())
+        client.force_login(_admin())
+
+        html = _tab(client, offering)
+
+        assert "data-eventbrite-down>Eventbrite no longer has this listing" in html
+        assert 'pl-lifecycle-badge--cancelled" data-eventbrite-status="deleted">Deleted on Eventbrite</span>' in html
 
     def it_leaves_the_flag_to_the_taken_down_callout_once_the_sync_has_seen_it(client: Client):
         from django.utils import timezone

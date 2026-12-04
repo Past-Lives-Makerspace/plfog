@@ -1048,12 +1048,12 @@ def send_eventbrite_shared_email_alert(registration: "Registration", email: str)
 
 
 def send_eventbrite_listing_down_alert(offering: ClassOffering) -> None:
-    """Tell the Webmasters that a class plfog published on Eventbrite reads as a draft there now (#1438).
+    """Tell the Webmasters that a class plfog published on Eventbrite reads as a draft or deleted there now (#1438).
 
     Rides ``automation.failed``, the Webmasters' alert, as the daily Eventbrite check found it:
     bell and push first, then the email, the two passes :func:`core.scheduled_jobs.alert_webmasters`
-    uses so a failing email never costs the bell. The caller alerts only on the change to draft,
-    so this goes once per takedown; the period (the class and the Pacific day) keeps a retry the
+    uses so a failing email never costs the bell. The caller alerts only on a change of status,
+    so this goes once per takedown or deletion; the period (the class, its status and the Pacific day) keeps a retry the
     same day from repeating it. Raises when an emit raises, so the caller keeps the old status
     and tries again on the next read.
     """
@@ -1064,15 +1064,18 @@ def send_eventbrite_listing_down_alert(offering: ClassOffering) -> None:
     path = reverse("classes:teach_class_eventbrite", kwargs={"pk": offering.pk})
     link = _absolute_url(path)
     title = f"{offering.title} is no longer live on Eventbrite"
-    body = (
-        "Eventbrite shows this class's listing as a draft, so nobody can buy a ticket there. "
-        "plfog had published it, so it was unpublished or taken down on Eventbrite. "
-        "plfog never publishes it again."
-    )
+    if offering.eventbrite_status == offering.EventbriteEventStatus.DELETED:
+        what = "Eventbrite no longer has this class's listing, so nobody can buy a ticket there. It was deleted on Eventbrite."
+    else:
+        what = (
+            "Eventbrite shows this class's listing as a draft, so nobody can buy a ticket there. "
+            "plfog had published it, so it was unpublished or taken down on Eventbrite."
+        )
+    body = f"{what} plfog never publishes it again."
     email = Message(
         title=title, body=f"{body}\n\nSee the class's Eventbrite tab: {link}", url=link, trigger_kind=AUTOMATION_FAILED
     )
-    period = f"{AUTOMATION_FAILED}:eventbrite-down:{offering.pk}:{timezone.localdate():%Y-%m-%d}"
+    period = f"{AUTOMATION_FAILED}:eventbrite-down:{offering.pk}:{offering.eventbrite_status}:{timezone.localdate():%Y-%m-%d}"
     for suppress_email, suppress_push in ((True, False), (False, True)):
         emit(
             AUTOMATION_FAILED,

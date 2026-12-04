@@ -547,3 +547,5 @@ class EventbriteEventStatus(models.TextChoices):
     ENDED = "ended", "Ended"
     COMPLETED = "completed", "Completed"
     CANCELED = "canceled", "Canceled"
+    # Not an Eventbrite status: plfog stores it when reading the event answers 404 (#1438).
+    DELETED = "deleted", "Deleted on Eventbrite"

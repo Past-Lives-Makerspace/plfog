@@ -389,8 +389,8 @@ SCHEDULED_JOBS: list[ScheduledJob] = [
         name="Eventbrite listing check",
         description=(
             "Reads each class listed on Eventbrite: its status there, placed orders, attendees and "
-            "unfinished checkouts, for the class's Eventbrite tab. Alerts the Webmasters once when a "
-            "listing plfog published turns back to a draft. Never changes a listing."
+            "refunded or cancelled orders, for the class's Eventbrite tab. Alerts the Webmasters once "
+            "when a listing plfog published turns back to a draft or is deleted. Never changes a listing."
         ),
         command="check_eventbrite_listings",
         schedule_label="Daily ~6 AM",

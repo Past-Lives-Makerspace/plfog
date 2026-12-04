@@ -7,7 +7,7 @@ expect fails, and ``_writes`` proves the job never sent anything but a GET.
 from __future__ import annotations
 
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from io import StringIO
 from typing import Any, cast
 from unittest.mock import patch
@@ -19,8 +19,9 @@ from django.contrib.auth.models import User
 from django.core import mail
 from django.core.management import call_command
 from django.core.management.base import CommandError
+from django.utils import timezone
 
-from classes.factories import ClassOfferingFactory
+from classes.factories import ClassOfferingFactory, ClassSessionFactory
 from classes.models import ClassOffering
 from core.events.registry import AUTOMATION_FAILED
 from core.integrations.eventbrite import (
@@ -55,6 +56,7 @@ class FakeEventbriteApi:
         self.active: dict[str, list[list[dict[str, Any]]]] = {}  # event id -> pages
         self.inactive: dict[str, list[dict[str, Any]]] = {}
         self.broken: set[str] = set()
+        self.deleted: set[str] = set()
         self.requests: list[httpx.Request] = []
 
     def handle(self, request: httpx.Request) -> httpx.Response:
@@ -63,6 +65,8 @@ class FakeEventbriteApi:
         event_id = parts[2]
         if event_id in self.broken:
             return httpx.Response(500, text="Eventbrite is down")
+        if event_id in self.deleted:
+            return httpx.Response(404, json={"error": "NOT_FOUND"})
         if len(parts) == 3:
             return httpx.Response(200, json={"id": event_id, "status": self.status[event_id]})
         status = request.url.params["status"]
@@ -134,7 +138,7 @@ def _check() -> str:
 
 
 def describe_read_listing_insight():
-    def it_counts_placed_orders_their_live_attendees_and_unfinished_checkouts(api: FakeEventbriteApi):
+    def it_counts_placed_orders_their_live_attendees_and_refunded_or_cancelled_orders(api: FakeEventbriteApi):
         api.status["ev-1"] = "live"
         api.active["ev-1"] = [
             [_order("2026-12-01T18:00:00Z", _SEAT, _SEAT)],
@@ -149,8 +153,8 @@ def describe_read_listing_insight():
             status="live",
             placed_orders=3,
             attendees=3,
-            unfinished_orders=2,
-            newest_order_at=datetime(2026, 12, 3, 9, 30, tzinfo=UTC),
+            cancelled_orders=2,
+            newest_order_at=datetime(2026, 12, 2, 18, 0, tzinfo=UTC),
         )
         assert api.writes() == []
 
@@ -161,23 +165,42 @@ def describe_read_listing_insight():
 
         assert insight == ListingInsight("draft", 0, 0, 0, None)
 
-    def it_dates_the_newest_order_from_a_placed_one_when_it_is_latest(api: FakeEventbriteApi):
+    def it_dates_the_newest_order_from_placed_orders_only(api: FakeEventbriteApi):
         api.status["ev-1"] = "live"
-        api.active["ev-1"] = [[_order("2026-12-04T01:00:00Z", _SEAT)]]
-        api.inactive["ev-1"] = [_order("2026-12-01T01:00:00Z")]
+        api.active["ev-1"] = [[_order("2026-12-01T01:00:00Z", _SEAT)]]
+        api.inactive["ev-1"] = [_order("2026-12-04T01:00:00Z")]
 
-        assert read_listing_insight(_client(), "ev-1").newest_order_at == datetime(2026, 12, 4, 1, 0, tzinfo=UTC)
+        assert read_listing_insight(_client(), "ev-1").newest_order_at == datetime(2026, 12, 1, 1, 0, tzinfo=UTC)
+
+    def it_has_no_newest_order_when_every_order_was_refunded_or_cancelled(api: FakeEventbriteApi):
+        api.status["ev-1"] = "live"
+        api.inactive["ev-1"] = [_order("2026-12-04T01:00:00Z")]
+
+        assert read_listing_insight(_client(), "ev-1") == ListingInsight("live", 0, 0, 1, None)
+
+    def it_reads_a_404_as_deleted_on_eventbrite_without_reading_orders(api: FakeEventbriteApi):
+        api.deleted.add("ev-1")
+
+        assert read_listing_insight(_client(), "ev-1") == ListingInsight("deleted", 0, 0, 0, None)
+        assert [request.url.path for request in api.requests] == ["/v3/events/ev-1/"]
+
+    def it_raises_on_any_other_error(api: FakeEventbriteApi):
+        api.broken.add("ev-1")
+
+        with pytest.raises(EventbriteError) as raised:
+            read_listing_insight(_client(), "ev-1")
+        assert raised.value.status == 500
 
     def it_refuses_an_order_time_it_cannot_read(api: FakeEventbriteApi):
         api.status["ev-1"] = "live"
-        api.inactive["ev-1"] = [_order("yesterday")]
+        api.active["ev-1"] = [[_order("yesterday")]]
 
         with pytest.raises(EventbriteError, match="Unreadable order time"):
             read_listing_insight(_client(), "ev-1")
 
     def it_refuses_an_order_time_with_no_zone(api: FakeEventbriteApi):
         api.status["ev-1"] = "live"
-        api.inactive["ev-1"] = [_order("2026-12-01T01:00:00")]
+        api.active["ev-1"] = [[_order("2026-12-01T01:00:00")]]
 
         with pytest.raises(EventbriteError, match="Unreadable order time"):
             read_listing_insight(_client(), "ev-1")
@@ -196,7 +219,7 @@ def describe_record_eventbrite_insight():
             offering.eventbrite_status,
             offering.eventbrite_placed_orders,
             offering.eventbrite_attendees,
-            offering.eventbrite_unfinished_orders,
+            offering.eventbrite_cancelled_orders,
             offering.eventbrite_newest_order_at,
         ) == ("live", 2, 3, 1, datetime(2026, 12, 3, 9, 30, tzinfo=UTC))
         assert offering.eventbrite_checked_at is not None
@@ -224,6 +247,45 @@ def describe_record_eventbrite_insight():
 
         with patch("classes.emails.send_eventbrite_listing_down_alert") as alert:
             assert offering.record_eventbrite_insight(ListingInsight("draft", 0, 0, 0, None)) is False
+
+        alert.assert_not_called()
+
+    def it_alerts_once_when_a_published_listing_is_deleted_and_keeps_its_last_counts():
+        offering = _listed(
+            "ev-1",
+            eventbrite_status="live",
+            eventbrite_placed_orders=2,
+            eventbrite_attendees=3,
+            eventbrite_cancelled_orders=1,
+        )
+
+        with patch("classes.emails.send_eventbrite_listing_down_alert") as alert:
+            assert offering.record_eventbrite_insight(ListingInsight.deleted()) is True
+            assert offering.record_eventbrite_insight(ListingInsight.deleted()) is False
+
+        alert.assert_called_once_with(offering)
+        offering.refresh_from_db()
+        assert (
+            offering.eventbrite_status,
+            offering.eventbrite_placed_orders,
+            offering.eventbrite_attendees,
+            offering.eventbrite_cancelled_orders,
+        ) == ("deleted", 2, 3, 1)
+        assert offering.eventbrite_status_label == "Deleted on Eventbrite"
+
+    def it_alerts_again_when_a_draft_listing_is_then_deleted():
+        offering = _listed("ev-1", eventbrite_status="draft")
+
+        with patch("classes.emails.send_eventbrite_listing_down_alert") as alert:
+            assert offering.record_eventbrite_insight(ListingInsight.deleted()) is True
+
+        alert.assert_called_once_with(offering)
+
+    def it_does_not_alert_on_a_deleted_listing_plfog_never_published():
+        offering = _listed("ev-1", eventbrite_published=False, eventbrite_status="live")
+
+        with patch("classes.emails.send_eventbrite_listing_down_alert") as alert:
+            assert offering.record_eventbrite_insight(ListingInsight.deleted()) is False
 
         alert.assert_not_called()
 
@@ -257,6 +319,17 @@ def describe_send_eventbrite_listing_down_alert():
         assert "draft" in message.body
         assert f"/classes/teach/classes/{offering.pk}/eventbrite/" in message.body
 
+    def it_says_a_deleted_listing_was_deleted(settings: Any):
+        settings.EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
+        webmaster = _webmaster()
+        offering = _listed("ev-1", eventbrite_status="deleted")
+        from classes.emails import send_eventbrite_listing_down_alert
+
+        send_eventbrite_listing_down_alert(offering)
+
+        [message] = [m for m in mail.outbox if webmaster.email in m.to]
+        assert "It was deleted on Eventbrite." in message.body
+
 
 def describe_check_eventbrite_listings():
     def it_is_a_daily_job():
@@ -269,17 +342,17 @@ def describe_check_eventbrite_listings():
 
         assert api.requests == []
 
-    def it_stores_placed_inactive_and_empty_listings_and_skips_the_rest(
+    def it_stores_placed_cancelled_and_empty_listings_and_skips_the_rest(
         api: FakeEventbriteApi, enabled: EventbriteClient
     ):
         placed = _listed("ev-placed")
-        unfinished = _listed("ev-unfinished")
+        cancelled = _listed("ev-cancelled")
         empty = _listed("ev-empty")
         ended = _listed("ev-ended", eventbrite_sync_state=State.ENDED)
         never = cast("ClassOffering", ClassOfferingFactory())
-        api.status.update({"ev-placed": "live", "ev-unfinished": "live", "ev-empty": "live"})
+        api.status.update({"ev-placed": "live", "ev-cancelled": "live", "ev-empty": "live"})
         api.active["ev-placed"] = [[_order("2026-12-01T18:00:00Z", _SEAT, _SEAT)]]
-        api.inactive["ev-unfinished"] = [_order("2026-12-02T18:00:00Z")]
+        api.inactive["ev-cancelled"] = [_order("2026-12-02T18:00:00Z")]
 
         assert "Checked 3 Eventbrite listing(s); 0 newly down" in _check()
 
@@ -288,18 +361,18 @@ def describe_check_eventbrite_listings():
                 row.eventbrite_status,
                 row.eventbrite_placed_orders,
                 row.eventbrite_attendees,
-                row.eventbrite_unfinished_orders,
+                row.eventbrite_cancelled_orders,
             )
             for row in ClassOffering.objects.all()
         }
         assert counts[placed.pk] == ("live", 1, 2, 0)
-        assert counts[unfinished.pk] == ("live", 0, 0, 1)
+        assert counts[cancelled.pk] == ("live", 0, 0, 1)
         assert counts[empty.pk] == ("live", 0, 0, 0)
         assert counts[ended.pk] == ("", 0, 0, 0)
         assert counts[never.pk] == ("", 0, 0, 0)
         assert {request.url.path.split("/")[3] for request in api.requests} == {
             "ev-placed",
-            "ev-unfinished",
+            "ev-cancelled",
             "ev-empty",
         }
         assert api.writes() == []
@@ -334,8 +407,73 @@ def describe_check_eventbrite_listings():
         assert run.status == ScheduledTaskRun.Status.FAILED
         alert.assert_called_once()
 
+    def it_marks_a_404_deleted_alerts_once_and_never_reads_it_again(api: FakeEventbriteApi, enabled: EventbriteClient):
+        offering = _listed("ev-1", eventbrite_status="live")
+        api.deleted.add("ev-1")
+
+        with (
+            patch("classes.emails.send_eventbrite_listing_down_alert") as alert,
+            record_run("check_eventbrite_listings", trigger=Trigger.MANUAL),
+        ):
+            assert "Checked 1 Eventbrite listing(s); 1 newly down" in _check()
+            assert "Checked 0 Eventbrite listing(s)" in _check()
+
+        alert.assert_called_once()
+        offering.refresh_from_db()
+        assert offering.eventbrite_status == "deleted"
+        assert ScheduledTaskRun.objects.get(task_key="check_eventbrite_listings").status == ScheduledTaskRun.Status.OK
+        assert len(api.requests) == 1
+
+    def it_keeps_reading_after_an_alert_fails_then_fails_the_run(api: FakeEventbriteApi, enabled: EventbriteClient):
+        first = _listed("ev-1", eventbrite_status="live")
+        second = _listed("ev-2")
+        api.status.update({"ev-1": "draft", "ev-2": "live"})
+
+        with (
+            patch("classes.emails.send_eventbrite_listing_down_alert", side_effect=RuntimeError("mail down")),
+            patch("core.scheduled_jobs.alert_webmasters"),
+            pytest.raises(CommandError, match=f"class {first.pk}: mail down"),
+            record_run("check_eventbrite_listings", trigger=Trigger.MANUAL),
+        ):
+            _check()
+
+        first.refresh_from_db()
+        second.refresh_from_db()
+        assert first.eventbrite_status == "live"
+        assert second.eventbrite_status == "live"
+        assert (
+            ScheduledTaskRun.objects.get(task_key="check_eventbrite_listings").status == ScheduledTaskRun.Status.FAILED
+        )
+
     def it_records_a_clean_run(api: FakeEventbriteApi, enabled: EventbriteClient):
         with record_run("check_eventbrite_listings", trigger=Trigger.MANUAL):
             _check()
 
         assert ScheduledTaskRun.objects.get(task_key="check_eventbrite_listings").status == ScheduledTaskRun.Status.OK
+
+
+def describe_eventbrite_listings_to_check():
+    @pytest.mark.parametrize("status", ["completed", "ended", "canceled", "deleted"])
+    def it_stops_reading_a_listing_eventbrite_reports_finished(status: str):
+        _listed("ev-1", eventbrite_status=status)
+
+        assert not ClassOffering.objects.eventbrite_listings_to_check().exists()
+
+    @pytest.mark.parametrize("status", ["", "live", "started", "draft"])
+    def it_keeps_reading_a_listing_still_open(status: str):
+        offering = _listed("ev-1", eventbrite_status=status)
+
+        assert list(ClassOffering.objects.eventbrite_listings_to_check()) == [offering]
+
+    def it_stops_a_week_after_the_last_session_ends():
+        now = timezone.now()
+        recent = _listed("ev-recent")
+        ClassSessionFactory(class_offering=recent, starts_at=now - timedelta(days=30))
+        ClassSessionFactory(class_offering=recent, starts_at=now - timedelta(days=6, hours=23))
+        stale = _listed("ev-stale")
+        ClassSessionFactory(class_offering=stale, starts_at=now - timedelta(days=8))
+        unscheduled = _listed("ev-unscheduled")
+
+        found = set(ClassOffering.objects.eventbrite_listings_to_check(now=now).values_list("pk", flat=True))
+
+        assert found == {recent.pk, unscheduled.pk}

@@ -42,7 +42,7 @@ from django.utils.dateparse import parse_datetime
 from django.utils.html import escape, strip_tags
 
 from core.html_sanitize import SPACER_PARAGRAPH_RE, AllowlistCleaner
-from core.integrations.eventbrite_choices import EventbriteFeePayer, EventbriteSyncState
+from core.integrations.eventbrite_choices import EventbriteEventStatus, EventbriteFeePayer, EventbriteSyncState
 from core.linkify import _TLDS as _LINKIFY_TLDS
 
 if TYPE_CHECKING:
@@ -390,8 +390,8 @@ class EventbriteClient:
     ) -> list[dict[str, Any]]:
         """Every order of an event in one of Eventbrite's order filters, every page read (#1438).
 
-        ``status`` is ``active`` (placed orders) or ``inactive`` (checkouts started and never
-        finished). ``attendees`` expands each order's attendees, for a count of the tickets in it.
+        ``status`` is ``active`` (placed orders whose tickets attend) or ``inactive`` (orders
+        refunded or cancelled). ``attendees`` expands each order's attendees, for a count of the tickets in it.
         """
         params = {"status": status, **({"expand": "attendees"} if attendees else {})}
         return self._event_orders(event_id, params)
@@ -1089,43 +1089,56 @@ def push_ticket_quantity(source: ListingSource) -> bool:
 class ListingInsight:
     """What Eventbrite says of one listed event today (#1438): its status and its orders, counted.
 
-    Counts only: no buyer's name or email is kept from what was read.
+    Counts only: no buyer's name or email is kept from what was read. A deleted event
+    (:meth:`deleted`) carries no counts; the class keeps what it last read.
     """
 
     status: str
     placed_orders: int
     attendees: int
-    unfinished_orders: int
+    cancelled_orders: int
     newest_order_at: datetime | None
+
+    @classmethod
+    def deleted(cls) -> ListingInsight:
+        """An event Eventbrite no longer has: reading it answered 404."""
+        return cls(EventbriteEventStatus.DELETED, 0, 0, 0, None)
 
 
 def read_listing_insight(client: EventbriteClient, event_id: str) -> ListingInsight:
-    """Read the event's status and its orders of every status from Eventbrite; reads only, never writes.
+    """Read the event's status and its orders from Eventbrite; reads only, never writes.
 
-    Placed orders are Eventbrite's ``active`` ones, unfinished checkouts its ``inactive`` ones
-    (a checkout someone started and left). Attendees are the tickets in placed orders that are
-    neither refunded nor cancelled. The newest order is the latest ``created`` of either kind,
-    so it shows when anyone last reached checkout.
+    Eventbrite's order filter splits orders into ``active`` ones, the placed orders whose
+    tickets still attend, and ``inactive`` ones, orders refunded or cancelled. Its API does not
+    report checkouts someone started and abandoned; those come only from Google Analytics
+    (``classes/AGENTS.md``). Attendees are the tickets in placed orders that are neither
+    refunded nor cancelled; the newest order is the latest ``created`` of the placed ones.
+    An event that answers 404 was deleted on Eventbrite and reads as :meth:`ListingInsight.deleted`.
 
     Raises:
-        EventbriteError: Any of the three reads failed.
+        EventbriteError: A read failed for any other reason.
     """
-    status = str(field(client.get_event(event_id), "status"))
+    try:
+        event = client.get_event(event_id)
+    except EventbriteError as exc:
+        if exc.status == 404:
+            return ListingInsight.deleted()
+        raise
+    status = str(field(event, "status"))
     placed = client.list_event_orders_by_status(event_id, "active", attendees=True)
-    unfinished = client.list_event_orders_by_status(event_id, "inactive")
+    cancelled = client.list_event_orders_by_status(event_id, "inactive")
     attendees = sum(
         1
         for order in placed
         for attendee in field(order, "attendees")
         if not (bool(field(attendee, "refunded")) or bool(field(attendee, "cancelled")))
     )
-    created = [_order_created(order) for order in (*placed, *unfinished)]
     return ListingInsight(
         status=status,
         placed_orders=len(placed),
         attendees=attendees,
-        unfinished_orders=len(unfinished),
-        newest_order_at=max(created, default=None),
+        cancelled_orders=len(cancelled),
+        newest_order_at=max((_order_created(order) for order in placed), default=None),
     )
 
 
