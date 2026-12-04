@@ -5,7 +5,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("core", "0158_delete_copyreviewcomment"),
+        ("core", "0160_remove_siteconfiguration_signage_event_qr_state"),
     ]
 
     operations = [
