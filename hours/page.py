@@ -54,7 +54,7 @@ GRID_DAY_TEMPLATE = "hours/partials/_hour_grid_day.html"
 def hours_people_q() -> Q:
     """Who has a My Hours page, as a ``Q`` on ``Member`` (filter with ``.distinct()``; the roles are joins).
 
-    Everyone who gives tours (``tours.models.guide_filter``: Tour Guides and admins) and every
+    Everyone offered to visitors (``tours.models.guide_filter``: Full Tour Guides, #1451) and every
     current orientor of a guild or tool: an active member who leads a guild, holds a staff role on
     one, or is on a tool's staff (``Guild.orientor_ids`` and ``Equipment.orientor_ids``, as rows).
     """

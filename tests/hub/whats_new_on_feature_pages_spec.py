@@ -25,7 +25,7 @@ from django.utils import timezone
 from classes.factories import ClassOfferingFactory
 from core.guidance import GUIDANCE, covers, url_for
 from core.whats_new import TABS
-from membership.models import Member
+from membership.models import AdminCapability, Member
 from tests.features import turn_on
 from tests.membership.factories import GuildFactory, MembershipPlanFactory
 
@@ -83,6 +83,8 @@ def admin_lead(client: Client) -> Member:
     member.instructor_oriented_at = timezone.now()
     member.save(update_fields=["fog_role", "instructor_oriented_at"])
     member.sync_user_permissions()
+    # A Full Tour Guide (#1451): My Hours' tour cards, Confirming Bookings among them, are Full's alone.
+    member.set_admin_capability(AdminCapability.Capability.FULL_TOUR_GUIDE, True)
     GuildFactory(guild_lead=member, show_cubbies_tab=True)
     GuildFactory(slug=settings.KILN_GUILD_SLUG, name="Ceramics Guild")  # guild.kiln-tickets lives on its page
     ClassOfferingFactory(instructor=member)

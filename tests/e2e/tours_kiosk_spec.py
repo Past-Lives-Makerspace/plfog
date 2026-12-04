@@ -176,6 +176,9 @@ def describe_tours_kiosk():
         settings.TOURS_BASE_URL = live_server.url
         guide = _member(GUIDE_EMAIL, "Gina Guide")
         guide.admin_capabilities.create(capability=AdminCapability.Capability.TOUR_GUIDE)
+        guide.admin_capabilities.create(
+            capability=AdminCapability.Capability.FULL_TOUR_GUIDE
+        )  # offered to visitors (#1451)
         today = timezone.localdate()
         pat = TourBookingFactory(
             guide=guide, starts_at=local(today, 15), visitor_name="Pat Lee", visitor_email="pat.lee@example.com"
@@ -353,6 +356,9 @@ def describe_tours_kiosk():
         settings.TOURS_BASE_URL = live_server.url
         guide = _member(GUIDE_EMAIL, "Gina Guide")
         guide.admin_capabilities.create(capability=AdminCapability.Capability.TOUR_GUIDE)
+        guide.admin_capabilities.create(
+            capability=AdminCapability.Capability.FULL_TOUR_GUIDE
+        )  # offered to visitors (#1451)
         today = timezone.localdate()
         pat = TourBookingFactory(
             guide=guide, starts_at=local(today, 15), visitor_name="Pat Lee", visitor_email="pat.lee@example.com"
@@ -565,6 +571,9 @@ def describe_kiosk_back_names_and_busy():
         olive = _member("olive-kiosk@example.com", "Olive Other")
         for guide in (gina, olive):
             guide.admin_capabilities.create(capability=AdminCapability.Capability.TOUR_GUIDE)
+            guide.admin_capabilities.create(
+                capability=AdminCapability.Capability.FULL_TOUR_GUIDE
+            )  # offered to visitors (#1451)
         today = timezone.localdate()
         sam = TourBookingFactory(guide=gina, starts_at=local(today, 16), visitor_name="Sam Rivera")
         TourBookingFactory(guide=olive, starts_at=local(today, 17), visitor_name="Sam Ortiz")

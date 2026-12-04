@@ -1730,8 +1730,13 @@ class MemberCapabilitiesForm(forms.Form):
     )
     cap_tour_guide = forms.BooleanField(
         required=False,
-        label=AdminCapability.Capability.TOUR_GUIDE.label,
+        label=AdminCapability.LIMITED_TOUR_GUIDE_TITLE,
         help_text=AdminCapability.DESCRIPTIONS[AdminCapability.Capability.TOUR_GUIDE],
+    )
+    cap_full_tour_guide = forms.BooleanField(
+        required=False,
+        label=AdminCapability.Capability.FULL_TOUR_GUIDE.label,
+        help_text=AdminCapability.DESCRIPTIONS[AdminCapability.Capability.FULL_TOUR_GUIDE],
     )
 
     # Field name → the capability it grants. The single source of truth both
@@ -1748,6 +1753,7 @@ class MemberCapabilitiesForm(forms.Form):
         "cap_event_creator": AdminCapability.Capability.EVENT_CREATOR,
         "cap_webmaster": AdminCapability.Capability.WEBMASTER,
         "cap_tour_guide": AdminCapability.Capability.TOUR_GUIDE,
+        "cap_full_tour_guide": AdminCapability.Capability.FULL_TOUR_GUIDE,
     }
 
     @classmethod

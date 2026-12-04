@@ -15,12 +15,12 @@ what the app does.
 
 The tutorial opens in that last card: one step per Guide section (tours.views.GIVE_TOURS_TUTORIAL), drawn
 by the shared hub/partials/_tutorial.html that Host a Class uses too (#1295). Become a Tour Guide shows on
-the last step alone, after Back; it posts to tours:become_guide, which grants Tour Guide and lands on My
-Hours with a toast. A Tour Guide or admin (is_guide) sees Open My Hours there instead, and Go to Tours in
-the hero. While become_paused (tours.views.BECOME_GUIDE_OPEN off), the button is a disabled Reach Out to
+the last step alone, after Back; it posts to tours:become_guide, which grants Limited Tour Guide and lands on
+Upcoming with a toast (#1451). A Tour Guide or admin (is_guide) sees Open My Hours there instead, or Go to Tours
+without tour hours (shows_my_hours off: a Limited Tour Guide), and Go to Tours in the hero. While become_paused (tours.views.BECOME_GUIDE_OPEN off), the button is a disabled Reach Out to
 Morlock and the copy that promises it says so.
 
-Context: is_guide, become_paused, tutorial_steps.
+Context: is_guide, shows_my_hours, become_paused, tutorial_steps.
 {% endcomment %}
 <div class="pl-teach pl-give" x-data="{ tutorial: false, step: 1, open(n) { this.tutorial = true; this.step = n; this.$nextTick(() => this.$refs.tutorial.scrollIntoView({ behavior: 'smooth', block: 'start' })); } }">
 
@@ -180,8 +180,8 @@ Context: is_guide, become_paused, tutorial_steps.
             {% endif %}
         </div>
 
-        {% url 'tours:become_guide' as become_url %}{% url 'hours:my_hours' as hours_url %}
-        {% include "hub/partials/_tutorial.html" with steps=tutorial_steps confirm_url=become_url confirm_label="Become a Tour Guide" confirm_guidance="tours.become-guide" confirm_note="You're a Tour Guide as soon as you press it, and an email follows with your next steps." holder=is_guide holder_url=hours_url holder_label="Open My Hours" closed=become_paused closed_label="Reach Out to Morlock" closed_note="Becoming a Tour Guide is paused for now. Reach out to Morlock if you'd like to give tours." %}
+        {% url 'tours:become_guide' as become_url %}{% if shows_my_hours %}{% url 'hours:my_hours' as holder_url %}{% else %}{% url 'tours:upcoming' as holder_url %}{% endif %}
+        {% include "hub/partials/_tutorial.html" with steps=tutorial_steps confirm_url=become_url confirm_label="Become a Tour Guide" confirm_guidance="tours.become-guide" confirm_note="You're a Tour Guide as soon as you press it, and an email follows with your next steps." holder=is_guide holder_url=holder_url holder_label=shows_my_hours|yesno:"Open My Hours,Go to Tours" closed=become_paused closed_label="Reach Out to Morlock" closed_note="Becoming a Tour Guide is paused for now. Reach out to Morlock if you'd like to give tours." %}
     </section>
 
 </div>

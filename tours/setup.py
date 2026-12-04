@@ -7,6 +7,10 @@ they have given, the visitors on them, and how a guide is paid; the pay itself i
 
 A member becomes a Tour Guide themself at the end of Give Tours' tutorial (#1278,
 :func:`become_tour_guide`), which counts as reading how a tour day goes.
+
+Since #1451 that grant is Limited Tour Guide, and only Full Tour Guides have tour hours. Full is set up
+on this same card (it has none of its own, and earns no second badge): for a holder without Full the
+calendar and hours steps are unavailable, so the card asks only Learn and First Tour of them.
 """
 
 from __future__ import annotations
@@ -36,6 +40,8 @@ CONFIRMS_FIRST = (
     "You are on Confirm First: each website booking waits as a request holding its seats until you press Confirm or "
     "Decline on Upcoming. Change it on My Hours under Confirming Bookings."
 )
+#: Why the calendar and hours steps wait, for a Limited Tour Guide (#1451).
+FULL_ONLY_NOTE = "For Full Tour Guides, whom visitors book. An admin grants it."
 #: The rest of that step's lines, the same for every guide.
 TOUR_DAY_LINES = (
     "You get an email, a bell and a push for each booking, and hear again if the visitor moves or cancels.",
@@ -55,10 +61,15 @@ def has_tour_hours(member: Member) -> bool:
 
 
 def tour_guide_facts(member: Member) -> SetupFacts:
-    """What ``member`` has done towards Tour Guide's steps, and their Confirming Bookings choice, in four queries."""
+    """What ``member`` has done towards Tour Guide's steps, and their Confirming Bookings choice, in five queries.
+
+    Without Full Tour Guide (#1451) the calendar and hours steps are unavailable, noted as Full's, and
+    Learn How a Tour Day Goes leaves out the line about posting hours.
+    """
     from tours import google
     from tours.models import TourBooking, TourCalendarConnection, TourGuideSettings
 
+    full = member.has_admin_capability(AdminCapability.Capability.FULL_TOUR_GUIDE)
     done: set[str] = set()
     notes: dict[str, str] = {}
     connection = TourCalendarConnection.objects.healthy().filter(guide=member).only("google_email").first()
@@ -73,12 +84,20 @@ def tour_guide_facts(member: Member) -> SetupFacts:
     )
     if given["tours"]:
         done.add(FIRST_TOUR)
+    unavailable = set() if google.is_configured() else {CALENDAR}
+    how: dict[str, tuple[str, ...]] = (
+        {LEARN: (CONFIRMS_FIRST, *TOUR_DAY_LINES)} if TourGuideSettings.confirms_first(member) else {}
+    )
+    if not full:
+        unavailable |= {CALENDAR, HOURS}
+        notes |= {CALENDAR: FULL_ONLY_NOTE, HOURS: FULL_ONLY_NOTE}
+        how = {LEARN: TOUR_DAY_LINES}
     return SetupFacts(
         done=frozenset(done),
-        unavailable=frozenset() if google.is_configured() else frozenset({CALENDAR}),
+        unavailable=frozenset(unavailable),
         notes=notes,
         stats=(SetupStat(given["tours"], "Tours Given"), SetupStat(given["visitors"] or 0, "Visitors")),
-        how={LEARN: (CONFIRMS_FIRST, *TOUR_DAY_LINES)} if TourGuideSettings.confirms_first(member) else {},
+        how=how,
     )
 
 
@@ -119,7 +138,7 @@ def become_tour_guide(member: Member) -> bool:
 TOUR_GUIDE_SETUP = PermissionSetupSpec(
     permission=AdminCapability.Capability.TOUR_GUIDE,
     title="Get Set Up to Give Tours",
-    lead="Four short steps. Each one opens when you get to it, so there is only ever one thing to read.",
+    lead="A few short steps. Each one opens when you get to it, so there is only ever one thing to read.",
     milestone=(
         HOURS,
         "Visitors Can Book You Now",

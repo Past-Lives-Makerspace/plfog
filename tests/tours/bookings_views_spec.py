@@ -16,7 +16,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from core.models import UserProfile
-from membership.models import Member
+from membership.models import AdminCapability, Member
 from tests.membership.factories import MemberFactory
 from tests.tours.conftest import make_guide, signed_in
 from tests.tours.factories import TourBookingFactory, TourHoursFactory, local
@@ -251,6 +251,7 @@ def describe_reschedule_modal():
         assert f'data-tour-move-time="{_tour_key(guide, FIVE)}"' in own.content.decode()
 
     def it_starts_an_unassigned_tour_from_the_admins_own_times(admin: Member, booked: TourBooking):
+        admin.admin_capabilities.create(capability=AdminCapability.Capability.FULL_TOUR_GUIDE)  # offered (#1451)
         _hours(admin)
         TourBooking.objects.filter(pk=booked.pk).update(guide=None)
         content = signed_in(admin).get(_reschedule_url(booked), **HTMX).content.decode()

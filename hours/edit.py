@@ -92,7 +92,7 @@ class Owner:
 
 
 def gives_tours(member: Member) -> bool:
-    """Whether ``member`` may offer tours: a Tour Guide or an admin (``tours.models.guide_filter``)."""
+    """Whether ``member`` may offer tours: a Full Tour Guide (``tours.models.guide_filter``, #1451)."""
     from membership.models import Member
 
     return Member.objects.filter(pk=member.pk).filter(guide_filter()).exists()

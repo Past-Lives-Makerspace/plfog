@@ -5,14 +5,15 @@ from __future__ import annotations
 from datetime import UTC, date, time, timedelta
 
 import pytest
+from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 from django.utils import timezone
 
 from membership.models import Member
 from tests.membership.factories import MemberFactory
-from tests.tours.conftest import make_guide
+from tests.tours.conftest import make_guide, make_limited_guide
 from tests.tours.factories import TourBookingFactory, TourDayOffFactory, TourHoursFactory, local
-from tours.models import FacilityTourSettings, TourBooking, TourDayOff, TourHours, guide_filter
+from tours.models import FacilityTourSettings, TourBooking, TourDayOff, TourHours, guide_filter, tour_staff_filter
 
 pytestmark = pytest.mark.django_db
 
@@ -131,13 +132,27 @@ def describe_tour_hours():
 
 
 def describe_guide_filter():
-    def it_admits_active_tour_guides_admins_and_superusers():
+    def it_admits_active_full_tour_guides_only():
+        # #1451: an admin, a superuser or a Limited Tour Guide is not offered to visitors.
         guide = make_guide()
-        admin = MemberFactory(fog_role=Member.FogRole.ADMIN)
+        MemberFactory(fog_role=Member.FogRole.ADMIN)
+        User.objects.create_superuser("root", "root@example.com", "pass")
+        make_limited_guide()
         MemberFactory()
         make_guide(status=Member.Status.FORMER)
+        assert set(Member.objects.filter(guide_filter()).distinct()) == {guide}
+
+
+def describe_tour_staff_filter():
+    def it_admits_active_tour_guides_of_either_tier_admins_and_superusers():
+        guide = make_guide()
+        limited = make_limited_guide()
+        admin = MemberFactory(fog_role=Member.FogRole.ADMIN)
+        superuser = User.objects.create_superuser("root", "root@example.com", "pass")
+        MemberFactory()
+        make_limited_guide(status=Member.Status.FORMER)
         MemberFactory(fog_role=Member.FogRole.ADMIN, status=Member.Status.FORMER)
-        assert set(Member.objects.filter(guide_filter()).distinct()) == {guide, admin}
+        assert set(Member.objects.filter(tour_staff_filter()).distinct()) == {guide, limited, admin, superuser.member}
 
 
 def describe_tour_day_off():

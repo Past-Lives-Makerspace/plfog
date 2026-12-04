@@ -1822,11 +1822,12 @@ class Member(models.Model):
         granted capability sends its own "You have been granted" email (#1163), unless it is their own.
         Each capability granted or removed writes its own permission row, naming ``granted_by``
         (#1361), unless ``log_activity`` is off: account deletion's sweep, whose own
-        "Deleted account" row stands for it.
+        "Deleted account" row stands for it. Full Tour Guide brings Limited Tour Guide with it
+        (#1451, :meth:`AdminCapability.with_implied`), so a set naming Full alone keeps both.
         """
         from membership.permission_grants import GRANTED, REMOVED, log_change, record
 
-        desired = set(capabilities)
+        desired = AdminCapability.with_implied(set(capabilities))
         current = set(self.admin_capabilities.values_list("capability", flat=True))
         to_remove = current - desired
         if to_remove:
@@ -1870,6 +1871,9 @@ class Member(models.Model):
         A grant or revoke that changes something writes one permission row naming
         ``granted_by`` (#1361); a no-op writes none.
 
+        Full Tour Guide includes Limited Tour Guide (#1451): granting Full grants Limited first, and
+        revoking Limited revokes Full too, so nobody holds Full alone.
+
         Raises:
             ValueError: If ``capability`` is not a known ``AdminCapability.Capability``.
         """
@@ -1877,6 +1881,11 @@ class Member(models.Model):
 
         if capability not in AdminCapability.Capability.values:
             raise ValueError(f"Unknown admin capability: {capability!r}")
+        limited, full = AdminCapability.Capability.TOUR_GUIDE, AdminCapability.Capability.FULL_TOUR_GUIDE
+        if enabled and capability == full:
+            self.set_admin_capability(limited, True, granted_by=granted_by, self_serve=self_serve)
+        if not enabled and capability == limited:
+            self.set_admin_capability(full, False, granted_by=granted_by)
         if enabled:
             _row, created = self.admin_capabilities.get_or_create(
                 capability=capability, defaults={"granted_by": granted_by}
@@ -4588,8 +4597,10 @@ class AdminCapability(models.Model):
     no action or page. ``EVENT_CREATOR`` is action-only: it opens the Calendar's event
     composer to a member whatever the member-event policy says, every event they add
     going through the review queue first (:func:`membership.permissions.event_create_mode`),
-    and routes nothing. ``TOUR_GUIDE`` (#947) opens the Tours page (``tours``) for the holder's own
-    tour hours and days off, and offers those hours to visitors; admins always have it. Booking
+    and routes nothing. ``TOUR_GUIDE`` (#947), named Limited Tour Guide on the Permissions tab and in
+    its grant email since #1451 (:attr:`LIMITED_TOUR_GUIDE_TITLE`), opens the Tours page
+    (``tours``); ``FULL_TOUR_GUIDE`` adds tour hours offered to visitors and trades between guides,
+    and always comes with ``TOUR_GUIDE`` (:meth:`with_implied`). Being an admin counts as neither. Booking
     notices to the guide arrive with the booking flow (#948).
     For every capability but ``REFUNDS`` the capability is the master switch: ONLY holders
     receive the matching notifications (and see them on the settings page); the refund
@@ -4610,6 +4621,7 @@ class AdminCapability(models.Model):
         EVENT_CREATOR = "event_creator", "Can create events"
         WEBMASTER = "webmaster", "Webmaster"
         TOUR_GUIDE = "tour_guide", "Tour Guide"
+        FULL_TOUR_GUIDE = "full_tour_guide", "Full Tour Guide"
 
     #: What each duty actually does, in one plain sentence — the SINGLE source of the
     #: human explanation. The member edit Permissions tab reads it for its toggle help
@@ -4648,8 +4660,27 @@ class AdminCapability(models.Model):
             "Gets an alert when an automation fails, such as the reminder emails, saying what broke and when. "
             "Admins can open its run history from the alert."
         ),
-        Capability.TOUR_GUIDE: "Gives facility tours: sets tour hours and hears about bookings in them.",
+        Capability.TOUR_GUIDE: (
+            "Gives tours to friends, family and walk ins, and sees every tour on the Tours page. "
+            "Not offered to visitors who book."
+        ),
+        Capability.FULL_TOUR_GUIDE: (
+            "Everything a Limited Tour Guide does, plus tour hours visitors book on the website and the kiosk, "
+            "and trading tours with other guides. Only an admin grants it."
+        ),
     }
+
+    #: Where the Tour Guide grant names its tier (#1451): the Permissions tab and the grant email only.
+    #: Everywhere else (Give Tours, the badge, the sidebar, Notification Settings) it stays Tour Guide.
+    LIMITED_TOUR_GUIDE_TITLE: ClassVar[str] = "Limited Tour Guide"
+
+    #: A capability that brings another with it (#1451): Full Tour Guide includes Limited.
+    IMPLIES: ClassVar[dict[str, str]] = {Capability.FULL_TOUR_GUIDE: Capability.TOUR_GUIDE}
+
+    @classmethod
+    def with_implied(cls, capabilities: set[str]) -> set[str]:
+        """``capabilities`` plus every capability one of them brings with it (:attr:`IMPLIES`)."""
+        return capabilities | {cls.IMPLIES[capability] for capability in capabilities if capability in cls.IMPLIES}
 
     #: The three grants that are not capabilities but send the same email (#1163).
     INSTRUCTOR = "instructor"
@@ -4729,8 +4760,16 @@ class AdminCapability(models.Model):
             (GuidePage("Notification Settings", "hub_user_settings", "?tab=notifications"),),
         ),
         Capability.TOUR_GUIDE: PermissionGuide(
-            Capability.TOUR_GUIDE.label,
+            LIMITED_TOUR_GUIDE_TITLE,
             DESCRIPTIONS[Capability.TOUR_GUIDE],
+            "Every tour shows on Upcoming Tours, with its notes, and you mark the ones you give Attended "
+            "on the Past tab. Visitors who book online are offered Full Tour Guides only; an admin can make "
+            "you one.",
+            (GuidePage("Upcoming Tours", "tours:upcoming"),),
+        ),
+        Capability.FULL_TOUR_GUIDE: PermissionGuide(
+            Capability.FULL_TOUR_GUIDE.label,
+            DESCRIPTIONS[Capability.FULL_TOUR_GUIDE],
             "Set the hours you can give tours on My Hours. Visitors book inside them, and each booking "
             "shows on Upcoming Tours. Bookings are confirmed at once, unless you pick Confirm First on My Hours; "
             "then you confirm or decline each website booking on Upcoming Tours. "
@@ -4812,6 +4851,7 @@ class SetupPermission(models.TextChoices):
     EVENT_CREATOR = "event_creator", "Can create events"
     WEBMASTER = "webmaster", "Webmaster"
     TOUR_GUIDE = "tour_guide", "Tour Guide"
+    FULL_TOUR_GUIDE = "full_tour_guide", "Full Tour Guide"
     INSTRUCTOR = "instructor", "Instructor"
     ADMIN_ROLE = "admin_role", "Admin"
     CLASS_REVIEWER = "class_reviewer", "Class Reviewer"

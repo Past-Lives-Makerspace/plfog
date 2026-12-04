@@ -121,7 +121,7 @@ def describe_the_guides_choice():
 def describe_the_tour_guide_permission_email():
     def it_describes_the_choice():
         # permission_grants_spec holds that the email carries this line word for word.
-        how = AdminCapability.GUIDES[AdminCapability.Capability.TOUR_GUIDE].how
+        how = AdminCapability.GUIDES[AdminCapability.Capability.FULL_TOUR_GUIDE].how  # hours are Full's (#1451)
         assert "confirmed at once, unless you pick Confirm First on My Hours" in how
         assert "nothing to confirm" not in how
 

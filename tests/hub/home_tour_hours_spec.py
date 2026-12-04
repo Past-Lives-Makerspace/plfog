@@ -20,9 +20,10 @@ pytestmark = pytest.mark.django_db
 
 HOME = reverse("hub_home")
 TOUR_GUIDE = AdminCapability.Capability.TOUR_GUIDE
+FULL_TOUR_GUIDE = AdminCapability.Capability.FULL_TOUR_GUIDE
 
 
-def _signed_in(client: Client, *, guide: bool = True, role: str = Member.FogRole.MEMBER) -> Member:
+def _signed_in(client: Client, *, guide: bool = True, full: bool = True, role: str = Member.FogRole.MEMBER) -> Member:
     MembershipPlanFactory()
     user = User.objects.create_user(username="ada", password="pass", email="ada@example.com")
     member = user.member
@@ -30,6 +31,8 @@ def _signed_in(client: Client, *, guide: bool = True, role: str = Member.FogRole
     member.save(update_fields=["fog_role"])
     if guide:
         member.admin_capabilities.create(capability=TOUR_GUIDE)
+    if guide and full:
+        member.admin_capabilities.create(capability=FULL_TOUR_GUIDE)
     client.force_login(user)
     return member
 
@@ -71,6 +74,13 @@ def describe_the_set_your_tour_hours_row():
 
     def it_never_asks_a_member_without_tour_guide(client: Client):
         _signed_in(client, guide=False)
+        response = client.get(HOME)
+        assert response.context["needs_tour_hours"] is False
+        assert b"data-needs-attention-tour-hours" not in response.content
+
+    def it_never_asks_a_limited_tour_guide(client: Client):
+        # #1451: only Full Tour Guides have tour hours to set.
+        _signed_in(client, full=False)
         response = client.get(HOME)
         assert response.context["needs_tour_hours"] is False
         assert b"data-needs-attention-tour-hours" not in response.content

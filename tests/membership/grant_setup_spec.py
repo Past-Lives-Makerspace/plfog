@@ -87,8 +87,11 @@ def describe_the_choices():
             AdminCapability.CLASS_REVIEWER,
         }
 
-    def it_has_a_card_for_every_permission():
-        assert all(spec_for(value) is not None for value in SetupPermission.values)
+    def it_has_a_card_for_every_permission_but_full_tour_guide():
+        # #1451: Full Tour Guide is set up on Tour Guide's card, which it always comes with, so it has none.
+        assert [value for value in SetupPermission.values if spec_for(value) is None] == [
+            SetupPermission.FULL_TOUR_GUIDE
+        ]
 
 
 def describe_the_no_page_cards():

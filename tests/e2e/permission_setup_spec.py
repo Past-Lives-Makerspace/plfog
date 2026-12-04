@@ -88,6 +88,9 @@ def describe_get_set_up():
         granter = _person("granter-1167@example.com", "Avery Quillfeather", fog_role=Member.FogRole.ADMIN)
         guide = _person(GUIDE_EMAIL, "Rae Lindqvist")
         guide.admin_capabilities.create(capability=AdminCapability.Capability.TOUR_GUIDE, granted_by=granter.user)
+        guide.admin_capabilities.create(
+            capability=AdminCapability.Capability.FULL_TOUR_GUIDE, granted_by=granter.user
+        )  # offered to visitors (#1451)
         login_via_code(GUIDE_EMAIL)
         upcoming = f"{live_server.url}{reverse('tours:upcoming')}"
 

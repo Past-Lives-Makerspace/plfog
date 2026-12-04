@@ -91,15 +91,33 @@ def _clock_label(value: time) -> str:
 
 
 def guide_filter(prefix: str = "") -> Q:
-    """Who gives tours, as a ``Q`` on ``Member`` (or on a relation to it through ``prefix``).
+    """Who is offered to visitors, as a ``Q`` on ``Member`` (or on a relation to it through ``prefix``).
 
-    An active member holding the Tour Guide permission, or an admin, who always has the Tour
-    Guide abilities (the actual role, as ``hub.view_as.compute_actual_roles`` has it: an active
-    ``fog_role`` admin, or a superuser account). A member who loses the permission stops being
-    offered at once, with their hours kept should it come back.
+    An active member holding Full Tour Guide (#1451): only they have tour hours visitors book on the
+    website and the kiosk, a reschedule or hand off can land on, or a trade can go to. Being an admin
+    or a superuser no longer counts. A member who loses Full stops being offered at once, with their
+    hours kept should it come back.
 
     Args:
         prefix: the lookup path to the member, ``"guide__"`` from a row that points at one.
+
+    Returns:
+        The condition, to filter with ``.distinct()`` since the permission is a join.
+    """
+    active = Q(**{f"{prefix}status": Member.Status.ACTIVE})
+    full = Q(**{f"{prefix}admin_capabilities__capability": AdminCapability.Capability.FULL_TOUR_GUIDE})
+    return active & full
+
+
+def tour_staff_filter(prefix: str = "") -> Q:
+    """Everyone who gives tours of any kind, as a ``Q`` on ``Member``: who :func:`guide_filter` meant before #1451.
+
+    An active Limited or Full Tour Guide (Full always brings Limited), or an admin (the actual role, as
+    ``hub.view_as.compute_actual_roles`` has it: an active ``fog_role`` admin, or a superuser account).
+    Not who visitors are offered; who still hears about a tour's notes, and the Upcoming table's guides.
+
+    Args:
+        prefix: the lookup path to the member.
 
     Returns:
         The condition, to filter with ``.distinct()`` since the permission is a join.
@@ -256,7 +274,7 @@ class FacilityTourSettings(models.Model):
 
 class TourHoursQuerySet(models.QuerySet["TourHours"]):
     def offered(self) -> TourHoursQuerySet:
-        """Rows whose guide gives tours today (:func:`guide_filter`): the only hours visitors see.
+        """Rows whose guide is offered to visitors today (:func:`guide_filter`, Full Tour Guides): the only hours they see.
 
         The permission join stays in a subquery, so the outer query needs no DISTINCT and can be
         locked with ``select_for_update`` (PostgreSQL refuses FOR UPDATE with DISTINCT).
@@ -2007,9 +2025,11 @@ class TourBookingNote(ThreadMessage):
         writer_ids = set(
             booking.note_thread().exclude(pk=self.pk).exclude(author=None).values_list("author_id", flat=True)
         )
-        # An earlier writer hears only while they still give tours (a Tour Guide, an admin or a superuser).
+        # An earlier writer hears only while they still give tours (either tier of Tour Guide, an admin, a superuser).
         writers = set(
-            Member.objects.filter(guide_filter(), user_id__in=writer_ids - audience).values_list("user_id", flat=True)
+            Member.objects.filter(tour_staff_filter(), user_id__in=writer_ids - audience).values_list(
+                "user_id", flat=True
+            )
         )
         return (audience | {writer for writer in writers if writer is not None}) - {self.author_id}
 

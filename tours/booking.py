@@ -827,6 +827,9 @@ TRADE_REFUSALS: dict[str, str] = {
     "withdrawn": "This trade was withdrawn.",
 }
 SAME_GUIDE_MESSAGE = "This tour is already theirs. Pick another guide."
+#: Only a Full Tour Guide may be offered a tour or take one (#1451).
+NOT_FULL_TRADE_MESSAGE = "Only Full Tour Guides can be offered a tour. Pick another guide."
+NOT_FULL_TAKE_MESSAGE = "Only Full Tour Guides can take another guide's tour."
 TRADE_OPEN_MESSAGE = "This tour already has a trade waiting. Try again once it is answered."
 
 
@@ -857,13 +860,16 @@ def offer_trade(
     Who may offer is the view's check.
 
     Raises:
-        TradeRefusedError: the tour was cancelled or has started, or ``to`` is already its guide.
+        TradeRefusedError: the tour was cancelled or has started, ``to`` is already its guide, or
+            ``to`` is not a Full Tour Guide (#1451).
     """
     moment = now or timezone.now()
     with transaction.atomic():
         locked = _locked_for_trade(booking, moment)
         if locked.guide_id == to.pk:
             raise TradeRefusedError(SAME_GUIDE_MESSAGE)
+        if not to.has_admin_capability(AdminCapability.Capability.FULL_TOUR_GUIDE):
+            raise TradeRefusedError(NOT_FULL_TRADE_MESSAGE)
         # The other side of an open trade, an offer's guide or a take's taker, hears it went.
         replaced = locked.trade_to if locked.has_open_trade else None
         locked.open_trade(to, TourBooking.TradeKind.TRADE, by=actor, note=note.strip(), now=moment)
@@ -880,9 +886,11 @@ def offer_take(
     """Another guide asks to take the tour (#1308); its guide approves or declines.
 
     Raises:
-        TradeRefusedError: the tour was cancelled or has started, has no guide, is already the
-            taker's, or already has a trade waiting.
+        TradeRefusedError: the taker is not a Full Tour Guide (#1451), or the tour was cancelled or
+            has started, has no guide, is already the taker's, or already has a trade waiting.
     """
+    if not taker.has_admin_capability(AdminCapability.Capability.FULL_TOUR_GUIDE):
+        raise TradeRefusedError(NOT_FULL_TAKE_MESSAGE)
     moment = now or timezone.now()
     with transaction.atomic():
         locked = _locked_for_trade(booking, moment)
