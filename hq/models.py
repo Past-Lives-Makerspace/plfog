@@ -1023,8 +1023,7 @@ class BudgetLine(models.Model):
 class LedgerKind(models.TextChoices):
     """What a ledger entry is, Lee's four. ``LedgerEntry.Kind`` is this.
 
-    The labels name Lee's $900; the page and the CSV say the hub's approval instead
-    (:func:`hq.services.ledger_kind_label`).
+    The labels name Lee's $900; the page and the CSV say the hub's approval instead.
     """
 
     SPONSORED = "sponsored", "Sponsored or donated"

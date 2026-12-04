@@ -1479,7 +1479,7 @@ def _ledger_section_url(hub: EventHub, anchor: str) -> str:
 
 def _door_urls(hub: EventHub) -> dict[str, str]:
     """Where each door's page is, in one read of the cards: a ``HubCard.Kind`` to its page, for every live door with a
-    page (:func:`_door_url`'s rule for all of them at once)."""
+    page."""
     return {card.kind: card.url for card in hub.cards.exclude(kind=HubCard.Kind.PLACEHOLDER) if card.url}
 
 

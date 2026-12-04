@@ -23,7 +23,7 @@ from classes.access import (
 from classes.video_providers import YOUTUBE, VideoLink, recognize
 
 if TYPE_CHECKING:
-    from classes.models import ClassOffering, ClassSession
+    from classes.models import ClassOffering, ClassSession, DiscountCode
 
 register = template.Library()
 
