@@ -959,12 +959,10 @@ def describe_admin_manage_cms():
         _create_superuser(client)
         response = client.get(reverse("hub_admin_cms"))
         assert response.status_code == 200
-        # The tab was renamed to "CMS" / "CMS Sync". The historical changelog at the bottom of
-        # every hub page (the Spotlight's panel since #709) still legitimately mentions
-        # "Legacy CMS", so the absence check is scoped to the page body above it.
-        page_body = response.content.split(b"data-changelog-pages")[0]
-        assert b"CMS Sync" in page_body
-        assert b"Legacy CMS" not in page_body
+        # The tab was renamed to "CMS" / "CMS Sync". The historical changelog still mentions "Legacy CMS",
+        # but since #1436 it loads on open and is no longer in the page, so the whole page is checked.
+        assert b"CMS Sync" in response.content
+        assert b"Legacy CMS" not in response.content
 
     def it_renders_the_instructor_discount_codes_flag(client):
         _create_superuser(client)

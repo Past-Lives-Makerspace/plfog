@@ -189,7 +189,11 @@ def describe_details():
         panel = _panel(client.get(FEEDBACK).content.decode())
 
         assert 'id="spotlight-changelog" data-changelog-pages' in panel
-        assert "var PER_PAGE = 5;" in panel
+        # The entries load when the changelog view first shows (#1436), paged by changelog.js.
+        assert f'data-changelog-src="/changelog/?v={VERSION}"' in panel
+        assert "js/changelog.js" in panel
+        assert "plChangelog.load(" in panel
+        assert "data-changelog-entry" not in panel
 
 
 def describe_who_sees_it():
@@ -239,14 +243,13 @@ def describe_changelog_dates():
         with pytest.raises(ValueError):
             changelog_date("October 7")
 
-    def it_shows_written_dates_in_the_panel_and_the_plain_modal(monkeypatch: pytest.MonkeyPatch):
+    def it_shows_written_dates_in_the_changelog_both_copies_load(monkeypatch: pytest.MonkeyPatch):
+        # The panel and the plain modal both load their entries from changelog_pages since #1436.
         entry = {"title": "Zorblax release", "date": "2026-10-07", "changes": ["One"], "slug": "zorblax"}
         monkeypatch.setattr("plfog.version.CHANGELOG", [entry])
         client, _member = _client_for()
 
-        panel = _panel(client.get(HOME).content.decode())
-        login = Client().get("/accounts/login/").content.decode()
-
-        for html in (panel, login):
+        for anyone in (client, Client()):
+            html = anyone.get(reverse("changelog_pages")).content.decode()
             assert '<span class="changelog-entry__date">Oct 7, 2026</span>' in html
             assert "2026-10-07</span>" not in html

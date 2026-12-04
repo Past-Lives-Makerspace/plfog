@@ -120,6 +120,7 @@ from membership.models import (
     LeadershipTab,
     Member,
     MemberContact,
+    MemberSkill,
     OrgInfoPage,
     OrientationRecord,
     OrientationType,
@@ -427,7 +428,8 @@ def member_directory(request: HttpRequest) -> HttpResponse:
                 queryset=EmailAddress.objects.filter(primary=True),
                 to_attr="_primary_emailaddresses",
             ),
-            "skills__skill__category",
+            # Approved skills for the chips (#1436): one query for every card, read by Member.approved_skills.
+            Prefetch("skills", queryset=MemberSkill.objects.approved(), to_attr="prefetched_approved_skills"),
             Prefetch(
                 "contacts",
                 queryset=MemberContact.objects.filter(show_in_directory=True),

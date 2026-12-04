@@ -18,11 +18,15 @@ def registration_mode(request: HttpRequest) -> dict[str, bool]:
 
 
 def app_version(request: HttpRequest) -> dict[str, Any]:
-    """Add app version and changelog to template context."""
-    from plfog.version import CHANGELOG, VERSION
+    """Add the app version to template context.
+
+    Not the changelog itself: since #1436 a page carries an empty changelog container and the entries load from
+    ``changelog_pages`` on first open.
+    """
+    from plfog.version import VERSION
 
     # The Spotlight's footer names the release as major.minor (#709): "Version 2.63".
-    return {"app_version": VERSION, "app_version_short": ".".join(VERSION.split(".")[:2]), "changelog": CHANGELOG}
+    return {"app_version": VERSION, "app_version_short": ".".join(VERSION.split(".")[:2])}
 
 
 def makerspace_wiki(request: HttpRequest) -> dict[str, str]:

@@ -14,8 +14,10 @@ from django.core.paginator import Paginator
 from django.db.models import Q
 from django.http import Http404, HttpRequest, HttpResponse, HttpResponseRedirect, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.template.loader import render_to_string
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.cache import patch_cache_control
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_POST, require_safe
 
@@ -40,6 +42,9 @@ from .member_lockout import lockout_message, lockout_reason
 from .models import FcmDevice, PushSubscription, TransactionalEmailLog
 
 logger = logging.getLogger(__name__)
+
+#: How long a browser keeps one release's changelog body (#1436): a year, since the next release asks a new URL.
+CHANGELOG_CACHE_SECONDS = 365 * 24 * 60 * 60
 
 
 def relay_issue(request: HttpRequest) -> HttpResponse:
@@ -181,6 +186,25 @@ def robots_txt(request: HttpRequest) -> HttpResponse:
         f"Sitemap: {request.build_absolute_uri(reverse('sitemap_xml'))}",
     ]
     return HttpResponse("\n".join(lines) + "\n", content_type="text/plain")
+
+
+@require_safe
+def changelog_pages(request: HttpRequest) -> HttpResponse:
+    """The changelog's entries and pager, which a changelog container loads on first open (#1436).
+
+    Pages carry only the empty container (``includes/_changelog_pages.html``), so the whole changelog
+    is no longer in every page's HTML. The body is the same for everyone, signed in or not, so a
+    request naming this release (``?v=<VERSION>``, which the container always does) may sit in the
+    browser's cache for a year: the next release names a new URL. Any other ``v`` is served uncached.
+    A sweep or an edit of a merged fragment changes the entries without a version change, so a browser keeps
+    the old body until the next release; accepted.
+    """
+    from plfog.version import CHANGELOG, VERSION
+
+    response = HttpResponse(render_to_string("includes/_changelog_entries.html", {"changelog": CHANGELOG}))
+    if request.GET.get("v") == VERSION:
+        patch_cache_control(response, public=True, max_age=CHANGELOG_CACHE_SECONDS, immutable=True)
+    return response
 
 
 @require_safe
