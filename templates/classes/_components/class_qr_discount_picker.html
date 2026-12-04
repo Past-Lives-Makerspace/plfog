@@ -1,0 +1,29 @@
+{% comment %}
+Share & Print's Discount QR picker (#1452), under the class card's QR once its downloads unlock.
+Expects `offering` and the optional picked `qr_code`. It lists offering.share_discount_codes (the
+class's own codes and its instructors', live; never the site wide ones) and "No discount".
+Choosing one swaps the whole .pl-qr-share-block for classes:class_qr_discount's render of it,
+so the QR, link, downloads, flyer and Instagram pictures all switch together.
+The select has no `name` on purpose: the card sits inside the composer's <form>, and a named
+control would ride along on Save and into its draft copy (static/js/composer_draft.js), so
+hx-vals reads the value by id instead.
+{% endcomment %}
+{% with codes=offering.share_discount_codes %}
+<div class="pl-qr-discount" data-qr-discount>
+  {% if codes %}
+  <div class="hub-form-group pl-qr-discount__field">
+    <label for="qr-discount-code">Discount QR</label>
+    <select id="qr-discount-code" data-qr-discount-picker
+            hx-get="{% url 'classes:class_qr_discount' offering.pk %}" hx-trigger="change"
+            hx-vals='js:{code: document.getElementById("qr-discount-code").value}'
+            hx-target="closest .pl-qr-share-block" hx-swap="outerHTML">
+      <option value="">No discount</option>
+      {% for code in codes %}<option value="{{ code.code }}"{% if qr_code and qr_code.pk == code.pk %} selected{% endif %}>{{ code.code }} ({{ code.amount_label }})</option>{% endfor %}
+    </select>
+    {% if qr_code %}<p class="hub-text-muted pl-qr-discount__note" data-qr-discount-picked>This QR, link, flyer and pictures fill in {{ qr_code.code }} at Register.</p>{% endif %}
+  </div>
+  {% else %}
+  <p class="hub-text-muted pl-qr-discount__note" data-qr-discount-empty>No discount code works on this class yet. Make one on its <a href="{% url 'classes:teach_class_discount_codes' offering.pk %}">Discount Codes</a> tab to print a QR that fills it in.</p>
+  {% endif %}
+</div>
+{% endwith %}

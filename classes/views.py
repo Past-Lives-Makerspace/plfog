@@ -591,6 +591,17 @@ def _state_redirect(path: str) -> HttpResponsePermanentRedirect:
     return response
 
 
+def _register_code_query(request: HttpRequest) -> str:
+    """``discount_code=<code>`` for the class page's Register links when a Discount QR brought one, else "" (#1452).
+
+    Register only fills its code box with it, and its own validation still decides the price.
+    """
+    from urllib.parse import urlencode
+
+    code = request.GET["discount_code"].strip() if "discount_code" in request.GET else ""
+    return urlencode({"discount_code": code}) if code else ""
+
+
 def _render_class_page(request: HttpRequest, offering: ClassOffering, *, times_taught: int) -> HttpResponse:
     """The public class page for ``offering``, the run whose content it shows."""
     from hub.view_as import ROLE_ADMIN
@@ -617,6 +628,7 @@ def _render_class_page(request: HttpRequest, offering: ClassOffering, *, times_t
             "is_instructor": is_instructor,
             "view_as": view_as,
             "times_taught": times_taught,
+            "register_query": _register_code_query(request),
         }
     )
     # Several open dates (#1260): the page books through Upcoming Dates, and the soonest of them
@@ -4636,7 +4648,38 @@ def class_permalink(request: HttpRequest, pk: int) -> HttpResponse:
     redirect is permanent (301).
     """
     offering = get_object_or_404(ClassOffering.objects.select_related("category", "class_record"), pk=pk)
-    return _state_redirect(offering.public_path)
+    # A Discount QR's ?discount_code= rides through to the class page, which hands it to Register (#1452).
+    query = request.META.get("QUERY_STRING", "")
+    return _state_redirect(offering.public_path + (f"?{query}" if query else ""))
+
+
+#: What a code-carrying download, the flyer or the Discount QR answers for a code that is not this class's (#1452).
+DISCOUNT_QR_REFUSED = "That code does not work on this class."
+
+
+def _marketing_gate(
+    request: HttpRequest, offering: ClassOffering
+) -> tuple[DiscountCode | None, HttpResponseForbidden | None]:
+    """The marketing downloads' gates, in order, and the Discount QR code they carry (#1452).
+
+    ``can_edit_class``, then the publish lock (``can_print_class_marketing``), then ``?code=``:
+    a blank one is the plain version, and one that is not on
+    :meth:`ClassOffering.share_discount_codes` is refused. Returns ``(code, refusal)``, and a
+    caller answers the refusal when there is one.
+    """
+    from membership.permissions import can_edit_class, can_print_class_marketing
+
+    if not can_edit_class(request, offering):
+        return None, HttpResponseForbidden("You don't have access to this class.")
+    if not can_print_class_marketing(request, offering):
+        return None, HttpResponseForbidden(offering.marketing_locked_reason)
+    raw = request.GET["code"].strip() if "code" in request.GET else ""
+    if not raw:
+        return None, None
+    code = offering.share_discount_codes().filter(code=raw.upper()).first()
+    if code is None:
+        return None, HttpResponseForbidden(DISCOUNT_QR_REFUSED)
+    return code, None
 
 
 def class_qr_download(request: HttpRequest, pk: int, fmt: str) -> HttpResponse:
@@ -4645,44 +4688,61 @@ def class_qr_download(request: HttpRequest, pk: int, fmt: str) -> HttpResponse:
     Editor-gated via the shared ``can_edit_class`` check, so it works from either
     portal — an admin, the category guild's lead/staff, or the class's own instructor.
     Locked until the class is published (``can_print_class_marketing``): the QR is a
-    marketing artifact, and it locks and unlocks together with the flyer.
+    marketing artifact, and it locks and unlocks together with the flyer. ``?code=`` makes
+    it the Discount QR (#1452), named for the code; see :func:`_marketing_gate`.
     """
-    from membership.permissions import can_edit_class, can_print_class_marketing
+    from membership.qr import qr_png_bytes, qr_svg
 
     offering = get_object_or_404(ClassOffering, pk=pk)
-    if not can_edit_class(request, offering):
-        return HttpResponseForbidden("You don't have access to this class.")
-    if not can_print_class_marketing(request, offering):
-        return HttpResponseForbidden(offering.marketing_locked_reason)
-    if fmt == "svg":
-        resp = HttpResponse(offering.qr_svg(), content_type="image/svg+xml")
-    elif fmt == "png":
-        resp = HttpResponse(offering.qr_png_bytes(), content_type="image/png")
-    else:
+    code, refusal = _marketing_gate(request, offering)
+    if refusal is not None:
+        return refusal
+    if fmt not in ("svg", "png"):
         raise Http404
-    resp["Content-Disposition"] = f'attachment; filename="{offering.slug}-qr.{fmt}"'
+    url = offering.share_link(code)
+    stem = offering.slug if code is None else f"{offering.slug}-{code.code}"
+    if fmt == "svg":
+        resp = HttpResponse(qr_svg(url), content_type="image/svg+xml")
+    else:
+        resp = HttpResponse(qr_png_bytes(url), content_type="image/png")
+    resp["Content-Disposition"] = f'attachment; filename="{stem}-qr.{fmt}"'
     return resp
+
+
+def class_qr_discount(request: HttpRequest, pk: int) -> HttpResponse:
+    """The Share & Print card again, switched to the picked ``?code=`` (#1452), for the picker's swap.
+
+    No code is the plain card ("No discount"). The same gates as the downloads; see
+    :func:`_marketing_gate`.
+    """
+    offering = get_object_or_404(ClassOffering, pk=pk)
+    code, refusal = _marketing_gate(request, offering)
+    if refusal is not None:
+        return refusal
+    return render(
+        request,
+        "classes/_components/class_qr_share.html",
+        {"offering": offering, "can_print_marketing": True, "qr_code": code},
+    )
 
 
 def class_instagram_download(request: HttpRequest, pk: int, fmt: str) -> HttpResponse:
     """Download a class as an Instagram story (1080x1920) or post (1080x1350) PNG (#1254).
 
-    The same two gates as the flyer and the QR, in the same order: ``can_edit_class``, then
-    ``can_print_class_marketing``. Drawn on request from the class as it is now; nothing stored.
+    The same gates as the flyer and the QR (:func:`_marketing_gate`); ``?code=`` draws the
+    Discount QR version (#1452). Drawn on request from the class as it is now; nothing stored.
     """
     from classes.instagram import InstagramFormat, filename, render_png
-    from membership.permissions import can_edit_class, can_print_class_marketing
 
     if fmt not in InstagramFormat.values:
         raise Http404
     offering = get_object_or_404(ClassOffering.objects.select_related("category"), pk=pk)
-    if not can_edit_class(request, offering):
-        return HttpResponseForbidden("You don't have access to this class.")
-    if not can_print_class_marketing(request, offering):
-        return HttpResponseForbidden(offering.marketing_locked_reason)
+    code, refusal = _marketing_gate(request, offering)
+    if refusal is not None:
+        return refusal
     frame = InstagramFormat(fmt)
-    resp = HttpResponse(render_png(offering, frame), content_type="image/png")
-    resp["Content-Disposition"] = f'attachment; filename="{filename(offering, frame)}"'
+    resp = HttpResponse(render_png(offering, frame, code=code), content_type="image/png")
+    resp["Content-Disposition"] = f'attachment; filename="{filename(offering, frame, code=code)}"'
     return resp
 
 
@@ -4693,16 +4753,21 @@ def class_flyer(request: HttpRequest, pk: int) -> HttpResponse:
     portal — an admin, the category guild's lead/staff, or the class's own instructor.
     Locked until the class is published (``can_print_class_marketing``), because the URL
     is guessable and a printed flyer for a class still in review would advertise
-    something that can still change or be refused. The refusal says so.
+    something that can still change or be refused. The refusal says so. ``?code=`` prints
+    the Discount QR version (#1452): the code, what it takes off, and a QR that applies it.
     """
-    from membership.permissions import can_edit_class, can_print_class_marketing
+    from membership.qr import qr_svg
 
     offering = get_object_or_404(ClassOffering, pk=pk)
-    if not can_edit_class(request, offering):
-        return HttpResponseForbidden("You don't have access to this class.")
-    if not can_print_class_marketing(request, offering):
-        return HttpResponseForbidden(offering.marketing_locked_reason)
-    return render(request, "classes/class_flyer.html", {"offering": offering, "qr_svg": offering.qr_svg()})
+    code, refusal = _marketing_gate(request, offering)
+    if refusal is not None:
+        return refusal
+    qr_url = offering.share_link(code)
+    return render(
+        request,
+        "classes/class_flyer.html",
+        {"offering": offering, "qr_svg": qr_svg(qr_url), "qr_url": qr_url, "code": code},
+    )
 
 
 def _split_save_message(run_count: int) -> str:

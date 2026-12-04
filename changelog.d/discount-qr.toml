@@ -1,0 +1,9 @@
+bump = "minor"
+date = "2026-12-03"
+audience = ["instructors"]
+title = "Flyers and QR codes that fill in a discount code"
+changes = [
+  "Share & Print on your class has a Discount QR picker. Pick one of the class's codes and the QR, the link, the QR downloads, the printable flyer and the Instagram pictures all carry it.",
+  "The flyer and the pictures print the code and what it takes off, beside a QR that fills it in at Register.",
+  "Anyone who opens the link or scans the QR gets to Register with the code already entered and the discounted price shown.",
+]
