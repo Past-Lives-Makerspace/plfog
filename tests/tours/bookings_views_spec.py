@@ -16,9 +16,9 @@ from django.urls import reverse
 from django.utils import timezone
 
 from core.models import UserProfile
-from membership.models import Member
+from membership.models import AdminCapability, Member
 from tests.membership.factories import MemberFactory
-from tests.tours.conftest import make_guide, signed_in
+from tests.tours.conftest import make_guide, make_limited_guide, signed_in
 from tests.tours.factories import TourBookingFactory, TourHoursFactory, local
 from tours.forms import MAX_STAFF_MESSAGE
 from tours.models import TourBooking
@@ -162,6 +162,17 @@ def describe_upcoming():
         assert f'data-tour-booking="{booked.pk}"' not in filtered
         assert f'<option value="{other.pk}" selected>Olive Other</option>' in filtered
 
+    def it_links_my_hours_from_the_empty_list_for_full_guides_and_admins_only(guide: Member, admin: Member):
+        # #1451: a Limited Tour Guide has no tour hours, so the empty list sends them nowhere near My Hours.
+        limited = signed_in(make_limited_guide(full_legal_name="Lim Ited")).get(UPCOMING).content.decode()
+        assert 'data-tours-empty="upcoming"' in limited
+        assert "data-tours-empty-limited" in limited
+        assert "data-tours-empty-hours" not in limited and f'href="{reverse("hours:my_hours")}"' not in limited
+        for member in (guide, admin):
+            content = signed_in(member).get(UPCOMING).content.decode()
+            assert "data-tours-empty-hours>Set tour hours on My Hours</a>" in content
+            assert "data-tours-empty-limited" not in content
+
     def it_says_so_when_nothing_is_coming_up(guide: Member, admin: Member, other: Member):
         content = signed_in(guide).get(UPCOMING).content.decode()
         assert 'data-tours-empty="upcoming"' in content
@@ -251,6 +262,7 @@ def describe_reschedule_modal():
         assert f'data-tour-move-time="{_tour_key(guide, FIVE)}"' in own.content.decode()
 
     def it_starts_an_unassigned_tour_from_the_admins_own_times(admin: Member, booked: TourBooking):
+        admin.admin_capabilities.create(capability=AdminCapability.Capability.FULL_TOUR_GUIDE)  # offered (#1451)
         _hours(admin)
         TourBooking.objects.filter(pk=booked.pk).update(guide=None)
         content = signed_in(admin).get(_reschedule_url(booked), **HTMX).content.decode()

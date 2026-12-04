@@ -1,0 +1,14 @@
+{% extends "hub/base.html" %}
+{% block title %}My Hours{% endblock %}
+{% block content %}
+{% comment %}
+My Hours for a Limited Tour Guide with no other hours (#1451, hours.views.limited_guides_see_card): only Full Tour
+Guides have tour hours, so this card says so in place of the editor. Their posts to My Hours stay 403s.
+{% endcomment %}
+{% include "components/page_header.html" with title="My Hours" description="When people can book you, for tours and every orientation you give." %}
+<div class="hub-card" data-hours-limited-guide>
+  <h2>Tour Hours Are for Full Tour Guides</h2>
+  <p class="pl-form-note">Visitors who book online are offered Full Tour Guides' hours. As a Limited Tour Guide you have no tour hours to set. An admin can make you a Full Tour Guide.</p>
+  <p class="pl-card-link"><a href="{% url 'tours:upcoming' %}" data-hours-limited-tours>Go to Tours →</a></p>
+</div>
+{% endblock %}

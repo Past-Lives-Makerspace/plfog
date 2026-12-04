@@ -1,0 +1,18 @@
+bump = "minor"
+date = "2026-12-04"
+audience = ["members", "admins"]
+feature = "tours.give"
+target = "tours.start-tutorial"
+guidance = "shots"
+title = "Tour Guides come in two kinds: Limited and Full"
+changes = [
+  "Visitors who book a tour online or at the lobby kiosk are now offered Full Tour Guides only. Being an admin no longer puts your hours on the booking page.",
+  "Becoming a Tour Guide on Give Tours makes you a Limited Tour Guide: you see every tour on the Tours page. Only an admin can make someone a Full Tour Guide, on their Permissions tab.",
+  "Only Full Tour Guides set tour hours, and only they can trade a tour or take another guide's tour.",
+]
+
+[[shots]]
+caption = "An admin turns on Full Tour Guide on a member's Permissions tab. Limited Tour Guide comes with it."
+
+[[shots]]
+caption = "A Limited Tour Guide who opens My Hours sees that tour hours are for Full Tour Guides."

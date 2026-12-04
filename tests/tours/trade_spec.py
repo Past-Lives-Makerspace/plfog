@@ -16,11 +16,13 @@ from django.utils import timezone
 
 from core.events.registry import Channel, ChannelDefault, get_event
 from core.models import Notification
-from membership.models import Member
-from tests.tours.conftest import make_guide, signed_in
+from membership.models import AdminCapability, Member
+from tests.tours.conftest import make_guide, make_limited_guide, signed_in
 from tests.tours.factories import TourBookingFactory, TourCalendarConnectionFactory, TourHoursFactory, local
 from tours import signals
 from tours.booking import (
+    NOT_FULL_TAKE_MESSAGE,
+    NOT_FULL_TRADE_MESSAGE,
     SAME_GUIDE_MESSAGE,
     TRADE_OPEN_MESSAGE,
     NotYourTradeError,
@@ -403,6 +405,46 @@ def describe_take():
             offer_take(booked, taker=dayzie, actor=_user(dayzie))
 
 
+def describe_limited_tour_guides():
+    """#1451: a Limited Tour Guide can neither be offered a trade nor take another guide's tour."""
+
+    @pytest.fixture
+    def limited() -> Member:
+        member = make_limited_guide(full_legal_name="Lim Ited")
+        _user(member)
+        return member
+
+    def it_refuses_a_trade_offered_to_a_limited_guide(guide: Member, limited: Member, booked: TourBooking):
+        with pytest.raises(TradeRefusedError, match=NOT_FULL_TRADE_MESSAGE):
+            offer_trade(booked, to=limited, actor=_user(guide))
+        booked.refresh_from_db()
+        assert (booked.guide, booked.has_open_trade) == (guide, False)
+
+    def it_refuses_a_trade_offered_to_an_admin_without_full(guide: Member, admin: Member, booked: TourBooking):
+        with pytest.raises(TradeRefusedError, match=NOT_FULL_TRADE_MESSAGE):
+            offer_trade(booked, to=admin, actor=_user(guide))
+
+    def it_refuses_a_take_by_a_limited_guide(limited: Member, booked: TourBooking):
+        with pytest.raises(TradeRefusedError, match=NOT_FULL_TAKE_MESSAGE):
+            offer_take(booked, taker=limited, actor=_user(limited))
+        booked.refresh_from_db()
+        assert booked.has_open_trade is False
+
+    def it_flashes_the_refusal_on_a_take_post_from_a_limited_guide(limited: Member, booked: TourBooking):
+        response = signed_in(limited).post(_url("booking_take", booked), {"note": "Me please"}, **HTMX)
+        assert _flashes(response) == [NOT_FULL_TAKE_MESSAGE]
+        booked.refresh_from_db()
+        assert booked.has_open_trade is False
+
+    def it_hides_take_from_a_limited_guide_and_an_admin_without_full(
+        limited: Member, admin: Member, booked: TourBooking
+    ):
+        assert f'data-tour-take="{booked.pk}"' not in signed_in(limited).get(UPCOMING).content.decode()
+        assert f'data-tour-take="{booked.pk}"' not in signed_in(admin).get(UPCOMING).content.decode()
+        admin.set_admin_capability(AdminCapability.Capability.FULL_TOUR_GUIDE, True)
+        assert f'data-tour-take="{booked.pk}">Take this tour<' in signed_in(admin).get(UPCOMING).content.decode()
+
+
 def describe_the_upcoming_tab():
     def it_offers_trade_to_whoever_may_act_and_take_to_another_guide(
         guide: Member, dayzie: Member, admin: Member, booked: TourBooking
@@ -439,10 +481,15 @@ def describe_the_upcoming_tab():
 
 
 def describe_the_trade_modal():
-    def it_lists_every_guide_but_the_tours_own(guide: Member, dayzie: Member, admin: Member, booked: TourBooking):
+    def it_lists_every_full_tour_guide_but_the_tours_own(
+        guide: Member, dayzie: Member, admin: Member, booked: TourBooking
+    ):
+        # #1451: a Limited Tour Guide, or an admin without Full, cannot be offered a trade.
+        limited = make_limited_guide(full_legal_name="Lim Ited")
         content = signed_in(guide).get(_url("booking_trade", booked), **HTMX).content.decode()
         assert f'<option value="{dayzie.pk}">Dayzie Dove</option>' in content
-        assert f'<option value="{admin.pk}">Ada Admin</option>' in content
+        assert f'value="{admin.pk}"' not in content
+        assert f'value="{limited.pk}"' not in content
         assert f'value="{guide.pk}"' not in content
         assert "data-tour-trade-send" in content and 'name="note"' in content
 

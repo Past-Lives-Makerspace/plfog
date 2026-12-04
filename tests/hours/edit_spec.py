@@ -35,7 +35,7 @@ from tests.membership.factories import (
     OrientationBookingFactory,
     OrientationTypeFactory,
 )
-from tests.tours.conftest import make_guide
+from tests.tours.conftest import make_guide, make_limited_guide
 from tests.tours.factories import TourBookingFactory, TourHoursFactory, local
 from tours.models import TourBooking, TourHours
 
@@ -185,9 +185,11 @@ def describe_orientations_on_one_date():
 
 
 def describe_who_offers_what():
-    def it_names_tour_guides_and_admins_as_giving_tours():
+    def it_names_full_tour_guides_alone_as_giving_tours():
+        # #1451: only Full Tour Guides have tour hours; an admin or a Limited Tour Guide does not.
         assert gives_tours(make_guide())
-        assert gives_tours(MemberFactory(fog_role=Member.FogRole.ADMIN))
+        assert not gives_tours(make_limited_guide())
+        assert not gives_tours(MemberFactory(fog_role=Member.FogRole.ADMIN))
         assert not gives_tours(MemberFactory())
 
     def it_offers_the_guilds_and_tools_someone_orients_for_by_name():

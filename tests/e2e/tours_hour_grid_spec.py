@@ -82,6 +82,9 @@ def _make_guide() -> Member:
     member.full_legal_name = "Robin Vale"
     member.save(update_fields=["status", "full_legal_name"])
     member.admin_capabilities.create(capability=AdminCapability.Capability.TOUR_GUIDE)
+    member.admin_capabilities.create(
+        capability=AdminCapability.Capability.FULL_TOUR_GUIDE
+    )  # offered to visitors (#1451)
     return member
 
 

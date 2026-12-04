@@ -92,7 +92,7 @@ def describe_admin_capabilities():
         with django_capture_on_commit_callbacks(execute=True):
             pell.sync_admin_capabilities([Cap.REFUNDS, Cap.TOUR_GUIDE], granted_by=granter.user)
         [email] = _granted_emails()
-        assert email.subject == "You have been granted Tour Guide"
+        assert email.subject == "You have been granted Limited Tour Guide"
 
     def it_sends_nothing_for_a_save_that_turns_nothing_on(
         granter: Member, pell: Member, django_capture_on_commit_callbacks
@@ -278,14 +278,16 @@ def describe_the_email():
     ):
         from tours.setup import TOUR_GUIDE_SETUP
 
+        # A Full Tour Guide (#1451) gets every step but the calendar; Full is already theirs, so one email.
+        pell.admin_capabilities.create(capability=Cap.FULL_TOUR_GUIDE)
         with django_capture_on_commit_callbacks(execute=True):
-            pell.sync_admin_capabilities([Cap.TOUR_GUIDE], granted_by=granter.user)
+            pell.sync_admin_capabilities([Cap.TOUR_GUIDE, Cap.FULL_TOUR_GUIDE], granted_by=granter.user)
         [email] = _granted_emails()
         html, text = _html(email), email.body.replace("&#x27;", "'")
         setup_url = f"{settings.MEMBER_BASE_URL.rstrip('/')}{reverse('tours:upcoming')}"
         guide = AdminCapability.GUIDES[Cap.TOUR_GUIDE]
         for body in (html.replace("&#x27;", "'"), text):
-            assert "You have been granted Tour Guide" in body
+            assert "You have been granted Limited Tour Guide" in body
             assert guide.what in body
             assert guide.how not in body
             for step in TOUR_GUIDE_SETUP.steps[1:]:
@@ -325,11 +327,39 @@ def describe_the_email():
 
         settings.GOOGLE_OAUTH_CLIENT_ID = "client-id"
         settings.GOOGLE_OAUTH_CLIENT_SECRET = "client-secret"
+        pell.admin_capabilities.create(capability=Cap.FULL_TOUR_GUIDE)
         with django_capture_on_commit_callbacks(execute=True):
-            pell.sync_admin_capabilities([Cap.TOUR_GUIDE], granted_by=granter.user)
+            pell.sync_admin_capabilities([Cap.TOUR_GUIDE, Cap.FULL_TOUR_GUIDE], granted_by=granter.user)
         [email] = _granted_emails()
         assert "1. Connect your Google Calendar (optional)" in email.body
         assert [step.key for step in TOUR_GUIDE_SETUP.email_steps(pell)] == [s.key for s in TOUR_GUIDE_SETUP.steps]
+
+    def it_lists_only_learn_and_first_tour_for_a_limited_tour_guide(
+        granter: Member, pell: Member, django_capture_on_commit_callbacks, settings
+    ):
+        # #1451: a Limited Tour Guide has no tour hours, so the calendar and hours steps are left out.
+        from tours.setup import FIRST_TOUR, LEARN, TOUR_GUIDE_SETUP
+
+        settings.GOOGLE_OAUTH_CLIENT_ID = "client-id"
+        settings.GOOGLE_OAUTH_CLIENT_SECRET = "client-secret"
+        with django_capture_on_commit_callbacks(execute=True):
+            pell.sync_admin_capabilities([Cap.TOUR_GUIDE], granted_by=granter.user)
+        [email] = _granted_emails()
+        assert email.subject == "You have been granted Limited Tour Guide"
+        assert [step.key for step in TOUR_GUIDE_SETUP.email_steps(pell)] == [LEARN, FIRST_TOUR]
+        assert "Set your tour hours" not in email.body
+        assert "Connect your Google Calendar" not in email.body
+
+    def it_sends_a_full_grant_with_its_limited_grant_and_its_own_how(
+        granter: Member, pell: Member, django_capture_on_commit_callbacks
+    ):
+        # #1451: Full brings Limited, so a first Full grant emails both; Full has no card, so its email says How.
+        with django_capture_on_commit_callbacks(execute=True):
+            pell.sync_admin_capabilities([Cap.FULL_TOUR_GUIDE], granted_by=granter.user)
+        subjects = sorted(email.subject for email in _granted_emails())
+        assert subjects == ["You have been granted Full Tour Guide", "You have been granted Limited Tour Guide"]
+        [full] = [email for email in _granted_emails() if email.subject.endswith("Full Tour Guide")]
+        assert AdminCapability.GUIDES[Cap.FULL_TOUR_GUIDE].how in full.body.replace("&#x27;", "'")
 
     def it_names_an_admin_when_the_granter_has_no_member_record(pell: Member, django_capture_on_commit_callbacks):
         with django_capture_on_commit_callbacks(execute=True):

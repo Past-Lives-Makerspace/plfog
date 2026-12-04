@@ -88,6 +88,9 @@ def _member(email: str, name: str, **extra: object) -> Member:
 def _guide(email: str, name: str) -> Member:
     member = _member(email, name)
     member.admin_capabilities.create(capability=AdminCapability.Capability.TOUR_GUIDE)
+    member.admin_capabilities.create(
+        capability=AdminCapability.Capability.FULL_TOUR_GUIDE
+    )  # offered to visitors (#1451)
     return member
 
 

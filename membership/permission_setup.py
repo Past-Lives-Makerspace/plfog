@@ -87,7 +87,8 @@ class SetupFacts:
     done: frozenset[str]
     #: Steps that cannot be done on this site right now; they are skipped and never hold up finishing.
     unavailable: frozenset[str] = frozenset()
-    #: A done step's own line ("rjames@pastlives.space"), shown after "Done ·".
+    #: A done step's own line ("rjames@pastlives.space"), shown after "Done ·"; for an unavailable
+    #: step, why it waits for this member, in place of the step's own ``unavailable_note`` (#1451).
     notes: dict[str, str] = field(default_factory=dict)
     stats: tuple[SetupStat, ...] = ()
     #: A step's bullets worded for this member, in place of the spec's ``how`` (Tour Guide's
@@ -211,7 +212,7 @@ def specs() -> dict[str, PermissionSetupSpec]:
 
 
 def spec_for(permission: str) -> PermissionSetupSpec | None:
-    """The permission's spec, or None for one that has no card yet."""
+    """The permission's spec, or None for one that has no card: Full Tour Guide, set up on Tour Guide's (#1451)."""
     return specs().get(permission)
 
 
@@ -387,7 +388,7 @@ def _step_views(spec: PermissionSetupSpec, row: PermissionSetup, facts: SetupFac
         elif skipped:
             note = "Skipped"
         elif unavailable:
-            note = step.unavailable_note
+            note = facts.notes[step.key] if step.key in facts.notes else step.unavailable_note
         else:
             note = step.note
         views.append(

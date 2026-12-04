@@ -24,7 +24,7 @@ from core.models import Notification, SiteActivity
 from hub.context_processors import _tours_nav
 from membership.models import AdminCapability, Member, PermissionSetup
 from tests.membership.factories import MemberFactory
-from tests.tours.conftest import signed_in
+from tests.tours.conftest import make_limited_guide, signed_in
 from tours import setup as tour_setup
 from tours.views import ALREADY_GUIDE_MESSAGE, BECAME_GUIDE_MESSAGE, BECOME_GUIDE_PAUSED_MESSAGE
 from tours.models import TourHours
@@ -128,6 +128,16 @@ def describe_give_tours():
         assert content.count("data-give-start") == 2
         assert 'href="{}" class="hub-sidebar__link active" data-nav="tours"'.format(UPCOMING) in content
 
+    def it_never_sends_a_member_who_will_be_a_limited_guide_to_set_hours(plain: Member, opened: None):
+        # #1451: Become a Tour Guide grants Limited, which has no tour hours; the first step says what they do.
+        content = signed_in(plain).get(GIVE).content.decode()
+        first = content.split('data-tutorial-step="1"')[1].split('data-tutorial-step="2"')[0]
+        assert "Getting Started" in first and "friends and family" in first and "Full Tour Guides" in first
+        assert "On My Hours" not in first and "Every Week" not in first
+        assert "<strong>Set your hours.</strong>" not in content
+        assert "press Become a Tour Guide and set your hours" not in content
+        assert "<strong>Show people around.</strong>" in content
+
     def it_puts_become_a_tour_guide_in_the_last_step_alone(plain: Member, opened: None):
         content = signed_in(plain).get(GIVE).content.decode()
         assert content.count("Become a Tour Guide</button>") == 1
@@ -144,6 +154,12 @@ def describe_give_tours():
             assert f'action="{BECOME}"' not in content
             assert f'href="{MY_HOURS}" x-show="step === 5" data-tutorial-holder>Open My Hours</a>' in content
             assert "data-give-go-tours>Go to Tours</a>" in content
+
+    def it_gives_a_limited_tour_guide_go_to_tours_in_place_of_the_grant():
+        # #1451: a Limited Tour Guide has no tour hours, so the holder button opens Tours.
+        content = signed_in(make_limited_guide()).get(GIVE).content.decode()
+        assert f'action="{BECOME}"' not in content
+        assert f'href="{UPCOMING}" x-show="step === 5" data-tutorial-holder>Go to Tours</a>' in content
 
     def it_refuses_a_guest_a_lapsed_member_and_an_account_with_no_member():
         # Guests and lapsed members are locked out before the view (MemberLockoutMiddleware); the gate's 403 backs it.
@@ -183,8 +199,8 @@ def describe_while_becoming_a_guide_is_paused():
         assert _granted_emails() == []
         assert [str(message) for message in client.get(GIVE).context["messages"]] == [BECOME_GUIDE_PAUSED_MESSAGE]
 
-    def it_still_sends_a_tour_guide_to_my_hours(guide: Member):
-        assert signed_in(guide).post(BECOME)["Location"] == MY_HOURS
+    def it_still_sends_a_tour_guide_to_upcoming(guide: Member):
+        assert signed_in(guide).post(BECOME)["Location"] == UPCOMING
 
 
 def describe_become_a_tour_guide():
@@ -192,16 +208,18 @@ def describe_become_a_tour_guide():
     def _open(opened: None) -> None:
         """Every grant spec below runs with Become a Tour Guide on."""
 
-    def it_grants_tour_guide_as_their_own_and_lands_on_my_hours_with_a_toast(
+    def it_grants_limited_tour_guide_as_their_own_and_lands_on_upcoming_with_a_toast(
         plain: Member, django_capture_on_commit_callbacks
     ):
         client = signed_in(plain)
         with django_capture_on_commit_callbacks(execute=True):
             response = client.post(BECOME)
-        assert response["Location"] == MY_HOURS
+        assert response["Location"] == UPCOMING
         grant = AdminCapability.objects.get(member=plain, capability=TOUR_GUIDE)
         assert grant.granted_by == plain.user
-        page = client.get(MY_HOURS)
+        # #1451: Give Tours grants Limited; only an admin grants Full.
+        assert not plain.has_admin_capability(AdminCapability.Capability.FULL_TOUR_GUIDE)
+        page = client.get(UPCOMING)
         assert page.status_code == 200
         assert BECAME_GUIDE_MESSAGE in [str(message) for message in page.context["messages"]]
 
@@ -209,7 +227,7 @@ def describe_become_a_tour_guide():
         with django_capture_on_commit_callbacks(execute=True):
             signed_in(plain).post(BECOME)
         [email] = _granted_emails()
-        assert email.subject == "You have been granted Tour Guide"
+        assert email.subject == "You have been granted Limited Tour Guide"
         assert "You turned this on yourself in the Member Portal" in email.body
         assert "turned this on for you" not in email.body
         assert "don't hesitate to ask an admin." in email.body
@@ -230,7 +248,7 @@ def describe_become_a_tour_guide():
             client.post(BECOME)
         with django_capture_on_commit_callbacks(execute=True):
             response = client.post(BECOME)
-        assert response["Location"] == MY_HOURS
+        assert response["Location"] == UPCOMING
         assert AdminCapability.objects.filter(member=plain, capability=TOUR_GUIDE).count() == 1
         assert len(_granted_emails()) == 1
 
@@ -281,7 +299,7 @@ def describe_become_a_tour_guide():
         with patch("tours.views.has_tour_guide_access", return_value=False):
             client = signed_in(guide)
             client.post(BECOME)
-        messages = [str(message) for message in client.get(MY_HOURS).context["messages"]]
+        messages = [str(message) for message in client.get(UPCOMING).context["messages"]]
         assert messages == [ALREADY_GUIDE_MESSAGE]
         assert not SiteActivity.objects.filter(kind=SiteActivity.Kind.PERMISSION_GRANTED).exists()
 
@@ -293,5 +311,5 @@ def describe_become_a_tour_guide():
         client.post(BECOME)
         plain.set_admin_capability(TOUR_GUIDE, False)
         assert client.get(UPCOMING)["Location"] == GIVE
-        assert client.post(BECOME)["Location"] == MY_HOURS
+        assert client.post(BECOME)["Location"] == UPCOMING
         assert plain.has_admin_capability(TOUR_GUIDE)

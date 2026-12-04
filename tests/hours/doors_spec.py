@@ -189,7 +189,7 @@ def describe_the_doors():
             URL
         }
         assert "tours:hours" not in {step.action_url_name for step in TOUR_GUIDE_SETUP.steps}
-        guide_page = AdminCapability.GUIDES[AdminCapability.Capability.TOUR_GUIDE]
+        guide_page = AdminCapability.GUIDES[AdminCapability.Capability.FULL_TOUR_GUIDE]  # Full's email (#1451)
         assert ("My Hours", "hours:my_hours") in [(page.label, page.url_name) for page in guide_page.pages]
 
     def it_lists_my_hours_in_the_staff_welcome_email():

@@ -99,6 +99,7 @@ from tours.models import (
     TourGuideSettings,
     TourPriorityHours,
     guide_filter,
+    tour_staff_filter,
 )
 from tours.priority import tutorial_point
 from tours.notify import (
@@ -142,26 +143,34 @@ def _viewer(request: HttpRequest) -> Member:
 
 
 def _setup(request: HttpRequest) -> dict[str, Any]:
-    """The viewer's own Get Set Up card for Tour Guide (#1167), for the top of every Tours tab.
+    """The top of every Tours tab: the viewer's own Get Set Up card for Tour Guide (#1167), and whether My Hours shows.
 
-    None unless the viewer holds the grant (an admin without it gets no card). The load that
-    finishes setup, or first sees it finished, toasts the badge.
+    The card is None unless the viewer holds the grant (an admin without it gets no card). The load
+    that finishes setup, or first sees it finished, toasts the badge. The My Hours tab is for Full
+    Tour Guides and admins (#1451): a Limited Tour Guide has no tour hours.
     """
     member: Member | None = getattr(request.user, "member", None)
     state = SetupState.load(member, AdminCapability.Capability.TOUR_GUIDE) if member is not None else None
     if state is not None and state.just_finished:
         messages.success(request, state.spec.celebration)
-    return {"setup": state, "setup_next": request.get_full_path()}
+    return {"setup": state, "setup_next": request.get_full_path(), "shows_my_hours": _sets_tour_hours(request)}
+
+
+#: What a Limited Tour Guide's post to a tour hours setting reads (#1451).
+LIMITED_HOURS_REFUSAL = "Tour hours are for Full Tour Guides."
 
 
 def _target_guide(request: HttpRequest, raw: str) -> Member:
     """The guide whose hours this request reads or writes.
 
-    Blank or the viewer's own pk is the viewer. Anyone else is an admin's choice only (403 for
-    a guide), and must give tours or already have tour hours (404 otherwise).
+    Blank or the viewer's own pk is the viewer, who must be a Full Tour Guide or an admin (#1451: a
+    Limited Tour Guide has no tour hours, 403). Anyone else is an admin's choice only (403 for a
+    guide), and must give tours or already have tour hours (404 otherwise).
     """
     viewer = _viewer(request)
     if not raw or raw == str(viewer.pk):
+        if not _is_admin(request) and not viewer.has_admin_capability(AdminCapability.Capability.FULL_TOUR_GUIDE):
+            raise PermissionDenied(LIMITED_HOURS_REFUSAL)
         return viewer
     if not raw.isdigit():
         raise Http404("Unknown guide.")
@@ -169,6 +178,13 @@ def _target_guide(request: HttpRequest, raw: str) -> Member:
         raise PermissionDenied("Only an admin can edit another guide's tour hours.")
     candidates = Member.objects.filter(guide_filter() | _HAS_HOURS).distinct()
     return get_object_or_404(candidates, pk=int(raw))
+
+
+def _sets_tour_hours(request: HttpRequest) -> bool:
+    """Whether the viewer has tour hours to open (#1451): a Full Tour Guide or an admin."""
+    member: Member | None = getattr(request.user, "member", None)
+    full = member is not None and member.has_admin_capability(AdminCapability.Capability.FULL_TOUR_GUIDE)
+    return full or _is_admin(request)
 
 
 def _hours_url(viewer: Member, target: Member) -> str:
@@ -184,7 +200,7 @@ def tour_hours(request: HttpRequest) -> HttpResponse:
     ``?guide=<pk>`` (an admin's pick) carries across as ``?member=``, ``?add=`` (a Calendar gap) as it is;
     My Hours decides who may see what. Someone with no My Hours page lands on Give Tours, as the tab sent them.
     """
-    if not has_hours_access(request):
+    if not has_hours_access(request) and not has_tour_guide_access(request):
         return redirect("tours:give")
     params = {"member": request.GET.get("guide", ""), "add": request.GET.get("add", "")}
     query = urlencode({name: value for name, value in params.items() if value})
@@ -345,7 +361,7 @@ BECOME_GUIDE_PAUSED_MESSAGE = (
     "Becoming a Tour Guide is paused for now. Reach out to Morlock if you'd like to give tours."
 )
 #: The toast on My Hours after Become a Tour Guide (#1278).
-BECAME_GUIDE_MESSAGE = "You're a Tour Guide now. Set the hours you can give tours, and visitors can book you."
+BECAME_GUIDE_MESSAGE = "You're a Tour Guide now. Every tour shows here, and an email follows with your next steps."
 #: The toast for a second Become a Tour Guide that raced the first past the view's check.
 ALREADY_GUIDE_MESSAGE = "You're already a Tour Guide."
 
@@ -353,18 +369,15 @@ ALREADY_GUIDE_MESSAGE = "You're already a Tour Guide."
 #: Give Tours' tutorial (#1278), one step per section of the Tour Guide Guide wiki page, drawn by
 #: ``hub/partials/_tutorial.html``.
 GIVE_TOURS_TUTORIAL = (
+    # #1451: becoming a Tour Guide here makes a Limited one, who has no tour hours, so this step says what
+    # they do; tour hours are for Full Tour Guides, whom an admin picks.
     TutorialStep(
-        "Setting Up",
+        "Getting Started",
         (
-            "On My Hours, set the times you can give tours: Every Week for hours that repeat, or Available On for "
-            "dates you pick.",
-            "Each window is carved into back to back tours of the length you choose, each with 1 to 50 seats.",
-            "Add Days Off for when you are away. Your hours offer nothing on those days, and tours already booked "
-            "stay booked.",
-            "Connect your Google Calendar on My Hours if you use one. Your tours land on it, and times it shows you "
-            "busy are not offered to visitors.",
-            "The Calendar tab shows every guide's hours. Days With No Tour Hours lists the days nobody covers yet, "
-            "and Add My Hours fills one.",
+            "You start by giving tours to friends and family you bring to Past Lives.",
+            "Every tour shows on the Upcoming tab of the Tours page, with Notes the guides share.",
+            "Tours visitors book online go to Full Tour Guides, who set tour hours. An admin can make you one later.",
+            "The Calendar tab shows every Full Tour Guide's hours and the days nobody covers yet.",
         ),
     ),
     TutorialStep(
@@ -429,13 +442,15 @@ def tour_give(request: HttpRequest) -> HttpResponse:
     """Give Tours (#1278): why giving tours is worth it, and the tutorial that ends in Become a Tour Guide.
 
     Where every member who gives no tours lands from the Tours entry. A Tour Guide or admin who
-    opens it sees it too, with Open My Hours in place of the button that grants.
+    opens it sees it too, with Open My Hours in place of the button that grants, or Go to Tours for a
+    Limited Tour Guide, who has no tour hours (#1451).
     """
     return render(
         request,
         "tours/give.html",
         {
             "is_guide": has_tour_guide_access(request),
+            "shows_my_hours": _sets_tour_hours(request),
             "become_paused": not BECOME_GUIDE_OPEN,
             "tutorial_steps": give_tours_tutorial(),
         },
@@ -445,19 +460,20 @@ def tour_give(request: HttpRequest) -> HttpResponse:
 @give_tours_access_required
 @require_POST
 def tour_become_guide(request: HttpRequest) -> HttpResponse:
-    """Become a Tour Guide, the tutorial's last step (#1278): grant Tour Guide, then My Hours with a toast.
+    """Become a Tour Guide, the tutorial's last step (#1278): grant Limited Tour Guide, then Upcoming with a toast.
 
-    A Tour Guide or admin pressing it again changes nothing and goes to My Hours. While
-    :data:`BECOME_GUIDE_OPEN` is off it grants nothing and goes back to Give Tours with a toast.
+    Upcoming, not My Hours, since #1451: the grant is Limited, which has no tour hours. A Tour Guide or
+    admin pressing it again changes nothing and goes to Upcoming. While :data:`BECOME_GUIDE_OPEN` is off
+    it grants nothing and goes back to Give Tours with a toast.
     """
     if has_tour_guide_access(request):
-        return redirect(MY_HOURS)
+        return redirect("tours:upcoming")
     if not BECOME_GUIDE_OPEN:
         messages.info(request, BECOME_GUIDE_PAUSED_MESSAGE)
         return redirect("tours:give")
     # Two presses racing both pass the check above; the one that loses the lock is told so.
     messages.success(request, BECAME_GUIDE_MESSAGE if become_tour_guide(_viewer(request)) else ALREADY_GUIDE_MESSAGE)
-    return redirect(MY_HOURS)
+    return redirect("tours:upcoming")
 
 
 def _kiosk_url(house_rules: FacilityTourSettings) -> str:
@@ -615,8 +631,8 @@ def _list_guide(request: HttpRequest) -> Member | None:
 
 
 def _filter_guides() -> list[Member]:
-    """The table's guide filter: everyone who gives tours, and anyone who has bookings, by name."""
-    people = Member.objects.filter(guide_filter() | Q(tour_bookings__isnull=False)).distinct()
+    """The table's guide filter: everyone who gives tours, of either tier, and anyone who has bookings, by name."""
+    people = Member.objects.filter(tour_staff_filter() | Q(tour_bookings__isnull=False)).distinct()
     return sorted(people, key=lambda member: member.staff_label.casefold())
 
 
@@ -635,19 +651,26 @@ def _may_act(request: HttpRequest, booking: TourBooking) -> bool:
 
 def _with_row_rights(request: HttpRequest, bookings: list[TourBooking]) -> list[TourBooking]:
     """Stamp each row with what the viewer may do on it, for its "..." menu (never stored)."""
-    viewer_pk = _viewer(request).pk
+    viewer = _viewer(request)
+    viewer_pk = viewer.pk
     is_admin = _is_admin(request)
+    # Only a Full Tour Guide may take another guide's tour (#1451).
+    takes_tours = viewer.has_admin_capability(AdminCapability.Capability.FULL_TOUR_GUIDE)
     for booking in bookings:
         booking.can_act = is_admin or booking.guide_id == viewer_pk  # type: ignore[attr-defined]
         booking.can_answer = booking.is_request and booking.guide_id == viewer_pk  # type: ignore[attr-defined]
         # Trades between guides (#1308): who the open one waits on answers it, whoever made it may withdraw
-        # it, and anyone but the tour's guide may ask to take a booked tour with none open.
+        # it, and any Full Tour Guide but the tour's guide may ask to take a booked tour with none open.
         booked = booking.status == TourBooking.Status.BOOKED
         booking.trade_to_name = guide_first_name(booking.trade_to) if booking.has_open_trade else ""  # type: ignore[attr-defined]
         booking.answers_trade = booking.has_open_trade and booking.trade_answerer_id == viewer_pk  # type: ignore[attr-defined]
         booking.withdraws_trade = booking.has_open_trade and booking.trade_asker_id == viewer_pk  # type: ignore[attr-defined]
         booking.can_take = (  # type: ignore[attr-defined]
-            booked and booking.guide_id is not None and booking.guide_id != viewer_pk and not booking.has_open_trade
+            takes_tours
+            and booked
+            and booking.guide_id is not None
+            and booking.guide_id != viewer_pk
+            and not booking.has_open_trade
         )
         # Felix (#1274): any active member may become a Tour Guide (#1278), so a visitor's email and
         # phone reach only their own guide and the admins; never rendered for anyone else.

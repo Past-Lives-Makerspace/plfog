@@ -112,6 +112,9 @@ def _person(email: str, name: str, **fields: object) -> Member:
 def _robin() -> tuple[Member, object, object]:
     robin = _person(EMAIL, "Robin Vale")
     robin.admin_capabilities.create(capability=AdminCapability.Capability.TOUR_GUIDE)
+    robin.admin_capabilities.create(
+        capability=AdminCapability.Capability.FULL_TOUR_GUIDE
+    )  # offered to visitors (#1451)
     guild = GuildFactory(name="Printmaking Guild", guild_lead=robin)
     GuildOrientationSettingsFactory(guild=guild)
     intro = OrientationTypeFactory(guild=guild, name="Complete Beginner to Printmaking")

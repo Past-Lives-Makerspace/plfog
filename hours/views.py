@@ -13,6 +13,8 @@ Dates posts once, all or nothing.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from functools import wraps
 from typing import Any
 
 from datetime import date, timedelta
@@ -21,7 +23,7 @@ from django.contrib import messages
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
 from django.db.models import Q
-from django.http import Http404, HttpRequest, HttpResponse
+from django.http import Http404, HttpRequest, HttpResponse, HttpResponseBase
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -37,7 +39,7 @@ from hours.page import KIND_CLASSES, TOURS_KEY, MyHours, hours_people_q
 from hub.autosave import autosave_refused, autosave_saved, wants_autosave
 from hub.calendar_pages import calendar_nav_params
 from hub.toast import trigger_toast
-from hub.view_as import ViewAs, hours_access_required
+from hub.view_as import ViewAs, has_hours_access, has_tour_guide_access, hours_access_required
 from membership.models import AdminCapability, Member
 from membership.permission_setup import SetupState
 from tours import google
@@ -159,7 +161,30 @@ def _picker(viewer: Member) -> list[dict[str, Any]]:
     ]
 
 
-@hours_access_required
+def limited_guides_see_card(view_func: Callable[..., HttpResponse]) -> Callable[..., HttpResponseBase]:
+    """My Hours for a Limited Tour Guide with no other hours (#1451): a card saying tour hours are Full's.
+
+    A GET from someone :func:`hub.view_as.hours_access_required` would refuse but who is a Tour Guide
+    (Limited, since a Full one has a page) shows that card, with no editor; everyone else goes
+    through the gate as before. Only a GET: their POSTs to My Hours stay 403s.
+    """
+    guarded = hours_access_required(view_func)
+
+    @wraps(view_func)
+    def wrapper(request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponseBase:
+        if (
+            request.method in ("GET", "HEAD")
+            and request.user.is_authenticated
+            and not has_hours_access(request)
+            and has_tour_guide_access(request)
+        ):
+            return render(request, "hours/limited_guide.html")
+        return guarded(request, *args, **kwargs)
+
+    return wrapper
+
+
+@limited_guides_see_card
 def my_hours(request: HttpRequest) -> HttpResponse:
     """My Hours: the week, Every Week, Available On, Days Off, Google Calendar and, for a guide, Booking Notice.
 
