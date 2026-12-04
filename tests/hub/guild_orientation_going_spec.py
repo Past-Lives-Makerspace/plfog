@@ -212,8 +212,8 @@ def describe_the_overview_going_card():
         content = response.content.decode()
         card = content.split(f'{GOING_CARD}"{saw.pk}"', 1)[1].split("</button>", 1)[0]
         assert f"document.getElementById('orientation-type-{saw.pk}')" in card
-        # Highlighted as the ?type=<pk> link does, then scrolled to.
-        assert "el?.classList.add('pl-orient-type--highlight')" in card
+        # Scrolled to, never outlined: the green rows are enough (Felix, 2026-12-04).
+        assert "pl-orient-type--highlight" not in card
         assert "el?.scrollIntoView" in card
         assert "section = 'orientations'" in card
         assert '<span class="pl-orient-going">3 people going, join them</span>' in card
