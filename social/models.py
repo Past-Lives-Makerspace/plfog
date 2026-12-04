@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from django.db import models, transaction
 from django.utils import timezone
@@ -148,6 +148,47 @@ class Submission(models.Model):
         """True once every file has arrived in the bucket."""
         return not self.assets.filter(uploaded_at__isnull=True).exists()
 
+    def upload_forms(self) -> list[dict[str, Any]]:
+        """One signed upload form per file, in carousel order, for the browser to post each file to.
+
+        Returns:
+            ``[{"asset": pk, "url": ..., "fields": {...}}, ...]``.
+
+        Raises:
+            SocialStorageNotConfigured: The private bucket or an R2 key is blank.
+        """
+        from social import uploads
+
+        return [{"asset": asset.pk, **uploads.presign(asset)} for asset in self.assets.all()]
+
+    def log_if_complete(self) -> None:
+        """Record the submission in the site activity feed once its last file has arrived, and only once.
+
+        The row is locked so two files confirmed at the same moment cannot both write it.
+        """
+        from django.contrib.contenttypes.models import ContentType
+
+        from core.models import SiteActivity
+
+        with transaction.atomic():
+            Submission.objects.select_for_update().filter(pk=self.pk).first()
+            if not self.is_complete:
+                return
+            logged = SiteActivity.objects.filter(
+                kind=SiteActivity.Kind.SOCIAL_SUBMITTED,
+                target_ct=ContentType.objects.get_for_model(Submission),
+                target_id=self.pk,
+            ).exists()
+            if logged:
+                return
+            member = self.submitted_by
+            SiteActivity.log(
+                SiteActivity.Kind.SOCIAL_SUBMITTED,
+                actor=member.user if member is not None else None,
+                target=self,
+                payload={"files": self.assets.count()},
+            )
+
 
 class Asset(models.Model):
     """One file of a submission, at its place in the carousel."""
@@ -223,6 +264,22 @@ class Asset(models.Model):
             duration_seconds=spec.duration_seconds,
             key=f"inbox/{uuid.uuid4().hex}.{extension[:8]}",
         )
+
+    def confirm_upload(self) -> None:
+        """Mark this file uploaded once the bucket shows it arrived, then log the submission if it was the last.
+
+        A file already confirmed is not checked again, so a retried confirm is harmless.
+
+        Raises:
+            UploadNotFound: Nothing is at the asset's key.
+            UploadMismatch: The stored size differs from the declared size.
+            SocialStorageNotConfigured: The private bucket or an R2 key is blank.
+        """
+        from social import uploads
+
+        if self.uploaded_at is None:
+            uploads.confirm(self)
+        self.submission.log_if_complete()
 
     @property
     def max_bytes(self) -> int:

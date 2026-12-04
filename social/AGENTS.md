@@ -19,6 +19,21 @@ The issue (#1457) is the full design; it ships in parts.
   the size cap and type, so R2 refuses an oversized body whatever the browser claims. `confirm`
   HEADs the object and checks its size before the asset counts as uploaded.
 
+## Part 2a: Submit Content
+
+- The sidebar's **Social Media** entry (`hub.context_processors._social_nav`) and the page at
+  `/social-media/` are for every active member, and admins by the actual role, through
+  `hub.view_as.social_submit_access_required`. An account with no member record gets a 403.
+- `views.py`: the page; `start` (JSON in, `SubmitContentForm` checks its shape, `Submission.start`
+  checks Instagram's limits, answers one signed upload form per file); `confirm` (one file, only the
+  submitter's, else 404; `Asset.confirm_upload`). The last confirmed file writes one
+  `SiteActivity` row, `SOCIAL_SUBMITTED` (`Submission.log_if_complete`).
+- `static/js/social_submit.js` (`plSocialSubmit`, loaded from `hub/base.html`'s head) reads video
+  lengths, posts, uploads with XHR for progress and confirms. The counter's limits come from the
+  page's json_script config, never from the script.
+- While the bucket is blank the page shows Submissions Open Soon and `start` answers 503. The
+  bucket needs a CORS rule allowing POST from the portal's origin before the browser can upload.
+
 ## Traps
 
 - **The social bucket is private and separate.** The media bucket (`R2_BUCKET_NAME`) is served

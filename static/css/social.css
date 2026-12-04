@@ -1,0 +1,98 @@
+/* Submit Content on the Social Media tab (#1457), templates/social/submit.html.
+   Theme tokens only, so both themes come from hub.css. */
+
+/* The handles box holds a line of names, not a paragraph (FRONTEND rule 28). */
+.pl-social-handles {
+    max-width: 520px;
+}
+
+/* The live count under the caption; a limit passed turns its count red. */
+.pl-social-counter {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 1.25rem;
+    margin: -0.25rem 0 1rem;
+    font-size: 0.8125rem;
+    color: var(--hub-text-muted);
+}
+
+.pl-social-counter--over {
+    color: var(--hub-danger-text);
+    font-weight: 600;
+}
+
+.pl-social-files {
+    list-style: none;
+    margin: 0.75rem 0 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+}
+
+.pl-social-file {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.75rem;
+    padding: 0.5rem 0.75rem;
+    border-radius: 6px;
+    background: var(--hub-surface);
+}
+
+.pl-social-file__name {
+    flex: 1 1 12rem;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    color: var(--hub-text);
+}
+
+.pl-social-file__size,
+.pl-social-file__state {
+    font-size: 0.8125rem;
+    color: var(--hub-text-muted);
+}
+
+.pl-social-file__bar {
+    flex: 1 1 8rem;
+    height: 0.5rem;
+    accent-color: var(--color-tuscan-yellow);
+}
+
+.pl-social-error {
+    margin-top: 0.75rem;
+    padding: 0.625rem 0.875rem;
+    border-left: 3px solid var(--hub-danger-text);
+    color: var(--hub-danger-text);
+}
+
+.pl-social-actions {
+    margin-top: 1.5rem;
+}
+
+/* The dark state and the thank-you state: one short panel in place of the form. */
+.pl-social-soon,
+.pl-social-thanks {
+    margin-top: 1.5rem;
+    padding: 1.5rem;
+    border-radius: 8px;
+    background: var(--hub-surface);
+    text-align: center;
+}
+
+.pl-social-soon__title,
+.pl-social-thanks__title {
+    font-size: 1.25rem;
+    color: var(--color-tuscan-yellow);
+}
+
+.pl-social-soon__text,
+.pl-social-thanks__text {
+    margin: 0.75rem auto 0;
+    max-width: 36rem;
+    color: var(--hub-text-muted);
+}
+
+.pl-social-thanks .pl-btn {
+    margin-top: 1.5rem;
+}

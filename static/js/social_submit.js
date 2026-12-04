@@ -1,0 +1,181 @@
+/* Submit Content on the Social Media tab (#1457): the member's caption, handles and files, sent
+ * straight to the private bucket.
+ *
+ * Alpine component `plSocialSubmit(configId)`, on templates/social/submit.html. `configId` names a
+ * json_script block written by social.views._page_config: `startUrl`, `confirmUrl` (with a 0 where
+ * the file's id goes) and Instagram's caption limits (`maxCharacters`, `maxHashtags`, `maxMentions`)
+ * from social/instagram_limits.py, so no limit is written here.
+ *
+ * The flow: read each video's length from a <video> element's metadata; post the caption, the
+ * handles box and each file's name, type, size and length as JSON to startUrl, which answers with a
+ * signed upload form per file (or a message, shown as is); upload each file to its form with a
+ * progress bar (XHR, for upload progress); post confirmUrl for each; then show the thank-you state.
+ *
+ * Loaded once, deferred, from hub/base.html's <head> before Alpine (FRONTEND.md, Scripts under
+ * hx-boost).
+ */
+(function () {
+  "use strict";
+
+  // Some browsers leave the type blank for an iPhone photo or a MOV; the extension decides then.
+  var TYPES_BY_EXTENSION = { heic: "image/heic", heif: "image/heif", mov: "video/quicktime", mp4: "video/mp4" };
+  var GENERIC_ERROR = "Something went wrong sending your content. Check your connection and press Submit again.";
+  // A video whose metadata never loads is sent with no length, and the server says it could not read it.
+  var METADATA_TIMEOUT_MS = 15000;
+  // Hashtags and @ tags counted as social/instagram_limits.py counts them.
+  var HASHTAG = /(^|[^\p{L}\p{N}_#])#[\p{L}\p{N}_]+/gu;
+  var MENTION = /(^|[^\p{L}\p{N}_@])@[A-Za-z0-9._]+/gu;
+
+  function contentType(file) {
+    if (file.type) return file.type;
+    var extension = (file.name.split(".").pop() || "").toLowerCase();
+    return TYPES_BY_EXTENSION[extension] || "";
+  }
+
+  function sizeLabel(bytes) {
+    if (bytes >= 1000000) return (bytes / 1000000).toFixed(1) + " MB";
+    return Math.max(1, Math.round(bytes / 1000)) + " KB";
+  }
+
+  function count(pattern, text) {
+    return (text.match(pattern) || []).length;
+  }
+
+  function handlesIn(box) {
+    return box.split(/[\s,]+/).map(function (word) { return word.replace(/^@+/, ""); }).filter(Boolean);
+  }
+
+  function videoSeconds(file) {
+    return new Promise(function (resolve) {
+      var video = document.createElement("video");
+      var url = URL.createObjectURL(file);
+      var timer = setTimeout(function () { done(null); }, METADATA_TIMEOUT_MS);
+      function done(seconds) {
+        clearTimeout(timer);
+        URL.revokeObjectURL(url);
+        resolve(seconds);
+      }
+      video.preload = "metadata";
+      video.muted = true;
+      video.onloadedmetadata = function () { done(isFinite(video.duration) ? video.duration : null); };
+      video.onerror = function () { done(null); };
+      video.src = url;
+    });
+  }
+
+  function csrfToken() {
+    var meta = document.querySelector('meta[name="csrf-token"]');
+    return meta ? meta.getAttribute("content") || "" : "";
+  }
+
+  function postJson(url, body) {
+    return fetch(url, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json", "X-CSRFToken": csrfToken() },
+      body: JSON.stringify(body),
+    }).then(function (response) {
+      return response.json().catch(function () { return {}; }).then(function (data) {
+        if (!response.ok) throw new Error(data.error || GENERIC_ERROR);
+        return data;
+      });
+    });
+  }
+
+  function uploadTo(form, entry) {
+    return new Promise(function (resolve, reject) {
+      var data = new FormData();
+      Object.keys(form.fields).forEach(function (name) { data.append(name, form.fields[name]); });
+      data.append("file", entry.file);
+      var xhr = new XMLHttpRequest();
+      xhr.open("POST", form.url);
+      xhr.upload.onprogress = function (event) {
+        if (event.lengthComputable) entry.progress = Math.round((event.loaded / event.total) * 100);
+      };
+      xhr.onload = function () {
+        if (xhr.status >= 200 && xhr.status < 300) resolve();
+        else reject(new Error("'" + entry.name + "' didn't upload. Press Submit to try again."));
+      };
+      xhr.onerror = function () { reject(new Error("'" + entry.name + "' didn't upload. Check your connection and press Submit again.")); };
+      xhr.send(data);
+    });
+  }
+
+  function registerPlSocialSubmit() {
+    window.Alpine.data("plSocialSubmit", function (configId) {
+      var config = JSON.parse(document.getElementById(configId).textContent);
+      var nextId = 0;
+      return {
+        caption: "",
+        handles: "",
+        files: [],
+        phase: "form",
+        error: "",
+        dragging: false,
+        max: { characters: config.maxCharacters, hashtags: config.maxHashtags, mentions: config.maxMentions },
+        get characters() {
+          return Array.from(this.caption).length;
+        },
+        get hashtags() {
+          return count(HASHTAG, this.caption);
+        },
+        get mentions() {
+          return count(MENTION, this.caption) + handlesIn(this.handles).length;
+        },
+        add(fileList) {
+          Array.from(fileList || []).forEach(function (file) {
+            nextId += 1;
+            this.files.push({ id: nextId, file: file, name: file.name, sizeLabel: sizeLabel(file.size), progress: 0, state: "Waiting" });
+          }, this);
+          this.error = "";
+        },
+        drop(event) {
+          this.dragging = false;
+          if (this.phase !== "sending") this.add(event.dataTransfer.files);
+        },
+        remove(index) {
+          this.files.splice(index, 1);
+        },
+        reset() {
+          this.caption = "";
+          this.handles = "";
+          this.files = [];
+          this.error = "";
+          this.phase = "form";
+        },
+        async submit() {
+          if (this.phase === "sending") return;
+          this.error = "";
+          this.phase = "sending";
+          this.files.forEach(function (entry) { entry.progress = 0; entry.state = "Waiting"; });
+          try {
+            var described = [];
+            for (var i = 0; i < this.files.length; i += 1) {
+              var file = this.files[i].file;
+              var type = contentType(file);
+              var duration = type.indexOf("video/") === 0 ? await videoSeconds(file) : null;
+              described.push({ name: file.name, type: type, size: file.size, duration: duration });
+            }
+            var started = await postJson(config.startUrl, { caption: this.caption, instagram_handles: this.handles, chosen_files: described });
+            for (var n = 0; n < started.uploads.length; n += 1) {
+              var entry = this.files[n];
+              var form = started.uploads[n];
+              entry.state = "Uploading";
+              await uploadTo(form, entry);
+              await postJson(config.confirmUrl.replace("/0/", "/" + form.asset + "/"), {});
+              entry.progress = 100;
+              entry.state = "Done";
+            }
+            this.phase = "done";
+          } catch (problem) {
+            this.error = problem.message || GENERIC_ERROR;
+            this.phase = "form";
+          }
+        },
+      };
+    });
+  }
+
+  if (window.Alpine) registerPlSocialSubmit();
+  else document.addEventListener("alpine:init", registerPlSocialSubmit);
+})();

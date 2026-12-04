@@ -5,6 +5,8 @@ from __future__ import annotations
 import pytest
 from django.utils import timezone
 
+from core.models import SiteActivity
+
 from social.instagram_limits import MAX_RAW_PHOTO_BYTES, MAX_VIDEO_BYTES, InstagramLimitError
 from social.models import Asset, FileSpec, Submission
 from tests.membership.factories import MemberFactory
@@ -79,6 +81,37 @@ def describe_Submission():
         asset.uploaded_at = timezone.now()
         asset.save()
         assert asset.submission.is_complete
+
+    def it_signs_an_upload_form_per_file_in_carousel_order(r2):
+        submission = SubmissionFactory()
+        second = AssetFactory(submission=submission, position=1)
+        first = AssetFactory(submission=submission, position=0)
+        forms = submission.upload_forms()
+        assert [form["asset"] for form in forms] == [first.pk, second.pk]
+        assert [form["fields"]["key"] for form in forms] == [first.key, second.key]
+
+    def describe_log_if_complete():
+        def _logged() -> list[SiteActivity]:
+            return list(SiteActivity.objects.filter(kind=SiteActivity.Kind.SOCIAL_SUBMITTED))
+
+        def it_logs_nothing_while_a_file_is_still_uploading():
+            asset = AssetFactory()
+            asset.submission.log_if_complete()
+            assert _logged() == []
+
+        def it_logs_once_however_often_it_is_asked():
+            asset = AssetFactory(uploaded_at=timezone.now())
+            asset.submission.log_if_complete()
+            asset.submission.log_if_complete()
+            (row,) = _logged()
+            assert row.target == asset.submission
+            assert row.get_kind_display() == "Submitted social media content"
+
+        def it_logs_a_submission_whose_member_has_no_account_or_is_gone():
+            for submitter in (MemberFactory(), None):
+                asset = AssetFactory(submission=SubmissionFactory(submitted_by=submitter), uploaded_at=timezone.now())
+                asset.submission.log_if_complete()
+            assert [row.actor for row in _logged()] == [None, None]
 
 
 def describe_Asset():

@@ -56,6 +56,15 @@ def bucket_name() -> str:
     return str(settings.SOCIAL_R2_BUCKET_NAME)
 
 
+def is_configured() -> bool:
+    """True when the private bucket and every R2 key are set, so members can submit."""
+    try:
+        bucket_name()
+    except SocialStorageNotConfigured:
+        return False
+    return True
+
+
 def client() -> Any:
     """A boto3 S3 client for the R2 account.
 

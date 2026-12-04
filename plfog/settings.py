@@ -156,6 +156,7 @@ MEMBER_ONLY_PATH_PREFIXES: tuple[str, ...] = (
     "/restart-login/",
     "/settings/",
     "/site-migration/",
+    "/social-media/",
     "/tab/",
     "/wiki/",
 )

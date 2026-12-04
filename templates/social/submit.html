@@ -1,0 +1,85 @@
+{% extends "hub/base.html" %}
+{% load static %}
+{% block title %}Submit Content{% endblock %}
+{% block extra_head %}
+<link rel="stylesheet" href="{% static 'css/social.css' %}">
+{% endblock %}
+
+{% block content %}
+{% comment %}
+Submit Content (#1457 part 2, social.views.submit): where the sidebar's Social Media entry lands for every
+active member and admin. While the private bucket is not set (storage_ready off) the page says
+Submissions Open Soon and shows no form; the start endpoint answers 503 then too.
+
+The form is the plSocialSubmit component (static/js/social_submit.js, loaded from hub/base.html's head):
+it counts the caption against Instagram's limits as the member types (the numbers come from
+social.instagram_limits through the json_script config, never from the script), reads each video's
+length, posts the caption, handles and file list to social:start, uploads each file straight to the
+bucket with a progress bar, confirms each one with social:confirm, then shows the thank-you state.
+A refusal from the server shows in the alert under the files.
+
+Context: form, storage_ready, config, limits, accept.
+{% endcomment %}
+<div class="hub-card">
+    {% include "components/page_header.html" with title="Submit Content" description="Send photos and videos for Past Lives' Instagram. The social media team picks what goes out and when." new_key="social.submit" %}
+
+    {% if not storage_ready %}
+    <div class="pl-social-soon" data-social-soon>
+        <h2 class="pl-social-soon__title">Submissions Open Soon</h2>
+        <p class="pl-social-soon__text">This is where you'll send photos and videos from the shop for our Instagram. It isn't open yet. Check back soon.</p>
+    </div>
+    {% else %}
+    {{ config|json_script:"pl-social-submit-config" }}
+    <div x-data="plSocialSubmit('pl-social-submit-config')" data-social-submit>
+        <form x-show="phase !== 'done'" @submit.prevent="submit()" hx-boost="false" novalidate data-social-form>
+            {% include "components/form_field.html" with field=form.caption %}
+            <p class="pl-social-counter" aria-live="polite" data-social-counter>
+                <span :class="{ 'pl-social-counter--over': characters > max.characters }"><span x-text="characters">0</span> / {{ limits.characters }} characters</span>
+                <span :class="{ 'pl-social-counter--over': hashtags > max.hashtags }"><span x-text="hashtags">0</span> / {{ limits.hashtags }} hashtags</span>
+                <span :class="{ 'pl-social-counter--over': mentions > max.mentions }"><span x-text="mentions">0</span> / {{ limits.mentions }} @ tags</span>
+            </p>
+            {% include "components/form_field.html" with field=form.instagram_handles %}
+
+            <div class="pl-form-group">
+                <div class="pl-form-label-row">
+                    <label for="pl-social-files" class="pl-form-label">Photos and Videos</label>
+                    <span class="pl-help">
+                        <span class="pl-help__icon" tabindex="0" role="img" aria-label="File limits: up to {{ limits.files }} files. Photos up to {{ limits.photo_mb }} MB. Videos MP4 or MOV, {{ limits.video_min_seconds }} seconds to {{ limits.video_max_minutes }} minutes, up to {{ limits.video_mb }} MB.">?</span>
+                        <span class="pl-help__bubble">Up to {{ limits.files }} files, in the order they should appear. Photos: JPEG, PNG, HEIC or WebP, up to {{ limits.photo_mb }} MB. Videos: MP4 or MOV, {{ limits.video_min_seconds }} seconds to {{ limits.video_max_minutes }} minutes, up to {{ limits.video_mb }} MB.</span>
+                    </span>
+                </div>
+                <label class="cls-image-upload-zone" for="pl-social-files" :class="{ 'drag-hover': dragging }" @dragover.prevent="dragging = true" @dragleave="dragging = false" @drop.prevent="drop($event)" data-guidance-target="social.files">
+                    <span class="cls-image-upload-label">Choose photos and videos or drag them here</span>
+                    <span class="cls-image-upload-hint">Up to {{ limits.files }} files. Photos or videos straight from your phone are fine.</span>
+                    <input type="file" id="pl-social-files" multiple accept="{{ accept }}" :disabled="phase === 'sending'" @change="add($event.target.files); $event.target.value = ''">
+                </label>
+            </div>
+
+            <ul class="pl-social-files" x-cloak x-show="files.length" data-social-files>
+                <template x-for="(entry, index) in files" :key="entry.id">
+                    <li class="pl-social-file">
+                        <span class="pl-social-file__name" x-text="entry.name"></span>
+                        <span class="pl-social-file__size" x-text="entry.sizeLabel"></span>
+                        <progress class="pl-social-file__bar" max="100" :value="entry.progress" x-show="phase === 'sending'"></progress>
+                        <span class="pl-social-file__state" x-show="phase === 'sending'" x-text="entry.state"></span>
+                        <button type="button" class="pl-btn pl-btn--ghost pl-btn--sm" x-show="phase === 'form'" @click="remove(index)">Remove</button>
+                    </li>
+                </template>
+            </ul>
+
+            <p class="pl-social-error" role="alert" x-cloak x-show="error" x-text="error" data-social-error></p>
+
+            <div class="pl-social-actions">
+                <button type="submit" class="pl-btn pl-btn--primary" :disabled="phase === 'sending'" x-text="phase === 'sending' ? 'Sending…' : 'Submit'" data-guidance-target="social.submit-button">Submit</button>
+            </div>
+        </form>
+
+        <div class="pl-social-thanks" x-cloak x-show="phase === 'done'" data-social-thanks>
+            <h2 class="pl-social-thanks__title">Thank You!</h2>
+            <p class="pl-social-thanks__text">Your content is with the social media team. They'll choose what to post and when.</p>
+            <button type="button" class="pl-btn pl-btn--secondary" @click="reset()">Submit More</button>
+        </div>
+    </div>
+    {% endif %}
+</div>
+{% endblock %}
