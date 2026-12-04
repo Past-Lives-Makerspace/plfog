@@ -22,7 +22,7 @@ from tests.tours.conftest import make_guide, make_limited_guide, signed_in
 from tests.tours.factories import local
 from tours import coverage
 from tours.booking import cancel_tour_by_staff, mark_tour_outcome
-from tours.forms import REACH_YOU_MESSAGE, STARTED_MESSAGE, AddTourForm
+from tours.forms import REACH_YOU_MESSAGE, AddTourForm
 from tours.models import FacilityTourSettings, TourBooking
 
 pytestmark = pytest.mark.django_db
@@ -168,11 +168,31 @@ def describe_saving():
         assert response.status_code == 200 and REACH_YOU_MESSAGE in unescape(response.content.decode())
         assert not TourBooking.objects.exists()
 
-    def it_refuses_a_start_that_has_passed(wren: Member):
+    def it_logs_a_tour_already_given_on_past_with_no_visitor_email(
+        wren: Member, django_capture_on_commit_callbacks: Any
+    ):
         yesterday = (timezone.localdate() - timedelta(days=1)).isoformat()
-        response = signed_in(wren).post(ADD, _post(day=yesterday))
-        assert STARTED_MESSAGE in unescape(response.content.decode())
-        assert not TourBooking.objects.exists()
+        client = signed_in(wren)
+        with django_capture_on_commit_callbacks(execute=True):
+            response = client.post(ADD, _post(day=yesterday, email="odessa@example.com"))
+        assert response["Location"] == UPCOMING
+        booking = TourBooking.objects.get()
+        assert (booking.source, booking.status) == ("added", "booked")
+        assert booking not in TourBooking.objects.upcoming(timezone.now())
+        past = client.get(PAST).content.decode()
+        assert f'data-tour-booking="{booking.pk}"' in past and 'data-tour-mark="attended"' in past
+        assert 'data-tour-mark="no_show"' in past
+        assert [message for message in mail.outbox if "odessa@example.com" in message.to] == []
+
+    def it_emails_a_tour_still_to_come_its_confirmation_and_invite(
+        wren: Member, django_capture_on_commit_callbacks: Any
+    ):
+        with django_capture_on_commit_callbacks(execute=True):
+            signed_in(wren).post(ADD, _post(email="odessa@example.com"))
+        [email] = [message for message in mail.outbox if message.to == ["odessa@example.com"]]
+        (part,) = email.attachments
+        assert part.get_content_type() == "text/calendar"
+        assert TourBooking.objects.get() in TourBooking.objects.upcoming(timezone.now())
 
     def it_wants_a_date(wren: Member):
         form = AddTourForm(_post(day=""), viewer=wren, is_admin=False)

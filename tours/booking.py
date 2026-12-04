@@ -393,9 +393,11 @@ def add_tour(visitor: WalkIn, *, guide: Member, starts_at: datetime, party_size:
     """Add a Tour (#1451): a Tour Guide (or an admin, for any guide) puts a tour in by hand.
 
     Booked at once with source ``added``, for Tour Settings' default length; no hours, seats or
-    notice gate it. Once it commits the visitor gets the usual confirmed email with its calendar
-    invite when they gave an email (a blank address is skipped), the guide hears "New tour booked"
-    unless they added it themself, and the Google Calendar seam runs as for any booking. The booking
+    notice gate it, and it may be in the past: a guide logs a tour they already gave, which lands on
+    Past to be marked. Once it commits, for a tour still to come, the visitor gets the usual confirmed
+    email with its calendar invite when they gave an email (a blank address is skipped); a past one
+    emails the visitor nothing. The guide hears "New tour booked" unless they added it themself, and
+    the Google Calendar seam runs as for any booking. The booking
     links to the account its email belongs to, as a website booking does.
     """
     email = visitor.email.strip()
@@ -416,8 +418,11 @@ def add_tour(visitor: WalkIn, *, guide: Member, starts_at: datetime, party_size:
         )
         from tours import notify
 
+        to_come = starts_at > timezone.now()
+
         def announce() -> None:
-            notify.send_visitor_email(booking, signals.BOOKED)
+            if to_come:
+                notify.send_visitor_email(booking, signals.BOOKED)
             if guide.user_id != actor.pk:
                 notify.tell_guide_booked(booking, guide)
 

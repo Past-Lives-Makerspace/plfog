@@ -316,15 +316,11 @@ class WalkInForm(VisitorDetailsForm):
         return None if raw == SET_THIS_LATER else self.guides[int(raw)]
 
 
-#: Add a Tour's refusal for a start already past (#1451): it would email a confirmation for a tour that is over.
-STARTED_MESSAGE = "Pick a time that has not started yet."
-
-
 class AddTourForm(VisitorDetailsForm):
     """Add a Tour (#1451): a Tour Guide puts a tour in by hand, the visitor's details plus when and how many.
 
-    The walk in's fields, worded for the guide, then date, a half hour start time and party size. The
-    guide is the viewer; an admin picks any Tour Guide of either tier instead (``guide``, shown to
+    The walk in's fields, worded for the guide, then date, a half hour start time and party size. Any
+    date: a guide logs a tour they already gave as well as one to come. The guide is the viewer; an admin picks any Tour Guide of either tier instead (``guide``, shown to
     admins only, starting on themselves when they are one). ``starts_at`` and ``tour_guide`` come out
     of :meth:`clean`.
     """
@@ -353,9 +349,8 @@ class AddTourForm(VisitorDetailsForm):
         self.fields["preferred_name"].label = "The name they go by"
         self.fields["notes"].label = "What brings them here?"
         self.fields["notes"].help_text = "What they make, or what they're hoping to see."
-        self.fields["email"].help_text = "They get the confirmation and calendar invite here."
+        self.fields["email"].help_text = "For a tour still to come, they get the confirmation and calendar invite here."
         self.fields["day"].initial = timezone.localdate()
-        self.fields["day"].widget.attrs["min"] = timezone.localdate().isoformat()
         if not is_admin:
             del self.fields["guide"]
             self.guides: dict[int, Member] = {}
@@ -371,10 +366,9 @@ class AddTourForm(VisitorDetailsForm):
         guide = self.guides[int(cleaned["guide"])] if cleaned.get("guide") else self.viewer
         cleaned["tour_guide"] = guide
         if cleaned.get("day") and cleaned.get("start_time"):
-            starts_at = timezone.make_aware(datetime.combine(cleaned["day"], _parse_time_choice(cleaned["start_time"])))
-            if starts_at <= timezone.now():
-                self.add_error("start_time", STARTED_MESSAGE)
-            cleaned["starts_at"] = starts_at
+            cleaned["starts_at"] = timezone.make_aware(
+                datetime.combine(cleaned["day"], _parse_time_choice(cleaned["start_time"]))
+            )
         return cleaned
 
 
