@@ -73,6 +73,17 @@ def split_handles(box: str) -> list[str]:
     return handles
 
 
+class PostTimeForm(forms.Form):
+    """The time a scheduled post goes out; blank goes back to the day's recommended time."""
+
+    at = forms.TimeField(
+        label="Post At",
+        required=False,
+        widget=forms.TimeInput(attrs={"type": "time"}),
+        error_messages={"invalid": "Pick a time."},
+    )
+
+
 class ScheduleForm(forms.Form):
     """The day a post is meant to go out: Schedule in the Inbox, Reschedule on the post page."""
 

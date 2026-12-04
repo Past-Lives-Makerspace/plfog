@@ -169,3 +169,43 @@ def describe_Submission_reschedule_replans():
         assert submission.scheduled_for == datetime.date(2027, 1, 9)
         assert submission.boost_budget_cents == 900
         assert submission.boost_per_day_dollars == ""
+
+
+def describe_Submission_post_time():
+    def _scheduled_on(day):
+        return SubmissionFactory(status=Submission.Status.SCHEDULED, scheduled_for=day)
+
+    def it_posts_at_the_days_recommended_time_until_someone_changes_it():
+        import datetime
+
+        submission = _scheduled_on(datetime.date(2027, 1, 7))  # a Thursday
+        assert submission.post_time == datetime.time(9, 0) and submission.post_time_is_recommended
+        submission.set_post_time(datetime.time(18, 30))
+        assert submission.post_time == datetime.time(18, 30) and not submission.post_time_is_recommended
+
+    def it_counts_choosing_the_recommended_time_as_recommended():
+        import datetime
+
+        submission = _scheduled_on(datetime.date(2027, 1, 7))
+        submission.set_post_time(datetime.time(9, 0))
+        assert submission.post_at is None and submission.post_time_is_recommended
+
+    def it_takes_the_new_days_recommended_time_when_moved():
+        import datetime
+
+        submission = _scheduled_on(datetime.date(2027, 1, 7))
+        submission.set_post_time(datetime.time(18, 30))
+        submission.reschedule(datetime.date(2027, 1, 6))  # a Wednesday
+        assert submission.post_at is None and submission.post_time == datetime.time(12, 0)
+
+    def it_has_no_time_until_it_has_a_day():
+        assert SubmissionFactory().post_time is None
+        assert not SubmissionFactory().post_time_is_recommended
+
+    def it_only_times_a_scheduled_post():
+        import datetime
+
+        from social.models import SubmissionStatusError
+
+        with pytest.raises(SubmissionStatusError):
+            SubmissionFactory().set_post_time(datetime.time(9, 0))

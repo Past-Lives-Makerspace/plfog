@@ -216,6 +216,11 @@ class Submission(models.Model):
     boost_ends_on = models.DateField(
         null=True, blank=True, help_text="The boost's last day, on or after its first. Set together, or neither."
     )
+    post_at = models.TimeField(
+        null=True,
+        blank=True,
+        help_text="The time to post on its day, Pacific. Blank: the recommended time for that weekday (social.schedule).",
+    )
     # What a post is for, so moving it re-plans its boost by social.schedule's rules. Blank for a member's own post.
     plan_kind = models.CharField(
         max_length=10,
@@ -305,7 +310,8 @@ class Submission(models.Model):
             self._lock_in(Submission.Status.INBOX, "scheduled")
             self.status = Submission.Status.SCHEDULED
             self.scheduled_for = day
-            self.save(update_fields=["status", "scheduled_for"])
+            self.post_at = None  # a post added to a day takes that day's recommended time
+            self.save(update_fields=["status", "scheduled_for", "post_at"])
             self._log("SOCIAL_SCHEDULED", by, {"day": day.isoformat()})
 
     def ideal_plan(self) -> schedule.PostPlan | None:
@@ -324,9 +330,30 @@ class Submission(models.Model):
         return round(self.boost_budget_cents / ((self.boost_ends_on - self.boost_starts_on).days + 1))
 
     @property
-    def post_time(self) -> datetime.time | None:
-        """When to post on the scheduled day, Pacific time (``social.schedule.best_post_time``)."""
+    def recommended_time(self) -> datetime.time | None:
+        """The researched best time for the scheduled day's weekday (``social.schedule.best_post_time``)."""
         return schedule.best_post_time(self.scheduled_for) if self.scheduled_for else None
+
+    @property
+    def post_time(self) -> datetime.time | None:
+        """When to post on the scheduled day, Pacific: the team's chosen time, else the recommended one."""
+        return self.post_at or self.recommended_time
+
+    @property
+    def post_time_is_recommended(self) -> bool:
+        """True while the post goes out at its day's recommended time."""
+        return self.post_time is not None and self.post_time == self.recommended_time
+
+    def set_post_time(self, at: datetime.time | None) -> None:
+        """Choose the time a scheduled post goes out; ``None`` goes back to the recommended time.
+
+        Raises:
+            SubmissionStatusError: It is not scheduled.
+        """
+        with transaction.atomic():
+            self._lock_in(Submission.Status.SCHEDULED, "timed")
+            self.post_at = None if at is None or at == self.recommended_time else at
+            self.save(update_fields=["post_at"])
 
     @property
     def boost_per_day_dollars(self) -> str:
@@ -346,7 +373,8 @@ class Submission(models.Model):
         with transaction.atomic():
             self._lock_in(Submission.Status.SCHEDULED, "rescheduled")
             self.scheduled_for = day
-            fields = ["scheduled_for"]
+            self.post_at = None  # moved to a new day: that day's recommended time, until someone changes it
+            fields = ["scheduled_for", "post_at"]
             ideal = self.ideal_plan()
             if ideal is not None:
                 plan = schedule.replan(day, ideal)

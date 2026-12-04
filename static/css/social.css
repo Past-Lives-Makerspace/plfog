@@ -775,3 +775,78 @@
 .pl-social-boost-grid .pl-input {
     margin-top: 0.25rem;
 }
+
+/* The Content Calendar's post popup (static/js/social_calendar.js). */
+.pl-social-dialog {
+    position: fixed;
+    inset: 0;
+    margin: auto;
+    width: min(760px, calc(100vw - 2rem));
+    max-height: calc(100vh - 3rem);
+    padding: 0;
+    border: 1px solid var(--hub-border);
+    border-radius: 10px;
+    background: var(--hub-card-bg, var(--hub-surface));
+    color: var(--hub-text);
+    overflow: auto;
+}
+
+.pl-social-dialog::backdrop {
+    background: rgba(0, 0, 0, 0.55);
+}
+
+.pl-social-dialog__loading {
+    padding: 2rem;
+    text-align: center;
+    color: var(--hub-text-muted);
+}
+
+.pl-social-popup {
+    padding: 0.75rem 1.25rem 1.25rem;
+}
+
+.pl-social-popup__head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 0.5rem;
+}
+
+.pl-social-popup__full {
+    font-size: 0.8125rem;
+}
+
+.pl-social-popup__close {
+    border: 0;
+    background: none;
+    color: var(--hub-text-muted);
+    font-size: 1.75rem;
+    line-height: 1;
+    cursor: pointer;
+}
+
+/* The post time and its (recommended) mark. */
+.pl-social-recommended,
+.pl-social-time__hint {
+    color: var(--hub-text-muted);
+    font-size: 0.875em;
+}
+
+.pl-social-time {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.75rem;
+    margin: 0.5rem 0 1rem;
+}
+
+.pl-social-time__input {
+    width: auto;
+}
+
+/* The time under a calendar thumbnail. */
+.pl-social-thumb__time {
+    display: block;
+    font-size: 0.6875rem;
+    color: var(--hub-text-muted);
+}

@@ -1,0 +1,12 @@
+{% comment %}
+The Content Calendar's popup (social.team_views.post with ?popup=1): the post without the page around
+it. static/js/social_calendar.js fetches it into the calendar's <dialog>; Alpine starts the Share and
+Copy Caption parts as they land. Every form sends you back to the calendar (return_to).
+{% endcomment %}
+<div class="pl-social-popup" data-social-popup="{{ submission.pk }}">
+    <div class="pl-social-popup__head">
+        <a class="pl-social-popup__full" href="{% url 'social:post' submission.pk %}">Open full page</a>
+        <button type="button" class="pl-social-popup__close" data-social-popup-close aria-label="Close">&times;</button>
+    </div>
+    {% include "social/_post_body.html" %}
+</div>

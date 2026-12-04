@@ -43,7 +43,7 @@ from hub.view_as import (
 from social import instagram_limits, uploads
 from social.cards import cards_for
 from social.content_calendar import WEEKDAY_HEADERS, Month
-from social.forms import BoostForm, CaptionForm, DeclineChangeForm, MarkPostedForm, ScheduleForm
+from social.forms import BoostForm, CaptionForm, DeclineChangeForm, MarkPostedForm, PostTimeForm, ScheduleForm
 from social.models import Asset, ChangeRequestStatusError, Submission, SubmissionChange, SubmissionStatusError
 from social.tabs import social_tabs
 
@@ -178,11 +178,20 @@ def post(request: HttpRequest, pk: int) -> HttpResponse:
         tab = "archive"
     else:
         tab = "calendar"
+    # ?popup=1 is the Content Calendar's popup: the same post, without the page around it, and every
+    # form sends you back to the calendar page you opened it from (?return=).
+    popup = request.GET.get("popup") == "1"
+    return_to = request.GET.get("return", "")
+    if not (popup and return_to and url_has_allowed_host_and_scheme(return_to, allowed_hosts={request.get_host()})):
+        return_to = request.path
     return render(
         request,
-        "social/post.html",
+        "social/post_popup.html" if popup else "social/post.html",
         {
             **social_tabs(request, tab),
+            "popup": popup,
+            "return_to": return_to,
+            "time_form": (PostTimeForm(initial={"at": submission.post_time}) if manager and scheduled else None),
             "card": card,
             "share": _share_config(submission) if on_calendar else None,
             "submission": submission,
@@ -384,13 +393,32 @@ def edit_caption(request: HttpRequest, pk: int) -> HttpResponse:
 
 @require_POST
 @social_manager_required
+def set_time(request: HttpRequest, pk: int) -> HttpResponse:
+    """Choose the time a scheduled post goes out; an empty time, or the recommended one, means recommended."""
+    form = PostTimeForm(request.POST)
+    here = reverse("social:post", kwargs={"pk": pk})
+    if not form.is_valid():
+        messages.error(request, _first_error(form))
+        return _back(request, here)
+    at: datetime.time | None = form.cleaned_data["at"]
+    return _move(
+        request,
+        pk,
+        here,
+        lambda submission: submission.set_post_time(at),
+        f"Posting at {at:%-I:%M %p}." if at else "Posting at the recommended time.",
+    )
+
+
+@require_POST
+@social_manager_required
 def mark_posted(request: HttpRequest, pk: int) -> HttpResponse:
     """Record that a scheduled post went out on Instagram, with the link to it. It moves to the Archive."""
     form = MarkPostedForm(request.POST)
     here = reverse("social:post", kwargs={"pk": pk})
     if not form.is_valid():
         messages.error(request, _first_error(form))
-        return HttpResponseRedirect(here)
+        return _back(request, here)
     return _move(
         request,
         pk,
@@ -412,7 +440,7 @@ def approve_change(request: HttpRequest, pk: int) -> HttpResponse:
         messages.error(request, str(error))
     else:
         messages.success(request, "Change approved. The post now shows it.")
-    return HttpResponseRedirect(here)
+    return _back(request, here)
 
 
 @require_POST
@@ -424,11 +452,11 @@ def decline_change(request: HttpRequest, pk: int) -> HttpResponse:
     form = DeclineChangeForm(request.POST)
     if not form.is_valid():
         messages.error(request, _first_error(form))
-        return HttpResponseRedirect(here)
+        return _back(request, here)
     try:
         change.decline(by=_member(request), note=form.cleaned_data["note"])
     except ChangeRequestStatusError as error:
         messages.error(request, str(error))
     else:
         messages.success(request, "Change declined. The post stays as it was.")
-    return HttpResponseRedirect(here)
+    return _back(request, here)

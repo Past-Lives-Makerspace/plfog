@@ -51,11 +51,11 @@ can_manage, tab, tabs, instagram_handle.
             <div class="pl-social-month__posts">
                 {% for card in day.cards %}
                 <span class="pl-social-month__post">
-                <a href="{% url 'social:post' card.submission.pk %}" class="pl-social-thumb{% if card.submission.status == 'posted' %} pl-social-thumb--posted{% elif can_manage and day.date < today %} pl-social-thumb--late{% endif %}" title="{{ card.submission.caption|truncatechars:80 }}" data-social-cal-post="{{ card.submission.pk }}"{% if can_manage and card.submission.status == 'scheduled' %} draggable="true" @dragstart="$event.dataTransfer.effectAllowed = 'move'; $event.dataTransfer.setData('text/plain', ''); window.plSocialMoveUrl = '{% url 'social:reschedule' card.submission.pk %}'" @dragend="setTimeout(() => { window.plSocialMoveUrl = '' }, 0)"{% endif %}>
+                <a href="{% url 'social:post' card.submission.pk %}" hx-boost="false" data-social-cal-open class="pl-social-thumb{% if card.submission.status == 'posted' %} pl-social-thumb--posted{% elif can_manage and day.date < today %} pl-social-thumb--late{% endif %}" title="{{ card.submission.caption|truncatechars:80 }}" data-social-cal-post="{{ card.submission.pk }}"{% if can_manage and card.submission.status == 'scheduled' %} draggable="true" @dragstart="$event.dataTransfer.effectAllowed = 'move'; $event.dataTransfer.setData('text/plain', ''); window.plSocialMoveUrl = '{% url 'social:reschedule' card.submission.pk %}'" @dragend="setTimeout(() => { window.plSocialMoveUrl = '' }, 0)"{% endif %}>
                     {% if card.cover.url %}{% if card.cover.is_video %}<video src="{{ card.cover.url }}" muted playsinline preload="metadata"></video>{% else %}<img src="{{ card.cover.url }}" alt="Post {{ card.submission.pk }}" loading="lazy" draggable="false">{% endif %}{% else %}<span class="pl-social-thumb__none">{{ card.slides|length }}</span>{% endif %}
                 </a>
                 {% if can_manage and card.submission.has_pending_change %}<span class="pl-social-change-badge" data-social-change-badge="{{ card.submission.pk }}">Change requested</span>{% endif %}
-                {% if can_manage and card.submission.is_boosted %}<span class="pl-social-boost" data-social-boosted="{{ card.submission.pk }}">Boosted{% if card.submission.boost_budget_dollars %} {{ card.submission.boost_budget_dollars }}{% endif %}{% if card.submission.boost_per_day_dollars %} · {{ card.submission.boost_per_day_dollars }}{% endif %}</span>{% endif %}
+                {% if card.submission.status == "scheduled" %}<span class="pl-social-thumb__time" data-social-cal-time>{{ card.submission.post_time|time:"g:i A" }}</span>{% endif %}{% if can_manage and card.submission.is_boosted %}<span class="pl-social-boost" data-social-boosted="{{ card.submission.pk }}">Boosted{% if card.submission.boost_budget_dollars %} {{ card.submission.boost_budget_dollars }}{% endif %}{% if card.submission.boost_per_day_dollars %} · {{ card.submission.boost_per_day_dollars }}{% endif %}</span>{% endif %}
                 </span>
                 {% endfor %}
             </div>
@@ -75,7 +75,7 @@ can_manage, tab, tabs, instagram_handle.
                 <span class="pl-social-list__day">{{ card.submission.scheduled_for|date:"l, M j" }}{% if card.submission.status != 'posted' %} · {{ card.submission.post_time|time:"g:i A" }}{% endif %}{% if card.submission.status == 'posted' %} · <span class="pl-social-posted">Posted</span>{% elif can_manage and card.submission.scheduled_for < today %} · <span class="pl-social-late">Not marked posted</span>{% endif %}{% if can_manage and card.submission.is_boosted %} <span class="pl-social-boost">Boosted{% if card.submission.boost_budget_dollars %} {{ card.submission.boost_budget_dollars }}{% endif %}{% if card.submission.boost_per_day_dollars %} · {{ card.submission.boost_per_day_dollars }}{% endif %}</span>{% endif %}</span>
                 <span class="pl-social-list__caption">{{ card.submission.caption|truncatechars:110|default:"No caption" }}</span>
             </div>
-            <a href="{% url 'social:post' card.submission.pk %}" class="pl-btn pl-btn--secondary pl-btn--sm">Open</a>
+            <a href="{% url 'social:post' card.submission.pk %}" hx-boost="false" data-social-cal-open class="pl-btn pl-btn--secondary pl-btn--sm">Open</a>
         </li>
         {% endfor %}
     </ul>
@@ -83,4 +83,5 @@ can_manage, tab, tabs, instagram_handle.
     <p class="hub-text-muted pl-social-empty" data-social-empty>Nothing is scheduled in {{ month.first|date:"F" }}.{% if can_manage %} Schedule posts from the Inbox.{% endif %}</p>
     {% endif %}
 </div>
+<dialog class="pl-social-dialog" data-social-dialog aria-label="Post"><div data-social-dialog-body></div></dialog>
 {% endblock %}
