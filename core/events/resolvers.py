@@ -24,6 +24,8 @@ from django.conf import settings
 from core.events.registry import EmailDelivery, Recipients, get_event
 
 if TYPE_CHECKING:
+    from datetime import datetime
+
     from django.contrib.auth.models import User
     from django.db.models import QuerySet
 
@@ -976,6 +978,40 @@ _OPEN_CHECKS: dict[str, OpenCheckFn] = {
     "new_member_joined": always_open,
     "equipment.reservation_made": always_open,
 }
+
+
+#: Digest events whose line goes out every morning until its still-open check drops it, not once (#1467).
+REPEATS_WHILE_OPEN = frozenset({"orientation.waiting_to_lead"})
+
+#: A function writing each queued row's digest line body as of the send, by row pk.
+LiveBodiesFn = Callable[[list["EventDelivery"], "datetime"], dict[int, str]]
+
+
+def _waiting_orientation_bodies(rows: list[EventDelivery], now: datetime) -> dict[int, str]:
+    from membership.orientations import waiting_digest_bodies
+
+    return waiting_digest_bodies(rows, now)
+
+
+#: Digest events whose line body is written at send time, not frozen at queue time (#1467).
+_LIVE_BODIES: dict[str, LiveBodiesFn] = {
+    "orientation.waiting_to_lead": _waiting_orientation_bodies,
+}
+
+
+def digest_bodies(rows: list[EventDelivery], now: datetime) -> dict[int, str]:
+    """Every row's digest line body by pk: written now for a :data:`_LIVE_BODIES` event, else as queued.
+
+    One call per live event, whatever the number of rows.
+    """
+    bodies = {row.pk: row.body for row in rows}
+    rows_by_event: dict[str, list[EventDelivery]] = {}
+    for row in rows:
+        if row.event_key in _LIVE_BODIES:
+            rows_by_event.setdefault(row.event_key, []).append(row)
+    for event_key, event_rows in rows_by_event.items():
+        bodies.update(_LIVE_BODIES[event_key](event_rows, now))
+    return bodies
 
 
 def is_leftover(event_key: str) -> bool:

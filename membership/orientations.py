@@ -44,6 +44,7 @@ if TYPE_CHECKING:
 
     from billing.models import LateCancellationFee
     from core.events.channels import Message
+    from core.models import EventDelivery
 
     from membership.models import (
         Equipment,
@@ -1543,9 +1544,10 @@ def _queue_lead_digest_line(booking: OrientationBooking, asked: Sequence[Member]
     """Queue the guild lead's and Co-Leads' morning digest line for a new request (#1299).
 
     ``orientation.waiting_to_lead`` is a digest event, so nothing is sent now: each person
-    gets one line in the next 8 AM Pacific staff digest, and the digest drops it when the
-    request was answered or its time passed first. Equipment with no owning guild has no lead
-    to tell. ``asked`` are the people the request went to, named in the line.
+    gets the line in every 8 AM Pacific staff digest until the request is answered or its
+    time passes (#1467). Equipment with no owning guild has no lead to tell. ``asked`` are the
+    people the request went to; the row keeps only that sentence, and
+    :func:`waiting_digest_bodies` writes the rest of the line at each send.
     """
     from core.events.registry import ORIENTATION_WAITING_TO_LEAD
     from membership.models import join_names
@@ -1564,11 +1566,41 @@ def _queue_lead_digest_line(booking: OrientationBooking, asked: Sequence[Member]
         target=booking,
         context={"guild": guild},
         title=f"Orientation request waiting: {booking.member.staff_label}, {booking.orientation_type.name}",
-        body=f"For {_when(booking.slot.starts_at)}. Nobody has answered it yet. {asked_line}",
+        body=asked_line,
         url=_absolute_url(reverse("hub_orientation_respond", args=[booking.pk])),
         period=f"booking:{booking.pk}:waiting",
         log_activity=False,
     )
+
+
+def waiting_digest_bodies(rows: Sequence[EventDelivery], now: datetime) -> dict[int, str]:
+    """Each waiting request digest row's line as of ``now``, by row pk (#1467). One query.
+
+    "For {slot}. Requested 18 hours ago. {who was asked}", plus when a card hold auto-declines
+    the request if that comes before the slot starts. The digest's still-open check has already
+    dropped any row whose booking is no longer pending, so every booking is found.
+    """
+    from membership.models import OrientationBooking
+
+    booking_pks = {int(row.request_ref.removeprefix("booking:")) for row in rows}
+    bookings = OrientationBooking.objects.select_related("slot").in_bulk(booking_pks)
+    bodies: dict[int, str] = {}
+    for row in rows:
+        booking = bookings[int(row.request_ref.removeprefix("booking:"))]
+        parts = [f"For {_when(booking.slot.starts_at)}.", f"Requested {_waited(now - booking.requested_at)}.", row.body]
+        deadline = booking.auto_declines_at
+        if deadline is not None and deadline < booking.slot.starts_at:
+            parts.append(f"It auto-declines {_when(deadline)} if nobody confirms it.")
+        bodies[row.pk] = " ".join(parts)
+    return bodies
+
+
+def _waited(waited: timedelta) -> str:
+    """How long a request has waited: "1 hour ago", "18 hours ago", then days from 48 hours."""
+    hours = max(1, int(waited.total_seconds() // 3600))
+    if hours < 48:
+        return f"{hours} hour ago" if hours == 1 else f"{hours} hours ago"
+    return f"{hours // 24} days ago"
 
 
 @task

@@ -17693,6 +17693,21 @@ class OrientationBooking(models.Model):
         return self.authorized_cents > 0 and self.amount_paid_cents == 0 and self.hold_released_at is None
 
     @property
+    def auto_declines_at(self) -> datetime_type | None:
+        """When the hold sweep declines this request if nobody confirms it (#1467), or ``None``.
+
+        The rule of :func:`membership.orientations.release_unconfirmed_holds`: ``hold_release_by``,
+        else :attr:`HOLD_CONFIRM_WINDOW` after the hold was placed. Only an open card hold has one.
+        """
+        if not self.hold_is_open:
+            return None
+        if self.hold_release_by is not None:
+            return self.hold_release_by
+        if self.authorized_at is None:
+            return None
+        return self.authorized_at + self.HOLD_CONFIRM_WINDOW
+
+    @property
     def hold_state(self) -> str:
         """``"" | "held" | "released" | "captured"``: where this booking's card hold stands.
 
