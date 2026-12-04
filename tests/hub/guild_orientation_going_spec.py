@@ -20,6 +20,7 @@ from django.urls import reverse
 from django.utils import dateformat, timezone
 
 from hub.forms import GuildOrientationSettingsForm
+from membership.orientations import going_first, mark_going, soonest_going
 from membership.models import (
     Guild,
     GuildOrientationSettings,
@@ -211,6 +212,9 @@ def describe_the_overview_going_card():
         content = response.content.decode()
         card = content.split(f'{GOING_CARD}"{saw.pk}"', 1)[1].split("</button>", 1)[0]
         assert f"document.getElementById('orientation-type-{saw.pk}')" in card
+        # Highlighted as the ?type=<pk> link does, then scrolled to.
+        assert "el?.classList.add('pl-orient-type--highlight')" in card
+        assert "el?.scrollIntoView" in card
         assert "section = 'orientations'" in card
         assert '<span class="pl-orient-going">3 people going, join them</span>' in card
         assert f'<span class="pl-orient-going-card__what">Table Saw Basics, {_when(soonest.starts_at)}</span>' in card
@@ -326,3 +330,81 @@ def describe_the_setting():
         response = client.post(reverse("hub_guild_orientation_edit", args=[guild.pk]), payload)
         assert response.status_code == 302
         assert GuildOrientationSettings.objects.get(guild=guild).show_going is saved
+
+
+def describe_the_going_helpers():
+    """membership.orientations.mark_going / going_first / soonest_going, directly (#1473)."""
+
+    def _annotated(*slots: OrientationSlot) -> list[OrientationSlot]:
+        by_pk = {
+            slot.pk: slot
+            for slot in OrientationSlot.objects.filter(pk__in=[s.pk for s in slots])
+            .with_seat_holding_count()
+            .with_active_booking_count()
+        }
+        return [by_pk[slot.pk] for slot in slots]
+
+    def describe_mark_going():
+        def it_counts_requested_and_confirmed_but_not_a_checkout():
+            guild = _guild()
+            slot = _slot(guild, OrientationTypeFactory(guild=guild), 3)
+            _book(slot, CONFIRMED)
+            _book(slot, REQUESTED)
+            _book(slot, PENDING)
+            (loaded,) = _annotated(slot)
+            mark_going([loaded], show_going=True)
+            assert loaded.going == 2
+
+        def it_marks_a_full_time_zero():
+            guild = _guild()
+            slot = _slot(guild, OrientationTypeFactory(guild=guild), 3, seats=2)
+            _book(slot, CONFIRMED)
+            _book(slot, PENDING)
+            (loaded,) = _annotated(slot)
+            mark_going([loaded], show_going=True)
+            assert loaded.going == 0
+
+        def it_marks_every_time_zero_with_the_setting_off():
+            guild = _guild()
+            slot = _slot(guild, OrientationTypeFactory(guild=guild), 3)
+            _book(slot, CONFIRMED, 2)
+            (loaded,) = _annotated(slot)
+            mark_going([loaded], show_going=False)
+            assert loaded.going == 0
+
+        def it_reads_the_annotations_with_no_query(django_assert_num_queries: Any):
+            guild = _guild()
+            basics = OrientationTypeFactory(guild=guild)
+            slots = [_slot(guild, basics, days) for days in (3, 4, 5)]
+            _book(slots[0], CONFIRMED)
+            loaded = _annotated(*slots)
+            with django_assert_num_queries(0):
+                mark_going(loaded, show_going=True)
+            assert [slot.going for slot in loaded] == [1, 0, 0]
+
+    def _marked(days: int, going: int) -> OrientationSlot:
+        slot = OrientationSlot(starts_at=timezone.now() + timedelta(days=days))
+        slot.going = going
+        return slot
+
+    def describe_going_first():
+        def it_lists_going_times_soonest_first_then_the_rest_in_date_order():
+            plain_soon, going_late, plain_late, going_soon = _marked(1, 0), _marked(9, 1), _marked(4, 0), _marked(6, 3)
+            assert going_first([plain_soon, going_late, plain_late, going_soon]) == [
+                going_soon,
+                going_late,
+                plain_soon,
+                plain_late,
+            ]
+
+        def it_returns_an_empty_list_for_no_slots():
+            assert going_first([]) == []
+
+    def describe_soonest_going():
+        def it_picks_the_soonest_time_people_are_going_to():
+            later, sooner = _marked(8, 2), _marked(5, 1)
+            assert soonest_going([_marked(1, 0), later, sooner]) is sooner
+
+        def it_is_none_when_nobody_is_going():
+            assert soonest_going([_marked(1, 0), _marked(2, 0)]) is None
+            assert soonest_going([]) is None

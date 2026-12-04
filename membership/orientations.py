@@ -3175,3 +3175,34 @@ def send_guild_welcome_test(guild: Guild, member: Member) -> None:
         email_trigger_kind="guild_welcome",
         period=f"guild:{guild.pk}:welcome:test:{member.pk}:{stamp}",
     )
+
+
+# ── People going (#1473) ──
+# The guild page's Orientations tab lists times people already booked, with seats left, first and
+# says how many are going; its Overview card points at the soonest of them. A count only, never who.
+
+
+def mark_going(slots: Collection[OrientationSlot], *, show_going: bool) -> None:
+    """Set each slot's ``going``: its requested + confirmed bookings, or 0.
+
+    0 while the guild's ``show_going`` is off and on a full time. A checkout in progress
+    (``PENDING_PAYMENT``) holds a seat, so it counts toward full, but it is nobody going yet.
+    Reads the ``with_active_booking_count()`` and ``with_seat_holding_count()`` annotations, so
+    a page of slots costs no query per row.
+
+    Args:
+        slots: Slots loaded with both annotations.
+        show_going: The guild's :attr:`GuildOrientationSettings.show_going`.
+    """
+    for slot in slots:
+        slot.going = slot.active_booking_count if show_going and not slot.is_full else 0
+
+
+def going_first(slots: Collection[OrientationSlot]) -> list[OrientationSlot]:
+    """``slots`` with the times people are going to first, soonest first, then the rest in date order."""
+    return sorted(slots, key=lambda slot: (slot.going == 0, slot.starts_at))
+
+
+def soonest_going(slots: Collection[OrientationSlot]) -> OrientationSlot | None:
+    """The soonest slot people are going to among ``slots`` (marked by :func:`mark_going`), or None."""
+    return min((slot for slot in slots if slot.going), key=lambda slot: slot.starts_at, default=None)
