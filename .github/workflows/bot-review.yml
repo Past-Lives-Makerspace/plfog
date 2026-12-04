@@ -67,11 +67,11 @@ jobs:
       # No `ref:`. See rule 1 in the header — this is the base branch on
       # purpose, and changing it is the whole vulnerability.
       - name: Check out the base branch
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # Needed by the post step below, which runs even when the review fails.
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.13'
 
