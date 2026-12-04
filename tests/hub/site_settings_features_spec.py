@@ -277,7 +277,6 @@ def describe_each_page_renders_its_own_fields_once():
     """
 
     from hub.forms import (
-        AutomationsForm,
         ManageCmsForm,
         ManageFeaturesForm,
         MemberAgreementSettingsForm,
@@ -288,7 +287,6 @@ def describe_each_page_renders_its_own_fields_once():
         ("hub_admin_site_settings", SiteSettingsForm),
         ("hub_admin_features", ManageFeaturesForm),
         ("hub_admin_cms", ManageCmsForm),
-        ("hub_admin_automations", AutomationsForm),
         ("hub_admin_member_agreement", MemberAgreementSettingsForm),
     ]
 

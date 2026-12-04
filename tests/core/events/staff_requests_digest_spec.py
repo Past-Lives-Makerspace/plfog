@@ -37,7 +37,6 @@ from membership.models import (
 from tests.core.events.digest_support import digest_emails
 from tests.membership.factories import (
     CommunityEventFactory,
-    MeetingItemProposalFactory,
     MemberFactory,
     SpaceRequestFactory,
     WikiPageFactory,
@@ -174,12 +173,6 @@ def describe_meeting_item_proposed():
         from core.events.resolvers import has_open_check
 
         assert not has_open_check("meeting.item_proposed")
-
-    def it_still_clears_an_old_proposal_bell_when_its_meeting_is_deleted():
-        proposal = MeetingItemProposalFactory()
-        bell = _bell(proposal, "meeting.item_proposed", _approver())
-        proposal.meeting.delete()
-        assert _read(bell)
 
 
 def describe_wiki_page_reported():

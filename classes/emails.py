@@ -1190,21 +1190,3 @@ def build_class_reminder_occurrence(
         messages={Channel.EMAIL: email_message},
         email_to=registration.email,
     )
-
-
-def send_reminder_email(registration: "Registration", session: "ClassSession") -> None:
-    """Emit a registrant's session reminder NOW: reminder email + one in-app row.
-
-    Thin wrapper that fires :func:`build_class_reminder_occurrence` immediately,
-    bypassing the timing gate (used where the reminder is sent on demand rather than
-    walked by the scheduler). One ``class_reminder`` event replaces the old dedicated
-    send + the task's suppressed in-app ``dispatch``: the preserved reminder email
-    goes to ``registration.email`` via ``email_to`` while the ``registrant`` resolver
-    posts the in-app row. The dedupe ``period`` makes it idempotent per (registration,
-    session) regardless of how it's invoked.
-
-    ``hours_before`` is irrelevant to an immediate send (the occurrence is fired
-    directly, not due-checked), so any value yields the same email/in-app result.
-    """
-    occurrence = build_class_reminder_occurrence(registration, session, hours_before=0)
-    occurrence.fire()

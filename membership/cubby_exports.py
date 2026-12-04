@@ -1,7 +1,7 @@
 """The staff Rentals tab's CSV (#979): one row per cubby rental in a guild.
 
 :func:`rental_row` is the flat row: member, cubby, unit, amount, start, end, status and source.
-It is the shape a later ``rental_to_airtable`` beside ``airtable_sync.config.lease_to_airtable``
+It is the shape a later ``rental_to_airtable`` beside the Airtable lease push
 would send, so the CSV and any sync can never disagree. Nothing syncs yet.
 """
 

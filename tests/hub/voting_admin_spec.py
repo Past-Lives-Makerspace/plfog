@@ -3,8 +3,6 @@
 Covers the seven @fog_admin_required hub views (overview / history /
 history_detail / snapshots / settings / snapshot_take / snapshot_delete),
 their gating, the analyzer filters, the empty states, and snapshot deletion.
-
-See docs/superpowers/plans/2026-06-25-voting-admin-tabs-and-audit.md.
 """
 
 from __future__ import annotations

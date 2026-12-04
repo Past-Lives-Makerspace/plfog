@@ -931,11 +931,6 @@ def ledger_settings(hub: EventHub) -> LedgerSettings:
     return found if found is not None else LedgerSettings(hub=hub)
 
 
-def ledger_kind_label(kind: str, approval: str) -> str:
-    """A kind's full label with the hub's approval in place of Lee's $900, e.g. "Paid from board $1,200"."""
-    return str(LedgerKind(kind).label).replace("$900", approval)
-
-
 def ledger_kind_short(kind: str, approval: str) -> str:
     """A kind's short name for the Type chip and the CSV: Sponsored, From $900, Other PLM $ or Refund."""
     return _LEDGER_KIND_SHORT[kind].format(approval=approval)

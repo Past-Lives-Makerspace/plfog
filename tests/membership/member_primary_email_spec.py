@@ -1,6 +1,6 @@
 """Specs for Member.primary_email property.
 
-See docs/superpowers/specs/2026-04-07-user-email-aliases-design.md for context
+See the Email Model section of membership/AGENTS.md for context
 on why this property exists (the three-email-store split).
 """
 

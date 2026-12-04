@@ -529,9 +529,7 @@ def sync_local_class_events() -> int:
 
     This is the sole source of ``source="classes"`` events on the Community
     Calendar — each event links to the class on our own site (``/classes/<slug>/``),
-    never to the legacy classes.pastlives.space pages. Drupal still feeds the class
-    *catalog* via ``classes.import_service.sync_legacy_cms``; those offerings flow
-    onto the calendar through here.
+    never to the legacy classes.pastlives.space pages.
 
     Any ``source="classes"`` event not backed by a live local session is purged at
     the end of each sync — this includes leftover legacy ``classes-*`` events from
@@ -626,19 +624,6 @@ def sync_all_sources() -> list[str]:
     # Mirror the freshly-synced general feeds into Discord Scheduled Events (no-op when
     # Discord Events sync is off).
     _run_source("discord events", sync_discord_feed_events, errors)
-
-    config = SiteConfiguration.load()
-    if config.legacy_cms_sync_enabled:
-        from django.core.management import call_command
-
-        from classes.import_service import sync_legacy_cms, sync_legacy_gallery
-
-        _run_source("legacy CMS", sync_legacy_cms, errors)
-        # The catalog sync leaves a new class pointing at the legacy host for its hero and
-        # without its gallery; these two bring the photos into our own storage the same night,
-        # so nothing has to remember to run them by hand.
-        _run_source("legacy hero images", partial(call_command, "download_legacy_images"), errors)
-        _run_source("legacy gallery", sync_legacy_gallery, errors)
 
     # Always materialize local plfog classes onto the calendar — independent of the
     # external feed toggles. This is the sole source of class events on the calendar.

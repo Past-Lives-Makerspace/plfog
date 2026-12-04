@@ -28,13 +28,23 @@ def _migrate(target: tuple[str, str]) -> Any:
     return executor.loader.project_state([target]).apps
 
 
+def _head() -> None:
+    """Every app back at its latest migration, so later specs see the real schema.
+
+    The spec's rows go first: a "community" row left at the old step would stop 0298 going forward.
+    """
+    _migrate(AFTER).get_model("membership", "CommunityEvent").objects.all().delete()
+    executor = MigrationExecutor(connection)
+    executor.migrate(executor.loader.graph.leaf_nodes())
+
+
 @pytest.fixture
 def step_one_apps() -> Iterator[Any]:
     """The app registry at 0297; membership goes forward to the latest again after."""
     try:
         yield _migrate(BEFORE)
     finally:
-        _migrate(AFTER)
+        _head()
 
 
 def _event(apps: Any, title: str, event_type: str) -> Any:

@@ -25,7 +25,6 @@ from core.events.discord_leadership_roles import (
     reconcile_member,
     LeadershipRoleSyncError,
     reconcile_on_commit,
-    remove_retired_role,
     role_id_conflicts,
     strip_leadership_roles,
     strip_managed_roles,
@@ -88,38 +87,38 @@ def _member_get(user_id: str, roles: list[str]) -> respx.Route:
     )
 
 
-def describe_member_role_ids():
+def describe_read_member_roles():
     @respx.mock
     def it_reads_the_members_roles():
         _member_get("u1", ["1", "2"])
-        assert discord_roles.member_role_ids("srv", "u1") == {"1", "2"}
+        assert discord_roles.read_member_roles("srv", "u1").roles == {"1", "2"}
 
     def it_reads_nothing_with_a_blank_token(settings):
         settings.DISCORD_BOT_TOKEN = ""
-        assert discord_roles.member_role_ids("srv", "u1") is None
+        assert discord_roles.read_member_roles("srv", "u1").roles is None
 
     def it_reads_nothing_with_a_blank_id():
-        assert discord_roles.member_role_ids("srv", "") is None
+        assert discord_roles.read_member_roles("srv", "").roles is None
 
     @respx.mock
     def it_answers_none_when_they_are_not_on_the_server():
         respx.get(f"{API}/guilds/srv/members/u1").mock(return_value=httpx.Response(404, text="Unknown Member"))
-        assert discord_roles.member_role_ids("srv", "u1") is None
+        assert discord_roles.read_member_roles("srv", "u1").roles is None
 
     @respx.mock
     def it_answers_none_on_a_network_error():
         respx.get(f"{API}/guilds/srv/members/u1").mock(side_effect=httpx.ConnectError("down"))
-        assert discord_roles.member_role_ids("srv", "u1") is None
+        assert discord_roles.read_member_roles("srv", "u1").roles is None
 
     @respx.mock
     def it_answers_none_on_a_body_that_is_not_json():
         respx.get(f"{API}/guilds/srv/members/u1").mock(return_value=httpx.Response(200, text="<html>"))
-        assert discord_roles.member_role_ids("srv", "u1") is None
+        assert discord_roles.read_member_roles("srv", "u1").roles is None
 
     @respx.mock
     def it_answers_none_on_a_body_without_roles():
         respx.get(f"{API}/guilds/srv/members/u1").mock(return_value=httpx.Response(200, json={"user": {}}))
-        assert discord_roles.member_role_ids("srv", "u1") is None
+        assert discord_roles.read_member_roles("srv", "u1").roles is None
 
 
 def describe_server_member_role_ids():
@@ -459,14 +458,6 @@ def describe_reconcile_on_commit():
 
     def it_names_its_callback_for_djangos_error_log():
         assert _ReconcileWhenCommitted(1).__qualname__ == "reconcile_leadership_roles_on_commit"
-
-
-def describe_remove_retired_role():
-    @respx.mock
-    def it_is_retired_and_takes_nothing_off_anyone():
-        route = respx.route().mock(return_value=httpx.Response(204))
-        remove_retired_role.call(WOOD_LEAD)
-        assert not route.called
 
 
 def describe_rate_limits():

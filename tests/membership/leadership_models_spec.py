@@ -329,64 +329,6 @@ def describe_LeadershipListing():
             assert (counts[tab.pk], counts[other.pk]) == (2, 0)
             assert dict(counts) == {tab.pk: 2}
 
-    def describe_adopt_untabbed():
-        """Cards the release before tabs wrote with no tab while 0189 and 0190 deployed."""
-
-        def it_does_nothing_with_no_strays(django_assert_num_queries):
-            LeadershipListingFactory()
-            with django_assert_num_queries(1):
-                assert LeadershipListing.objects.adopt_untabbed() == 0
-
-        def it_moves_each_stray_last_onto_the_first_people_tab():
-            LeadershipTabFactory(kind=LeadershipTab.Kind.GUILD_LEADS, sort_order=0)
-            leadership = LeadershipTabFactory(sort_order=1)
-            LeadershipTabFactory(sort_order=2)
-            LeadershipListingFactory(tab=leadership, sort_order=3)
-            first = LeadershipListingFactory(tab=None, sort_order=0)
-            LeadershipRoleFactory(listing=first, title="Stray Title")
-            hidden = LeadershipListingFactory(tab=None, is_listed=False, sort_order=0)
-            assert LeadershipListing.objects.adopt_untabbed() == 2
-            first.refresh_from_db()
-            hidden.refresh_from_db()
-            assert (first.tab, first.sort_order, first.is_listed) == (leadership, 4, True)
-            assert (hidden.tab, hidden.sort_order, hidden.is_listed) == (leadership, 5, False)
-            assert list(first.roles.values_list("title", flat=True)) == ["Stray Title"]
-            assert not LeadershipListing.objects.filter(tab__isnull=True).exists()
-
-        def it_folds_a_stray_into_the_card_the_member_already_has_there():
-            leadership = LeadershipTabFactory()
-            existing = LeadershipListingFactory(tab=leadership)
-            LeadershipRoleFactory(listing=existing, title="Guild Executor", sort_order=0)
-            stray = LeadershipListingFactory(tab=None, member=existing.member)
-            LeadershipRoleFactory(listing=stray, title="Guild Executor", email="dupe@x.com", sort_order=0)
-            LeadershipRoleFactory(listing=stray, title="Treasurer", email="treasurer@x.com", sort_order=1)
-            assert LeadershipListing.objects.adopt_untabbed() == 1
-            assert not LeadershipListing.objects.filter(pk=stray.pk).exists()
-            assert list(LeadershipListing.objects.values_list("pk", flat=True)) == [existing.pk]
-            assert list(existing.roles.values_list("title", "email", "sort_order")) == [
-                ("Guild Executor", "", 0),
-                ("Treasurer", "treasurer@x.com", 1),
-            ]
-
-        def it_folds_two_strays_for_one_member_into_one_card():
-            leadership = LeadershipTabFactory()
-            member = MemberFactory()
-            first = LeadershipListingFactory(tab=None, member=member)
-            LeadershipRoleFactory(listing=first, title="First Line")
-            second = LeadershipListingFactory(tab=None, member=member)
-            LeadershipRoleFactory(listing=second, title="Second Line")
-            assert LeadershipListing.objects.adopt_untabbed() == 2
-            card = LeadershipListing.objects.get(member=member)
-            assert (card.pk, card.tab) == (first.pk, leadership)
-            assert list(card.roles.values_list("title", flat=True)) == ["First Line", "Second Line"]
-
-        def it_leaves_the_strays_while_no_people_tab_exists():
-            LeadershipTabFactory(kind=LeadershipTab.Kind.GUILD_LEADS)
-            stray = LeadershipListingFactory(tab=None)
-            assert LeadershipListing.objects.adopt_untabbed() == 0
-            stray.refresh_from_db()
-            assert stray.tab is None
-
     def describe_on_tabs():
         def it_lists_every_card_on_show_on_a_tab_in_tab_then_card_order():
             first_tab = LeadershipTabFactory(sort_order=1)

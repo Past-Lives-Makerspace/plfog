@@ -1,4 +1,4 @@
-"""Server membership calls through the FOG bot: removing, adding and listing people (#898).
+"""Server membership calls through the FOG bot: removing and adding people (#898).
 
 Same bot-token REST idiom as :mod:`core.events.discord_roles`: the credential comes from
 :func:`core.events.discord_dm.bot_token`, so a blank token (unset)
@@ -20,10 +20,6 @@ from core.events.discord_dm import API_BASE, bot_disabled, bot_token
 logger = logging.getLogger(__name__)
 
 _DEFAULT_TIMEOUT_SECONDS = 10.0
-
-
-#: The most members ``GET /guilds/{id}/members`` returns per page.
-_MEMBERS_PAGE_SIZE = 1000
 
 
 class KickOutcome(StrEnum):
@@ -116,33 +112,3 @@ def add_member(server_id: str, user_id: str, access_token: str) -> JoinOutcome:
         request=response.request,
         response=response,
     )
-
-
-def list_member_ids_by_username(server_id: str) -> dict[str, str]:
-    """Every member of ``server_id`` as ``{lowercased username: Discord id}``, paging 1000 at a time.
-
-    Usernames are unique on Discord and compared without case. Empty when the bot token is blank.
-
-    Raises:
-        httpx.HTTPStatusError: On a non-2xx page (a 403 means the Server Members intent is off).
-        httpx.HTTPError: On a network error.
-    """
-    if bot_disabled("member list"):
-        return {}
-    found: dict[str, str] = {}
-    after = "0"
-    while True:
-        response = httpx.get(
-            f"{API_BASE}/guilds/{server_id}/members",
-            params={"limit": _MEMBERS_PAGE_SIZE, "after": after},
-            headers={"Authorization": f"Bot {bot_token()}"},
-            timeout=_DEFAULT_TIMEOUT_SECONDS,
-        )
-        response.raise_for_status()
-        page = response.json()
-        for entry in page:
-            user = entry["user"]
-            found[str(user["username"]).lower()] = str(user["id"])
-        if len(page) < _MEMBERS_PAGE_SIZE:
-            return found
-        after = str(page[-1]["user"]["id"])

@@ -22,8 +22,7 @@ failure modes — follow both.
 - Each feature in the round is already agreed and written down, one per feature, with acceptance
   criteria and an out of scope list. `/drive`'s beat 1 is the shape to write them in, and the UI
   checklist at `.claude/skills/drive/references/ui-checklist.md` is the bar each one clears before a
-  builder sees it. Older rounds took these as spec docs under `docs/superpowers/plans/`; a GitHub issue
-  per feature is better, because CI moves its board card.
+  builder sees it. Write each as a GitHub issue, because CI moves its board card.
 - The user has explicitly said to build and merge. This skill merges to production; do not infer that.
 - You are in the PRIMARY checkout (`~/Code/plfog`). **No worktrees, no parallel builds** — specs in one
   round overlap in `hub/views.py` and `membership/models.py`; parallel builders in one tree corrupt each

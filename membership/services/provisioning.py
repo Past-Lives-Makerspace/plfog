@@ -1,7 +1,7 @@
 """Idempotent, silent provisioning of a User for a Member.
 
-This is the single source of truth for the "every member is a user" invariant
-(see ``docs/superpowers/plans/2026-06-25-members-are-users.md``). Both the
+This is the single source of truth for the "every member is a user" invariant.
+Both the
 going-forward auto-provision signal and the ``provision_member_users`` backfill
 command call :func:`provision_user_for_member`.
 

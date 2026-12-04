@@ -80,7 +80,7 @@ appends and runs it on the first boosted arrival here (FRONTEND.md, Scripts unde
   height is capped at 700px; the sizer takes the cap and the content sets the floor. Only
   the category hero, cover fitted, keeps heroPlacement and the Adjust tooling.
   {% endcomment %}
-  {% with class_img_url=offering.image|default:offering.legacy_image_url %}
+  {% with class_img_url=offering.image %}
   <div class="cp-detail__herobox"
           {% if not class_img_url and offering.category.hero_image and can_edit_category %}
           x-data="heroPlacement({
@@ -99,13 +99,6 @@ appends and runs it on the first boosted arrival here (FRONTEND.md, Scripts unde
       <img class="cp-detail__hero-img"
            src="{{ offering.hero_image_url }}"
            alt="{{ offering.title }}">
-    {% elif offering.legacy_image_url %}
-      {% with legacy_src=offering.hero_image_url %}
-      <div class="cp-detail__hero-backdrop" style="background-image: url('{{ legacy_src }}');"></div>
-      <img class="cp-detail__hero-img"
-           src="{{ legacy_src }}"
-           alt="{{ offering.title }}">
-      {% endwith %}
     {% elif offering.category.hero_image %}
       {# Frame shapes, width over height (heroPlacement), as measured: widest 2.38 (1240 by 520, .cp-detail__hero in cms-public.css); at 320px 1.03 with a short title and 0.65 with a 108 character title and 150 character subtitle, and a title runs to 255, so the floor is 0.25. tests/e2e/hero_placement_slack_spec.py checks these. #}
       <img class="cp-detail__hero-img cp-detail__hero-img--cover"

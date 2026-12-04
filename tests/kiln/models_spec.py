@@ -168,43 +168,43 @@ def describe_automatic_flags():
     def it_raises_nothing_for_studio_answers():
         ticket = _glaze(clay=ClayOptionFactory(), glaze_studio=True)
 
-        assert ticket.automatic_flag_kinds() == []
+        assert list(ticket.automatic_flags()) == []
 
     def it_flags_an_other_clay():
-        assert KilnTicketFactory(clay_other=True).automatic_flag_kinds() == [Kind.OTHER_CLAY]
+        assert list(KilnTicketFactory(clay_other=True).automatic_flags()) == [Kind.OTHER_CLAY]
 
     def it_flags_thick_bisque_walls():
         ticket = KilnTicketFactory(firing_type=KilnTicket.FiringType.BISQUE, walls_under_inch=False)
 
-        assert ticket.automatic_flag_kinds() == [Kind.THICK_WALLS]
+        assert list(ticket.automatic_flags()) == [Kind.THICK_WALLS]
 
     def it_does_not_flag_thin_or_unanswered_walls():
-        assert KilnTicketFactory(firing_type="bisque", walls_under_inch=True).automatic_flag_kinds() == []
-        assert KilnTicketFactory(firing_type="bisque").automatic_flag_kinds() == []
+        assert list(KilnTicketFactory(firing_type="bisque", walls_under_inch=True).automatic_flags()) == []
+        assert list(KilnTicketFactory(firing_type="bisque").automatic_flags()) == []
 
     def it_flags_commercial_and_self_made_glazes():
         ticket = _glaze(glaze_commercial=True, glaze_self_made=True)
 
-        assert ticket.automatic_flag_kinds() == [Kind.COMMERCIAL_GLAZE, Kind.SELF_MADE_GLAZE]
+        assert list(ticket.automatic_flags()) == [Kind.COMMERCIAL_GLAZE, Kind.SELF_MADE_GLAZE]
 
     def it_flags_glaze_on_the_bottom_quietly_when_stilts_are_on():
         ticket = _glaze(bottom_free_of_glaze=False, stilts_added=True)
 
-        assert ticket.automatic_flag_kinds() == [Kind.GLAZE_ON_BOTTOM]
+        assert list(ticket.automatic_flags()) == [Kind.GLAZE_ON_BOTTOM]
 
     @pytest.mark.parametrize("stilts", [False, None])
     def it_flags_glaze_on_the_bottom_loudly_without_stilts(stilts):
         ticket = _glaze(bottom_free_of_glaze=False, stilts_added=stilts)
 
-        assert ticket.automatic_flag_kinds() == [Kind.GLAZE_ON_BOTTOM_NO_STILTS]
+        assert list(ticket.automatic_flags()) == [Kind.GLAZE_ON_BOTTOM_NO_STILTS]
 
     def it_ignores_glaze_answers_on_a_bisque_ticket():
         ticket = KilnTicketFactory(firing_type="bisque", glaze_commercial=True, bottom_free_of_glaze=False)
 
-        assert ticket.automatic_flag_kinds() == []
+        assert list(ticket.automatic_flags()) == []
 
     def it_ignores_wall_answers_on_a_glaze_ticket():
-        assert _glaze(walls_under_inch=False).automatic_flag_kinds() == []
+        assert list(_glaze(walls_under_inch=False).automatic_flags()) == []
 
 
 def describe_sync_automatic_flags():

@@ -1,7 +1,4 @@
-"""Specs for the admin email-aliases page.
-
-See docs/superpowers/specs/2026-04-11-admin-email-aliases-design.md.
-"""
+"""Specs for the admin email-aliases page."""
 
 from __future__ import annotations
 

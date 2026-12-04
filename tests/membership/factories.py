@@ -43,10 +43,6 @@ from membership.models import (
     Location,
     MapHotspot,
     Meeting,
-    MeetingActionItem,
-    MeetingAgendaItem,
-    MeetingAttendee,
-    MeetingItemProposal,
     Member,
     MemberContact,
     MemberEmail,
@@ -482,47 +478,6 @@ class MeetingFactory(factory.django.DjangoModelFactory):
         published = factory.Trait(
             status=Meeting.Status.PUBLISHED,
         )
-
-
-class MeetingAgendaItemFactory(factory.django.DjangoModelFactory):
-    class Meta:
-        model = MeetingAgendaItem
-
-    meeting = factory.SubFactory(MeetingFactory)
-    name = factory.Sequence(lambda n: f"Topic {n}")
-
-
-class MeetingActionItemFactory(factory.django.DjangoModelFactory):
-    class Meta:
-        model = MeetingActionItem
-
-    item = factory.SubFactory(MeetingAgendaItemFactory)
-    name = factory.Sequence(lambda n: f"Action {n}")
-
-
-class MeetingAttendeeFactory(factory.django.DjangoModelFactory):
-    """A roster-member attendance row by default. Use the ``guest`` trait for a
-    free-text guest (member XOR guest_name is a check constraint)."""
-
-    class Meta:
-        model = MeetingAttendee
-
-    meeting = factory.SubFactory(MeetingFactory)
-    member = factory.SubFactory(MemberFactory)
-    guest_name = ""
-
-    class Params:
-        guest = factory.Trait(member=None, guest_name=factory.Sequence(lambda n: f"Guest {n}"))
-
-
-class MeetingItemProposalFactory(factory.django.DjangoModelFactory):
-    class Meta:
-        model = MeetingItemProposal
-
-    meeting = factory.SubFactory(MeetingFactory)
-    title = factory.Sequence(lambda n: f"Proposed topic {n}")
-    why = "It needs a decision."
-    proposed_by = factory.SubFactory(UserFactory)
 
 
 class GuildMembershipFactory(factory.django.DjangoModelFactory):

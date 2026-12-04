@@ -206,13 +206,6 @@ def describe_MemberContact():
             contact = MemberContactFactory(member=member, label="Website", value="https://m.example")
             assert str(contact) == "Website: https://m.example (Mara Q)"
 
-    def describe_directory_contacts():
-        def it_returns_only_contacts_flagged_for_the_directory():
-            member = MemberFactory()
-            shown = MemberContactFactory(member=member, show_in_directory=True)
-            MemberContactFactory(member=member, show_in_directory=False)
-            assert list(member.directory_contacts) == [shown]
-
     def describe_instructor_page_contacts():
         def it_returns_only_contacts_flagged_for_the_instructor_page():
             member = MemberFactory()

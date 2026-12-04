@@ -459,21 +459,6 @@ class MemberQuerySet(models.QuerySet):
             | Q(user__emailaddress__email__icontains=text)
         ).distinct()
 
-    def with_lease_totals(self) -> MemberQuerySet:
-        active_filter = _active_lease_q(prefix="leases__")
-        return self.annotate(
-            active_lease_count=models.Count("leases", filter=active_filter),
-            total_monthly_rent=Coalesce(
-                Sum(
-                    "leases__monthly_rent",
-                    filter=active_filter,
-                    output_field=DecimalField(),
-                ),
-                Value(Decimal("0.00")),
-                output_field=DecimalField(),
-            ),
-        )
-
     def with_email_status(self) -> MemberQuerySet:
         """Annotate ``has_email`` and ``email_gap`` for the Missing-email report.
 
@@ -619,8 +604,6 @@ class OnboardingChecklist:
 
 
 class Member(models.Model):
-    # Queryset annotation (set by MemberQuerySet.with_lease_totals)
-    total_monthly_rent: Decimal
     # Queryset annotations (set by MemberQuerySet.with_email_status)
     has_email: bool
     email_gap: str
@@ -1692,11 +1675,6 @@ class Member(models.Model):
         return " · ".join(titles)
 
     @property
-    def directory_contacts(self) -> models.QuerySet[MemberContact]:
-        """Contacts this member has flagged to show on their member-directory card."""
-        return self.contacts.filter(show_in_directory=True)
-
-    @property
     def instructor_page_contacts(self) -> models.QuerySet[MemberContact]:
         """Contacts this member has flagged to show on their public instructor page."""
         return self.contacts.filter(show_on_instructor_page=True)
@@ -1706,7 +1684,7 @@ class Member(models.Model):
         """Return the live primary email for this member.
 
         THREE-EMAIL-STORE NOTE: This project has three places an email can live
-        (see docs/superpowers/specs/2026-04-07-user-email-aliases-design.md):
+        (see the Email Model section of membership/AGENTS.md):
 
         1. ``self._pre_signup_email`` - stored field, used ONLY when self.user is None.
         2. ``allauth.account.EmailAddress`` - source of truth for linked users.
@@ -1762,33 +1740,6 @@ class Member(models.Model):
         if not result and email:
             result = email[0].upper()
         return result
-
-    @property
-    def active_leases(self) -> models.QuerySet[Lease]:
-        return self.leases.filter(_active_lease_q())
-
-    @property
-    def current_spaces(self) -> models.QuerySet[Space]:
-        return Space.objects.filter(pk__in=self.active_leases.values("space"))
-
-    @property
-    def studio_storage_total(self) -> Decimal:
-        total = self.active_leases.aggregate(
-            total=Coalesce(
-                Sum("monthly_rent"),
-                Value(Decimal("0.00")),
-                output_field=DecimalField(),
-            )
-        )["total"]
-        return total
-
-    @property
-    def membership_monthly_dues(self) -> Decimal:
-        return self.membership_plan.monthly_price
-
-    @property
-    def total_monthly_spend(self) -> Decimal:
-        return self.membership_monthly_dues + self.studio_storage_total
 
     @property
     def is_paying(self) -> bool:
@@ -2288,27 +2239,12 @@ class Member(models.Model):
         """True when the member has completed this specific type, by booking or by record."""
         return orientation_type.pk in self.completed_orientation_type_ids([orientation_type])
 
-    def active_orientation_for(self, guild: Guild) -> OrientationBooking | None:
-        """The member's live (requested or confirmed) orientation booking for this guild, if any.
-
-        Guild-scoped and first-match — kept for coarse surfaces (the Discord command);
-        per-type flows use :meth:`active_orientation_for_type`.
-        """
-        return self.orientation_bookings.filter(
-            guild=guild,
-            status__in=[OrientationBooking.Status.REQUESTED, OrientationBooking.Status.CONFIRMED],
-        ).first()
-
     def active_orientation_for_type(self, orientation_type: OrientationType) -> OrientationBooking | None:
         """The member's live (requested or confirmed) booking for this orientation type, if any."""
         return self.orientation_bookings.filter(
             orientation_type=orientation_type,
             status__in=[OrientationBooking.Status.REQUESTED, OrientationBooking.Status.CONFIRMED],
         ).first()
-
-    def pending_payment_orientation_for(self, guild: Guild) -> OrientationBooking | None:
-        """The member's live checkout hold (``PENDING_PAYMENT``) for this guild, if any."""
-        return self.orientation_bookings.filter(guild=guild, status=OrientationBooking.Status.PENDING_PAYMENT).first()
 
     def pending_payment_orientation_for_type(self, orientation_type: OrientationType) -> OrientationBooking | None:
         """The member's live checkout hold (``PENDING_PAYMENT``) for this orientation type, if any."""
@@ -2972,7 +2908,7 @@ class MemberEmail(models.Model):
     """Pre-signup staging table for member email addresses.
 
     THREE-EMAIL-STORE NOTE (see
-    docs/superpowers/specs/2026-04-07-user-email-aliases-design.md):
+    the Email Model section of membership/AGENTS.md):
 
     This table holds known email addresses for Member records that do NOT
     yet have a linked User (typically imported from Airtable). When a User
@@ -5629,9 +5565,8 @@ class LeadershipPage(models.Model):
     carries its own title and intro, its people are :class:`LeadershipListing` rows, and the
     Guild Leads tab is read from each guild.
 
-    The four ``team_*`` and ``guilds_*`` columns are retired (#564): migration 0190 copied
-    the two intros onto the Leadership and Guild Leads tabs and nothing reads them now. They stay only so the release
-    before #564 keeps working while the migration deploys; a later PR drops them.
+    The four retired ``team_*`` and ``guilds_*`` columns (#564) left the model in #1437; their
+    database columns stay one release and a follow up drops them.
     """
 
     hero_title = models.CharField(max_length=120, default="Leadership Directory", help_text="The page heading.")
@@ -5639,26 +5574,6 @@ class LeadershipPage(models.Model):
         blank=True,
         default="Who runs Past Lives, who leads each guild, and how to reach them.",
         help_text="A sentence or two under the heading. Blank hides the line.",
-    )
-    team_heading = models.CharField(
-        max_length=120,
-        default="Leadership & Admin Team",
-        help_text="Heading of the curated section, ordered by admins.",
-    )
-    team_intro = models.TextField(
-        blank=True,
-        default="The people who keep the makerspace running, and how to reach each of them.",
-        help_text="Intro line under the team heading. Blank hides the line.",
-    )
-    guilds_heading = models.CharField(
-        max_length=120,
-        default="Guild Leaders",
-        help_text="Heading of the section built from each guild's lead and co-leads.",
-    )
-    guilds_intro = models.TextField(
-        blank=True,
-        default="Every active guild and who leads it, straight from the guild's own settings.",
-        help_text="Intro line under the guilds heading. Blank hides the line.",
     )
 
     class Meta:
@@ -5905,45 +5820,6 @@ class LeadershipListingQuerySet(models.QuerySet["LeadershipListing"]):
         """
         rows = self.filter(is_listed=False, tab__isnull=False).values_list("tab_id").annotate(count=Count("id"))
         return Counter(dict(rows.order_by()))
-
-    def adopt_untabbed(self) -> int:
-        """Settle every card with no tab onto the first People tab; return how many there were.
-
-        The release before tabs keeps serving while 0189 and 0190 apply, and its Add a Person
-        and Details toggle write cards with no tab, which no tab shows. Each such card moves
-        onto the first People tab, last in its order. Where that member already has a card
-        there, the stray's role lines move onto it (a title it already holds is skipped) and
-        the stray goes, so the member never has two cards on one tab. One transaction, with
-        the strays locked, so two admins opening the editor at once settle each one once.
-        Nothing moves while no People tab exists; the strays wait for one.
-        """
-        if not self.filter(tab__isnull=True).exists():
-            return 0
-        tab = LeadershipTab.objects.people().first()
-        if tab is None:
-            return 0
-        with transaction.atomic():
-            strays = list(self.filter(tab__isnull=True).select_for_update().order_by("id"))
-            last = tab.listings.aggregate(last=Max("sort_order"))["last"]
-            next_place = 0 if last is None else last + 1
-            for stray in strays:
-                existing = tab.listings.filter(member_id=stray.member_id).first()
-                if existing is None:
-                    stray.tab = tab
-                    stray.sort_order = next_place
-                    next_place += 1
-                    stray.save(update_fields=["tab", "sort_order", "updated_at"])
-                    if stray.is_listed:
-                        # A card now on show on a People tab may earn Discord roles (#1148).
-                        tab._reconcile_discord_roles(stray.member_id)
-                    continue
-                held = set(existing.roles.values_list("title", flat=True))
-                for role in stray.roles.all():
-                    if role.title not in held:
-                        existing.add_role(role.title, role.email)
-                        held.add(role.title)
-                stray.delete()
-        return len(strays)
 
     def on_tabs(self) -> LeadershipListingQuerySet:
         """Every card on show on a tab, in tab order, each with its tab and role lines.
@@ -9828,19 +9704,6 @@ class DiscordRemovalQuerySet(models.QuerySet["DiscordRemoval"]):
             )
         return removal
 
-    def queue_for_cleanup(self, discord_user_id: str, username: str) -> DiscordRemoval:
-        """Queue one Discord account from Felix's one-time cleanup list, warned today."""
-        removal = self.create(
-            discord_user_id=discord_user_id,
-            discord_username=username,
-            source=DiscordRemoval.Source.CLEANUP,
-            warn_on=timezone.localdate(),
-        )
-        removal._record(
-            AutomationAction.Kind.REMOVAL_QUEUED, AutomationAction.Result.OK, "On the one-time cleanup list."
-        )
-        return removal
-
     def awaiting_rejoin(self, member: Member, discord_user_id: str) -> DiscordRemoval | None:
         """The newest removal of this member, or of this Discord account, not yet undone."""
         whose = Q(member=member) | Q(discord_user_id=discord_user_id) if discord_user_id else Q(member=member)
@@ -13124,99 +12987,6 @@ class EventRSVP(models.Model):
         return self.is_checked_in
 
 
-class CommunityEventDraftManager(models.Manager["CommunityEventDraft"]):
-    """Queries for the Discord ``/create`` preview drafts."""
-
-    def claimable_for(self, user: "User") -> "models.QuerySet[CommunityEventDraft]":
-        """This user's unconfirmed drafts — the only rows a Confirm click may claim."""
-        return self.filter(author=user, confirmed_at__isnull=True).select_related("guild")
-
-
-class CommunityEventDraft(models.Model):
-    """A pending Discord ``/create`` preview — the payload between preview and Confirm.
-
-    One row per outstanding preview message. It is a scratch payload, never a calendar
-    row: nothing joins to it, and it becomes a :class:`CommunityEvent` only when the
-    member clicks Confirm (the atomic ``confirmed_at IS NULL`` claim mirrors
-    :class:`AnnouncementDraft`'s, so a double-click can't create two events). Running
-    ``/create`` again deletes the author's older unconfirmed drafts, and a Confirm on a
-    draft older than the command's confirm window gets a friendly "expired" reply — so
-    abandoned rows stay bounded without a cleanup cron.
-    """
-
-    class EmailChoice(models.TextChoices):
-        NONE = "none", "Don't email"
-        GUILD_MEMBERS = "guild_members", "This guild's members"
-        ALL_ACTIVE = "all_active", "The whole membership"
-
-    author = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
-        on_delete=models.CASCADE,
-        related_name="community_event_drafts",
-        help_text="Whose preview this is — the claim filter and the create actor.",
-    )
-    guild = models.ForeignKey(
-        Guild,
-        null=True,
-        blank=True,
-        on_delete=models.CASCADE,
-        related_name="community_event_drafts",
-        help_text="The resolved target guild — NULL means a makerspace wide event.",
-    )
-    title = models.CharField(max_length=200, help_text="The event name, mirroring CommunityEvent.title.")
-    starts_at = models.DateTimeField(help_text="Form-cleaned aware start (validated before the draft is written).")
-    ends_at = models.DateTimeField(help_text="Form-cleaned aware end (validated before the draft is written).")
-    location = models.CharField(max_length=200, blank=True, default="", help_text="Where it happens, if given.")
-    video_url = models.URLField(max_length=500, blank=True, default="", help_text="Online join link, if given.")
-    description = models.TextField(blank=True, default="", help_text="The details option's free text.")
-    recurrence = models.CharField(
-        max_length=20,
-        choices=CommunityEvent.Recurrence.choices,
-        default=CommunityEvent.Recurrence.NONE,
-        help_text="Repeat cadence — the command exposes a subset, the column accepts all values.",
-    )
-    google_calendar_target = models.CharField(
-        max_length=10,
-        choices=CommunityEvent.GoogleCalendarTarget.choices,
-        default=CommunityEvent.GoogleCalendarTarget.PUBLIC,
-        help_text="Which Google calendar the published event posts to. Public is the norm; members-only is the exception.",
-    )
-    event_type = models.CharField(
-        max_length=20,
-        choices=CommunityEvent.EventType.choices,
-        default=CommunityEvent.EventType.COMMUNITY,
-        help_text=(
-            "The kind the preview card's What-it-is select settled on. A guild-less draft has "
-            "only one available, so the select asks the audience alone and this stays a plain event."
-        ),
-    )
-    email_choice = models.CharField(
-        max_length=20,
-        choices=EmailChoice.choices,
-        default=EmailChoice.NONE,
-        help_text="Whether publishing also emails an audience, and which one.",
-    )
-    when_had_end = models.BooleanField(
-        default=True,
-        help_text=(
-            "Whether the typed When carried an explicit end time. False means the end was "
-            "derived from a duration, so the preview card offers a Duration picker."
-        ),
-    )
-    created_at = models.DateTimeField(auto_now_add=True, help_text="Drives the confirm-window expiry.")
-    confirmed_at = models.DateTimeField(
-        null=True,
-        blank=True,
-        help_text="The atomic claim stamp — set exactly once by the winning Confirm click.",
-    )
-
-    objects = CommunityEventDraftManager()
-
-    def __str__(self) -> str:
-        state = "confirmed" if self.confirmed_at else "unconfirmed"
-        return f"{self.title} by {self.author} ({state})"
-
-
 class MeetingQuerySet(models.QuerySet):
     """Window + scope queries for the Meetings feature (upcoming / archive / undated)."""
 
@@ -13257,9 +13027,9 @@ class Meeting(models.Model):
     (guild leads) scope, the same convention as :class:`CommunityEvent`. Its date and time
     give it a :class:`CommunityEvent` for Google Calendar, Discord and reminder emails.
 
-    The agenda, minutes, attendance, attachment and proposal tables and the ``status``,
-    ``approved_*`` and notes columns are history from the retired agenda workspace (#1113);
-    nothing writes them any more and dropping them is a follow up.
+    The ``status``, ``approved_*`` and notes columns are history from the retired agenda
+    workspace (#1113); nothing writes them any more and dropping them is a follow up. Its
+    agenda, minutes, attendance, attachment and proposal tables were dropped in #1437.
     """
 
     class Status(models.TextChoices):
@@ -13644,294 +13414,6 @@ class Meeting(models.Model):
             event.remove_from_discord()
             event.delete()
         self.delete()
-
-
-class MeetingAttendee(models.Model):
-    """One attendance row: a roster member OR a free-text guest, present or absent."""
-
-    meeting = models.ForeignKey(
-        Meeting,
-        on_delete=models.CASCADE,
-        related_name="attendees",
-        help_text="Parent meeting.",
-    )
-    member = models.ForeignKey(
-        Member,
-        null=True,
-        blank=True,
-        on_delete=models.CASCADE,
-        related_name="+",
-        help_text="A roster member. Blank when this row is a free-text guest.",
-    )
-    guest_name = models.CharField(
-        max_length=120,
-        blank=True,
-        default="",
-        help_text="Name of a non-member guest. Blank when a roster member is picked.",
-    )
-    present = models.BooleanField(default=True, help_text="Off = marked absent (shown struck through).")
-    sort_order = models.PositiveIntegerField(default=0, help_text="Ascending; lower shows first.")
-
-    class Meta:
-        ordering = ["sort_order", "pk"]
-        constraints = [
-            models.CheckConstraint(
-                condition=((Q(member__isnull=False) & Q(guest_name="")) | (Q(member__isnull=True) & ~Q(guest_name=""))),
-                name="ck_meetingattendee_member_xor_guest",
-            ),
-            models.UniqueConstraint(
-                fields=["meeting", "member"],
-                condition=Q(member__isnull=False),
-                name="uq_meetingattendee_meeting_member",
-            ),
-        ]
-
-    def __str__(self) -> str:
-        return f"{self.display_name} @ {self.meeting}"
-
-    @property
-    def display_name(self) -> str:
-        """The roster member's name, or the guest's free-text name."""
-        return self.member.display_name if self.member is not None else self.guest_name
-
-
-class MeetingAgendaItem(models.Model):
-    """One agenda topic: the plan (name + description) that grows minutes and actions."""
-
-    meeting = models.ForeignKey(
-        Meeting,
-        on_delete=models.CASCADE,
-        related_name="items",
-        help_text="Parent meeting.",
-    )
-    name = models.CharField(
-        max_length=200,
-        blank=True,
-        default="",
-        help_text="The topic. Blank right after '+ Add item' — fill it in place.",
-    )
-    description = models.TextField(
-        blank=True,
-        default="",
-        help_text="Plain text. What this item is about — the 'agenda' half.",
-    )
-    minutes = models.TextField(
-        blank=True,
-        default="",
-        help_text="Sanitized HTML (Quill). What was discussed/decided — the 'minutes' half.",
-    )
-    proposed_by = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
-        null=True,
-        blank=True,
-        on_delete=models.SET_NULL,
-        related_name="+",
-        help_text="Member whose approved proposal created this item; shown as a credit.",
-    )
-    sort_order = models.PositiveIntegerField(
-        default=0, help_text="Position on the agenda; the up/down buttons swap these."
-    )
-    upvoters = models.ManyToManyField(
-        settings.AUTH_USER_MODEL,
-        related_name="upvoted_agenda_items",
-        blank=True,
-        help_text="Members who have +1'd this item to signal interest.",
-    )
-
-    class Meta:
-        ordering = ["sort_order", "pk"]
-
-    def __str__(self) -> str:
-        return f"{self.name or 'Untitled item'} ({self.meeting})"
-
-
-class MeetingActionItem(models.Model):
-    """A task that came out of an agenda topic; open ones carry over until closed."""
-
-    class Status(models.TextChoices):
-        OPEN = "open", "Open"
-        DONE = "done", "Done"
-        DISMISSED = "dismissed", "Dismissed"
-
-    item = models.ForeignKey(
-        MeetingAgendaItem,
-        on_delete=models.CASCADE,
-        related_name="actions",
-        help_text="The agenda topic this action came out of.",
-    )
-    name = models.CharField(
-        max_length=300,
-        blank=True,
-        default="",
-        help_text="The task, e.g. 'Order more 80-grit sandpaper'.",
-    )
-    status = models.CharField(
-        max_length=20,
-        choices=Status.choices,
-        default=Status.OPEN,
-        help_text="Open items carry over to the next meeting until done or dismissed.",
-    )
-    is_flagged = models.BooleanField(default=False, help_text="Red priority flag.")
-    sort_order = models.PositiveIntegerField(default=0, help_text="Ascending; lower shows first.")
-    closed_at = models.DateTimeField(null=True, blank=True, help_text="When it was completed or dismissed.")
-    closed_in = models.ForeignKey(
-        Meeting,
-        null=True,
-        blank=True,
-        on_delete=models.SET_NULL,
-        related_name="+",
-        help_text="The meeting whose carryover panel closed it (blank when closed in its own meeting).",
-    )
-
-    class Meta:
-        ordering = ["sort_order", "pk"]
-        indexes = [
-            models.Index(fields=["status"], name="idx_%(class)s_open", condition=Q(status="open")),
-        ]
-
-    def __str__(self) -> str:
-        return f"{self.name or 'Untitled action'} [{self.get_status_display()}]"
-
-
-class MeetingAttachment(models.Model):
-    """A file OR a link attached to a meeting — migrated note attachments and the slide
-    deck / budget sheet a locked record carries.
-
-    A structural copy of :class:`GuildMeetingNoteAttachment` re-parented to
-    :class:`Meeting`: same upload mechanics, XOR shape, and orphan cleanup.
-    """
-
-    meeting = models.ForeignKey(
-        Meeting,
-        on_delete=models.CASCADE,
-        related_name="attachments",
-        help_text="Parent meeting.",
-    )
-    label = models.CharField(
-        max_length=200,
-        blank=True,
-        default="",
-        help_text="What to call this — e.g. 'Agenda PDF'. Defaults to the file name or link.",
-    )
-    file = models.FileField(
-        upload_to="meetings/attachments/",
-        blank=True,
-        validators=[validate_document],
-        help_text="Upload a document (PDF, Word, slides, spreadsheet…). Leave blank if you're adding a link instead.",
-    )
-    url = models.URLField(
-        blank=True,
-        default="",
-        help_text="Link to an external doc (e.g. a Google Doc). Leave blank if you uploaded a file instead.",
-    )
-    sort_order = models.PositiveIntegerField(default=0, help_text="Ascending; lower shows first.")
-    created_at = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        ordering = ["sort_order", "created_at"]
-        constraints = [
-            models.CheckConstraint(
-                condition=((Q(file="") & ~Q(url="")) | (~Q(file="") & Q(url=""))),
-                name="ck_meetingattachment_file_xor_url",
-            ),
-        ]
-
-    def __str__(self) -> str:
-        return f"Attachment #{self.pk} for {self.meeting}"
-
-    def save(self, *args: Any, **kwargs: Any) -> None:
-        delete_orphan_on_replace(self, "file")  # mirror GuildMeetingNoteAttachment; no image normalization
-        super().save(*args, **kwargs)
-
-
-class MeetingItemProposal(StaffRequestMixin, models.Model):
-    """A member's proposed agenda item for an upcoming meeting, awaiting a decision."""
-
-    class State(models.TextChoices):
-        PENDING = "pending", "Pending"
-        APPROVED = "approved", "Approved"
-        DECLINED = "declined", "Declined"
-        WITHDRAWN = "withdrawn", "Withdrawn"
-        CARRIED_OVER = "carried_over", "Carried Over"
-        TABLED = "tabled", "Tabled"
-
-    meeting = models.ForeignKey(
-        Meeting,
-        on_delete=models.CASCADE,
-        related_name="proposals",
-        help_text="The upcoming meeting this item is proposed for.",
-    )
-    title = models.CharField(max_length=200, help_text="The topic the member wants on the agenda.")
-    why = models.TextField(
-        blank=True,
-        default="",
-        help_text="Why it matters / what needs deciding. Becomes the item's description on approval.",
-    )
-    proposed_by = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
-        on_delete=models.CASCADE,
-        related_name="+",
-        help_text="Who proposed it.",
-    )
-    state = models.CharField(
-        max_length=20,
-        choices=State.choices,
-        default=State.PENDING,
-        help_text="Pending until leadership decides.",
-    )
-    reviewed_by = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
-        null=True,
-        blank=True,
-        on_delete=models.SET_NULL,
-        related_name="+",
-        help_text="Who decided.",
-    )
-    reviewed_at = models.DateTimeField(null=True, blank=True, help_text="When the decision was recorded.")
-    review_note = models.TextField(
-        blank=True,
-        default="",
-        help_text="Optional note back to the proposer (why declined, or what was tweaked).",
-    )
-    created_item = models.OneToOneField(
-        MeetingAgendaItem,
-        null=True,
-        blank=True,
-        on_delete=models.SET_NULL,
-        related_name="source_proposal",
-        help_text="The agenda item an approval created.",
-    )
-    carried_to = models.OneToOneField(
-        "self",
-        null=True,
-        blank=True,
-        on_delete=models.SET_NULL,
-        related_name="carried_from",
-        help_text="The fresh proposal this was carried forward into, once the scope's next agenda exists.",
-    )
-    created_at = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        ordering = ["created_at"]
-        indexes = [
-            models.Index(fields=["state"], name="idx_meetingproposal_pending", condition=Q(state="pending")),
-            models.Index(fields=["state"], name="idx_meetingproposal_carryover", condition=Q(state="carried_over")),
-        ]
-
-    #: The bell rows a decision clears (#894 part 3, :class:`core.models.StaffRequestMixin`).
-    # Kept after #1113 retired proposals: a meeting delete still clears the old bell rows.
-    REQUEST_EVENT_KEYS: ClassVar[tuple[str, ...]] = ("meeting.item_proposed",)
-
-    @property
-    def request_bell_path(self) -> str:
-        """The link the proposal's bell rows were written with, so clearing them still matches.
-
-        Written literally: the meeting page it pointed at was removed in #1171.
-        """
-        return f"/meetings/{self.meeting_id}/#proposal-{self.pk}"
-
-    def __str__(self) -> str:
-        return f"{self.title} → {self.meeting} ({self.get_state_display()})"
 
 
 class VotePreferenceQuerySet(models.QuerySet):
@@ -24965,7 +24447,7 @@ class WikiRevision(models.Model):
 class WikiAttachment(models.Model):
     """A file OR a link on a wiki page, with a label that is the whole point of it.
 
-    The :class:`MeetingAttachment` shape with two changes the brief requires: the label is
+    The :class:`GuildMeetingNoteAttachment` shape with two changes the brief requires: the label is
     required (a library of files called scan_0034.pdf is a library nobody reads), and the
     uploader is recorded so the attachment card can name them. Attachments belong to a
     page; there is deliberately no standalone file browser.

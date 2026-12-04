@@ -140,12 +140,6 @@ class Visitor:
         boxes = {"wants_studio": self.wants_studio, "wants_newsletter": self.wants_newsletter}
         return {**answers, **boxes, "studio_description": self.studio_description.strip()}
 
-    @property
-    def first_and_last(self) -> tuple[str, str]:
-        """The name split at its first space, for a new account's first and last name."""
-        first, _, last = self.name.strip().partition(" ")
-        return first, last.strip()
-
 
 def _join_newsletter(booking: TourBooking) -> None:
     """Subscribe the visitor in Mailchimp once the booking commits, when they ticked the box (#35)."""

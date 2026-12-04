@@ -635,15 +635,6 @@ VIDEO_THUMBNAIL_PREFIX = "classes/video-thumbnails/"
 # ``HERO_CROP_FIELDS`` (the four crop columns ``save()`` compares against the stored row) now
 # lives in ``core.models`` beside the mixin, shared with the event hero; imported above.
 
-# Ceiling on how much of the live legacy catalog a single sync run may archive. Above
-# this, ``ClassOfferingQuerySet.archive_missing_from_legacy_feed`` refuses to act and logs
-# instead — a feed that suddenly lists almost nothing is far likelier to be broken than to
-# be telling the truth.
-LEGACY_ARCHIVE_GUARD_FRACTION = 0.5
-
-# Human-readable pointer used in the guard's log line.
-LEGACY_CMS_FEED_LABEL = "https://classes.pastlives.space/jsonapi/node/class"
-
 
 def _flexible_window_open() -> Q:
     """A flexible class whose last day is unset or still to come, on the site's local date.
@@ -1167,52 +1158,6 @@ class ClassOfferingQuerySet(models.QuerySet["ClassOffering"]):
             for row in rows
         }
 
-    def archive_missing_from_legacy_feed(self, seen_ids: Sequence[str]) -> int:
-        """Archive legacy-CMS offerings absent from the feed, with a blast-radius guard.
-
-        The legacy Drupal feed is the authority for which imported classes still exist,
-        so anything it stops listing gets archived. That single statement is enormously
-        destructive at our scale — practically every offering carries a ``legacy_cms_id``
-        — and an *unsuccessful-but-HTTP-200* fetch is entirely plausible while the legacy
-        CMS is being decommissioned: content unpublished upstream, an auth wall answering
-        200 with an empty ``data`` array, a truncated first page. Any of those would
-        archive the whole catalog in one write.
-
-        So the sweep is skipped when the feed listed nothing at all, or when it would
-        archive more than :data:`LEGACY_ARCHIVE_GUARD_FRACTION` of the live legacy
-        offerings. A tripped guard is logged at ERROR — the sync has no alerting, so that
-        log line is the only signal anyone gets.
-
-        Args:
-            seen_ids: Legacy node UUIDs present in the feed that was just fetched.
-
-        Returns:
-            Number of offerings archived — 0 when nothing was stale or the guard tripped.
-        """
-        live = self.filter(legacy_cms_id__gt="").exclude(status=ClassOffering.Status.ARCHIVED)
-        total = live.count()
-        if not total:
-            return 0
-        stale = live.exclude(legacy_cms_id__in=list(seen_ids))
-        stale_count = stale.count()
-        if not stale_count:
-            return 0
-        if not seen_ids or stale_count > total * LEGACY_ARCHIVE_GUARD_FRACTION:
-            logger.error(
-                "!!! LEGACY CMS SYNC ARCHIVE GUARD TRIPPED — NOTHING WAS ARCHIVED !!! "
-                "The feed listed %d class(es), which would have archived %d of %d live "
-                "legacy offerings (over the %.0f%% ceiling). This almost always means the "
-                "legacy CMS answered with an empty or truncated payload, not that the "
-                "classes really went away. Check %s before assuming the catalog shrank.",
-                len(seen_ids),
-                stale_count,
-                total,
-                LEGACY_ARCHIVE_GUARD_FRACTION * 100,
-                LEGACY_CMS_FEED_LABEL,
-            )
-            return 0
-        return stale.update(status=ClassOffering.Status.ARCHIVED)
-
 
 _SLUG_RETRY_LIMIT = 5
 
@@ -1727,7 +1672,7 @@ class ClassOffering(HeroCropMixin, models.Model):
         upload and no copy the file's size is read once and memoised in the cache under
         the storage name, which is unique per upload (``file_overwrite`` is off), so the
         entry never goes stale. ``"16 / 9"`` (the crop box's own shape) when there is no
-        uploaded file (an imported photo, or none) or when the file cannot be read. A
+        uploaded file (none) or when the file cannot be read. A
         copy with no box should not happen; it falls through to the file read.
         """
         if self.hero_cropped and self.hero_crop_w and self.hero_crop_h:
@@ -1979,10 +1924,6 @@ class ClassOffering(HeroCropMixin, models.Model):
         max_length=100,
         blank=True,
         help_text="Drupal node UUID from classes.pastlives.space. Empty on manually-created offerings.",
-    )
-    legacy_image_url = models.URLField(
-        blank=True,
-        help_text="Hero image URL from the legacy CMS. Cleared after download_legacy_images runs.",
     )
     class_record = models.ForeignKey(
         ClassRecord,
@@ -4222,16 +4163,6 @@ class ClassOffering(HeroCropMixin, models.Model):
         return self.sale_banner_text.strip() or DEFAULT_SALE_BANNER_TEXT
 
     @property
-    def has_imported_photo_only(self) -> bool:
-        """True when the class's only photo is one imported from the legacy class site.
-
-        The composer's crop box cannot position such a photo (the saved box is read
-        against an uploaded file's dimensions), so the editor withholds it, its note says
-        the class page shows the whole photo, and the form does not pre-fill a saved box.
-        """
-        return bool(self.legacy_image_url) and not self.image.name
-
-    @property
     def description_text(self) -> str:
         """The description as plain text, for a feed or a tag: editor HTML flattened, legacy text as is."""
         return rich_body_to_text(self.description or "")
@@ -4240,21 +4171,13 @@ class ClassOffering(HeroCropMixin, models.Model):
     def hero_source_url(self) -> str:
         """The class's own hero photo before any crop, as a URL, or "" when it has none.
 
-        The uploaded file wins; otherwise a photo imported from the legacy class site is
-        served through the ``classes:legacy_image`` proxy (same origin, so the cropper and
-        the card frames can use it). The composer's cropper mounts on this, never on the
-        cropped copy, because the box is stored in this file's pixels. The category
-        fallback is deliberately NOT here: this is the photo the class itself owns, which
-        is what the editor and the readiness checklist ask about.
+        The composer's cropper mounts on this, never on the cropped copy, because the box
+        is stored in this file's pixels. The category fallback is deliberately NOT here:
+        this is the photo the class itself owns, which is what the editor and the
+        readiness checklist ask about.
         """
-        from urllib.parse import urlencode
-
-        from django.urls import reverse
-
         if self.image:
             return self.image.url
-        if self.legacy_image_url:
-            return f"{reverse('classes:legacy_image')}?{urlencode({'url': self.legacy_image_url})}"
         return ""
 
     @property
@@ -4263,7 +4186,7 @@ class ClassOffering(HeroCropMixin, models.Model):
 
         The copy cut to the crop box (:meth:`render_hero_crop`) wins, so the banner, the
         catalog card, the flyer and the composer's card frames all show what was inside
-        the box; otherwise :attr:`hero_source_url`, the original or the imported photo.
+        the box; otherwise :attr:`hero_source_url`, the original upload.
         """
         if self.hero_cropped:
             return self.hero_cropped.url
@@ -4297,8 +4220,8 @@ class ClassOffering(HeroCropMixin, models.Model):
 
     @property
     def has_hero_photo(self) -> bool:
-        """Whether the class carries its own hero, uploaded or imported."""
-        return bool(self.image) or bool(self.legacy_image_url)
+        """Whether the class carries its own hero photo."""
+        return bool(self.image)
 
     @property
     def display_images(self) -> list[dict]:
@@ -4369,8 +4292,7 @@ class ClassOffering(HeroCropMixin, models.Model):
         """Whether this class carries the photos required to submit for review.
 
         True when the offering has BOTH its own hero AND at least one gallery photo.
-        An uploaded ``image`` or a photo imported from the legacy class site
-        (``legacy_image_url``) both count as the class's own photo; the
+        The uploaded ``image`` is the class's own photo; the
         Category/Guild-Type hero fallback that ``display_images`` leans on is
         deliberately excluded: a class must supply its own photos before it can go
         to a reviewer.
@@ -5337,27 +5259,6 @@ class ClassApproval(models.Model):
         paths = [reverse("classes:class_review", kwargs={"token": token}) for token in tokens]
         return Notification.objects.unread().filter(url__in=paths).update(read_at=timezone.now())
 
-    @classmethod
-    def mark_decided_review_bells_read(cls) -> int:
-        """Mark read the unread bell entries whose review gate is decided or gone.
-
-        The one-time cleanup for entries written before decisions and deletions cleared them
-        (#894): read each unread bell link, keep the review links, and mark the ones whose
-        gate has a decision or no longer exists. Returns how many entries were marked.
-        """
-        from core.models import Notification
-
-        # "/review/" is a cheap narrowing; review_token_from_url decides exactly.
-        unread_links = Notification.objects.unread().filter(url__contains="/review/").values_list("pk", "url")
-        tokens_by_pk = {pk: cls.review_token_from_url(url) for pk, url in unread_links}
-        still_open = set(
-            cls.objects.pending()
-            .filter(token__in=[t for t in tokens_by_pk.values() if t])
-            .values_list("token", flat=True)
-        )
-        stale = [pk for pk, token in tokens_by_pk.items() if token and token not in still_open]
-        return Notification.objects.filter(pk__in=stale).update(read_at=timezone.now())
-
     @property
     def review_cycle_is_live(self) -> bool:
         """Whether this gate's review round is still the class's current one (#975).
@@ -5957,10 +5858,6 @@ class ClassSessionQuerySet(models.QuerySet["ClassSession"]):
             The publicly visible sessions in that window, elapsed ones and all.
         """
         return self.public().filter(starts_at__gte=start, starts_at__lte=end)
-
-    def upcoming_public_count(self) -> int:
-        """How many purchasable, dated sessions are live in the public catalog."""
-        return self.upcoming_public().count()
 
 
 class ClassSession(models.Model):
