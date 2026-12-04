@@ -267,3 +267,35 @@ def describe_the_member_side():
         summary = body[body.index('id="reg-price-summary"') : body.index('id="reg-form"')]
         assert '<div class="total">$90</div>' not in summary
         assert '<div class="total">$100</div>' in summary
+
+
+def describe_the_register_date_picker():
+    def it_keeps_the_code_when_switching_dates(client, paid_offering, class_code):
+        later = ClassOfferingFactory(
+            title="Lathe Night",
+            slug="lathe-night-later",
+            category=paid_offering.category,
+            status=Status.PUBLISHED,
+            price_cents=10000,
+            capacity=4,
+        )
+        starts = timezone.now() + timedelta(days=21)
+        ClassSessionFactory(class_offering=later, starts_at=starts, ends_at=starts + timedelta(hours=2))
+        body = client.get(paid_offering.register_path, {"discount_code": "LATHE10"}).content.decode()
+        assert 'id="reg-run-select"' in body
+        for run in (paid_offering, later):
+            assert f'<option value="{run.register_path}?discount_code=LATHE10"' in body
+
+    def it_leaves_the_dates_bare_without_a_code(client, paid_offering):
+        later = ClassOfferingFactory(
+            title="Lathe Night",
+            slug="lathe-night-later",
+            category=paid_offering.category,
+            status=Status.PUBLISHED,
+            price_cents=10000,
+            capacity=4,
+        )
+        starts = timezone.now() + timedelta(days=21)
+        ClassSessionFactory(class_offering=later, starts_at=starts, ends_at=starts + timedelta(hours=2))
+        body = client.get(paid_offering.register_path).content.decode()
+        assert f'<option value="{later.register_path}"' in body

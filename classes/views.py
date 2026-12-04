@@ -592,7 +592,7 @@ def _state_redirect(path: str) -> HttpResponsePermanentRedirect:
 
 
 def _register_code_query(request: HttpRequest) -> str:
-    """``discount_code=<code>`` for the class page's Register links when a Discount QR brought one, else "" (#1452).
+    """``discount_code=<code>`` for Register links and the date picker when a Discount QR brought one, else "" (#1452).
 
     Register only fills its code box with it, and its own validation still decides the price.
     """
@@ -1336,6 +1336,8 @@ def register(request: HttpRequest, class_slug: str, pk: int) -> HttpResponse:
             "is_waitlist": is_waitlist,
             "upcoming_sessions": upcoming_sessions,
             "run_options": run_options,
+            # A Discount QR's code rides along when the date picker switches runs (#1452).
+            "register_query": _register_code_query(request),
             "answers_prefilled": answers_prefilled,
         },
     )
