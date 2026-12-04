@@ -14912,6 +14912,13 @@ class GuildOrientationSettings(models.Model):
     allow_custom_requests = models.BooleanField(
         default=True, help_text="Let members propose their own orientation time instead of only picking a posted slot."
     )
+    show_going = models.BooleanField(
+        default=True,
+        help_text=(
+            "Orientation times people already booked, with seats left, come first and say how many are going, "
+            "to invite others to join them. Names are never shown."
+        ),
+    )
     info = models.TextField(blank=True, default="", help_text="Orientation info shown to members before they book.")
     is_closed = models.BooleanField(default=False, help_text="Temporarily stop taking orientation bookings.")
     closed_message = models.CharField(
@@ -16738,6 +16745,9 @@ class OrientationSlot(models.Model):
     # View-attached display label ("with Bob P.") — set where a slot list is built
     # with the guild-wide duplicate-first-name disambiguation map.
     with_display: str
+    # View-attached on the guild page (#1473): people going (requested + confirmed) on a time
+    # with seats left while the guild shows it, else 0. A count only, never who.
+    going: int
     # Queryset annotation (set by OrientationSlotQuerySet.with_active_booking_count)
     active_booking_count: int
     # Queryset annotation (set by OrientationSlotQuerySet.with_pending_hold_count)

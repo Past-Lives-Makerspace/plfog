@@ -11,7 +11,8 @@ hides the Orientations tab otherwise), so there is no empty state here. Context:
       booking     — the member's live booking for this type, or None
       hold        — the member's PENDING_PAYMENT checkout hold for this type, or None
       slots       — bookable upcoming slots of this type (only when none of the above), none
-                    inside the type's Booking notice (#766)
+                    inside the type's Booking notice (#766); times people are going to first (#1473),
+                    each slot's ``going`` the count shown (0 for none)
       booking_notice_sentence — "Book at least N hours ahead.", or "" with no notice
   The hold and booking blocks and the slot confirm modals are the shared partials
   _orientation_type_state.html and _orientation_slot_confirm.html (#502).
@@ -75,7 +76,9 @@ hides the Orientations tab otherwise), so there is no empty state here. Context:
         <ul style="list-style:none; padding:0; margin:0;">
           {% for slot in sec.slots %}
           {% with pks=slot.pk|stringformat:"s" %}
-          <li x-show="{{ forloop.counter0 }} >= page * size && {{ forloop.counter0 }} < (page + 1) * size" class="pl-orient-slots__row">
+          <li x-show="{{ forloop.counter0 }} >= page * size && {{ forloop.counter0 }} < (page + 1) * size" class="pl-orient-slots__row{% if slot.going %} pl-orient-slots__row--going{% endif %}">
+            {# People going (#1473): a count only, never who; set by guild_detail on a time with seats left. #}
+            {% if slot.going %}<span class="pl-orient-going" data-orientation-going="{{ slot.going }}">{{ slot.going }} {{ slot.going|pluralize:"person,people" }} going, join them</span>{% endif %}
             <span class="pl-orient-slots__date">{{ slot.starts_at|date:"D M j" }}</span>
             <span class="pl-orient-slots__time">{{ slot.starts_at|time:"g:i A" }} – {{ slot.ends_at|time:"g:i A" }}</span>
             <span class="pl-orient-slots__with">

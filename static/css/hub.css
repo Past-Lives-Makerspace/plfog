@@ -4285,6 +4285,17 @@ mark { background: color-mix(in srgb, var(--color-tuscan-yellow) 30%, transparen
     .pl-orient-slots__with { flex-basis: 100%; }
 }
 
+/* People going (#1473): a time others booked, with seats left, comes first in a green edged
+   row with a green dot and a count, never names; the Overview's Get Involved card points at
+   the soonest one. Green dot = people going, as on tours (#1312). */
+.pl-orient-going { display: flex; align-items: center; gap: 0.4rem; font-size: 0.85rem; font-weight: 700; color: var(--hub-text); }
+.pl-orient-going::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--color-success); }
+.pl-orient-slots__row--going { border: 2px solid var(--color-success); border-radius: 10px; padding: 0.55rem 0.75rem; margin: 0.35rem 0; flex-wrap: wrap; }
+.pl-orient-slots__row--going + .pl-orient-slots__row { border-top: 0; }
+.pl-orient-slots__row--going .pl-orient-going { flex-basis: 100%; }
+.pl-orient-going-card { display: block; width: 100%; text-align: left; padding: 0.65rem 0.8rem; border: 2px solid var(--color-success); border-radius: 10px; background: var(--color-success-bg); color: var(--hub-text); font: inherit; cursor: pointer; }
+.pl-orient-going-card__what { display: block; margin-top: 0.2rem; font-size: 0.85rem; color: var(--hub-text-muted); }
+
 /* Small orientor avatar chip ("with Bob") — theme tokens, initials fallback */
 .pl-orient-avatar {
     width: 20px;

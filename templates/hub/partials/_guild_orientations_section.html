@@ -7,6 +7,7 @@
     <h2 class="hub-detail-label" style="margin-top:0; margin-bottom:1rem;">Booking</h2>
     {% include "components/form_field.html" with field=orientation_form.is_enabled %}
     {% include "components/form_field.html" with field=orientation_form.allow_custom_requests %}
+    {% include "components/form_field.html" with field=orientation_form.show_going %}
     {% include "components/form_field.html" with field=orientation_form.info %}
     {% if late_cancel_fees_enabled %}
     {% include "components/form_field.html" with field=orientation_form.late_cancel_fee %}

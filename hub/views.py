@@ -863,6 +863,7 @@ def guild_detail(request: HttpRequest, slug: str) -> HttpResponse:
         list(
             guild.orientation_slots.bookable()
             .with_seat_holding_count()  # is_full reads the annotation: no COUNT per row
+            .with_active_booking_count()  # people going (#1473): requested + confirmed, no COUNT per row
             .select_related("orienter", "orientation_type")
             .order_by("starts_at")
         )
@@ -872,7 +873,11 @@ def guild_detail(request: HttpRequest, slug: str) -> HttpResponse:
     # Guild-wide duplicate-first-name disambiguation ("with Bob P.") — computed here
     # because only a guild-wide view can see the collision; with_label stays cheap.
     orienter_labels = guild.orienter_name_labels() if all_slots else {}
+    # People going (#1473): a count only, never who, and only while the guild shows it and the
+    # time has a seat left; a checkout in progress holds a seat but is nobody going yet.
+    show_going = orientation is not None and orientation.show_going
     for slot in all_slots:
+        slot.going = slot.active_booking_count if show_going and not slot.is_full else 0
         if slot.orienter_id is None:
             slot.with_display = ""
         else:
@@ -890,6 +895,16 @@ def guild_detail(request: HttpRequest, slug: str) -> HttpResponse:
         else []
     )
     orientation_sections = _orientation_sections(orientation_types, member, slots_by_type, slot_cap=None)
+    # Guild-only (#1473): times people are going to come first, soonest first, then the rest in
+    # date order; the Overview card points at the soonest of them across the types still open
+    # to the member (a type done, booked or held has no slots here).
+    for section in orientation_sections:
+        section["slots"] = sorted(section["slots"], key=lambda slot: (slot.going == 0, slot.starts_at))
+    orientation_going_slot = min(
+        (slot for section in orientation_sections for slot in section["slots"] if slot.going),
+        key=lambda slot: slot.starts_at,
+        default=None,
+    )
     # Guild-only extra: availability blocks render per type while it is open for the member.
     for section in orientation_sections:
         open_for_type = not (section["is_oriented"] or section["booking"] or section["hold"])
@@ -1016,6 +1031,7 @@ def guild_detail(request: HttpRequest, slug: str) -> HttpResponse:
             "reservation_cards": guild_reservation_cards,
             "cubby_tab": cubby_tab,
             "orientation_sections": orientation_sections,
+            "orientation_going_slot": orientation_going_slot,
             "orientation_has_posted_times": orientation_has_posted_times,
             "unpaid_late_fee": unpaid_late_fee,
             "custom_request_form": custom_request_form,

@@ -2896,6 +2896,7 @@ class GuildOrientationSettingsForm(LateCancelFeeFormMixin):
         fields = [
             "is_enabled",
             "allow_custom_requests",
+            "show_going",
             "info",
             "is_closed",
             "closed_message",
@@ -2908,6 +2909,7 @@ class GuildOrientationSettingsForm(LateCancelFeeFormMixin):
         labels = {
             "is_enabled": "Offer orientation booking on this guild's page",
             "allow_custom_requests": CUSTOM_REQUESTS_LABEL,
+            "show_going": "Show how many people are going",
             "info": "Orientation info",
             "is_closed": "Temporarily closed for orientations",
             "closed_message": "Closed message",
