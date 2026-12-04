@@ -633,7 +633,8 @@ def describe_how_long_the_line_says_it_waited():
 
 def describe_the_auto_decline_sentence():
     def _held(cx: Ceramics, *, release_by: datetime | None, authorized_at: datetime) -> OrientationBooking:
-        booking = cx.request(days=6)
+        # Eight days out: past the latest deadline below (8 AM Pacific six days out) at any hour of the run.
+        booking = cx.request(days=8)
         OrientationBooking.objects.filter(pk=booking.pk).update(
             authorized_cents=15000, authorized_at=authorized_at, hold_release_by=release_by
         )
