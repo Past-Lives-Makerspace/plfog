@@ -531,3 +531,19 @@ class EventbriteStage(models.TextChoices):
     LISTED = "listed", "Listed on Eventbrite"
     FAILED = "failed", "Failed"
     TAKEN_DOWN = "taken_down", "Taken down"
+
+
+class EventbriteEventStatus(models.TextChoices):
+    """What Eventbrite itself says of a listed event (#1438), read by ``check_eventbrite_listings``.
+
+    Not plfog's sync state: an event plfog published reads ``draft`` again when it was unpublished
+    or taken down outside plfog (#720). A status Eventbrite adds later is stored as sent and shown
+    as its own word.
+    """
+
+    DRAFT = "draft", "Draft"
+    LIVE = "live", "Live"
+    STARTED = "started", "Started"
+    ENDED = "ended", "Ended"
+    COMPLETED = "completed", "Completed"
+    CANCELED = "canceled", "Canceled"

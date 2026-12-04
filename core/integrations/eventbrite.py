@@ -38,6 +38,7 @@ from django.conf import settings
 from django.db.models import TextChoices
 from django.template.defaultfilters import linebreaks_filter
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from django.utils.html import escape, strip_tags
 
 from core.html_sanitize import SPACER_PARAGRAPH_RE, AllowlistCleaner
@@ -382,8 +383,22 @@ class EventbriteClient:
         ``status=all_not_deleted`` keeps the refunded orders in the list, so a pull removes
         their rows as the webhook would; Eventbrite pages with a ``continuation`` token.
         """
+        return self._event_orders(event_id, {"expand": "attendees", "status": "all_not_deleted"})
+
+    def list_event_orders_by_status(
+        self, event_id: str, status: str, *, attendees: bool = False
+    ) -> list[dict[str, Any]]:
+        """Every order of an event in one of Eventbrite's order filters, every page read (#1438).
+
+        ``status`` is ``active`` (placed orders) or ``inactive`` (checkouts started and never
+        finished). ``attendees`` expands each order's attendees, for a count of the tickets in it.
+        """
+        params = {"status": status, **({"expand": "attendees"} if attendees else {})}
+        return self._event_orders(event_id, params)
+
+    def _event_orders(self, event_id: str, params: dict[str, str]) -> list[dict[str, Any]]:
+        """The orders list endpoint, following Eventbrite's ``continuation`` token to the last page."""
         orders: list[dict[str, Any]] = []
-        params: dict[str, str] = {"expand": "attendees", "status": "all_not_deleted"}
         while True:
             page = self._call("GET", f"/events/{event_id}/orders/", params=params)
             orders.extend(field(page, "orders"))
@@ -1068,3 +1083,59 @@ def push_ticket_quantity(source: ListingSource) -> bool:
         source.eventbrite_sync_state, source.eventbrite_sync_error = state.FAILED, str(exc)[:_SYNC_ERROR_MAX]
         return False
     return True
+
+
+@dataclass(frozen=True)
+class ListingInsight:
+    """What Eventbrite says of one listed event today (#1438): its status and its orders, counted.
+
+    Counts only: no buyer's name or email is kept from what was read.
+    """
+
+    status: str
+    placed_orders: int
+    attendees: int
+    unfinished_orders: int
+    newest_order_at: datetime | None
+
+
+def read_listing_insight(client: EventbriteClient, event_id: str) -> ListingInsight:
+    """Read the event's status and its orders of every status from Eventbrite; reads only, never writes.
+
+    Placed orders are Eventbrite's ``active`` ones, unfinished checkouts its ``inactive`` ones
+    (a checkout someone started and left). Attendees are the tickets in placed orders that are
+    neither refunded nor cancelled. The newest order is the latest ``created`` of either kind,
+    so it shows when anyone last reached checkout.
+
+    Raises:
+        EventbriteError: Any of the three reads failed.
+    """
+    status = str(field(client.get_event(event_id), "status"))
+    placed = client.list_event_orders_by_status(event_id, "active", attendees=True)
+    unfinished = client.list_event_orders_by_status(event_id, "inactive")
+    attendees = sum(
+        1
+        for order in placed
+        for attendee in field(order, "attendees")
+        if not (bool(field(attendee, "refunded")) or bool(field(attendee, "cancelled")))
+    )
+    created = [_order_created(order) for order in (*placed, *unfinished)]
+    return ListingInsight(
+        status=status,
+        placed_orders=len(placed),
+        attendees=attendees,
+        unfinished_orders=len(unfinished),
+        newest_order_at=max(created, default=None),
+    )
+
+
+def _order_created(order: dict[str, Any]) -> datetime:
+    """When Eventbrite says an order was created, as an aware datetime.
+
+    Raises:
+        EventbriteError: The order's ``created`` is not a timestamp Eventbrite sends.
+    """
+    created = parse_datetime(str(field(order, "created")))
+    if created is None or created.tzinfo is None:
+        raise EventbriteError(f"Unreadable order time: {order.get('created')!r}"[:300])
+    return created

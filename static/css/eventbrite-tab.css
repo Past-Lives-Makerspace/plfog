@@ -158,3 +158,34 @@
     color: var(--hub-text-muted);
     font-size: 0.875rem;
 }
+
+/* Sales on Eventbrite (#1438): Eventbrite's status, newest order and last check as label and value
+   rows, then the report standard's tiles (reports.css) for the counts. */
+.pl-eb-facts {
+    margin: 0;
+    display: grid;
+    gap: 0.5rem;
+}
+.pl-eb-facts__row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 1rem;
+    font-size: 0.9375rem;
+}
+.pl-eb-facts__row dt {
+    min-width: 10rem;
+    color: var(--hub-text-muted);
+}
+.pl-eb-facts__row dd {
+    margin: 0;
+    color: var(--hub-text);
+    font-weight: 600;
+}
+.pl-eb-insight { margin-top: 1.5rem; }
+/* On a phone each fact stacks, label over value, and an odd last tile takes the whole row. */
+@media (max-width: 639px) {
+    .pl-eb-facts__row { display: grid; gap: 0.125rem; }
+    .pl-eb-facts__row dt { min-width: 0; font-size: 0.875rem; }
+    .pl-eb-insight .pl-report-tile:last-child:nth-child(odd) { grid-column: 1 / -1; }
+}

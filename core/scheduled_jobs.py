@@ -385,6 +385,18 @@ SCHEDULED_JOBS: list[ScheduledJob] = [
         cadence=Cadence.ALWAYS,
     ),
     ScheduledJob(
+        key="check_eventbrite_listings",
+        name="Eventbrite listing check",
+        description=(
+            "Reads each class listed on Eventbrite: its status there, placed orders, attendees and "
+            "unfinished checkouts, for the class's Eventbrite tab. Alerts the Webmasters once when a "
+            "listing plfog published turns back to a draft. Never changes a listing."
+        ),
+        command="check_eventbrite_listings",
+        schedule_label="Daily ~6 AM",
+        cadence=Cadence.DAILY,
+    ),
+    ScheduledJob(
         key="sync_discord_guild_roles",
         name="Sync Discord guild roles",
         description=(

@@ -1,0 +1,10 @@
+bump = "minor"
+audience = ["instructors", "admins"]
+date = "2026-12-04"
+title = "See how your class is selling on Eventbrite"
+guidance = "none"
+changes = [
+  "The Eventbrite tab on a class now shows its listing status on Eventbrite, placed orders, attendees and unfinished checkouts.",
+  "Unfinished checkouts count people who started to buy a ticket and left before paying.",
+  "plfog reads these numbers from Eventbrite once a day, and tells the Webmasters if Eventbrite turns a listed class back into a draft.",
+]

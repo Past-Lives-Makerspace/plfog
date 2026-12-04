@@ -1047,6 +1047,47 @@ def send_eventbrite_shared_email_alert(registration: "Registration", email: str)
     )
 
 
+def send_eventbrite_listing_down_alert(offering: ClassOffering) -> None:
+    """Tell the Webmasters that a class plfog published on Eventbrite reads as a draft there now (#1438).
+
+    Rides ``automation.failed``, the Webmasters' alert, as the daily Eventbrite check found it:
+    bell and push first, then the email, the two passes :func:`core.scheduled_jobs.alert_webmasters`
+    uses so a failing email never costs the bell. The caller alerts only on the change to draft,
+    so this goes once per takedown; the period (the class and the Pacific day) keeps a retry the
+    same day from repeating it. Raises when an emit raises, so the caller keeps the old status
+    and tries again on the next read.
+    """
+    from core.events.channels import Message
+    from core.events.emit import emit
+    from core.events.registry import AUTOMATION_FAILED, Channel
+
+    path = reverse("classes:teach_class_eventbrite", kwargs={"pk": offering.pk})
+    link = _absolute_url(path)
+    title = f"{offering.title} is no longer live on Eventbrite"
+    body = (
+        "Eventbrite shows this class's listing as a draft, so nobody can buy a ticket there. "
+        "plfog had published it, so it was unpublished or taken down on Eventbrite. "
+        "plfog never publishes it again."
+    )
+    email = Message(
+        title=title, body=f"{body}\n\nSee the class's Eventbrite tab: {link}", url=link, trigger_kind=AUTOMATION_FAILED
+    )
+    period = f"{AUTOMATION_FAILED}:eventbrite-down:{offering.pk}:{timezone.localdate():%Y-%m-%d}"
+    for suppress_email, suppress_push in ((True, False), (False, True)):
+        emit(
+            AUTOMATION_FAILED,
+            context={},
+            target=offering,
+            title=title,
+            body=body,
+            url=path,
+            period=period,
+            messages={Channel.EMAIL: email},
+            suppress_email=suppress_email,
+            suppress_push=suppress_push,
+        )
+
+
 def eventbrite_rules_failed_email(offering: "ClassOffering", problems: "Sequence[object]") -> tuple[str, str]:
     """The subject and body of :func:`send_eventbrite_rules_failed`; the email gallery renders it too.
 

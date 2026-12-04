@@ -2,11 +2,12 @@
 {% load static classes_tags %}
 
 {% block extra_head %}
+<link rel="stylesheet" href="{% static 'css/reports.css' %}">
 <link rel="stylesheet" href="{% static 'css/eventbrite-tab.css' %}">
 {% endblock %}
 
 {% block detail_content %}
-{# The Eventbrite tab (#725): Status, then (live, site switch on) the Rules with Validate, the Fees, the Listing Settings with Submit, and Turn Off Eventbrite last. #}
+{# The Eventbrite tab (#725): Status, Sales on Eventbrite (#1438) once listed, then (live, site switch on) the Rules with Validate, the Fees, the Listing Settings with Submit, and Turn Off Eventbrite last. #}
 <section class="hub-card pl-composer__card pl-eb-tab" data-eventbrite-tab
          x-data="{ ebPassed: {% if check and not check.problems %}true{% else %}false{% endif %} }"
          @htmx:after-swap="ebPassed = !!$event.target.querySelector('[data-eventbrite-ready]')">
@@ -47,6 +48,11 @@
     {% include "components/confirm_modal.html" with confirm_id="eventbrite-unpublish" confirm_title=unpublish_title confirm_message=unpublish_message confirm_action_url=off_url confirm_button_text=unpublish_button %}
     {% endif %}
   </div>
+
+  {% if offering.eventbrite_event_id %}
+  <hr class="pl-eb-divider">
+  {% include "classes/_components/eventbrite_insight.html" %}
+  {% endif %}
 
   {% if can_act and stage != 'taken_down' %}
   {% if stage != 'listed' %}

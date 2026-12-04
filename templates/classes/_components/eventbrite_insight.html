@@ -1,0 +1,44 @@
+{# The Eventbrite tab's Sales on Eventbrite (#1438): what the daily check read of the listing. Expects offering and stage. #}
+<div class="pl-eb-section" data-eventbrite-insight>
+  <h4 class="pl-eb-section__title">Sales on Eventbrite</h4>
+  {% if offering.eventbrite_checked_at %}
+  <dl class="pl-eb-facts">
+    <div class="pl-eb-facts__row"><dt>Eventbrite status</dt><dd><span class="pl-lifecycle-badge {% if offering.eventbrite_listing_down or offering.eventbrite_status == 'canceled' %}pl-lifecycle-badge--cancelled{% elif offering.eventbrite_status == 'live' or offering.eventbrite_status == 'started' %}pl-lifecycle-badge--upcoming{% elif offering.eventbrite_status == 'draft' %}pl-lifecycle-badge--awaiting_admin{% else %}pl-lifecycle-badge--completed{% endif %}" data-eventbrite-status="{{ offering.eventbrite_status }}">{{ offering.eventbrite_status_label }}</span></dd></div>
+    <div class="pl-eb-facts__row"><dt>Newest order</dt><dd data-eventbrite-newest>{% if offering.eventbrite_newest_order_at %}{{ offering.eventbrite_newest_order_at|date:"M j, Y, g:i A" }}{% else %}None yet{% endif %}</dd></div>
+    <div class="pl-eb-facts__row"><dt>Last checked</dt><dd data-eventbrite-checked>{{ offering.eventbrite_checked_at|date:"M j, Y, g:i A" }}</dd></div>
+  </dl>
+  {% if offering.eventbrite_listing_down and stage != 'taken_down' %}
+  <p class="pl-eb-callout pl-eb-callout--danger" data-eventbrite-down>Eventbrite shows this listing as a draft, so nobody can buy a ticket there. It was unpublished or taken down on Eventbrite.</p>
+  {% endif %}
+  <div class="pl-report pl-eb-insight">
+    <svg width="0" height="0" class="sr-only pl-report-icons" aria-hidden="true" focusable="false">
+      <symbol id="eb-i-receipt" viewBox="0 0 24 24"><path d="M5 2h14v20l-3-2-2 2-2-2-2 2-2-2-3 2z"/><path d="M9 7h6M9 11h6M9 15h4"/></symbol>
+      <symbol id="eb-i-people" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6.5 6.5-6.5s6.5 2.9 6.5 6.5"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18 13.8c2.1.8 3.5 3 3.5 5.7"/></symbol>
+      <symbol id="eb-i-cart" viewBox="0 0 24 24"><circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/><path d="M2 3h3l2.6 12.4a2 2 0 0 0 2 1.6h8.2a2 2 0 0 0 2-1.6L21 7H6"/></symbol>
+    </svg>
+    <div class="pl-report-tiles">
+      <div class="hub-card pl-report-tile pl-report-tile--3" data-tile="placed">
+        <span class="pl-report-tile__icon"><svg class="pl-report-ico" aria-hidden="true"><use href="#eb-i-receipt"/></svg></span>
+        <span class="pl-report-tile__label">Placed orders</span>
+        <span class="pl-report-tile__value" data-total="placed">{{ offering.eventbrite_placed_orders }}</span>
+      </div>
+      <div class="hub-card pl-report-tile pl-report-tile--2" data-tile="attendees">
+        <span class="pl-report-tile__icon"><svg class="pl-report-ico" aria-hidden="true"><use href="#eb-i-people"/></svg></span>
+        <span class="pl-report-tile__label">Attendees</span>
+        <span class="pl-report-tile__value" data-total="attendees">{{ offering.eventbrite_attendees }}</span>
+      </div>
+      <div class="hub-card pl-report-tile pl-report-tile--5" data-tile="unfinished">
+        <span class="pl-report-tile__icon"><svg class="pl-report-ico" aria-hidden="true"><use href="#eb-i-cart"/></svg></span>
+        <span class="pl-report-tile__label">Unfinished checkouts</span>
+        <span class="pl-report-tile__value" data-total="unfinished">{{ offering.eventbrite_unfinished_orders }}</span>
+        <span class="pl-report-tile__note">Started checkout and left</span>
+      </div>
+    </div>
+  </div>
+  {% else %}
+  <p class="pl-eb-section__lead" data-eventbrite-unchecked>Not checked yet. plfog reads this listing from Eventbrite once a day.</p>
+  {% endif %}
+  {% if offering.eventbrite_published and not offering.eventbrite_event_url %}
+  <p class="pl-eb-block"><a class="pl-eb-status__link" href="{{ offering.eventbrite_listing_url }}" target="_blank" rel="noopener" data-eventbrite-listing-link>Open the Listing on Eventbrite <span aria-hidden="true">&#8599;</span></a></p>
+  {% endif %}
+</div>
