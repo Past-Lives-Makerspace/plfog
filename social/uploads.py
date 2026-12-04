@@ -19,10 +19,21 @@ from django.conf import settings
 from django.utils import timezone
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+    from typing import IO
+
     from social.models import Asset
 
 #: How long a signed upload form stays valid. Long enough for a 300 MB video on slow Wi-Fi.
 UPLOAD_EXPIRES_SECONDS = 60 * 60
+
+#: How long a signed link to view or download a file stays valid. Short, because the bucket is
+#: private: a link copied out of the page stops working soon after. A download goes through
+#: ``social:download``, which signs a fresh one on every press.
+VIEW_EXPIRES_SECONDS = 15 * 60
+
+#: The largest post Download All zips in the web process; a bigger one (long videos) downloads file by file.
+MAX_ZIP_BYTES = 200 * 1000 * 1000
 
 
 class SocialStorageNotConfigured(RuntimeError):
@@ -126,3 +137,55 @@ def confirm(asset: Asset) -> None:
         raise UploadMismatch(f"{asset} arrived as {head['ContentLength']} bytes; {asset.size_bytes} were declared.")
     asset.uploaded_at = timezone.now()
     asset.save(update_fields=["uploaded_at"])
+
+
+def view_urls(assets: Iterable[Asset]) -> dict[int, str]:
+    """A short-lived signed link to show each file in the page, by asset pk, all signed with one client.
+
+    Never a public URL: the bucket is private (see the module's docstring).
+
+    Raises:
+        SocialStorageNotConfigured: The private bucket or an R2 key is blank.
+    """
+    signer = client()
+    bucket = bucket_name()
+    return {
+        asset.pk: signer.generate_presigned_url(
+            "get_object", Params={"Bucket": bucket, "Key": asset.key}, ExpiresIn=VIEW_EXPIRES_SECONDS
+        )
+        for asset in assets
+    }
+
+
+def view_url(asset: Asset, *, download: bool = False) -> str:
+    """A short-lived signed link to one file; with ``download``, the bucket sends it as an attachment
+    named :attr:`Asset.download_name`, so the browser saves it rather than showing it.
+
+    Raises:
+        SocialStorageNotConfigured: The private bucket or an R2 key is blank.
+    """
+    params = {"Bucket": bucket_name(), "Key": asset.key}
+    if download:
+        params["ResponseContentDisposition"] = f'attachment; filename="{asset.download_name}"'
+    url: str = client().generate_presigned_url("get_object", Params=params, ExpiresIn=VIEW_EXPIRES_SECONDS)
+    return url
+
+
+def write_zip(assets: Iterable[Asset], into: IO[bytes]) -> None:
+    """Write every file into one zip, in carousel order, each under its :attr:`Asset.download_name`.
+
+    Stored, not compressed: photos and videos are compressed already.
+
+    Raises:
+        SocialStorageNotConfigured: The private bucket or an R2 key is blank.
+    """
+    import shutil
+    import zipfile
+
+    reader = client()
+    bucket = bucket_name()
+    with zipfile.ZipFile(into, "w", compression=zipfile.ZIP_STORED) as archive:
+        for asset in assets:
+            body = reader.get_object(Bucket=bucket, Key=asset.key)["Body"]
+            with archive.open(asset.download_name, "w", force_zip64=True) as entry:
+                shutil.copyfileobj(body, entry)

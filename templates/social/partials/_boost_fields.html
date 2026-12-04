@@ -1,0 +1,16 @@
+{% comment %}
+The boost's three fields (#1457 part 3): budget in dollars, first and last day, each optional. Only ever
+rendered on a manager's page (the Inbox's Schedule and the post page's Boost panel): no member-facing
+page includes it. Params: form (social.forms.BoostForm), id_prefix (keeps ids unique on the Inbox).
+{% endcomment %}
+<div class="pl-social-boost-grid">
+    <label class="pl-form-label" for="pl-boost-budget-{{ id_prefix }}">Budget ($)
+        <input type="number" id="pl-boost-budget-{{ id_prefix }}" name="boost_budget" step="0.01" min="0" inputmode="decimal" value="{{ form.boost_budget.value|default_if_none:'' }}">
+    </label>
+    <label class="pl-form-label" for="pl-boost-from-{{ id_prefix }}">From
+        <input type="date" id="pl-boost-from-{{ id_prefix }}" name="boost_starts_on" value="{{ form.boost_starts_on.value|date:'Y-m-d' }}">
+    </label>
+    <label class="pl-form-label" for="pl-boost-until-{{ id_prefix }}">Until
+        <input type="date" id="pl-boost-until-{{ id_prefix }}" name="boost_ends_on" value="{{ form.boost_ends_on.value|date:'Y-m-d' }}">
+    </label>
+</div>

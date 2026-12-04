@@ -1,0 +1,55 @@
+"""The Social Media tab's row of tabs (#1457, part 3): who sees which, in one place for every page."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
+
+from django.urls import reverse
+
+from hub.view_as import has_social_archive_access, has_social_calendar_access, has_social_manager_access
+
+if TYPE_CHECKING:
+    from django.http import HttpRequest
+
+
+@dataclass(frozen=True)
+class Tab:
+    """One tab: its key (``data-social-tab``), its label and where it goes."""
+
+    key: str
+    label: str
+    url_name: str
+
+    @property
+    def url(self) -> str:
+        return reverse(self.url_name)
+
+
+SUBMIT = Tab("submit", "Submit a Post", "social:submit")
+INBOX = Tab("inbox", "Inbox", "social:inbox")
+CALENDAR = Tab("calendar", "Content Calendar", "social:calendar")
+ARCHIVE = Tab("archive", "Archive", "social:archive")
+
+
+#: Past Lives' Instagram account, named on every preview card.
+INSTAGRAM_HANDLE = "pastlivesmakerspace"
+
+
+def social_tabs(request: HttpRequest, current: str) -> dict[str, Any]:
+    """The tabs this viewer sees, which is open, and the account the preview cards name, for every page.
+
+    Read by ``social/partials/_top.html`` and ``social/partials/_post_card.html``.
+
+    Submit a Post is every member's (its own gate decides who reaches it); Inbox is the Social
+    Media Managers' and admins'; Content Calendar is every member's, read only, and the team's;
+    Archive is the team's and the Archive Viewers'. A viewer with one tab gets no row at all.
+    """
+    tabs = [SUBMIT]
+    if has_social_manager_access(request):
+        tabs.append(INBOX)
+    if has_social_calendar_access(request):
+        tabs.append(CALENDAR)
+    if has_social_archive_access(request):
+        tabs.append(ARCHIVE)
+    return {"tab": current, "tabs": tabs if len(tabs) > 1 else [], "instagram_handle": INSTAGRAM_HANDLE}

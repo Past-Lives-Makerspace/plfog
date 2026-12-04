@@ -1738,6 +1738,16 @@ class MemberCapabilitiesForm(forms.Form):
         label=AdminCapability.Capability.FULL_TOUR_GUIDE.label,
         help_text=AdminCapability.DESCRIPTIONS[AdminCapability.Capability.FULL_TOUR_GUIDE],
     )
+    cap_social_media_manager = forms.BooleanField(
+        required=False,
+        label=AdminCapability.Capability.SOCIAL_MEDIA_MANAGER.label,
+        help_text=AdminCapability.DESCRIPTIONS[AdminCapability.Capability.SOCIAL_MEDIA_MANAGER],
+    )
+    cap_social_archive_viewer = forms.BooleanField(
+        required=False,
+        label=AdminCapability.Capability.SOCIAL_ARCHIVE_VIEWER.label,
+        help_text=AdminCapability.DESCRIPTIONS[AdminCapability.Capability.SOCIAL_ARCHIVE_VIEWER],
+    )
 
     # Field name → the capability it grants. The single source of truth both
     # ``initial_for`` and ``selected`` read, so the two never drift.
@@ -1754,6 +1764,8 @@ class MemberCapabilitiesForm(forms.Form):
         "cap_webmaster": AdminCapability.Capability.WEBMASTER,
         "cap_tour_guide": AdminCapability.Capability.TOUR_GUIDE,
         "cap_full_tour_guide": AdminCapability.Capability.FULL_TOUR_GUIDE,
+        "cap_social_media_manager": AdminCapability.Capability.SOCIAL_MEDIA_MANAGER,
+        "cap_social_archive_viewer": AdminCapability.Capability.SOCIAL_ARCHIVE_VIEWER,
     }
 
     @classmethod

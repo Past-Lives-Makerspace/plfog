@@ -347,3 +347,414 @@
     display: inline-flex;
     gap: 0.25rem;
 }
+
+/* ── The team's tabs (#1457 part 3): Inbox, Content Calendar, a post, Archive ── */
+
+.pl-social-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
+    margin: 1.25rem 0 1rem;
+}
+
+.pl-social-toolbar__title {
+    margin: 0;
+    font-size: 1.0625rem;
+    color: var(--hub-text);
+}
+
+.pl-social-toolbar__link {
+    font-size: 0.875rem;
+    color: var(--hub-text-muted);
+}
+
+.pl-social-empty {
+    margin: 1.5rem 0;
+}
+
+/* One preview card per column, as many columns as fit. */
+.pl-social-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+    gap: 1.5rem;
+    align-items: start;
+}
+
+.pl-social-item {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    min-width: 0;
+}
+
+.pl-social-item__meta {
+    margin: 0;
+    font-size: 0.875rem;
+    color: var(--hub-text-muted);
+}
+
+.pl-social-item__meta strong {
+    color: var(--hub-text);
+}
+
+.pl-social-item__actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
+.pl-social-schedule .pl-form-label {
+    display: block;
+    margin-bottom: 0.25rem;
+}
+
+.pl-social-schedule__row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    align-items: center;
+}
+
+.pl-social-schedule__row input[type="date"] {
+    flex: 1 1 10rem;
+    min-width: 0;
+}
+
+.pl-social-edit summary {
+    cursor: pointer;
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: var(--hub-text);
+}
+
+.pl-social-edit[open] summary {
+    margin-bottom: 0.75rem;
+}
+
+/* The preview card's slides: a video gets its controls back. */
+.pl-ig__slide video[controls] {
+    background: #000;
+}
+
+/* Content Calendar: thumbnails on each day of the shared month grid. */
+.pl-social-month .pl-calendar-grid__day {
+    height: auto;
+    min-height: 112px;
+}
+
+.pl-social-month__posts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+
+.pl-social-thumb {
+    display: block;
+    width: 44px;
+    height: 55px;
+    flex: none;
+    overflow: hidden;
+    border-radius: 4px;
+    background: var(--hub-border);
+    outline-offset: 1px;
+}
+
+.pl-social-thumb img,
+.pl-social-thumb video {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.pl-social-thumb__none {
+    display: grid;
+    place-items: center;
+    height: 100%;
+    font-size: 0.75rem;
+    color: var(--hub-text-muted);
+}
+
+/* A post whose day has passed and is not marked posted. */
+.pl-social-thumb--late {
+    outline: 2px solid var(--hub-danger-text);
+}
+
+.pl-social-late {
+    color: var(--hub-danger-text);
+    font-weight: 600;
+}
+
+.pl-social-thumb--sm {
+    width: 40px;
+    height: 50px;
+}
+
+.pl-social-list__title {
+    margin-top: 1.75rem;
+}
+
+.pl-social-list {
+    list-style: none;
+    margin: 0.75rem 0 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+}
+
+.pl-social-list__row {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.5rem 0.75rem;
+    border-radius: 6px;
+    background: var(--hub-surface);
+}
+
+.pl-social-list__text {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.125rem;
+}
+
+.pl-social-list__day {
+    font-weight: 600;
+    color: var(--hub-text);
+}
+
+.pl-social-list__caption {
+    font-size: 0.875rem;
+    color: var(--hub-text-muted);
+    overflow-wrap: anywhere;
+}
+
+/* A post: the card beside what the person posting it needs. */
+.pl-social-back {
+    margin: 1rem 0;
+    font-size: 0.875rem;
+}
+
+.pl-social-post {
+    display: grid;
+    grid-template-columns: 340px minmax(0, 1fr);
+    gap: 1.5rem 2rem;
+    align-items: start;
+}
+
+@media (max-width: 860px) {
+    .pl-social-post {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+.pl-social-post__side {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    min-width: 0;
+}
+
+.pl-social-status {
+    margin: 0;
+    font-size: 1rem;
+    font-weight: 600;
+    color: var(--hub-text);
+}
+
+.pl-social-panel {
+    padding: 1rem;
+    border-radius: 8px;
+    background: var(--hub-surface);
+}
+
+.pl-social-panel__title {
+    margin: 0 0 0.75rem;
+    font-size: 0.9375rem;
+    color: var(--hub-text);
+}
+
+.pl-social-panel__lead {
+    margin: -0.25rem 0 0.75rem;
+    font-size: 0.875rem;
+}
+
+.pl-social-files-list {
+    margin: 0 0 0.75rem;
+    padding-left: 1.5rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+}
+
+.pl-social-files-list li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 0.75rem;
+}
+
+.pl-social-files-list__name {
+    flex: 1 1 10rem;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    color: var(--hub-text);
+}
+
+.pl-social-files-list__size {
+    font-size: 0.8125rem;
+    color: var(--hub-text-muted);
+}
+
+.pl-social-copy__text {
+    width: 100%;
+    margin-bottom: 0.75rem;
+    resize: vertical;
+}
+
+.pl-social-month-group + .pl-social-month-group {
+    margin-top: 2rem;
+}
+
+/* The team's marks on the Content Calendar: a boosted post's badge, and the day a dragged post is over. */
+.pl-social-month__post {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+}
+
+.pl-social-boost {
+    display: inline-block;
+    padding: 1px 5px;
+    border-radius: 999px;
+    background: var(--color-tuscan-yellow);
+    color: #1a1a2e;
+    font-size: 0.6875rem;
+    font-weight: 700;
+    line-height: 1.4;
+    white-space: nowrap;
+}
+
+.pl-social-day--over {
+    outline: 2px dashed var(--color-tuscan-yellow);
+    outline-offset: -2px;
+}
+
+.pl-social-thumb[draggable="true"] {
+    cursor: grab;
+}
+
+.pl-social-boost-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
+    gap: 0.5rem 0.75rem;
+    margin-bottom: 0.75rem;
+}
+
+.pl-social-boost-grid input {
+    display: block;
+    width: 100%;
+    margin-top: 0.25rem;
+}
+
+.pl-social-boost-fields {
+    margin-top: 0.75rem;
+}
+
+/* A post already shared: still on its day, dimmed, with a check. */
+.pl-social-thumb--posted {
+    position: relative;
+    opacity: 0.7;
+}
+
+.pl-social-thumb--posted::after {
+    content: "\2713";
+    position: absolute;
+    right: 2px;
+    bottom: 2px;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: var(--hub-success-text, #3fae6b);
+    color: #fff;
+    font-size: 11px;
+    line-height: 16px;
+    text-align: center;
+}
+
+.pl-social-posted {
+    font-weight: 600;
+    color: var(--hub-text-muted);
+}
+
+/* A submitter's change waiting for the team: the badge, and current beside proposed on the post page. */
+.pl-social-change-badge {
+    display: inline-block;
+    align-self: flex-start;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: var(--hub-danger-text);
+    color: #fff;
+    font-size: 0.6875rem;
+    font-weight: 700;
+    line-height: 1.4;
+    white-space: nowrap;
+    text-decoration: none;
+}
+
+.pl-social-change,
+.pl-social-requests,
+.pl-social-mine {
+    margin: 1.25rem 0;
+}
+
+.pl-social-change__sides {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 1rem;
+}
+
+.pl-social-change__label {
+    margin: 0 0 0.5rem;
+    font-size: 0.8125rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--hub-text-muted);
+}
+
+.pl-social-change__files {
+    list-style: none;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin: 0 0 0.5rem;
+    padding: 0;
+}
+
+.pl-social-change__caption {
+    margin: 0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    color: var(--hub-text);
+}
+
+.pl-social-change__decide {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 1rem;
+    margin-top: 1rem;
+}
+
+.pl-social-change__decline {
+    flex: 1 1 18rem;
+}
+
+.pl-social-mine {
+    margin-top: 2rem;
+}
