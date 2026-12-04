@@ -5,7 +5,7 @@ from django.db import migrations
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("membership", "0303_full_tour_guide"),
+        ("membership", "0304_waiting_digest_lines_repeat"),
         ("membership", "0304_delete_meeting_children_and_communityeventdraft"),
     ]
 
