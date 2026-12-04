@@ -65,6 +65,7 @@ from tours.booking import (
     TRADE_REFUSALS,
     GiveRefusedError,
     NotYourTradeError,
+    add_tour,
     TourBookingError,
     TourLockedError,
     TradeRefusedError,
@@ -81,6 +82,7 @@ from tours.booking import (
     withdraw_trade,
 )
 from tours.forms import (
+    AddTourForm,
     FacilityTourSettingsForm,
     StaffRescheduleForm,
     StaffTourMessageForm,
@@ -1062,6 +1064,29 @@ def tour_booking_trade(request: HttpRequest, pk: int) -> HttpResponse:
         f"We offered {booking.visitor_name}'s tour to {guide_first_name(to)}. It stays yours until they accept.",
     )
     return _done(request)
+
+
+@tour_guide_access_required
+def tour_add(request: HttpRequest) -> HttpResponse:
+    """Add a Tour (#1451): a Tour Guide of either tier puts a tour in by hand; an admin may pick any guide.
+
+    Save adds it (:func:`tours.booking.add_tour`) and returns to Upcoming with a toast; a refused form
+    comes back with its errors.
+    """
+    viewer = _viewer(request)
+    form = AddTourForm(request.POST or None, viewer=viewer, is_admin=_is_admin(request))
+    if request.method == "POST" and form.is_valid():
+        data = form.cleaned_data
+        booking = add_tour(
+            form.visitor(),
+            guide=data["tour_guide"],
+            starts_at=data["starts_at"],
+            party_size=data["party_size"],
+            actor=cast("User", request.user),
+        )
+        messages.success(request, f"Added {booking.visitor_name}'s tour on {when_label(booking.starts_at)}.")
+        return redirect("tours:upcoming")
+    return render(request, "tours/add.html", {"form": form, **_setup(request)})
 
 
 @tour_guide_access_required

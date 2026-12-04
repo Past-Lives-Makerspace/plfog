@@ -40,7 +40,7 @@ from django.views.decorators.cache import never_cache
 
 from core.abuse_limits import client_rate_key, record_keyed_attempt
 from tours import kiosk
-from tours.booking import ALREADY_BOOKED_MESSAGE, TourLockedError, WalkIn, check_in_tour, walk_in_tour
+from tours.booking import ALREADY_BOOKED_MESSAGE, TourLockedError, check_in_tour, walk_in_tour
 from tours.forms import WalkInForm
 from tours.models import FacilityTourSettings, TourBooking
 from tours.notify import guide_first_name, when_label
@@ -211,9 +211,7 @@ def walk_in(request: HttpRequest) -> HttpResponse:
             logger.warning("Tour kiosk walk in rate limited (%s)", reason)
             limited = True
         elif form.is_valid():
-            data = form.cleaned_data
-            walk_in = WalkIn(data["name"], data["preferred_name"], data["email"], data["phone"], data["notes"])
-            booking = walk_in_tour(walk_in, guide=data["guide"])
+            booking = walk_in_tour(form.visitor(), guide=form.cleaned_data["guide"])
             return _result(request, {"kind": "welcome", "booking": booking.pk})
     return _render(
         request,

@@ -1,0 +1,39 @@
+{% extends "hub/base.html" %}
+{% load static %}
+{% block title %}Tours: Add a Tour{% endblock %}
+{% block extra_head %}
+<link rel="stylesheet" href="{% static 'css/tours.css' %}">
+<link rel="stylesheet" href="{% static 'css/permission-setup.css' %}">
+{% endblock %}
+{% block content %}
+{% comment %}
+Add a Tour (#1451, tours.views.tour_add): a Tour Guide puts a tour in by hand, from Upcoming's + Add a Tour. The
+walk in's fields worded for the guide, then Date, Start time and How many people; an admin also picks the Guide.
+Save adds it with source added and lands on Upcoming with a toast. Every field is components/form_field.html.
+Context: form (tours.forms.AddTourForm), and _page_top's (tours.views._setup).
+{% endcomment %}
+{% include "tours/partials/_page_top.html" with tab="add" %}
+<div class="hub-card pl-tours-add" data-tours-add-page>
+  <h2 class="pl-tours-add__title">Add a Tour</h2>
+  <p class="hub-text-muted pl-tours-add__lead">For a tour nobody booked online: friends, family, or someone you are showing around. It goes on Upcoming like any booking.</p>
+  <form method="post" action="{% url 'tours:add' %}" autocomplete="off" novalidate data-tours-add-form data-pl-busy-submit>
+    {% csrf_token %}
+    {% if form.non_field_errors %}<div class="pl-form-error" role="alert">{{ form.non_field_errors|join:" " }}</div>{% endif %}
+    <div class="pl-tours-add__grid">
+      {% include "components/form_field.html" with field=form.name %}
+      {% include "components/form_field.html" with field=form.preferred_name %}
+      {% include "components/form_field.html" with field=form.email %}
+      {% include "components/form_field.html" with field=form.phone %}
+      <div class="pl-tours-add__wide">{% include "components/form_field.html" with field=form.notes %}</div>
+    </div>
+    <div class="pl-tours-add__grid pl-tours-add__grid--when">
+      {% include "components/form_field.html" with field=form.day %}
+      {% include "components/form_field.html" with field=form.start_time %}
+      {% include "components/form_field.html" with field=form.party_size %}
+      {% if form.guide %}<div class="pl-tours-add__wide" data-tours-add-guide>{% include "components/form_field.html" with field=form.guide %}</div>{% endif %}
+    </div>
+    <button type="submit" class="pl-btn pl-btn--primary pl-btn--spaced" data-pl-busy="hold" data-tours-add-save>Save</button>
+  </form>
+</div>
+{% include "components/busy_submit.html" %}
+{% endblock %}

@@ -389,6 +389,46 @@ def walk_in_tour(walk_in: WalkIn, *, guide: Member | None, now: datetime | None 
     return booking
 
 
+def add_tour(visitor: WalkIn, *, guide: Member, starts_at: datetime, party_size: int, actor: User) -> TourBooking:
+    """Add a Tour (#1451): a Tour Guide (or an admin, for any guide) puts a tour in by hand.
+
+    Booked at once with source ``added``, for Tour Settings' default length; no hours, seats or
+    notice gate it. Once it commits the visitor gets the usual confirmed email with its calendar
+    invite when they gave an email (a blank address is skipped), the guide hears "New tour booked"
+    unless they added it themself, and the Google Calendar seam runs as for any booking. The booking
+    links to the account its email belongs to, as a website booking does.
+    """
+    email = visitor.email.strip()
+    with transaction.atomic():
+        booking = TourBooking.objects.create(
+            guide=guide,
+            starts_at=starts_at,
+            ends_at=starts_at + timedelta(minutes=FacilityTourSettings.load().default_tour_minutes),
+            party_size=party_size,
+            visitor_name=visitor.name.strip(),
+            visitor_preferred_name=visitor.preferred_name.strip(),
+            visitor_email=email,
+            visitor_phone=visitor.phone.strip(),
+            guest_notes=visitor.notes.strip(),
+            user=find_user_for_email(email),
+            status=TourBooking.Status.BOOKED,
+            source=TourBooking.Source.ADDED,
+        )
+        from tours import notify
+
+        def announce() -> None:
+            notify.send_visitor_email(booking, signals.BOOKED)
+            if guide.user_id != actor.pk:
+                notify.tell_guide_booked(booking, guide)
+
+        def seam() -> None:
+            signals.tour_booking_changed.send(sender=TourBooking, booking=booking, change=signals.BOOKED)
+
+        transaction.on_commit(announce, robust=True)
+        transaction.on_commit(seam, robust=True)
+    return booking
+
+
 def give_tour(booking: TourBooking, *, guide: Member, now: datetime | None = None) -> TourBooking:
     """I'm Giving This Tour (#1451): a Tour Guide of either tier becomes the guide of a tour that has none.
 
