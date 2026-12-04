@@ -5,7 +5,7 @@
 Starts Fog Bot's reaction listener (:mod:`core.discord_gateway`) on a daemon thread, then runs
 ``db_worker --no-reload`` on the main thread, which keeps its own SIGTERM handling, so a
 redeploy still stops the queue cleanly and the thread goes with the process. A blank bot token
-(unset, or staging) starts only the queue. The Render worker's Docker command becomes this one
+(unset) starts only the queue. The Render worker's Docker command becomes this one
 only after it is deployed: before, an unknown command would stop the queue.
 """
 

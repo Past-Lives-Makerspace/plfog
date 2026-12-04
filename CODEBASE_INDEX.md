@@ -209,5 +209,4 @@ A member-facing fragment also names its `audience` list, its `feature` and its `
 ## Deployment
 
 - **Production**: Render.com (`DATABASE_URL` points to PostgreSQL)
-- **Staging**: Hetzner VPS at `staging.pastlives.space` and `classes.staging.pastlives.space`, a contained clone of production that tracks `main` (`deploy/staging/README.md`)
 - **Local**: SQLite (default when `DATABASE_URL` unset); the canonical dev stack is `docker compose up -d` from the primary checkout (see `/spin-up`)

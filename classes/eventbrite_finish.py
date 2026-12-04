@@ -82,8 +82,7 @@ def resend_unsent_finish_emails(limit: int) -> ResendResult:
 
     Each address is tried at most ``MAX_FINISH_ATTEMPTS`` times per class, counted from the
     FAILED rows on the email log (its address, the event key and the class's subject; the log
-    has no registration link, so a buyer's seats in one class share the count). A SUPPRESSED
-    row means the environment withheld it (staging), and retrying cannot change that. Newest
+    has no registration link, so a buyer's seats in one class share the count). Newest
     seats go first and capped ones are skipped before they count, so they never crowd out a
     new seat. Reaching the cap logs a warning, once.
     """
@@ -107,8 +106,6 @@ def resend_unsent_finish_emails(limit: int) -> ResendResult:
         log = TransactionalEmailLog.objects.filter(
             trigger_kind=FINISH_EVENT, to_email=to, subject=eventbrite_finish_subject(registration.class_offering)
         )
-        if log.filter(status=TransactionalEmailLog.Status.SUPPRESSED).exists():
-            continue
         failures = log.filter(status=TransactionalEmailLog.Status.FAILED)
         if failures.count() >= MAX_FINISH_ATTEMPTS:
             continue

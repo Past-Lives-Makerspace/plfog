@@ -1,0 +1,26 @@
+{% comment %}
+The changelog's entries and its Newer and Older buttons (#709), served by core.views.changelog_pages (#1436) and
+loaded into an includes/_changelog_pages.html container on first open; static/js/changelog.js pages them five at a
+time. Hidden entries use the hidden attribute, never an inline display.
+{% endcomment %}
+{% load hub_tags %}
+{% for entry in changelog %}
+<div class="changelog-entry" data-changelog-entry{% if entry.slug %} id="changelog-{{ entry.slug }}"{% endif %}>
+    <div class="changelog-entry__header">
+        {# Only swept history carries a version number; a changelog.d/ entry has a date and no number. #}
+        {% if entry.version %}<span class="changelog-entry__version">v{{ entry.version }}</span>{% endif %}
+        <span class="changelog-entry__date">{{ entry.date|changelog_date }}</span>
+    </div>
+    <h3 class="changelog-entry__title">{{ entry.title }}</h3>
+    <ul class="changelog-entry__list">
+        {% for change in entry.changes %}
+        <li>{{ change }}</li>
+        {% endfor %}
+    </ul>
+</div>
+{% endfor %}
+<nav class="changelog-pages__nav" aria-label="Changelog pages">
+    <button type="button" class="changelog-pages__button" data-changelog-newer>Newer</button>
+    <span class="changelog-pages__label" data-changelog-label></span>
+    <button type="button" class="changelog-pages__button" data-changelog-older>Older</button>
+</nav>

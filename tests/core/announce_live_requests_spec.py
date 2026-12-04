@@ -285,9 +285,11 @@ def describe_the_changelog_modal():
         slugged = [entry for entry in CHANGELOG if "slug" in entry]
 
         body = client.get("/feedback/").content.decode()
+        # The entries load from changelog_pages when the changelog opens (#1436).
+        entries = client.get("/changelog/").content.decode()
 
         assert slugged, "the repo has at least this PR's own fragment"
-        assert f'id="changelog-{slugged[0]["slug"]}"' in body
+        assert f'id="changelog-{slugged[0]["slug"]}"' in entries
         # Since #709 a member's hub page opens the link in the Spotlight's Expanded panel.
         assert "location.hash.indexOf('#changelog-')" in body
         assert "plShowEntry(location.hash.slice(1))" in body

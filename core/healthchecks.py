@@ -12,7 +12,7 @@ Render runs a cron command without a shell, so ``cmd && curl ...`` cannot work t
 ping has to come from inside Python.
 
 ``settings.HEALTHCHECKS_PING_URL`` is set on each Render cron service separately (one check per
-cron). Blank, the default and always on staging, makes this do nothing. A ping that fails
+cron). Blank, the default, makes this do nothing. A ping that fails
 (network, timeout, non-2xx) is logged as a warning and never changes the run's outcome.
 """
 

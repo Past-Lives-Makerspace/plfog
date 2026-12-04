@@ -36,10 +36,6 @@ def describe_is_configured():
         settings.GOOGLE_OAUTH_CLIENT_SECRET = ""
         assert not google.is_configured()
 
-    def it_stays_dark_on_staging(settings):
-        settings.IS_STAGING = True
-        assert not google.is_configured()
-
 
 def describe_authorize_url():
     def it_asks_for_offline_access_with_the_two_scopes_and_the_members_callback():

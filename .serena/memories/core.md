@@ -23,7 +23,6 @@ Django 5 app for Past Lives Makerspace (Portland, OR). Repo: github.com/Past-Liv
 ## Environments
 
 - **Production**: Render.com (PostgreSQL via DATABASE_URL)
-- **QA/Staging**: Hetzner VPS (`pastlives.plaza.codes`)
 - **Local**: WSL2, SQLite by default
 
 ## Related memories

@@ -189,7 +189,7 @@ class DiscordScheduledEventsClient:
         cron, not hang the request sleeping. A 429 without the flag, or with no usable or
         too-long ``Retry-After`` on any attempt, raises immediately.
         """
-        # A blank token (unset, or ENVIRONMENT=staging) never builds a request: callers
+        # A blank token (unset) never builds a request: callers
         # already check ``enabled``, and this keeps a client built any other way honest.
         if bot_disabled("scheduled events call"):
             raise DiscordEventsError("Discord bot token is blank; nothing was sent.")

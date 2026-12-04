@@ -39,7 +39,6 @@ _AVATAR = f"https://cdn.discordapp.com/avatars/{_DISCORD_ID}/hash1.png"
 @pytest.fixture(autouse=True)
 def _discord_configured(settings) -> Iterator[None]:
     settings.DISCORD_BOT_TOKEN = "bot-tok"
-    settings.IS_STAGING = False
     config = SiteConfiguration.load()
     config.discord_general_webhook_url = _GENERAL_HOOK
     config.discord_leadership_webhook_url = _LEADERSHIP_HOOK

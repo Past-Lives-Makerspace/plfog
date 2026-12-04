@@ -17,11 +17,6 @@ owns two concerns kept deliberately separate:
 Per the project's "disabled when blank" idiom (see ``MailchimpClient``), a blank
 global webhook makes the whole channel a no-op.
 
-On staging (``settings.IS_STAGING``) every resolver here answers blank and
-:func:`post_embed` refuses even a URL it is handed, because staging carries a copy of
-production's Site Settings, routes and guild webhooks: the real server's webhooks are in
-its database, and the environment variable being blank is not enough to keep it quiet.
-
 HTTP uses ``httpx`` (mocked with ``respx`` in tests) — the event spine's outbound
 HTTP layer, distinct from the legacy ``requests``-based integration clients.
 """
@@ -74,9 +69,7 @@ SITE_CONFIG_EVENT_WEBHOOKS: dict[str, str] = {
 
 
 def global_webhook() -> str:
-    """The site-wide default Discord webhook URL (blank = channel disabled; always blank on staging)."""
-    if settings.IS_STAGING:
-        return ""
+    """The site-wide default Discord webhook URL (blank = channel disabled)."""
     return (getattr(settings, "DISCORD_NOTIFY_WEBHOOK_URL", "") or "").strip()
 
 
@@ -97,10 +90,8 @@ def guild_webhook(guild: object) -> str:
         guild: The guild-like object from the event context (``context["guild"]``).
 
     Returns:
-        The guild's webhook URL, or ``""`` when disabled, blank, not a guild, or on staging.
+        The guild's webhook URL, or ``""`` when disabled, blank, or not a guild.
     """
-    if settings.IS_STAGING:
-        return ""
     if not getattr(guild, "discord_post_enabled", False):
         return ""
     return (getattr(guild, "discord_webhook_url", "") or "").strip()
@@ -124,8 +115,7 @@ def webhook_for_event(event_key: str) -> str:
     4. **Global webhook** (``settings.DISCORD_NOTIFY_WEBHOOK_URL``).
 
     A blank result means Discord is disabled for this event (the adapter treats it
-    as a no-op). Staging is blank before any of the four, so a copied production route
-    or Site Settings pin never wins there.
+    as a no-op).
 
     Args:
         event_key: The :class:`core.events.registry.EventType` key being emitted.
@@ -133,8 +123,6 @@ def webhook_for_event(event_key: str) -> str:
     Returns:
         The webhook URL, or ``""`` when none is configured / disabled.
     """
-    if settings.IS_STAGING:
-        return ""
     route = _db_route(event_key)
     if route is not None and route.overrides_global:
         # Enabled route wins — its effective_webhook is the URL, or "" for a
@@ -287,14 +275,10 @@ def post_embed(webhook_url: str, message: Message) -> bool:
 
     Returns:
         ``True`` on a 2xx response, ``False`` on a blank webhook, a network error,
-        any non-2xx status, or on staging (refused before any request, and logged, so a
-        caller that resolved a URL on its own still never reaches Discord).
+        or any non-2xx status.
         Failures are logged (never the webhook value).
     """
     if not webhook_url:
-        return False
-    if settings.IS_STAGING:
-        logger.warning("Discord webhook post refused: ENVIRONMENT=staging never reaches Discord (%s).", message.title)
         return False
     payload = build_embed_payload(message)
     try:
@@ -321,7 +305,7 @@ class PostOutcome(enum.StrEnum):
     """What :func:`post_text` got from Discord, so a caller can tell a retry from a refusal."""
 
     SENT = "sent"
-    #: Blank webhook or staging: nothing was sent, and nothing should be.
+    #: Blank webhook: nothing was sent, and nothing should be.
     OFF = "off"
     #: Discord certainly did not take it (no connection, a 429, a 502 or a 503): worth trying again later.
     RETRY = "retry"
@@ -343,8 +327,7 @@ def post_text(webhook_url: str, content: str) -> PostOutcome:
     """POST one plain message (no embed) to a Discord webhook, pinging nobody. Best-effort: never raises.
 
     The activity log's line (#1330). ``allowed_mentions`` with an empty ``parse`` keeps a name
-    that happens to read ``@everyone`` from pinging anyone. Refused on staging, like
-    :func:`post_embed`.
+    that happens to read ``@everyone`` from pinging anyone.
 
     Args:
         webhook_url: The target webhook. Blank sends nothing.
@@ -371,7 +354,7 @@ def send_text(webhook_url: str, content: str) -> TextPost:
 def edit_text(webhook_url: str, message_id: str, content: str) -> PostOutcome:
     """Replace the text of a message this webhook posted: ``PATCH .../messages/{id}`` (#1379).
 
-    The same outcomes, staging refusal and mention guard as :func:`post_text`. A PATCH sets the
+    The same outcomes and mention guard as :func:`post_text`. A PATCH sets the
     whole text, so sending the same edit twice leaves one message saying it once.
     """
     parsed = httpx.URL(webhook_url)
@@ -389,9 +372,6 @@ def _send_text(method: str, webhook_url: str, url: str, content: str) -> TextPos
         content: The message text.
     """
     if not webhook_url:
-        return TextPost(PostOutcome.OFF)
-    if settings.IS_STAGING:
-        logger.warning("Discord webhook post refused: ENVIRONMENT=staging never reaches Discord (activity line).")
         return TextPost(PostOutcome.OFF)
     payload = {"content": content, "allowed_mentions": {"parse": []}}
     try:

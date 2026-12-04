@@ -18,8 +18,7 @@ from django.db import models
 def fernet_from_key(key: str | bytes, *, name: str = "STRIPE_FIELD_ENCRYPTION_KEY") -> Fernet:
     """Build a Fernet from one key, naming ``name`` in the error when the key is malformed.
 
-    The field uses it with the settings key; the staging import command uses it with
-    production's key, supplied for one run, to read ciphertext this box's key cannot.
+    The field uses it with the settings key.
 
     Raises:
         ImproperlyConfigured: If the key is malformed.

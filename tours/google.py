@@ -85,13 +85,7 @@ class GoogleConflictError(GoogleError):
 
 
 def is_configured() -> bool:
-    """Whether guides can connect a Google Calendar: the OAuth client is set, and this is not staging.
-
-    Staging is a clone of production (STANDARDS section 10): it must never write to, or read, a
-    guide's real calendar.
-    """
-    if getattr(settings, "IS_STAGING", False):
-        return False
+    """Whether guides can connect a Google Calendar: the OAuth client is set."""
     return bool(settings.GOOGLE_OAUTH_CLIENT_ID and settings.GOOGLE_OAUTH_CLIENT_SECRET)
 
 

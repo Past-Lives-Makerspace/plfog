@@ -237,16 +237,6 @@ def describe_recipient_list():
         TransactionalEmailLog.objects.filter(pk=late.pk).update(created_at=row.sent_at + timedelta(minutes=5))
         assert row.recipient_list().recipients[0].email == ""
 
-    def it_matches_the_staging_subject(settings):
-        from core.email_policy import SUBJECT_PREFIX
-
-        settings.IS_STAGING = True
-        ada = _member("ada")
-        row = _sent_row()
-        _delivered(row, f"user:{ada.pk}", "in_app")
-        _failed_email(row, "ada@x.com", subject=f"{SUBJECT_PREFIX}{row.title}")
-        assert row.recipient_list().recipients[0].email == "failed"
-
     def it_shows_sent_when_a_retry_went_through_after_a_failure():
         ada = _member("ada")
         row = _sent_row()

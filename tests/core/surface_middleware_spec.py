@@ -61,7 +61,7 @@ def describe_SurfaceMiddleware():
             middleware(request)
             assert request.surface == "members"
 
-        def it_sets_surface_to_members_for_hetzner_staging():
+        def it_sets_surface_to_members_for_an_unknown_host():
             request, middleware = _build("pastlives.plaza.codes", "/")
             middleware(request)
             assert request.surface == "members"

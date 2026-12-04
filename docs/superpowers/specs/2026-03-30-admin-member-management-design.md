@@ -5,7 +5,7 @@
 
 ## Problem
 
-Managing users and members requires shell access to the production database. The admin Members page doesn't support creating users, and the relationship between Users and Members is confusing. Employees with multiple email addresses (e.g., `lee@pastlives.space` and `leemendelsohn@gmail.com`) can't log in with all their emails.
+Managing users and members requires shell access to the production database. The admin Members page doesn't support creating users, and the relationship between Users and Members is confusing. Employees with multiple email addresses (e.g., `lee@pastlives.space` and `lee.personal@example.com`) can't log in with all their emails.
 
 ## Design
 

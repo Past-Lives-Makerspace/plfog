@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import hashlib
 import logging
 import re
 import secrets
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any, ClassVar
@@ -526,8 +530,45 @@ def split_discord_ids(raw: str) -> list[str]:
     return [part for part in re.split(r"[\s,]+", raw or "") if part]
 
 
+#: The settings row read during the request being served (#1436): a dict while
+#: :func:`site_configuration_request_scope` is open (``core.middleware.SiteConfigurationScopeMiddleware`` opens one
+#: around every request), ``None`` everywhere else. A context variable belongs to one thread or asyncio task, and a new
+#: thread starts without it, so a background task, a management command, the worker and a spec calling ``load()``
+#: directly read the database every time, as before.
+_REQUEST_SITE_CONFIGURATION: ContextVar[dict[str, SiteConfiguration] | None] = ContextVar(
+    "request_site_configuration", default=None
+)
+
+
+@contextmanager
+def site_configuration_request_scope() -> Iterator[None]:
+    """Read the settings row at most once inside this block, until something writes it (#1436)."""
+    token = _REQUEST_SITE_CONFIGURATION.set({})
+    try:
+        yield
+    finally:
+        _REQUEST_SITE_CONFIGURATION.reset(token)
+
+
+def _forget_request_site_configuration() -> None:
+    """Drop the request's copy of the settings row, so the next ``load()`` reads what was just written."""
+    memo = _REQUEST_SITE_CONFIGURATION.get()
+    if memo is not None:
+        memo.clear()
+
+
+class SiteConfigurationQuerySet(models.QuerySet):
+    """The settings row's queryset: a bulk ``update()`` forgets the request's copy, as ``save()`` does."""
+
+    def update(self, **kwargs: Any) -> int:
+        _forget_request_site_configuration()
+        return super().update(**kwargs)
+
+
 class SiteConfiguration(models.Model):
     """Singleton model for site-wide settings like registration mode."""
+
+    objects = SiteConfigurationQuerySet.as_manager()
 
     class RegistrationMode(models.TextChoices):
         OPEN = "open", "Open"
@@ -1234,6 +1275,7 @@ class SiteConfiguration(models.Model):
         self.pk = 1
         delete_orphan_on_replace(self, "org_logo")
         super().save(*args, **kwargs)
+        _forget_request_site_configuration()
 
     def clean(self) -> None:
         super().clean()
@@ -1244,7 +1286,23 @@ class SiteConfiguration(models.Model):
 
     @classmethod
     def load(cls) -> SiteConfiguration:
-        """Load the singleton instance, creating it with defaults if needed."""
+        """Load the singleton instance, creating it with defaults if needed.
+
+        Inside a request the row is read once and each call gets its own copy (#1436), so a caller
+        that changes fields without saving (a bound form that fails validation) changes nothing
+        for the next reader, exactly as when every call read the database. ``save()`` and a bulk
+        ``update()`` forget the request's copy, so a read after a write sees it. Outside a request
+        (tasks, management commands) every call reads the database.
+        """
+        memo = _REQUEST_SITE_CONFIGURATION.get()
+        if memo is None:
+            return cls._read()
+        if "row" not in memo:
+            memo["row"] = cls._read()
+        return copy.deepcopy(memo["row"])
+
+    @classmethod
+    def _read(cls) -> SiteConfiguration:
         obj, _created = cls.objects.get_or_create(pk=1)
         return obj
 
@@ -2092,7 +2150,7 @@ class TransactionalEmailLog(models.Model):
     class Status(models.TextChoices):
         SENT = "sent", "Sent"
         FAILED = "failed", "Failed"
-        # Staging only: the delivery policy refused the recipient, so nothing was sent.
+        # Written only by the retired staging delivery policy; kept so old rows still read.
         SUPPRESSED = "suppressed", "Suppressed"
 
     to_email = models.CharField(max_length=254, help_text="Recipient(s); comma-joined when multiple.")
@@ -4609,101 +4667,3 @@ class MailchimpSeriesEntry(models.Model):
 
     def __str__(self) -> str:
         return f"{self.email} entered {self.get_series_display()}"
-
-
-# ── TEMPORARY — remove on/after 2026-08-10 ─────────────────────────────────────
-# Copy-review gallery anonymous comments. A throwaway review aid, NOT a
-# member-facing feature. See docs/superpowers/plans/2026-07-27-copy-review-comments.md.
-# Teardown = revert the feature PR; the create migration reverses cleanly.
-class CopyReviewCommentManager(models.Manager["CopyReviewComment"]):
-    """Active-only manager (hides soft-deleted rows) plus create/grouping helpers.
-
-    TEMPORARY — remove on/after 2026-08-10.
-    """
-
-    def get_queryset(self) -> models.QuerySet[CopyReviewComment]:
-        return super().get_queryset().filter(deleted_at__isnull=True)
-
-    def post(self, *, section_key: str, author_name: str, body: str) -> CopyReviewComment:
-        """Create a comment with a freshly generated edit_token."""
-        return self.create(
-            section_key=section_key,
-            author_name=author_name,
-            body=body,
-            edit_token=secrets.token_hex(16),
-        )
-
-    def grouped(self) -> dict[str, list[CopyReviewComment]]:
-        """All active comments grouped by section_key, each list oldest-first."""
-        grouped: dict[str, list[CopyReviewComment]] = {}
-        for comment in self.get_queryset():
-            grouped.setdefault(comment.section_key, []).append(comment)
-        return grouped
-
-
-class CopyReviewComment(models.Model):
-    """A public, unauthenticated comment on one section of the copy-review gallery.
-
-    TEMPORARY — the whole copy-review comments feature is a ~2-week review aid.
-    Remove on/after 2026-08-10 (see docs/superpowers/plans/2026-07-27-copy-review-comments.md).
-    """
-
-    section_key = models.CharField(
-        max_length=200,
-        db_index=True,
-        help_text="Stable slug of the gallery section this comment belongs to (surface--label).",
-    )
-    author_name = models.CharField(
-        max_length=80,
-        help_text="Free-text name the commenter attributed the comment to. Not a user account.",
-    )
-    body = models.TextField(help_text="The comment text (max 2000 chars, enforced by the form).")
-    edit_token = models.CharField(
-        max_length=64,
-        help_text="Secret returned once on create; required to edit or delete this comment.",
-    )
-    created_at = models.DateTimeField(auto_now_add=True, help_text="When the comment was posted.")
-    updated_at = models.DateTimeField(auto_now=True, help_text="When the comment was last edited.")
-    deleted_at = models.DateTimeField(
-        null=True,
-        blank=True,
-        help_text="Set when the commenter soft-deletes the comment.",
-    )
-
-    objects = CopyReviewCommentManager()  # active only (deleted_at IS NULL)
-    all_objects = models.Manager()  # includes soft-deleted
-
-    class Meta:
-        ordering = ["created_at"]
-
-    def __str__(self) -> str:
-        return f"{self.author_name} on {self.section_key} ({self.created_at:%Y-%m-%d})"
-
-    def owned_by(self, token: str) -> bool:
-        """Constant-time check that ``token`` matches this comment's edit_token."""
-        return bool(token) and secrets.compare_digest(self.edit_token, token)
-
-    def apply_edit(self, author_name: str, body: str) -> None:
-        """Replace the author name and body, refreshing ``updated_at``."""
-        self.author_name = author_name
-        self.body = body
-        self.save(update_fields=["author_name", "body", "updated_at"])
-
-    def soft_delete(self) -> None:
-        """Hide the comment from the active manager without deleting the row."""
-        self.deleted_at = timezone.now()
-        self.save(update_fields=["deleted_at"])
-
-    def as_public_dict(self) -> dict[str, object]:
-        """Serialize for the JSON API. NEVER includes ``edit_token``."""
-        return {
-            "id": self.pk,
-            "section_key": self.section_key,
-            "author_name": self.author_name,
-            "body": self.body,
-            "created_at": self.created_at.isoformat(),
-            "updated_at": self.updated_at.isoformat(),
-        }
-
-
-# ── END TEMPORARY (copy-review comments) ───────────────────────────────────────

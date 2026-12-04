@@ -61,7 +61,10 @@ def describe_allauth_urls():
         response = client.get("/accounts/login/")
         content = response.content.decode()
         assert "changelog-modal" in content
-        assert "Launch Day" in content
+        # The entries load on open since #1436: the page names where, not what.
+        assert f'data-changelog-src="/changelog/?v={VERSION}"' in content
+        assert "Launch Day" not in content
+        assert "Launch Day" in client.get(f"/changelog/?v={VERSION}").content.decode()
 
 
 def describe_signup_gating():

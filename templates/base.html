@@ -14,18 +14,16 @@
     {% load static %}
     <link rel="icon" type="image/png" href="{% static 'img/favicon.png' %}">
     <link rel="stylesheet" href="{% static 'css/style.css' %}">
-    {% if IS_STAGING %}<link rel="stylesheet" href="{% static 'css/staging-ribbon.css' %}">{% endif %}
     {% include "includes/google_analytics.html" %}
     {% block extra_head %}{% endblock %}
 </head>
 {# Read by static/js/biometric-auth.js: the offer prompt is only for a signed-in member. #}
 <body class="{% block body_class %}{% endblock %}" data-pl-authenticated="{% if user.is_authenticated %}1{% else %}0{% endif %}">
     <a href="#main-content" class="skip-link">Skip to main content</a>
-    {% include "components/staging_ribbon.html" %}
     <header class="site-header">
         <nav class="site-nav" aria-label="Main navigation">
             <a href="{% url 'home' %}" class="site-nav__brand">Past Lives</a>
-            <button class="site-version-badge" onclick="document.getElementById('changelog-modal').style.display='flex'">v{{ app_version }}</button>
+            <button class="site-version-badge" onclick="plChangelog.open()">v{{ app_version }}</button>
             {% if user.is_authenticated %}
                 <span class="site-nav__user">{{ user.email }}</span>
                 <a href="{% url 'account_logout' %}" class="site-nav__link">Log out</a>

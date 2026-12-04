@@ -90,8 +90,8 @@ def _preview_as(client: Client, role: str) -> None:
 # whether the member runs a guild in one EXISTS where it asked about leads and staff in two. 37 since #935: the
 # sidebar's Spotlight is a static version card, so neither of its two queries runs. 36 since the hidden-guild
 # sidebar: the guild list reads the demo guild setting inside its one query. 37 with the usage log (#1078):
-# its one insert, the same for any number of rows.
-_HOME_QUERY_BUDGET = 37
+# its one insert, the same for any number of rows. 32 since SiteConfiguration is read once per request (#1436).
+_HOME_QUERY_BUDGET = 32
 
 
 def describe_the_feature_switch():

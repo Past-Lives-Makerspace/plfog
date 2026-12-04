@@ -9,17 +9,4 @@
         </div>
     </div>
 </div>
-{# A link ending #changelog-<slug> (the "it's live" notice, #693) opens the modal on the page holding that entry. #}
-<script>
-(function () {
-  var hash = window.location.hash;
-  if (hash.indexOf("#changelog-") !== 0) return;
-  var pages = document.getElementById("changelog-modal-pages");
-  var modal = document.getElementById("changelog-modal");
-  if (!pages || !modal || !pages.plShowEntry) return;
-  var entry = pages.plShowEntry(hash.slice(1));
-  if (!entry) return;
-  modal.style.display = "flex";
-  entry.scrollIntoView({ block: "start" });
-})();
-</script>
+{# Opened by plChangelog.open() (static/js/changelog.js), which loads the entries on first open (#1436); a link ending #changelog-<slug> (the "it's live" notice, #693) opens it on the page holding that entry. #}

@@ -118,7 +118,11 @@ def describe_the_orientations_page():
         )
 
         page.locator('input[name="otypes-0-name"]').fill("Laser Basics")
-        page.locator("#equip-otype-rows").locator("..").get_by_role("button", name="Save").click()
+        # Wait on the save's own response, not on the name: the row's title shows what was typed before it saves.
+        with page.expect_response(
+            lambda response: response.request.method == "POST" and "/types/save/" in response.url
+        ):
+            page.locator("#equip-otype-rows").locator("..").get_by_role("button", name="Save").click()
         expect(page.get_by_text("Laser Basics").first).to_be_attached()
         saved = OrientationType.objects.get(equipment=equipment, name="Laser Basics")
         assert saved.photo.name.startswith("orientations/photos/")

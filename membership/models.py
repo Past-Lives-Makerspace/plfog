@@ -1653,9 +1653,17 @@ class Member(models.Model):
         return bool(self.directory_visibility.get(field_name, True))
 
     @property
-    def approved_skills(self) -> models.QuerySet[MemberSkill]:
-        """This member's skills whose vocabulary entry is approved, ready for display."""
-        return self.skills.filter(skill__status=Skill.Status.APPROVED).select_related("skill__category")
+    def approved_skills(self) -> list[MemberSkill]:
+        """This member's skills whose vocabulary entry is approved, ready for display.
+
+        List views rendering many members prefetch them with
+        ``Prefetch("skills", queryset=MemberSkill.objects.approved(), to_attr="prefetched_approved_skills")``;
+        when present, this reads that list instead of querying (the Member Directory, #1436).
+        """
+        prefetched: list[MemberSkill] | None = getattr(self, "prefetched_approved_skills", None)
+        if prefetched is not None:
+            return prefetched
+        return list(MemberSkill.objects.approved().filter(member=self))
 
     @property
     def leadership_titles(self) -> str:
@@ -6873,9 +6881,6 @@ def resolve_channel_webhook(channel: str, guild: "Guild | None" = None) -> str:
     """
     from core.models import SiteConfiguration
 
-    # Staging holds a copy of production's webhooks; the picker must resolve to "no post".
-    if settings.IS_STAGING:
-        return ""
     channels = GuildAnnouncement.DiscordChannel
     if channel == channels.GUILD:
         return (guild.discord_webhook_url or "").strip() if guild is not None else ""
@@ -8005,7 +8010,7 @@ class AnnouncementDraft(models.Model):
         """``{address: provider error}`` for this announcement's emails that failed.
 
         The ledger releases a delivery that did not land, so failures are read from the email log:
-        this announcement's kind and subject (with the staging prefix there), failed, between its first ledger row (less a minute)
+        this announcement's kind and subject, failed, between its first ledger row (less a minute)
         and when it was sent (or now, while sending). An address that later went through on a
         retry is overridden by its ledger row in :meth:`recipient_list`.
         """
@@ -8021,11 +8026,9 @@ class AnnouncementDraft(models.Model):
         )
         if first is None:
             return {}
-        from core.email_policy import staging_subject
-
         logs = TransactionalEmailLog.objects.filter(
             trigger_kind=self._trigger_kind(),
-            subject__in={self.title, staging_subject(self.title)},
+            subject=self.title,
             status=TransactionalEmailLog.Status.FAILED,
             created_at__gte=first - timedelta(minutes=1),
             created_at__lte=(self.sent_at or timezone.now()) + timedelta(minutes=1),
@@ -10264,8 +10267,18 @@ class Skill(models.Model):
         return self.name
 
 
+class MemberSkillQuerySet(models.QuerySet):
+    """Filters over members' claimed skills."""
+
+    def approved(self) -> MemberSkillQuerySet:
+        """The claims whose vocabulary entry is approved, with the skill and its category, ready for display."""
+        return self.filter(skill__status=Skill.Status.APPROVED).select_related("skill__category")
+
+
 class MemberSkill(models.Model):
     """A skill claimed by a member, with optional years of experience."""
+
+    objects = MemberSkillQuerySet.as_manager()
 
     member = models.ForeignKey(
         "Member", on_delete=models.CASCADE, related_name="skills", help_text="The member who listed this skill."

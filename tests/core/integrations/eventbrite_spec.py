@@ -75,13 +75,6 @@ def describe_from_settings():
 
         assert EventbriteClient.from_settings().enabled is False
 
-    def it_goes_dark_on_staging(settings: Any):
-        _credentials(settings)
-        _switch_on()
-        settings.IS_STAGING = True
-
-        assert EventbriteClient.from_settings().enabled is False
-
 
 def describe_requests():
     @respx.mock

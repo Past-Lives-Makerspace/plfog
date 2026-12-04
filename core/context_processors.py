@@ -18,11 +18,15 @@ def registration_mode(request: HttpRequest) -> dict[str, bool]:
 
 
 def app_version(request: HttpRequest) -> dict[str, Any]:
-    """Add app version and changelog to template context."""
-    from plfog.version import CHANGELOG, VERSION
+    """Add the app version to template context.
+
+    Not the changelog itself: since #1436 a page carries an empty changelog container and the entries load from
+    ``changelog_pages`` on first open.
+    """
+    from plfog.version import VERSION
 
     # The Spotlight's footer names the release as major.minor (#709): "Version 2.63".
-    return {"app_version": VERSION, "app_version_short": ".".join(VERSION.split(".")[:2]), "changelog": CHANGELOG}
+    return {"app_version": VERSION, "app_version_short": ".".join(VERSION.split(".")[:2])}
 
 
 def makerspace_wiki(request: HttpRequest) -> dict[str, str]:
@@ -127,7 +131,7 @@ def surface(request: HttpRequest) -> dict[str, str | bool]:
     ``surface`` is ``"public"`` on book.pastlives.space, ``"guilds"`` on
     guilds.pastlives.space, ``"signage"`` on slideshow.pastlives.space, ``"tours"`` on
     tours.pastlives.space, and
-    ``"members"`` everywhere else (members host, local dev, Hetzner staging,
+    ``"members"`` everywhere else (members host, local dev,
     Render preview). ``is_public_surface`` / ``is_guilds_surface`` /
     ``is_signage_surface`` are the convenience booleans templates branch on;
     ``is_guest_surface`` is the unified "no member chrome" flag (true on book,
@@ -166,14 +170,12 @@ def surface(request: HttpRequest) -> dict[str, str | bool]:
     }
 
 
-def environment(request: HttpRequest) -> dict[str, str | bool]:
-    """Expose which deployment is rendering, so a staging page can say so on every screen.
+def environment(request: HttpRequest) -> dict[str, str]:
+    """Expose which deployment is rendering (``ENVIRONMENT``) for anything that wants to print it.
 
-    ``IS_STAGING`` gates the fixed STAGING ribbon (``components/staging_ribbon.html``) and its
-    stylesheet link in the base templates; ``ENVIRONMENT`` is the name itself for anything
-    that wants to print it. Both come straight from settings, so there is nothing to cache.
+    It comes straight from settings, so there is nothing to cache.
     """
-    return {"ENVIRONMENT": settings.ENVIRONMENT, "IS_STAGING": settings.IS_STAGING}
+    return {"ENVIRONMENT": settings.ENVIRONMENT}
 
 
 def google_analytics(request: HttpRequest) -> dict[str, str]:

@@ -315,7 +315,7 @@ def describe_settings_tours_toggle():
     def it_renders_the_guided_tours_card_in_the_notifications_tab(client):
         _login_member(client, "set-render")
         content = client.get(f"{reverse('hub_user_settings')}?tab=notifications").content.decode()
-        assert "Guided tours" in content
+        assert '<h2 class="pl-notif-title">Guided Tours</h2>' in content
         assert 'value="tours"' in content
 
     def it_saves_the_toggle_off_and_redirects_back(client):
@@ -348,14 +348,13 @@ def describe_settings_tours_toggle():
 def describe_help_page_tours_card():
     def it_does_not_render_for_anonymous_visitors(client):
         content = client.get(reverse("hub_help")).content.decode()
-        # The changelog modal legitimately mentions "Guided tours" on every page,
-        # so assert on the card's heading markup, not the bare phrase.
-        assert '<h3 class="hub-detail-label">Guided tours</h3>' not in content
+        # Anchored on the card's heading markup, not the bare phrase.
+        assert '<h2 class="hub-detail-label">Guided Tours</h2>' not in content
 
     def it_lists_eligible_tours_with_start_links(client):
         _login_member(client, "help-rows")
         content = client.get(reverse("hub_help")).content.decode()
-        assert "Guided tours" in content
+        assert '<h2 class="hub-detail-label">Guided Tours</h2>' in content
         assert "Not taken" in content
         assert ">Start<" in content
         assert "?tour=member-welcome" in content

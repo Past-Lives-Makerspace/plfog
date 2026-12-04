@@ -35,7 +35,8 @@ pytestmark = pytest.mark.django_db
 #: the session, the user, the member, View As, every context processor the hub runs for a partial,
 #: the roles query, the guild lookup behind Open it (once per resolver, however many keys share it)
 #: and the one write of the seen and opened lists. Never one per entry.
-_BODY_QUERY_BUDGET = 23
+#: 19 since SiteConfiguration is read once per request (#1436).
+_BODY_QUERY_BUDGET = 19
 
 
 def _day(days_ago: int = 0) -> str:

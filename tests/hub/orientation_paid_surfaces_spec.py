@@ -48,7 +48,6 @@ def describe_guild_page():
         content = client.get(reverse("hub_guild_detail", args=[slot.guild.slug])).content.decode()
         assert "pl-price-chip" in content
         assert "$15" in content
-        assert "You pay when you book" in content
         assert "Continue to Payment" in content
 
     def it_renders_a_free_guild_without_payment_copy(client: Client):
@@ -92,7 +91,8 @@ def describe_orientation_info_page():
         client.login(username="oi1", password="pass")
         content = client.get(reverse("hub_orientation_info", args=[settings_obj.guild.pk])).content.decode()
         assert "$15" in content
-        assert "automatic full refund" in content
+        # Since #1128 a priced orientation holds the card; the changelog's words kept the old refund line passing (#1436).
+        assert "the hold is released and you pay nothing" in content
 
     def it_stays_clean_for_a_free_guild(client: Client):
         _user_with_role("oi2")
