@@ -113,7 +113,9 @@ def describe_the_picker():
         paid_offering.save(update_fields=["status"])
         paid_offering.set_instructors([member_user.member])
         client.force_login(member_user)
-        body = _card(client, paid_offering)
+        body = client.get(reverse("classes:teach_class_edit", args=[paid_offering.pk])).content.decode()
+        assert "pl-qr-share-block" in body  # the card renders, locked
+        assert paid_offering.marketing_locked_reason in body
         assert "data-qr-discount" not in body
 
 
