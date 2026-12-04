@@ -1,0 +1,10 @@
+bump = "minor"
+audience = ["guild-leads"]
+date = "2026-12-04"
+title = "Unanswered orientation requests stay in your morning email"
+changes = [
+  "While an orientation request in your guild is still unanswered, it appears in your 8 AM staff email every morning, not only the first.",
+  "Each line says how long ago it was requested, and when a card hold will auto-decline it if nobody confirms it first.",
+  "Once the request is confirmed, declined or cancelled, or its time has passed, it stops appearing.",
+]
+guidance = "none"
