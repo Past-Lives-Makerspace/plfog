@@ -159,28 +159,50 @@ def cancel_classes_under_minimum(now: datetime) -> int:
     return cancelled
 
 
+SELF_CANCEL_REFUND_REASON = "Cancelled by the registrant 48 or more hours before class"
+"""The refund reason on a registrant's own on-time cancel (#1450), shown on its receipt and ledger row."""
+
+
 @task
 def refund_cancelled_class_payment(registration_id: int) -> None:
     """Refund one paid signup in full on a cancelled class, with the class's cancellation reason (#1182).
 
     Queued for every paid site signup when the minimum cancels a class, and for a payment that
-    lands after any cancel. Safe to run twice: a signup with nothing left to refund is skipped,
-    and so is one with a refund still PENDING at Stripe, which is money already on its way. A
-    refund Stripe refuses stays as its FAILED ledger row, and the Billing Administrators get the
-    existing refund failed alert for the newest one, with its Retry link, because nobody is on a
-    page to see it fail.
+    lands after any cancel. Skip rules and failure handling: :func:`_refund_what_is_left`.
+    """
+    registration = Registration.objects.select_related("class_offering").get(pk=registration_id)
+    _refund_what_is_left(registration, reason=registration.class_offering.cancellation_reason)
+
+
+@task
+def refund_self_cancelled_payment(registration_id: int) -> None:
+    """Refund what is left of a registrant's payment after they cancelled 48 or more hours ahead (#1450).
+
+    Queued by :meth:`Registration.cancel_by_registrant`. Skip rules and failure handling:
+    :func:`_refund_what_is_left`, the same as a cancelled class's refund.
+    """
+    registration = Registration.objects.select_related("class_offering").get(pk=registration_id)
+    _refund_what_is_left(registration, reason=SELF_CANCEL_REFUND_REASON)
+
+
+def _refund_what_is_left(registration: Registration, *, reason: str) -> None:
+    """Refund everything left on one signup's Stripe payment, safely rerunnable.
+
+    A signup with nothing left to refund is skipped, and so is one with a refund still PENDING
+    at Stripe, which is money already on its way. A refund Stripe refuses stays as its FAILED
+    ledger row, and the Billing Administrators get the existing refund failed alert for the
+    newest one, with its Retry link, because nobody is on a page to see it fail.
     """
     from billing.exceptions import AlreadyRefundedError, RefundError, RefundNotPossibleError
     from billing.models import PaymentRefund
     from billing.refunds import alert_refund_failed
 
-    registration = Registration.objects.select_related("class_offering").get(pk=registration_id)
     if not registration.refund_payment_intent_id or registration.refundable_cents <= 0:
         return
     if registration.refunds.filter(status=PaymentRefund.Status.PENDING).exists():
         return
     try:
-        registration.issue_refund(reason=registration.class_offering.cancellation_reason)
+        registration.issue_refund(reason=reason)
     except (AlreadyRefundedError, RefundNotPossibleError):
         return
     except RefundError:

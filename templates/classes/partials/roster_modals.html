@@ -11,6 +11,18 @@ move_form (registrations tabs only, may be None) adds a move-student modal per r
 {% if move_form %}
 {% for reg in registrations %}
     {% include "classes/partials/move_student_modal.html" %}
+    {% if reg.can_offer_restore %}
+        {% with pk_str=reg.pk|stringformat:"s" %}
+        {% with restore_title="Restore "|add:reg.first_name|add:" "|add:reg.last_name|add:" to the Class?" %}
+        {% if reg.restore_needs_charge_choice %}
+        {% include "components/modal.html" with modal_id="restore-reg-"|add:pk_str modal_title=restore_title modal_size="sm" modal_body_include="classes/partials/restore_choice_body.html" %}
+        {% else %}
+        {% url 'classes:registration_restore' reg.pk as restore_url %}
+        {% include "components/confirm_modal.html" with confirm_id="restore-reg-"|add:pk_str confirm_title=restore_title confirm_message="They go back in the class with their payment as it is, and they're emailed their confirmation." confirm_action_url=restore_url confirm_button_text="Restore" confirm_button_style="primary" %}
+        {% endif %}
+        {% endwith %}
+        {% endwith %}
+    {% endif %}
 {% endfor %}
 {% endif %}
 {% for reg in registrations %}

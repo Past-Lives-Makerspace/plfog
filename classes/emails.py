@@ -50,8 +50,11 @@ def _flat_text_email_html(text: str) -> str:
     return wrap_email_html(fragment)
 
 
-def send_registration_confirmation(registration: "Registration") -> None:
+def send_registration_confirmation(registration: "Registration", *, period: str = "") -> None:
     """Emit a registrant's confirmation: the rich confirmation email + one in-app row.
+
+    ``period`` overrides the ``reg:{pk}:confirmation`` dedupe period. A staff Restore (#1450)
+    passes its own, because the signup's first confirmation has already spent the default.
 
     Sent on payment success (paid classes) or immediately on submit (free classes).
     Idempotent at the call site — the webhook handler skips already-confirmed
@@ -104,7 +107,7 @@ def send_registration_confirmation(registration: "Registration") -> None:
         in_app_body=offering.title,
         url=reverse("classes:my_registration", kwargs={"token": registration.self_serve_token}),
         email_to=registration.email,
-        period=f"reg:{registration.pk}:confirmation",
+        period=period or f"reg:{registration.pk}:confirmation",
     )
 
 

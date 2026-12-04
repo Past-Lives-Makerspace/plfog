@@ -6686,6 +6686,25 @@ against ``capacity`` and why a waitlisted person can still be told a class is so
 """
 
 
+SELF_CANCEL_REFUND_NOTICE = timedelta(hours=48)
+"""How far ahead of the first session a registrant's own cancel is refunded in full (#1450).
+
+The locked class FAQ promises it: "Canceling with 48+ hours' notice: No fee."
+"""
+
+
+class RegistrationRestoreCharge(models.TextChoices):
+    """What a staff Restore does about money (#1450). Exposed as ``Registration.RestoreCharge``.
+
+    ``KEPT`` is never chosen: it is what a Restore is when the payment stands. Staff choose
+    between the other two when money was refunded or never paid.
+    """
+
+    KEPT = "kept", "Payment kept"
+    PAYMENT_LINK = "payment_link", "Send payment link"
+    NO_CHARGE = "no_charge", "Confirm with no charge"
+
+
 ABANDONED_HOLD_SWEEP_AGE = timedelta(hours=2)
 """How old a PENDING signup must be before the sweep will look at its checkout at all.
 
@@ -6907,11 +6926,15 @@ class Registration(models.Model):
     # CONFIRMED-transition dispatch logs WAITLIST_PROMOTED instead of the
     # payment-flavored REGISTRATION_CONFIRMED. Unset elsewhere — read via getattr.
     _promoting: bool
+    # Transient flag ``restore`` sets around its save() so the status dispatch logs nothing:
+    # ``restore`` logs the one REGISTRATION_RESTORED row itself (#1450). Unset elsewhere.
+    _restoring: bool
     # Annotated by ``RegistrationQuerySet.with_pre_cms`` (#1003) only; a row loaded without it has none.
     is_pre_cms: bool
 
     Status = RegistrationStatus
     Source = RegistrationSource
+    RestoreCharge = RegistrationRestoreCharge
 
     class_offering = models.ForeignKey(
         ClassOffering,
@@ -7157,6 +7180,8 @@ class Registration(models.Model):
         """Dispatch in-app notifications triggered by registration status transitions."""
         from classes import activity
 
+        if getattr(self, "_restoring", False):
+            return
         user = self.member.user if (self.member is not None and self.member.user is not None) else None
         # ``_acting_user`` is a transient (non-persisted) attribute a view sets
         # before a status-changing save() to attribute confirm/refund actions in
@@ -7752,6 +7777,244 @@ class Registration(models.Model):
 
             send_registration_moved(self, source=source)
 
+    # --- Registrant cancel and staff Restore (#1450) --------------------------
+
+    @property
+    def self_cancel_is_late(self) -> bool:
+        """True inside 48 hours of the class's first session, when a registrant's own cancel refunds nothing.
+
+        A class with no dated session is never late.
+        """
+        starts = self.class_offering.earliest_session_at
+        return starts is not None and starts - timezone.now() < SELF_CANCEL_REFUND_NOTICE
+
+    @property
+    def self_cancel_refund_cents(self) -> int:
+        """What the registrant's own cancel would refund right now: everything left on the payment, or 0.
+
+        0 inside 48 hours, and 0 with no Stripe payment to refund against: paid means a
+        ``stripe_payment_id``, never ``amount_paid_cents``, which an expired checkout leaves set.
+        """
+        if not self.refund_payment_intent_id or self.self_cancel_is_late:
+            return 0
+        return max(0, self.refundable_cents)
+
+    def cancel_by_registrant(self, actor: "User | None") -> int:
+        """The registrant cancels their own signup; 48 hours or more ahead, what they paid comes back.
+
+        The refund task is queued inside the cancel's transaction
+        (:func:`core.tasks.enqueue_in_transaction`), so the cancel and the owed refund persist
+        together or not at all, and the worker runs it once the transaction commits. The task
+        keeps the cancelled class refund's skip rules, so a rerun refunds nothing twice.
+
+        Returns:
+            The cents queued to refund, 0 when nothing is.
+
+        Raises:
+            RegistrationStateError: If this registration is already cancelled or refunded.
+        """
+        from classes.exceptions import RegistrationStateError
+        from classes.tasks import refund_self_cancelled_payment
+        from core.tasks import enqueue_in_transaction
+
+        if self.status not in SEAT_HOLDING_REGISTRATION_STATUSES:
+            raise RegistrationStateError("This registration is already cancelled.")
+        refund_cents = self.self_cancel_refund_cents
+        with transaction.atomic():
+            self.cancel(reason="self-serve", actor=actor)
+            if refund_cents:
+                enqueue_in_transaction(refund_self_cancelled_payment, self.pk)
+        return refund_cents
+
+    @property
+    def can_offer_restore(self) -> bool:
+        """Whether the roster offers Restore on this row: cancelled or refunded, and not an Eventbrite ticket.
+
+        An Eventbrite ticket's seat and money live in Eventbrite, so it is put back there.
+        """
+        return self.status in (self.Status.CANCELLED, self.Status.REFUNDED) and not self.is_eventbrite
+
+    @property
+    def restore_price_cents(self) -> int:
+        """What a Restore with a payment link would ask for; 0 when the payment stands and staff need not choose.
+
+        Money refunded is what comes due again. Otherwise a Stripe payment stands, and so does a
+        balance staff marked paid by hand (its ``amount_paid_cents`` covers ``payment_due_cents``).
+        What is left never paid: its quote is ``payment_due_cents`` on a promoted seat, or the
+        checkout price an expired checkout stamped into ``amount_paid_cents``.
+        """
+        if self.amount_refunded_cents:
+            return self.amount_refunded_cents
+        if self.stripe_payment_id:
+            return 0
+        if self.payment_due_cents and self.amount_paid_cents >= self.payment_due_cents:
+            return 0
+        return self.payment_due_cents or self.amount_paid_cents
+
+    @property
+    def restore_needs_charge_choice(self) -> bool:
+        """True when staff must pick Send payment link or Confirm with no charge to Restore."""
+        return self.restore_price_cents > 0
+
+    @property
+    def restore_refusal(self) -> str:
+        """Why staff cannot Restore this registration now, or ``""`` when they can."""
+        offering = self.class_offering
+        if not self.can_offer_restore:
+            return "Only a cancelled or refunded signup made on this site can be restored."
+        if offering.status == ClassOffering.Status.CANCELLED:
+            return "This class is cancelled."
+        if offering.flexible_window_ended if offering.is_flexible else offering.has_started:
+            return "This class has already started."
+        if offering.spots_remaining == 0:
+            return "This class has no seat left."
+        if offering.live_registration_for_email(self.email):
+            return f"{self.first_name} already has a signup for this class."
+        return ""
+
+    def restore(self, actor: "User | None", charge: RegistrationRestoreCharge | None = None) -> "Registration":
+        """Staff put this cancelled or refunded registration back in its class, confirmed.
+
+        With the payment standing (:attr:`restore_price_cents` is 0) the row is confirmed as it
+        is and ``charge`` is ignored. Otherwise staff choose:
+
+        - ``NO_CHARGE``: confirmed free. A signup that never paid has its quote cleared; a
+          refunded one keeps its ledger as it is.
+        - ``PAYMENT_LINK``: the seat is held with the price due and the payment link email
+          goes out. A signup that never paid owes its quote on this row. A refunded one gets a
+          fresh confirmed row owing the refunded amount, its answers and waivers copied, and
+          this row stays as the record: refunds belong to a row, not to a payment, so a second
+          payment here would read as already refunded forever.
+
+        Logs one REGISTRATION_RESTORED row naming ``actor`` and the charge. The registrant is
+        emailed the payment link, or else their confirmation again, and re-subscribed as a new
+        confirm would be.
+
+        Returns:
+            The registration that now holds the seat: this one, or the fresh row.
+
+        Raises:
+            RegistrationStateError: If :attr:`restore_refusal` refuses, or staff must choose
+                a charge and ``charge`` is not one of the two.
+        """
+        from classes import activity
+        from classes.exceptions import RegistrationStateError
+
+        with transaction.atomic():
+            # A locked refetch, so a double click or two staff at once restore one seat.
+            current = type(self)._default_manager.select_for_update().get(pk=self.pk)
+            refusal = current.restore_refusal
+            if refusal:
+                raise RegistrationStateError(refusal)
+            price = current.restore_price_cents
+            if price == 0:
+                charge = self.RestoreCharge.KEPT
+            elif charge not in (self.RestoreCharge.PAYMENT_LINK, self.RestoreCharge.NO_CHARGE):
+                raise RegistrationStateError("Choose Send payment link or Confirm with no charge.")
+            payload: dict[str, Any] = {"charge": charge.value}
+            if charge == self.RestoreCharge.PAYMENT_LINK and current.amount_refunded_cents:
+                seat = current._fresh_seat_owing(price)
+                payload["restored_from"] = current.pk
+            else:
+                current._put_back(charge, price)
+                seat = current
+            activity.log(
+                CmsActivity.Kind.REGISTRATION_RESTORED,
+                class_offering=seat.class_offering,
+                registration=seat,
+                actor=actor,
+                payload=payload,
+            )
+        if charge == self.RestoreCharge.PAYMENT_LINK:
+            from classes.emails import send_payment_link_email
+
+            send_payment_link_email(seat, actor)
+        else:
+            from classes.emails import send_registration_confirmation
+
+            # Its own period: the signup's first confirmation already spent reg:<pk>:confirmation.
+            send_registration_confirmation(seat, period=f"reg:{seat.pk}:restored:{timezone.now():%Y%m%d%H%M%S}")
+        try:
+            from classes.services.mailchimp_subscribe import subscribe_registration
+
+            subscribe_registration(seat)
+        except Exception:
+            # Mailchimp must never undo a restore, but a failure must not vanish either.
+            logger.exception("Mailchimp subscribe failed for restored registration %s", seat.pk)
+        self.refresh_from_db()
+        return seat
+
+    def _restore_save(self, **save_kwargs: Any) -> None:
+        """Save a restored seat with the status dispatch quiet, turning a seat collision into a sentence."""
+        from classes.exceptions import RegistrationStateError
+
+        self._restoring = True
+        try:
+            # Savepointed: two restores, or a restore racing a public signup, can both pass the
+            # read in restore_refusal; uq_registration_seat_email decides, never a 500.
+            with transaction.atomic():
+                self.save(**save_kwargs)
+        except IntegrityError:
+            raise RegistrationStateError(f"{self.first_name} already has a signup for this class.") from None
+        finally:
+            self._restoring = False
+
+    def _put_back(self, charge: RegistrationRestoreCharge, price: int) -> None:
+        """Confirm this row again for :meth:`restore`, settling a never paid quote by ``charge``."""
+        fields = ["status", "confirmed_at", "cancelled_at", "cancellation_reason"]
+        if charge != self.RestoreCharge.KEPT and not self.stripe_payment_id:
+            # On a signup that never paid, amount_paid_cents is the checkout's quote, not money
+            # (see confirm_pending_payment); left in place it would read as paid.
+            self.payment_due_cents = price if charge == self.RestoreCharge.PAYMENT_LINK else 0
+            self.amount_paid_cents = 0
+            self.stripe_session_id = ""
+            fields += ["payment_due_cents", "amount_paid_cents", "stripe_session_id"]
+        self.status = self.Status.CONFIRMED
+        self.confirmed_at = timezone.now()
+        self.cancelled_at = None
+        self.cancellation_reason = ""
+        self._restore_save(update_fields=fields)
+
+    def _fresh_seat_owing(self, price: int) -> "Registration":
+        """A new confirmed row for this refunded registrant, owing ``price``, with answers and waivers copied."""
+        copied = (
+            "class_offering",
+            "member",
+            "first_name",
+            "last_name",
+            "pronouns",
+            "email",
+            "phone",
+            "address_city",
+            "address_state",
+            "address_zip",
+            "prior_experience",
+            "looking_for",
+            "wants_newsletter",
+        )
+        fresh = Registration(
+            status=self.Status.CONFIRMED,
+            confirmed_at=timezone.now(),
+            payment_due_cents=price,
+            **{name: getattr(self, name) for name in copied},
+        )
+        fresh._restore_save()
+        RegistrationAnswer.objects.bulk_create(
+            RegistrationAnswer(registration=fresh, question_id=answer.question_id, answer_text=answer.answer_text)
+            for answer in self.custom_answers.all()
+        )
+        for waiver in self.waivers.all():
+            copy = Waiver.objects.create(
+                registration=fresh,
+                kind=waiver.kind,
+                waiver_text=waiver.waiver_text,
+                signature_text=waiver.signature_text,
+                ip_address=waiver.ip_address,
+            )
+            # signed_at is auto_now_add; the copy keeps when the person actually signed.
+            Waiver.objects.filter(pk=copy.pk).update(signed_at=waiver.signed_at)
+        return fresh
+
     @property
     def waitlist_position(self) -> int | None:
         """Rank among WAITLISTED rows for the same class, lowest = first in line.
@@ -8095,6 +8358,7 @@ class CmsActivity(models.Model):
         REGISTRATION_REFUND_FAILED = "registration_refund_failed", "Refund failed"
         REGISTRATION_MOVED = "registration_moved", "Moved"
         REGISTRATION_MARKED_PAID = "registration_marked_paid", "Marked paid"
+        REGISTRATION_RESTORED = "registration_restored", "Restored"
         PAYMENT_LINK_SENT = "payment_link_sent", "Payment link sent"
         DUPLICATE_PAYMENT = "duplicate_payment", "Duplicate payment received"
         WAITLIST_JOINED = "waitlist_joined", "Joined waitlist"
