@@ -2,14 +2,14 @@
 The Spotlight's Details panel (#709), the body of components/modal.html "spotlight-expanded". Two views in one Alpine
 scope: the main view (the latest update, latest_update, when the changelog has one; Have an idea; the version link) and
 the changelog, five releases a page (includes/_changelog_pages.html) with Back. A #changelog-<slug> link (the "it's
-live" notice, #693) opens the panel on the changelog page holding that release. The entries load when the changelog
-view first shows (#1436, static/js/changelog.js), not with the page. No Spotlight messages and no meeting
+live" notice, #693) opens the panel on the changelog page holding that release. The changelog view shows only once its
+entries have loaded (#1436, static/js/changelog.js), never empty; they never load with the page. No Spotlight messages and no meeting
 since #935: the messages crawl across the top of Home.
 {% endcomment %}
 <div class="pl-spotlight-panel" data-spotlight-panel
      x-data="{ view: 'main' }"
-     @spotlight-changelog.window="view = 'changelog'; const anchor = $event.detail; plChangelog.load(document.getElementById('spotlight-changelog')).then((pages) => $nextTick(() => { const entry = anchor ? pages.plShowEntry(anchor) : null; if (entry) entry.scrollIntoView({ block: 'start' }); else pages.plShowPage(0) }))"
-     x-init="if (location.hash.indexOf('#changelog-') === 0) { plChangelog.load(document.getElementById('spotlight-changelog')).then((pages) => { const entry = pages.plShowEntry(location.hash.slice(1)); if (entry) { view = 'changelog'; $dispatch('open-modal', 'spotlight-expanded'); setTimeout(() => entry.scrollIntoView({ block: 'start' }), 50) } }) }">
+     @spotlight-changelog.window="const anchor = $event.detail; plChangelog.load(document.getElementById('spotlight-changelog')).then((pages) => { view = 'changelog'; $nextTick(() => { const entry = anchor ? pages.plShowEntry(anchor) : null; if (entry) entry.scrollIntoView({ block: 'start' }); else pages.plShowPage(0) }) }).catch(() => {})"
+     x-init="if (location.hash.indexOf('#changelog-') === 0) { plChangelog.load(document.getElementById('spotlight-changelog')).then((pages) => { const entry = pages.plShowEntry(location.hash.slice(1)); if (entry) { view = 'changelog'; $dispatch('open-modal', 'spotlight-expanded'); setTimeout(() => entry.scrollIntoView({ block: 'start' }), 50) } }).catch(() => {}) }">
     <div class="pl-spotlight-panel__main" x-show="view === 'main'" data-spotlight-panel-main>
         {% if latest_update %}
         <section class="pl-spotlight-panel__section" aria-label="Latest update" data-spotlight-panel-update>
@@ -24,9 +24,9 @@ since #935: the messages crawl across the top of Home.
                 <a href="{% url 'hub_beta_feedback' %}?category=bug" class="pl-btn pl-btn--ghost pl-btn--sm" data-spotlight-bug>Report a Bug</a>
             </div>
         </section>
-        <button type="button" class="pl-spotlight-panel__version" @click="view = 'changelog'" data-spotlight-version>Version {{ app_version_short }} · What Changed</button>
+        <button type="button" class="pl-spotlight-panel__version" @click="plChangelog.load(document.getElementById('spotlight-changelog')).then(() => { view = 'changelog' }).catch(() => {})" data-spotlight-version>Version {{ app_version_short }} · What Changed</button>
     </div>
-    <div class="pl-spotlight-panel__changelog" x-show="view === 'changelog'" x-effect="if (view === 'changelog') plChangelog.load($el.querySelector('[data-changelog-pages]'))" data-spotlight-panel-changelog>
+    <div class="pl-spotlight-panel__changelog" x-show="view === 'changelog'" data-spotlight-panel-changelog>
         <button type="button" class="pl-btn pl-btn--ghost pl-btn--sm pl-spotlight-panel__back" @click="view = 'main'" data-spotlight-back>Back</button>
         {% include "includes/_changelog_pages.html" with pages_id="spotlight-changelog" %}
     </div>

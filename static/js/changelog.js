@@ -32,7 +32,7 @@
             label.textContent = "Page " + (current + 1) + " of " + pages;
         };
         root.plShowEntry = function (id) {
-            var entry = document.getElementById(id);
+            var entry = root.querySelector("#" + CSS.escape(id));
             var index = entries.indexOf(entry);
             if (index < 0) return null;
             root.plShowPage(Math.floor(index / PER_PAGE));
@@ -49,11 +49,12 @@
         root.plShowPage(0);
     }
 
-    // One fetch per container; a failed one is forgotten, so the next open tries again.
+    // One fetch per container, in flight or done; a failed one is forgotten, so the next open tries again.
+    // A redirect is an error, never a page swapped into the changelog. Rejects when there is no container.
     function load(root) {
-        if (!root) return Promise.resolve(null);
+        if (!root) return Promise.reject(new Error("no changelog container"));
         if (!root.plLoaded) {
-            root.plLoaded = fetch(root.dataset.changelogSrc, { credentials: "same-origin", headers: { "HX-Request": "true" } })
+            root.plLoaded = fetch(root.dataset.changelogSrc, { credentials: "same-origin", redirect: "error" })
                 .then(function (response) {
                     if (!response.ok) throw new Error("changelog " + response.status);
                     return response.text();
@@ -71,30 +72,38 @@
         return root.plLoaded;
     }
 
+    // The plain modal shows only once its entries are in, so it never opens empty; if they cannot load it stays
+    // closed and the next press tries again. Resolves either way, so an onclick needs no catch.
     function open() {
         var modal = document.getElementById("changelog-modal");
-        if (!modal) return Promise.resolve(null);
-        modal.style.display = "flex";
-        return load(document.getElementById("changelog-modal-pages"));
+        return load(document.getElementById("changelog-modal-pages")).then(function (root) {
+            modal.style.display = "flex";
+            return root;
+        }).catch(function () {
+            return null;
+        });
     }
 
     window.plChangelog = { load: load, open: open };
 
     // Warm the fetch when a hand heads for a trigger (a version badge, the Spotlight's Details), so the entries are
-    // usually there by the click; opening still loads them if not. Nothing loads with the page itself.
+    // usually there by the click; opening still loads them if not. Nothing loads with the page itself. The listener
+    // stays on the document, so the container a boosted navigation swaps in is warmed too.
     var TRIGGERS = ".site-version-badge, .pl-badge--version, [data-spotlight-details]";
     var WARM_EVENTS = ["pointerover", "focusin", "touchstart"];
     function warm(event) {
         if (!event.target.closest || !event.target.closest(TRIGGERS)) return;
-        WARM_EVENTS.forEach(function (name) { document.removeEventListener(name, warm, { capture: true }); });
-        load(document.querySelector("[data-changelog-pages]")).catch(function () {});
+        var root = document.querySelector("[data-changelog-pages]");
+        if (!root || root.plLoaded) return;
+        load(root).catch(function () {});
     }
     WARM_EVENTS.forEach(function (name) { document.addEventListener(name, warm, { capture: true, passive: true }); });
 
+    // A member's hub page opens the link in the Spotlight instead (hub/partials/_spotlight_expanded.html).
     function openLinkedEntry() {
         var hash = window.location.hash;
         var pages = document.getElementById("changelog-modal-pages");
-        if (hash.indexOf("#changelog-") !== 0 || !pages) return;
+        if (hash.indexOf("#changelog-") !== 0 || !pages || document.querySelector("[data-spotlight-panel]")) return;
         load(pages).then(function (root) {
             var entry = root.plShowEntry(hash.slice(1));
             if (!entry) return;

@@ -196,6 +196,8 @@ def changelog_pages(request: HttpRequest) -> HttpResponse:
     is no longer in every page's HTML. The body is the same for everyone, signed in or not, so a
     request naming this release (``?v=<VERSION>``, which the container always does) may sit in the
     browser's cache for a year: the next release names a new URL. Any other ``v`` is served uncached.
+    A sweep or an edit of a merged fragment changes the entries without a version change, so a browser keeps
+    the old body until the next release; accepted.
     """
     from plfog.version import CHANGELOG, VERSION
 
