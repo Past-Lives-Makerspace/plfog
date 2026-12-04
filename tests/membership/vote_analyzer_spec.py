@@ -1,7 +1,5 @@
 """Specs for membership.vote_analyzer — the pure analyzer helpers lifted out of
 the old Django-admin snapshot analyzer.
-
-See docs/superpowers/plans/2026-06-25-voting-admin-tabs-and-audit.md.
 """
 
 from __future__ import annotations

@@ -91,13 +91,6 @@ def describe_the_focus_route():
         assert _post_focus(client, image, {"x": 40, "y": 60}).status_code == 200
         assert _focus(image) == (40, 60)
 
-    def it_answers_on_the_old_admin_path_too(admin_user, instructor_fixture, client):
-        image = ClassImageFactory(class_offering=_published(instructor_fixture))
-        client.force_login(admin_user)
-        resp = _post_focus(client, image, {"x": 33, "y": 66}, url_name="classes:admin_class_image_focus")
-        assert resp.status_code == 200
-        assert _focus(image) == (33, 66)
-
     @pytest.mark.parametrize(
         "payload",
         [

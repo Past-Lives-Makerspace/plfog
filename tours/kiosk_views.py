@@ -13,6 +13,11 @@ names at speed.
 **Schedule a tour** is the website's booking flow (:func:`tours.public_views.post_booking`) under
 the same notice and horizon, recorded with ``kiosk`` as its source.
 
+**Walk in** (#1451) is someone here without a booking: their name, an email or a phone, and a Tour
+Guide of either tier to pick, or Set This Later (:class:`tours.forms.WalkInForm`). It logs a tour
+starting now, already checked in (:func:`tours.booking.walk_in_tour`), and ends on check in's
+welcome. Its POSTs spend their own :func:`core.abuse_limits.record_keyed_attempt`.
+
 **Nothing lingers.** Every page is ``never_cache`` (``Cache-Control: no-store``), every form has
 autocomplete off, and each POST redirects to a result page that shows its outcome once
 (the session holds it until read), so the back button brings back no visitor's details. The
@@ -35,7 +40,8 @@ from django.views.decorators.cache import never_cache
 
 from core.abuse_limits import client_rate_key, record_keyed_attempt
 from tours import kiosk
-from tours.booking import ALREADY_BOOKED_MESSAGE, TourLockedError, check_in_tour
+from tours.booking import ALREADY_BOOKED_MESSAGE, TourLockedError, check_in_tour, walk_in_tour
+from tours.forms import WalkInForm
 from tours.models import FacilityTourSettings, TourBooking
 from tours.notify import guide_first_name, when_label
 from tours.picker import build_picker, find_tour
@@ -49,6 +55,12 @@ View = Callable[..., HttpResponse]
 CHECK_IN_SCOPE = "tour_kiosk_check_in"
 CHECK_IN_HOURLY_LIMIT = 60
 CHECK_IN_DAILY_LIMIT = 300
+#: Walk In POSTs per kiosk address (#1451): a busy open house, far below flooding the Tours page.
+WALK_IN_SCOPE = "tour_kiosk_walk_in"
+WALK_IN_HOURLY_LIMIT = 30
+WALK_IN_DAILY_LIMIT = 120
+#: What the Walk In form says once this screen has made too many.
+WALK_IN_LIMITED_MESSAGE = "This screen needs a short break. Please find someone from Past Lives."
 #: Seconds without input before a kiosk page returns home, and seconds a finished screen stays up.
 IDLE_SECONDS = 60
 DONE_SECONDS = 8
@@ -77,7 +89,7 @@ def _render(request: HttpRequest, template: str, context: dict[str, Any] | None 
 @tours_surface_only
 @never_cache
 def home(request: HttpRequest) -> HttpResponse:
-    """The kiosk home: I Booked a Tour, and Schedule a Tour.
+    """The kiosk home: I Booked a Tour, Schedule a Tour, and Walk In (#1451).
 
     ``?key=`` with the current key sets the kiosk cookie and comes back here without it in the
     address; a wrong key, or no cookie, is sent to the public booking page. Each visit renews the
@@ -181,6 +193,31 @@ def check_in_result(request: HttpRequest) -> HttpResponse:
         bookings = list(kiosk.todays_tours(timezone.localdate()).filter(pk__in=outcome["bookings"]))
         return _render(request, "tours/kiosk/pick.html", {"bookings": bookings, "via": outcome["via"]})
     return _render(request, "tours/kiosk/no_match.html", {"limited": kind == "limited"})
+
+
+@kiosk_only
+def walk_in(request: HttpRequest) -> HttpResponse:
+    """Walk In (#1451): the form (GET), or log the walk in and go to check in's welcome (POST).
+
+    A refused form comes back with its errors; past this screen's rate limit it says so and logs nothing.
+    """
+    form = WalkInForm(request.POST or None)
+    limited = False
+    if request.method == "POST":
+        allowed, reason = record_keyed_attempt(
+            WALK_IN_SCOPE, client_rate_key(request), hourly_limit=WALK_IN_HOURLY_LIMIT, daily_limit=WALK_IN_DAILY_LIMIT
+        )
+        if not allowed:
+            logger.warning("Tour kiosk walk in rate limited (%s)", reason)
+            limited = True
+        elif form.is_valid():
+            booking = walk_in_tour(form.visitor(), guide=form.cleaned_data["guide"])
+            return _result(request, {"kind": "welcome", "booking": booking.pk})
+    return _render(
+        request,
+        "tours/kiosk/walk_in.html",
+        {"form": form, "limited_message": WALK_IN_LIMITED_MESSAGE if limited else ""},
+    )
 
 
 @kiosk_only

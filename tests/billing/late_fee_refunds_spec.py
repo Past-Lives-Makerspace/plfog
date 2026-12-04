@@ -145,7 +145,6 @@ def describe_issue_refund():
         assert kwargs["idempotency_key"] == f"pay-refund-{refund.pk}-a1"
         fee.refresh_from_db()
         assert fee.status == LateCancellationFee.Status.REFUNDED
-        assert fee.is_refunded is True
         row = SiteActivity.objects.get(kind=SiteActivity.Kind.LATE_FEE_REFUNDED)
         assert row.actor == actor
         assert row.target == fee

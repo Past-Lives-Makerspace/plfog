@@ -48,10 +48,6 @@ def _remove_url(shift: Any) -> str:
     return reverse("hq:shift_remove", args=[shift.hub.slug, shift.pk])
 
 
-def _roster_url(hub: Any) -> str:
-    return reverse("hq:volunteer_roster", args=[hub.slug])
-
-
 def _csv_url(hub: Any) -> str:
     return reverse("hq:volunteer_roster_csv", args=[hub.slug])
 
@@ -498,23 +494,13 @@ def describe_the_roster():
             assert 'hx-boost="false" data-pl-download data-hq-roster-csv' in body
 
     def it_shows_an_admin_previewing_as_a_guest_the_404(card, people, admin_client):
-        """Rendering reads the effective role, the CSV and the roster page too: they are GETs."""
+        """Rendering reads the effective role, the CSV too: it is a GET."""
         session = admin_client.session
         session["view_as_role"] = ROLE_GUEST
         session.save()
 
-        for url in (_page(card.hub), _roster_url(card.hub), _csv_url(card.hub)):
+        for url in (_page(card.hub), _csv_url(card.hub)):
             assert admin_client.get(url).status_code == 404, url
-
-    def it_has_its_own_page_and_refuses_everyone_who_does_not_run_the_hq(
-        card, people, admin_client, officer_client, member_client
-    ):
-        assert admin_client.get(_roster_url(card.hub)).status_code == 200
-        body = officer_client.get(_roster_url(card.hub)).content.decode()
-        assert "data-hq-roster-page" in body
-        assert body.count("data-hq-roster-row") == 2
-        assert member_client.get(_roster_url(card.hub)).status_code == 404
-        assert Client().get(_roster_url(card.hub)).status_code == 302
 
     def it_streams_the_csv_to_whoever_runs_the_hq(card, people, officer_client, member_client):
         response = officer_client.get(_csv_url(card.hub))
@@ -538,7 +524,7 @@ def describe_the_roster():
         assert ",'+1," in rows[1]
 
     def it_shows_the_empty_roster_with_copy_disabled(card, admin_client):
-        body = admin_client.get(_roster_url(card.hub)).content.decode()
+        body = admin_client.get(_page(card.hub)).content.decode()
 
         assert "data-hq-roster-empty" in body
         assert "data-hq-copy-emails disabled" in body

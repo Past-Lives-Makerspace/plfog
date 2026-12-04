@@ -185,12 +185,13 @@ def build_home_context(member: Member) -> dict[str, Any]:
 
 
 def _needs_tour_hours(member: Member) -> bool:
-    """Whether ``member`` holds Tour Guide and has no tour hours yet (#1392), for Needs Attention's Set Your Tour Hours row.
+    """Whether ``member`` is a Full Tour Guide with no tour hours yet (#1392), for Needs Attention's Set Your Tour Hours row.
 
-    The permission itself, as the Get Set Up card has it (an admin without the grant is not asked), and
+    Full only (#1451): a Limited Tour Guide has no tour hours to set. The permission itself, as the Get
+    Set Up card has it (an admin without the grant is not asked), and
     the card's own done rule for its Set Your Tour Hours step, so the row goes the moment that step is done.
     """
-    return member.has_admin_capability(AdminCapability.Capability.TOUR_GUIDE) and not has_tour_hours(member)
+    return member.has_admin_capability(AdminCapability.Capability.FULL_TOUR_GUIDE) and not has_tour_hours(member)
 
 
 def _overdue_reviews(member: Member) -> list[Any]:

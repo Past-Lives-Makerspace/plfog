@@ -14,6 +14,7 @@ import importlib
 from datetime import timedelta
 
 import pytest
+from django.template.loader import render_to_string
 from django.apps import apps as django_apps
 from django.utils import timezone
 
@@ -38,9 +39,12 @@ def google_on(settings) -> None:
     settings.GOOGLE_OAUTH_CLIENT_SECRET = "client-secret"
 
 
-def _guide(granted_by=None):
+def _guide(granted_by=None, *, full: bool = True):
+    """A Tour Guide; Full unless ``full`` is off (#1451: Full's card has the calendar and hours steps)."""
     member = MemberFactory(full_legal_name="Quillon Brask")
     member.admin_capabilities.create(capability=TOUR_GUIDE, granted_by=granted_by)
+    if full:
+        member.admin_capabilities.create(capability=AdminCapability.Capability.FULL_TOUR_GUIDE, granted_by=granted_by)
     return member
 
 
@@ -104,6 +108,34 @@ def describe_SetupState_load():
     def it_is_none_for_a_permission_with_no_card():
         member = MemberFactory()
         assert SetupState.load(member, "not_a_permission") is None
+
+    def describe_for_a_limited_tour_guide():
+        """#1451: no tour hours, so the calendar and hours steps wait for Full and never hold up finishing."""
+
+        def it_marks_calendar_and_hours_unavailable_as_full_only_and_opens_learn(google_on):
+            state = _load(_guide(full=False))
+            assert _keys(state, "unavailable") == [tour_setup.CALENDAR, tour_setup.HOURS]
+            assert [view.note for view in state.steps[:2]] == [tour_setup.FULL_ONLY_NOTE] * 2
+            assert state.open_step is not None
+            assert state.open_step.step.key == tour_setup.LEARN
+            assert len(state.counted) == 2
+
+        def it_numbers_only_the_steps_they_have(google_on):
+            state = _load(_guide(full=False))
+            assert [view.number for view in state.steps] == [0, 0, 1, 2]
+            html = render_to_string("hub/partials/_permission_setup.html", {"setup": state, "spec": state.spec})
+            assert "Step 1 of 2" in html and "of 4" not in html
+
+        def it_reads_how_a_tour_day_goes_without_the_line_about_posting_hours():
+            learn = _load(_guide(full=False)).steps[2]
+            assert learn.step.how == tour_setup.TOUR_DAY_LINES
+
+        def it_finishes_with_learn_and_a_first_tour_and_earns_the_tour_guide_badge():
+            guide = _guide(full=False)
+            PermissionSetup.for_member(guide, TOUR_GUIDE).mark_read(tour_setup.LEARN)
+            _attend(guide)
+            assert _load(guide).finished
+            assert guide.leadership_badges.get(permission=TOUR_GUIDE).label == "Tour Guide"
 
     def describe_on_a_first_visit():
         def it_opens_the_calendar_step_when_google_is_set_up(google_on):

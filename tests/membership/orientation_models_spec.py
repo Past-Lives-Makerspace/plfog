@@ -324,19 +324,6 @@ def describe_Member_orientation():
             assert member.is_oriented_for(woodshop) is True
             assert member.is_oriented_for(metalshop) is False
 
-    def describe_active_orientation_for():
-        def it_returns_a_live_booking():
-            guild = GuildFactory()
-            member = MemberFactory()
-            booking = OrientationBookingFactory(slot=OrientationSlotFactory(guild=guild), member=member)
-            assert member.active_orientation_for(guild) == booking
-
-        def it_returns_none_when_the_only_booking_was_declined():
-            guild = GuildFactory()
-            member = MemberFactory()
-            OrientationBookingFactory(slot=OrientationSlotFactory(guild=guild), member=member).decline()
-            assert member.active_orientation_for(guild) is None
-
 
 def _past_slot():
     return OrientationSlotFactory(

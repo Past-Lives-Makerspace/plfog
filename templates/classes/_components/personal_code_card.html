@@ -3,6 +3,8 @@
 An instructor's personal discount code (#1065): the code, a Copy button and one line on where it
 works. The same card sits on My Classes and on the Discount Codes tab. Caller passes:
   * code — the instructor's live personal DiscountCode, or None (renders nothing)
+  * qr_menus — optional; the Discount Codes tab's QR & Flyer menus (#1452), which add the code's
+               QR & Flyer action beside Copy (classes_tags.qr_flyer_menu)
 The page links instructor-codes.css. Copy writes to the clipboard in a secure context and says
 Copied! only once the write succeeds; a refused write selects the code for the member to copy by
 hand. Off https it selects the box and says Copied! only when execCommand reports a copy.
@@ -17,6 +19,7 @@ hand. Off https it selects the box and says Copied! only when execCommand report
         <input class="pl-personal-code__code" x-ref="code" type="text" readonly value="{{ code.code }}" aria-label="Your discount code" @click="$el.select()" data-personal-code-value>
         <span class="pl-personal-code__off">{% if code.discount_pct %}{{ code.discount_pct }}% off{% else %}{{ code.discount_fixed_cents|cents_as_dollars }} off{% endif %}</span>
         <button type="button" class="hub-btn hub-btn--sm hub-btn--primary" data-personal-code-copy @click="copy()" x-text="copied ? 'Copied!' : 'Copy'">Copy</button>
+        {% if qr_menus %}{% qr_flyer_menu code qr_menus "personal" %}{% endif %}
     </div>
 </section>
 {% endif %}

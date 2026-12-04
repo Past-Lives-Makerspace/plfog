@@ -1,7 +1,6 @@
 """Member wiki views — reading, search and browse (PR A2) and writing (PR A3).
 
-The member-facing ``/wiki/`` surface from ``docs/superpowers/plans/2026-09-07-member-wiki-core.md``
-§6: the home page, the search-and-browse screen, the reading page, the starter chooser,
+The member-facing ``/wiki/`` surface: the home page, the search-and-browse screen, the reading page, the starter chooser,
 the create/edit editor with its autosave and draft resume, the two micro-contribution
 modals, one-tap "Still accurate", and the drafts list.
 
@@ -9,7 +8,7 @@ Every view is thin per CLAUDE.md: parse the request, ask a permission *filter* f
 may show, call a model method, then toast / redirect / render. Permissions are filters and
 not checks — a view that forgets to gate shows too little, never too much.
 
-Spec D appends its moderation surfaces here (``docs/superpowers/plans/2026-09-07-member-wiki-moderation.md``):
+The moderation surfaces live here too:
 Report and Withdraw, the review queue and its archived view, the official note, archive /
 tombstone / restore, history and revert, the advisory lock and the conflict save, and the
 safety gate. Two seams still belong to spec B and stay lazily imported until it merges:

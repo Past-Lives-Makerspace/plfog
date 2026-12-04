@@ -487,8 +487,8 @@ def _class_detail_context(request: HttpRequest, offering: ClassOffering) -> dict
         .prefetch_related("instructor_rows")[:3]
     )
 
-    # If the class has NO specific image (real or legacy), it falls back to the category image.
-    has_no_class_image = not offering.image and not offering.legacy_image_url
+    # If the class has NO specific image, it falls back to the category image.
+    has_no_class_image = not offering.image
     can_edit_category = bool(
         has_no_class_image and offering.category.hero_image and can_edit_category_perm(request, offering.category)
     )
@@ -2472,6 +2472,8 @@ def _composer_context(
         # The Share & Print card shows the flyer button and QR downloads only when this
         # request may print them: published, or an admin looking at a draft.
         "can_print_marketing": saved is not None and can_print_class_marketing(request, saved),
+        # A Discount Codes page's QR & Flyer lands here with ?qr_code= (#1452).
+        "qr_code": _picked_share_code(request, saved),
         **_missing_context(missing, verb),
         **_composer_discounts_context(saved, is_admin, can_view_discount_codes),
         # The class's messages (#975), under Where Your Class Is.
@@ -2978,6 +2980,8 @@ def _teach_published_class_edit(request: HttpRequest, offering: ClassOffering, t
             # A live class is where the flyer and QR unlock, and this is the only teach
             # page a live class lands on, so the Share & Print card renders here.
             "can_print_marketing": can_print_class_marketing(request, offering),
+            # A Discount Codes page's QR & Flyer lands here with ?qr_code= (#1452).
+            "qr_code": _picked_share_code(request, offering),
             "sessions": list(offering.sessions.order_by("starts_at")),
             # The dated class's scheduler, for its own instructors only; a session that has
             # already started is locked there.
@@ -3154,6 +3158,39 @@ def teach_registrations_email(request: HttpRequest) -> HttpResponse:
     return redirect(f"{reverse('hub_compose')}?{params.urlencode()}")
 
 
+def _picked_share_code(request: HttpRequest, offering: ClassOffering | None) -> DiscountCode | None:
+    """The code ``?qr_code=`` asks Share & Print to open with (#1452), when it is live on ``offering``, else ``None``.
+
+    A link that went stale (the code switched off since) opens the plain card rather than failing.
+    """
+    raw = request.GET["qr_code"].strip().upper() if "qr_code" in request.GET else ""
+    if offering is None or not raw:
+        return None
+    return offering.share_discount_codes().filter(code=raw).first()
+
+
+def _qr_flyer_menus(member: Member, codes: Iterable[DiscountCode | None]) -> dict[int, list[ClassOffering]]:
+    """Each live class or instructor code's QR & Flyer menu (#1452): ``member``'s running classes it works on.
+
+    The rule is the model's (:meth:`DiscountCodeQuerySet.runs_each_works_on`); a code with no
+    entry gets no action, an empty list a disabled one with its reason.
+    """
+    runs = (
+        ClassOffering.objects.for_instructor(member)
+        .still_running()
+        .prefetch_related("sessions")
+        .order_by("title", "pk")
+    )
+    pks = [code.pk for code in codes if code is not None]
+    return DiscountCode.objects.filter(pk__in=pks).runs_each_works_on(runs)
+
+
+def _made_code(request: HttpRequest, codes: Iterable[DiscountCode]) -> DiscountCode | None:
+    """The code ``?made=`` names among ``codes``, the one New Code just saved (#1452), else ``None``."""
+    raw = request.GET["made"] if "made" in request.GET else ""
+    return next((code for code in codes if str(code.pk) == raw), None)
+
+
 def _personal_code_context(member: Member) -> dict[str, Any]:
     """The personal code card's one key (#1065): ``member``'s personal code while it works, else ``None``.
 
@@ -3202,13 +3239,15 @@ def teach_discount_codes(request: HttpRequest) -> HttpResponse:
     if manages_codes:
         # The codes they made list under Your Codes, with their controls; never twice.
         working_codes = working_codes.exclude(created_by=request.user)
-    own_codes = (
+    own_codes = list(
         DiscountCode.objects.filter(created_by=request.user)
         .select_related("class_offering", "instructor")
         .order_by("code")
         if manages_codes
         else DiscountCode.objects.none()
     )
+    working = list(working_codes)
+    qr_menus = _qr_flyer_menus(teaching_member, [personal["personal_code"], *working, *own_codes])
     return render(
         request,
         "classes/teach/discount_codes.html",
@@ -3216,9 +3255,12 @@ def teach_discount_codes(request: HttpRequest) -> HttpResponse:
             "active_tab": "my_discount_codes",
             "instructor": teaching_member,
             **personal,
-            "working_codes": working_codes,
+            "working_codes": working,
             "manages_codes": manages_codes,
             "own_codes": own_codes,
+            # QR & Flyer on every live code aimed at their classes (#1452), and the one just made.
+            "qr_menus": qr_menus,
+            "made_code": _made_code(request, [code for code in own_codes if code.pk in qr_menus]),
         },
     )
 
@@ -3238,11 +3280,12 @@ def teach_discount_code_create(request: HttpRequest) -> HttpResponse:
     )
     came_from = form.initial_offering
     if request.method == "POST" and form.is_valid():
-        form.save()
+        code = form.save()
         messages.success(request, "Code is live.")
+        # ?made= puts "Make a QR or flyer with it" over the list it lands on (#1452).
         if came_from is not None:
-            return redirect("classes:teach_class_discount_codes", pk=came_from.pk)
-        return redirect("classes:teach_discount_codes")
+            return redirect(f"{reverse('classes:teach_class_discount_codes', args=[came_from.pk])}?made={code.pk}")
+        return redirect(f"{reverse('classes:teach_discount_codes')}?made={code.pk}")
     return render(
         request,
         "classes/teach/discount_code_form.html",
@@ -3775,62 +3818,6 @@ def teach_class_registrations_table(request: HttpRequest, pk: int) -> HttpRespon
 
 
 @class_screen_required
-@require_POST
-def teach_class_email(request: HttpRequest, pk: int) -> HttpResponse:
-    """Send a manual email to selected registrants of one class.
-
-    Bounces back to the Registrations tab with a flash message on both success and validation
-    error. It gates on ``can_send_email``, the capability the Send Email button reads, **and on
-    ``can_view_registrations`` besides** — so it is deliberately narrower than that button
-    rather than equal to it, and this docstring used to claim the two could not disagree.
-
-    The extra conjunct is what #371 item 1 made necessary. This form emails *selected
-    registrants*: its checkboxes live at the foot of the
-    Registrations tab, and its payload is a list of registration ids. A guild lead now holds
-    ``can_send_email`` on a class in their guild and still, by ruling 12, holds no roster — so
-    on the capability alone this endpoint would start admitting a viewer who can never see the
-    form, never see a checkbox, and whose every POST would fail
-    :class:`~classes.forms.TeachEmailForm` validation for want of a registration they are
-    allowed to name. Admitting them would be the surface-shown-action-refused shape #371 exists
-    to remove, rebuilt on the endpoint that models it best. The composer
-    (``hub_compose?audience=class:<pk>&lock=1``) is that population's surface, and it has its
-    own per-person picker.
-
-    Two forms, as before the merge and for the same reason: an admin's send is anchored to the
-    class and signed by them (:class:`AdminClassEmailForm`), while an instructor's is bounded
-    to the registrations of classes they actually teach (:class:`TeachEmailForm`), so a
-    hostile client cannot post someone else's registration ids at it.
-    """
-    from classes.forms import AdminClassEmailForm, TeachEmailForm
-
-    access: ClassAccess = request.class_access  # type: ignore[attr-defined]
-    if not (access.can_send_email and access.can_view_registrations):
-        raise Http404("This class's registrants are not this viewer's to email.")
-    offering: ClassOffering = request.class_offering  # type: ignore[attr-defined]
-    sender: Member | None = getattr(request.user, "member", None)
-    form: AdminClassEmailForm | TeachEmailForm
-    if access.can_administer:
-        form = AdminClassEmailForm(request.POST, offering=offering)
-    else:
-        form = TeachEmailForm(request.POST, teaching_member=sender)
-        # Narrow the instructor's form to THIS class: it otherwise spans every class they
-        # teach, which would let one class's tab email another class's registrants (and
-        # mis-anchor the audit record).
-        field = form.fields["registration_ids"]
-        field.queryset = field.queryset.filter(class_offering=offering)  # type: ignore[attr-defined]
-    if not form.is_valid():
-        first_error = next(iter(form.errors.values()))[0] if form.errors else "Couldn't send the message."
-        messages.error(request, str(first_error))
-        return redirect("classes:teach_class_registrations", pk=offering.pk)
-    message = form.send(sender_member=sender) if isinstance(form, AdminClassEmailForm) else form.send()
-    messages.success(
-        request,
-        f"Sent '{message.subject}' to {message.recipient_count} recipient(s).",
-    )
-    return redirect("classes:teach_class_registrations", pk=offering.pk)
-
-
-@class_screen_required
 def teach_class_waitlist(request: HttpRequest, pk: int) -> HttpResponse:
     """The class waitlist, in order, with the promote and notify actions."""
     access: ClassAccess = request.class_access  # type: ignore[attr-defined]
@@ -3855,6 +3842,8 @@ def teach_class_discount_codes(request: HttpRequest, pk: int) -> HttpResponse:
     ``can_view_discount_codes`` already carries that flag, so the page and the tab strip
     read one answer.
     """
+    from membership.permissions import can_print_class_marketing
+
     access: ClassAccess = request.class_access  # type: ignore[attr-defined]
     if not access.can_view_discount_codes:
         if access.role == ROLE_INSTRUCTOR:
@@ -3868,12 +3857,21 @@ def teach_class_discount_codes(request: HttpRequest, pk: int) -> HttpResponse:
     if access.role == ROLE_INSTRUCTOR:
         # An instructor sees the codes that work, plus their own to fix (#1065).
         codes = codes.filter(Q(is_active=True, is_approved=True) | Q(created_by=request.user))
+    rows = list(codes)
+    can_print = can_print_class_marketing(request, offering)
+    # QR & Flyer (#1452): on each code Share & Print may print, for a viewer who may edit the class.
+    share_code_ids = set(offering.share_discount_codes().values_list("pk", flat=True)) if access.can_edit else set()
     return render(
         request,
         "classes/teach/class_discount_codes.html",
         {
             **_class_screen_context(request, offering, "discount_codes"),
-            "codes": codes,
+            "codes": rows,
+            "share_code_ids": share_code_ids,
+            "can_print_marketing": can_print,
+            "made_code": _made_code(request, [code for code in rows if code.pk in share_code_ids])
+            if can_print
+            else None,
         },
     )
 
@@ -6485,10 +6483,11 @@ def admin_discount_code_create(request: HttpRequest) -> HttpResponse:
         request.POST or None, scoped_to=scoped_to, created_by=request.user, offers_members_only=True
     )
     if request.method == "POST" and form.is_valid():
-        form.save()
+        code = form.save()
         messages.success(request, "Discount code created.")
         if scoped_to is not None:
-            return redirect("classes:teach_class_discount_codes", pk=scoped_to.pk)
+            # ?made= puts "Make a QR or flyer with it" over the class's codes (#1452).
+            return redirect(f"{reverse('classes:teach_class_discount_codes', args=[scoped_to.pk])}?made={code.pk}")
         return redirect("classes:admin_discount_codes")
     return render(
         request,

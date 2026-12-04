@@ -87,7 +87,8 @@ class SetupFacts:
     done: frozenset[str]
     #: Steps that cannot be done on this site right now; they are skipped and never hold up finishing.
     unavailable: frozenset[str] = frozenset()
-    #: A done step's own line ("rjames@pastlives.space"), shown after "Done ·".
+    #: A done step's own line ("rjames@pastlives.space"), shown after "Done ·"; for an unavailable
+    #: step, why it waits for this member, in place of the step's own ``unavailable_note`` (#1451).
     notes: dict[str, str] = field(default_factory=dict)
     stats: tuple[SetupStat, ...] = ()
     #: A step's bullets worded for this member, in place of the spec's ``how`` (Tour Guide's
@@ -211,7 +212,7 @@ def specs() -> dict[str, PermissionSetupSpec]:
 
 
 def spec_for(permission: str) -> PermissionSetupSpec | None:
-    """The permission's spec, or None for one that has no card yet."""
+    """The permission's spec, or None for one that has no card: Full Tour Guide, set up on Tour Guide's (#1451)."""
     return specs().get(permission)
 
 
@@ -220,6 +221,7 @@ class StepView:
     """One step as the card draws it."""
 
     step: SetupStep
+    #: Its place among the steps the member has (#1451), counted as :attr:`SetupState.counted`; 0 when unavailable.
     number: int
     done: bool
     skipped: bool
@@ -375,9 +377,12 @@ class SetupState:
 def _step_views(spec: PermissionSetupSpec, row: PermissionSetup, facts: SetupFacts) -> tuple[StepView, ...]:
     views: list[StepView] = []
     opened = False
-    for number, spec_step in enumerate(spec.steps, start=1):
+    number = 0
+    for spec_step in spec.steps:
         step = replace(spec_step, how=facts.how[spec_step.key]) if spec_step.key in facts.how else spec_step
         unavailable = step.key in facts.unavailable
+        # Numbered among the steps this member has (#1451): an unavailable one is 0 and never shown as a step.
+        number = number if unavailable else number + 1
         done = not unavailable and (step.key in row.read_steps if step.got_it else step.key in facts.done)
         skipped = not done and not unavailable and step.optional and step.key in row.skipped_steps
         is_open = not opened and not (done or skipped or unavailable)
@@ -387,13 +392,13 @@ def _step_views(spec: PermissionSetupSpec, row: PermissionSetup, facts: SetupFac
         elif skipped:
             note = "Skipped"
         elif unavailable:
-            note = step.unavailable_note
+            note = facts.notes[step.key] if step.key in facts.notes else step.unavailable_note
         else:
             note = step.note
         views.append(
             StepView(
                 step=step,
-                number=number,
+                number=0 if unavailable else number,
                 done=done,
                 skipped=skipped,
                 unavailable=unavailable,

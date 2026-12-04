@@ -459,8 +459,8 @@ def event_body(booking: TourBooking) -> dict[str, Any]:
     if booking.visitor_phone:
         phone = format_html('<a href="tel:{}">{}</a>', booking.visitor_phone_href, booking.visitor_phone)
         lines.append(_line("Phone", phone))
-    email = format_html('<a href="mailto:{0}">{0}</a>', booking.visitor_email)
-    lines.append(_line("Email", email))
+    if booking.visitor_email:  # a walk in may leave only a phone (#1451)
+        lines.append(_line("Email", format_html('<a href="mailto:{0}">{0}</a>', booking.visitor_email)))
     for label, answer in booking.guest_answers:
         if label != "Pronouns":  # shown under the name
             lines.append(_line(label, escape(answer)))

@@ -151,10 +151,7 @@ def hub_admin_leadership(request: HttpRequest) -> HttpResponse:
 
     ``?tab=<id>`` opens a tab (the public page's Edit this page button and the member edit
     page link there); ``?add=<member id>`` opens Add a person with that member chosen.
-    First it settles any card the release before tabs wrote with no tab (an admin path only,
-    never the public page).
     """
-    LeadershipListing.objects.adopt_untabbed()
     return _render_editor(request)
 
 

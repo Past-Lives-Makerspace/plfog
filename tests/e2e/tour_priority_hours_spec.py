@@ -44,6 +44,9 @@ def _make_admin() -> Member:
 def _make_guide(name: str) -> Member:
     member = MemberFactory(full_legal_name=name)
     member.admin_capabilities.create(capability=AdminCapability.Capability.TOUR_GUIDE)
+    member.admin_capabilities.create(
+        capability=AdminCapability.Capability.FULL_TOUR_GUIDE
+    )  # offered to visitors (#1451)
     return member
 
 
@@ -144,6 +147,9 @@ def _make_signed_in_guide() -> Member:
     member.full_legal_name = "Amber Capwell"
     member.save(update_fields=["status", "full_legal_name"])
     member.admin_capabilities.create(capability=AdminCapability.Capability.TOUR_GUIDE)
+    member.admin_capabilities.create(
+        capability=AdminCapability.Capability.FULL_TOUR_GUIDE
+    )  # offered to visitors (#1451)
     PermissionSetup.objects.update_or_create(
         member=member, permission=AdminCapability.Capability.TOUR_GUIDE, defaults={"hidden_at": timezone.now()}
     )
@@ -155,6 +161,9 @@ def _seed_morlock() -> Member:
     """Morlock gives tours Monday and Tuesday 10 to 4 and has priority over the same hours, as Felix sets after the deploy."""
     morlock = MemberFactory(full_legal_name="Morgan Lockwood", preferred_name="Morlock", pronouns="he/him")
     morlock.admin_capabilities.create(capability=AdminCapability.Capability.TOUR_GUIDE)
+    morlock.admin_capabilities.create(
+        capability=AdminCapability.Capability.FULL_TOUR_GUIDE
+    )  # offered to visitors (#1451)
     for weekday in (0, 1):
         TourHoursFactory(guide=morlock, weekday=weekday, start_time=time(10), end_time=time(16))
         TourPriorityHours.objects.create(guide=morlock, weekday=weekday, start_time=time(10), end_time=time(16))

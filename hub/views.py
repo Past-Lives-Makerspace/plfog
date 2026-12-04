@@ -55,7 +55,6 @@ from hub.permission_setup_views import page_setups
 from hours.links import to_my_hours
 from hub.view_as import ALL_ROLES, ROLE_ADMIN, ROLE_GUEST, ROLE_MEMBER, SESSION_ROLE_KEY, ViewAs, fog_admin_required
 from hub.forms import (
-    AutomationsForm,
     BetaFeedbackForm,
     FeedbackCommentForm,
     CalendarFeedFormSet,
@@ -389,7 +388,7 @@ def member_directory(request: HttpRequest) -> HttpResponse:
     Prefetches each member's primary allauth ``EmailAddress`` so
     ``Member.primary_email`` stays O(1) per member instead of firing a query
     on every template access. See the three-email-store note on
-    ``Member.primary_email`` and docs/superpowers/specs/2026-04-07-user-email-aliases-design.md.
+    ``Member.primary_email`` and the Email Model section of membership/AGENTS.md.
     """
     if not request.user.is_authenticated and not SiteConfiguration.load().member_directory_public:
         return redirect_to_login(request.get_full_path())
@@ -4630,9 +4629,8 @@ def _can_announce_to_class(request: HttpRequest, offering: ClassOffering) -> boo
 
     **This is the same object the Send Email link reads**, not a second expression that agrees
     with it. ``templates/classes/_components/class_screen_base.html`` renders the link behind
-    ``{% if access.can_send_email %}`` and ``classes.views.teach_class_email`` gates on the same
-    attribute, so delegating here makes the affordance and the endpoint one predicate rather than
-    two that happen to match. #414's review found they matched only because ``classes/access.py``
+    ``{% if access.can_send_email %}``, so delegating here makes the affordance and the endpoint
+    one predicate rather than two that happen to match. #414's review found they matched only because ``classes/access.py``
     was the stricter of the two, and called that agreement "not by construction". It is by
     construction now: the "button that lies" shape #371 was opened about stops being expressible.
 
@@ -10438,13 +10436,12 @@ def _build_automation_rows(formset: Any) -> list[dict[str, Any]]:
     return rows
 
 
-def _persist_automation_toggles(request: HttpRequest, config: Any) -> None:
+def _persist_automation_toggles(request: HttpRequest) -> None:
     """Persist the Automations page's toggle edits that ride along a Run-now POST (Decision 7):
     clicking Run now must not silently discard an unsaved toggle flip.
 
-    Saves ONLY the Automations toggles, the per-job jobstate formset and the legacy-CMS-sync
-    checkbox, and writes no other setting. The bill_tabs confirm modal posts only ``run_job`` +
-    csrf (no management form), so the ``jobstates-TOTAL_FORMS`` marker is absent and this is a
+    Saves ONLY the per-job jobstate formset and writes no other setting. The bill_tabs confirm
+    modal posts only ``run_job`` + csrf (no management form), so the ``jobstates-TOTAL_FORMS`` marker is absent and this is a
     no-op; a Run now from the page posts its form and we persist just its toggles. Never blocks
     or messages."""
     if "jobstates-TOTAL_FORMS" not in request.POST:
@@ -10452,17 +10449,13 @@ def _persist_automation_toggles(request: HttpRequest, config: Any) -> None:
     formset = ScheduledJobStateFormSet(request.POST, queryset=_automation_jobstate_queryset(), prefix="jobstates")
     if formset.is_valid():
         formset.save()
-    # The legacy CMS sync toggle sits on the same Automations form: persist just that one
-    # checkbox field (present = on) without binding or writing the rest of the singleton.
-    config.legacy_cms_sync_enabled = "legacy_cms_sync_enabled" in request.POST
-    config.save(update_fields=["legacy_cms_sync_enabled"])
 
 
-def _handle_run_job(request: HttpRequest, config: Any) -> HttpResponse:
+def _handle_run_job(request: HttpRequest) -> HttpResponse:
     """Run one scheduled job now (Decision 1/4/7). Resolves the job from the registry — an unknown
     key errors with no dispatch — persists any unsaved toggle edits first, then runs the command
     with NO ``--force`` inside ``record_run``. A raising command becomes a FAILED run + an error
-    message, never a 500 (mirrors the legacy ``sync_now`` handler)."""
+    message, never a 500."""
     from django.core.management import call_command
 
     from core.scheduled_jobs import JOBS_BY_KEY, Trigger, record_run
@@ -10474,7 +10467,7 @@ def _handle_run_job(request: HttpRequest, config: Any) -> HttpResponse:
         messages.error(request, f"Unknown automation '{key}'.")
         return redirect(redirect_url)
 
-    _persist_automation_toggles(request, config)
+    _persist_automation_toggles(request)
     try:
         with record_run(job.key, trigger=Trigger.MANUAL, actor=request.user if request.user.is_authenticated else None):
             call_command(job.command)
@@ -10482,22 +10475,6 @@ def _handle_run_job(request: HttpRequest, config: Any) -> HttpResponse:
     except Exception as exc:  # noqa: BLE001 — surface any command failure as a message, never a 500
         messages.error(request, f"Ran {job.name} — failed: {exc}")
     return redirect(redirect_url)
-
-
-def _handle_sync_now(request: HttpRequest, back: str) -> HttpResponse:
-    """Pull the legacy CMS now, then go back to the page whose Sync Now was pressed.
-
-    Shared by Manage CMS and the Automations page's nightly sync card. A failing pull becomes an
-    error message, never a 500.
-    """
-    from classes.import_service import sync_legacy_cms
-
-    try:
-        count = sync_legacy_cms()
-        messages.success(request, f"Synced {count} offering(s) from the legacy CMS.")
-    except Exception as exc:  # noqa: BLE001 — surface any sync failure as a message, never a 500
-        messages.error(request, f"Sync failed: {exc}")
-    return redirect(back)
 
 
 @fog_admin_required
@@ -10565,34 +10542,25 @@ def admin_manage_features(request: HttpRequest) -> HttpResponse:
 def admin_automations(request: HttpRequest) -> HttpResponse:
     """The Automations page (#922, once a Site Settings tab): every scheduled job, its switch and Run now.
 
-    Save writes the job switches and the legacy CMS pull switch (:class:`hub.forms.AutomationsForm`)
-    and nothing else. Run now and Sync now are handled first, like they always were; Run now keeps
-    the switches typed beside it (:func:`_persist_automation_toggles`).
+    Save writes the job switches and nothing else. Run now is handled first, like it always was,
+    and keeps the switches typed beside it (:func:`_persist_automation_toggles`).
     """
-    config = SiteConfiguration.load()
     queryset = _automation_jobstate_queryset()
     if request.method == "POST":
-        if request.POST.get("action") == "sync_now":
-            return _handle_sync_now(request, reverse("hub_admin_automations"))
         if "run_job" in request.POST:
-            return _handle_run_job(request, config)
-        form = AutomationsForm(request.POST, instance=config)
+            return _handle_run_job(request)
         formset = ScheduledJobStateFormSet(request.POST, queryset=queryset, prefix="jobstates")
-        if form.is_valid() and formset.is_valid():
-            form.save()
+        if formset.is_valid():
             formset.save()
             messages.success(request, "Automations saved.")
             return redirect("hub_admin_automations")
     else:
-        form = AutomationsForm(instance=config)
         formset = ScheduledJobStateFormSet(queryset=queryset, prefix="jobstates")
     return render(
         request,
         "hub/admin/automations.html",
         {
             **_get_hub_context(request),
-            "config": config,
-            "legacy_cms_sync_field": form["legacy_cms_sync_enabled"],
             "jobstate_formset": formset,
             "automation_rows": _build_automation_rows(formset),
             "unmatched_row_errors": _unmatched_row_errors(formset, "task_key"),
@@ -10602,15 +10570,12 @@ def admin_automations(request: HttpRequest) -> HttpResponse:
 
 @fog_admin_required
 def admin_manage_cms(request: HttpRequest) -> HttpResponse:
-    """Manage CMS (#922, once Site Settings' CMS tab): the legacy CMS pull's state, Sync Now,
-    the instructor discount code switches and the instructor match table.
+    """Manage CMS (#922, once Site Settings' CMS tab): the instructor discount code switches and
+    the instructor match table.
 
-    Save writes :class:`hub.forms.ManageCmsForm` alone. Sync Now is handled before it, as it
-    always was, so it never needs a valid form.
+    Save writes :class:`hub.forms.ManageCmsForm` alone.
     """
     config = SiteConfiguration.load()
-    if request.method == "POST" and request.POST.get("action") == "sync_now":
-        return _handle_sync_now(request, reverse("hub_admin_cms"))
     form = ManageCmsForm(request.POST if request.method == "POST" else None, instance=config)
     if form.is_valid():
         form.save()
@@ -10835,8 +10800,7 @@ def _moved_settings_post(request: HttpRequest) -> HttpResponse | None:
 
     The 307 keeps the method and the body, so the new page saves or runs what was sent; read here
     as a settings save it would drop every field Site Settings no longer has. Release actions go to
-    the Release Update page (#920), Run now to Automations, Sync Now to the page of the tab it was
-    pressed on, and a save from a moved tab to that tab's page (#922). ``submitted_tab`` names the
+    the Release Update page (#920), Run now to Automations, and a save from a moved tab to that tab's page (#922). ``submitted_tab`` names the
     tab that was showing; the page's own ``?tab=`` stands in when it is missing.
 
     Returns:
@@ -10848,8 +10812,6 @@ def _moved_settings_post(request: HttpRequest) -> HttpResponse | None:
     if "run_job" in request.POST:
         return redirect("hub_admin_automations", preserve_request=True)
     tab = request.POST.get("submitted_tab") or request.GET.get("tab", "")
-    if action == "sync_now":
-        return redirect("hub_admin_automations" if tab == "automations" else "hub_admin_cms", preserve_request=True)
     if tab in _MOVED_SETTINGS_TABS:
         return redirect(_MOVED_SETTINGS_TABS[tab], preserve_request=True)
     return None

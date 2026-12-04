@@ -21,7 +21,14 @@ def signed_in(member: Member) -> Client:
 
 
 def make_guide(**kwargs: object) -> Member:
-    """An active member holding the Tour Guide permission."""
+    """An active Full Tour Guide (#1451), offered to visitors: Full and the Limited it brings with it."""
+    member = make_limited_guide(**kwargs)
+    member.admin_capabilities.create(capability=AdminCapability.Capability.FULL_TOUR_GUIDE)
+    return member
+
+
+def make_limited_guide(**kwargs: object) -> Member:
+    """An active Limited Tour Guide (#1451): the Tours page, but no tour hours and never offered to visitors."""
     member = MemberFactory(**kwargs)
     member.admin_capabilities.create(capability=AdminCapability.Capability.TOUR_GUIDE)
     return member

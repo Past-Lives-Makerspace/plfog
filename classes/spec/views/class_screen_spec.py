@@ -320,11 +320,6 @@ def describe_retiring_the_instructor_only_lookup():
         url = reverse("classes:teach_class_registrations_table", kwargs={"pk": guild_class.pk})
         assert client.get(url).status_code == 404
 
-    def it_refuses_a_guild_lead_the_roster_email_send(guild_lead, guild_class, client):
-        client.force_login(guild_lead.user)
-        url = reverse("classes:teach_class_email", kwargs={"pk": guild_class.pk})
-        assert client.post(url, {"subject": "hi", "body": "there"}).status_code == 404
-
     def it_refuses_a_guild_lead_the_waitlist(guild_lead, guild_class, client):
         client.force_login(guild_lead.user)
         assert client.get(reverse("classes:teach_class_waitlist", kwargs={"pk": guild_class.pk})).status_code == 404
@@ -433,15 +428,6 @@ def describe_the_irreversible_actions():
         assert _post(client, "classes:admin_class_approve", guild_class).status_code == 404
         guild_class.refresh_from_db()
         assert guild_class.status == Status.PENDING
-
-    def it_refuses_the_per_class_send_email(reviewer, guild_lead, admin_user, guild_class, client):
-        RegistrationFactory(class_offering=guild_class, status=Registration.Status.CONFIRMED)
-        payload = {"subject": "Hello", "body": "There"}
-        for member in (reviewer, guild_lead):
-            client.force_login(member.user)
-            assert _post(client, "classes:teach_class_email", guild_class, payload).status_code == 404
-        _preview_as_member(client, admin_user)
-        assert _post(client, "classes:teach_class_email", guild_class, payload).status_code == 404
 
 
 def describe_a_modal_that_comes_back_with_an_error_in_it():

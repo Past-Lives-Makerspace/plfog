@@ -5,39 +5,28 @@ from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
 from django.urls import path, reverse
 from django.views.generic.base import RedirectView
 
-from classes import views, views_legacy_image
+from classes import views
 
 app_name = "classes"
 
 
-def legacy_class_route(view: Callable[..., HttpResponse], merged_name: str) -> Callable[..., HttpResponse]:
+def legacy_class_route(merged_name: str) -> Callable[..., HttpResponse]:
     """One door onto the merged per-class screen for an old ``/classes/admin/<pk>/…`` path.
 
-    A GET is answered with a **302** to the merged URL, query string and all, so a bookmark,
-    an old email link and every ``?status=`` / ``?mine=1`` / ``?step=`` filter land where the
-    screen now lives. A 302 and not a 301: a permanent redirect is a one-way door ``git
-    revert`` cannot close, which is why ``core/middleware.py`` chose 302 for the calendar
-    alias too.
-
-    A POST is **dispatched straight to the merged view** rather than redirected.
-    ``RedirectView`` maps ``post = get``, and three of these paths take POSTs
-    (``admin_class_edit``, ``admin_class_emails``, ``admin_class_duplicate_run``) from a
-    composer that posts to the current URL with no ``action`` attribute. An admin who had the
-    composer open across the deploy would press Save, get a 302, and lose every session and
-    FAQ row without an error — ``static/js/composer_draft.js`` keeps no formset rows. A
-    dispatcher removes the question of which verb goes where.
+    Any request is answered with a **302** to the merged URL, query string and all, so a
+    bookmark, an old email link and every ``?status=`` / ``?mine=1`` / ``?step=`` filter land
+    where the screen now lives. A 302 and not a 301: a permanent redirect is a one-way door
+    ``git revert`` cannot close, which is why ``core/middleware.py`` chose 302 for the calendar
+    alias too. Nothing posts to these paths any more, so a POST is redirected like a GET.
 
     Args:
-        view: The merged view this path now serves.
-        merged_name: The merged URL name a GET redirects to.
+        merged_name: The merged URL name a request redirects to.
 
     Returns:
         A view callable for :func:`django.urls.path`.
     """
 
     def dispatch(request: HttpRequest, pk: int, *args: Any, **kwargs: Any) -> HttpResponse:
-        if request.method == "POST":
-            return view(request, pk, *args, **kwargs)
         target = reverse(merged_name, kwargs={"pk": pk})
         query = request.META.get("QUERY_STRING", "")
         return HttpResponseRedirect(f"{target}?{query}" if query else target)
@@ -132,11 +121,6 @@ urlpatterns = [
         views.teach_class_registrations_table,
         name="teach_class_registrations_table",
     ),
-    path(
-        "teach/classes/<int:pk>/registrations/email/",
-        views.teach_class_email,
-        name="teach_class_email",
-    ),
     path("teach/classes/<int:pk>/waitlist/", views.teach_class_waitlist, name="teach_class_waitlist"),
     path(
         "teach/classes/<int:pk>/discount-codes/",
@@ -197,8 +181,8 @@ urlpatterns = [
     #
     # These sixteen had a teaching-portal twin, and the twins are one screen now. The paths
     # and the names stay exactly where they were — every bookmark, every old email link and
-    # every ``classes:admin_class_*`` reverse still resolves — but each is a dispatcher onto
-    # the merged route rather than a second entrance to it (see ``legacy_class_route``).
+    # every ``classes:admin_class_*`` reverse still resolves — but each redirects onto the
+    # merged route rather than being a second entrance to it (see ``legacy_class_route``).
     #
     # They sit BELOW ``class_preview`` on purpose: patterns are first-match, and a broader one
     # declared above would swallow it. There is deliberately no ``<path:subpath>`` catch-all
@@ -206,87 +190,82 @@ urlpatterns = [
     # and the preview iframe needs both.
     path(
         "admin/<int:pk>/",
-        legacy_class_route(views.teach_class_detail, "classes:teach_class_detail"),
+        legacy_class_route("classes:teach_class_detail"),
         name="admin_class_detail",
     ),
     path(
         "admin/<int:pk>/registrations/",
-        legacy_class_route(views.teach_class_registrations, "classes:teach_class_registrations"),
+        legacy_class_route("classes:teach_class_registrations"),
         name="admin_class_registrations",
     ),
     path(
         "admin/<int:pk>/registrations/table/",
-        legacy_class_route(views.teach_class_registrations_table, "classes:teach_class_registrations_table"),
+        legacy_class_route("classes:teach_class_registrations_table"),
         name="admin_class_registrations_table",
     ),
     path(
         "admin/<int:pk>/waitlist/",
-        legacy_class_route(views.teach_class_waitlist, "classes:teach_class_waitlist"),
+        legacy_class_route("classes:teach_class_waitlist"),
         name="admin_class_waitlist",
     ),
     path(
         "admin/<int:pk>/discount-codes/",
-        legacy_class_route(views.teach_class_discount_codes, "classes:teach_class_discount_codes"),
+        legacy_class_route("classes:teach_class_discount_codes"),
         name="admin_class_discount_codes",
     ),
     path(
         "admin/<int:pk>/emails/",
-        legacy_class_route(views.teach_class_emails, "classes:teach_class_emails"),
+        legacy_class_route("classes:teach_class_emails"),
         name="admin_class_emails",
     ),
     path(
         "admin/<int:pk>/edit/",
-        legacy_class_route(views.teach_class_edit, "classes:teach_class_edit"),
+        legacy_class_route("classes:teach_class_edit"),
         name="admin_class_edit",
     ),
     path(
-        "admin/<int:pk>/email/",
-        legacy_class_route(views.teach_class_email, "classes:teach_class_email"),
-        name="admin_class_email",
-    ),
-    path(
         "admin/<int:pk>/cancel/",
-        legacy_class_route(views.teach_class_cancel, "classes:teach_class_cancel"),
+        legacy_class_route("classes:teach_class_cancel"),
         name="admin_class_cancel",
     ),
     path(
         "admin/<int:pk>/sale/",
-        legacy_class_route(views.teach_class_sale, "classes:teach_class_sale"),
+        legacy_class_route("classes:teach_class_sale"),
         name="admin_class_sale",
     ),
     path(
         "admin/<int:pk>/another-date-set/",
-        legacy_class_route(views.teach_class_duplicate_run, "classes:teach_class_duplicate_run"),
+        legacy_class_route("classes:teach_class_duplicate_run"),
         name="admin_class_duplicate_run",
     ),
     path(
         "admin/<int:pk>/hero/upload/",
-        legacy_class_route(views.teach_class_hero_upload, "classes:teach_class_hero_upload"),
+        legacy_class_route("classes:teach_class_hero_upload"),
         name="admin_class_hero_upload",
     ),
     path(
         "admin/<int:pk>/images/upload/",
-        legacy_class_route(views.teach_class_image_upload, "classes:teach_class_image_upload"),
+        legacy_class_route("classes:teach_class_image_upload"),
         name="admin_class_image_upload",
     ),
     path(
         "admin/<int:pk>/images/reorder/",
-        legacy_class_route(views.teach_class_image_reorder, "classes:teach_class_image_reorder"),
+        legacy_class_route("classes:teach_class_image_reorder"),
         name="admin_class_image_reorder",
     ),
     path(
         "admin/images/<int:pk>/delete/",
-        legacy_class_route(views.teach_class_image_delete, "classes:teach_class_image_delete"),
+        legacy_class_route("classes:teach_class_image_delete"),
         name="admin_class_image_delete",
     ),
     path(
         "admin/images/<int:pk>/alt/",
-        legacy_class_route(views.teach_class_image_alt, "classes:teach_class_image_alt"),
+        legacy_class_route("classes:teach_class_image_alt"),
         name="admin_class_image_alt",
     ),
     path(
         "admin/images/<int:pk>/focus/",
-        legacy_class_route(views.teach_class_image_focus, "classes:teach_class_image_focus"),
+        legacy_class_route("classes:teach_class_image_focus"),
         name="admin_class_image_focus",
     ),
     path("admin/categories/", views.admin_categories, name="admin_categories"),
@@ -375,8 +354,6 @@ urlpatterns = [
         views.admin_instructor_resources,
         name="admin_instructor_resources",
     ),
-    # Legacy CMS image proxy — must come before the bare slug catch-all below.
-    path("_legacy-image/", views_legacy_image.legacy_image, name="legacy_image"),
     # Class QR download (editor-gated) — before the bare slug catch-all below.
     path("<int:pk>/qr.<str:fmt>/", views.class_qr_download, name="class_qr"),
     # Share & Print's Discount QR: the picked code's QR, link and downloads, swapped in by HTMX (#1452).

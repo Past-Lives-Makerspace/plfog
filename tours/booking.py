@@ -140,12 +140,6 @@ class Visitor:
         boxes = {"wants_studio": self.wants_studio, "wants_newsletter": self.wants_newsletter}
         return {**answers, **boxes, "studio_description": self.studio_description.strip()}
 
-    @property
-    def first_and_last(self) -> tuple[str, str]:
-        """The name split at its first space, for a new account's first and last name."""
-        first, _, last = self.name.strip().partition(" ")
-        return first, last.strip()
-
 
 def _join_newsletter(booking: TourBooking) -> None:
     """Subscribe the visitor in Mailchimp once the booking commits, when they ticked the box (#35)."""
@@ -331,6 +325,128 @@ def check_in_tour(booking: TourBooking, *, now: datetime | None = None) -> tuple
 
         transaction.on_commit(ping, robust=True)
     return locked, True
+
+
+# --- Walk ins (#1451) ------------------------------------------------------------------------------
+
+NOT_A_GUIDE_MESSAGE = "Only Tour Guides can give a tour."
+ALREADY_GIVEN_MESSAGE = "Someone is already giving this tour."
+NO_LONGER_GIVEN_MESSAGE = "This tour is over or was cancelled."
+
+
+class GiveRefusedError(TourBookingError):
+    """I'm Giving This Tour cannot claim the tour; ``str()`` is what the guide reads."""
+
+
+@dataclass(frozen=True)
+class WalkIn:
+    """Someone here without a booking, as the kiosk's Walk In form took them (#1451)."""
+
+    name: str
+    preferred_name: str
+    email: str
+    phone: str
+    notes: str
+
+
+def walk_in_tour(walk_in: WalkIn, *, guide: Member | None, now: datetime | None = None) -> TourBooking:
+    """Log a walk in at the kiosk (#1451): a tour starting now, confirmed and checked in, for one.
+
+    It lasts Tour Settings' default tour length. ``guide`` is the Tour Guide they picked, who gets the
+    checked in bell, email and push (:func:`tours.notify.tell_guide_checked_in`); None is Set This
+    Later, which tells nobody and waits on Upcoming for a guide to press I'm Giving This Tour
+    (:func:`give_tour`). The visitor is emailed nothing, and nothing goes to Google Calendar. The
+    booking links to the account its email belongs to, as a website booking does.
+    """
+    moment = now or timezone.now()
+    email = walk_in.email.strip()
+    with transaction.atomic():
+        booking = TourBooking.objects.create(
+            guide=guide,
+            starts_at=moment,
+            ends_at=moment + timedelta(minutes=FacilityTourSettings.load().default_tour_minutes),
+            party_size=1,
+            visitor_name=walk_in.name.strip(),
+            visitor_preferred_name=walk_in.preferred_name.strip(),
+            visitor_email=email,
+            visitor_phone=walk_in.phone.strip(),
+            guest_notes=walk_in.notes.strip(),
+            user=find_user_for_email(email),
+            status=TourBooking.Status.BOOKED,
+            source=TourBooking.Source.WALK_IN,
+            checked_in_at=moment,
+        )
+        if guide is not None:
+            from tours import notify
+
+            transaction.on_commit(lambda: notify.tell_guide_checked_in(booking), robust=True)
+    return booking
+
+
+def add_tour(visitor: WalkIn, *, guide: Member, starts_at: datetime, party_size: int, actor: User) -> TourBooking:
+    """Add a Tour (#1451): a Tour Guide (or an admin, for any guide) puts a tour in by hand.
+
+    Booked at once with source ``added``, for Tour Settings' default length; no hours, seats or
+    notice gate it, and it may be in the past: a guide logs a tour they already gave, which lands on
+    Past to be marked. Once it commits, for a tour still to come, the visitor gets the usual confirmed
+    email with its calendar invite when they gave an email (a blank address is skipped); a past one
+    emails the visitor nothing. The guide hears "New tour booked" unless they added it themself, and
+    the Google Calendar seam runs as for any booking. The booking
+    links to the account its email belongs to, as a website booking does.
+    """
+    email = visitor.email.strip()
+    with transaction.atomic():
+        booking = TourBooking.objects.create(
+            guide=guide,
+            starts_at=starts_at,
+            ends_at=starts_at + timedelta(minutes=FacilityTourSettings.load().default_tour_minutes),
+            party_size=party_size,
+            visitor_name=visitor.name.strip(),
+            visitor_preferred_name=visitor.preferred_name.strip(),
+            visitor_email=email,
+            visitor_phone=visitor.phone.strip(),
+            guest_notes=visitor.notes.strip(),
+            user=find_user_for_email(email),
+            status=TourBooking.Status.BOOKED,
+            source=TourBooking.Source.ADDED,
+        )
+        from tours import notify
+
+        to_come = starts_at > timezone.now()
+
+        def announce() -> None:
+            if to_come:
+                notify.send_visitor_email(booking, signals.BOOKED)
+            if guide.user_id != actor.pk:
+                notify.tell_guide_booked(booking, guide)
+
+        def seam() -> None:
+            signals.tour_booking_changed.send(sender=TourBooking, booking=booking, change=signals.BOOKED)
+
+        transaction.on_commit(announce, robust=True)
+        transaction.on_commit(seam, robust=True)
+    return booking
+
+
+def give_tour(booking: TourBooking, *, guide: Member, now: datetime | None = None) -> TourBooking:
+    """I'm Giving This Tour (#1451): a Tour Guide of either tier becomes the guide of a tour that has none.
+
+    Decided on the row-locked booking, so of two guides pressing at once only the first gets it.
+
+    Raises:
+        GiveRefusedError: ``guide`` holds no Tour Guide grant, the tour already has a guide, or it is
+            over or cancelled.
+    """
+    if not guide.has_admin_capability(AdminCapability.Capability.TOUR_GUIDE):
+        raise GiveRefusedError(NOT_A_GUIDE_MESSAGE)
+    moment = now or timezone.now()
+    with transaction.atomic():
+        locked = TourBooking.objects.select_for_update().get(pk=booking.pk)
+        if not locked.can_be_given_by_anyone(moment):
+            raise GiveRefusedError(ALREADY_GIVEN_MESSAGE if locked.guide_id else NO_LONGER_GIVEN_MESSAGE)
+        locked.guide = guide
+        locked.save(update_fields=["guide"])
+    return locked
 
 
 def _locked_for_change(booking: TourBooking, now: datetime) -> TourBooking:
@@ -827,6 +943,9 @@ TRADE_REFUSALS: dict[str, str] = {
     "withdrawn": "This trade was withdrawn.",
 }
 SAME_GUIDE_MESSAGE = "This tour is already theirs. Pick another guide."
+#: Only a Full Tour Guide may be offered a tour or take one (#1451).
+NOT_FULL_TRADE_MESSAGE = "Only Full Tour Guides can be offered a tour. Pick another guide."
+NOT_FULL_TAKE_MESSAGE = "Only Full Tour Guides can take another guide's tour."
 TRADE_OPEN_MESSAGE = "This tour already has a trade waiting. Try again once it is answered."
 
 
@@ -857,13 +976,16 @@ def offer_trade(
     Who may offer is the view's check.
 
     Raises:
-        TradeRefusedError: the tour was cancelled or has started, or ``to`` is already its guide.
+        TradeRefusedError: the tour was cancelled or has started, ``to`` is already its guide, or
+            ``to`` is not a Full Tour Guide (#1451).
     """
     moment = now or timezone.now()
     with transaction.atomic():
         locked = _locked_for_trade(booking, moment)
         if locked.guide_id == to.pk:
             raise TradeRefusedError(SAME_GUIDE_MESSAGE)
+        if not to.has_admin_capability(AdminCapability.Capability.FULL_TOUR_GUIDE):
+            raise TradeRefusedError(NOT_FULL_TRADE_MESSAGE)
         # The other side of an open trade, an offer's guide or a take's taker, hears it went.
         replaced = locked.trade_to if locked.has_open_trade else None
         locked.open_trade(to, TourBooking.TradeKind.TRADE, by=actor, note=note.strip(), now=moment)
@@ -880,9 +1002,11 @@ def offer_take(
     """Another guide asks to take the tour (#1308); its guide approves or declines.
 
     Raises:
-        TradeRefusedError: the tour was cancelled or has started, has no guide, is already the
-            taker's, or already has a trade waiting.
+        TradeRefusedError: the taker is not a Full Tour Guide (#1451), or the tour was cancelled or
+            has started, has no guide, is already the taker's, or already has a trade waiting.
     """
+    if not taker.has_admin_capability(AdminCapability.Capability.FULL_TOUR_GUIDE):
+        raise TradeRefusedError(NOT_FULL_TAKE_MESSAGE)
     moment = now or timezone.now()
     with transaction.atomic():
         locked = _locked_for_trade(booking, moment)

@@ -1,6 +1,6 @@
 """Signal hook: promote staging emails when a User is linked to a Member.
 
-See docs/superpowers/specs/2026-04-07-user-email-aliases-design.md.
+See the Email Model section of membership/AGENTS.md.
 """
 
 from __future__ import annotations

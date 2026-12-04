@@ -3,8 +3,7 @@ Menu items for a roster (Registrations tab) row — rendered inside
 components/row_actions.html, so it inherits reg, can_manage, can_move, and
 viewer_has_refund_authority from the table context. Order, gates, and per-item
 behavior match the inline buttons this replaced (plus View Details + Email
-Student on top). Dividers render only between non-empty groups. See
-docs/superpowers/plans/2026-08-27-roster-actions-menu.md.
+Student on top). Dividers render only between non-empty groups.
 {% endcomment %}
 <a href="{% url 'classes:admin_registration_detail' pk=reg.pk %}" class="pl-row-menu__item" role="menuitem"
    @click="closeAndRefocus()">View Details</a>

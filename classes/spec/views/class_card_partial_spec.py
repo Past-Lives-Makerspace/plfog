@@ -15,12 +15,6 @@ from classes.models import ClassOffering
 
 pytestmark = pytest.mark.django_db
 
-LEGACY_URL = "https://classes.pastlives.space/sites/default/files/blacksmithing.jpg"
-
-
-def _proxy_src(offering: ClassOffering) -> str:
-    return f'src="{reverse("classes:legacy_image")}?url=https%3A%2F%2Fclasses.pastlives.space%2Fsites%2Fdefault%2Ffiles%2Fblacksmithing.jpg"'
-
 
 def _published(**kwargs) -> ClassOffering:
     offering = ClassOfferingFactory(status=ClassOffering.Status.PUBLISHED, **kwargs)
@@ -79,21 +73,6 @@ def describe_class_card_media():
         assert "cls-img-ph--logo" in html
         assert "img/favicon.png" in html
         assert "object-position" not in html
-
-    def it_serves_an_imported_photo_through_the_proxy_with_the_position_and_live_binding():
-        """A legacy only class is the class's own photo: same position rule, same live binding."""
-        offering = _published(image="", legacy_image_url=LEGACY_URL, card_focus_x=10, card_focus_y=20)
-        html = _media(offering, preview=True, live_position="objectPosition")
-        assert _proxy_src(offering) in html
-        assert 'style="object-position: 10% 20%;"' in html
-        assert ":style=\"'object-position: ' + objectPosition\"" in html
-        assert "cls-img-ph" not in html
-
-    def it_prefers_the_uploaded_photo_over_an_imported_one():
-        offering = _published(legacy_image_url=LEGACY_URL)
-        html = _media(offering)
-        assert "_legacy-image" not in html
-        assert f'src="{offering.image.url}"' in html
 
     def it_shows_the_copy_cut_to_the_crop_box_over_the_upload():
         # Issue #547: the card, the related classes strip and the composer's frames all
@@ -256,21 +235,6 @@ def describe_composer_preview_frames():
         assert "href=" not in review.split("pl-card-focus__frame--phone")[1].split("</div>")[0]
         assert "liveTitle: ''" in html
         assert "@input=\"if ($event.target.id === 'id_title') liveTitle = $event.target.value\"" in html
-
-    def it_renders_an_imported_photo_in_the_frames_through_the_proxy(instructor_fixture, client):
-        offering = ClassOfferingFactory(
-            instructor=instructor_fixture, image="", legacy_image_url=LEGACY_URL, card_focus_x=33, card_focus_y=66
-        )
-        client.force_login(instructor_fixture.user)
-        html = client.get(reverse("classes:teach_class_edit", kwargs={"pk": offering.pk})).content.decode()
-        step_two = _step_two(html)
-        assert step_two.count(_proxy_src(offering)) == 3  # the hero preview plus the two frames
-        assert step_two.count('style="object-position: 33% 66%;"') == 2
-        assert step_two.count(":style=\"'object-position: ' + objectPosition\"") == 2
-        assert "pl-card-focus__sliders" in step_two
-        review = html[html.index("How Your Card Looks") :]
-        assert _proxy_src(offering) in review
-        assert "Add a photo on step 2 and your card shows up here." not in html
 
     def it_renders_the_placeholder_card_and_waits_for_a_photo_when_the_class_has_none(instructor_fixture, client):
         """Saved, no photo: placeholder frames now, the real card the moment an instant upload lands."""

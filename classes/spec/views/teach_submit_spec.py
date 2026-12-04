@@ -128,7 +128,10 @@ def describe_instructor_discount_code_create():
         code = DiscountCode.objects.get(code="CLASSONLY10")
         assert code.class_offering == offering
         assert code.is_approved is True
-        assert response.url == reverse("classes:teach_class_discount_codes", kwargs={"pk": offering.pk})
+        assert (
+            response.url
+            == f"{reverse('classes:teach_class_discount_codes', kwargs={'pk': offering.pk})}?made={code.pk}"
+        )
 
     def it_falls_back_gracefully_when_class_param_is_invalid(instructor_fixture, client):
         """An invalid ?class= value should be silently ignored — scoped_to=None."""

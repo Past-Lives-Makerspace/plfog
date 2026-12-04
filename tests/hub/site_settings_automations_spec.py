@@ -1,8 +1,7 @@
 """The Automations page (#922, once a Site Settings tab): the scheduled-job dashboard (toggles + Run now).
 
 Covers the run-now handler (gating, no --force, run recording, no 500), toggle persistence,
-the money-job confirm guard, and the per-job render states (never-run / failed / paused / the
-legacy-CMS OFF sentence). Every card sits inside the page's one form; toggles save with Save.
+the money-job confirm guard, and the per-job render states (never-run / failed / paused). Every card sits inside the page's one form; toggles save with Save.
 """
 
 from __future__ import annotations
@@ -49,8 +48,7 @@ def _index_of(key: str) -> int:
 
 
 def _settings_post(**overrides: str) -> dict[str, str]:
-    """An Automations page Save, as the page posts it: the jobstate formset, plus the legacy CMS
-    checkbox when it is on."""
+    """An Automations page Save, as the page posts it: the jobstate formset."""
     data = _jobstate_post_data(disabled_keys=tuple(overrides.pop("_disabled_keys", ())))
     data.update(overrides)
     return data
@@ -176,11 +174,6 @@ def describe_toggle_persistence():
         client.post(URL, data=_settings_post(_disabled_keys=("send_class_reminders",)))
         assert ScheduledJobState.objects.get(task_key="send_voting_reminders").enabled is True
 
-    def it_saves_the_legacy_sub_toggle_onto_the_config(client: Client):
-        _superuser(client)
-        client.post(URL, data=_settings_post(legacy_cms_sync_enabled="on"))
-        assert SiteConfiguration.load().legacy_cms_sync_enabled is True
-
 
 def describe_run_now_preserves_toggle_edits():
     def it_saves_the_toggle_that_rode_along_the_run_now_post(client: Client):
@@ -191,38 +184,19 @@ def describe_run_now_preserves_toggle_edits():
             client.post(URL, data=data)
         assert ScheduledJobState.objects.get(task_key="send_voting_reminders").enabled is False
 
-    def it_saves_the_legacy_cms_toggle_that_rode_along_the_run_now_post(client: Client):
-        _superuser(client)
-        data = _settings_post(legacy_cms_sync_enabled="on")
-        data["run_job"] = "send_class_reminders"
-        with patch("django.core.management.call_command"):
-            client.post(URL, data=data)
-        assert SiteConfiguration.load().legacy_cms_sync_enabled is True
-
-    def it_clears_the_legacy_cms_toggle_when_unchecked_on_the_run_now_post(client: Client):
-        _superuser(client)
-        config = SiteConfiguration.load()
-        config.legacy_cms_sync_enabled = True
-        config.save(update_fields=["legacy_cms_sync_enabled"])
-        data = _settings_post()  # legacy_cms checkbox absent = unchecked
-        data["run_job"] = "send_class_reminders"
-        with patch("django.core.management.call_command"):
-            client.post(URL, data=data)
-        assert SiteConfiguration.load().legacy_cms_sync_enabled is False
-
 
 def describe_run_now_never_writes_the_settings_singleton():
     def it_leaves_the_config_untouched_on_a_bill_tabs_confirm_only_post(client: Client):
         # The bill_tabs confirm modal posts only run_job + csrf — no management form and no
         # settings fields. The run_job path must not bind/save SiteSettingsForm, so an existing
-        # config value the sparse POST omits (here legacy_cms_sync_enabled) must survive intact.
+        # config value the sparse POST omits must survive intact.
         _superuser(client)
         config = SiteConfiguration.load()
-        config.legacy_cms_sync_enabled = True
-        config.save(update_fields=["legacy_cms_sync_enabled"])
+        config.instructor_discount_codes_enabled = True
+        config.save(update_fields=["instructor_discount_codes_enabled"])
         with patch("django.core.management.call_command"):
             client.post(URL, data={"run_job": "bill_tabs"})
-        assert SiteConfiguration.load().legacy_cms_sync_enabled is True
+        assert SiteConfiguration.load().instructor_discount_codes_enabled is True
 
 
 def describe_render_states():
@@ -248,28 +222,6 @@ def describe_render_states():
         ScheduledJobState.objects.set_enabled("send_class_reminders", False)
         html = client.get(URL).content.decode()
         assert "Paused. Won't run on schedule." in html
-
-    def it_states_the_legacy_pull_is_off_when_the_flag_is_off(client: Client):
-        _superuser(client)
-        config = SiteConfiguration.load()
-        config.legacy_cms_sync_enabled = False
-        config.save()
-        html = client.get(URL).content.decode()
-        assert "is NOT running" in html
-
-    def it_cross_links_from_manage_cms_to_automations(client: Client):
-        _superuser(client)
-        html = client.get(reverse("hub_admin_cms")).content.decode()
-        assert f'href="{URL}" data-automations-link' in html
-
-    def it_states_the_legacy_pull_is_running_when_the_flag_is_on(client: Client):
-        _superuser(client)
-        config = SiteConfiguration.load()
-        config.legacy_cms_sync_enabled = True
-        config.save()
-        html = client.get(URL).content.decode()
-        assert "is running." in html
-        assert "is NOT running" not in html
 
     def it_posts_both_confirm_modals_to_this_page(client: Client):
         _superuser(client)
@@ -325,18 +277,17 @@ def describe_saving_the_page():
         assert response.redirect_chain == [(URL, 302)]
         assert any(m.message == "Automations saved." for m in response.context["messages"])
 
-    def it_writes_no_setting_but_the_legacy_pull(client: Client):
-        # The page's form is AutomationsForm alone, so a Save cannot reach another page's field.
+    def it_writes_no_setting_on_the_singleton(client: Client):
+        # The page saves the job switches alone, so a Save cannot reach another page's field.
         _superuser(client)
         config = SiteConfiguration.load()
         config.member_agreement_version = "7.0"
         config.instructor_discount_codes_enabled = True
         config.kiln_tickets_open = True
         config.save()
-        response = client.post(URL, data=_settings_post(legacy_cms_sync_enabled="on"))
+        response = client.post(URL, data=_settings_post(instructor_discount_codes_enabled=""))
         assert response.url == URL
         config.refresh_from_db()
-        assert config.legacy_cms_sync_enabled is True
         assert config.member_agreement_version == "7.0"
         assert config.instructor_discount_codes_enabled is True
         assert config.kiln_tickets_open is True
@@ -344,27 +295,12 @@ def describe_saving_the_page():
     def describe_when_the_management_form_is_missing():
         def it_saves_nothing_and_shows_the_error(client: Client):
             _superuser(client)
-            response = client.post(URL, data={"legacy_cms_sync_enabled": "on"})
+            ScheduledJobState.objects.sync_registry()
+            before = dict(ScheduledJobState.objects.values_list("task_key", "enabled"))
+            response = client.post(URL, data={"jobstates-0-enabled": ""})
             assert response.status_code == 200
             assert "pl-settings-page__errors" in response.content.decode()
-            assert SiteConfiguration.load().legacy_cms_sync_enabled is False
-
-
-def describe_sync_now_from_the_nightly_sync_card():
-    def it_pulls_and_comes_back_to_this_page(client: Client):
-        _superuser(client)
-        with patch("classes.import_service.sync_legacy_cms", return_value=4) as sync:
-            response = client.post(URL, data={"action": "sync_now"}, follow=True)
-        sync.assert_called_once_with()
-        assert response.redirect_chain == [(URL, 302)]
-        assert any("Synced 4 offering(s)" in m.message for m in response.context["messages"])
-
-    def it_runs_before_the_save_so_no_job_switch_is_written(client: Client):
-        _superuser(client)
-        data = _settings_post(_disabled_keys=("send_class_reminders",), action="sync_now")
-        with patch("classes.import_service.sync_legacy_cms", return_value=0):
-            client.post(URL, data=data)
-        assert ScheduledJobState.objects.get(task_key="send_class_reminders").enabled is True
+            assert dict(ScheduledJobState.objects.values_list("task_key", "enabled")) == before
 
 
 def describe_a_row_that_no_longer_exists():

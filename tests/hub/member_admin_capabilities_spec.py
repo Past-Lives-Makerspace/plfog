@@ -89,7 +89,7 @@ def describe_capabilities_form():
         form = MemberCapabilitiesForm({"cap_webmaster": "on"})
         assert form.is_valid()
         assert form.selected() == ["webmaster"]
-        assert list(form.fields)[-2] == "cap_webmaster"
+        assert list(form.fields)[-3] == "cap_webmaster"  # then Limited and Full Tour Guide (#1451)
         assert form.fields["cap_webmaster"].label == "Webmaster"
         assert form.fields["cap_webmaster"].help_text == (
             "Gets an alert when an automation fails, such as the reminder emails, saying what broke and when. "
@@ -113,15 +113,17 @@ def describe_capabilities_form():
             == (AdminCapability.DESCRIPTIONS[AdminCapability.Capability.EVENT_CREATOR])
         )
 
-    def it_offers_the_tour_guide_toggle_last():
-        # #947: Tour Guide opens the Tours page and offers the holder's tour hours to visitors.
-        form = MemberCapabilitiesForm({"cap_tour_guide": "on"})
+    def it_offers_limited_then_full_tour_guide_last():
+        # #947, #1451: the Tour Guide grant is named Limited here; Full, which visitors are offered, follows it.
+        form = MemberCapabilitiesForm({"cap_tour_guide": "on", "cap_full_tour_guide": "on"})
         assert form.is_valid()
-        assert form.selected() == ["tour_guide"]
-        assert list(form.fields)[-1] == "cap_tour_guide"
-        assert form.fields["cap_tour_guide"].label == "Tour Guide"
-        assert form.fields["cap_tour_guide"].help_text == (
-            "Gives facility tours: sets tour hours and hears about bookings in them."
+        assert form.selected() == ["tour_guide", "full_tour_guide"]
+        assert list(form.fields)[-2:] == ["cap_tour_guide", "cap_full_tour_guide"]
+        assert form.fields["cap_tour_guide"].label == "Limited Tour Guide"
+        assert form.fields["cap_full_tour_guide"].label == "Full Tour Guide"
+        assert (
+            form.fields["cap_full_tour_guide"].help_text
+            == (AdminCapability.DESCRIPTIONS[AdminCapability.Capability.FULL_TOUR_GUIDE])
         )
 
     def it_initializes_the_tour_guide_toggle_from_an_existing_grant():
@@ -260,6 +262,33 @@ def describe_admin_member_edit_permissions():
 
         client.post(url, _cap_post())
         assert target.admin_capabilities.count() == 0
+
+    def it_renders_both_tour_guide_tiers_and_full_keeps_limited_on(client: Client):
+        # #1451: Full includes Limited, so saving Full alone keeps Limited; unticking Full leaves Limited.
+        _member_user("boss10", fog_role=Member.FogRole.ADMIN)
+        target = _member_user("target10").member
+        client.login(username="boss10", password="pass")
+        url = reverse("hub_admin_member_edit", args=[target.pk])
+        content = client.get(url).content.decode()
+        assert 'name="cap_tour_guide"' in content and 'name="cap_full_tour_guide"' in content
+        assert ">Limited Tour Guide<" in content and ">Full Tour Guide<" in content
+
+        client.post(url, _cap_post(cap_full_tour_guide=True))
+        assert set(target.admin_capabilities.values_list("capability", flat=True)) == {"tour_guide", "full_tour_guide"}
+
+        client.post(url, _cap_post(cap_tour_guide=True))
+        assert set(target.admin_capabilities.values_list("capability", flat=True)) == {"tour_guide"}
+
+    def it_refuses_a_non_admin_granting_full_tour_guide(client: Client):
+        # #1451: only an admin grants Full; the Permissions tab is admin only.
+        guide = _member_user("guide11").member
+        guide.admin_capabilities.create(capability=AdminCapability.Capability.TOUR_GUIDE)
+        client.login(username="guide11", password="pass")
+        response = client.post(
+            reverse("hub_admin_member_edit", args=[guide.pk]), _cap_post(cap_tour_guide=True, cap_full_tour_guide=True)
+        )
+        assert response.status_code == 403
+        assert not guide.has_admin_capability(AdminCapability.Capability.FULL_TOUR_GUIDE)
 
     def it_revokes_unchecked_capabilities(client: Client):
         _member_user("boss2", fog_role=Member.FogRole.ADMIN)

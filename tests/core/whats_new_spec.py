@@ -25,13 +25,12 @@ from core.whats_new import (
     TABS,
     Entry,
     Picture,
-    audiences_for,
     can_open,
     entries_for,
     history_slug,
-    mark_opened,
     mark_seen,
     open_url,
+    record,
     show_payload,
     show_url,
     unopened,
@@ -103,19 +102,24 @@ def _request(user: User | None, picked: str | None = None, current: str = ""):
     return request
 
 
-def describe_audiences_for():
+def describe_audiences():
     def it_puts_an_active_member_under_members_alone():
         member = _member()
-        assert audiences_for(_request(member.user)) == {"members"}
+        assert whats_new_for(_request(member.user)).audiences == {"members"}
 
     def it_adds_instructors_for_a_public_instructor_profile():
         member = _member(instructor_slug="ada")
-        assert audiences_for(_request(member.user)) == {"members", "instructors"}
+        assert whats_new_for(_request(member.user)).audiences == {"members", "instructors"}
 
     def it_reads_guild_staff_guild_leads_and_class_reviewers_off_the_lead_fk():
         member = _member()
         GuildFactory(guild_lead=member)
-        assert audiences_for(_request(member.user)) == {"members", "guild-staff", "guild-leads", "class-reviewers"}
+        assert whats_new_for(_request(member.user)).audiences == {
+            "members",
+            "guild-staff",
+            "guild-leads",
+            "class-reviewers",
+        }
 
     @pytest.mark.parametrize(
         ("role", "finer"),
@@ -128,42 +132,42 @@ def describe_audiences_for():
     def it_maps_a_preset_staff_role_to_its_finer_key(role, finer):
         member = _member()
         GuildStaffMembershipFactory(member=member, role=role)
-        assert audiences_for(_request(member.user)) == {"members", "guild-staff", finer}
+        assert whats_new_for(_request(member.user)).audiences == {"members", "guild-staff", finer}
 
     def it_gives_a_custom_titled_staff_member_guild_staff_and_nothing_finer():
         member = _member()
         GuildStaffMembershipFactory(member=member, custom=True)
-        assert audiences_for(_request(member.user)) == {"members", "guild-staff"}
+        assert whats_new_for(_request(member.user)).audiences == {"members", "guild-staff"}
 
     def it_adds_class_reviewers_for_the_reviewer_switch():
         member = _member()
         GuildStaffMembershipFactory(member=member, role=GuildStaffMembership.Role.SECRETARY, can_review_classes=True)
-        assert audiences_for(_request(member.user)) == {"members", "guild-staff", "class-reviewers"}
+        assert whats_new_for(_request(member.user)).audiences == {"members", "guild-staff", "class-reviewers"}
 
     def it_adds_equipment_managers_for_an_equipment_staff_row_without_guild_staff():
         member = _member()
         EquipmentStaffMembershipFactory(member=member)
-        assert audiences_for(_request(member.user)) == {"members", "equipment-managers"}
+        assert whats_new_for(_request(member.user)).audiences == {"members", "equipment-managers"}
 
     def it_puts_an_admin_under_admins_and_guild_staff():
         member = _member(fog_role=Member.FogRole.ADMIN)
-        assert audiences_for(_request(member.user)) == {"members", "guild-staff", "admins"}
+        assert whats_new_for(_request(member.user)).audiences == {"members", "guild-staff", "admins"}
 
     def it_puts_a_capability_holder_under_admins():
         member = _member()
         AdminCapability.objects.create(member=member, capability=AdminCapability.Capability.BILLING_APPROVER)
-        assert audiences_for(_request(member.user)) == {"members", "admins"}
+        assert whats_new_for(_request(member.user)).audiences == {"members", "admins"}
 
     def describe_view_as():
         def it_shows_an_admin_previewing_as_a_member_the_member_audiences():
             member = _member(fog_role=Member.FogRole.ADMIN)
             AdminCapability.objects.create(member=member, capability=AdminCapability.Capability.REFUNDS)
-            assert audiences_for(_request(member.user, picked=ROLE_MEMBER)) == {"members"}
+            assert whats_new_for(_request(member.user, picked=ROLE_MEMBER)).audiences == {"members"}
 
         def it_keeps_the_guild_an_admin_leads_while_previewing_as_a_member():
             member = _member(fog_role=Member.FogRole.ADMIN)
             GuildFactory(guild_lead=member)
-            assert audiences_for(_request(member.user, picked=ROLE_MEMBER)) == {
+            assert whats_new_for(_request(member.user, picked=ROLE_MEMBER)).audiences == {
                 "members",
                 "guild-staff",
                 "guild-leads",
@@ -172,19 +176,19 @@ def describe_audiences_for():
 
         def it_gives_an_admin_previewing_as_a_guest_nothing():
             member = _member(fog_role=Member.FogRole.ADMIN)
-            assert audiences_for(_request(member.user, picked=ROLE_GUEST)) == frozenset()
+            assert whats_new_for(_request(member.user, picked=ROLE_GUEST)).audiences == frozenset()
 
     def describe_who_is_nobody():
         @pytest.mark.parametrize("status", [Member.Status.GUEST, Member.Status.FORMER])
         def it_gives_a_guest_or_former_member_nothing(status):
             member = _member(status=status)
-            assert audiences_for(_request(member.user)) == frozenset()
+            assert whats_new_for(_request(member.user)).audiences == frozenset()
 
         def it_gives_an_account_with_no_member_nothing():
             user = User.objects.create_user(username="orphan", password="pass")
             Member.objects.filter(user=user).delete()
             user = User.objects.get(pk=user.pk)
-            assert audiences_for(_request(user)) == frozenset()
+            assert whats_new_for(_request(user)).audiences == frozenset()
 
     def it_costs_one_query_however_many_roles_there_are(django_assert_num_queries):
         member = _member(fog_role=Member.FogRole.ADMIN, instructor_slug="ada")
@@ -195,7 +199,7 @@ def describe_audiences_for():
         request = _request(member.user)
         request.user.member  # the member the page already loaded; not this module's cost
         with django_assert_num_queries(1):
-            held = audiences_for(request)
+            held = whats_new_for(request).audiences
         assert held == {
             "members",
             "instructors",
@@ -207,7 +211,7 @@ def describe_audiences_for():
             "admins",
         }
         with django_assert_num_queries(0):
-            assert audiences_for(request) == held
+            assert whats_new_for(request).audiences == held
 
 
 def describe_history_slug():
@@ -657,12 +661,12 @@ def describe_unseen_and_mark_seen():
         assert Member.objects.get(pk=member.pk).whats_new_seen == ["fresh"]
 
 
-def describe_unopened_and_mark_opened():
+def describe_unopened_and_record_opened():
     def it_is_unopened_until_an_open_covers_it_whatever_the_seen_list_says(changelog):
         changelog([_entry("for-members"), _entry("for-staff", audiences=("guild-staff",))])
         member = _member(whats_new_seen=["for-members"])
         assert unopened(_request(member.user)) is True  # seen is the badges' list, not the button's
-        assert mark_opened(member, ["for-members"]) is True
+        assert record(member, opened=["for-members"]) is True
         assert member.whats_new_opened == ["for-members"]
         news = whats_new_for(_request(member.user))
         assert news.unopened is False
@@ -681,12 +685,12 @@ def describe_unopened_and_mark_opened():
     def it_prunes_and_skips_a_write_like_the_seen_list(changelog, django_assert_num_queries):
         changelog([_entry("new"), _entry("old", days_ago=NEW_DAYS + 1)])
         member = _member(whats_new_opened=["old", "vanished"])
-        assert mark_opened(member, ["new", "old"]) is True
+        assert record(member, opened=["new", "old"]) is True
         stored = Member.objects.get(pk=member.pk)
         assert stored.whats_new_opened == ["new"]
         assert stored.whats_new_seen == []
         with django_assert_num_queries(0):
-            assert mark_opened(member, ["new"]) is False
+            assert record(member, opened=["new"]) is False
 
     def it_reads_a_null_opened_list_as_nothing_opened(changelog):
         changelog([_entry("fresh")])
@@ -694,7 +698,7 @@ def describe_unopened_and_mark_opened():
         member.whats_new_opened = None
         news = whats_new_for(_request(member.user))
         assert news.is_unopened(news.entries[0]) is True
-        assert mark_opened(member, ["fresh"]) is True
+        assert record(member, opened=["fresh"]) is True
         assert Member.objects.get(pk=member.pk).whats_new_opened == ["fresh"]
 
     def it_starts_the_window_thirty_days_back():

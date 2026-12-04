@@ -1,6 +1,6 @@
 """Registrations CSV export (the consolidated, filtered registrations list).
 
-Mirrors the streaming-CSV pattern in ``billing/reports.py`` — an ``_Echo``
+Mirrors the streaming-CSV pattern in ``billing/reconciliation.py`` — an ``_Echo``
 file-like object feeds ``csv.writer`` row-by-row into a
 ``StreamingHttpResponse``. The column labels are human-readable (this file is
 for class organizers, not engineers).

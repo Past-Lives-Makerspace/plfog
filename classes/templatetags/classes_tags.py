@@ -23,7 +23,7 @@ from classes.access import (
 from classes.video_providers import YOUTUBE, VideoLink, recognize
 
 if TYPE_CHECKING:
-    from classes.models import ClassApproval, ClassOffering, ClassSession, DiscountApprover, DiscountCode
+    from classes.models import ClassOffering, ClassSession, DiscountCode
 
 register = template.Library()
 
@@ -102,32 +102,6 @@ def review_pipeline(offering: ClassOffering) -> dict:
 def review_pipeline_text(offering: ClassOffering) -> dict:
     """The one-line bracketed pipeline plus headline for text emails."""
     return {"pipeline": offering.review_pipeline()}
-
-
-@register.filter
-def first_with_role(approvals: Iterable[ClassApproval], role: str) -> ClassApproval | None:
-    """Return the first ClassApproval row from ``approvals`` with the given role.
-
-    Used by the reviewer page to render a per-required-role progress list
-    without N database queries. The ``approvals`` argument is the prefetched
-    iterable on ``offering.approvals.all``.
-    """
-    for row in approvals:
-        if row.role == role:
-            return row
-    return None
-
-
-@register.filter
-def approvable_by(code: DiscountCode, approver: DiscountApprover) -> bool:
-    """Whether ``code`` may be approved — the template guard for the Approve button.
-
-    Takes a :class:`DiscountApprover` resolved once in the view (``DiscountCode.approver_for``)
-    and reused for every row, so rendering a list of codes costs a single Member query
-    instead of one per row. The model owns the rule: admins and Discount Code
-    Administrators approve any code, nobody else any.
-    """
-    return approver.can_approve(code)
 
 
 @register.filter
@@ -270,26 +244,6 @@ def initials(name: str | None) -> str:
         return ""
     parts = [word[0] for word in name.split() if word]
     return "".join(parts[:3]).upper()
-
-
-@register.simple_tag
-def classes_settings():
-    """Load the ClassSettings singleton for use in templates."""
-    from classes.models import ClassSettings
-
-    return ClassSettings.load()
-
-
-@register.filter
-def short_date_list(sessions: list) -> str:
-    """Format session dates as 'Jun 7, Jun 14, Jun 21 +2 more' (first 3 shown)."""
-    from django.utils.timezone import localtime
-
-    total = len(sessions)
-    parts = [localtime(s.starts_at).strftime("%b %-d") for s in sessions[:3]]
-    if total > 3:
-        parts.append(f"+{total - 3} more")
-    return ", ".join(parts)
 
 
 @register.filter
@@ -465,3 +419,31 @@ def share_print_links(offering: ClassOffering, code: DiscountCode | None = None)
         instagram_story_url=reverse("classes:class_instagram", args=[offering.pk, "story"]) + query,
         instagram_post_url=reverse("classes:class_instagram", args=[offering.pk, "post"]) + query,
     )
+
+
+@register.filter
+def share_print_path(offering: ClassOffering, code: DiscountCode) -> str:
+    """``offering``'s Share & Print with ``code`` picked (#1452): ``{{ offering|share_print_path:code }}``."""
+    return offering.share_print_path(code)
+
+
+@register.inclusion_tag("classes/_components/qr_flyer_menu.html")
+def qr_flyer_menu(
+    code: DiscountCode | None, menus: dict[int, list[ClassOffering]] | None, place: str = "row"
+) -> dict[str, Any]:
+    """A code's QR & Flyer action on the instructor's Discount Codes page (#1452).
+
+    ``menus`` is the view's ``qr_menus``: a code with no entry (site wide, or not live) gets no
+    action; an empty entry, a disabled one with its reason; otherwise a dialog listing the
+    published classes it works on, each opening that class's Share & Print with the code
+    picked. ``place`` keeps the dialog's id unique when one code's action shows twice.
+    """
+    if code is None or not menus or code.pk not in menus:
+        return {"show": False}
+    runs = menus[code.pk]
+    return {
+        "show": True,
+        "code": code,
+        "modal_id": f"qr-flyer-{place}-{code.pk}",
+        "items": [(run, run.share_print_path(code)) for run in runs],
+    }

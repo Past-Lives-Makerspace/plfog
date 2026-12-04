@@ -51,6 +51,7 @@ APPS = (
     "kiln",
     "membership",
     "polls",
+    "social",
     "tours",
 )
 

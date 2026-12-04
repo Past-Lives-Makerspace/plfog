@@ -29,12 +29,12 @@ jobs:
     outputs:
       paths: ${{ steps.select.outputs.paths }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.13'
 
@@ -77,14 +77,14 @@ jobs:
           [ "$SPECS" = success ] || { echo "A spec shard failed; see the specs jobs."; exit 1; }
           echo "ran=true" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         if: steps.shards.outputs.ran == 'true'
         with:
           fetch-depth: 0
 
       - name: Set up Python
         if: steps.shards.outputs.ran == 'true'
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.13'
 
@@ -92,7 +92,7 @@ jobs:
         if: steps.shards.outputs.ran == 'true'
         run: pip install -c requirements-dev.txt coverage diff-cover
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         if: steps.shards.outputs.ran == 'true'
         with:
           pattern: specs-*
@@ -124,10 +124,10 @@ jobs:
       DATABASE_URL: postgres://plfog:plfog@localhost:5432/plfog
       PLFOG_POSTGRES_ONLY_JOB: "1"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.13'
           cache: 'pip'
@@ -152,10 +152,10 @@ jobs:
       DJANGO_SECRET_KEY: test-secret-key-for-ci
       DATABASE_URL: sqlite:///db.sqlite3
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.13'
           cache: 'pip'
@@ -184,7 +184,7 @@ jobs:
         run: ruff format --check .
 
       - name: Mypy
-        run: mypy plfog/ core/ membership/ hub/ kiln/ hq/ tours/ hours/
+        run: mypy plfog/ core/ membership/ hub/ kiln/ hq/ tours/ hours/ social/
 
       - name: No inline <style> in template extra_head blocks
         run: python scripts/check_no_inline_style_in_extra_head.py

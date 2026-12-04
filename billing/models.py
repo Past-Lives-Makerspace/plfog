@@ -970,10 +970,6 @@ class TabEntry(models.Model):
     def is_pending(self) -> bool:
         return self.tab_charge is None and self.voided_at is None
 
-    @property
-    def is_voided(self) -> bool:
-        return self.voided_at is not None
-
     def void(self, *, user: User, reason: str) -> None:
         """Void this entry. Only allowed on pending entries.
 
@@ -1956,10 +1952,6 @@ class LateCancellationFee(models.Model):
     @property
     def is_waived(self) -> bool:
         return self.status == self.Status.WAIVED
-
-    @property
-    def is_refunded(self) -> bool:
-        return self.status == self.Status.REFUNDED
 
     @property
     def waived_by_name(self) -> str:

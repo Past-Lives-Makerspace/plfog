@@ -1,0 +1,18 @@
+bump = "minor"
+date = "2026-12-04"
+audience = ["instructors"]
+title = "Make a QR or flyer straight from a discount code"
+feature = "classes.personal-code"
+guidance = "shots"
+target = "classes.qr-flyer"
+changes = [
+  "Each of your discount codes on Discount Codes has a QR & Flyer button. Pick a class and its Share & Print opens with that code already picked.",
+  "On a class's Discount Codes tab, QR & Flyer opens that class's Share & Print with the code picked.",
+  "After you make a new code, the page offers to make a QR or flyer with it.",
+]
+
+[[shots]]
+caption = "Open Discount Codes and press QR & Flyer beside a code, then pick a class."
+
+[[shots]]
+caption = "Share & Print opens with your code picked. Download the QR or open the printable flyer."

@@ -6,10 +6,9 @@ import httpx
 import pytest
 import respx
 
-from core.events.discord_members import JoinOutcome, KickOutcome, add_member, kick_member, list_member_ids_by_username
+from core.events.discord_members import JoinOutcome, KickOutcome, add_member, kick_member
 
 KICK = "https://discord.com/api/v10/guilds/srv/members/42"
-LIST = "https://discord.com/api/v10/guilds/srv/members"
 
 
 @pytest.fixture(autouse=True)
@@ -84,34 +83,4 @@ def describe_add_member():
     def it_sends_nothing_without_a_token(settings):
         settings.DISCORD_BOT_TOKEN = ""
         assert add_member("srv", "42", "t") is JoinOutcome.DISABLED
-        assert not respx.calls
-
-
-def _page(start: int, count: int) -> list[dict[str, object]]:
-    return [{"user": {"id": str(start + i), "username": f"User{start + i}"}} for i in range(count)]
-
-
-def describe_list_member_ids_by_username():
-    @respx.mock
-    def it_pages_until_a_short_page():
-        route = respx.get(LIST).mock(
-            side_effect=[httpx.Response(200, json=_page(1, 1000)), httpx.Response(200, json=_page(1001, 2))]
-        )
-        found = list_member_ids_by_username("srv")
-        assert len(found) == 1002
-        assert found["user1002"] == "1002"
-        first, second = (call.request.url.params for call in route.calls)
-        assert (first["limit"], first["after"]) == ("1000", "0")
-        assert second["after"] == "1000"
-
-    @respx.mock
-    def it_raises_when_the_members_intent_is_off():
-        respx.get(LIST).mock(return_value=httpx.Response(403, json={"code": 50001}))
-        with pytest.raises(httpx.HTTPStatusError):
-            list_member_ids_by_username("srv")
-
-    @respx.mock
-    def it_is_empty_without_a_token(settings):
-        settings.DISCORD_BOT_TOKEN = ""
-        assert list_member_ids_by_username("srv") == {}
         assert not respx.calls

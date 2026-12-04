@@ -11,7 +11,8 @@
 The Tours page's Upcoming and Past tabs (#949, as tables since #1274; tours.views.tour_upcoming and
 tour_past). Both list TourBooking rows themselves (never the carved tours), every guide's for every
 Tour Guide and admin, in the house table (.pl-members-table, bookings-tab.css's stacking) with a "..."
-menu per row (partials/_booking_menu.html). The card's header holds the filters: on Upcoming the
+menu per row (partials/_booking_menu.html). The card's header holds + Add a Tour on Upcoming (#1451, the
+Add a Tour page, for every Tour Guide and admin), then the filters: on Upcoming the
 All / Requested / Confirmed chips, and on both the Guide select, which applies on change. Each row's
 confirms live after the table (partials/_booking_modals.html); the Edit modal and the Notes modal
 once per page. Both paged.
@@ -24,6 +25,7 @@ is_filtered, base_params, notes_open (a booking pk to open Notes on), notes_next
 {% url 'tours:past' as past_url %}{% url 'tours:upcoming' as upcoming_url %}
 <div id="tour-list" class="hub-card pl-tours-table-card" data-tours-list="{{ tab }}">
   <div class="pl-tours-table-card__head" data-tours-filter>
+    {% if tab == "upcoming" %}<a href="{% url 'tours:add' %}" class="pl-btn pl-btn--primary" data-guidance-target="tours.add-tour" data-tours-add>+ Add a Tour</a>{% endif %}
     {% if chips %}
     <div class="pl-equip-chips pl-tours-table-card__chips" role="group" aria-label="Which tours">
       {% for chip in chips %}
@@ -74,7 +76,9 @@ is_filtered, base_params, notes_open (a booking pk to open Notes on), notes_next
     <p class="hub-text-muted pl-tours-bookings__empty-text">A tour shows up here once it starts, ready to mark attended or no show.</p>
     {% else %}
     <p class="pl-tours-bookings__empty-title">No {% if show == "requested" %}requests{% elif show == "confirmed" %}confirmed tours{% else %}tours{% endif %} coming up{% if filter_guide %} for {{ filter_guide.staff_label }}{% endif %}.</p>
-    <p class="hub-text-muted pl-tours-bookings__empty-text">Visitors book the times in each guide's tour hours on the tours site. <a href="{% url 'hours:my_hours' %}" data-tours-empty-hours>Set tour hours on My Hours</a>, or see the days nobody covers on the <a href="{% url 'tours:calendar' %}">Calendar</a>.</p>
+    {# A Limited Tour Guide has no tour hours (#1451), so only Full guides and admins get the My Hours link. #}
+    {% if shows_my_hours %}<p class="hub-text-muted pl-tours-bookings__empty-text">Visitors book the times in each guide's tour hours on the tours site. <a href="{% url 'hours:my_hours' %}" data-tours-empty-hours>Set tour hours on My Hours</a>, or see the days nobody covers on the <a href="{% url 'tours:calendar' %}">Calendar</a>.</p>
+    {% else %}<p class="hub-text-muted pl-tours-bookings__empty-text" data-tours-empty-limited>Visitors book Full Tour Guides' hours on the tours site. Tours you give show here, and the <a href="{% url 'tours:calendar' %}">Calendar</a> shows the days nobody covers.</p>{% endif %}
     {% endif %}
     {% if is_filtered %}<p class="pl-tours-bookings__empty-text"><a href="{% if tab == 'past' %}{{ past_url }}{% else %}{{ upcoming_url }}{% endif %}" data-tours-clear>Show All Tours →</a></p>{% endif %}
   </div>

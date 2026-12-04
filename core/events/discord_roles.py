@@ -173,11 +173,6 @@ def read_member_roles(server_id: str, user_id: str, *, retry: bool = False) -> R
     return RolesRead({str(role_id) for role_id in body["roles"]})
 
 
-def member_role_ids(server_id: str, user_id: str) -> set[str] | None:
-    """The role ids ``user_id`` holds, or None when they cannot be read (:func:`read_member_roles`)."""
-    return read_member_roles(server_id, user_id).roles
-
-
 def _json_body(response: httpx.Response | None) -> object | None:
     """The decoded JSON of a 2xx, else None (logged)."""
     if response is None:

@@ -1,0 +1,23 @@
+{% load classes_tags %}
+{% comment %}
+One code's QR & Flyer action (#1452), from {% qr_flyer_menu code qr_menus %}: a dialog listing the
+published classes the code works on, each opening that class's Share & Print with the code
+picked; or, when it works on none of them yet, the action disabled with the reason beside it.
+A dialog rather than a dropdown, because the action sits in tables that scroll sideways on a
+phone, which would clip a dropdown. Styles: instructor-codes.css (.pl-qr-flyer).
+{% endcomment %}
+{% if show %}
+{% if items %}
+<span class="pl-qr-flyer" data-qr-flyer>
+  <button type="button" class="hub-btn hub-btn--sm hub-btn--ghost" data-guidance-target="classes.qr-flyer"
+          @click="$dispatch('open-modal', '{{ modal_id }}')">QR &amp; Flyer</button>
+  {% concat "Make a QR or Flyer With " code.code as qr_flyer_title %}
+  {% include "components/modal.html" with modal_id=modal_id modal_title=qr_flyer_title modal_size="sm" modal_body_include="classes/_components/qr_flyer_menu_body.html" %}
+</span>
+{% else %}
+<span class="pl-qr-flyer pl-qr-flyer--none" data-qr-flyer-none>
+  <button type="button" class="hub-btn hub-btn--sm hub-btn--ghost" disabled aria-describedby="{{ modal_id }}-reason">QR &amp; Flyer</button>
+  <span class="pl-qr-flyer__reason" id="{{ modal_id }}-reason">Works on no published class yet.</span>
+</span>
+{% endif %}
+{% endif %}

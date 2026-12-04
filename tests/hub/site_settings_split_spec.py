@@ -100,17 +100,6 @@ def describe_a_post_from_a_page_loaded_before_the_split():
         _assert_handed_to(response, "hub_admin_automations")
         cc.assert_not_called()
 
-    def it_hands_sync_now_from_the_automations_tab_to_automations(admin: Client):
-        with patch("classes.import_service.sync_legacy_cms") as sync:
-            response = admin.post(SITE_SETTINGS, {"action": "sync_now", "submitted_tab": "automations"})
-        _assert_handed_to(response, "hub_admin_automations")
-        sync.assert_not_called()
-
-    @pytest.mark.parametrize("data", [{"submitted_tab": "legacy-cms"}, {}])
-    def it_hands_any_other_sync_now_to_manage_cms(admin: Client, data: dict[str, str]):
-        response = admin.post(SITE_SETTINGS, {"action": "sync_now", **data})
-        _assert_handed_to(response, "hub_admin_cms")
-
     def it_saves_on_site_settings_when_a_moved_tabs_address_posts_a_kept_tab(admin: Client):
         # The ?tab= of the address only stands in for a missing submitted_tab; it never outranks it.
         response = admin.post(f"{SITE_SETTINGS}?tab=features", site_settings_post(org_name="Saved Here"))
@@ -151,12 +140,6 @@ def describe_a_post_from_a_page_loaded_before_the_split():
             cc.assert_called_once_with("send_class_reminders")
             assert response.redirect_chain[-1] == (reverse("hub_admin_automations"), 302)
 
-        def it_syncs_from_manage_cms(admin: Client):
-            with patch("classes.import_service.sync_legacy_cms", return_value=2) as sync:
-                response = admin.post(SITE_SETTINGS, {"action": "sync_now", "submitted_tab": "legacy-cms"}, follow=True)
-            sync.assert_called_once_with()
-            assert response.redirect_chain[-1] == (reverse("hub_admin_cms"), 302)
-
 
 # Which page owns which field, written out here rather than read from the forms, so a field that
 # drifts onto a second page's form fails these specs instead of being excused by them.
@@ -188,7 +171,8 @@ _OWN: dict[str, set[str]] = {
         "instructor_discount_codes_enabled",
         "instructor_code_discount_pct",
     },
-    "hub_admin_automations": {"legacy_cms_sync_enabled"},
+    # The job switches are ScheduledJobState rows; the page owns no singleton column.
+    "hub_admin_automations": set(),
 }
 
 # A non-default value for every field above, so a save that wrote back a default (a missing
@@ -221,8 +205,6 @@ _DISTINCT: dict[str, Any] = {
     # Manage CMS
     "instructor_discount_codes_enabled": True,
     "instructor_code_discount_pct": 25,
-    # Automations
-    "legacy_cms_sync_enabled": True,
 }
 
 
@@ -269,7 +251,7 @@ def describe_saving_one_page():
             name: value for name, value in _DISTINCT.items() if name not in own
         }
 
-    @pytest.mark.parametrize("url_name", _OWN)
+    @pytest.mark.parametrize("url_name", [name for name in _OWN if _OWN[name]])
     def it_writes_its_own_fields(admin: Client, distinct: None, url_name: str):
         # The other half: the post above switched this page's checkboxes off, and that landed.
         admin.post(reverse(url_name), _post_for(url_name))

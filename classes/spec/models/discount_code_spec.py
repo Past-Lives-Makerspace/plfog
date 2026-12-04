@@ -352,6 +352,20 @@ def describe_DiscountCode_instructor_scope():
             assert set(DiscountCode.objects.scoped_to(mine)) == {this_class, theirs}
             assert list(DiscountCode.objects.everywhere()) == [everywhere]
 
+        def it_turns_scoped_to_around_for_each_live_code_in_bulk(db, django_assert_num_queries):
+            teacher = InstructorFactory()
+            mine = ClassOfferingFactory(instructor=teacher)
+            other = ClassOfferingFactory(instructor=InstructorFactory())
+            this_class = DiscountCodeFactory(class_offering=mine, is_approved=True)
+            theirs = DiscountCodeFactory(class_offering=None, instructor=teacher, is_approved=True)
+            elsewhere = DiscountCodeFactory(class_offering=ClassOfferingFactory(), is_approved=True)
+            DiscountCodeFactory(class_offering=None, is_approved=True)  # site wide: nobody's to hand out
+            DiscountCodeFactory(class_offering=mine, is_approved=True, is_active=False)  # switched off
+            DiscountCodeFactory(class_offering=mine, is_approved=False)  # awaiting approval
+            with django_assert_num_queries(2):
+                menus = DiscountCode.objects.all().runs_each_works_on([mine, other])
+            assert menus == {this_class.pk: [mine], theirs.pk: [mine], elsewhere.pk: []}
+
         def it_gives_an_instructorless_legacy_class_no_instructor_code(db):
             legacy = ClassOfferingFactory(instructor=None)
             everywhere = DiscountCodeFactory(class_offering=None)

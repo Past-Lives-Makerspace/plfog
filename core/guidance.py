@@ -818,6 +818,17 @@ _GUIDANCE_LIST = (
         ),
     ),
     Guidance(
+        key="tours.add-tour",
+        title="Add a Tour",
+        url_name="tours:upcoming",
+        target="tours.add-tour",
+        steps=(
+            "Press Tours in the sidebar. On Upcoming, press + Add a Tour.",
+            "Type the visitor's name and an email or a phone, then the date, start time and how many people.",
+            "Press Save. A tour still to come goes on Upcoming, and a visitor who gave an email gets the confirmation with a calendar invite. One you already gave goes on Past to mark.",
+        ),
+    ),
+    Guidance(
         key="tours.give",
         title="Give Tours",
         url_name="tours:give",
@@ -825,7 +836,7 @@ _GUIDANCE_LIST = (
             "Press Tours in the sidebar. If you don't give tours yet, it opens Give Tours.",
             "Read why giving tours is worth it, then press Start the Tutorial.",
             "Go through the five steps with Next. On the last one, press Become a Tour Guide.",
-            "You land on My Hours. Set the times you can give tours, and visitors can book you.",
+            "You land on Tours as a Limited Tour Guide: you see every tour and give tours to friends and family. An admin can make you a Full Tour Guide, whose hours visitors book.",
         ),
     ),
     Guidance(

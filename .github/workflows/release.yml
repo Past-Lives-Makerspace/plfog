@@ -31,14 +31,14 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           # Full history, so the plan can diff against `github.event.before` — the tip of main
           # before the push. A shallow clone only reaches HEAD^, and a rebase merge pushes every
           # commit of the PR at once, so HEAD^ is a commit from inside the PR.
           fetch-depth: 0
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
 

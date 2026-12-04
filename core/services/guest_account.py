@@ -5,7 +5,7 @@ Stripe webhook (``classes.webhook_handlers.handle_checkout_session_completed``)
 right after a registration is confirmed/paid — never at form submit, so we never
 mint accounts for abandoned checkouts.
 
-Design (see docs/superpowers/plans/2026-06-23-guest-account-creation-and-mailchimp-answers.md):
+Design:
 
 - **Opt-in.** Only runs when the registration asked for an account
   (``Registration.create_account``). The guard lives in the callers; this

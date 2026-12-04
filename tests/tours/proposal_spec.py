@@ -14,7 +14,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from core.models import Notification
-from membership.models import Member
+from membership.models import AdminCapability, Member
 from tests.tours.conftest import make_guide, signed_in
 from tests.tours.factories import TourBookingFactory, TourHoursFactory, local
 from tours import signals
@@ -160,6 +160,7 @@ def describe_answering():
     def it_tells_the_admin_once_on_a_tour_with_no_guide(
         admin: Member, booked: TourBooking, django_capture_on_commit_callbacks: Any
     ):
+        admin.admin_capabilities.create(capability=AdminCapability.Capability.FULL_TOUR_GUIDE)  # offered (#1451)
         TourHoursFactory(guide=admin, weekday=DAY.weekday(), seats=4)
         TourBooking.objects.filter(pk=booked.pk).update(guide=None)
         booked.refresh_from_db()

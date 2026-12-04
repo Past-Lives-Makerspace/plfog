@@ -4,7 +4,6 @@ Covers ``MemberQuerySet.with_email_status`` / ``.missing_email``,
 ``Member.email_gap_label``, and the loud blank-email warning in the
 ``ensure_user_has_member`` signal.
 
-See docs/superpowers/plans/2026-06-25-member-email-integrity.md.
 The annotation ``has_email`` must mirror :attr:`Member.primary_email` exactly —
 that 1:1 correspondence is the load-bearing correctness property here.
 """

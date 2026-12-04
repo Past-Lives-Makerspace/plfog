@@ -165,10 +165,6 @@ class EventHub(models.Model):
             return Countdown("Today", "")
         return Countdown("Thank you", "")
 
-    def countdown_label(self, now: datetime) -> str:
-        """:meth:`countdown_parts` as one line: "N days to go", "1 day to go", "Today", "Thank you", or blank."""
-        return self.countdown_parts(now).label
-
     @property
     def date_line(self) -> str:
         """The event's day and hours in the band, with its location when it has one; blank with no event."""
@@ -1027,8 +1023,7 @@ class BudgetLine(models.Model):
 class LedgerKind(models.TextChoices):
     """What a ledger entry is, Lee's four. ``LedgerEntry.Kind`` is this.
 
-    The labels name Lee's $900; the page and the CSV say the hub's approval instead
-    (:func:`hq.services.ledger_kind_label`).
+    The labels name Lee's $900; the page and the CSV say the hub's approval instead.
     """
 
     SPONSORED = "sponsored", "Sponsored or donated"

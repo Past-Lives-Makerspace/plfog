@@ -34,6 +34,9 @@ def describe_set_your_tour_hours_on_home():
         member.full_legal_name = "Wren Halloway"
         member.save(update_fields=["status", "full_legal_name"])
         member.admin_capabilities.create(capability=AdminCapability.Capability.TOUR_GUIDE)
+        member.admin_capabilities.create(
+            capability=AdminCapability.Capability.FULL_TOUR_GUIDE
+        )  # offered to visitors (#1451)
         home = f"{live_server.url}{reverse('hub_home')}"
 
         login_via_code(GUIDE_EMAIL)

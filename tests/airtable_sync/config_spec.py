@@ -19,9 +19,7 @@ from airtable_sync.config import (
     SPACE_STATUS_TO_AT,
     funding_snapshot_to_airtable,
     lease_from_airtable,
-    lease_to_airtable,
     member_from_airtable,
-    member_to_airtable,
     space_from_airtable,
     space_to_airtable,
     vote_preference_to_airtable,
@@ -44,61 +42,6 @@ def describe_enum_mappings():
     def it_has_bidirectional_lease_type_mapping():
         for django_val, at_val in LEASE_TYPE_TO_AT.items():
             assert LEASE_TYPE_FROM_AT[at_val] == django_val
-
-
-def describe_member_to_airtable():
-    def it_converts_member_with_preferred_name():
-        member = MagicMock()
-        member.preferred_name = "JD"
-        member.full_legal_name = "John Doe"
-        member._pre_signup_email = "jd@example.com"
-        member.phone = "555-1234"
-        member.status = "active"
-        member.member_type = "standard"
-        member.join_date = date(2024, 1, 15)
-        member.cancellation_date = None
-        member.notes = "Test member"
-        member.emergency_contact_name = "Jane Doe"
-        member.emergency_contact_phone = "555-5678"
-        member.emergency_contact_relationship = "Spouse"
-        member.membership_plan.name = "Standard"
-        member.membership_plan.monthly_price = Decimal("150.00")
-
-        fields = member_to_airtable(member)
-
-        assert fields["Member Name"] == "JD"
-        assert fields["Legal name (if different)"] == "John Doe"
-        assert fields["Email"] == "jd@example.com"
-        assert fields["Status"] == "Active"
-        assert fields["Role"] == "Standard Member"
-        assert fields["Join Date"] == "2024-01-15"
-        assert fields["Cancellation Date"] is None
-        assert fields["Monthly Membership $"] == 150.0
-        assert fields["Emergency Contact"] == "Jane Doe"
-
-    def it_converts_member_without_preferred_name():
-        member = MagicMock()
-        member.preferred_name = ""
-        member.full_legal_name = "John Doe"
-        member._pre_signup_email = "jd@example.com"
-        member.phone = ""
-        member.status = "invited"
-        member.member_type = "guild_lead"
-        member.join_date = None
-        member.cancellation_date = None
-        member.notes = ""
-        member.emergency_contact_name = ""
-        member.emergency_contact_phone = ""
-        member.emergency_contact_relationship = ""
-        member.membership_plan.name = "Standard"
-        member.membership_plan.monthly_price = Decimal("130.00")
-
-        fields = member_to_airtable(member)
-
-        assert fields["Member Name"] == "John Doe"
-        assert fields["Legal name (if different)"] == ""
-        assert fields["Status"] == "Pending"
-        assert fields["Role"] == "Guild Lead"
 
 
 def describe_member_from_airtable():
@@ -193,28 +136,6 @@ def describe_member_from_airtable():
         assert "member_type" not in result
 
 
-def describe_member_to_airtable_without_plan():
-    def it_skips_plan_fields_when_no_membership_plan():
-        member = MagicMock(spec=[])  # no attributes by default
-        member.preferred_name = "Test"
-        member.full_legal_name = "Test User"
-        member._pre_signup_email = "test@example.com"
-        member.phone = ""
-        member.status = "active"
-        member.member_type = "standard"
-        member.join_date = None
-        member.cancellation_date = None
-        member.notes = ""
-        member.emergency_contact_name = ""
-        member.emergency_contact_phone = ""
-        member.emergency_contact_relationship = ""
-
-        fields = member_to_airtable(member)
-
-        assert "Membership Plan" not in fields
-        assert "Monthly Membership $" not in fields
-
-
 def describe_space_to_airtable():
     def it_converts_space():
         space = MagicMock()
@@ -273,57 +194,6 @@ def describe_space_from_airtable():
         result = space_from_airtable(fields)
 
         assert "status" not in result
-
-
-def describe_lease_to_airtable():
-    def it_converts_lease_with_linked_records():
-        tenant = MagicMock()
-        tenant.airtable_record_id = "recMEMBER123"
-
-        space = MagicMock()
-        space.airtable_record_id = "recSPACE456"
-
-        lease = MagicMock()
-        lease.tenant = tenant
-        lease.space = space
-        lease.monthly_rent = Decimal("500.00")
-        lease.deposit_required = Decimal("500.00")
-        lease.deposit_paid_date = date(2024, 1, 1)
-        lease.start_date = date(2024, 1, 1)
-        lease.end_date = None
-        lease.lease_type = "month_to_month"
-        lease.notes = ""
-
-        fields = lease_to_airtable(lease)
-
-        assert fields["Member"] == ["recMEMBER123"]
-        assert fields["Space"] == ["recSPACE456"]
-        assert fields["Monthly Rent"] == 500.0
-        assert fields["Lease Type"] == "Month-to-month"
-
-    def it_skips_linked_records_without_at_ids():
-        tenant = MagicMock()
-        tenant.airtable_record_id = None
-
-        space = MagicMock()
-        space.airtable_record_id = None
-
-        lease = MagicMock()
-        lease.tenant = tenant
-        lease.space = space
-        lease.monthly_rent = Decimal("500.00")
-        lease.deposit_required = None
-        lease.deposit_paid_date = None
-        lease.start_date = date(2024, 1, 1)
-        lease.end_date = None
-        lease.lease_type = "annual"
-        lease.notes = ""
-
-        fields = lease_to_airtable(lease)
-
-        assert "Member" not in fields
-        assert "Space" not in fields
-        assert fields["Lease Type"] == "Annual"
 
 
 def describe_lease_from_airtable():

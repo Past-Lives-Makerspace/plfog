@@ -10,7 +10,7 @@ from __future__ import annotations
 from django.urls import reverse
 
 from classes.factories import ClassOfferingFactory, DiscountCodeFactory, RegistrationFactory
-from classes.models import Registration
+from classes.models import DiscountCode, Registration
 
 
 def describe_class_registrations_tab():
@@ -92,14 +92,6 @@ def describe_class_overview_tab():
         # The per-class tab strip is present.
         assert reverse("classes:teach_class_registrations", kwargs={"pk": offering.pk}).encode() in resp.content
 
-    def it_no_longer_shows_the_inline_student_email_form(admin_user, client, db):
-        offering = ClassOfferingFactory()
-        RegistrationFactory(class_offering=offering)
-        client.force_login(admin_user)
-        resp = client.get(reverse("classes:teach_class_detail", kwargs={"pk": offering.pk}))
-        # The bulk-email POST form moved to the Registrations tab; Overview no longer posts to admin_class_email.
-        assert reverse("classes:teach_class_email", kwargs={"pk": offering.pk}).encode() not in resp.content
-
     def it_counts_only_confirmed_in_the_capacity_row(admin_user, client, db):
         offering = ClassOfferingFactory(capacity=1)
         RegistrationFactory(class_offering=offering, status=Registration.Status.CONFIRMED)
@@ -129,4 +121,8 @@ def describe_class_scoped_discount_code_create():
             {"code": "BACK10", "discount_pct": 10, "is_active": "on"},
         )
         assert resp.status_code == 302
-        assert resp["Location"] == reverse("classes:teach_class_discount_codes", kwargs={"pk": offering.pk})
+        made = DiscountCode.objects.get(code="BACK10")
+        assert (
+            resp["Location"]
+            == f"{reverse('classes:teach_class_discount_codes', kwargs={'pk': offering.pk})}?made={made.pk}"
+        )

@@ -79,11 +79,11 @@ def describe_cancel():
         from classes.models import ClassSession
 
         assert offering in ClassOffering.objects.bookable()
-        assert ClassSession.objects.upcoming_public_count() == 1
+        assert ClassSession.objects.upcoming_public().count() == 1
         offering.cancel(None, "Weather")
         assert offering not in ClassOffering.objects.bookable()
         assert offering not in ClassOffering.objects.public()
-        assert ClassSession.objects.upcoming_public_count() == 0
+        assert ClassSession.objects.upcoming_public().count() == 0
 
 
 def describe_archive():

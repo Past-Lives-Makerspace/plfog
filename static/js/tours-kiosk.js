@@ -107,11 +107,12 @@
         next.focus();
     }
 
-    // Where the keyboard starts on Schedule a Tour (the form's first field to fill, the name; else
-    // the picked day's first time, else the picked day) and on the pick list (its first name).
+    // Where the keyboard starts on Schedule a Tour and Walk In (#1451) (the form's first field in
+    // error, else the name; else the picked day's first time, else the picked day) and on the pick
+    // list (its first name).
     // Home, check in and the rest autofocus in markup.
     function placeFocus(root) {
-        var form = root.querySelector("[data-tour-form]");
+        var form = root.querySelector("[data-tour-form], [data-kiosk-walk-in]");
         var first = form
             ? form.querySelector('[aria-invalid="true"]') ||
               form.querySelector('input[name="name"]')

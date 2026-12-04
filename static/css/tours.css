@@ -607,3 +607,42 @@
     }
 }
 
+
+/* Add a Tour (#1451, tours/add.html): two fields a row, the when fields three, one column on a phone. */
+.pl-tours-add {
+    margin-top: 1.5rem;
+}
+.pl-tours-add__title {
+    margin: 0;
+    font-size: 1.125rem;
+}
+.pl-tours-add__lead {
+    margin-top: 0.5rem;
+    margin-bottom: 1.5rem;
+}
+.pl-tours-add__grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0 1.5rem;
+    max-width: 760px;
+}
+.pl-tours-add__grid--when {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    margin-top: 0.75rem;
+}
+.pl-tours-add__wide {
+    grid-column: 1 / -1;
+}
+.pl-tours-add__date::-webkit-calendar-picker-indicator {
+    filter: invert(1);
+    cursor: pointer;
+}
+[data-theme="light"] .pl-tours-add__date::-webkit-calendar-picker-indicator {
+    filter: none;
+}
+@media (max-width: 640px) {
+    .pl-tours-add__grid,
+    .pl-tours-add__grid--when {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}

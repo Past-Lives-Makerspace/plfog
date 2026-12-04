@@ -1,15 +1,13 @@
-"""The Discord channel picker — form, widget, helpers, and rendered partial.
+"""The Discord channel picker — form, widget and helpers.
 
 Covers ``ChannelRadioSelect`` (disabled-option mechanism), the configured-channel helpers,
-the default step-down (§5.3), the guild-aware ``clean`` on both the lead's post form and the
-member-approval decision form, and the rendered partial's disabled/hint/empty states (parsed
-from HTML, since a test-client POST can't catch a structure bug — MEMORY reference_nested).
+the default step-down (§5.3), and the guild-aware ``clean`` on both the lead's post form and the
+member-approval decision form.
 """
 
 from __future__ import annotations
 
 import pytest
-from django.template.loader import render_to_string
 
 from core.models import SiteConfiguration
 from hub.forms import (
@@ -131,25 +129,3 @@ def describe_GuildAnnouncementForm_discord_channel():
         form = GuildAnnouncementForm({"title": "T", "body": "B", "expires_at": ""}, guild=guild)
         assert form.is_valid(), form.errors
         assert form.cleaned_data.get("discord_channel", "") == ""
-
-
-def _render_picker(guild) -> str:
-    form = GuildAnnouncementForm(guild=guild)
-    return render_to_string("hub/partials/_announcement_channel_picker.html", {"field": form["discord_channel"]})
-
-
-def describe_rendered_picker_partial():
-    def it_disables_every_channel_and_shows_the_empty_note_when_nothing_is_configured():
-        html = _render_picker(GuildFactory())
-        assert html.count('data-hint="Not set up yet."') == 4
-        assert "No Discord channels are set up yet" in html
-
-    def it_enables_the_guild_option_and_hides_the_empty_note_when_configured():
-        html = _render_picker(GuildFactory(discord_webhook_url=_HOOK))
-        # Only #general-chat, #leadership, and #guild-officers remain unconfigured.
-        assert html.count('data-hint="Not set up yet."') == 3
-        assert "No Discord channels are set up yet" not in html
-
-    def it_always_shows_the_regardless_hint():
-        html = _render_picker(GuildFactory())
-        assert "this only picks the Discord channel" in html

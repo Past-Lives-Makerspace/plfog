@@ -41,7 +41,7 @@ class MemberEmailInline(TabularInline):
     User — see ``MemberAdmin.get_inline_instances``. Showing it would
     invite admins to edit rows that no longer drive any behavior.
 
-    See docs/superpowers/specs/2026-04-07-user-email-aliases-design.md.
+    See the Email Model section of membership/AGENTS.md.
     """
 
     model = MemberEmail
@@ -120,7 +120,7 @@ class MemberAdmin(ModelAdmin):
         THREE-EMAIL-STORE NOTE: Once user_id is set, allauth.EmailAddress is the
         source of truth for emails. Showing the MemberEmail staging inline at that
         point would be confusing and let admins edit dead data.
-        See docs/superpowers/specs/2026-04-07-user-email-aliases-design.md.
+        See the Email Model section of membership/AGENTS.md.
         """
         instances = super().get_inline_instances(request, obj)
         if obj is not None and obj.user_id is not None:
@@ -211,8 +211,8 @@ class MemberAdmin(ModelAdmin):
 
         THREE-EMAIL-STORE NOTE: This link appears only for members with a
         linked User. Unlinked members manage pre-signup emails via the
-        MemberEmailInline below. See the aliases page spec at
-        docs/superpowers/specs/2026-04-11-admin-email-aliases-design.md.
+        MemberEmailInline below. The aliases page is
+        ``plfog.admin_views.member_aliases``.
         """
         from django.urls import reverse
         from django.utils.html import format_html

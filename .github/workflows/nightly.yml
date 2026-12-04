@@ -35,17 +35,17 @@ jobs:
     outputs:
       total: ${{ steps.total.outputs.total }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.13'
 
       - name: Install coverage
         run: pip install -c requirements-dev.txt coverage
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: specs-*
           merge-multiple: true
@@ -76,14 +76,14 @@ jobs:
       COVERAGE_RESULT: ${{ needs.coverage.result }}
       COVERAGE_TOTAL: ${{ needs.coverage.outputs.total }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.13'
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: specs-*
           merge-multiple: true

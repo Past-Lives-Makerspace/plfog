@@ -11,9 +11,9 @@ from django.db import connection, transaction
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
-from membership.models import Member
+from membership.models import AdminCapability, Member
 from tests.membership.factories import MemberFactory
-from tests.tours.conftest import make_guide
+from tests.tours.conftest import make_guide, make_limited_guide
 from tests.tours.factories import TourBookingFactory, TourDayOffFactory, TourHoursFactory, local
 from tours.availability import BookingWindow, OpenTour, open_tour_at, open_tours
 from tours.models import FacilityTourSettings, TourBooking, TourHours
@@ -135,17 +135,26 @@ def describe_open_tours():
         TourBookingFactory(guide=guide, starts_at=local(TUESDAY, 16), party_size=3)
         assert open_tours(TUESDAY, TUESDAY, include_full=True, now=NOW)[0].seats_left == 0
 
-    def it_offers_admins_hours_and_nobody_elses_without_the_permission():
+    def it_offers_only_full_tour_guides_hours(guide: Member):
+        # #1451: admins, superusers and Limited Tour Guides keep their rows and are not offered.
         admin = MemberFactory(full_legal_name="Ada Admin", fog_role=Member.FogRole.ADMIN)
         superuser = User.objects.create_superuser("root", "root@example.com", "pass")
+        limited = make_limited_guide(full_legal_name="Lim Ited")
+        TourHoursFactory(guide=guide)
         TourHoursFactory(guide=admin)
         TourHoursFactory(guide=superuser.member, weekday=TourHours.Weekday.WEDNESDAY)
+        TourHoursFactory(guide=limited, weekday=TourHours.Weekday.WEDNESDAY)
         TourHoursFactory(guide=MemberFactory(full_legal_name="No Permission"))
         TourHoursFactory(guide=make_guide(status=Member.Status.FORMER))
-        assert {tour.guide for tour in open_tours(MONDAY, MONDAY + timedelta(days=2), now=NOW)} == {
-            admin,
-            superuser.member,
-        }
+        assert {tour.guide for tour in open_tours(MONDAY, MONDAY + timedelta(days=2), now=NOW)} == {guide}
+        assert TourHours.objects.filter(guide=limited).count() == 1
+
+    def it_offers_an_admin_once_they_are_granted_full():
+        admin = MemberFactory(full_legal_name="Ada Admin", fog_role=Member.FogRole.ADMIN)
+        TourHoursFactory(guide=admin)
+        assert open_tours(MONDAY, MONDAY + timedelta(days=2), now=NOW) == []
+        admin.set_admin_capability(AdminCapability.Capability.FULL_TOUR_GUIDE, True)
+        assert {tour.guide for tour in open_tours(MONDAY, MONDAY + timedelta(days=2), now=NOW)} == {admin}
 
     def it_stops_offering_a_guide_whose_permission_is_revoked(guide: Member):
         TourHoursFactory(guide=guide)

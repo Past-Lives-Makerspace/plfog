@@ -2,8 +2,8 @@
 
 The member presses Tours in the sidebar and lands on Give Tours, not a 403. Start the Tutorial opens
 the five steps in the card at the foot of the page; Become a Tour Guide is nowhere until the last
-step. Next walks Setting Up, When Someone Books, A Tour Day, The Lobby Kiosk and Getting Paid; Back
-goes back one. Become a Tour Guide lands on My Hours with the toast and the Get Set Up card, Learn How
+step. Next walks Getting Started, When Someone Books, A Tour Day, The Lobby Kiosk and Getting Paid; Back
+goes back one. Become a Tour Guide lands on Upcoming (#1451) with the toast and the Get Set Up card, Learn How
 a Tour Day Goes already done, and the member now holds Tour Guide, granted by themself. At a phone's
 width nothing scrolls sideways.
 
@@ -32,7 +32,7 @@ CAPTURE_DIR = os.environ.get("CAPTURE_1278_DIR")
 GUIDANCE_DIR = os.environ.get("GUIDANCE_1278_DIR")
 DESKTOP = {"width": 1280, "height": 800}
 PHONE = {"width": 390, "height": 844}
-STEPS = ("Setting Up", "When Someone Books", "A Tour Day", "The Lobby Kiosk", "Getting Paid")
+STEPS = ("Getting Started", "When Someone Books", "A Tour Day", "The Lobby Kiosk", "Getting Paid")
 
 
 def _theme(page, theme: str) -> None:
@@ -132,7 +132,7 @@ def _no_sideways_scroll(page) -> None:
 
 
 def describe_give_tours():
-    def it_walks_a_member_from_the_sidebar_through_the_tutorial_to_my_hours(
+    def it_walks_a_member_from_the_sidebar_through_the_tutorial_to_upcoming(
         live_server, page, login_via_code, monkeypatch
     ):
         monkeypatch.setattr("tours.views.BECOME_GUIDE_OPEN", True)  # as it was before the pause
@@ -181,11 +181,11 @@ def describe_give_tours():
         _no_sideways_scroll(page)
 
         page.get_by_role("button", name="Become a Tour Guide").click()
-        # They land on My Hours (#1300), their Get Set Up card at the top.
-        page.wait_for_url(f"**{reverse('hours:my_hours')}")
+        # They land on Upcoming as a Limited Tour Guide (#1451), their Get Set Up card at the top.
+        page.wait_for_url(f"**{reverse('tours:upcoming')}")
         page.locator(".plt-msg", has_text=BECAME_GUIDE_MESSAGE).wait_for()
         page.locator('[data-permission-setup="tour_guide"]').first.wait_for()
-        page.locator("[data-hours-week]").wait_for()
+        assert page.locator('[data-tours-tab="hours"]').count() == 0
         _capture_toast(page)
 
         grant = AdminCapability.objects.get(member=member, capability=AdminCapability.Capability.TOUR_GUIDE)

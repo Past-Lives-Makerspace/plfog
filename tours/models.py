@@ -91,12 +91,12 @@ def _clock_label(value: time) -> str:
 
 
 def guide_filter(prefix: str = "") -> Q:
-    """Who gives tours, as a ``Q`` on ``Member`` (or on a relation to it through ``prefix``).
+    """Who is offered to visitors, as a ``Q`` on ``Member`` (or on a relation to it through ``prefix``).
 
-    An active member holding the Tour Guide permission, or an admin, who always has the Tour
-    Guide abilities (the actual role, as ``hub.view_as.compute_actual_roles`` has it: an active
-    ``fog_role`` admin, or a superuser account). A member who loses the permission stops being
-    offered at once, with their hours kept should it come back.
+    An active member holding Full Tour Guide (#1451): only they have tour hours visitors book on the
+    website and the kiosk, a reschedule or hand off can land on, or a trade can go to. Being an admin
+    or a superuser no longer counts. A member who loses Full stops being offered at once, with their
+    hours kept should it come back.
 
     Args:
         prefix: the lookup path to the member, ``"guide__"`` from a row that points at one.
@@ -105,9 +105,43 @@ def guide_filter(prefix: str = "") -> Q:
         The condition, to filter with ``.distinct()`` since the permission is a join.
     """
     active = Q(**{f"{prefix}status": Member.Status.ACTIVE})
+    full = Q(**{f"{prefix}admin_capabilities__capability": AdminCapability.Capability.FULL_TOUR_GUIDE})
+    return active & full
+
+
+def tour_staff_filter(prefix: str = "") -> Q:
+    """Everyone who gives tours of any kind, as a ``Q`` on ``Member``: who :func:`guide_filter` meant before #1451.
+
+    An active Limited or Full Tour Guide (Full always brings Limited), or an admin (the actual role, as
+    ``hub.view_as.compute_actual_roles`` has it: an active ``fog_role`` admin, or a superuser account).
+    Not who visitors are offered; who still hears about a tour's notes, and the Upcoming table's guides.
+
+    Args:
+        prefix: the lookup path to the member.
+
+    Returns:
+        The condition, to filter with ``.distinct()`` since the permission is a join.
+    """
+    active = Q(**{f"{prefix}status": Member.Status.ACTIVE})
     holds = Q(**{f"{prefix}admin_capabilities__capability": AdminCapability.Capability.TOUR_GUIDE})
     admin = Q(**{f"{prefix}fog_role": Member.FogRole.ADMIN})
     return (active & (holds | admin)) | Q(**{f"{prefix}user__is_superuser": True})
+
+
+def tour_guide_filter(prefix: str = "") -> Q:
+    """Every Tour Guide of either tier (#1451), as a ``Q`` on ``Member``: an active holder of Limited.
+
+    Full always brings Limited with it, so this is Limited and Full alike, and never an admin who
+    holds neither. Who a walk in may pick at the kiosk, and who may press I'm Giving This Tour.
+
+    Args:
+        prefix: the lookup path to the member.
+
+    Returns:
+        The condition, to filter with ``.distinct()`` since the permission is a join.
+    """
+    active = Q(**{f"{prefix}status": Member.Status.ACTIVE})
+    return active & Q(**{f"{prefix}admin_capabilities__capability": AdminCapability.Capability.TOUR_GUIDE})
 
 
 class FacilityTourSettings(models.Model):
@@ -256,16 +290,12 @@ class FacilityTourSettings(models.Model):
 
 class TourHoursQuerySet(models.QuerySet["TourHours"]):
     def offered(self) -> TourHoursQuerySet:
-        """Rows whose guide gives tours today (:func:`guide_filter`): the only hours visitors see.
+        """Rows whose guide is offered to visitors today (:func:`guide_filter`, Full Tour Guides): the only hours they see.
 
         The permission join stays in a subquery, so the outer query needs no DISTINCT and can be
         locked with ``select_for_update`` (PostgreSQL refuses FOR UPDATE with DISTINCT).
         """
         return self.filter(guide__in=Member.objects.filter(guide_filter()))
-
-    def for_guide(self, guide: Member) -> TourHoursQuerySet:
-        """One guide's rows, in week order."""
-        return self.filter(guide=guide).order_by("weekday", "start_time")
 
     def weekly(self) -> TourHoursQuerySet:
         """Rows that repeat every week (no ``date``): the Every Week editor's rows."""
@@ -274,10 +304,6 @@ class TourHoursQuerySet(models.QuerySet["TourHours"]):
     def dated(self) -> TourHoursQuerySet:
         """Rows for one date each (#1160): the Available On list's rows."""
         return self.filter(date__isnull=False)
-
-    def upcoming_dated(self) -> TourHoursQuerySet:
-        """Dated rows from today on, soonest first: what the Available On list shows. Past ones stay stored."""
-        return self.filter(date__gte=timezone.localdate()).order_by("date", "start_time")
 
     def touching_days(self, first: date, last: date) -> TourHoursQuerySet:
         """Every weekly row, and the dated rows from ``first`` to ``last``: what can yield a tour in that range."""
@@ -449,13 +475,6 @@ class TourHours(FollowsHours, models.Model):
         return f"{_clock_label(self.start_time)} to {_clock_label(self.end_time)}"
 
     @property
-    def dated_summary(self) -> str:
-        """The Available On list's line (#1160), worded as the weekly rows are: ``Sat, Nov 15 · 11:00 AM to 3:00 PM · 1 hour each · 6 seats``."""
-        if self.date is None:
-            raise ValueError("Only dated tour hours have a dated summary.")
-        return f"{day_label(self.date)} · {self.times_label} · {self.offer_summary}"
-
-    @property
     def offer_summary(self) -> str:
         """The tours this window offers: ``1 hour each · 6 seats`` (My Hours' Tours chip, #1300)."""
         seats = f"{self.seats} seat{'' if self.seats == 1 else 's'}"
@@ -498,16 +517,6 @@ class TourDayOffQuerySet(models.QuerySet["TourDayOff"]):
     def touching(self, first: date, last: date) -> TourDayOffQuerySet:
         """Days off that cover any day from ``first`` to ``last`` (both included)."""
         return self.filter(starts_on__lte=last, ends_on__gte=first)
-
-    def covered_days(self, first: date, last: date) -> list[date]:
-        """Every day from ``first`` to ``last`` one of these days off covers, in order (one query)."""
-        days: set[date] = set()
-        for day_off in self.touching(first, last):
-            day = max(day_off.starts_on, first)
-            while day <= min(day_off.ends_on, last):
-                days.add(day)
-                day += timedelta(days=1)
-        return sorted(days)
 
 
 class TourDayOff(FollowsDaysOff, models.Model):
@@ -761,23 +770,17 @@ class TourBookingQuerySet(models.QuerySet["TourBooking"]):
         total = self.holding_seats().filter(guide=guide, starts_at=starts_at).aggregate(total=Sum("party_size"))
         return int(total["total"] or 0)
 
-    def seats_taken_by_tour(
-        self, guide_ids: Iterable[int], first: datetime, before: datetime
-    ) -> dict[tuple[int, datetime], int]:
-        """Seats held per ``(guide id, start)`` for tours starting from ``first`` up to ``before``, in one query."""
-        rows = (
-            self.holding_seats()
-            .filter(guide_id__in=list(guide_ids), starts_at__gte=first, starts_at__lt=before)
-            .values("guide_id", "starts_at")
-            .annotate(total=Sum("party_size"))
-        )
-        # Keyed in UTC: a local start in the repeated fall back hour never equals the same
-        # instant read back from the database (PEP 495), so callers key their tours in UTC too.
-        return {(row["guide_id"], row["starts_at"].astimezone(UTC)): int(row["total"]) for row in rows}
-
     def upcoming(self, now: datetime) -> TourBookingQuerySet:
-        """The Tours page's Upcoming tab (#949): booked tours and requests (#1166) that have not started, soonest first."""
-        return self.filter(status__in=TourBooking.UPCOMING, starts_at__gt=now).order_by("starts_at", "pk")
+        """The Tours page's Upcoming tab (#949): booked tours and requests (#1166) still to come, soonest first.
+
+        Still to come is not started, or a walk in (#1451) not yet over: it starts the moment the
+        visitor walks in, and stays here, where a guide picks it up, until it ends. The SQL twin of
+        :meth:`TourBooking.is_still_to_come`.
+        """
+        under_way_walk_in = Q(source=TourBooking.Source.WALK_IN, ends_at__gt=now)
+        return self.filter(Q(starts_at__gt=now) | under_way_walk_in, status__in=TourBooking.UPCOMING).order_by(
+            "starts_at", "pk"
+        )
 
     def awaiting_guide(self, guide: Member, now: datetime) -> TourBookingQuerySet:
         """Home's Tour Requests Waiting on You (#1213): ``guide``'s own requests still answerable, soonest first.
@@ -806,13 +809,16 @@ class TourBookingQuerySet(models.QuerySet["TourBooking"]):
         )
 
     def past(self, now: datetime) -> TourBookingQuerySet:
-        """The Tours page's Past tab (#949): tours that have started and were not cancelled, newest first.
+        """The Tours page's Past tab (#949): tours no longer still to come and not cancelled, newest first.
 
-        Booked ones are waiting to be marked attended or no show. A request its guide never answered
-        (#1166) never became a tour, so it is left out.
+        No longer still to come is started, but for a walk in (#1451) ended: one running is still on
+        Upcoming (:meth:`upcoming`), so every tour is on exactly one tab. Booked ones are waiting to be
+        marked attended or no show. A request its guide never answered (#1166) never became a tour, so
+        it is left out.
         """
         return (
             self.filter(starts_at__lte=now)
+            .exclude(source=TourBooking.Source.WALK_IN, ends_at__gt=now)
             .exclude(status__in=[TourBooking.Status.CANCELLED, TourBooking.Status.PENDING])
             .order_by("-starts_at", "-pk")
         )
@@ -825,9 +831,9 @@ class TourBookingQuerySet(models.QuerySet["TourBooking"]):
         Attended or not marked tours, never sent one, whose end plus ``after`` has passed, so a late
         or missed tick sends them on the next, and none goes before its time. Only tours that ended
         at or after ``since`` (when automatic sending was turned on), so turning it on never
-        reaches tours that finished before.
+        reaches tours that finished before. A tour with no email (a walk in who gave a phone, #1451) never.
         """
-        return self.filter(
+        return self.exclude(visitor_email="").filter(
             status__in=TourBooking.FOLLOW_UP_STATUSES,
             follow_up_sent_at__isnull=True,
             follow_up_failed_at__isnull=True,
@@ -838,6 +844,7 @@ class TourBookingQuerySet(models.QuerySet["TourBooking"]):
 
 #: How the guide reads each booking question (feedback request #32): ``(label, TourBooking field)``.
 GUEST_ANSWER_LABELS = (
+    ("Goes by", "visitor_preferred_name"),
     ("Pronouns", "pronouns"),
     ("Found us through", "found_us_through"),
     ("Referred by", "referred_by"),
@@ -887,6 +894,16 @@ class TourBooking(models.Model):
     class Source(models.TextChoices):
         WEBSITE = "website", "Website"
         KIOSK = "kiosk", "Kiosk"
+        WALK_IN = "walk_in", "Walk In"
+        ADDED = "added", "Added by a guide"
+
+    #: The line under the guide on a Tours table row (#1451): where the tour came from; nothing for the website.
+    SOURCE_NOTES: ClassVar[dict[str, str]] = {
+        Source.WEBSITE: "",
+        Source.KIOSK: "Booked at the kiosk",
+        Source.WALK_IN: "Walked in at the kiosk",
+        Source.ADDED: "Added by a guide",
+    }
 
     class TradeKind(models.TextChoices):
         """Which way an open trade between guides runs (#1308)."""
@@ -920,7 +937,21 @@ class TourBooking(models.Model):
         help_text="How many people are coming: the seats this booking takes.",
     )
     visitor_name = models.CharField(max_length=200, help_text="The name the visitor booked under.")
-    visitor_email = models.EmailField(help_text="Where the confirmation, reminder and change emails go.")
+    visitor_email = models.EmailField(
+        blank=True,
+        help_text=(
+            "Where the confirmation, reminder and change emails go. Blank for a walk in who gave a phone "
+            "instead (#1451); nothing is emailed then."
+        ),
+    )
+    # A database default as well (STANDARDS 10): the release still serving during the deploy inserts without it.
+    visitor_preferred_name = models.CharField(
+        max_length=200,
+        blank=True,
+        default="",
+        db_default="",
+        help_text="The name the visitor goes by, when they gave one (#1451).",
+    )
     visitor_phone = models.CharField(
         max_length=40, blank=True, default="", help_text="Phone number; the booking form requires it since #32."
     )
@@ -998,7 +1029,10 @@ class TourBooking(models.Model):
         max_length=12,
         choices=Source.choices,
         default=Source.WEBSITE,
-        help_text="How it was booked: on the tours website, or at the front desk kiosk (#950).",
+        help_text=(
+            "How it was booked: on the tours website, at the front desk kiosk (#950), walking in at the kiosk "
+            "without a booking, or added by a guide (#1451)."
+        ),
     )
     checked_in_at = models.DateTimeField(
         null=True,
@@ -1205,11 +1239,6 @@ class TourBooking(models.Model):
         return counts, (self.starts_at if counts else None)
 
     @property
-    def holds_seats(self) -> bool:
-        """Whether this booking counts against its tour's seats."""
-        return self.status in self.HOLDS_SEATS
-
-    @property
     def confirm_by(self) -> datetime:
         """A request's hand off moment (#1409), in UTC: its guide answers before it, or it goes to another guide.
 
@@ -1239,9 +1268,30 @@ class TourBooking(models.Model):
         return self.visitor_name.split()[0] if self.visitor_name.strip() else self.visitor_name
 
     @property
+    def visitor_greeting_name(self) -> str:
+        """The name the visitor goes by (#1451) when they gave one, else their first name: the kiosk's welcome."""
+        return self.visitor_preferred_name.strip() or self.visitor_first_name
+
+    @property
     def offers_follow_up(self) -> bool:
-        """Whether the Past tab offers Send Follow Up (#1345): a tour that has started, attended or not marked."""
-        return self.status in self.FOLLOW_UP_STATUSES and self.starts_at <= timezone.now()
+        """Whether the Past tab offers Send Follow Up (#1345): a tour that has started, attended or not marked.
+
+        Never one with no email (#1451: a walk in who gave a phone): there is nobody to send it to.
+        """
+        return bool(self.visitor_email) and self.status in self.FOLLOW_UP_STATUSES and self.starts_at <= timezone.now()
+
+    @property
+    def source_note(self) -> str:
+        """Where the tour came from, for its row (:attr:`SOURCE_NOTES`); blank for the website."""
+        return self.SOURCE_NOTES[self.source]
+
+    def is_still_to_come(self, now: datetime) -> bool:
+        """Not started, or a walk in not yet over (#1451): the Upcoming tab's rule, :meth:`TourBookingQuerySet.upcoming`."""
+        return self.starts_at > now or (self.source == self.Source.WALK_IN and self.ends_at > now)
+
+    def can_be_given_by_anyone(self, now: datetime) -> bool:
+        """Whether I'm Giving This Tour may claim it (#1451): booked, with no guide, and not yet over."""
+        return self.status == self.Status.BOOKED and self.guide_id is None and self.ends_at > now
 
     @property
     def follow_up_day(self) -> str:
@@ -1401,26 +1451,15 @@ class TourBooking(models.Model):
         digits = "".join(char for char in self.visitor_phone if char.isdigit())
         return f"+{digits}" if self.visitor_phone.strip().startswith("+") else digits
 
-    @property
-    def status_badge(self) -> str:
-        """The ``pl-status-badge`` tone for this status on the Tours page (#949)."""
-        tones = {
-            self.Status.BOOKED: "muted",
-            self.Status.ATTENDED: "ok",
-            self.Status.NO_SHOW: "fail",
-            self.Status.CANCELLED: "muted",
-            self.Status.PENDING: "warn",
-        }
-        return tones[self.Status(self.status)]
-
     def staff_refusal(self, now: datetime) -> str:
         """Why a Tour Guide or an admin may not move or cancel this tour (#949), or "" when they may.
 
-        ``"cancelled"``, or ``"past"`` once it has started or been marked. No cancel cutoff binds staff.
+        ``"cancelled"``, or ``"past"`` once it is no longer still to come (:meth:`is_still_to_come`: a
+        walk in, #1451, until it ends) or has been marked. No cancel cutoff binds staff.
         """
         if self.status == self.Status.CANCELLED:
             return "cancelled"
-        if self.status != self.Status.BOOKED or self.starts_at <= now:
+        if self.status != self.Status.BOOKED or not self.is_still_to_come(now):
             return "past"
         return ""
 
@@ -1582,8 +1621,8 @@ class TourBooking(models.Model):
         return ""
 
     def table_url_name(self, now: datetime) -> str:
-        """Which Tours table lists this booking (#1274): Upcoming until it starts, Past after."""
-        return "tours:upcoming" if self.status in self.UPCOMING and self.starts_at > now else "tours:past"
+        """Which Tours table lists this booking (#1274): Upcoming while still to come (:meth:`is_still_to_come`), Past after."""
+        return "tours:upcoming" if self.status in self.UPCOMING and self.is_still_to_come(now) else "tours:past"
 
     @property
     def note_target(self) -> TourBooking:
@@ -2007,9 +2046,11 @@ class TourBookingNote(ThreadMessage):
         writer_ids = set(
             booking.note_thread().exclude(pk=self.pk).exclude(author=None).values_list("author_id", flat=True)
         )
-        # An earlier writer hears only while they still give tours (a Tour Guide, an admin or a superuser).
+        # An earlier writer hears only while they still give tours (either tier of Tour Guide, an admin, a superuser).
         writers = set(
-            Member.objects.filter(guide_filter(), user_id__in=writer_ids - audience).values_list("user_id", flat=True)
+            Member.objects.filter(tour_staff_filter(), user_id__in=writer_ids - audience).values_list(
+                "user_id", flat=True
+            )
         )
         return (audience | {writer for writer in writers if writer is not None}) - {self.author_id}
 

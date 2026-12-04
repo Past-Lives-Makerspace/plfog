@@ -10,6 +10,8 @@ input, select and textarea inside a pane, so a read only table must contribute n
   * show_scope — optional; adds a Works On column: every class, the one class's title, or the
                  instructor whose classes it works on (the instructor's Discount Codes tab and a
                  class's Overview, #1065)
+  * qr_menus   — optional; the instructor Discount Codes tab's QR & Flyer menus (#1452), which add
+                 an action column (classes_tags.qr_flyer_menu)
 {% endcomment %}
 <div class="admin-table-wrap">
 <table>
@@ -20,6 +22,7 @@ input, select and textarea inside a pane, so a read only table must contribute n
             <th>Valid</th>
             <th>Uses</th>
             {% if show_scope %}<th>Works On</th>{% endif %}
+            {% if qr_menus %}<th><span class="sr-only">Actions</span></th>{% endif %}
         </tr>
     </thead>
     <tbody>
@@ -32,9 +35,10 @@ input, select and textarea inside a pane, so a read only table must contribute n
             {% if show_scope %}
             <td data-code-scope>{% if c.class_offering_id %}{{ c.class_offering.title }}{% elif c.instructor_id %}<span class="hub-pill hub-pill--neutral" data-scope-instructor>{{ c.scope_label }}</span>{% else %}Every class{% endif %}</td>
             {% endif %}
+            {% if qr_menus %}<td class="pl-qr-flyer__cell">{% qr_flyer_menu c qr_menus %}</td>{% endif %}
         </tr>
     {% empty %}
-        <tr><td colspan="{% if show_scope %}5{% else %}4{% endif %}" class="pl-table-empty">{{ empty_text }}</td></tr>
+        <tr><td colspan="{% if show_scope and qr_menus %}6{% elif show_scope or qr_menus %}5{% else %}4{% endif %}" class="pl-table-empty">{{ empty_text }}</td></tr>
     {% endfor %}
     </tbody>
 </table>

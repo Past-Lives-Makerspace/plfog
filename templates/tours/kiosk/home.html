@@ -1,13 +1,14 @@
 {% extends "tours/kiosk/base.html" %}
 {% comment %}
-The kiosk home (#950, tours.kiosk_views.home): two large choices, check in for a booked tour or
-schedule one. The first is focused, so Enter starts a check in.
+The kiosk home (#950, tours.kiosk_views.home): three large choices, check in for a booked tour,
+schedule one, or Walk In (#1451) for someone here without a booking. The first is focused, so Enter
+starts a check in.
 {% endcomment %}
 {% block kiosk_content %}
 <section class="pl-kiosk__screen pl-kiosk__screen--center" data-kiosk-screen="home">
   <h1 class="pl-kiosk__title pl-kiosk__title--big">Welcome to Past Lives</h1>
-  <p class="pl-kiosk__lead">Here for a tour? Check in, or book one now.</p>
-  <div class="pl-kiosk__choices" data-kiosk-arrows>
+  <p class="pl-kiosk__lead">Here for a tour? Check in, book one, or tell us you're here.</p>
+  <div class="pl-kiosk__choices pl-kiosk__choices--three" data-kiosk-arrows>
     <a href="{% url 'tours_kiosk:check_in' %}" class="pl-kiosk__choice pl-kiosk__choice--primary" autofocus data-kiosk-go="check-in">
       <span class="pl-kiosk__choice-title">I Booked a Tour</span>
       <span class="pl-kiosk__choice-hint">Check in and we will let your guide know you are here.</span>
@@ -15,6 +16,10 @@ schedule one. The first is focused, so Enter starts a check in.
     <a href="{% url 'tours_kiosk:book' %}" class="pl-kiosk__choice" data-kiosk-go="book">
       <span class="pl-kiosk__choice-title">Schedule a Tour</span>
       <span class="pl-kiosk__choice-hint">Pick a day and time that work for you.</span>
+    </a>
+    <a href="{% url 'tours_kiosk:walk_in' %}" class="pl-kiosk__choice" data-kiosk-go="walk-in">
+      <span class="pl-kiosk__choice-title">Walk In</span>
+      <span class="pl-kiosk__choice-hint">Here now without a booking? Tell us who you are.</span>
     </a>
   </div>
 </section>

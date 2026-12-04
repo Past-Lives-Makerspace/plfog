@@ -644,25 +644,6 @@ class SiteConfiguration(models.Model):
         blank=True,
         help_text="When class events were last refreshed onto the Calendar. Set by the calendar service.",
     )
-    legacy_cms_sync_enabled = models.BooleanField(
-        default=False,
-        verbose_name="Sync offerings from legacy CMS",
-        help_text="When enabled, classes.pastlives.space offerings sync into plfog automatically each morning.",
-    )
-    legacy_cms_last_synced_at = models.DateTimeField(
-        null=True,
-        blank=True,
-        editable=False,
-        verbose_name="Legacy CMS last synced at",
-        help_text="Timestamp of the last successful legacy CMS sync.",
-    )
-    legacy_cms_last_sync_duration = models.FloatField(
-        null=True,
-        blank=True,
-        editable=False,
-        verbose_name="Legacy CMS last sync duration (seconds)",
-        help_text="Wall-clock seconds the last successful legacy CMS sync took. Used to estimate progress.",
-    )
     mailchimp_api_key = models.CharField(
         max_length=255,
         blank=True,
@@ -1105,11 +1086,6 @@ class SiteConfiguration(models.Model):
         default=30,
         verbose_name="Event look-ahead (days)",
         help_text="How many days ahead to pull upcoming events for the slideshow.",
-    )
-    signage_event_qr = models.BooleanField(
-        default=False,
-        verbose_name="Add a QR to event slides",
-        help_text="Add a QR code to the Calendar on auto event slides.",
     )
     # The self-building slide blocks. All default ON: a screen pointed at its URL should
     # arrive populated, and an admin switches off what they don't want on the wall.
