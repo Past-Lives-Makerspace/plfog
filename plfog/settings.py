@@ -1,5 +1,6 @@
 """Django settings for plfog - Past Lives Makerspace."""
 
+import importlib.util
 import os
 import sys
 from pathlib import Path
@@ -305,7 +306,6 @@ INSTALLED_APPS = [
     # Third-party
     "allauth",
     "allauth.account",
-    "django_extensions",
     "anymail",
     # The durable task queue's tables and admin (TASKS below, core/tasks.py). Listed before
     # core so core/admin.py can re-register its admin in the unfold theme.
@@ -331,6 +331,11 @@ INSTALLED_APPS = [
     # application row exists, and the KB is the only one there is.
     "oauth2_provider",
 ]
+
+# django-extensions (shell_plus and friends) is a local-dev tool in requirements-dev.txt only.
+# Production installs requirements.txt, so the app is added only where it is installed (#1434).
+if importlib.util.find_spec("django_extensions") is not None:
+    INSTALLED_APPS.append("django_extensions")
 
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [

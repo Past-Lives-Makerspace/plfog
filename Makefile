@@ -6,7 +6,7 @@ ifneq (,$(wildcard .env))
     export
 endif
 
-.PHONY: help setup install db-up db-down db-pull-prod migrate server worker worker-gateway test lint format typecheck
+.PHONY: help setup install lock db-up db-down db-pull-prod migrate server worker worker-gateway test lint format typecheck
 
 help: ## Show available commands
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' Makefile | sort | \
@@ -16,7 +16,7 @@ setup: ## First-time setup: .env, venv, deps, migrate
 	@test -f .env || (cp .env.example .env && echo "Created .env from .env.example — edit it if needed")
 	python3 -m venv .venv
 	.venv/bin/pip install --upgrade pip
-	.venv/bin/pip install -r requirements.txt
+	.venv/bin/pip install -r requirements-dev.txt
 	@echo ""
 	@echo "Setup complete. Next steps:"
 	@echo "  1. make db-up        (start PostgreSQL)"
@@ -25,8 +25,16 @@ setup: ## First-time setup: .env, venv, deps, migrate
 	@echo ""
 	@echo "Optional: set PROD_DATABASE_URL in .env, then run 'make db-pull-prod' to load production data."
 
-install: ## Install Python dependencies into venv
-	.venv/bin/pip install -r requirements.txt
+install: ## Install the pinned Python dependencies (production plus test and dev) into venv
+	.venv/bin/pip install -r requirements-dev.txt
+
+# requirements.txt and requirements-dev.txt are compiled from the .in files, never edited by hand.
+# Production is compiled first because requirements-dev.in is constrained by it. An existing pin
+# stays put unless its range no longer allows it; to move one on purpose, delete its line from
+# the .txt first, or run uv with --upgrade-package NAME. CI's lint job runs this and fails on a diff.
+lock: ## Compile requirements*.in into the pinned requirements*.txt (needs uv)
+	uv pip compile --quiet requirements.in -o requirements.txt --python-version 3.13 --python-platform x86_64-manylinux_2_28 --custom-compile-command "make lock"
+	uv pip compile --quiet requirements-dev.in -o requirements-dev.txt --python-version 3.13 --python-platform x86_64-manylinux_2_28 --custom-compile-command "make lock"
 
 db-up: ## Start PostgreSQL via Docker Compose
 	docker compose up -d
