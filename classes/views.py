@@ -3169,32 +3169,19 @@ def _picked_share_code(request: HttpRequest, offering: ClassOffering | None) -> 
 
 
 def _qr_flyer_menus(member: Member, codes: Iterable[DiscountCode | None]) -> dict[int, list[ClassOffering]]:
-    """Each live class or instructor code's QR & Flyer menu (#1452): ``member``'s published classes it works on.
+    """Each live class or instructor code's QR & Flyer menu (#1452): ``member``'s running classes it works on.
 
-    Keyed by the code's pk. A site wide code, or one that does not work at checkout, has no
-    entry and no action; an empty list is a code that works on none of them yet, whose action
-    shows disabled with the reason. One query for the classes, whatever the number of codes.
+    The rule is the model's (:meth:`DiscountCodeQuerySet.runs_each_works_on`); a code with no
+    entry gets no action, an empty list a disabled one with its reason.
     """
-    classes = ClassOffering.objects.for_instructor(member)
-    runs = list(
-        classes.filter(status=ClassOffering.Status.PUBLISHED)
-        .exclude(pk__in=classes.completed().values("pk"))
-        .prefetch_related("instructor_rows", "sessions")
+    runs = (
+        ClassOffering.objects.for_instructor(member)
+        .still_running()
+        .prefetch_related("sessions")
         .order_by("title", "pk")
     )
-    menus: dict[int, list[ClassOffering]] = {}
-    for code in codes:
-        if code is None or not (code.is_active and code.is_approved):
-            continue
-        if code.class_offering_id is None and code.instructor_id is None:
-            continue
-        menus[code.pk] = [
-            run
-            for run in runs
-            if run.pk == code.class_offering_id
-            or any(row.member_id == code.instructor_id for row in run.instructor_rows.all())
-        ]
-    return menus
+    pks = [code.pk for code in codes if code is not None]
+    return DiscountCode.objects.filter(pk__in=pks).runs_each_works_on(runs)
 
 
 def _made_code(request: HttpRequest, codes: Iterable[DiscountCode]) -> DiscountCode | None:

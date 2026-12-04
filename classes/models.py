@@ -1086,6 +1086,10 @@ class ClassOfferingQuerySet(models.QuerySet["ClassOffering"]):
             )
         )
 
+    def still_running(self) -> "ClassOfferingQuerySet":
+        """Published classes that have not ended: the ones a QR or flyer can still sell (#1452)."""
+        return self.filter(status=ClassOffering.Status.PUBLISHED).exclude(pk__in=self.completed().values("pk"))
+
     def cancelled(self) -> "ClassOfferingQuerySet":
         return self.filter(status=ClassOffering.Status.CANCELLED)
 
@@ -6097,6 +6101,30 @@ class DiscountCodeQuerySet(models.QuerySet["DiscountCode"]):
         redemption, as :meth:`site_wide_live` explains.
         """
         return self.filter(is_active=True, is_approved=True)
+
+    def runs_each_works_on(self, runs: "Iterable[ClassOffering]") -> dict[int, list["ClassOffering"]]:
+        """:meth:`scoped_to` turned around, in bulk (#1452): for each live code here, which of ``runs`` it is aimed at.
+
+        Keyed by the code's pk, in ``runs``' order. A site wide code (:meth:`everywhere`) or one
+        that is not :meth:`live` has no entry, as it is nobody's to hand out on a QR; an empty
+        list is a code aimed at none of ``runs``. The scope is :meth:`scoped_to`'s: the class's
+        own codes and its instructors'. Two queries, whatever the number of codes or runs.
+        """
+        runs = list(runs)
+        codes = list(self.live().exclude(pk__in=self.model.objects.everywhere().values("pk")))
+        taught: dict[int, set[int]] = {}
+        for member_id, offering_id in ClassInstructor.objects.filter(
+            class_offering__in=[run.pk for run in runs]
+        ).values_list("member_id", "class_offering_id"):
+            taught.setdefault(member_id, set()).add(offering_id)
+        return {
+            code.pk: [
+                run
+                for run in runs
+                if run.pk == code.class_offering_id or run.pk in taught.get(code.instructor_id or 0, set())
+            ]
+            for code in codes
+        }
 
     def listed_for_instructor(self, member: "Member") -> "DiscountCodeQuerySet":
         """The codes an instructor's Discount Codes tab lists as working on their classes (#1065).
