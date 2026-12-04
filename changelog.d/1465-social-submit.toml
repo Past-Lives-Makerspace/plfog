@@ -7,6 +7,7 @@ guidance = "shots"
 changes = [
   "Social Media in the sidebar opens Submit Content. Any active member can send photos and videos for Past Lives' Instagram, with a caption and the handles to tag.",
   "Counts under the caption show how close you are to Instagram's limits on characters, hashtags and @ tags as you type.",
+  "A live preview shows your post the way it will look on Instagram, and you drag the photo tiles to set their order.",
   "Until uploads are switched on, the page says submissions open soon.",
 ]
 
