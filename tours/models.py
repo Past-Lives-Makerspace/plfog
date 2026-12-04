@@ -128,6 +128,22 @@ def tour_staff_filter(prefix: str = "") -> Q:
     return (active & (holds | admin)) | Q(**{f"{prefix}user__is_superuser": True})
 
 
+def tour_guide_filter(prefix: str = "") -> Q:
+    """Every Tour Guide of either tier (#1451), as a ``Q`` on ``Member``: an active holder of Limited.
+
+    Full always brings Limited with it, so this is Limited and Full alike, and never an admin who
+    holds neither. Who a walk in may pick at the kiosk, and who may press I'm Giving This Tour.
+
+    Args:
+        prefix: the lookup path to the member.
+
+    Returns:
+        The condition, to filter with ``.distinct()`` since the permission is a join.
+    """
+    active = Q(**{f"{prefix}status": Member.Status.ACTIVE})
+    return active & Q(**{f"{prefix}admin_capabilities__capability": AdminCapability.Capability.TOUR_GUIDE})
+
+
 class FacilityTourSettings(models.Model):
     """The house rules for facility tours: a singleton (pk 1), edited on the Tours page's Settings tab.
 
@@ -794,8 +810,16 @@ class TourBookingQuerySet(models.QuerySet["TourBooking"]):
         return {(row["guide_id"], row["starts_at"].astimezone(UTC)): int(row["total"]) for row in rows}
 
     def upcoming(self, now: datetime) -> TourBookingQuerySet:
-        """The Tours page's Upcoming tab (#949): booked tours and requests (#1166) that have not started, soonest first."""
-        return self.filter(status__in=TourBooking.UPCOMING, starts_at__gt=now).order_by("starts_at", "pk")
+        """The Tours page's Upcoming tab (#949): booked tours and requests (#1166) still to come, soonest first.
+
+        Still to come is not started, or a walk in (#1451) not yet over: it starts the moment the
+        visitor walks in, and stays here, where a guide picks it up, until it ends. The SQL twin of
+        :meth:`TourBooking.is_still_to_come`.
+        """
+        under_way_walk_in = Q(source=TourBooking.Source.WALK_IN, ends_at__gt=now)
+        return self.filter(Q(starts_at__gt=now) | under_way_walk_in, status__in=TourBooking.UPCOMING).order_by(
+            "starts_at", "pk"
+        )
 
     def awaiting_guide(self, guide: Member, now: datetime) -> TourBookingQuerySet:
         """Home's Tour Requests Waiting on You (#1213): ``guide``'s own requests still answerable, soonest first.
@@ -843,9 +867,9 @@ class TourBookingQuerySet(models.QuerySet["TourBooking"]):
         Attended or not marked tours, never sent one, whose end plus ``after`` has passed, so a late
         or missed tick sends them on the next, and none goes before its time. Only tours that ended
         at or after ``since`` (when automatic sending was turned on), so turning it on never
-        reaches tours that finished before.
+        reaches tours that finished before. A tour with no email (a walk in who gave a phone, #1451) never.
         """
-        return self.filter(
+        return self.exclude(visitor_email="").filter(
             status__in=TourBooking.FOLLOW_UP_STATUSES,
             follow_up_sent_at__isnull=True,
             follow_up_failed_at__isnull=True,
@@ -856,6 +880,7 @@ class TourBookingQuerySet(models.QuerySet["TourBooking"]):
 
 #: How the guide reads each booking question (feedback request #32): ``(label, TourBooking field)``.
 GUEST_ANSWER_LABELS = (
+    ("Goes by", "visitor_preferred_name"),
     ("Pronouns", "pronouns"),
     ("Found us through", "found_us_through"),
     ("Referred by", "referred_by"),
@@ -905,6 +930,16 @@ class TourBooking(models.Model):
     class Source(models.TextChoices):
         WEBSITE = "website", "Website"
         KIOSK = "kiosk", "Kiosk"
+        WALK_IN = "walk_in", "Walk In"
+        ADDED = "added", "Added by a guide"
+
+    #: The line under the guide on a Tours table row (#1451): where the tour came from; nothing for the website.
+    SOURCE_NOTES: ClassVar[dict[str, str]] = {
+        Source.WEBSITE: "",
+        Source.KIOSK: "Booked at the kiosk",
+        Source.WALK_IN: "Walked in at the kiosk",
+        Source.ADDED: "Added by a guide",
+    }
 
     class TradeKind(models.TextChoices):
         """Which way an open trade between guides runs (#1308)."""
@@ -938,7 +973,21 @@ class TourBooking(models.Model):
         help_text="How many people are coming: the seats this booking takes.",
     )
     visitor_name = models.CharField(max_length=200, help_text="The name the visitor booked under.")
-    visitor_email = models.EmailField(help_text="Where the confirmation, reminder and change emails go.")
+    visitor_email = models.EmailField(
+        blank=True,
+        help_text=(
+            "Where the confirmation, reminder and change emails go. Blank for a walk in who gave a phone "
+            "instead (#1451); nothing is emailed then."
+        ),
+    )
+    # A database default as well (STANDARDS 10): the release still serving during the deploy inserts without it.
+    visitor_preferred_name = models.CharField(
+        max_length=200,
+        blank=True,
+        default="",
+        db_default="",
+        help_text="The name the visitor goes by, when they gave one (#1451).",
+    )
     visitor_phone = models.CharField(
         max_length=40, blank=True, default="", help_text="Phone number; the booking form requires it since #32."
     )
@@ -1016,7 +1065,10 @@ class TourBooking(models.Model):
         max_length=12,
         choices=Source.choices,
         default=Source.WEBSITE,
-        help_text="How it was booked: on the tours website, or at the front desk kiosk (#950).",
+        help_text=(
+            "How it was booked: on the tours website, at the front desk kiosk (#950), walking in at the kiosk "
+            "without a booking, or added by a guide (#1451)."
+        ),
     )
     checked_in_at = models.DateTimeField(
         null=True,
@@ -1257,9 +1309,30 @@ class TourBooking(models.Model):
         return self.visitor_name.split()[0] if self.visitor_name.strip() else self.visitor_name
 
     @property
+    def visitor_greeting_name(self) -> str:
+        """The name the visitor goes by (#1451) when they gave one, else their first name: the kiosk's welcome."""
+        return self.visitor_preferred_name.strip() or self.visitor_first_name
+
+    @property
     def offers_follow_up(self) -> bool:
-        """Whether the Past tab offers Send Follow Up (#1345): a tour that has started, attended or not marked."""
-        return self.status in self.FOLLOW_UP_STATUSES and self.starts_at <= timezone.now()
+        """Whether the Past tab offers Send Follow Up (#1345): a tour that has started, attended or not marked.
+
+        Never one with no email (#1451: a walk in who gave a phone): there is nobody to send it to.
+        """
+        return bool(self.visitor_email) and self.status in self.FOLLOW_UP_STATUSES and self.starts_at <= timezone.now()
+
+    @property
+    def source_note(self) -> str:
+        """Where the tour came from, for its row (:attr:`SOURCE_NOTES`); blank for the website."""
+        return self.SOURCE_NOTES[self.source]
+
+    def is_still_to_come(self, now: datetime) -> bool:
+        """Not started, or a walk in not yet over (#1451): the Upcoming tab's rule, :meth:`TourBookingQuerySet.upcoming`."""
+        return self.starts_at > now or (self.source == self.Source.WALK_IN and self.ends_at > now)
+
+    def can_be_given_by_anyone(self, now: datetime) -> bool:
+        """Whether I'm Giving This Tour may claim it (#1451): booked, with no guide, and not yet over."""
+        return self.status == self.Status.BOOKED and self.guide_id is None and self.ends_at > now
 
     @property
     def follow_up_day(self) -> str:
@@ -1434,11 +1507,12 @@ class TourBooking(models.Model):
     def staff_refusal(self, now: datetime) -> str:
         """Why a Tour Guide or an admin may not move or cancel this tour (#949), or "" when they may.
 
-        ``"cancelled"``, or ``"past"`` once it has started or been marked. No cancel cutoff binds staff.
+        ``"cancelled"``, or ``"past"`` once it is no longer still to come (:meth:`is_still_to_come`: a
+        walk in, #1451, until it ends) or has been marked. No cancel cutoff binds staff.
         """
         if self.status == self.Status.CANCELLED:
             return "cancelled"
-        if self.status != self.Status.BOOKED or self.starts_at <= now:
+        if self.status != self.Status.BOOKED or not self.is_still_to_come(now):
             return "past"
         return ""
 

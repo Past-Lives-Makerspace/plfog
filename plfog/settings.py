@@ -277,6 +277,7 @@ TOURS_ALLOWED_VIEW_NAMES: frozenset[str] = frozenset(
         "tours_kiosk:check_in_result",
         "tours_kiosk:book",
         "tours_kiosk:booked",
+        "tours_kiosk:walk_in",  # Walk In (#1451)
         # This host's robots.txt and sitemap (#1259).
         "robots_txt",
         "sitemap_xml",

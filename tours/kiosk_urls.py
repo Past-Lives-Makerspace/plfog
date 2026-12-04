@@ -17,5 +17,6 @@ urlpatterns = [
     path("check-in/", kiosk_views.check_in, name="check_in"),
     path("check-in/done/", kiosk_views.check_in_result, name="check_in_result"),
     path("book/", kiosk_views.book, name="book"),
+    path("walk-in/", kiosk_views.walk_in, name="walk_in"),
     path("book/done/", kiosk_views.booked, name="booked"),
 ]
