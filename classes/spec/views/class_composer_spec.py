@@ -412,7 +412,7 @@ def describe_teach_composer_get():
             assert field.index("cropInput.value = ''") < field.index("window.initHeroCropper()"), mode
 
     def it_asks_for_a_photo_that_also_works_as_a_square_in_both_modes(instructor_fixture, client):
-        # The class's Instagram post (#1457) frames a square from the middle of the crop box, so the
+        # Past Lives' single-class Instagram posts frame a square from the middle of the crop box, so the
         # photo step says so, on a new class and on an edit alike.
         client.force_login(instructor_fixture.user)
         offering = ClassOfferingFactory(instructor=instructor_fixture, status=Status.DRAFT)

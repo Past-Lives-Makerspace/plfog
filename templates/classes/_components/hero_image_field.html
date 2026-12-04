@@ -24,16 +24,16 @@ static/js/hero_cropper.js defines to mount Cropper.js on the new img once it has
         <span class="pl-help" tabindex="0" aria-label="Image size guidance">
             <span class="pl-help__icon" aria-hidden="true">?</span>
             <span class="pl-help__bubble" role="tooltip">
-                <strong>Recommended:</strong> 1600&nbsp;&times;&nbsp;900&nbsp;px (16:9), at least 1080&nbsp;px tall.<br>
+                <strong>Recommended:</strong> 1920&nbsp;&times;&nbsp;1080&nbsp;px (16:9).<br>
                 After upload, drag the crop box. The class page shows exactly what is inside it.<br>
-                <strong>Instagram:</strong> the post about your class uses a square from the middle of your box, so keep the work in the center.<br>
+                <strong>Instagram:</strong> Past Lives' Instagram post about your class uses a square from the middle of your box, so keep the work in the center.<br>
                 <strong>Format:</strong> JPG, PNG, or HEIC (iPhone). <strong>Max size:</strong> 3&nbsp;MB. Larger images are auto-resized.<br>
                 Tip: use a clean, well-lit shot of the finished work or the class in action.
             </span>
         </span>
     </label>
-    {# The class's Instagram post (#1457) frames a square cut from the middle of the crop box, whatever its shape, so the subject has to sit in the center to survive both. #}
-    <p class="pl-field-hint" data-hero-square-hint>Pick a photo with the work in the center and some room around it. The class page shows a wide crop, and the class's Instagram post uses a square from the middle.</p>
+    {# Past Lives' single-class Instagram posts (rendered from the class page by the PLM hub's programs/class-catalog, not classes/instagram.py) frame a square cut from the middle of the crop box, whatever its shape, so the subject has to sit in the center to survive both. #}
+    <p class="pl-field-hint" data-hero-square-hint>Pick a photo with the work in the center and some room around it. The class page shows a wide crop, and Past Lives' Instagram post about your class uses a square from the middle.</p>
 
     {% comment %}
     Crop box shape picker. Three radios named hero_crop_shape, which no form reads: the
