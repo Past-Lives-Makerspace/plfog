@@ -42,12 +42,8 @@ def bot_token() -> str:
     """The FOG bot token (blank = the per-member DM channel is disabled).
 
     Every bot-authenticated call in the app (DMs, roles, reactions, channel posts, the
-    Scheduled Events mirror, the guild sync) takes its credential from here, so answering
-    blank on staging is what keeps a staging box off the real server even though its copied
-    database names the server and its channels.
+    Scheduled Events mirror, the guild sync) takes its credential from here.
     """
-    if settings.IS_STAGING:
-        return ""
     return (getattr(settings, "DISCORD_BOT_TOKEN", "") or "").strip()
 
 
@@ -55,12 +51,12 @@ def bot_disabled(action: str) -> bool:
     """True, with one log line, when the bot token is blank: the caller no-ops before any request.
 
     Every module that talks to Discord's REST API as the bot asks this first, so a blank
-    token (unset, or ENVIRONMENT=staging) is a deliberate, visible no-op rather than a
+    token (unset) is a deliberate, visible no-op rather than a
     request that only fails because ``Authorization: Bot `` is an illegal header.
     """
     if bot_token():
         return False
-    logger.warning("Discord %s skipped: the bot token is blank (unset, or ENVIRONMENT=staging).", action)
+    logger.warning("Discord %s skipped: the bot token is blank (unset).", action)
     return True
 
 

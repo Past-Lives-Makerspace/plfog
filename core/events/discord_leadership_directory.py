@@ -2,7 +2,7 @@
 
 FOG owns one or more messages in the channel named by
 ``SiteConfiguration.discord_leadership_directory_channel_id`` (blank turns all of this off,
-and so does a blank bot token, which is how staging stays dark). They read like the web page
+and so does a blank bot token). They read like the web page
 (``hub.views.leadership_directory``): a header embed with the page's title and lead line,
 one embed per People tab with someone listed, and the Guild Leads embed, one line group per
 active guild (never the example guild, whatever ``display_demo_guild`` says).

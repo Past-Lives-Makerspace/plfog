@@ -876,8 +876,7 @@ def _deliver_follow_up(booking: TourBooking, sender: Member | None) -> None:
     """Send the Tour Follow Up email once, every recipient on the To line.
 
     Raises:
-        FollowUpNotSentError: The send failed (logged in the Email Log as failed), or the staging
-            policy held every recipient back.
+        FollowUpNotSentError: The send failed (logged in the Email Log as failed).
     """
     message = email_shell_message(
         event_key=FOLLOW_UP_TRIGGER,

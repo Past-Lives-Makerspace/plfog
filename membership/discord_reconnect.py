@@ -59,7 +59,7 @@ def server_member_ids() -> set[str]:
     if not server_id:
         raise ServerListUnavailableError("The Discord server id is blank in Site Settings.")
     if bot_disabled("reconnect nudge"):
-        raise ServerListUnavailableError("The Discord bot token is blank here (unset, or staging).")
+        raise ServerListUnavailableError("The Discord bot token is blank here (unset).")
     members = server_members(server_id, retry=True)
     if members is None:
         raise ServerListUnavailableError("Could not read the Discord server's member list; see the log for why.")

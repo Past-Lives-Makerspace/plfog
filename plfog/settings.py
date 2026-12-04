@@ -13,14 +13,10 @@ from django.urls import reverse_lazy
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
-# Which deployment this process is. Staging is a clone of production (same code, a copy of
-# the data, real outbound email) that must never reach a real member, the real Discord
-# server or a third-party list, so the switches that keep it contained key off this one
-# value rather than off DEBUG: staging runs with DEBUG off exactly like production. The
-# default follows DJANGO_DEBUG so local dev and production need no new variable; only the
-# staging box sets ENVIRONMENT=staging. An unknown value refuses to boot, because a typo
-# here ("stagin") would silently be production with every containment switch off.
-_ENVIRONMENT_NAMES = ("development", "staging", "production")
+# Which deployment this process is: Sentry tags events with it, and the tour script reads it.
+# The default follows DJANGO_DEBUG so local dev and production need no new variable. An
+# unknown value refuses to boot rather than guess.
+_ENVIRONMENT_NAMES = ("development", "production")
 ENVIRONMENT = (
     os.environ.get(
         "ENVIRONMENT", "development" if os.environ.get("DJANGO_DEBUG", "True").lower() == "true" else "production"
@@ -30,7 +26,6 @@ ENVIRONMENT = (
 )
 if ENVIRONMENT not in _ENVIRONMENT_NAMES:
     raise ImproperlyConfigured(f"ENVIRONMENT must be one of {_ENVIRONMENT_NAMES}, not {ENVIRONMENT!r}.")
-IS_STAGING = ENVIRONMENT == "staging"
 
 # Sentry
 SENTRY_DSN = os.environ.get("SENTRY_DSN", "")
@@ -52,9 +47,8 @@ if SENTRY_DSN:
 
 # Healthchecks ping URL for a cron run (core/healthchecks.py). Set on each Render cron service
 # separately, one check per cron; blank (local dev, tests, the web service) pings nothing. The URL
-# is a secret, so it lives only in the Render dashboard. Staging never pings: a run there is not
-# production's run, and a ping would tell the production check it had been done.
-HEALTHCHECKS_PING_URL = "" if IS_STAGING else os.environ.get("HEALTHCHECKS_PING_URL", "").strip()
+# is a secret, so it lives only in the Render dashboard.
+HEALTHCHECKS_PING_URL = os.environ.get("HEALTHCHECKS_PING_URL", "").strip()
 
 SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", "django-insecure-dev-key-change-in-production")
 DEBUG = os.environ.get("DJANGO_DEBUG", "True").lower() == "true"
@@ -522,7 +516,7 @@ GOOGLE_CALENDAR_SYNC_ENABLED = os.environ.get("GOOGLE_CALENDAR_SYNC_ENABLED", ""
 
 # Tour Guides connect their own Google Calendar (#951): a Google Cloud OAuth client of type "Web
 # application" whose authorized redirect URI is MEMBER_BASE_URL + /facility-tours/google/callback/.
-# Either blank leaves the feature dormant (the My Hours tab says so), as does ENVIRONMENT=staging.
+# Either blank leaves the feature dormant (the My Hours tab says so).
 # The tokens it stores are encrypted with STRIPE_FIELD_ENCRYPTION_KEY.
 GOOGLE_OAUTH_CLIENT_ID = os.environ.get("GOOGLE_OAUTH_CLIENT_ID", "").strip()
 GOOGLE_OAUTH_CLIENT_SECRET = os.environ.get("GOOGLE_OAUTH_CLIENT_SECRET", "").strip()
@@ -530,8 +524,7 @@ GOOGLE_OAUTH_CLIENT_SECRET = os.environ.get("GOOGLE_OAUTH_CLIENT_SECRET", "").st
 # Eventbrite listing push for classes (#652). A private token from the Past Lives Eventbrite
 # account, the organization the events are created under, and the venue every class meets at.
 # Blank by default so the app and tests run without them; any blank one (the organizer below too)
-# disables the push, as does the admin toggle SiteConfiguration.eventbrite_sync_enabled and
-# ENVIRONMENT=staging.
+# disables the push, as does the admin toggle SiteConfiguration.eventbrite_sync_enabled.
 EVENTBRITE_PRIVATE_TOKEN = os.environ.get("EVENTBRITE_PRIVATE_TOKEN", "").strip()
 EVENTBRITE_ORGANIZATION_ID = os.environ.get("EVENTBRITE_ORGANIZATION_ID", "").strip()
 EVENTBRITE_VENUE_ID = os.environ.get("EVENTBRITE_VENUE_ID", "").strip()
@@ -718,17 +711,6 @@ ANYMAIL = {
 }
 
 DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", "noreply@pastlives.space")
-
-# Who staging may really email. Staging carries a copy of production's members, so a class
-# published there would otherwise mail the whole membership. On staging an address is
-# delivered only when it is listed here (a full address, or a bare domain that matches every
-# address at it), or when it belongs to a user who is staff, a FOG admin or an instructor;
-# every other recipient is dropped and logged (core/email_policy.py). Ignored outside
-# staging, so production and local dev never consult it. Blank means "roles only".
-_email_allowlist_raw = os.environ.get("EMAIL_DELIVERY_ALLOWLIST", "")
-EMAIL_DELIVERY_ALLOWLIST: frozenset[str] = frozenset(
-    entry.strip().lower() for entry in _email_allowlist_raw.split(",") if entry.strip()
-)
 
 # Base URL for the public class site, used to build absolute links in emails and Discord posts.
 BOOK_BASE_URL = os.environ.get("BOOK_BASE_URL", "https://classes.pastlives.space")

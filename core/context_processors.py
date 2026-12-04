@@ -127,7 +127,7 @@ def surface(request: HttpRequest) -> dict[str, str | bool]:
     ``surface`` is ``"public"`` on book.pastlives.space, ``"guilds"`` on
     guilds.pastlives.space, ``"signage"`` on slideshow.pastlives.space, ``"tours"`` on
     tours.pastlives.space, and
-    ``"members"`` everywhere else (members host, local dev, Hetzner staging,
+    ``"members"`` everywhere else (members host, local dev,
     Render preview). ``is_public_surface`` / ``is_guilds_surface`` /
     ``is_signage_surface`` are the convenience booleans templates branch on;
     ``is_guest_surface`` is the unified "no member chrome" flag (true on book,
@@ -166,14 +166,12 @@ def surface(request: HttpRequest) -> dict[str, str | bool]:
     }
 
 
-def environment(request: HttpRequest) -> dict[str, str | bool]:
-    """Expose which deployment is rendering, so a staging page can say so on every screen.
+def environment(request: HttpRequest) -> dict[str, str]:
+    """Expose which deployment is rendering (``ENVIRONMENT``) for anything that wants to print it.
 
-    ``IS_STAGING`` gates the fixed STAGING ribbon (``components/staging_ribbon.html``) and its
-    stylesheet link in the base templates; ``ENVIRONMENT`` is the name itself for anything
-    that wants to print it. Both come straight from settings, so there is nothing to cache.
+    It comes straight from settings, so there is nothing to cache.
     """
-    return {"ENVIRONMENT": settings.ENVIRONMENT, "IS_STAGING": settings.IS_STAGING}
+    return {"ENVIRONMENT": settings.ENVIRONMENT}
 
 
 def google_analytics(request: HttpRequest) -> dict[str, str]:

@@ -22,7 +22,6 @@
     <link rel="stylesheet" href="{% static 'css/thread.css' %}">
     <link rel="stylesheet" href="{% static 'css/guidance.css' %}">
     <link rel="stylesheet" href="{% static 'css/space-open.css' %}">
-    {% if IS_STAGING %}<link rel="stylesheet" href="{% static 'css/staging-ribbon.css' %}">{% endif %}
     <meta name="default-theme" content="{% block default_theme %}dark{% endblock %}">
     {% include "includes/google_analytics.html" %}
     <script>
@@ -142,7 +141,6 @@
 {% endif %}
 {% include "components/toast.html" %}
 {% include "components/loading_bar.html" %}
-{% include "components/staging_ribbon.html" %}
 {% include "components/photo_viewer.html" %}
 {% block extra_body %}{% endblock %}
     {% if user.is_authenticated and not request.GET.public and not is_guest_surface and not is_framed %}

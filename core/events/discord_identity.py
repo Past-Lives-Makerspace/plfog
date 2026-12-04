@@ -95,7 +95,7 @@ def identity_from_user_json(user_id: str, data: dict[str, object]) -> DiscordIde
 def fetch_identity(discord_user_id: str) -> DiscordIdentity | None:
     """Look up a member's Discord name and picture as the bot, now.
 
-    Best-effort: logs a warning and returns ``None`` on a blank bot token (unset, or staging), a
+    Best-effort: logs a warning and returns ``None`` on a blank bot token (unset), a
     network error, a non-2xx answer, an unreadable body, or a name Discord would refuse on a webhook.
 
     Args:

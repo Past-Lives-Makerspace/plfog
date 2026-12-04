@@ -10,8 +10,7 @@ the sync fields back onto that instance, and the model's own method saves them.
 
 Five gates make a client ``enabled``: the admin toggle
 (``SiteConfiguration.eventbrite_sync_enabled``), a private token, an organization ID, an organizer
-ID and a venue ID (``EVENTBRITE_*`` settings). Staging is always disabled, because its database
-is a copy of production and names the same classes.
+ID and a venue ID (``EVENTBRITE_*`` settings).
 
 plfog owns the seat count: the ticket quantity is always set from ``spots_remaining`` and never
 read back. Eventbrite refuses to unpublish a paid event that holds orders, so ending a listing
@@ -288,7 +287,7 @@ class EventbriteClient:
         """Build a client from ``settings`` and ``SiteConfiguration``; never raises."""
         from core.models import SiteConfiguration
 
-        if settings.IS_STAGING or not SiteConfiguration.load().eventbrite_sync_enabled:
+        if not SiteConfiguration.load().eventbrite_sync_enabled:
             return cls(token="", organization_id="", venue_id="", organizer_id="")
         return cls(
             token=settings.EVENTBRITE_PRIVATE_TOKEN,

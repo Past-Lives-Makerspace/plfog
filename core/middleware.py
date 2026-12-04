@@ -2,7 +2,7 @@
 
 Plfog answers to three kinds of hostname:
 
-- ``members.pastlives.space`` (and local dev, Hetzner staging, Render preview):
+- ``members.pastlives.space`` (and local dev, Render preview):
   the full member application. ``request.surface == "members"``.
 - ``classes.pastlives.space``: a public-only face that exposes the class catalog,
   class detail pages, registration, and self-serve registration management.

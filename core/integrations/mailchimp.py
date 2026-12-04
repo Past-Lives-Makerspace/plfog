@@ -31,7 +31,7 @@ class TagWrite(StrEnum):
     OK = "ok"
     NOT_IN_AUDIENCE = "not_in_audience"  # 404: no contact at that address, nothing to do
     FAILED = "failed"  # worth retrying: malformed key, network error, any other non 2xx
-    DISABLED = "disabled"  # Mailchimp is not set up (or this is staging): nothing was sent
+    DISABLED = "disabled"  # Mailchimp is not set up: nothing was sent
 
 
 @dataclass(frozen=True)
@@ -78,10 +78,6 @@ class MailchimpClient:
 
         from core.models import SiteConfiguration
 
-        # Staging carries production's Site Settings, key included, and a signup there must
-        # not put anyone on the real audience: disabled before the database is consulted.
-        if settings.IS_STAGING:
-            return cls(config=None)
         site = SiteConfiguration.load()
         # Strip before testing truthiness: a stray space pasted into Site Settings
         # would otherwise count as "configured" and beat a valid env var.

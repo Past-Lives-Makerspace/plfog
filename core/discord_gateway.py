@@ -13,7 +13,7 @@ outer guard: when the client raises (a bad token, an outage longer than its own 
 starts a new one after 5 seconds, doubling to 5 minutes, and logs an error once the gateway has
 been down 10 minutes, which reaches Sentry. A reaction missed while it is down is added by the
 15 minute reaction reconcile; a missed remove waits for that user's next reaction (accepted,
-Felix 2026-11-20). A blank bot token (unset, or staging) starts nothing.
+Felix 2026-11-20). A blank bot token starts nothing.
 """
 
 from __future__ import annotations
@@ -199,7 +199,7 @@ def start_in_thread() -> threading.Thread | None:
     """Start :func:`supervise` on a daemon thread, or nothing when the bot token is blank."""
     token = bot_token()
     if not token:
-        logger.info("Discord gateway not started: the bot token is blank (unset, or staging).")
+        logger.info("Discord gateway not started: the bot token is blank (unset).")
         return None
     thread = threading.Thread(target=asyncio.run, args=(supervise(token),), name="discord-gateway", daemon=True)
     thread.start()

@@ -1,7 +1,7 @@
 """Server membership calls through the FOG bot: removing, adding and listing people (#898).
 
 Same bot-token REST idiom as :mod:`core.events.discord_roles`: the credential comes from
-:func:`core.events.discord_dm.bot_token`, so a blank token (unset, or ``ENVIRONMENT=staging``)
+:func:`core.events.discord_dm.bot_token`, so a blank token (unset)
 makes every call a logged no-op. Unlike the role helpers this one reports what happened
 instead of swallowing it, because the caller records each removal on the Automations page and
 decides whether to retry: a 403 is a standing refusal (the bot's role sits below the person's),

@@ -173,7 +173,7 @@ class Command(BaseCommand):
         if not server:
             return "The Discord server id is blank in Site Settings, so the sync is off."
         if bot_disabled("leadership role sync"):
-            return "The Discord bot token is blank here (unset, or staging), so the sync is off."
+            return "The Discord bot token is blank here (unset), so the sync is off."
         if not settings.managed:
             return "No managed role id (leadership, Guild Officers, Guild Leads, Tour Guides, Instructors) is set, so there is nothing to sync."
         return ""
