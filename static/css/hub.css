@@ -4880,6 +4880,24 @@ mark { background: color-mix(in srgb, var(--color-tuscan-yellow) 30%, transparen
     margin: 0.75rem 0 0;
 }
 
+/* Share & Print's Discount QR picker (#1452), under the class card's QR. */
+.pl-qr-discount__field {
+    margin-bottom: 1rem;
+}
+
+.pl-qr-discount__field select {
+    width: 100%;
+}
+
+.pl-qr-discount__note {
+    font-size: 0.8125rem;
+    margin: 0.4rem 0 0;
+}
+
+p.pl-qr-discount__note[data-qr-discount-empty] {
+    margin: 0 0 1rem;
+}
+
 /* Printable-flyer button sits just below the Share & Print card in the edit-page aside. */
 .pl-qr-share__flyer {
     margin-top: 0.75rem;

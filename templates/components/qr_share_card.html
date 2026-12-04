@@ -28,6 +28,8 @@ Parameters:
               share files (static/js/share_image.js). Only classes pass them, so the button carries
               the classes.instagram guidance key as a literal. share_title names the picture in the
               sheet.
+  extra_template — optional. A template included just under the QR, with the caller's context
+              (a class passes its Discount QR picker, #1452). Left out when blank.
 
 The copy input is readonly and has NO `name`, and every control is a type="button" button
 or an <a> link, so the card is safe to drop INSIDE another <form> (e.g. the event edit form)
@@ -41,6 +43,7 @@ or an <a> link, so the card is safe to drop INSIDE another <form> (e.g. the even
     <div class="pl-qr-preview" aria-hidden="true">{{ qr_svg|safe }}</div>
     <span class="pl-qr-share__qr-caption">Scan to open</span>
   </div>
+  {% if extra_template %}{% include extra_template %}{% endif %}
   <div class="hub-form-group pl-qr-share__field">
     <label for="{{ field_id|default:'qr-share-url' }}">Share link</label>
     <div class="pl-qr-share__link">

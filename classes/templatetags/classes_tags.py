@@ -428,3 +428,40 @@ def reviews_classes(context: template.Context) -> bool:
 
     request = context.get("request")
     return request is not None and has_classes_review_access(request)
+
+
+@dataclass(frozen=True)
+class SharePrintLinks:
+    """Everything the class's Share & Print card links to, for the plain card or one picked code (#1452)."""
+
+    qr_svg: str
+    share_url: str
+    svg_url: str
+    png_url: str
+    flyer_url: str
+    instagram_story_url: str
+    instagram_post_url: str
+
+
+@register.simple_tag
+def share_print_links(offering: ClassOffering, code: DiscountCode | None = None) -> SharePrintLinks:
+    """The Share & Print card's QR and links: plain, or every one carrying ``?code=`` when a code is picked (#1452).
+
+    The downloads and the flyer check the code again (``classes.views._marketing_gate``), so a
+    link is only ever as good as the code still being live on this class.
+    """
+    from membership.qr import qr_svg
+
+    # A page that picked no code passes an unset ``qr_code``, which a tag argument reads as "".
+    code = code or None
+    query = "" if code is None else "?" + QueryDict.fromkeys(["code"], value=code.code).urlencode()
+    link = offering.share_link(code)
+    return SharePrintLinks(
+        qr_svg=qr_svg(link),
+        share_url=link,
+        svg_url=reverse("classes:class_qr", args=[offering.pk, "svg"]) + query,
+        png_url=reverse("classes:class_qr", args=[offering.pk, "png"]) + query,
+        flyer_url=reverse("classes:class_flyer", args=[offering.pk]) + query,
+        instagram_story_url=reverse("classes:class_instagram", args=[offering.pk, "story"]) + query,
+        instagram_post_url=reverse("classes:class_instagram", args=[offering.pk, "post"]) + query,
+    )

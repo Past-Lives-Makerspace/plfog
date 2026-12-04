@@ -85,10 +85,12 @@
     </div>
 
     {# 7 · QR + call-to-action panel #}
+    {# With a Discount QR code (#1452) the panel names the code and what it takes off, and the QR fills it in at Register. #}
     <aside class="pl-flyer__qr-panel">
+      {% if code %}<p class="pl-flyer__promo" data-flyer-code>Use code <strong>{{ code.code }}</strong> for <span class="pl-flyer__promo-amount">{{ code.amount_label }}</span></p>{% endif %}
       <div class="pl-flyer__qr">{{ qr_svg|safe }}</div>
-      <p class="pl-flyer__qr-caption">Scan to view &amp; register.</p>
-      <p class="pl-flyer__qr-url">{{ offering.qr_url }}</p>
+      <p class="pl-flyer__qr-caption">{% if code %}Scan to register with the discount.{% else %}Scan to view &amp; register.{% endif %}</p>
+      <p class="pl-flyer__qr-url">{{ qr_url }}</p>
     </aside>
   </div>
 

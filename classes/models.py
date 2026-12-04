@@ -2262,6 +2262,25 @@ class ClassOffering(HeroCropMixin, models.Model):
 
         return render_png(self.qr_url)
 
+    def share_discount_codes(self) -> "DiscountCodeQuerySet":
+        """The codes Share & Print may put in a QR (#1452): this class's own and its instructors', live.
+
+        Site wide codes are left off: they work on every class, so a flyer has no reason to carry one.
+        """
+        return DiscountCode.objects.scoped_to(self).live().order_by("code")
+
+    def share_link(self, code: "DiscountCode | None" = None) -> str:
+        """The link Share & Print's QR encodes: :attr:`qr_url`, carrying ``code`` when one is picked (#1452).
+
+        The class page hands ``?discount_code=`` to Register, which only fills its code box with it;
+        Register's own validation still decides the price.
+        """
+        if code is None:
+            return self.qr_url
+        from urllib.parse import urlencode
+
+        return f"{self.qr_url}?{urlencode({'discount_code': code.code})}"
+
     @property
     def marketing_unlocked(self) -> bool:
         """True once the class may be marketed in print: the flyer and the QR downloads.
