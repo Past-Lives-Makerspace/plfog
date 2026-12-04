@@ -55,14 +55,30 @@ Context: form, storage_ready, config, limits, accept.
                 </label>
             </div>
 
+            {# One tile per file, in carousel order: drag a tile by its grip onto another to move it, or use its arrows. #}
             <ul class="pl-social-files" x-cloak x-show="files.length" data-social-files>
                 <template x-for="(entry, index) in files" :key="entry.id">
-                    <li class="pl-social-file">
+                    <li class="pl-social-file"
+                        :class="{ 'pl-social-file--dragging': dragFrom === index, 'pl-social-file--over': dragOver === index && dragFrom !== index }"
+                        :draggable="phase === 'form'"
+                        @dragstart="dragStart(index, $event)" @dragend="dragEnd()"
+                        @dragover.prevent="dragOver = index" @dragleave="dragOver = null" @drop.prevent.stop="dropOn(index)"
+                        @click="slide = index">
+                        <span class="pl-social-file__grip" aria-hidden="true" title="Drag to reorder">&#x2807;</span>
+                        <span class="pl-social-file__thumb">
+                            <template x-if="entry.kind === 'photo'"><img :src="entry.url" alt="" x-show="!entry.unviewable" @error="entry.unviewable = true"></template>
+                            <template x-if="entry.kind === 'video'"><video :src="entry.url" muted playsinline preload="metadata"></video></template>
+                        </span>
+                        <span class="pl-social-file__order" x-text="index + 1"></span>
                         <span class="pl-social-file__name" x-text="entry.name"></span>
                         <span class="pl-social-file__size" x-text="entry.sizeLabel"></span>
                         <progress class="pl-social-file__bar" max="100" :value="entry.progress" x-show="phase === 'sending'"></progress>
                         <span class="pl-social-file__state" x-show="phase === 'sending'" x-text="entry.state"></span>
-                        <button type="button" class="pl-btn pl-btn--ghost pl-btn--sm" x-show="phase === 'form'" @click="remove(index)">Remove</button>
+                        <span class="pl-social-file__moves" x-show="phase === 'form' && files.length > 1">
+                            <button type="button" class="pl-btn pl-btn--ghost pl-btn--sm" :disabled="index === 0" @click.stop="move(index, index - 1)" :aria-label="'Move ' + entry.name + ' earlier'">&#8249;</button>
+                            <button type="button" class="pl-btn pl-btn--ghost pl-btn--sm" :disabled="index === files.length - 1" @click.stop="move(index, index + 1)" :aria-label="'Move ' + entry.name + ' later'">&#8250;</button>
+                        </span>
+                        <button type="button" class="pl-btn pl-btn--ghost pl-btn--sm" x-show="phase === 'form'" @click.stop="remove(index)">Remove</button>
                     </li>
                 </template>
             </ul>

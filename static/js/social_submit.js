@@ -129,6 +129,8 @@
         error: "",
         dragging: false,
         slide: 0,
+        dragFrom: null,
+        dragOver: null,
         captionOpen: false,
         max: { characters: config.maxCharacters, hashtags: config.maxHashtags, mentions: config.maxMentions },
         get characters() {
@@ -149,6 +151,26 @@
         get captionHtml() {
           var text = this.captionCut ? Array.from(this.caption).slice(0, CAPTION_PREVIEW_CHARACTERS).join("") + "…" : this.caption;
           return linked(text);
+        },
+        // Carousel order: drag a tile onto another, or use its arrows. The preview shows the moved file.
+        move(from, to) {
+          if (from === null || to === null || from === to || to < 0 || to >= this.files.length) return;
+          var moved = this.files.splice(from, 1)[0];
+          this.files.splice(to, 0, moved);
+          this.slide = to;
+        },
+        dragStart(index, event) {
+          this.dragFrom = index;
+          event.dataTransfer.effectAllowed = "move";
+          event.dataTransfer.setData("text/plain", String(index));
+        },
+        dragEnd() {
+          this.dragFrom = null;
+          this.dragOver = null;
+        },
+        dropOn(index) {
+          this.move(this.dragFrom, index);
+          this.dragEnd();
         },
         go(step) {
           var last = this.files.length - 1;

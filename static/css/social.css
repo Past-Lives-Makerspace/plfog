@@ -298,3 +298,52 @@
     font: inherit;
     cursor: pointer;
 }
+
+/* A file tile: grip, thumbnail and its place in the carousel. The whole tile drags. */
+.pl-social-file[draggable="true"] {
+    cursor: grab;
+}
+
+.pl-social-file--dragging {
+    opacity: 0.45;
+}
+
+.pl-social-file--over {
+    outline: 2px dashed var(--hub-accent, #eeb44b);
+    outline-offset: 2px;
+}
+
+.pl-social-file__grip {
+    font-size: 1.25rem;
+    line-height: 1;
+    color: var(--hub-text-muted);
+    cursor: grab;
+}
+
+.pl-social-file__thumb {
+    width: 56px;
+    height: 70px;
+    flex: none;
+    overflow: hidden;
+    border-radius: 4px;
+    background: var(--hub-border);
+}
+
+.pl-social-file__thumb img,
+.pl-social-file__thumb video {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+
+.pl-social-file__order {
+    min-width: 1.5rem;
+    font-weight: 600;
+    color: var(--hub-text-muted);
+}
+
+.pl-social-file__moves {
+    display: inline-flex;
+    gap: 0.25rem;
+}

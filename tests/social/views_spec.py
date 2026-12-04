@@ -94,6 +94,13 @@ def describe_submit_page():
         assert 'x-html="captionHtml"' in preview and 'x-show="captionCut"' in preview
         assert 'x-for="(entry, index) in files"' in preview
 
+    def it_gives_each_file_a_tile_that_drags_or_steps_to_a_new_place(r2):
+        content = signed_in(_member()).get(SUBMIT).content.decode()
+        tiles = content.split("data-social-files")[1].split("</ul>")[0]
+        assert ":draggable=\"phase === 'form'\"" in tiles and '@drop.prevent.stop="dropOn(index)"' in tiles
+        assert 'class="pl-social-file__grip"' in tiles and 'class="pl-social-file__thumb"' in tiles
+        assert '@click.stop="move(index, index - 1)"' in tiles and '@click.stop="move(index, index + 1)"' in tiles
+
     def it_shows_no_preview_while_submissions_are_closed(dark):
         assert "data-social-preview" not in signed_in(_member()).get(SUBMIT).content.decode()
 
