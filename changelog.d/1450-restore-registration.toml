@@ -1,0 +1,9 @@
+bump = "minor"
+date = "2026-12-04"
+audience = ["members", "instructors", "admins"]
+title = "Cancelling in time refunds you, and staff can put a cancelled signup back"
+changes = [
+  "Cancel your class signup 48 hours or more before the first session and your refund starts on its own. The cancel button tells you first whether you will be refunded.",
+  "Instructors and admins can Restore a cancelled signup from its roster menu when the person can come after all. If they were refunded or never paid, staff choose to send a payment link or confirm them at no charge.",
+  "Rosters, receipts and class reports show what was paid after refunds.",
+]
