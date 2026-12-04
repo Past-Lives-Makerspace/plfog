@@ -13,7 +13,7 @@ hx-vals reads the value by id instead.
   {% if codes %}
   <div class="hub-form-group pl-qr-discount__field">
     <label for="qr-discount-code">Discount QR</label>
-    <select id="qr-discount-code" data-qr-discount-picker
+    <select id="qr-discount-code" data-qr-discount-picker data-guidance-target="classes.discount-qr"
             hx-get="{% url 'classes:class_qr_discount' offering.pk %}" hx-trigger="change"
             hx-vals='js:{code: document.getElementById("qr-discount-code").value}'
             hx-target="closest .pl-qr-share-block" hx-swap="outerHTML">
