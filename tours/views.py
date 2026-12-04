@@ -369,18 +369,16 @@ ALREADY_GUIDE_MESSAGE = "You're already a Tour Guide."
 #: Give Tours' tutorial (#1278), one step per section of the Tour Guide Guide wiki page, drawn by
 #: ``hub/partials/_tutorial.html``.
 GIVE_TOURS_TUTORIAL = (
+    # #1451: becoming a Tour Guide here makes a Limited one, who has no tour hours, so this step says what
+    # they do; tour hours are for Full Tour Guides, whom an admin picks.
     TutorialStep(
-        "Setting Up",
+        "Getting Started",
         (
-            "On My Hours, set the times you can give tours: Every Week for hours that repeat, or Available On for "
-            "dates you pick.",
-            "Each window is carved into back to back tours of the length you choose, each with 1 to 50 seats.",
-            "Add Days Off for when you are away. Your hours offer nothing on those days, and tours already booked "
-            "stay booked.",
-            "Connect your Google Calendar on My Hours if you use one. Your tours land on it, and times it shows you "
-            "busy are not offered to visitors.",
-            "The Calendar tab shows every guide's hours. Days With No Tour Hours lists the days nobody covers yet, "
-            "and Add My Hours fills one.",
+            "You start by giving tours to people who are already here: friends and family you bring, and walk ins "
+            "who pick you at the lobby kiosk.",
+            "Every tour shows on the Upcoming tab of the Tours page, with Notes the guides share.",
+            "Tours visitors book online go to Full Tour Guides, who set tour hours. An admin can make you one later.",
+            "The Calendar tab shows every Full Tour Guide's hours and the days nobody covers yet.",
         ),
     ),
     TutorialStep(

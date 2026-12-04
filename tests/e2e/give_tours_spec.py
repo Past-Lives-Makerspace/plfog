@@ -2,8 +2,8 @@
 
 The member presses Tours in the sidebar and lands on Give Tours, not a 403. Start the Tutorial opens
 the five steps in the card at the foot of the page; Become a Tour Guide is nowhere until the last
-step. Next walks Setting Up, When Someone Books, A Tour Day, The Lobby Kiosk and Getting Paid; Back
-goes back one. Become a Tour Guide lands on My Hours with the toast and the Get Set Up card, Learn How
+step. Next walks Getting Started, When Someone Books, A Tour Day, The Lobby Kiosk and Getting Paid; Back
+goes back one. Become a Tour Guide lands on Upcoming (#1451) with the toast and the Get Set Up card, Learn How
 a Tour Day Goes already done, and the member now holds Tour Guide, granted by themself. At a phone's
 width nothing scrolls sideways.
 
@@ -32,7 +32,7 @@ CAPTURE_DIR = os.environ.get("CAPTURE_1278_DIR")
 GUIDANCE_DIR = os.environ.get("GUIDANCE_1278_DIR")
 DESKTOP = {"width": 1280, "height": 800}
 PHONE = {"width": 390, "height": 844}
-STEPS = ("Setting Up", "When Someone Books", "A Tour Day", "The Lobby Kiosk", "Getting Paid")
+STEPS = ("Getting Started", "When Someone Books", "A Tour Day", "The Lobby Kiosk", "Getting Paid")
 
 
 def _theme(page, theme: str) -> None:

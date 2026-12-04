@@ -128,6 +128,16 @@ def describe_give_tours():
         assert content.count("data-give-start") == 2
         assert 'href="{}" class="hub-sidebar__link active" data-nav="tours"'.format(UPCOMING) in content
 
+    def it_never_sends_a_member_who_will_be_a_limited_guide_to_set_hours(plain: Member, opened: None):
+        # #1451: Become a Tour Guide grants Limited, which has no tour hours; the first step says what they do.
+        content = signed_in(plain).get(GIVE).content.decode()
+        first = content.split('data-tutorial-step="1"')[1].split('data-tutorial-step="2"')[0]
+        assert "Getting Started" in first and "walk ins" in first and "friends and family" in first
+        assert "On My Hours" not in first and "Every Week" not in first
+        assert "<strong>Set your hours.</strong>" not in content
+        assert "press Become a Tour Guide and set your hours" not in content
+        assert "<strong>Show people around.</strong>" in content
+
     def it_puts_become_a_tour_guide_in_the_last_step_alone(plain: Member, opened: None):
         content = signed_in(plain).get(GIVE).content.decode()
         assert content.count("Become a Tour Guide</button>") == 1
