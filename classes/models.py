@@ -70,11 +70,10 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# The daily Eventbrite listing check (#1438) stops reading a listing Eventbrite reports finished,
-# and a class whose last session ended more than a week ago.
+# The daily Eventbrite listing check (#1438) stops reading a listing Eventbrite canceled or deleted,
+# and a class whose last session ended more than a week ago. Completed and ended are left to the
+# session cutoff: a class that gets new dates goes live on Eventbrite again and must be read again.
 EVENTBRITE_FINISHED_STATUSES = (
-    eventbrite_choices.EventbriteEventStatus.COMPLETED,
-    eventbrite_choices.EventbriteEventStatus.ENDED,
     eventbrite_choices.EventbriteEventStatus.CANCELED,
     eventbrite_choices.EventbriteEventStatus.DELETED,
 )
@@ -739,8 +738,8 @@ class ClassOfferingQuerySet(models.QuerySet["ClassOffering"]):
     def eventbrite_listings_to_check(self, now: datetime | None = None) -> "ClassOfferingQuerySet":
         """Classes with an event on Eventbrite still worth reading: what the daily check covers (#1438).
 
-        Leaves out a listing plfog ended, one Eventbrite last read as finished (completed, ended,
-        canceled or deleted, :data:`EVENTBRITE_FINISHED_STATUSES`), and a class whose last session
+        Leaves out a listing plfog ended, one Eventbrite last read as canceled or deleted
+        (:data:`EVENTBRITE_FINISHED_STATUSES`), and a class whose last session
         ended more than :data:`EVENTBRITE_CHECK_AFTER_LAST_SESSION` ago. A class with no session yet stays in.
         """
         cutoff = (now or timezone.now()) - EVENTBRITE_CHECK_AFTER_LAST_SESSION

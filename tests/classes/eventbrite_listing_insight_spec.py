@@ -453,14 +453,14 @@ def describe_check_eventbrite_listings():
 
 
 def describe_eventbrite_listings_to_check():
-    @pytest.mark.parametrize("status", ["completed", "ended", "canceled", "deleted"])
-    def it_stops_reading_a_listing_eventbrite_reports_finished(status: str):
+    @pytest.mark.parametrize("status", ["canceled", "deleted"])
+    def it_stops_reading_a_listing_eventbrite_canceled_or_deleted(status: str):
         _listed("ev-1", eventbrite_status=status)
 
         assert not ClassOffering.objects.eventbrite_listings_to_check().exists()
 
-    @pytest.mark.parametrize("status", ["", "live", "started", "draft"])
-    def it_keeps_reading_a_listing_still_open(status: str):
+    @pytest.mark.parametrize("status", ["", "live", "started", "draft", "completed", "ended"])
+    def it_keeps_reading_a_listing_that_can_go_live_again(status: str):
         offering = _listed("ev-1", eventbrite_status=status)
 
         assert list(ClassOffering.objects.eventbrite_listings_to_check()) == [offering]
