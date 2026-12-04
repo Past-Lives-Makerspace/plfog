@@ -1,0 +1,10 @@
+bump = "minor"
+audience = ["members", "guild-leads"]
+feature = "orientations.bookings"
+date = "2026-12-04"
+title = "Unanswered orientation requests close after 72 hours"
+changes = [
+  "If nobody confirms your orientation request within 72 hours, or before its time arrives, it is declined and any hold on your card is released. You get an email saying so and can pick another time.",
+  "Guild leads: each waiting request in your morning email now counts down to when it auto-declines.",
+]
+guidance = "none"

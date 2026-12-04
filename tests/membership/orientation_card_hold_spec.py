@@ -569,8 +569,8 @@ def describe_release_unconfirmed_holds():
     def _aged(days: float, **overrides) -> OrientationBooking:
         return _held(authorized_at=timezone.now() - timedelta(days=days), **overrides)
 
-    def it_declines_a_request_unconfirmed_six_days_after_its_hold_and_releases_it():
-        booking = _aged(6.1)
+    def it_declines_a_request_unconfirmed_72_hours_after_its_hold_and_releases_it():
+        booking = _aged(3.01, slot=_slot(starts_at=timezone.now() + timedelta(days=9)))
         mail.outbox.clear()
         with patch(CANCEL, return_value=intent("canceled")) as cancel:
             assert orientations.release_unconfirmed_holds() == (1, 0)
@@ -579,14 +579,14 @@ def describe_release_unconfirmed_holds():
         assert (booking.status, booking.hold_state) == (Status.DECLINED, "released")
         assert SiteActivity.objects.filter(kind=SiteActivity.Kind.ORIENTATION_DECLINED).exists()
         declined = next(m for m in _member_mail(booking) if "about your orientation request" in m.subject.lower())
-        assert "wasn't confirmed in time, so we closed it before the hold on your card ran out." in declined.body
+        assert "Nobody confirmed your request in time, so we closed it." in declined.body
         assert "We released the $15 hold on your card. You were not charged." in declined.body
         (invite,) = declined.attachments
         assert invite.get_param("method") == "CANCEL"
         assert f"UID:orientation-{booking.pk}@pastlives" in invite.get_content()
 
     def it_leaves_a_request_still_inside_the_window():
-        booking = _aged(5.9)
+        booking = _aged(2.9, slot=_slot(starts_at=timezone.now() + timedelta(days=9)))
         with patch(CANCEL) as cancel:
             assert orientations.release_unconfirmed_holds() == (0, 0)
         cancel.assert_not_called()
@@ -742,17 +742,24 @@ def describe_stripes_capture_deadline():
         assert landed is not None
         assert landed.capture_before == deadline.replace(microsecond=0)
 
-    def it_declines_a_day_before_a_short_stripe_deadline():
-        hold = OrientationBookingFactory(slot=_slot(), status=Status.PENDING_PAYMENT, stripe_session_id="cs_hold")
-        deadline = timezone.now() + timedelta(days=5)
+    def it_declines_a_day_before_a_short_stripe_deadline_that_comes_before_72_hours():
+        hold = OrientationBookingFactory(
+            slot=_slot(starts_at=timezone.now() + timedelta(days=9)),
+            status=Status.PENDING_PAYMENT,
+            stripe_session_id="cs_hold",
+        )
+        deadline = timezone.now() + timedelta(days=2, hours=12)
         orientations.finalize_paid_booking(
             hold, payment_intent="pi_hold", amount_total=1500, held=True, capture_before=deadline
         )
         hold.refresh_from_db()
         assert hold.hold_release_by == deadline - OrientationBooking.HOLD_RELEASE_MARGIN
         with patch(CANCEL, return_value=intent("canceled")):
-            assert orientations.release_unconfirmed_holds(now=timezone.now() + timedelta(days=3)) == (0, 0)
-            assert orientations.release_unconfirmed_holds(now=timezone.now() + timedelta(days=4, hours=1)) == (1, 0)
+            assert orientations.release_unconfirmed_holds(now=timezone.now() + timedelta(days=1)) == (0, 0)
+            mail.outbox.clear()
+            assert orientations.release_unconfirmed_holds(now=timezone.now() + timedelta(days=1, hours=13)) == (1, 0)
+        declined = next(m for m in _member_mail(hold) if "about your orientation request" in m.subject.lower())
+        assert "wasn't confirmed in time, so we closed it before the hold on your card ran out." in declined.body
 
     def _finalized_with_deadline(deadline):
         hold = OrientationBookingFactory(slot=_slot(), status=Status.PENDING_PAYMENT, stripe_session_id="cs_hold")

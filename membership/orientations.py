@@ -81,13 +81,16 @@ CHECKOUT_HOLD_NOTE = (
 )
 
 #: Why the system declined a request, for the decline email (#1128): its card would not charge on
-#: confirm, or nobody confirmed it before the hold had to be released.
+#: confirm, nobody confirmed it before the hold had to be released, or nobody confirmed it within
+#: 72 hours or before its time (#1469).
 DECLINE_CARD_FAILED = "card_failed"
 DECLINE_HOLD_EXPIRED = "hold_expired"
+DECLINE_NO_ANSWER = "no_answer"
 # The activity row's note for the system's own declines, in the words the decline email uses.
 _DECLINE_REASON_NOTES = {
     DECLINE_CARD_FAILED: "The card could not be charged when the request was confirmed.",
     DECLINE_HOLD_EXPIRED: "Nobody confirmed the request before the hold on the card ran out.",
+    DECLINE_NO_ANSWER: "Nobody confirmed the request in time.",
 }
 
 
@@ -1362,7 +1365,8 @@ def _decline_unconfirmed(booking: OrientationBooking, *, reason: str) -> bool:
     """Decline a request the system gives up on: its card would not charge, or nobody confirmed it in time.
 
     Decides on the row lock, so a confirm that landed first stands and nothing is declined.
-    ``reason`` (:data:`DECLINE_CARD_FAILED`, :data:`DECLINE_HOLD_EXPIRED`) words the email.
+    ``reason`` (:data:`DECLINE_CARD_FAILED`, :data:`DECLINE_HOLD_EXPIRED`, :data:`DECLINE_NO_ANSWER`)
+    words the email.
 
     Returns:
         Whether the request was declined.
@@ -1379,28 +1383,31 @@ def _decline_unconfirmed(booking: OrientationBooking, *, reason: str) -> bool:
 
 
 def release_unconfirmed_holds(*, now: datetime | None = None) -> tuple[int, int]:
-    """The card hold sweep (#1128), every 15 minutes. Returns ``(declined, released)``.
+    """The unanswered request sweep (#1128, #1469), every 15 minutes. Returns ``(declined, released)``.
 
-    A request still unconfirmed at its ``hold_release_by`` (a day before Stripe's capture
-    deadline for the card, else 6 days after the hold was placed) is declined
-    (:data:`DECLINE_HOLD_EXPIRED`): the hold is released and the member is emailed why. Then
-    every declined or cancelled booking whose hold Stripe did not release earlier gets its
+    Every request still unconfirmed at its :attr:`~membership.models.OrientationBooking.unanswered_deadline`
+    (72 hours after it was made, its slot's start, or its card hold's deadline, whichever comes
+    first) is declined, free or paid: any hold is released and the member is emailed why
+    (:data:`DECLINE_HOLD_EXPIRED` when the hold's deadline came first, else :data:`DECLINE_NO_ANSWER`).
+    Then every declined or cancelled booking whose hold Stripe did not release earlier gets its
     money back again, refunding a charge the retry finds.
     """
     from membership.models import OrientationBooking
 
     statuses = OrientationBooking.Status
     now = now or timezone.now()
+    declined = 0
+    # The rule is the model's, read per row: only a handful of requests are ever open at once.
+    for booking in OrientationBooking.objects.filter(status=statuses.REQUESTED).select_related(
+        "slot", "guild", "member"
+    ):
+        deadline = booking.unanswered_deadline
+        if deadline <= now:
+            reason = DECLINE_HOLD_EXPIRED if deadline == booking.hold_deadline else DECLINE_NO_ANSWER
+            declined += _decline_unconfirmed(booking, reason=reason)
     open_holds = OrientationBooking.objects.filter(
         authorized_cents__gt=0, amount_paid_cents=0, hold_released_at__isnull=True
     ).select_related("slot", "guild", "member")
-    due = Q(hold_release_by__lt=now) | Q(
-        hold_release_by__isnull=True, authorized_at__lt=now - OrientationBooking.HOLD_CONFIRM_WINDOW
-    )
-    declined = sum(
-        _decline_unconfirmed(booking, reason=DECLINE_HOLD_EXPIRED)
-        for booking in open_holds.filter(due, status=statuses.REQUESTED)
-    )
     released = sum(
         _give_money_back(booking, actor=None)
         for booking in open_holds.filter(status__in=[statuses.DECLINED, statuses.CANCELLED])
@@ -1576,9 +1583,9 @@ def _queue_lead_digest_line(booking: OrientationBooking, asked: Sequence[Member]
 def waiting_digest_bodies(rows: Sequence[EventDelivery], now: datetime) -> dict[int, str]:
     """Each waiting request digest row's line as of ``now``, by row pk (#1467). One query.
 
-    "For {slot}. Requested 18 hours ago. {who was asked}", plus when a card hold auto-declines
-    the request if that comes before the slot starts. The digest's still-open check has already
-    dropped any row whose booking is no longer pending, so every booking is found.
+    "For {slot}. Requested 18 hours ago. {who was asked} Auto-declines in 14 hours. Act now!"
+    (#1469): every request has a deadline, counted down at send time. The digest's still-open
+    check has already dropped any row whose booking is no longer pending, so every booking is found.
     """
     from membership.models import OrientationBooking
 
@@ -1587,11 +1594,14 @@ def waiting_digest_bodies(rows: Sequence[EventDelivery], now: datetime) -> dict[
     bodies: dict[int, str] = {}
     for row in rows:
         booking = bookings[int(row.request_ref.removeprefix("booking:"))]
-        parts = [f"For {_when(booking.slot.starts_at)}.", f"Requested {_waited(now - booking.requested_at)}.", row.body]
-        deadline = booking.auto_declines_at
-        if deadline is not None and deadline < booking.slot.starts_at:
-            parts.append(f"It auto-declines {_when(deadline)} if nobody confirms it.")
-        bodies[row.pk] = " ".join(parts)
+        bodies[row.pk] = " ".join(
+            [
+                f"For {_when(booking.slot.starts_at)}.",
+                f"Requested {_waited(now - booking.requested_at)}.",
+                row.body,
+                f"Auto-declines {_left(booking.unanswered_deadline - now)}. Act now!",
+            ]
+        )
     return bodies
 
 
@@ -1601,6 +1611,19 @@ def _waited(waited: timedelta) -> str:
     if hours < 48:
         return f"{hours} hour ago" if hours == 1 else f"{hours} hours ago"
     return f"{hours // 24} days ago"
+
+
+def _left(left: timedelta) -> str:
+    """How long until a request auto-declines: "in 14 hours", then days from 48 hours (#1469).
+
+    Under an hour, or past a deadline the next sweep has not reached yet, says "within the hour".
+    """
+    hours = int(left.total_seconds() // 3600)
+    if hours < 1:
+        return "within the hour"
+    if hours < 48:
+        return "in 1 hour" if hours == 1 else f"in {hours} hours"
+    return f"in {hours // 24} days"
 
 
 @task

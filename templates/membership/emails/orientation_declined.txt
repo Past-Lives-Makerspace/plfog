@@ -1,7 +1,7 @@
 Hi {{ greeting_name }},
 
 Thanks for your interest in {{ owner_name }}.
-{% if decline_reason == "card_failed" %}We couldn't charge your card when your request was confirmed, so we had to decline it.{% elif decline_reason == "hold_expired" %}Your request wasn't confirmed in time, so we closed it before the hold on your card ran out.{% elif slot.orienter %}{{ slot.orienter_first_name }} wasn't able to confirm your requested orientation time.{% else %}Your requested orientation time couldn't be confirmed.{% endif %}
+{% if decline_reason == "card_failed" %}We couldn't charge your card when your request was confirmed, so we had to decline it.{% elif decline_reason == "hold_expired" %}Your request wasn't confirmed in time, so we closed it before the hold on your card ran out.{% elif decline_reason == "no_answer" %}Nobody confirmed your request in time, so we closed it.{% elif slot.orienter %}{{ slot.orienter_first_name }} wasn't able to confirm your requested orientation time.{% else %}Your requested orientation time couldn't be confirmed.{% endif %}
 {% if decline_message %}
 {% include "membership/emails/_booking_message.txt" with message=decline_message %}{% endif %}
 {% if booking.amount_paid_cents %}{% load classes_tags %}{% if booking.refund_state == "failed" %}Your {{ booking.amount_paid_cents|cents_as_price }} refund is being processed. We will make sure
