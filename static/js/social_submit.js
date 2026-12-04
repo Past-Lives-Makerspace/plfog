@@ -44,9 +44,11 @@
   // Instagram cuts a caption at about this many characters behind "more" in the feed.
   var CAPTION_PREVIEW_CHARACTERS = 125;
 
+  // No numeric entities: linked() runs HASHTAG over the escaped text, and "&#39;" reads as the
+  // hashtag #39, whose span broke the entity ("Saturday&#39;s" in the preview). Named ones carry no #.
   function escapeHtml(text) {
     return text.replace(/[&<>"']/g, function (c) {
-      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" }[c];
     });
   }
 
