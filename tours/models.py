@@ -848,13 +848,16 @@ class TourBookingQuerySet(models.QuerySet["TourBooking"]):
         )
 
     def past(self, now: datetime) -> TourBookingQuerySet:
-        """The Tours page's Past tab (#949): tours that have started and were not cancelled, newest first.
+        """The Tours page's Past tab (#949): tours no longer still to come and not cancelled, newest first.
 
-        Booked ones are waiting to be marked attended or no show. A request its guide never answered
-        (#1166) never became a tour, so it is left out.
+        No longer still to come is started, but for a walk in (#1451) ended: one running is still on
+        Upcoming (:meth:`upcoming`), so every tour is on exactly one tab. Booked ones are waiting to be
+        marked attended or no show. A request its guide never answered (#1166) never became a tour, so
+        it is left out.
         """
         return (
             self.filter(starts_at__lte=now)
+            .exclude(source=TourBooking.Source.WALK_IN, ends_at__gt=now)
             .exclude(status__in=[TourBooking.Status.CANCELLED, TourBooking.Status.PENDING])
             .order_by("-starts_at", "-pk")
         )
@@ -1674,8 +1677,8 @@ class TourBooking(models.Model):
         return ""
 
     def table_url_name(self, now: datetime) -> str:
-        """Which Tours table lists this booking (#1274): Upcoming until it starts, Past after."""
-        return "tours:upcoming" if self.status in self.UPCOMING and self.starts_at > now else "tours:past"
+        """Which Tours table lists this booking (#1274): Upcoming while still to come (:meth:`is_still_to_come`), Past after."""
+        return "tours:upcoming" if self.status in self.UPCOMING and self.is_still_to_come(now) else "tours:past"
 
     @property
     def note_target(self) -> TourBooking:

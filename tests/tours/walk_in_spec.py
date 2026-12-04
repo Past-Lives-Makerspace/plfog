@@ -267,13 +267,12 @@ def describe_a_walk_in_on_the_tours_pages():
         assert "mailto:" not in content.split(f'data-tour-booking="{booking.pk}"')[1].split("</tr>")[0]
         assert "<strong>Goes by:</strong> Dess" in content
 
-    def it_stays_on_upcoming_until_it_ends_and_is_on_past_once_it_starts(quill: Member):
-        booking = _walk_in(quill)
+    def it_is_on_exactly_one_tab_at_every_moment_like_a_website_booking(quill: Member):
+        # A running walk in is on Upcoming alone until it ends, then on Past alone; a running website
+        # booking is on Past alone, as before (#1451).
+        walk_in = _walk_in(quill)
         now = timezone.now()
-        assert list(TourBooking.objects.upcoming(now)) == [booking]
-        assert booking in TourBooking.objects.past(now)
-        assert list(TourBooking.objects.upcoming(booking.ends_at)) == []
-        started = TourBooking.objects.create(
+        website = TourBooking.objects.create(
             guide=quill,
             starts_at=now - timedelta(minutes=5),
             ends_at=now + timedelta(minutes=55),
@@ -281,8 +280,21 @@ def describe_a_walk_in_on_the_tours_pages():
             visitor_name="Pell Website",
             visitor_email="pell@example.com",
         )
-        assert started not in TourBooking.objects.upcoming(now)
-        assert not started.is_still_to_come(now) and booking.is_still_to_come(now)
+        after = walk_in.ends_at + timedelta(minutes=1)
+        for moment, upcoming, past in ((now, [walk_in], [website]), (after, [], [website, walk_in])):
+            assert list(TourBooking.objects.upcoming(moment)) == upcoming
+            assert set(TourBooking.objects.past(moment)) == set(past)
+        assert (walk_in.table_url_name(now), walk_in.table_url_name(after)) == ("tours:upcoming", "tours:past")
+        assert website.table_url_name(now) == "tours:past"
+        tabs = {tab: signed_in(quill).get(url).content.decode() for tab, url in (("up", UPCOMING), ("past", PAST))}
+        assert (
+            f'data-tour-booking="{walk_in.pk}"' in tabs["up"]
+            and f'data-tour-booking="{walk_in.pk}"' not in tabs["past"]
+        )
+        assert (
+            f'data-tour-booking="{website.pk}"' in tabs["past"]
+            and f'data-tour-booking="{website.pk}"' not in tabs["up"]
+        )
 
     def it_offers_cancel_tour_while_it_is_under_way_and_emails_nobody_without_an_address(
         quill: Member, django_capture_on_commit_callbacks: Any
@@ -296,8 +308,11 @@ def describe_a_walk_in_on_the_tours_pages():
         assert booking.status == TourBooking.Status.CANCELLED
         assert all(message.to != [""] for message in mail.outbox)
 
-    def it_is_marked_attended_or_no_show_on_past(quill: Member):
+    def it_is_marked_attended_or_no_show_on_past_once_it_ends(quill: Member):
         booking = _walk_in(quill)
+        TourBooking.objects.filter(pk=booking.pk).update(
+            starts_at=timezone.now() - timedelta(hours=2), ends_at=timezone.now() - timedelta(hours=1)
+        )
         content = signed_in(quill).get(PAST).content.decode()
         assert f'data-tour-booking="{booking.pk}"' in content and 'data-tour-mark="attended"' in content
         mark_tour_outcome(booking, outcome=TourBooking.Status.ATTENDED, actor=quill.user)

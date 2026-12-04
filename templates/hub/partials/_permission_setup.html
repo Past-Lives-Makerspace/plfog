@@ -54,7 +54,7 @@ back on after a button), tab (the page's tab, so the Guide tab leaves out Open t
         {% include "hub/partials/_permission_setup_status.html" with done=False %}
         <span class="pl-onboarding-step__body">
           <span class="pl-onboarding-step__label">{{ view.step.title }}{% if view.step.optional %} <span class="pl-onboarding-step__tag">Optional</span>{% endif %}</span>
-          <span class="pl-onboarding-step__note hub-text-muted">Step {{ view.number }} of {{ setup.steps|length }}</span>
+          <span class="pl-onboarding-step__note hub-text-muted">Step {{ view.number }} of {{ setup.counted|length }}</span>
         </span>
       </div>
       <div class="pl-perm-step__body">

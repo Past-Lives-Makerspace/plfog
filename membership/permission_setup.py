@@ -221,6 +221,7 @@ class StepView:
     """One step as the card draws it."""
 
     step: SetupStep
+    #: Its place among the steps the member has (#1451), counted as :attr:`SetupState.counted`; 0 when unavailable.
     number: int
     done: bool
     skipped: bool
@@ -376,9 +377,12 @@ class SetupState:
 def _step_views(spec: PermissionSetupSpec, row: PermissionSetup, facts: SetupFacts) -> tuple[StepView, ...]:
     views: list[StepView] = []
     opened = False
-    for number, spec_step in enumerate(spec.steps, start=1):
+    number = 0
+    for spec_step in spec.steps:
         step = replace(spec_step, how=facts.how[spec_step.key]) if spec_step.key in facts.how else spec_step
         unavailable = step.key in facts.unavailable
+        # Numbered among the steps this member has (#1451): an unavailable one is 0 and never shown as a step.
+        number = number if unavailable else number + 1
         done = not unavailable and (step.key in row.read_steps if step.got_it else step.key in facts.done)
         skipped = not done and not unavailable and step.optional and step.key in row.skipped_steps
         is_open = not opened and not (done or skipped or unavailable)
@@ -394,7 +398,7 @@ def _step_views(spec: PermissionSetupSpec, row: PermissionSetup, facts: SetupFac
         views.append(
             StepView(
                 step=step,
-                number=number,
+                number=0 if unavailable else number,
                 done=done,
                 skipped=skipped,
                 unavailable=unavailable,
