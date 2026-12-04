@@ -8,23 +8,27 @@ Reverse rebuilds the old frozen line from the booking's slot. Statuses stay as t
 old code marks a queued line sent after its next digest, so a requeued line goes out once more.
 """
 
+from typing import Any
+
+from django.apps.registry import Apps
 from django.db import migrations
+from django.db.backends.base.schema import BaseDatabaseSchemaEditor
 from django.utils import dateformat, timezone
 
 WAITING = "orientation.waiting_to_lead"
 OLD_MIDDLE = "Nobody has answered it yet. "
 
 
-def _lines(apps):  # noqa: ANN001, ANN202
+def _lines(apps: Apps) -> list[Any]:
     EventDelivery = apps.get_model("core", "EventDelivery")
     return list(EventDelivery.objects.filter(event_key=WAITING, channel="digest"))
 
 
-def _booking_pk(row) -> int:  # noqa: ANN001
+def _booking_pk(row: Any) -> int:
     return int(row.period.split(":")[1])
 
 
-def requeue_waiting_lines(apps, schema_editor) -> None:  # noqa: ANN001
+def requeue_waiting_lines(apps: Apps, schema_editor: BaseDatabaseSchemaEditor | None) -> None:
     OrientationBooking = apps.get_model("membership", "OrientationBooking")
     rows = _lines(apps)
     requested = set(
@@ -39,7 +43,7 @@ def requeue_waiting_lines(apps, schema_editor) -> None:  # noqa: ANN001
         row.save(update_fields=["body", "status"])
 
 
-def restore_frozen_lines(apps, schema_editor) -> None:  # noqa: ANN001
+def restore_frozen_lines(apps: Apps, schema_editor: BaseDatabaseSchemaEditor | None) -> None:
     OrientationBooking = apps.get_model("membership", "OrientationBooking")
     rows = _lines(apps)
     bookings = OrientationBooking.objects.select_related("slot").in_bulk({_booking_pk(row) for row in rows})
