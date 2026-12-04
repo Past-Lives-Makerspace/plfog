@@ -126,3 +126,46 @@ def describe_Asset():
     def it_caps_each_kind_at_its_own_limit():
         assert AssetFactory.build(kind=Asset.Kind.PHOTO).max_bytes == MAX_RAW_PHOTO_BYTES
         assert AssetFactory.build(kind=Asset.Kind.VIDEO).max_bytes == MAX_VIDEO_BYTES
+
+
+def describe_Submission_reschedule_replans():
+    def _scheduled(**rule):
+        import datetime
+
+        submission = SubmissionFactory(
+            status=Submission.Status.SCHEDULED, scheduled_for=datetime.date(2027, 1, 3), **rule
+        )
+        return submission
+
+    def it_squeezes_a_class_posts_budget_when_it_moves_later():
+        import datetime
+
+        submission = _scheduled(plan_kind="single", plan_first_starts_on=datetime.date(2027, 1, 13))
+        submission.reschedule(datetime.date(2027, 1, 8))
+        submission.refresh_from_db()
+        assert submission.boost_budget_cents == 1500
+        assert (submission.boost_starts_on, submission.boost_ends_on) == (
+            datetime.date(2027, 1, 8),
+            datetime.date(2027, 1, 12),
+        )
+        assert submission.boost_cents_per_day == 300
+        assert submission.boost_per_day_dollars == "$3.00/day"
+
+    def it_replans_the_catalog_through_its_month():
+        import datetime
+
+        submission = _scheduled(plan_kind="catalog", plan_month=datetime.date(2027, 1, 1))
+        submission.reschedule(datetime.date(2026, 12, 29))
+        submission.refresh_from_db()
+        assert submission.boost_ends_on == datetime.date(2027, 1, 31)
+        assert submission.boost_budget_cents == 7600
+
+    def it_leaves_the_boost_alone_on_a_post_no_rule_covers():
+        import datetime
+
+        submission = _scheduled(boost_budget_cents=900)
+        submission.reschedule(datetime.date(2027, 1, 9))
+        submission.refresh_from_db()
+        assert submission.scheduled_for == datetime.date(2027, 1, 9)
+        assert submission.boost_budget_cents == 900
+        assert submission.boost_per_day_dollars == ""

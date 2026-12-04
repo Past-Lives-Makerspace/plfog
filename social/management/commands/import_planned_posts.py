@@ -50,12 +50,15 @@ class Command(BaseCommand):
         if Submission.objects.exclude(status=Submission.Status.DECLINED).filter(caption=caption).exists():
             self.stdout.write(f"  skip (already on the calendar): {caption.splitlines()[0]}")
             return
-        plan = self._plan(post)
+        ideal = self._plan(post)
+        # A post whose rule day has passed goes up today, with the same budget squeezed into the days left.
+        plan = schedule.replan(max(ideal.post_on, datetime.date.today()), ideal)
         paths = [Path(p) for p in post["files"]]
         specs = [FileSpec(p.name, mimetypes.guess_type(p.name)[0] or "image/png", p.stat().st_size) for p in paths]
         submission = Submission.start(
             member=member, caption=caption, instagram_handles=post.get("handles", []), files=specs
         )
+        self._remember_rule(submission, post)
         client, bucket = uploads.client(), uploads.bucket_name()
         for asset, path in zip(submission.assets.order_by("position"), paths, strict=True):
             client.put_object(Bucket=bucket, Key=asset.key, Body=path.read_bytes(), ContentType=asset.content_type)
@@ -63,9 +66,22 @@ class Command(BaseCommand):
         submission.schedule(plan.post_on, by=member)
         submission.set_boost(plan.boost_budget_cents, plan.boost_starts_on, plan.boost_ends_on)
         self.stdout.write(
-            f"  {plan.post_on:%a %b %d}  ${plan.boost_budget_cents / 100:.2f} over {plan.boost_days} days  "
+            f"  {plan.post_on:%a %b %d}  ${plan.boost_budget_cents / 100:.2f} over {plan.boost_days} days"
+            f" (${plan.cents_per_day / 100:.2f}/day)  "
             f"{caption.splitlines()[0]}"
         )
+
+    @staticmethod
+    def _remember_rule(submission: Submission, post: dict[str, Any]) -> None:
+        """Record which rule covers the post, so moving it on the calendar re-plans its boost."""
+        submission.plan_kind = post["kind"]
+        if post["kind"] == "catalog":
+            submission.plan_month = datetime.date(post["year"], post["month"], 1)
+        else:
+            submission.plan_first_starts_on = datetime.date.fromisoformat(post["first_starts_on"])
+            last = post.get("last_starts_on")
+            submission.plan_last_starts_on = datetime.date.fromisoformat(last) if last else None
+        submission.save(update_fields=["plan_kind", "plan_month", "plan_first_starts_on", "plan_last_starts_on"])
 
     @staticmethod
     def _plan(post: dict[str, Any]) -> schedule.PostPlan:

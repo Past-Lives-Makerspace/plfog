@@ -22,7 +22,7 @@ from django.db import models, transaction
 from django.db.models import Exists, OuterRef
 from django.utils import timezone
 
-from social import instagram_limits
+from social import instagram_limits, schedule
 
 if TYPE_CHECKING:
     import datetime
@@ -216,6 +216,21 @@ class Submission(models.Model):
     boost_ends_on = models.DateField(
         null=True, blank=True, help_text="The boost's last day, on or after its first. Set together, or neither."
     )
+    # What a post is for, so moving it re-plans its boost by social.schedule's rules. Blank for a member's own post.
+    plan_kind = models.CharField(
+        max_length=10,
+        choices=[("", "None"), ("single", "Single class"), ("catalog", "Monthly catalog")],
+        default="",
+        blank=True,
+        help_text="Which posting rule dates and boosts this post. Blank: none, the team sets it by hand.",
+    )
+    plan_first_starts_on = models.DateField(
+        null=True, blank=True, help_text="A single-class post's first run, for its rule."
+    )
+    plan_last_starts_on = models.DateField(
+        null=True, blank=True, help_text="A single-class post's last run, for its rule."
+    )
+    plan_month = models.DateField(null=True, blank=True, help_text="A catalog post's month (its 1st), for its rule.")
     created_at = models.DateTimeField(auto_now_add=True, help_text="When it was submitted.")
     deleted_at = models.DateTimeField(
         null=True,
@@ -293,8 +308,37 @@ class Submission(models.Model):
             self.save(update_fields=["status", "scheduled_for"])
             self._log("SOCIAL_SCHEDULED", by, {"day": day.isoformat()})
 
+    def ideal_plan(self) -> schedule.PostPlan | None:
+        """The rule's own plan for this post, or ``None`` for a post no rule covers."""
+        if self.plan_kind == "single" and self.plan_first_starts_on:
+            return schedule.single_class_plan(self.plan_first_starts_on, self.plan_last_starts_on)
+        if self.plan_kind == "catalog" and self.plan_month:
+            return schedule.catalog_plan(self.plan_month.year, self.plan_month.month)
+        return None
+
+    @property
+    def boost_cents_per_day(self) -> int | None:
+        """The daily boost spend, rounded to the cent; ``None`` when the post has no full boost."""
+        if not (self.boost_budget_cents and self.boost_starts_on and self.boost_ends_on):
+            return None
+        return round(self.boost_budget_cents / ((self.boost_ends_on - self.boost_starts_on).days + 1))
+
+    @property
+    def post_time(self) -> datetime.time | None:
+        """When to post on the scheduled day, Pacific time (``social.schedule.best_post_time``)."""
+        return schedule.best_post_time(self.scheduled_for) if self.scheduled_for else None
+
+    @property
+    def boost_per_day_dollars(self) -> str:
+        """``"$1.50/day"`` for the calendar badge, or ``""`` without a full boost."""
+        cents = self.boost_cents_per_day
+        return "" if cents is None else f"${cents / 100:.2f}/day"
+
     def reschedule(self, day: datetime.date) -> None:
-        """Move a scheduled post to another day.
+        """Move a scheduled post to another day; a post a rule covers gets its boost re-planned for the day.
+
+        The rule's budget stays the same and runs from the new day to the rule's last day, so a later
+        post spends more per day over fewer days (``social.schedule.replan``).
 
         Raises:
             SubmissionStatusError: It is not scheduled.
@@ -302,7 +346,15 @@ class Submission(models.Model):
         with transaction.atomic():
             self._lock_in(Submission.Status.SCHEDULED, "rescheduled")
             self.scheduled_for = day
-            self.save(update_fields=["scheduled_for"])
+            fields = ["scheduled_for"]
+            ideal = self.ideal_plan()
+            if ideal is not None:
+                plan = schedule.replan(day, ideal)
+                self.boost_budget_cents = plan.boost_budget_cents
+                self.boost_starts_on = plan.boost_starts_on
+                self.boost_ends_on = plan.boost_ends_on
+                fields += ["boost_budget_cents", "boost_starts_on", "boost_ends_on"]
+            self.save(update_fields=fields)
 
     def unschedule(self) -> None:
         """Take a scheduled post off the Content Calendar and back to the Inbox.

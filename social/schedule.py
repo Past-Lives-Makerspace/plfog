@@ -43,6 +43,11 @@ class PostPlan:
     def boost_days(self) -> int:
         return (self.boost_ends_on - self.boost_starts_on).days + 1
 
+    @property
+    def cents_per_day(self) -> int:
+        """The daily spend, rounded to the cent."""
+        return round(self.boost_budget_cents / self.boost_days)
+
 
 def _plan(post_on: datetime.date, boost_ends_on: datetime.date, cents_per_day: int) -> PostPlan:
     ends = max(boost_ends_on, post_on)
@@ -74,3 +79,38 @@ def catalog_plan(year: int, month: int) -> PostPlan:
     first = datetime.date(year, month, 1)
     last = datetime.date(year, month, calendar.monthrange(year, month)[1])
     return _plan(first - datetime.timedelta(days=CATALOG_LEAD_DAYS), last, CATALOG_BOOST_CENTS_PER_DAY)
+
+
+def replan(post_on: datetime.date, ideal: PostPlan) -> PostPlan:
+    """The same boost budget as ``ideal``, run from ``post_on`` to the ideal's last day (Morlock, 2026-12-04).
+
+    A post moved later than its rule's day gets the same money over fewer days, so more per day; one
+    moved earlier spreads it thinner. The boost never ends before the day the post goes up.
+    """
+    ends = max(ideal.boost_ends_on, post_on)
+    return PostPlan(
+        post_on=post_on, boost_starts_on=post_on, boost_ends_on=ends, boost_budget_cents=ideal.boost_budget_cents
+    )
+
+
+#: The hour to post on each weekday (Monday is 0), Pacific time, from two large studies of Instagram
+#: engagement, both in the account's local time (checked 2026-12-04): Buffer, 9.6M posts, 2024-2025
+#: (buffer.com/resources/when-is-the-best-time-to-post-on-instagram), and Sprout Social, ~2B
+#: engagements, Nov 2025-Feb 2026 (sproutsocial.com/insights/best-times-to-post-on-instagram).
+#: Where they agree, their shared slot; where they differ, Buffer's larger sample. Wednesday and
+#: Thursday are the strongest days, Friday and Saturday the weakest. Replace these with Past Lives'
+#: own Instagram Insights once a few months of posts show when its followers are on.
+BEST_POST_TIMES: dict[int, datetime.time] = {
+    0: datetime.time(19, 0),  # Monday: Buffer's top Monday slot
+    1: datetime.time(17, 0),  # Tuesday: inside both studies' windows (Buffer 3-7 PM, Sprout 1-7 PM)
+    2: datetime.time(12, 0),  # Wednesday: both agree, noon
+    3: datetime.time(9, 0),  # Thursday: Buffer's best slot of the week
+    4: datetime.time(21, 0),  # Friday: weak day; evening is least bad
+    5: datetime.time(21, 0),  # Saturday: weak day; late evening
+    6: datetime.time(21, 0),  # Sunday: Buffer's Sunday peak
+}
+
+
+def best_post_time(day: datetime.date) -> datetime.time:
+    """When to post on ``day``, Pacific time, by :data:`BEST_POST_TIMES`."""
+    return BEST_POST_TIMES[day.weekday()]

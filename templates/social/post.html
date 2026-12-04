@@ -78,7 +78,7 @@ tab, tabs, instagram_handle.
                 {% if submission.status == "posted" %}
                 Posted {{ submission.posted_at|date:"l, M j, g:i A" }} by {% if submission.posted_by %}{{ submission.posted_by.display_name }}{% else %}a former member{% endif %}.
                 {% elif submission.status == "scheduled" %}
-                Scheduled for {{ submission.scheduled_for|date:"l, F j" }}.{% if can_manage and submission.scheduled_for < today %} <span class="pl-social-late">The day has passed and it isn't marked posted.</span>{% endif %}
+                Scheduled for {{ submission.scheduled_for|date:"l, F j" }} at {{ submission.post_time|time:"g:i A" }}.{% if can_manage and submission.scheduled_for < today %} <span class="pl-social-late">The day has passed and it isn't marked posted.</span>{% endif %}
                 {% else %}
                 {{ submission.get_status_display }}.
                 {% endif %}
