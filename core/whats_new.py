@@ -328,11 +328,6 @@ def mark_seen(member: Member, slugs: Iterable[str]) -> bool:
     return record(member, seen=slugs)
 
 
-def mark_opened(member: Member, slugs: Iterable[str]) -> bool:
-    """Record ``slugs`` as on offer at an open of What's New: the buttons' state."""
-    return record(member, opened=slugs)
-
-
 class WhatsNew:
     """What's New for one request: the viewer's audiences, their entries and their seen state.
 
@@ -611,11 +606,6 @@ def whats_new_for(request: HttpRequest) -> WhatsNew:
         found = WhatsNew(request)
         request._whats_new = found  # type: ignore[attr-defined]
     return found
-
-
-def audiences_for(request: HttpRequest) -> frozenset[str]:
-    """The audience keys the request's viewer is in (D5)."""
-    return whats_new_for(request).audiences
 
 
 def entries_for(request: HttpRequest, *, tab: str | None = None, feature: str | None = None) -> list[Entry]:

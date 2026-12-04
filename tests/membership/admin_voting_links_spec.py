@@ -5,8 +5,6 @@ consumers would 500 the FundingSnapshot changelist, the VotePreference change
 page (Historical Votes), and the Unfold dashboard home. These specs prove every
 consumer now resolves the new ``hub_admin_voting_*`` names, and that the old
 names are gone.
-
-See docs/superpowers/plans/2026-06-25-voting-admin-tabs-and-audit.md.
 """
 
 from __future__ import annotations

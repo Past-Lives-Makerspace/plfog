@@ -138,8 +138,6 @@ def describe_email_gallery_completeness():
             "classes.registration_resume_link",
             "classes.eventbrite_rules_failed",
             "classes.welcome_email_test",
-            "classes.instructor_message",
-            "classes.admin_message",
             "release_email.test",
             "announcement.test",
             "hub.beta_feedback",

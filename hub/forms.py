@@ -1999,7 +1999,7 @@ class SiteSettingsForm(_OwnFieldErrorsOnly):
 class _SiteConfigurationSliceForm(_OwnFieldErrorsOnly):
     """One page's own columns of the SiteConfiguration singleton, written alone (#922).
 
-    Four pages now save the same row. A whole row save would put back, from the copy this page
+    Three pages now save the same row. A whole row save would put back, from the copy this page
     loaded, a setting another admin changed on another page in the meantime; writing only this
     form's fields cannot (``SiteConfiguration.set_door_code`` does the same).
     """
@@ -2065,11 +2065,7 @@ class ManageFeaturesForm(_SiteConfigurationSliceForm):
 
 
 class ManageCmsForm(_SiteConfigurationSliceForm):
-    """Manage CMS's own settings (#922): the instructor discount code switches and the personal code percent (#1065).
-
-    The nightly pull's switch is not here: it is a scheduled job's, so it lives on the Automations
-    page (``AutomationsForm``) and this page only shows its state.
-    """
+    """Manage CMS's own settings (#922): the instructor discount code switches and the personal code percent (#1065)."""
 
     class Meta:
         model = SiteConfiguration
@@ -2077,17 +2073,6 @@ class ManageCmsForm(_SiteConfigurationSliceForm):
             "instructor_discount_codes_enabled",
             "instructor_code_discount_pct",
         ]
-
-
-class AutomationsForm(_SiteConfigurationSliceForm):
-    """The Automations page's one singleton field (#922): the legacy CMS pull under the nightly sync card.
-
-    The per job switches are ``ScheduledJobStateFormSet`` beside it.
-    """
-
-    class Meta:
-        model = SiteConfiguration
-        fields = ["legacy_cms_sync_enabled"]
 
 
 class CalendarFeedForm(forms.ModelForm):

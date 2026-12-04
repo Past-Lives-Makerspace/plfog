@@ -7,7 +7,7 @@ notification spine — so the real send's dedup period is never consumed.
 
 Usage (Render one-off job):
     python manage.py send_release_email_test --to you@example.com
-    # Span several release lines (matches the real --confirm send's scope):
+    # Span several release lines:
     python manage.py send_release_email_test --to you@example.com --lines 0.20,0.21
 """
 

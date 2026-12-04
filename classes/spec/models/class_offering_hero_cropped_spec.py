@@ -17,7 +17,6 @@ from PIL import Image
 from classes.factories import ClassOfferingFactory
 from classes.models import HERO_CROP_FIELDS, ClassOffering
 
-LEGACY = "https://classes.pastlives.space/sites/default/files/glen.jpg"
 COPY_NAME = re.compile(r"^classes/hero-crops/[^/]+-crop(_\w+)?\.(jpg|png)$")
 
 
@@ -147,9 +146,7 @@ def describe_render_hero_crop():
         assert "hero crop skipped" in caplog.text
 
     def it_clears_the_copy_without_an_uploaded_image(db):
-        offering = ClassOfferingFactory(
-            image="", legacy_image_url=LEGACY, hero_crop_x=0, hero_crop_y=0, hero_crop_w=400, hero_crop_h=225
-        )
+        offering = ClassOfferingFactory(image="", hero_crop_x=0, hero_crop_y=0, hero_crop_w=400, hero_crop_h=225)
         assert not offering.hero_cropped
         offering.render_hero_crop()
         assert not offering.hero_cropped
@@ -227,15 +224,6 @@ def describe_the_copy_on_save():
         offering.save()
         offering.refresh_from_db()
         assert not offering.hero_cropped
-
-    def it_is_never_cut_for_an_imported_photo(db):
-        # No uploaded file means no pixels to cut; Adjust is the only tool for that photo.
-        offering = ClassOfferingFactory(
-            image="", legacy_image_url=LEGACY, hero_crop_x=0, hero_crop_y=0, hero_crop_w=400, hero_crop_h=225
-        )
-        offering.refresh_from_db()
-        assert not offering.hero_cropped
-        assert "_legacy-image" in offering.hero_image_url
 
 
 def describe_hero_object_position():
@@ -316,8 +304,3 @@ def describe_hero_image_url():
         offering = ClassOfferingFactory(image=_real_png())
         assert offering.hero_image_url == offering.image.url
         assert offering.hero_source_url == offering.image.url
-
-    def it_falls_back_to_the_imported_photo_without_an_upload(db):
-        offering = ClassOfferingFactory(image="", legacy_image_url=LEGACY)
-        assert "_legacy-image" in offering.hero_image_url
-        assert offering.hero_source_url == offering.hero_image_url

@@ -1,6 +1,6 @@
 """Custom managers for the membership app.
 
-See docs/superpowers/specs/2026-04-07-user-email-aliases-design.md for
+See the Email Model section of membership/AGENTS.md for
 context on the three-email-store architecture that `MemberEmailManager`
 bridges.
 """

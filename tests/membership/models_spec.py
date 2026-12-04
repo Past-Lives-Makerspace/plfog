@@ -193,56 +193,6 @@ def describe_member_optional_fields():
 
 
 @pytest.mark.django_db
-def describe_member_computed_properties():
-    def it_calculates_membership_monthly_dues():
-        plan = MembershipPlanFactory(monthly_price=Decimal("250.00"))
-        member = MemberFactory(membership_plan=plan)
-        assert member.membership_monthly_dues == Decimal("250.00")
-
-    def it_calculates_studio_storage_total_with_active_leases():
-        plan = MembershipPlanFactory(monthly_price=Decimal("150.00"))
-        member = MemberFactory(membership_plan=plan)
-        today = timezone.localdate()
-
-        space_a = SpaceFactory(space_id="S-A")
-        space_b = SpaceFactory(space_id="S-B")
-
-        LeaseFactory(
-            tenant_obj=member,
-            space=space_a,
-            monthly_rent=Decimal("300.00"),
-            start_date=today - timedelta(days=10),
-        )
-        LeaseFactory(
-            tenant_obj=member,
-            space=space_b,
-            monthly_rent=Decimal("150.00"),
-            start_date=today - timedelta(days=5),
-        )
-
-        assert member.studio_storage_total == Decimal("450.00")
-
-    def it_returns_zero_studio_storage_with_no_leases():
-        member = MemberFactory()
-        assert member.studio_storage_total == Decimal("0.00")
-
-    def it_calculates_total_monthly_spend():
-        plan = MembershipPlanFactory(monthly_price=Decimal("200.00"))
-        member = MemberFactory(membership_plan=plan)
-        today = timezone.localdate()
-
-        space = SpaceFactory(space_id="S-TMS")
-        LeaseFactory(
-            tenant_obj=member,
-            space=space,
-            monthly_rent=Decimal("100.00"),
-            start_date=today - timedelta(days=10),
-        )
-
-        assert member.total_monthly_spend == Decimal("300.00")
-
-
-@pytest.mark.django_db
 def describe_member_has_started_profile():
     def it_is_false_for_a_brand_new_member():
         member = MemberFactory()
@@ -338,69 +288,6 @@ def describe_member_dismiss_welcome():
 
         member.refresh_from_db()
         assert member.welcome_dismissed_at is not None
-
-
-@pytest.mark.django_db
-def describe_member_leases_and_spaces():
-    def describe_active_leases():
-        def it_returns_active_leases():
-            member = MemberFactory()
-            today = timezone.localdate()
-
-            space_active = SpaceFactory(space_id="S-ACT")
-            space_ended = SpaceFactory(space_id="S-END")
-            space_future = SpaceFactory(space_id="S-FUT")
-
-            active_lease = LeaseFactory(
-                tenant_obj=member,
-                space=space_active,
-                start_date=today - timedelta(days=30),
-            )
-            LeaseFactory(
-                tenant_obj=member,
-                space=space_ended,
-                start_date=today - timedelta(days=60),
-                end_date=today - timedelta(days=1),
-            )
-            LeaseFactory(
-                tenant_obj=member,
-                space=space_future,
-                start_date=today + timedelta(days=30),
-            )
-
-            active = list(member.active_leases)
-            assert len(active) == 1
-            assert active[0].pk == active_lease.pk
-
-        def it_includes_ongoing_lease_with_no_end_date():
-            member = MemberFactory()
-            today = timezone.localdate()
-            space = SpaceFactory(space_id="S-ONG")
-            ongoing = LeaseFactory(
-                tenant_obj=member,
-                space=space,
-                start_date=today - timedelta(days=10),
-                end_date=None,
-            )
-            active = list(member.active_leases)
-            assert len(active) == 1
-            assert active[0].pk == ongoing.pk
-
-    def describe_current_spaces():
-        def it_returns_current_spaces():
-            member = MemberFactory()
-            today = timezone.localdate()
-
-            space = SpaceFactory(space_id="S-CUR")
-            LeaseFactory(
-                tenant_obj=member,
-                space=space,
-                start_date=today - timedelta(days=10),
-            )
-
-            spaces = list(member.current_spaces)
-            assert len(spaces) == 1
-            assert spaces[0].pk == space.pk
 
 
 # ---------------------------------------------------------------------------

@@ -178,7 +178,7 @@ class AddEmailAliasForm(forms.Form):
 
     THREE-EMAIL-STORE NOTE: This form only operates on allauth.EmailAddress.
     It never touches Member._pre_signup_email or MemberEmail staging rows.
-    See docs/superpowers/specs/2026-04-07-user-email-aliases-design.md.
+    See the Email Model section of membership/AGENTS.md.
     """
 
     email = forms.EmailField(

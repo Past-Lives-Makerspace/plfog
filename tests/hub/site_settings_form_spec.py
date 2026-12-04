@@ -14,7 +14,6 @@ from django.test import Client
 
 from core.models import SiteConfiguration
 from hub.forms import (
-    AutomationsForm,
     ManageCmsForm,
     ManageFeaturesForm,
     MemberAgreementSettingsForm,
@@ -46,10 +45,6 @@ _DESTINATION_FIELDS = [
     "signage_tour_url",
 ]
 
-# Still a column, deliberately on no form: event slides always carry a QR now, so the old
-# per-block toggle is dead config rather than an admin control.
-_RETIRED = {"signage_event_qr"}
-
 
 def describe_ManageFeaturesForm():
     def it_declares_the_public_member_directory_toggle():
@@ -60,7 +55,7 @@ def describe_ManageFeaturesForm():
 def describe_the_pages_split_from_site_settings():
     """Each page's form writes its own columns and no others (#922)."""
 
-    _SLICES = [MemberAgreementSettingsForm, ManageFeaturesForm, ManageCmsForm, AutomationsForm]
+    _SLICES = [MemberAgreementSettingsForm, ManageFeaturesForm, ManageCmsForm]
 
     @pytest.mark.parametrize("form_class", _SLICES)
     def it_shares_no_field_with_site_settings(form_class) -> None:
@@ -83,11 +78,14 @@ def describe_the_pages_split_from_site_settings():
         assert config.instructor_discount_codes_enabled is True
 
     def it_writes_nothing_when_asked_not_to_commit() -> None:
-        form = AutomationsForm({"legacy_cms_sync_enabled": "on"}, instance=SiteConfiguration.load())
+        form = ManageCmsForm(
+            {"instructor_discount_codes_enabled": "on", "instructor_code_discount_pct": "10"},
+            instance=SiteConfiguration.load(),
+        )
         assert form.is_valid(), form.errors
         instance = form.save(commit=False)
-        assert instance.legacy_cms_sync_enabled is True
-        assert SiteConfiguration.load().legacy_cms_sync_enabled is False
+        assert instance.instructor_discount_codes_enabled is True
+        assert SiteConfiguration.load().instructor_discount_codes_enabled is False
 
 
 def describe_SiteSettingsForm_signage():
@@ -119,12 +117,12 @@ def describe_SlideshowSettingsForm():
         for name in _DESTINATION_FIELDS:
             assert name in SlideshowSettingsForm.Meta.fields
 
-    def it_owns_every_signage_field_the_model_has_not_retired():
+    def it_owns_every_signage_field_the_model_has():
         # The other half of the guard above: a signage field on NEITHER form is unreachable,
-        # stuck at its default with no admin able to change it. _RETIRED is the deliberate
-        # exception list, so adding a field means choosing which side it lands on.
+        # stuck at its default with no admin able to change it, so adding a field means
+        # choosing which side it lands on.
         declared = {f.name for f in SiteConfiguration._meta.get_fields() if f.name.startswith("signage_")}
-        assert declared - _RETIRED <= set(SlideshowSettingsForm.Meta.fields)
+        assert declared <= set(SlideshowSettingsForm.Meta.fields)
 
     def it_does_not_expose_the_removed_event_qr_toggle():
         # Event slides always carry a QR now — the toggle is gone.

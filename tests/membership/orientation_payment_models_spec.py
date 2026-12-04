@@ -79,15 +79,6 @@ def describe_seat_holds():
             annotated = OrientationSlot.objects.with_pending_hold_count().get(pk=slot.pk)
             assert annotated.hold_count == 1
 
-    def describe_pending_payment_orientation_for():
-        def it_returns_the_members_live_hold(db):
-            hold = _hold()
-            assert hold.member.pending_payment_orientation_for(hold.guild) == hold
-
-        def it_returns_none_without_a_hold(db):
-            booking = OrientationBookingFactory()
-            assert booking.member.pending_payment_orientation_for(booking.guild) is None
-
 
 def describe_booking_guards():
     def it_rejects_a_second_checkout_with_a_friendly_error():

@@ -31,9 +31,7 @@ def describe_class_instagram_download():
         assert Image.open(io.BytesIO(resp.content)).size == size
 
     def it_downloads_a_class_with_no_photo(member_user, client, db):
-        offering = ClassOfferingFactory(
-            image="", legacy_image_url="", instructor=member_user.member, status=ClassOffering.Status.PUBLISHED
-        )
+        offering = ClassOfferingFactory(image="", instructor=member_user.member, status=ClassOffering.Status.PUBLISHED)
         client.force_login(member_user)
         resp = client.get(reverse("classes:class_instagram", args=[offering.pk, "story"]))
         assert resp.status_code == 200

@@ -404,42 +404,6 @@ def describe_a_gate_deleted_rather_than_decided():
         assert Notification.objects.get(user=shop.lead.user, url=gate.review_path).is_unread is False
 
 
-def describe_clear_decided_review_bells():
-    def _run() -> str:
-        out = StringIO()
-        call_command("clear_decided_review_bells", stdout=out)
-        return out.getvalue()
-
-    def it_marks_read_the_unread_bells_whose_gate_is_decided_and_reports_the_count(shop: _Woodshop):
-        decided = shop.submit("Board One")
-        still_open = shop.submit("Board Two")
-        # The pre-#894 shape: a decision recorded without clearing anyone's bell.
-        ClassApproval.objects.filter(pk=decided.pk).update(decision=ClassApproval.Decision.APPROVED)
-        Notification.objects.create(user=shop.lead.user, trigger="x", title="Other", body="", url="/somewhere/")
-        assert "Marked 2 review bell entries read." in _run()
-        assert _bell(shop.lead, decided).is_unread is False
-        assert _bell(shop.reviewer, decided).is_unread is False
-        assert _bell(shop.lead, still_open).is_unread
-        assert Notification.objects.get(url="/somewhere/").is_unread
-
-    def it_marks_read_the_bells_whose_gate_no_longer_exists(shop: _Woodshop):
-        gone = shop.submit("Board One")
-        # The pre-#894 shape: the gate deleted without clearing anyone's bell.
-        ClassApproval.objects.filter(pk=gone.pk)._raw_delete(ClassApproval.objects.db)
-        assert "Marked 2 review bell entries read." in _run()
-        assert _bell(shop.lead, gone).is_unread is False
-
-    def it_reports_one_entry_in_the_singular(shop: _Woodshop):
-        decided = shop.submit("Board One")
-        ClassApproval.objects.filter(pk=decided.pk).update(decision=ClassApproval.Decision.APPROVED)
-        _bell(shop.reviewer, decided).mark_read()
-        assert "Marked 1 review bell entry read." in _run()
-
-    def it_ignores_a_review_like_link_that_is_not_a_review_page(shop: _Woodshop):
-        Notification.objects.create(user=shop.lead.user, trigger="x", title="T", body="", url="/guilds/review/")
-        assert "Marked 0 review bell entries read." in _run()
-
-
 def describe_send_staff_digests_command():
     def it_reports_how_many_digests_it_sent(shop: _Woodshop):
         shop.submit("Board One")

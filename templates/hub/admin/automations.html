@@ -109,26 +109,6 @@
             </button>
           {% endif %}
         </div>
-
-        {# Legacy-CMS clarity (item 3), only under the umbrella nightly sync card. #}
-        {% if row.job.key == 'sync_all_sources' %}
-        <div class="pl-automation-subblock">
-          {% include "components/toggle.html" with field=legacy_cms_sync_field toggle_label="Include legacy CMS offerings (nightly pull)" %}
-          {% if config.legacy_cms_sync_enabled %}
-            <p class="pl-automation-subnote">The nightly pull from <code>classes.pastlives.space</code> is running.</p>
-          {% else %}
-            <p class="pl-automation-subnote pl-automation-subnote--off">OFF right now: the nightly pull from <code>classes.pastlives.space</code> is NOT running. Turn this on to resume.</p>
-          {% endif %}
-          <p class="pl-automation-subnote">
-            Legacy pull last synced:
-            {% if config.legacy_cms_last_synced_at %}{{ config.legacy_cms_last_synced_at|date:"N j, Y g:i A" }}{% else %}Never synced{% endif %}
-          </p>
-          <button type="submit" name="action" value="sync_now" data-run-now class="hub-btn hub-btn--sm hub-btn--primary">
-            <span class="sync-spinner" aria-hidden="true"></span>
-            <span class="sync-now-label">Sync now</span>
-          </button>
-        </div>
-        {% endif %}
       </div>
       {% endfor %}
     </div>

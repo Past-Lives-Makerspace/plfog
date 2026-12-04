@@ -1,7 +1,6 @@
 """The event-driven notification spine.
 
-This package is the foundation for the notification redesign described in
-``docs/superpowers/plans/2026-06-24-notification-architecture-redesign.md``. After the
+This package is the foundation for the notification system. After the
 migration phases it is the **only** send path: every notification flows through
 ``emit()`` (the old ``core.notifications.dispatch`` fan-out has been removed). The
 legacy ``core/triggers.py`` catalogue is retained only as the structural seed for the

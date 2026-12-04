@@ -106,10 +106,9 @@ def describe_the_countdown():
         now = _noon()
         open_hub.event = CommunityEventFactory(community=True, starts_at=now + timedelta(days=days_ahead))
 
-        assert open_hub.countdown_label(now) == label
+        assert open_hub.countdown_parts(now).label == label
 
     def it_is_blank_without_an_event(open_hub):
-        assert open_hub.countdown_label(timezone.now()) == ""
         assert open_hub.countdown_parts(timezone.now()) == Countdown("", "")
 
     @pytest.mark.parametrize(

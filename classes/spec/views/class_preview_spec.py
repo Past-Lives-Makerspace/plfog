@@ -294,16 +294,6 @@ def describe_page_parity_in_preview():
         assert "contentTypeId: ," not in body
         assert "heroPlacement(" in body
 
-    def it_shows_an_imported_photo_whole_with_no_widget(admin_user, instructor_fixture, category, client):
-        offering = _publish("Forge Night", "forge-whole", category, instructor_fixture, days_out=3)
-        offering.image = ""
-        offering.legacy_image_url = "https://img.example.com/forge.jpg"
-        offering.save(update_fields=["image", "legacy_image_url"])
-        client.force_login(admin_user)
-        body = client.get(reverse("classes:class_preview", kwargs={"pk": offering.pk})).content.decode()
-        assert 'style="--cp-hero-ratio: 16 / 9;"' in body
-        assert "heroPlacement(" not in body
-
     def it_lists_other_dates_of_the_same_class(admin_user, instructor_fixture, category, client):
         first = _publish("Forge Night with Glen", "forge-a", category, instructor_fixture, days_out=4)
         second = _publish("Forge Night with Glen", "forge-b", category, instructor_fixture, days_out=9)

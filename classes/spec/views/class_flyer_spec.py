@@ -102,16 +102,8 @@ def describe_class_flyer():
             assert "hero-crops/" in offering.hero_cropped.url
             assert offering.image.url not in body
 
-        def it_falls_back_to_the_legacy_image_url(admin_user, client, db):
-            offering = ClassOfferingFactory(image="", legacy_image_url="https://legacy.example/hero.jpg")
-            client.force_login(admin_user)
-            body = client.get(reverse("classes:class_flyer", args=[offering.pk])).content.decode()
-            assert "pl-flyer__hero-img" in body
-            assert "_legacy-image" in body  # served through the legacy-image proxy
-            assert "pl-flyer__hero-placeholder" not in body
-
         def it_renders_a_placeholder_when_no_image(admin_user, client, db):
-            offering = ClassOfferingFactory(title="Zebra Craft", image="", legacy_image_url="")
+            offering = ClassOfferingFactory(title="Zebra Craft", image="")
             client.force_login(admin_user)
             resp = client.get(reverse("classes:class_flyer", args=[offering.pk]))
             assert resp.status_code == 200

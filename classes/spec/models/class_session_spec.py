@@ -51,23 +51,23 @@ def _future_session(offering, days=7):
 
 
 def describe_ClassSessionQuerySet():
-    def describe_upcoming_public_count():
+    def describe_upcoming_public():
         def it_counts_a_single_future_session(db):
             _future_session(_published_offering())
-            assert ClassSession.objects.upcoming_public_count() == 1
+            assert ClassSession.objects.upcoming_public().count() == 1
 
         def it_counts_each_session_of_a_series(db):
             offering = _published_offering()
             for week in range(3):
                 _future_session(offering, days=7 * (week + 1))
-            assert ClassSession.objects.upcoming_public_count() == 3
+            assert ClassSession.objects.upcoming_public().count() == 3
 
         def it_excludes_past_sessions(db):
             offering = _published_offering()
             _future_session(offering)
             past = timezone.now() - timedelta(days=7)
             ClassSessionFactory(class_offering=offering, starts_at=past, ends_at=past + timedelta(hours=2))
-            assert ClassSession.objects.upcoming_public_count() == 1
+            assert ClassSession.objects.upcoming_public().count() == 1
 
         def it_excludes_draft_pending_and_archived_offerings(db):
             for status in (
@@ -76,15 +76,15 @@ def describe_ClassSessionQuerySet():
                 ClassOffering.Status.ARCHIVED,
             ):
                 _future_session(ClassOfferingFactory(status=status))
-            assert ClassSession.objects.upcoming_public_count() == 0
+            assert ClassSession.objects.upcoming_public().count() == 0
 
         def it_excludes_private_offerings(db):
             _future_session(_published_offering(is_private=True))
-            assert ClassSession.objects.upcoming_public_count() == 0
+            assert ClassSession.objects.upcoming_public().count() == 0
 
         def it_excludes_flexible_classes(db):
             _published_offering(scheduling_model=ClassOffering.SchedulingModel.FLEXIBLE)
-            assert ClassSession.objects.upcoming_public_count() == 0
+            assert ClassSession.objects.upcoming_public().count() == 0
 
         def it_counts_a_session_starting_exactly_now(db):
             offering = _published_offering()
@@ -95,7 +95,7 @@ def describe_ClassSessionQuerySet():
             # (a real wall-clock would tick past ``now`` before the query runs and the
             # test would flake on whether the boundary is included).
             with mock.patch("classes.models.timezone.now", return_value=now):
-                assert ClassSession.objects.upcoming_public_count() == 1
+                assert ClassSession.objects.upcoming_public().count() == 1
 
         def it_returns_zero_for_an_empty_catalog(db):
-            assert ClassSession.objects.upcoming_public_count() == 0
+            assert ClassSession.objects.upcoming_public().count() == 0

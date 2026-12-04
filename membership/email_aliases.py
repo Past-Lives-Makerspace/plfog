@@ -12,7 +12,7 @@ a messages method name (``"success"`` / ``"error"`` / ``"warning"``). A leading
 
 THREE-EMAIL-STORE NOTE: these helpers operate only on allauth ``EmailAddress``.
 They never touch ``Member._pre_signup_email`` or ``MemberEmail`` staging rows.
-See docs/superpowers/specs/2026-04-07-user-email-aliases-design.md.
+See the Email Model section of membership/AGENTS.md.
 """
 
 from __future__ import annotations

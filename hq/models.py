@@ -165,10 +165,6 @@ class EventHub(models.Model):
             return Countdown("Today", "")
         return Countdown("Thank you", "")
 
-    def countdown_label(self, now: datetime) -> str:
-        """:meth:`countdown_parts` as one line: "N days to go", "1 day to go", "Today", "Thank you", or blank."""
-        return self.countdown_parts(now).label
-
     @property
     def date_line(self) -> str:
         """The event's day and hours in the band, with its location when it has one; blank with no event."""

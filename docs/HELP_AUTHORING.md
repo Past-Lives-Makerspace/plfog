@@ -9,9 +9,7 @@
 
 The standard for every article in the Help Center. Follow this and the drift
 guards stay green, the screenshots regenerate themselves, and the guides keep
-one voice. The Help Center overhaul plan
-(`docs/superpowers/plans/2026-08-10-help-center-knowledge-base.md`) is the
-origin story; this is the working reference.
+one voice.
 
 ## Where guides live
 

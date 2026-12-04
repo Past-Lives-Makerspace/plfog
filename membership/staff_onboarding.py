@@ -115,8 +115,8 @@ def send_welcome(event: GuildStaffOnboardingEvent) -> None:
 def welcome(member: Member, guild: Guild) -> GuildStaffOnboardingEvent | None:
     """Welcome ``member`` to Guild Staff Tools once in their life: log it, owe the popup, email after commit.
 
-    The ``GRANTED`` step is the record: someone who already has one (a new grant before, or the
-    backfill) is never welcomed again, and None comes back. The one welcome path both callers share.
+    The ``GRANTED`` step is the record: someone who already has one (a grant before, or the
+    one-time welcome of everyone already running a guild) is never welcomed again, and None comes back.
     """
     from membership.models import GuildStaffOnboardingEvent, Member
 
@@ -134,28 +134,6 @@ def welcome(member: Member, guild: Guild) -> GuildStaffOnboardingEvent | None:
 def record_grant(member: Member, guild: Guild) -> GuildStaffOnboardingEvent | None:
     """A new lead or a first staff role on ``guild``: welcome them, unless they were welcomed before."""
     return welcome(member, guild)
-
-
-def backfill_candidates() -> list[tuple[Member, Guild]]:
-    """Every current guild lead and staffer never welcomed, each with the first guild they run by name.
-
-    Live guilds only (not soft deleted), hidden ones included: a hidden guild's staff run it too.
-    """
-    from membership.models import Guild, GuildStaffOnboardingEvent
-
-    welcomed = GuildStaffOnboardingEvent.objects.filter(action=GuildStaffOnboardingEvent.Action.GRANTED).values(
-        "member_id"
-    )
-    first: dict[int, tuple[Member, Guild]] = {}
-    for guild in (
-        Guild.objects.order_by("name").select_related("guild_lead").prefetch_related("staff_memberships__member")
-    ):
-        people = [guild.guild_lead] if guild.guild_lead is not None else []
-        people += [row.member for row in guild.staff_memberships.all()]
-        for person in people:
-            first.setdefault(person.pk, (person, guild))
-    skip = set(welcomed.values_list("member_id", flat=True))
-    return sorted((pair for pk, pair in first.items() if pk not in skip), key=lambda pair: pair[0].greeting_name)
 
 
 def confirm_rules(member: Member) -> None:

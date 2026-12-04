@@ -814,20 +814,13 @@ def describe_admin_site_settings():
         assert "<form" not in main_form[1:], "no nested <form> inside the settings form"
         assert "Save settings" in main_form, "Save button must be inside the settings form"
 
-    def it_keeps_sync_now_and_save_in_one_form_on_manage_cms(client):
-        # Regression: the Sync Now control used to be its own nested <form>, which is invalid
-        # HTML — the browser closed the main settings form at the nested </form>, orphaning the
-        # Save button so every save silently did nothing. (Test-client POSTs don't parse HTML, so
-        # the bug was invisible to the other specs.) Assert no nested form and the Save button +
-        # Sync Now control live inside the one form.
+    def it_keeps_the_save_button_inside_the_manage_cms_form(client):
         _create_superuser(client)
         html = client.get(reverse("hub_admin_cms")).content.decode()
-        start = html.index('<form method="post" class="site-settings-form pl-settings-page__form" data-run-now-form>')
+        start = html.index('<form method="post" class="site-settings-form pl-settings-page__form">')
         main_form = html[start : html.index("</form>", start)]
         assert "<form" not in main_form[1:], "no nested <form> inside the CMS form"
         assert ">Save</button>" in main_form, "Save button must be inside the form"
-        assert 'name="action" value="sync_now"' in main_form, "Sync Now submits the same form"
-        assert 'id="sync-now-form"' not in html, "the old nested Sync Now form must be gone"
 
     def it_re_renders_with_errors_on_invalid_settings(client):
         _create_superuser(client)
@@ -959,10 +952,11 @@ def describe_admin_manage_cms():
         _create_superuser(client)
         response = client.get(reverse("hub_admin_cms"))
         assert response.status_code == 200
-        # The tab was renamed to "CMS" / "CMS Sync". The historical changelog still mentions "Legacy CMS",
-        # but since #1436 it loads on open and is no longer in the page, so the whole page is checked.
-        assert b"CMS Sync" in response.content
+        # The historical changelog still mentions "Legacy CMS", but since #1436 it loads on open
+        # and is no longer in the page, so the whole page is checked.
+        assert b"Instructor Matching" in response.content
         assert b"Legacy CMS" not in response.content
+        assert b"Sync Now" not in response.content
 
     def it_renders_the_instructor_discount_codes_flag(client):
         _create_superuser(client)
@@ -971,32 +965,6 @@ def describe_admin_manage_cms():
         assert b"Instructor Discount Codes" in response.content
         assert b'id="id_instructor_discount_codes_enabled"' in response.content
         assert b'id="id_instructor_discount_codes_need_approval"' not in response.content
-
-    def it_shows_the_nightly_pull_state_without_a_switch(client):
-        _create_superuser(client)
-        config = SiteConfiguration.load()
-        config.legacy_cms_sync_enabled = True
-        config.save()
-        html = client.get(reverse("hub_admin_cms")).content.decode()
-        assert "Nightly pull is on" in html
-        assert 'name="legacy_cms_sync_enabled"' not in html
-
-    def it_shows_the_nightly_pull_off(client):
-        _create_superuser(client)
-        html = client.get(reverse("hub_admin_cms")).content.decode()
-        assert "Nightly pull is off" in html
-        assert "Never synced." in html
-
-    def it_shows_the_last_sync_and_how_long_it_takes(client):
-        _create_superuser(client)
-        config = SiteConfiguration.load()
-        config.legacy_cms_last_synced_at = timezone.now()
-        config.legacy_cms_last_sync_duration = 30
-        config.save()
-        html = client.get(reverse("hub_admin_cms")).content.decode()
-        assert "Last synced:" in html
-        assert "Typically takes about 30s." in html
-        assert 'data-estimate="30' in html
 
     def it_saves_the_discount_code_switches(client):
         _create_superuser(client)
@@ -1013,35 +981,6 @@ def describe_admin_manage_cms():
         config = SiteConfiguration.load()
         assert config.instructor_discount_codes_enabled is True
         assert config.instructor_code_discount_pct == 20
-
-    def it_syncs_now_on_post_with_sync_now_action(client):
-        from unittest.mock import patch
-
-        _create_superuser(client)
-        with patch("classes.import_service.sync_legacy_cms", return_value=5) as mock_sync:
-            response = client.post(reverse("hub_admin_cms"), data={"action": "sync_now"}, follow=True)
-        assert response.redirect_chain == [(reverse("hub_admin_cms"), 302)]
-        assert any(m.message == "Synced 5 offering(s) from the legacy CMS." for m in response.context["messages"])
-        mock_sync.assert_called_once()
-
-    def it_handles_sync_now_failure_gracefully(client):
-        from unittest.mock import patch
-
-        _create_superuser(client)
-        with patch("classes.import_service.sync_legacy_cms", side_effect=RuntimeError("connection refused")):
-            response = client.post(reverse("hub_admin_cms"), data={"action": "sync_now"}, follow=True)
-        assert response.redirect_chain == [(reverse("hub_admin_cms"), 302)]
-        assert any(m.message == "Sync failed: connection refused" for m in response.context["messages"])
-
-    def it_does_not_save_the_switches_on_sync_now(client):
-        from unittest.mock import patch
-
-        _create_superuser(client)
-        with patch("classes.import_service.sync_legacy_cms", return_value=0):
-            client.post(
-                reverse("hub_admin_cms"), data={"action": "sync_now", "instructor_discount_codes_enabled": "on"}
-            )
-        assert SiteConfiguration.load().instructor_discount_codes_enabled is False
 
     def it_includes_instructor_sync_rows_in_context(client):
         from classes.factories import InstructorFactory

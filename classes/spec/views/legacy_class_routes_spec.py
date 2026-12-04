@@ -1,14 +1,13 @@
 """BDD specs for the legacy ``/classes/admin/<pk>/…`` paths after the per-class merge.
 
-Seventeen of them have a teaching-portal twin and the twins are one screen now, so each of those
-paths is a dispatcher onto the merged route: a GET redirects, a POST goes straight through.
+Sixteen of them have a teaching-portal twin and the twins are one screen now, so each of those
+paths redirects onto the merged route, whatever the method.
 The rest of this file is about what must NOT have moved — the preview iframe, the
 member-only prefix, and the two URLs that get stamped into persisted rows and emails.
 """
 
 from __future__ import annotations
 
-import json
 import re
 from datetime import timedelta
 from pathlib import Path
@@ -19,7 +18,6 @@ from django.urls import NoReverseMatch, reverse
 from django.utils import timezone
 
 from classes.factories import (
-    CategoryFactory,
     ClassOfferingFactory,
     ClassSessionFactory,
     InstructorFactory,
@@ -41,7 +39,6 @@ ADMIN_CLASS_URL_NAMES = [
     "admin_class_discount_codes",
     "admin_class_emails",
     "admin_class_edit",
-    "admin_class_email",
     "admin_class_approve",
     "admin_class_review",
     "admin_class_archive",
@@ -61,7 +58,7 @@ ADMIN_CLASS_URL_NAMES = [
     "admin_class_image_focus",
 ]
 
-#: The seventeen that dispatch, paired with the merged name a GET lands on.
+#: The sixteen that redirect, paired with the merged name a GET lands on.
 LEGACY_PAIRS = [
     ("admin_class_detail", "teach_class_detail"),
     ("admin_class_registrations", "teach_class_registrations"),
@@ -70,7 +67,6 @@ LEGACY_PAIRS = [
     ("admin_class_discount_codes", "teach_class_discount_codes"),
     ("admin_class_emails", "teach_class_emails"),
     ("admin_class_edit", "teach_class_edit"),
-    ("admin_class_email", "teach_class_email"),
     ("admin_class_cancel", "teach_class_cancel"),
     ("admin_class_sale", "teach_class_sale"),
     ("admin_class_duplicate_run", "teach_class_duplicate_run"),
@@ -86,7 +82,7 @@ REPO = Path(settings.BASE_DIR)
 
 
 def describe_every_legacy_name_still_reverses():
-    def it_reverses_all_twenty_six(db):
+    def it_reverses_all_twenty_five(db):
         """Criterion 20. A ``NoReverseMatch`` here is a 500 on a page nobody edited."""
         missing = []
         for name in ADMIN_CLASS_URL_NAMES:
@@ -134,101 +130,8 @@ def describe_a_get_on_a_legacy_path():
 
 
 def describe_a_post_to_a_legacy_path():
-    """Criterion 22, and the reason this is a dispatcher rather than a redirect table.
-
-    ``RedirectView`` maps ``post = get``. The composer posts to the current URL with no
-    ``action`` attribute, so an admin who had it open across the deploy would press Save, get
-    a 302, and lose every session and FAQ row with no error — ``composer_draft.js`` keeps no
-    formset rows.
-    """
-
-    def it_saves_a_whole_composer_post_with_its_sessions_and_faq_intact(admin_user, client, db):
-        category = CategoryFactory()
-        instructor = InstructorFactory()
-        offering = ClassOfferingFactory(
-            slug="legacy-save", status=Status.DRAFT, category=category, instructor=instructor
-        )
-        starts = timezone.now() + timedelta(days=30)
-        client.force_login(admin_user)
-        response = client.post(
-            reverse("classes:admin_class_edit", kwargs={"pk": offering.pk}),
-            {
-                "title": "Saved Across The Hop",
-                "category": category.pk,
-                "instructor": instructor.pk,
-                "description": "A long enough description to satisfy the readiness checklist here.",
-                "prerequisites": "",
-                "materials_included": "",
-                "materials_to_bring": "",
-                "safety_requirements": "",
-                "age_minimum": "16",
-                "age_guardian_note": "",
-                "price_cents": "80.00",
-                "capacity": "8",
-                "scheduling_model": "fixed",
-                "scheduling_type": "single_session",
-                "flexible_note": "",
-                "private_for_name": "",
-                "video_url": "",
-                "hero_crop": json.dumps({"x": 0, "y": 0, "w": 320, "h": 180}),
-                "card_focus": json.dumps({"x": 50, "y": 50}),
-                "sessions-TOTAL_FORMS": "1",
-                "sessions-INITIAL_FORMS": "0",
-                "sessions-MIN_NUM_FORMS": "0",
-                "sessions-MAX_NUM_FORMS": "1000",
-                "sessions-0-starts_at": starts.strftime("%Y-%m-%dT%H:%M"),
-                "sessions-0-ends_at": (starts + timedelta(hours=3)).strftime("%Y-%m-%dT%H:%M"),
-                "faq-TOTAL_FORMS": "1",
-                "faq-INITIAL_FORMS": "0",
-                "faq-MIN_NUM_FORMS": "0",
-                "faq-MAX_NUM_FORMS": "1000",
-                "faq-0-question": "What should I bring?",
-                "faq-0-answer": "Closed-toe shoes and tied-back hair.",
-            },
-        )
-        # A save redirects; what matters is that it SAVED, not where it landed.
-        assert response.status_code == 302
-        offering.refresh_from_db()
-        assert offering.title == "Saved Across The Hop"
-        assert offering.sessions.count() == 1
-        assert offering.faqs.count() == 1
-        assert offering.faqs.first().question == "What should I bring?"
-
-    def it_saves_a_welcome_email_posted_to_the_legacy_emails_path(admin_user, client, db):
-        # ``admin_class_emails`` is the second of the three legacy paths that take a POST
-        # without ``@require_POST``, so a RedirectView here would silently drop the body an
-        # instructor had just written. Posting through the LEGACY name is the point: a test
-        # that posts to the merged name passes even if this entry is rewired to a redirect.
-        offering = ClassOfferingFactory(slug="legacy-emails", status=Status.PUBLISHED)
-        client.force_login(admin_user)
-        response = client.post(
-            reverse("classes:admin_class_emails", kwargs={"pk": offering.pk}),
-            {
-                "welcome_email_enabled": "on",
-                "welcome_email_subject": "Welcome to the class",
-                "welcome_email_body": "Bring an apron and closed-toe shoes.",
-            },
-        )
-        assert response.status_code == 302
-        offering.refresh_from_db()
-        assert offering.welcome_email_subject == "Welcome to the class"
-        assert offering.welcome_email_body == "Bring an apron and closed-toe shoes."
-
-    def it_creates_the_new_run_posted_to_the_legacy_duplicate_path(admin_user, client, db):
-        # ``admin_class_duplicate_run`` is the third. A GET of it only redirects, so the
-        # created run is the only proof the POST executed rather than being bounced.
-        offering = ClassOfferingFactory(slug="legacy-duplicate", status=Status.PUBLISHED)
-        client.force_login(admin_user)
-        before = ClassOffering.objects.count()
-        response = client.post(reverse("classes:admin_class_duplicate_run", kwargs={"pk": offering.pk}))
-        assert response.status_code == 302
-        assert ClassOffering.objects.count() == before + 1
-        run = ClassOffering.objects.exclude(pk=offering.pk).latest("pk")
-        assert run.status == Status.DRAFT
-        # The new run opens on its Dates & Price step (#582), through the legacy path as through the new one.
-        assert response["Location"] == reverse("classes:teach_class_edit", kwargs={"pk": run.pk}) + "?step=3"
-
-    def it_dispatches_a_cancel_post_rather_than_bouncing_it(admin_user, client, db):
+    def it_redirects_like_a_get_and_writes_nothing(admin_user, client, db):
+        # Nothing posts to these paths any more (#1437), so a POST no longer reaches the view.
         offering = ClassOfferingFactory(slug="legacy-cancel", status=Status.PUBLISHED)
         starts = timezone.now() + timedelta(days=10)
         ClassSessionFactory(class_offering=offering, starts_at=starts, ends_at=starts + timedelta(hours=2))
@@ -237,9 +140,9 @@ def describe_a_post_to_a_legacy_path():
             reverse("classes:admin_class_cancel", kwargs={"pk": offering.pk}), {"reason": "The kiln is down."}
         )
         assert response.status_code == 302
+        assert response["Location"] == reverse("classes:teach_class_cancel", kwargs={"pk": offering.pk})
         offering.refresh_from_db()
-        assert offering.status == Status.CANCELLED
-        assert offering.cancellation_reason == "The kiln is down."
+        assert offering.status == Status.PUBLISHED
 
 
 def describe_the_preview_iframe():

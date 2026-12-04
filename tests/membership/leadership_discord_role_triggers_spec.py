@@ -340,16 +340,6 @@ def describe_leadership_directory():
             seed_roster(roster)
         assert _queued(callbacks) == [member.pk]
 
-    def it_queues_a_listed_stray_card_settled_onto_a_people_tab(django_capture_on_commit_callbacks):
-        LeadershipTabFactory()
-        stray = LeadershipListing.objects.create(tab=None, member=MemberFactory(), is_listed=True)
-        hidden_stray = LeadershipListing.objects.create(tab=None, member=MemberFactory(), is_listed=False)
-        with django_capture_on_commit_callbacks() as callbacks:
-            assert LeadershipListing.objects.adopt_untabbed() == 2
-        assert _queued(callbacks) == [stray.member_id]
-        hidden_stray.refresh_from_db()
-        assert hidden_stray.tab is not None
-
     def it_queues_nothing_when_a_tab_is_renamed(django_capture_on_commit_callbacks):
         listed = LeadershipListingFactory()
         tab = listed.tab

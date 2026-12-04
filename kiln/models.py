@@ -565,10 +565,6 @@ class KilnTicket(models.Model):
 
     # ---- flags -----------------------------------------------------------------------
 
-    def automatic_flag_kinds(self) -> list[KilnFlag.Kind]:
-        """The flags these answers raise, in question order. Flags never block; they ask the crew to look."""
-        return list(self.automatic_flags())
-
     def automatic_flags(self) -> dict[KilnFlag.Kind, str]:
         """Each flag these answers raise, with the answer that raised it.
 

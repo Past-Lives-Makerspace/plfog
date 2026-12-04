@@ -398,26 +398,11 @@ def describe_the_booking_lists_and_labels():
         assert list(TourBooking.objects.upcoming(after)) == []
         assert list(TourBooking.objects.past(after)) == [later, sooner]
 
-    def it_labels_the_party_the_phone_and_the_status():
+    def it_labels_the_party_and_the_phone():
         booking = TourBookingFactory.build(party_size=1, visitor_phone="503 555 0142")
-        assert (booking.party_label, booking.visitor_phone_href, booking.status_badge) == (
-            "1 person",
-            "5035550142",
-            "muted",
-        )
+        assert (booking.party_label, booking.visitor_phone_href) == ("1 person", "5035550142")
         booking.party_size, booking.visitor_phone = 3, " +1 503-555-0142"
         assert (booking.party_label, booking.visitor_phone_href) == ("3 people", "+15035550142")
-        badges = {}
-        for status in TourBooking.Status:
-            booking.status = status
-            badges[status.value] = booking.status_badge
-        assert badges == {
-            "booked": "muted",
-            "cancelled": "muted",
-            "attended": "ok",
-            "no_show": "fail",
-            "pending": "warn",
-        }
 
     def it_records_how_it_was_booked(guide: Member):
         assert TourBookingFactory(guide=guide).source == TourBooking.Source.WEBSITE

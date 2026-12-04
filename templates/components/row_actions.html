@@ -15,7 +15,7 @@ it escapes the roster table wrapper's overflow:hidden clip; near the viewport bo
 it flips upward. A menu too tall for either side opens on the roomier one, capped to
 the space left and scrolling inside (overscroll-behavior: contain, so the page never
 scrolls under it); it always stays 8px inside the viewport (#637). Any window scroll
-or resize dismisses it (a fixed element does not track scroll). See docs/superpowers/plans/2026-08-27-roster-actions-menu.md.
+or resize dismisses it (a fixed element does not track scroll).
 {% endcomment %}
 <div class="pl-row-menu" x-data="plRowMenu()"
      @keydown.escape.window="closeAndRefocus()"

@@ -97,22 +97,7 @@ def describe_feature_switch_screenshots():
         print(f"\nSaved {saved}")
 
     def it_captures_the_cms_tab(admin_page, live_server):
-        """Shot 1b — Manage CMS (Site Settings > CMS until #922), the panel amendment 5 tidies.
-
-        ``legacy_cms_last_synced_at`` and ``legacy_cms_last_sync_duration`` are set here on
-        purpose: both lines are inside ``{% if %}``s, so an unseeded database renders a SHORTER
-        tab than any real one and the spacing under review would not appear in the shot at all.
-        """
-        from django.utils import timezone
-
-        from core.models import SiteConfiguration
-
-        config = SiteConfiguration.load()
-        config.legacy_cms_sync_enabled = True
-        config.legacy_cms_last_synced_at = timezone.now()
-        config.legacy_cms_last_sync_duration = 30
-        config.save()
-
+        """Shot 1b — Manage CMS (Site Settings > CMS until #922), the panel amendment 5 tidies."""
         admin_page.goto(
             f"{live_server.url}{reverse('hub_admin_cms')}",
             wait_until="networkidle",

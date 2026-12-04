@@ -30,13 +30,26 @@ def _migrate(target: tuple[str, str]) -> Any:
     return executor.loader.project_state([target]).apps
 
 
+def _migrate_to_latest() -> None:
+    """Every app forward again: stepping core back also unapplied later migrations that depend on it."""
+    executor = MigrationExecutor(connection)
+    executor.migrate(executor.loader.graph.leaf_nodes())
+
+
+@pytest.fixture(autouse=True)
+def _back_to_latest() -> Iterator[None]:
+    """Each spec leaves every app at its latest migration, so the flush after it sees the current schema."""
+    yield
+    _migrate_to_latest()
+
+
 @pytest.fixture
 def old_apps() -> Iterator[Any]:
     """The app registry at 0129, with ``staff_note`` still a column; core goes forward again after."""
     try:
         yield _migrate(BEFORE)
     finally:
-        _migrate(AFTER)
+        _migrate_to_latest()
 
 
 def _request(apps: Any, username: str, note: str) -> Any:

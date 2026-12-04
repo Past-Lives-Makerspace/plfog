@@ -1199,22 +1199,6 @@ def describe_detail_hero_shape():
             f"""<div class="cp-detail__hero-backdrop" style="background-image: url('{offering.image.url}');">""" in body
         )
 
-    def it_frames_an_imported_photo_whole_in_the_crop_boxs_shape(admin_user, client):
-        offering = ClassOfferingFactory(
-            status=ClassOffering.Status.PUBLISHED,
-            image="",
-            legacy_image_url="https://classes.pastlives.space/sites/default/files/glen.jpg",
-        )
-        client.force_login(admin_user)
-        body = client.get(offering.public_path).content.decode()
-        assert 'style="--cp-hero-ratio: 16 / 9;"' in _hero_tag(body)
-        proxied = offering.hero_image_url
-        assert "_legacy-image" in proxied
-        assert f"""<div class="cp-detail__hero-backdrop" style="background-image: url('{proxied}');">""" in body
-        assert _banner_src(body) == proxied
-        assert "heroPlacement(" not in body
-        assert 'title="Adjust Placement"' not in body
-
     def it_keeps_the_cover_fit_and_the_adjust_tool_for_a_category_hero(admin_user, client):
         from django.contrib.contenttypes.models import ContentType
 

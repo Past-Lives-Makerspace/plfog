@@ -263,10 +263,6 @@ class TourHoursQuerySet(models.QuerySet["TourHours"]):
         """
         return self.filter(guide__in=Member.objects.filter(guide_filter()))
 
-    def for_guide(self, guide: Member) -> TourHoursQuerySet:
-        """One guide's rows, in week order."""
-        return self.filter(guide=guide).order_by("weekday", "start_time")
-
     def weekly(self) -> TourHoursQuerySet:
         """Rows that repeat every week (no ``date``): the Every Week editor's rows."""
         return self.filter(date__isnull=True)
@@ -274,10 +270,6 @@ class TourHoursQuerySet(models.QuerySet["TourHours"]):
     def dated(self) -> TourHoursQuerySet:
         """Rows for one date each (#1160): the Available On list's rows."""
         return self.filter(date__isnull=False)
-
-    def upcoming_dated(self) -> TourHoursQuerySet:
-        """Dated rows from today on, soonest first: what the Available On list shows. Past ones stay stored."""
-        return self.filter(date__gte=timezone.localdate()).order_by("date", "start_time")
 
     def touching_days(self, first: date, last: date) -> TourHoursQuerySet:
         """Every weekly row, and the dated rows from ``first`` to ``last``: what can yield a tour in that range."""
@@ -449,13 +441,6 @@ class TourHours(FollowsHours, models.Model):
         return f"{_clock_label(self.start_time)} to {_clock_label(self.end_time)}"
 
     @property
-    def dated_summary(self) -> str:
-        """The Available On list's line (#1160), worded as the weekly rows are: ``Sat, Nov 15 · 11:00 AM to 3:00 PM · 1 hour each · 6 seats``."""
-        if self.date is None:
-            raise ValueError("Only dated tour hours have a dated summary.")
-        return f"{day_label(self.date)} · {self.times_label} · {self.offer_summary}"
-
-    @property
     def offer_summary(self) -> str:
         """The tours this window offers: ``1 hour each · 6 seats`` (My Hours' Tours chip, #1300)."""
         seats = f"{self.seats} seat{'' if self.seats == 1 else 's'}"
@@ -498,16 +483,6 @@ class TourDayOffQuerySet(models.QuerySet["TourDayOff"]):
     def touching(self, first: date, last: date) -> TourDayOffQuerySet:
         """Days off that cover any day from ``first`` to ``last`` (both included)."""
         return self.filter(starts_on__lte=last, ends_on__gte=first)
-
-    def covered_days(self, first: date, last: date) -> list[date]:
-        """Every day from ``first`` to ``last`` one of these days off covers, in order (one query)."""
-        days: set[date] = set()
-        for day_off in self.touching(first, last):
-            day = max(day_off.starts_on, first)
-            while day <= min(day_off.ends_on, last):
-                days.add(day)
-                day += timedelta(days=1)
-        return sorted(days)
 
 
 class TourDayOff(FollowsDaysOff, models.Model):
@@ -760,20 +735,6 @@ class TourBookingQuerySet(models.QuerySet["TourBooking"]):
         """How many seats one guide's tour at ``starts_at`` already holds."""
         total = self.holding_seats().filter(guide=guide, starts_at=starts_at).aggregate(total=Sum("party_size"))
         return int(total["total"] or 0)
-
-    def seats_taken_by_tour(
-        self, guide_ids: Iterable[int], first: datetime, before: datetime
-    ) -> dict[tuple[int, datetime], int]:
-        """Seats held per ``(guide id, start)`` for tours starting from ``first`` up to ``before``, in one query."""
-        rows = (
-            self.holding_seats()
-            .filter(guide_id__in=list(guide_ids), starts_at__gte=first, starts_at__lt=before)
-            .values("guide_id", "starts_at")
-            .annotate(total=Sum("party_size"))
-        )
-        # Keyed in UTC: a local start in the repeated fall back hour never equals the same
-        # instant read back from the database (PEP 495), so callers key their tours in UTC too.
-        return {(row["guide_id"], row["starts_at"].astimezone(UTC)): int(row["total"]) for row in rows}
 
     def upcoming(self, now: datetime) -> TourBookingQuerySet:
         """The Tours page's Upcoming tab (#949): booked tours and requests (#1166) that have not started, soonest first."""
@@ -1205,11 +1166,6 @@ class TourBooking(models.Model):
         return counts, (self.starts_at if counts else None)
 
     @property
-    def holds_seats(self) -> bool:
-        """Whether this booking counts against its tour's seats."""
-        return self.status in self.HOLDS_SEATS
-
-    @property
     def confirm_by(self) -> datetime:
         """A request's hand off moment (#1409), in UTC: its guide answers before it, or it goes to another guide.
 
@@ -1400,18 +1356,6 @@ class TourBooking(models.Model):
         """The phone number as a ``tel:`` link wants it: digits, and a leading plus when typed."""
         digits = "".join(char for char in self.visitor_phone if char.isdigit())
         return f"+{digits}" if self.visitor_phone.strip().startswith("+") else digits
-
-    @property
-    def status_badge(self) -> str:
-        """The ``pl-status-badge`` tone for this status on the Tours page (#949)."""
-        tones = {
-            self.Status.BOOKED: "muted",
-            self.Status.ATTENDED: "ok",
-            self.Status.NO_SHOW: "fail",
-            self.Status.CANCELLED: "muted",
-            self.Status.PENDING: "warn",
-        }
-        return tones[self.Status(self.status)]
 
     def staff_refusal(self, now: datetime) -> str:
         """Why a Tour Guide or an admin may not move or cancel this tour (#949), or "" when they may.

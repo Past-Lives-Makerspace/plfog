@@ -301,12 +301,6 @@ def _volunteers_page(
     )
 
 
-def _door_url(hub: EventHub, kind: str) -> str:
-    """Where a link to the ``kind`` door goes, or "" when the hub has no such card (or its page is not built)."""
-    card = hub.cards.filter(kind=kind).first()
-    return card.url if card is not None else ""
-
-
 @require_POST
 @hq_gate(HubCard.Kind.VOLUNTEERS)
 def volunteer_info(request: HttpRequest, *, hub: EventHub, card: HubCard) -> HttpResponse:
@@ -390,17 +384,6 @@ def _shift_answer(request: HttpRequest, hub: EventHub, shift: VolunteerShift, me
     )
     trigger_toast(response, message, kind)
     return response
-
-
-@hq_gate(HubCard.Kind.VOLUNTEERS)
-def volunteer_roster(request: HttpRequest, *, hub: EventHub, card: HubCard) -> HttpResponse:
-    """The roster on its own page: everyone signed up, their shifts, Copy emails and the CSV."""
-    roster = services.roster_rows(hub)
-    return render(
-        request,
-        "hq/volunteer_roster.html",
-        {"hub": hub, "card": card, "roster": roster, "roster_emails": services.roster_emails(roster)},
-    )
 
 
 @hq_gate(HubCard.Kind.VOLUNTEERS)

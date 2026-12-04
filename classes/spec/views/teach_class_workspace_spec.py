@@ -59,50 +59,6 @@ def describe_teach_class_workspace_scope():
             resp = client.get(reverse(name, kwargs={"pk": theirs.pk}))
             assert resp.status_code == 404, name
 
-    def it_404s_emailing_a_foreign_class(instructor_fixture, other_instructor, client):
-        theirs = ClassOfferingFactory(instructor=other_instructor, slug="theirs-mail")
-        client.force_login(instructor_fixture.user)
-        resp = client.post(reverse("classes:teach_class_email", kwargs={"pk": theirs.pk}), data={})
-        assert resp.status_code == 404
-
-
-def describe_teach_class_email():
-    def it_emails_my_classs_registrant_and_returns_to_the_tab(instructor_fixture, client):
-        mine = ClassOfferingFactory(instructor=instructor_fixture, slug="mail-mine")
-        reg = RegistrationFactory(class_offering=mine, email="s@example.com", status=Registration.Status.CONFIRMED)
-        client.force_login(instructor_fixture.user)
-        resp = client.post(
-            reverse("classes:teach_class_email", kwargs={"pk": mine.pk}),
-            {"subject": "Hi", "body": "Hello", "registration_ids": [reg.pk]},
-        )
-        assert resp.status_code == 302
-        assert resp["Location"] == reverse("classes:teach_class_registrations", kwargs={"pk": mine.pk})
-        assert len(mail.outbox) == 1
-
-    def it_refuses_to_email_a_different_class_of_mine(instructor_fixture, client):
-        class_a = ClassOfferingFactory(instructor=instructor_fixture, slug="mail-a")
-        class_b = ClassOfferingFactory(instructor=instructor_fixture, slug="mail-b")
-        reg_b = RegistrationFactory(class_offering=class_b, email="b@example.com", status=Registration.Status.CONFIRMED)
-        client.force_login(instructor_fixture.user)
-        # Posting class B's registrant to class A's email endpoint must be rejected.
-        resp = client.post(
-            reverse("classes:teach_class_email", kwargs={"pk": class_a.pk}),
-            {"subject": "Hi", "body": "Hello", "registration_ids": [reg_b.pk]},
-        )
-        assert resp.status_code == 302
-        assert len(mail.outbox) == 0
-
-    def it_redirects_to_the_tab_on_invalid_form(instructor_fixture, client):
-        mine = ClassOfferingFactory(instructor=instructor_fixture, slug="mail-invalid")
-        client.force_login(instructor_fixture.user)
-        resp = client.post(
-            reverse("classes:teach_class_email", kwargs={"pk": mine.pk}),
-            {"subject": "", "body": ""},
-        )
-        assert resp.status_code == 302
-        assert resp["Location"] == reverse("classes:teach_class_registrations", kwargs={"pk": mine.pk})
-        assert len(mail.outbox) == 0
-
 
 def describe_teach_overview_tab():
     def it_shows_summary_and_subnav(instructor_fixture, client):

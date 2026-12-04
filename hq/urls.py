@@ -26,7 +26,6 @@ urlpatterns = [
     path("<slug:slug>/volunteers/info/", views.volunteer_info, name="volunteer_info"),
     path("<slug:slug>/volunteers/<int:shift_pk>/signup/", views.shift_signup, name="shift_signup"),
     path("<slug:slug>/volunteers/<int:shift_pk>/remove/", views.shift_remove, name="shift_remove"),
-    path("<slug:slug>/volunteers/roster/", views.volunteer_roster, name="volunteer_roster"),
     path("<slug:slug>/volunteers/roster.csv", views.volunteer_roster_csv, name="volunteer_roster_csv"),
     path("<slug:slug>/vendors/", views.vendors, name="vendors"),
     path("<slug:slug>/vendors.csv", views.vendors_csv, name="vendors_csv"),
