@@ -13,6 +13,8 @@ urlpatterns = [
     # Discord Interactions Endpoint URL (slash-command platform). Signed by Discord,
     # csrf-exempt, no login — verified by ed25519 signature, not a session.
     path("discord/interactions/", views.discord_interactions, name="discord_interactions"),
+    # The changelog's entries, loaded into a page's changelog on first open (#1436); every host serves it
+    path("changelog/", views.changelog_pages, name="changelog_pages"),
     # Crawler policy — keep search engines out of /admin/ and private areas
     path("robots.txt", views.robots_txt, name="robots_txt"),
     # This host's sitemap (#1259), listed in its robots.txt

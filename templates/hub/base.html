@@ -152,7 +152,7 @@
             <span class="pl-brand__info">
                 <span class="pl-brand__text">Member Portal</span>
                 {# The Spotlight's version card replaces the version number for members (#709); guests keep it. #}
-                {% if not version_card %}<button type="button" class="pl-badge--version" onclick="event.preventDefault();event.stopPropagation();document.getElementById('changelog-modal').style.display='flex'">v{{ app_version }}</button>{% endif %}
+                {% if not version_card %}<button type="button" class="pl-badge--version" onclick="event.preventDefault();event.stopPropagation();plChangelog.open()">v{{ app_version }}</button>{% endif %}
             </span>
         </a>
         {# The version card (#709, static since #935) joins the logo above the divider, where the version pill sat. #}

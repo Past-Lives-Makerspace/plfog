@@ -1653,9 +1653,17 @@ class Member(models.Model):
         return bool(self.directory_visibility.get(field_name, True))
 
     @property
-    def approved_skills(self) -> models.QuerySet[MemberSkill]:
-        """This member's skills whose vocabulary entry is approved, ready for display."""
-        return self.skills.filter(skill__status=Skill.Status.APPROVED).select_related("skill__category")
+    def approved_skills(self) -> list[MemberSkill]:
+        """This member's skills whose vocabulary entry is approved, ready for display.
+
+        List views rendering many members prefetch them with
+        ``Prefetch("skills", queryset=MemberSkill.objects.approved(), to_attr="prefetched_approved_skills")``;
+        when present, this reads that list instead of querying (the Member Directory, #1436).
+        """
+        prefetched: list[MemberSkill] | None = getattr(self, "prefetched_approved_skills", None)
+        if prefetched is not None:
+            return prefetched
+        return list(MemberSkill.objects.approved().filter(member=self))
 
     @property
     def leadership_titles(self) -> str:
@@ -10259,8 +10267,18 @@ class Skill(models.Model):
         return self.name
 
 
+class MemberSkillQuerySet(models.QuerySet):
+    """Filters over members' claimed skills."""
+
+    def approved(self) -> MemberSkillQuerySet:
+        """The claims whose vocabulary entry is approved, with the skill and its category, ready for display."""
+        return self.filter(skill__status=Skill.Status.APPROVED).select_related("skill__category")
+
+
 class MemberSkill(models.Model):
     """A skill claimed by a member, with optional years of experience."""
+
+    objects = MemberSkillQuerySet.as_manager()
 
     member = models.ForeignKey(
         "Member", on_delete=models.CASCADE, related_name="skills", help_text="The member who listed this skill."

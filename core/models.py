@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import hashlib
 import logging
 import re
 import secrets
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any, ClassVar
@@ -526,8 +530,45 @@ def split_discord_ids(raw: str) -> list[str]:
     return [part for part in re.split(r"[\s,]+", raw or "") if part]
 
 
+#: The settings row read during the request being served (#1436): a dict while
+#: :func:`site_configuration_request_scope` is open (``core.middleware.SiteConfigurationScopeMiddleware`` opens one
+#: around every request), ``None`` everywhere else. A context variable belongs to one thread or asyncio task, and a new
+#: thread starts without it, so a background task, a management command, the worker and a spec calling ``load()``
+#: directly read the database every time, as before.
+_REQUEST_SITE_CONFIGURATION: ContextVar[dict[str, SiteConfiguration] | None] = ContextVar(
+    "request_site_configuration", default=None
+)
+
+
+@contextmanager
+def site_configuration_request_scope() -> Iterator[None]:
+    """Read the settings row at most once inside this block, until something writes it (#1436)."""
+    token = _REQUEST_SITE_CONFIGURATION.set({})
+    try:
+        yield
+    finally:
+        _REQUEST_SITE_CONFIGURATION.reset(token)
+
+
+def _forget_request_site_configuration() -> None:
+    """Drop the request's copy of the settings row, so the next ``load()`` reads what was just written."""
+    memo = _REQUEST_SITE_CONFIGURATION.get()
+    if memo is not None:
+        memo.clear()
+
+
+class SiteConfigurationQuerySet(models.QuerySet):
+    """The settings row's queryset: a bulk ``update()`` forgets the request's copy, as ``save()`` does."""
+
+    def update(self, **kwargs: Any) -> int:
+        _forget_request_site_configuration()
+        return super().update(**kwargs)
+
+
 class SiteConfiguration(models.Model):
     """Singleton model for site-wide settings like registration mode."""
+
+    objects = SiteConfigurationQuerySet.as_manager()
 
     class RegistrationMode(models.TextChoices):
         OPEN = "open", "Open"
@@ -1234,6 +1275,7 @@ class SiteConfiguration(models.Model):
         self.pk = 1
         delete_orphan_on_replace(self, "org_logo")
         super().save(*args, **kwargs)
+        _forget_request_site_configuration()
 
     def clean(self) -> None:
         super().clean()
@@ -1244,7 +1286,23 @@ class SiteConfiguration(models.Model):
 
     @classmethod
     def load(cls) -> SiteConfiguration:
-        """Load the singleton instance, creating it with defaults if needed."""
+        """Load the singleton instance, creating it with defaults if needed.
+
+        Inside a request the row is read once and each call gets its own copy (#1436), so a caller
+        that changes fields without saving (a bound form that fails validation) changes nothing
+        for the next reader, exactly as when every call read the database. ``save()`` and a bulk
+        ``update()`` forget the request's copy, so a read after a write sees it. Outside a request
+        (tasks, management commands) every call reads the database.
+        """
+        memo = _REQUEST_SITE_CONFIGURATION.get()
+        if memo is None:
+            return cls._read()
+        if "row" not in memo:
+            memo["row"] = cls._read()
+        return copy.deepcopy(memo["row"])
+
+    @classmethod
+    def _read(cls) -> SiteConfiguration:
         obj, _created = cls.objects.get_or_create(pk=1)
         return obj
 

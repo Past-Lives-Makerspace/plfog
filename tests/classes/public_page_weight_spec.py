@@ -1,4 +1,4 @@
-"""A signed out class page carries no changelog (#1259): it was 90% of the page. Members keep it."""
+"""A signed out class page carries no changelog (#1259): it was 90% of the page. Members get it on open (#1436)."""
 
 from __future__ import annotations
 
@@ -40,11 +40,13 @@ def describe_a_class_page():
         assert b"data-changelog-entry" not in response.content
         assert len(response.content) < 150_000
 
-    def it_keeps_whats_new_for_a_signed_in_member(client: Client, offering: ClassOffering):
+    def it_gives_a_signed_in_member_the_changelog_to_load_on_open(client: Client, offering: ClassOffering):
+        # Since #1436 a member's page carries the empty container; the entries load when it opens.
         MembershipPlanFactory()
         client.force_login(User.objects.create_user(username="maker", password="pw", email="maker@example.com"))
 
         response = client.get("/classes/forge-basics/")
 
         assert response.status_code == 200
-        assert b"data-changelog-entry" in response.content
+        assert b"data-changelog-pages" in response.content
+        assert b"data-changelog-entry" not in response.content

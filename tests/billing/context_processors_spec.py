@@ -6,7 +6,9 @@ from decimal import Decimal
 
 import pytest
 from django.contrib.auth.models import AnonymousUser, User
+from django.db import connection
 from django.test import RequestFactory
+from django.test.utils import CaptureQueriesContext
 
 from billing.context_processors import tab_context
 from billing.models import Tab
@@ -61,6 +63,20 @@ def describe_tab_context():
         result = tab_context(request)
 
         assert result == {}
+
+    def it_reads_no_tab_while_my_tab_is_hidden(rf: RequestFactory):
+        # #1436: every signed in page runs this, so a hidden My Tab costs only the switch's own read.
+        hide("my_tab")
+        user = User.objects.create_user(username="hidden_tab", password="pass")
+        request = rf.get("/")
+        request.user = user
+
+        with CaptureQueriesContext(connection) as captured:
+            tab_context(request)
+
+        assert len(captured.captured_queries) == 1
+        assert '"core_featureswitch"' in captured.captured_queries[0]["sql"]
+        assert not Tab.objects.filter(member=user.member).exists()
 
     def it_returns_correct_balance(rf: RequestFactory):
         user = User.objects.create_user(username="has_tab", password="pass")

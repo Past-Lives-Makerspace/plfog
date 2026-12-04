@@ -172,6 +172,8 @@ LOCKED_OUT_BOOK_PATH_PREFIXES: tuple[str, ...] = (
     "/static/",
     "/media/",
     "/health/",
+    # The changelog's entries (#1436), which the lockout page's version badge loads.
+    "/changelog/",
 )
 # Carved back out of the allowlist above: registration management (mark paid, remove, move,
 # promote, payment links) lives under bare /classes/registrations/ and is driven from the
@@ -226,6 +228,8 @@ GUILDS_ALLOWED_VIEW_NAMES: frozenset[str] = frozenset(
         # This host's robots.txt and sitemap (#1259).
         "robots_txt",
         "sitemap_xml",
+        # The changelog's entries, which a page's version badge loads on first open (#1436).
+        "changelog_pages",
     }
 )
 
@@ -276,6 +280,8 @@ TOURS_ALLOWED_VIEW_NAMES: frozenset[str] = frozenset(
         # This host's robots.txt and sitemap (#1259).
         "robots_txt",
         "sitemap_xml",
+        # The changelog's entries, which a page's version badge loads on first open (#1436).
+        "changelog_pages",
     }
 )
 
@@ -344,6 +350,8 @@ REST_FRAMEWORK = {
 }
 
 MIDDLEWARE = [
+    # First: every other middleware, the view and the template read SiteConfiguration once per request (#1436).
+    "core.middleware.SiteConfigurationScopeMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",

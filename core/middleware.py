@@ -48,6 +48,26 @@ from django.http import Http404, HttpRequest, HttpResponse, HttpResponsePermanen
 logger = logging.getLogger(__name__)
 
 
+class SiteConfigurationScopeMiddleware:
+    """Read the site settings row at most once per request (#1436).
+
+    ``SiteConfiguration.load()`` has over a hundred callers, and the context processors alone
+    called it on every page; inside this scope it reads the row once, until a ``save()`` or a
+    bulk ``update()`` writes it. The scope closes with the response, so nothing carries over to
+    the next request, another thread or a background task. First in ``MIDDLEWARE``, so every
+    other middleware is inside it.
+    """
+
+    def __init__(self, get_response: Callable[[HttpRequest], HttpResponse]) -> None:
+        self.get_response = get_response
+
+    def __call__(self, request: HttpRequest) -> HttpResponse:
+        from core.models import site_configuration_request_scope
+
+        with site_configuration_request_scope():
+            return self.get_response(request)
+
+
 class SurfaceMiddleware:
     """Route by hostname into one of five surfaces: signage, guilds, tours, public, or members."""
 
@@ -328,7 +348,7 @@ class MemberLockoutMiddleware:
     their class receipts.
 
     - Members surface: every request goes to the lockout page, except the lockout page itself,
-      allauth's logout, ``/static/`` and ``/health/``.
+      allauth's logout, ``/static/``, ``/health/`` and the changelog's entries (``/changelog/``).
     - Book surface: only ``settings.LOCKED_OUT_BOOK_PATH_PREFIXES`` is served, less
       ``settings.LOCKED_OUT_BOOK_BLOCKED_PREFIXES`` (registration management); anything else
       goes to the lockout page on book (``/accounts/`` is on that list, so it cannot loop).
@@ -348,7 +368,8 @@ class MemberLockoutMiddleware:
     read. The rule reads no SiteConfiguration; only a guest goes on to load it, for the kiln switch.
     """
 
-    MEMBERS_EXEMPT_PREFIXES = ("/static/", "/health/")
+    #: The changelog's entries (#1436) too: the lockout page's version badge opens it.
+    MEMBERS_EXEMPT_PREFIXES = ("/static/", "/health/", "/changelog/")
 
     def __init__(self, get_response: Callable[[HttpRequest], HttpResponse]) -> None:
         self.get_response = get_response
@@ -505,6 +526,7 @@ class MemberAgreementMiddleware:
             or path.startswith("/sw.js")
             or path.startswith("/manifest.json")
             or path == "/agreement/"
+            or path == "/changelog/"
         ):
             return self.get_response(request)
 
@@ -544,7 +566,8 @@ APP_USER_AGENT_TOKEN = "PastLivesApp"
 ANDROID_WEBVIEW_MARKER = "; wv)"
 
 #: View names that are never a page view: the health check Render polls.
-PAGE_VIEW_SKIPPED_NAMES = frozenset({"health_check"})
+#: The changelog's entries (#1436) are part of a page, not one.
+PAGE_VIEW_SKIPPED_NAMES = frozenset({"health_check", "changelog_pages"})
 
 
 def page_view_name(request: HttpRequest, response: HttpResponse) -> str:
