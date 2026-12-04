@@ -203,6 +203,22 @@
   color: #33404d;
 }
 
+/* A Discount QR flyer's code line (#1452), above its QR: the code and what it takes off. */
+.pl-flyer__promo {
+  margin: 0 0 0.85rem;
+  padding: 0.5rem 0.6rem;
+  font-size: 1rem;
+  line-height: 1.35;
+  color: #092e4c;
+  background: #fdf1d8;
+  border: 1px dashed #eeb44b;
+  border-radius: 6px;
+}
+
+.pl-flyer__promo-amount {
+  white-space: nowrap;
+}
+
 .pl-flyer__qr-url {
   margin: 0;
   font-size: 0.875rem;

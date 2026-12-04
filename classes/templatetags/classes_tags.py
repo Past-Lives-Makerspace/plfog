@@ -382,3 +382,68 @@ def reviews_classes(context: template.Context) -> bool:
 
     request = context.get("request")
     return request is not None and has_classes_review_access(request)
+
+
+@dataclass(frozen=True)
+class SharePrintLinks:
+    """Everything the class's Share & Print card links to, for the plain card or one picked code (#1452)."""
+
+    qr_svg: str
+    share_url: str
+    svg_url: str
+    png_url: str
+    flyer_url: str
+    instagram_story_url: str
+    instagram_post_url: str
+
+
+@register.simple_tag
+def share_print_links(offering: ClassOffering, code: DiscountCode | None = None) -> SharePrintLinks:
+    """The Share & Print card's QR and links: plain, or every one carrying ``?code=`` when a code is picked (#1452).
+
+    The downloads and the flyer check the code again (``classes.views._marketing_gate``), so a
+    link is only ever as good as the code still being live on this class.
+    """
+    from membership.qr import qr_svg
+
+    # A page that picked no code passes an unset ``qr_code``, which a tag argument reads as "".
+    code = code or None
+    query = "" if code is None else "?" + QueryDict.fromkeys(["code"], value=code.code).urlencode()
+    link = offering.share_link(code)
+    return SharePrintLinks(
+        qr_svg=qr_svg(link),
+        share_url=link,
+        svg_url=reverse("classes:class_qr", args=[offering.pk, "svg"]) + query,
+        png_url=reverse("classes:class_qr", args=[offering.pk, "png"]) + query,
+        flyer_url=reverse("classes:class_flyer", args=[offering.pk]) + query,
+        instagram_story_url=reverse("classes:class_instagram", args=[offering.pk, "story"]) + query,
+        instagram_post_url=reverse("classes:class_instagram", args=[offering.pk, "post"]) + query,
+    )
+
+
+@register.filter
+def share_print_path(offering: ClassOffering, code: DiscountCode) -> str:
+    """``offering``'s Share & Print with ``code`` picked (#1452): ``{{ offering|share_print_path:code }}``."""
+    return offering.share_print_path(code)
+
+
+@register.inclusion_tag("classes/_components/qr_flyer_menu.html")
+def qr_flyer_menu(
+    code: DiscountCode | None, menus: dict[int, list[ClassOffering]] | None, place: str = "row"
+) -> dict[str, Any]:
+    """A code's QR & Flyer action on the instructor's Discount Codes page (#1452).
+
+    ``menus`` is the view's ``qr_menus``: a code with no entry (site wide, or not live) gets no
+    action; an empty entry, a disabled one with its reason; otherwise a dialog listing the
+    published classes it works on, each opening that class's Share & Print with the code
+    picked. ``place`` keeps the dialog's id unique when one code's action shows twice.
+    """
+    if code is None or not menus or code.pk not in menus:
+        return {"show": False}
+    runs = menus[code.pk]
+    return {
+        "show": True,
+        "code": code,
+        "modal_id": f"qr-flyer-{place}-{code.pk}",
+        "items": [(run, run.share_print_path(code)) for run in runs],
+    }

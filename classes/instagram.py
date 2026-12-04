@@ -10,6 +10,9 @@ the images look the same on every host and no request reaches Google Fonts.
 The photo is read through Django storage, never by fetching its public URL. A class with no
 uploaded photo, a legacy CMS image only, or a file that cannot be read gets the flyer's
 placeholder: navy with the title's first letter in gold.
+
+A Discount QR picture (#1452) adds a line under the price naming the code and what it takes
+off, and a QR beside the footer that opens the class with the code filled in at Register.
 """
 
 from __future__ import annotations
@@ -29,7 +32,7 @@ from PIL import Image, ImageDraw, ImageFont, ImageOps
 from classes.templatetags.classes_tags import cents_as_price, session_time_range, strip_date_suffix
 
 if TYPE_CHECKING:
-    from classes.models import ClassOffering
+    from classes.models import ClassOffering, DiscountCode
 
 logger = logging.getLogger(__name__)
 
@@ -84,6 +87,7 @@ class Layout:
     brand_size: int
     address_size: int
     initial_size: int
+    qr_size: int
 
 
 # The story keeps everything that matters between y=250 and y=1670: Instagram draws its own
@@ -103,6 +107,7 @@ LAYOUTS: dict[InstagramFormat, Layout] = {
         brand_size=42,
         address_size=30,
         initial_size=420,
+        qr_size=240,
     ),
     InstagramFormat.POST: Layout(
         size=(1080, 1350),
@@ -118,12 +123,14 @@ LAYOUTS: dict[InstagramFormat, Layout] = {
         brand_size=36,
         address_size=26,
         initial_size=300,
+        qr_size=200,
     ),
 }
 
 TITLE_MAX_LINES = 3
 GOLD_RULE = 8
 FOOTER_GAP = 28
+QR_GAP = 32
 
 
 @dataclass(frozen=True)
@@ -137,6 +144,8 @@ class InstagramCopy:
     price: str
     address: str
     initial: str
+    promo: str = ""
+    qr_link: str = ""
 
 
 @dataclass(frozen=True)
@@ -180,8 +189,11 @@ def when_lines(offering: ClassOffering) -> tuple[str, ...]:
     return (date_format(localtime(first.starts_at), "l, F j, Y"), session_time_range(first))
 
 
-def instagram_copy(offering: ClassOffering) -> InstagramCopy:
-    """The text both images carry, read from the class as it is now."""
+def instagram_copy(offering: ClassOffering, code: DiscountCode | None = None) -> InstagramCopy:
+    """The text both images carry, read from the class as it is now.
+
+    With a Discount QR ``code`` (#1452), the promo line and the link its QR encodes as well.
+    """
     title = strip_date_suffix(offering.title)
     names = offering.public_instructor_names
     return InstagramCopy(
@@ -192,6 +204,8 @@ def instagram_copy(offering: ClassOffering) -> InstagramCopy:
         price=cents_as_price(offering.price_cents),
         address=offering.public_url.split("://", 1)[-1].rstrip("/"),
         initial=offering.title[:1].upper(),
+        promo="" if code is None else f"Use code {code.code} for {code.amount_label}",
+        qr_link="" if code is None else offering.share_link(code),
     )
 
 
@@ -303,7 +317,12 @@ def _body_blocks(
         last = index == len(copy.when) - 1
         gap = layout.body_size // 2 if last else layout.body_size // 8
         blocks.append((fit_text(line, face, width, 2, layout.body_size, body_floor), WHITE, gap))
-    blocks.append((fit_text(copy.price, Face.TEXT_BOLD, width, 1, layout.price_size, layout.body_size), GOLD, 0))
+    price_gap = layout.body_size // 2 if copy.promo else 0
+    blocks.append(
+        (fit_text(copy.price, Face.TEXT_BOLD, width, 1, layout.price_size, layout.body_size), GOLD, price_gap)
+    )
+    if copy.promo:
+        blocks.append((fit_text(copy.promo, Face.TEXT_BOLD, width, 2, layout.body_size, body_floor), WHITE, 0))
     return blocks
 
 
@@ -324,11 +343,19 @@ def _draw_lines(draw: ImageDraw.ImageDraw, text: FittedText, x: int, y: int, fil
     return y
 
 
-def render_png(offering: ClassOffering, fmt: InstagramFormat) -> bytes:
-    """PNG bytes of ``offering`` in the ``fmt`` frame, exactly ``LAYOUTS[fmt].size``."""
+def _qr(link: str, size: int) -> Image.Image:
+    """A QR of ``link`` drawn square at ``size`` pixels, its quiet zone white."""
+    from membership.qr import qr_png_bytes
+
+    with Image.open(io.BytesIO(qr_png_bytes(link))) as source:
+        return source.convert("RGB").resize((size, size), Image.Resampling.NEAREST)
+
+
+def render_png(offering: ClassOffering, fmt: InstagramFormat, *, code: DiscountCode | None = None) -> bytes:
+    """PNG bytes of ``offering`` in the ``fmt`` frame, exactly ``LAYOUTS[fmt].size``; ``code`` draws the Discount QR version."""
     layout = LAYOUTS[fmt]
     width, height = layout.size
-    copy = instagram_copy(offering)
+    copy = instagram_copy(offering, code)
     canvas = Image.new("RGB", layout.size, NAVY)
     photo_box = (width, layout.photo_height)
     hero = _photo(offering, photo_box) or _placeholder(copy.initial, photo_box, layout.initial_size)
@@ -337,11 +364,17 @@ def render_png(offering: ClassOffering, fmt: InstagramFormat) -> bytes:
     draw.rectangle((0, layout.photo_height, width, layout.photo_height + GOLD_RULE - 1), fill=GOLD)
 
     # The footer sits on the bottom of the safe area; the body gets whatever is left above it.
-    text_width = width - 2 * layout.margin
+    # A Discount QR picture's QR stands at the footer's right, and the footer's text beside it.
+    qr_room = layout.qr_size + QR_GAP if copy.qr_link else 0
+    text_width = width - 2 * layout.margin - qr_room
     brand = fit_text(BRAND, Face.DISPLAY, text_width, 1, layout.brand_size, layout.brand_size)
     address = fit_text(copy.address, Face.TEXT, text_width, 2, layout.address_size, round(layout.address_size * 0.8))
-    footer_top = layout.footer_bottom - brand.height - address.height
-    _draw_lines(draw, address, layout.margin, _draw_lines(draw, brand, layout.margin, footer_top, GOLD), MIST)
+    text_top = layout.footer_bottom - brand.height - address.height
+    _draw_lines(draw, address, layout.margin, _draw_lines(draw, brand, layout.margin, text_top, GOLD), MIST)
+    footer_top = text_top
+    if copy.qr_link:
+        footer_top = min(text_top, layout.footer_bottom - layout.qr_size)
+        canvas.paste(_qr(copy.qr_link, layout.qr_size), (width - layout.margin - layout.qr_size, footer_top))
 
     y = layout.content_top
     for text, fill, gap in _fit_body(copy, layout, footer_top - FOOTER_GAP - layout.content_top):
@@ -352,6 +385,7 @@ def render_png(offering: ClassOffering, fmt: InstagramFormat) -> bytes:
     return out.getvalue()
 
 
-def filename(offering: ClassOffering, fmt: InstagramFormat) -> str:
-    """The download's name: ``<slug>-instagram-story.png`` or ``<slug>-instagram-post.png``."""
-    return f"{offering.slug}-instagram-{fmt.value}.png"
+def filename(offering: ClassOffering, fmt: InstagramFormat, *, code: DiscountCode | None = None) -> str:
+    """The download's name: ``<slug>-instagram-story.png``, or ``<slug>-<CODE>-instagram-story.png`` for a code."""
+    stem = offering.slug if code is None else f"{offering.slug}-{code.code}"
+    return f"{stem}-instagram-{fmt.value}.png"

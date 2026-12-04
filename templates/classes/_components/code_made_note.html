@@ -1,0 +1,16 @@
+{% load classes_tags %}
+{% comment %}
+After New Code saves a live code (#1452): one line over the list it lands on, offering a QR or
+flyer with it. Expects `code`; with `offering` (a class's Discount Codes tab) the link opens that
+class's Share & Print with the code picked, without it (the instructor's list) the code's QR &
+Flyer menu from `qr_menus` stands in. Styles: instructor-codes.css (.pl-code-made).
+{% endcomment %}
+<div class="pl-code-made" data-code-made role="status">
+  <span class="pl-code-made__text"><strong>{{ code.code }}</strong> is live.</span>
+  {% if offering %}
+  <a class="hub-btn hub-btn--sm hub-btn--primary" href="{{ offering|share_print_path:code }}" data-code-made-link>Make a QR or flyer with it</a>
+  {% else %}
+  <span class="pl-code-made__text">Make a QR or flyer with it:</span>
+  {% qr_flyer_menu code qr_menus "made" %}
+  {% endif %}
+</div>

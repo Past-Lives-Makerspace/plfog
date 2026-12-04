@@ -1077,6 +1077,10 @@ class ClassOfferingQuerySet(models.QuerySet["ClassOffering"]):
             )
         )
 
+    def still_running(self) -> "ClassOfferingQuerySet":
+        """Published classes that have not ended: the ones a QR or flyer can still sell (#1452)."""
+        return self.filter(status=ClassOffering.Status.PUBLISHED).exclude(pk__in=self.completed().values("pk"))
+
     def cancelled(self) -> "ClassOfferingQuerySet":
         return self.filter(status=ClassOffering.Status.CANCELLED)
 
@@ -2202,6 +2206,40 @@ class ClassOffering(HeroCropMixin, models.Model):
         from membership.qr import qr_png_bytes as render_png
 
         return render_png(self.qr_url)
+
+    def share_discount_codes(self) -> "DiscountCodeQuerySet":
+        """The codes Share & Print may put in a QR (#1452): this class's own and its instructors', live.
+
+        Site wide codes are left off: they work on every class, so a flyer has no reason to carry one.
+        """
+        return DiscountCode.objects.scoped_to(self).live().order_by("code")
+
+    def share_link(self, code: "DiscountCode | None" = None) -> str:
+        """The link Share & Print's QR encodes: :attr:`qr_url`, carrying ``code`` when one is picked (#1452).
+
+        The class page hands ``?discount_code=`` to Register, which only fills its code box with it;
+        Register's own validation still decides the price.
+        """
+        if code is None:
+            return self.qr_url
+        from urllib.parse import urlencode
+
+        return f"{self.qr_url}?{urlencode({'discount_code': code.code})}"
+
+    def share_print_path(self, code: "DiscountCode") -> str:
+        """This class's Share & Print with ``code`` already picked (#1452): the Discount Codes pages' QR & Flyer.
+
+        The composer lands on its last step, where the card sits; the live class page ignores
+        ``step``. The page checks the code again, so a stale link opens the plain card.
+        """
+        from urllib.parse import urlencode
+
+        from django.urls import reverse
+
+        from classes.composer import STEP_COUNT
+
+        query = urlencode({"step": STEP_COUNT, "qr_code": code.code})
+        return f"{reverse('classes:teach_class_edit', args=[self.pk])}?{query}#share-print"
 
     @property
     def marketing_unlocked(self) -> bool:
@@ -5960,6 +5998,30 @@ class DiscountCodeQuerySet(models.QuerySet["DiscountCode"]):
         redemption, as :meth:`site_wide_live` explains.
         """
         return self.filter(is_active=True, is_approved=True)
+
+    def runs_each_works_on(self, runs: "Iterable[ClassOffering]") -> dict[int, list["ClassOffering"]]:
+        """:meth:`scoped_to` turned around, in bulk (#1452): for each live code here, which of ``runs`` it is aimed at.
+
+        Keyed by the code's pk, in ``runs``' order. A site wide code (:meth:`everywhere`) or one
+        that is not :meth:`live` has no entry, as it is nobody's to hand out on a QR; an empty
+        list is a code aimed at none of ``runs``. The scope is :meth:`scoped_to`'s: the class's
+        own codes and its instructors'. Two queries, whatever the number of codes or runs.
+        """
+        runs = list(runs)
+        codes = list(self.live().exclude(pk__in=self.model.objects.everywhere().values("pk")))
+        taught: dict[int, set[int]] = {}
+        for member_id, offering_id in ClassInstructor.objects.filter(
+            class_offering__in=[run.pk for run in runs]
+        ).values_list("member_id", "class_offering_id"):
+            taught.setdefault(member_id, set()).add(offering_id)
+        return {
+            code.pk: [
+                run
+                for run in runs
+                if run.pk == code.class_offering_id or run.pk in taught.get(code.instructor_id or 0, set())
+            ]
+            for code in codes
+        }
 
     def listed_for_instructor(self, member: "Member") -> "DiscountCodeQuerySet":
         """The codes an instructor's Discount Codes tab lists as working on their classes (#1065).

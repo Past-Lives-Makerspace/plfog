@@ -153,14 +153,18 @@ def describe_an_instructor_making_a_code():
         resp = _post(
             client, {"code": "TABCODE", "applies_to": str(offering.pk), "discount_pct": "10"}, f"?class={offering.pk}"
         )
-        assert resp.url == reverse("classes:teach_class_discount_codes", kwargs={"pk": offering.pk})
+        made = DiscountCode.objects.get(code="TABCODE")
+        assert (
+            resp.url == reverse("classes:teach_class_discount_codes", kwargs={"pk": offering.pk}) + f"?made={made.pk}"
+        )
 
     def it_goes_back_to_the_codes_page_without_a_class(client: Client) -> None:
         user, teacher = _teacher()
         offering = _class(teacher)
         client.force_login(user)
         resp = _post(client, {"code": "PAGECODE", "applies_to": str(offering.pk), "discount_pct": "10"})
-        assert resp.url == reverse(CODES)
+        made = DiscountCode.objects.get(code="PAGECODE")
+        assert resp.url == f"{reverse(CODES)}?made={made.pk}"
 
 
 def describe_the_scope_probes():
