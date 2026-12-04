@@ -825,7 +825,7 @@ _GUIDANCE_LIST = (
             "Press Tours in the sidebar. If you don't give tours yet, it opens Give Tours.",
             "Read why giving tours is worth it, then press Start the Tutorial.",
             "Go through the five steps with Next. On the last one, press Become a Tour Guide.",
-            "You land on My Hours. Set the times you can give tours, and visitors can book you.",
+            "You land on Tours as a Limited Tour Guide: you see every tour and give tours to friends and family. An admin can make you a Full Tour Guide, whose hours visitors book.",
         ),
     ),
     Guidance(

@@ -2,6 +2,7 @@ bump = "minor"
 date = "2026-12-04"
 audience = ["members", "admins"]
 feature = "tours.give"
+target = "tours.start-tutorial"
 guidance = "shots"
 title = "Tour Guides come in two kinds: Limited and Full"
 changes = [
