@@ -1,6 +1,7 @@
 bump = "patch"
 audience = ["members", "admins"]
 date = "2026-12-04"
+feature = "social.team"
 title = "Content Calendar days show two slots, and a post shows its details on hover"
 changes = [
   "Each day on the Content Calendar is split into two slots, and a post's cover fills its slot.",

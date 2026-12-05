@@ -316,7 +316,9 @@ def describe_the_calendar_day_slots_and_hover_panel():
         content = signed_in(_plain()).get(CALENDAR, {"month": post.scheduled_for.strftime("%Y-%m")}).content.decode()
         day = content.split(f'data-social-day="{post.scheduled_for:%Y-%m-%d}"')[1].split("data-social-day=")[0]
         assert day.count("data-social-slot") == 1 and day.count("pl-social-month__slot") == 1
-        other = post.scheduled_for + datetime.timedelta(days=1)
+        # A neighbour in the same rendered week: the grid always shows whole weeks, so it is on the page.
+        step = -1 if post.scheduled_for.weekday() > 0 else 1
+        other = post.scheduled_for + datetime.timedelta(days=step)
         empty = content.split(f'data-social-day="{other:%Y-%m-%d}"')[1].split("data-social-day=")[0]
         assert empty.count("pl-social-month__slot") == 2
 
