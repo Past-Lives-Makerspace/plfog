@@ -600,17 +600,18 @@ def _message(title: str) -> Message:
 
 def describe_how_long_the_line_says_it_waited():
     @pytest.mark.parametrize(
-        ("waited", "said"),
+        ("waited", "said", "left"),
         [
-            (timedelta(minutes=20), "Requested 1 hour ago."),
-            (timedelta(hours=1), "Requested 1 hour ago."),
-            (timedelta(hours=18), "Requested 18 hours ago."),
-            (timedelta(hours=47, minutes=59), "Requested 47 hours ago."),
-            (timedelta(hours=48), "Requested 2 days ago."),
-            (timedelta(days=3, hours=5), "Requested 3 days ago."),
+            (timedelta(minutes=20), "Requested 1 hour ago.", "in 2 days"),
+            (timedelta(hours=1), "Requested 1 hour ago.", "in 2 days"),
+            (timedelta(hours=18), "Requested 18 hours ago.", "in 2 days"),
+            (timedelta(hours=47, minutes=59), "Requested 47 hours ago.", "in 24 hours"),
+            (timedelta(hours=48), "Requested 2 days ago.", "in 24 hours"),
+            # Past its deadline and not yet swept: the sweep declines it within 15 minutes.
+            (timedelta(days=3, hours=5), "Requested 3 days ago.", "within the hour"),
         ],
     )
-    def it_counts_hours_then_days_from_48_hours_at_send_time(cx: Ceramics, waited: timedelta, said: str):
+    def it_counts_hours_then_days_from_48_hours_at_send_time(cx: Ceramics, waited: timedelta, said: str, left: str):
         booking = cx.request(days=6)
         morning = next_8am()
         _requested(booking, morning - waited)
@@ -618,7 +619,7 @@ def describe_how_long_the_line_says_it_waited():
         (line,) = _morning_lines(cx.lead, morning)
         assert line.strip() == (
             f"For {_spoken(booking.slot.starts_at)}. {said} Olive Quartzorient and Otto Quartzorient were asked"
-            " to respond."
+            f" to respond. Auto-declines {left}. Act now!"
         )
 
     def it_counts_again_on_the_next_morning(cx: Ceramics):
@@ -631,60 +632,115 @@ def describe_how_long_the_line_says_it_waited():
         assert "Requested 2 days ago." in _morning_lines(cx.lead, first + timedelta(days=2))[0]
 
 
-def describe_the_auto_decline_sentence():
-    def _held(cx: Ceramics, *, release_by: datetime | None, authorized_at: datetime) -> OrientationBooking:
-        # Eight days out: past the latest deadline below (8 AM Pacific six days out) at any hour of the run.
-        booking = cx.request(days=8)
+def describe_the_auto_decline_countdown():
+    """Every waiting line counts down to the request's auto-decline at send time (#1469)."""
+
+    def _hold(booking: OrientationBooking, *, release_by: datetime | None, authorized_at: datetime) -> None:
         OrientationBooking.objects.filter(pk=booking.pk).update(
             authorized_cents=15000, authorized_at=authorized_at, hold_release_by=release_by
         )
         booking.refresh_from_db()
-        return booking
 
-    def it_says_when_the_card_hold_auto_declines_before_the_slot(cx: Ceramics):
-        morning = next_8am()
-        release_by = morning + timedelta(days=2, hours=11, minutes=20)
-        booking = _held(cx, release_by=release_by, authorized_at=morning - timedelta(days=1))
-
-        (line,) = _morning_lines(cx.lead, morning)
-        assert line.strip().endswith(f"It auto-declines {_spoken(release_by)} if nobody confirms it.")
-        assert booking.auto_declines_at == release_by
-
-    def it_falls_back_to_six_days_after_the_hold_was_placed(cx: Ceramics):
-        morning = next_8am()
-        placed = morning - timedelta(days=1)
-        _held(cx, release_by=None, authorized_at=placed)
-
-        (line,) = _morning_lines(cx.lead, morning)
-        assert f"It auto-declines {_spoken(placed + timedelta(days=6))} if nobody confirms it." in line
-
-    def it_says_nothing_when_the_orientation_starts_first(cx: Ceramics):
-        morning = next_8am()
-        booking = _held(cx, release_by=morning + timedelta(days=30), authorized_at=morning)
-
-        (line,) = _morning_lines(cx.lead, morning)
-        assert "auto-declines" not in line
-        assert booking.auto_declines_at is not None
-
-    def it_says_nothing_for_a_free_request(cx: Ceramics):
+    @pytest.mark.parametrize(
+        ("left", "said"),
+        [
+            (timedelta(hours=14), "Auto-declines in 14 hours. Act now!"),
+            (timedelta(hours=1), "Auto-declines in 1 hour. Act now!"),
+            (timedelta(minutes=30), "Auto-declines within the hour. Act now!"),
+            (timedelta(hours=47, minutes=59), "Auto-declines in 47 hours. Act now!"),
+            (timedelta(hours=48), "Auto-declines in 2 days. Act now!"),
+        ],
+    )
+    def it_counts_hours_then_days_from_48_hours_to_72_hours_after_a_free_request(
+        cx: Ceramics, left: timedelta, said: str
+    ):
         booking = cx.request(days=6)
-
-        (line,) = _morning_lines(cx.lead, next_8am())
-        assert "auto-declines" not in line
-        assert booking.auto_declines_at is None
-
-    def it_says_nothing_once_the_hold_was_charged(cx: Ceramics):
         morning = next_8am()
-        booking = _held(cx, release_by=morning + timedelta(days=1), authorized_at=morning)
-        booking.amount_paid_cents = 15000
+        _requested(booking, morning - (OrientationBooking.UNANSWERED_WINDOW - left))
+
+        (line,) = _morning_lines(cx.lead, morning)
+        assert line.strip().endswith(f"were asked to respond. {said}")
+        booking.refresh_from_db()
+        assert booking.auto_declines_at == morning + left
+
+    def it_counts_down_to_the_start_when_the_orientation_starts_first(cx: Ceramics):
+        booking = cx.request(days=6)
+        morning = next_8am()
+        _requested(booking, morning - timedelta(hours=1))
+        OrientationSlot.objects.filter(pk=booking.slot_id).update(starts_at=morning + timedelta(hours=10))
+
+        (line,) = _morning_lines(cx.lead, morning)
+        assert line.strip().endswith("Auto-declines in 10 hours. Act now!")
+
+    def it_counts_down_to_a_card_hold_deadline_that_comes_first(cx: Ceramics):
+        booking = cx.request(days=6)
+        morning = next_8am()
+        _hold(booking, release_by=morning + timedelta(hours=20), authorized_at=morning - timedelta(hours=1))
+
+        (line,) = _morning_lines(cx.lead, morning)
+        assert line.strip().endswith("Auto-declines in 20 hours. Act now!")
+        assert booking.auto_declines_at == morning + timedelta(hours=20)
+
+    def it_counts_72_hours_from_when_a_paid_request_left_checkout(cx: Ceramics):
+        booking = cx.request(days=6)
+        morning = next_8am()
+        _requested(booking, morning - timedelta(hours=30))
+        _hold(booking, release_by=None, authorized_at=morning - timedelta(hours=2))
+
+        (line,) = _morning_lines(cx.lead, morning)
+        assert line.strip().endswith("Auto-declines in 2 days. Act now!")
+        assert booking.auto_declines_at == morning + timedelta(hours=70)
+
+    def it_counts_down_again_each_morning(cx: Ceramics):
+        booking = cx.request(days=6)
+        first = next_8am()
+        _requested(booking, first - timedelta(hours=1))
+
+        assert _morning_lines(cx.lead, first)[0].strip().endswith("Auto-declines in 2 days. Act now!")
+        assert (
+            _morning_lines(cx.lead, first + timedelta(days=1))[0]
+            .strip()
+            .endswith("Auto-declines in 47 hours. Act now!")
+        )
+        assert (
+            _morning_lines(cx.lead, first + timedelta(days=2))[0]
+            .strip()
+            .endswith("Auto-declines in 23 hours. Act now!")
+        )
+
+
+def describe_the_auto_decline_deadline():
+    def it_has_none_once_the_request_is_answered(cx: Ceramics):
+        booking = cx.request(days=6)
+        booking.status = OrientationBooking.Status.CONFIRMED
 
         assert booking.auto_declines_at is None
 
-    def it_has_no_deadline_for_a_hold_with_no_time_recorded(cx: Ceramics):
+    def it_drops_the_hold_deadline_once_the_hold_was_charged(cx: Ceramics):
+        booking = cx.request(days=6)
+        booking.authorized_cents = 15000
+        booking.authorized_at = booking.requested_at
+        booking.hold_release_by = booking.requested_at + timedelta(hours=5)
+        assert booking.auto_declines_at == booking.requested_at + timedelta(hours=5)
+
+        booking.amount_paid_cents = 15000
+        assert booking.hold_deadline is None
+        assert booking.auto_declines_at == booking.requested_at + OrientationBooking.UNANSWERED_WINDOW
+
+    def it_falls_back_to_six_days_after_a_hold_with_no_release_time(cx: Ceramics):
+        booking = cx.request(days=6)
+        booking.authorized_cents = 15000
+        booking.authorized_at = booking.requested_at
+
+        assert booking.hold_deadline == booking.requested_at + OrientationBooking.HOLD_CONFIRM_WINDOW
+        assert booking.auto_declines_at == booking.requested_at + OrientationBooking.UNANSWERED_WINDOW
+
+    def it_has_no_hold_deadline_for_a_hold_with_no_time_recorded(cx: Ceramics):
         booking = cx.request(days=6)
         booking.authorized_cents = 15000
 
-        assert booking.auto_declines_at is None
+        assert booking.hold_deadline is None
+        assert booking.auto_declines_at == booking.requested_at + OrientationBooking.UNANSWERED_WINDOW
 
 
 _MIGRATION = importlib.import_module("membership.migrations.0304_waiting_digest_lines_repeat")

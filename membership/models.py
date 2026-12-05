@@ -17686,6 +17686,9 @@ class OrientationBooking(models.Model):
     #: The last call when the card's deadline is under a day away: the request is declined this long
     #: before it instead, so a just-paid request is never declined by the next sweep for a day it never had.
     HOLD_LAST_CALL: ClassVar[timedelta] = timedelta(hours=1)
+    #: How long any request, free or paid, waits for an Orientor before it is declined (#1469),
+    #: unless its slot starts or its card hold runs out first.
+    UNANSWERED_WINDOW: ClassVar[timedelta] = timedelta(hours=72)
 
     @property
     def hold_is_open(self) -> bool:
@@ -17693,12 +17696,9 @@ class OrientationBooking(models.Model):
         return self.authorized_cents > 0 and self.amount_paid_cents == 0 and self.hold_released_at is None
 
     @property
-    def auto_declines_at(self) -> datetime_type | None:
-        """When the hold sweep declines this request if nobody confirms it (#1467), or ``None``.
-
-        The rule of :func:`membership.orientations.release_unconfirmed_holds`: ``hold_release_by``,
-        else :attr:`HOLD_CONFIRM_WINDOW` after the hold was placed. Only an open card hold has one.
-        """
+    def hold_deadline(self) -> datetime_type | None:
+        """When an open card hold must be released by: ``hold_release_by``, else :attr:`HOLD_CONFIRM_WINDOW`
+        after the hold was placed. ``None`` with no open hold, or a hold with no time recorded."""
         if not self.hold_is_open:
             return None
         if self.hold_release_by is not None:
@@ -17706,6 +17706,28 @@ class OrientationBooking(models.Model):
         if self.authorized_at is None:
             return None
         return self.authorized_at + self.HOLD_CONFIRM_WINDOW
+
+    @property
+    def unanswered_deadline(self) -> datetime_type:
+        """When this request is declined if nobody confirms it (#1469), whatever its status.
+
+        The earliest of :attr:`UNANSWERED_WINDOW` after it became a request (``authorized_at`` for
+        a card hold, which is when its checkout landed, else ``requested_at``), the slot's start,
+        and :attr:`hold_deadline`.
+        """
+        asked_at = self.authorized_at or self.requested_at
+        deadlines = [asked_at + self.UNANSWERED_WINDOW, self.slot.starts_at]
+        if self.hold_deadline is not None:
+            deadlines.append(self.hold_deadline)
+        return min(deadlines)
+
+    @property
+    def auto_declines_at(self) -> datetime_type | None:
+        """When :func:`membership.orientations.release_unconfirmed_holds` declines this request if nobody
+        confirms it (#1467, #1469): :attr:`unanswered_deadline` while it is requested, else ``None``."""
+        if self.status != self.Status.REQUESTED:
+            return None
+        return self.unanswered_deadline
 
     @property
     def hold_state(self) -> str:
