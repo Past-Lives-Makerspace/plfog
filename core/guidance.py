@@ -122,6 +122,8 @@ PAGE_NAMES = {
     "manage_activity": "Admin Tools › Activity Log",
     "polls:mine": "Polls",
     "social:submit": "Social Media › Submit Content",
+    "social:inbox": "Social Media › Inbox",
+    "social:settings": "Social Media › Settings",
     "tours:calendar": "Tours › Calendar",
     "tours:give": "Give Tours",
     "tours:past": "Tours › Past",
@@ -1044,6 +1046,10 @@ _GUIDANCE_LIST = (
     ),
     Guidance(
         key="social.team",
+        audiences=("members", "admins"),
+        requires="social-manager",
+        keywords=("instagram", "social media", "inbox", "content calendar", "schedule post", "boost", "archive"),
+        summary="Review what members sent in, schedule and boost posts, and keep the archive of what went out.",
         title="Social Media Team Tabs",
         url_name="social:inbox",
         steps=(
@@ -1054,6 +1060,10 @@ _GUIDANCE_LIST = (
     ),
     Guidance(
         key="social.settings",
+        audiences=("members", "admins"),
+        requires="social-manager",
+        keywords=("social media settings", "boost budget", "monthly budget", "posting rules", "instagram"),
+        summary="Set the monthly boost budget and read the rules every post is dated and boosted by.",
         title="Social Media Settings and Boost Budget",
         url_name="social:settings",
         steps=(
