@@ -1,0 +1,149 @@
+"""import_planned_posts puts ready-made posts on the Content Calendar by the rules (#1457).
+
+Dates are in 2030 so "a post whose day has passed goes up today" never fires: the specs see the
+rule's own plan, whatever day they run.
+"""
+
+from __future__ import annotations
+
+import datetime
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+from allauth.account.models import EmailAddress
+from django.core.management import call_command
+
+from membership.services.provisioning import provision_user_for_member
+from social import uploads
+from social.models import Submission
+from tests.membership.factories import MemberFactory
+
+pytestmark = pytest.mark.django_db
+
+D = datetime.date
+
+
+class _Bucket:
+    """Stands in for R2: remembers what was put, sends nothing."""
+
+    def __init__(self) -> None:
+        self.sizes: dict[str, int] = {}
+
+    @property
+    def keys(self) -> list[str]:
+        return list(self.sizes)
+
+    def put_object(self, **kwargs: Any) -> None:
+        self.sizes[kwargs["Key"]] = len(kwargs["Body"])
+
+    def head_object(self, **kwargs: Any) -> dict[str, int]:
+        return {"ContentLength": self.sizes[kwargs["Key"]]}
+
+
+@pytest.fixture
+def bucket(r2, monkeypatch) -> _Bucket:
+    fake = _Bucket()
+    monkeypatch.setattr(uploads, "client", lambda: fake)
+    return fake
+
+
+@pytest.fixture
+def poster():
+    member = MemberFactory()
+    provision_user_for_member(member)
+    member.refresh_from_db()
+    EmailAddress.objects.create(user=member.user, email="poster@pastlives.space", primary=False, verified=True)
+    return member
+
+
+def _run(tmp_path: Path, *posts: dict[str, Any]) -> None:
+    image = tmp_path / "slide.png"
+    image.write_bytes(b"\x89PNG fake")
+    for post in posts:
+        post.setdefault("files", [str(image)])
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps({"member": "poster@pastlives.space", "posts": list(posts)}))
+    call_command("import_planned_posts", str(manifest))
+
+
+def describe_import_planned_posts():
+    def it_stops_a_class_boost_when_registration_closes(tmp_path, bucket, poster):
+        # Wed Jan 16 2030, 6 PM, 48-hour cutoff: closes Mon Jan 14, 6 PM.
+        _run(
+            tmp_path,
+            {
+                "kind": "single",
+                "first_starts_on": "2030-01-16",
+                "registration_closes_at": "2030-01-14T18:00:00-08:00",
+                "caption": "Make a Cup!",
+            },
+        )
+        post = Submission.objects.get()
+        assert post.scheduled_for == D(2030, 1, 6)
+        assert (post.boost_starts_on, post.boost_ends_on) == (D(2030, 1, 6), D(2030, 1, 14))
+        assert post.boost_budget_cents == 9 * 150
+        assert post.plan_registration_closes_at is not None
+        assert len(bucket.keys) == 1
+
+    def it_posts_a_nearly_full_class_without_a_boost(tmp_path, bucket, poster):
+        _run(tmp_path, {"kind": "single", "first_starts_on": "2030-01-16", "open_seats": 1, "caption": "Sushi"})
+        post = Submission.objects.get()
+        assert post.status == Submission.Status.SCHEDULED
+        assert post.boost_budget_cents is None
+
+    def it_stops_the_catalog_when_the_months_last_class_closes(tmp_path, bucket, poster):
+        _run(
+            tmp_path,
+            {
+                "kind": "catalog",
+                "year": 2030,
+                "month": 1,
+                "registration_closes_at": "2030-01-17T22:00:00-08:00",
+                "caption": "January classes",
+            },
+        )
+        post = Submission.objects.get()
+        assert (post.scheduled_for, post.boost_ends_on) == (D(2029, 12, 25), D(2030, 1, 17))
+
+    def it_keeps_the_closing_time_when_a_manager_moves_the_post(tmp_path, bucket, poster):
+        _run(
+            tmp_path,
+            {
+                "kind": "single",
+                "first_starts_on": "2030-01-16",
+                "registration_closes_at": "2030-01-14T18:00:00-08:00",
+                "caption": "Make a Cup!",
+            },
+        )
+        post = Submission.objects.get()
+        post.reschedule(D(2030, 1, 10))
+        assert post.boost_ends_on == D(2030, 1, 14)
+
+    def it_skips_a_post_already_on_the_calendar(tmp_path, bucket, poster):
+        post = {"kind": "single", "first_starts_on": "2030-01-16", "caption": "Make a Cup!"}
+        _run(tmp_path, dict(post))
+        _run(tmp_path, dict(post))
+        assert Submission.objects.count() == 1
+
+    def it_refuses_a_member_it_cannot_find(tmp_path, bucket):
+        from django.core.management.base import CommandError
+
+        with pytest.raises(CommandError, match="No member"):
+            _run(tmp_path, {"kind": "single", "first_starts_on": "2030-01-16", "caption": "x"})
+
+    def it_refuses_a_kind_of_post_it_has_no_rule_for(tmp_path, bucket, poster):
+        from django.core.management.base import CommandError
+
+        with pytest.raises(CommandError, match="Unknown post kind"):
+            _run(tmp_path, {"kind": "event", "caption": "x"})
+
+    def it_keeps_a_nearly_full_class_unboosted_when_a_manager_moves_it(tmp_path, bucket, poster):
+        # Review of #1478: moving re-planned the boost for any post with a rule, so a drag boosted it.
+        _run(tmp_path, {"kind": "single", "first_starts_on": "2030-01-16", "open_seats": 1, "caption": "Sushi"})
+        post = Submission.objects.get()
+        post.reschedule(D(2030, 1, 8))
+        post.refresh_from_db()
+        assert post.scheduled_for == D(2030, 1, 8)
+        assert (post.boost_budget_cents, post.boost_starts_on, post.boost_ends_on) == (None, None, None)

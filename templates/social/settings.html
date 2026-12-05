@@ -1,0 +1,60 @@
+{% extends "hub/base.html" %}
+{% load static %}
+{% block title %}Social Media: Settings{% endblock %}
+{% block extra_head %}
+<link rel="stylesheet" href="{% static 'css/social.css' %}">
+{% endblock %}
+
+{% block content %}
+{% comment %}
+The Settings tab (#1457, social.team_views.settings), for Social Media Managers and admins: the monthly
+boost budget, which every kind of boost counts against and which a manager changes here, then every rule
+posts are dated and boosted by. The rules are built from social.schedule's own numbers, so this page
+says what the calendar does; changing one of them is a code change.
+
+Context: form (MonthlyBudgetForm), current (SocialSettings), this_month (team_views.Budget), today,
+rules ([schedule.Rule]), post_times ([(weekday, time)]), tab, tabs, instagram_handle.
+{% endcomment %}
+<div class="hub-card">
+    {% include "social/partials/_top.html" with description="The monthly boost budget, and the rules every post is dated and boosted by." new_key="social.settings" %}
+
+    <section class="pl-social-panel" data-social-budget>
+        <h2 class="pl-social-panel__title">Monthly Boost Budget</h2>
+        <p class="hub-text-muted pl-social-panel__lead">Every kind of boost counts against it: classes, catalogs, rescue posts, memberships, tours and events.</p>
+        <form method="post" class="pl-social-budget-form">
+            {% csrf_token %}
+            <label class="pl-form-label" for="id_monthly_budget">{{ form.monthly_budget.label }}
+                <input class="pl-input" type="number" id="id_monthly_budget" name="monthly_budget" step="1" min="0" inputmode="decimal" required value="{{ form.monthly_budget.value|default_if_none:'' }}">
+            </label>
+            <button type="submit" class="pl-btn pl-btn--primary pl-btn--sm" data-social-budget-save>Save</button>
+        </form>
+        <p class="pl-social-budget{% if this_month.over %} pl-social-budget--over{% endif %}" data-social-budget-this-month>
+            {{ today|date:"F" }}: {{ this_month.spent }} of {{ this_month.budget }} planned on the calendar,
+            {% if this_month.over %}{{ this_month.left }} over.{% else %}{{ this_month.left }} left.{% endif %}
+        </p>
+        {% if current.updated_by %}
+        <p class="hub-text-muted" data-social-budget-changed>Last changed by {{ current.updated_by.display_name }}, {{ current.updated_at|date:"M j, Y" }}.</p>
+        {% endif %}
+    </section>
+
+    <section class="pl-social-panel" data-social-rules>
+        <h2 class="pl-social-panel__title">Rules</h2>
+        <dl class="pl-social-rules">
+            {% for rule in rules %}
+            <dt>{{ rule.name }}</dt>
+            <dd data-social-rule>{{ rule.text }}</dd>
+            {% endfor %}
+        </dl>
+    </section>
+
+    <section class="pl-social-panel" data-social-post-times>
+        <h2 class="pl-social-panel__title">Best Time to Post</h2>
+        <p class="hub-text-muted pl-social-panel__lead">Pacific time, from Buffer's and Sprout Social's studies of Instagram engagement. Each calendar post defaults to its day's time.</p>
+        <table class="pl-social-times">
+            {% for day, time in post_times %}
+            <tr><th scope="row">{{ day }}</th><td>{{ time|time:"g:i A" }}</td></tr>
+            {% endfor %}
+        </table>
+    </section>
+</div>
+{% endblock %}

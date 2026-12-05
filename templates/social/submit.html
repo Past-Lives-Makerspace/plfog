@@ -145,7 +145,8 @@ instagram_handle (the header's row of tabs for the team, #1457 part 3).
     {% endif %}
 
     {% comment %}
-    My Submissions (#1457 part 3): the member's own, newest first, each with where it stands. Edit opens
+    My Submissions (#1457 part 3): the member's own, newest first, each with where it stands. A click on
+    its picture or words opens it in the same post popup as the Content Calendar. Edit opens
     social:edit_mine for anything not yet posted; a scheduled one's edit waits for the team, and the row
     says so while it waits. Nobody else's submissions, and no one else's requests, ever show here.
     {% endcomment %}
@@ -156,13 +157,13 @@ instagram_handle (the header's row of tabs for the team, #1457 part 3).
             {% for card in mine %}
             {% with submission=card.submission %}
             <li class="pl-social-list__row" data-social-mine-row="{{ submission.pk }}">
-                <span class="pl-social-thumb pl-social-thumb--sm">
+                <a href="{% url 'social:post' submission.pk %}" hx-boost="false" data-social-cal-open class="pl-social-thumb pl-social-thumb--sm">
                     {% if card.cover.url %}{% if card.cover.is_video %}<video src="{{ card.cover.url }}" muted playsinline preload="metadata"></video>{% else %}<img src="{{ card.cover.url }}" alt="" loading="lazy">{% endif %}{% endif %}
-                </span>
-                <div class="pl-social-list__text">
+                </a>
+                <a href="{% url 'social:post' submission.pk %}" hx-boost="false" data-social-cal-open data-social-mine-open class="pl-social-list__text pl-social-list__open">
                     <span class="pl-social-list__day" data-social-mine-status="{{ submission.status }}">{% if submission.status == "inbox" %}In review{% elif submission.status == "scheduled" %}Scheduled for {{ submission.scheduled_for|date:"l, M j" }}{% elif submission.status == "posted" %}Posted{% else %}Declined{% endif %}{% if submission.has_pending_change %} · <span class="pl-social-posted">Your change is waiting for approval</span>{% endif %}</span>
                     <span class="pl-social-list__caption">{{ submission.caption|truncatechars:110|default:"No caption" }} · sent {{ submission.created_at|date:"M j" }}</span>
-                </div>
+                </a>
                 {% if submission.status == "posted" %}
                 {% if submission.instagram_url %}<a href="{{ submission.instagram_url }}" target="_blank" rel="noopener" class="pl-btn pl-btn--ghost pl-btn--sm">View</a>{% endif %}
                 {% else %}
@@ -175,4 +176,5 @@ instagram_handle (the header's row of tabs for the team, #1457 part 3).
     </section>
     {% endif %}
 </div>
+<dialog class="pl-social-dialog" data-social-dialog aria-label="Post"><div data-social-dialog-body></div></dialog>
 {% endblock %}

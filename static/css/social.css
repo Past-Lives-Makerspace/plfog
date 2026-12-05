@@ -775,3 +775,91 @@
 .pl-social-boost-grid .pl-input {
     margin-top: 0.25rem;
 }
+
+/* The Content Calendar's post popup (static/js/social_calendar.js). */
+.pl-social-dialog {
+    position: fixed;
+    inset: 0;
+    margin: auto;
+    width: min(760px, calc(100vw - 2rem));
+    max-height: calc(100vh - 3rem);
+    padding: 0;
+    border: 1px solid var(--hub-border);
+    border-radius: 10px;
+    background: var(--hub-card-bg, var(--hub-surface));
+    color: var(--hub-text);
+    overflow: auto;
+}
+
+.pl-social-dialog::backdrop {
+    background: rgba(0, 0, 0, 0.55);
+}
+
+.pl-social-dialog__loading {
+    padding: 2rem;
+    text-align: center;
+    color: var(--hub-text-muted);
+}
+
+.pl-social-popup {
+    padding: 0.75rem 1.25rem 1.25rem;
+}
+
+.pl-social-popup__head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 0.5rem;
+}
+
+.pl-social-popup__full {
+    font-size: 0.8125rem;
+}
+
+.pl-social-popup__close {
+    border: 0;
+    background: none;
+    color: var(--hub-text-muted);
+    font-size: 1.75rem;
+    line-height: 1;
+    cursor: pointer;
+}
+
+/* The post time and its (recommended) mark. */
+.pl-social-recommended,
+.pl-social-time__hint {
+    color: var(--hub-text-muted);
+    font-size: 0.875em;
+}
+
+.pl-social-time {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.75rem;
+    margin: 0.5rem 0 1rem;
+}
+
+.pl-social-time__input {
+    width: auto;
+}
+
+/* The time under a calendar thumbnail. */
+.pl-social-thumb__time {
+    display: block;
+    font-size: 0.6875rem;
+    color: var(--hub-text-muted);
+}
+
+/* Settings tab and the calendar's budget line (#1457) */
+.pl-social-budget { margin: 0.5rem 0 1rem; font-weight: 600; }
+.pl-social-budget--over { color: var(--color-error); }
+.pl-social-budget-form { display: flex; gap: 0.75rem; align-items: flex-end; flex-wrap: wrap; margin: 0.75rem 0; }
+.pl-social-budget-form .pl-input { max-width: 10rem; }
+.pl-social-rules dt { font-weight: 700; margin-top: 0.75rem; }
+.pl-social-rules dd { margin: 0.15rem 0 0; }
+.pl-social-times th { text-align: left; padding: 0.2rem 1.5rem 0.2rem 0; font-weight: 600; }
+
+/* A list row's words open the post popup (Content Calendar list, My Submissions) */
+a.pl-social-list__open { color: inherit; text-decoration: none; cursor: pointer; }
+a.pl-social-list__open:hover .pl-social-list__caption { text-decoration: underline; }

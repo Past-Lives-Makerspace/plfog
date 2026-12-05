@@ -8,6 +8,8 @@ Who sees what:
   A member opens a calendar post's page (scheduled or posted), downloads its files and copies its
   caption, so they can print a post or a flyer; never a button that changes anything, and never a
   word about boosting. Inbox and Declined posts, and their files, stay the team's.
+- Settings: Social Media Managers and admins. The rules posts are dated and boosted by, and the
+  monthly boost budget, the one number the team changes there.
 - Archive: the team and Archive Viewers (:func:`hub.view_as.social_archive_access_required`), who
   open and download posted posts only.
 
@@ -20,6 +22,7 @@ from __future__ import annotations
 import datetime
 import tempfile
 from collections import OrderedDict
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from django.contrib import messages
@@ -43,8 +46,24 @@ from hub.view_as import (
 from social import instagram_limits, uploads
 from social.cards import cards_for
 from social.content_calendar import WEEKDAY_HEADERS, Month
-from social.forms import BoostForm, CaptionForm, DeclineChangeForm, MarkPostedForm, ScheduleForm
-from social.models import Asset, ChangeRequestStatusError, Submission, SubmissionChange, SubmissionStatusError
+from social.forms import (
+    BoostForm,
+    CaptionForm,
+    DeclineChangeForm,
+    MarkPostedForm,
+    MonthlyBudgetForm,
+    PostTimeForm,
+    ScheduleForm,
+)
+from social.schedule import post_times, rules
+from social.models import (
+    Asset,
+    ChangeRequestStatusError,
+    SocialSettings,
+    Submission,
+    SubmissionChange,
+    SubmissionStatusError,
+)
 from social.tabs import social_tabs
 
 if TYPE_CHECKING:
@@ -75,13 +94,15 @@ def _first_error(form: Form) -> str:
 
 def _visible(request: HttpRequest) -> Any:
     """The posts this viewer may open and download from: every complete one for the team; the
-    calendar's (scheduled and posted) for a member; posted ones for an Archive Viewer. Inbox and
-    Declined files stay the team's."""
+    calendar's (scheduled and posted) for a member, plus their own at any stage, so My Submissions
+    opens in the popup too; posted ones for an Archive Viewer. Anyone else's Inbox and Declined
+    files stay the team's."""
     if has_social_manager_access(request):
         return Submission.objects.complete()
+    own = Submission.objects.complete().filter(submitted_by=getattr(request.user, "member", None))
     if has_social_calendar_access(request):
-        return Submission.objects.on_calendar()
-    return Submission.objects.complete().filter(status=Submission.Status.POSTED)
+        return Submission.objects.on_calendar() | own
+    return Submission.objects.complete().filter(status=Submission.Status.POSTED) | own
 
 
 @social_manager_required
@@ -138,6 +159,71 @@ def content_calendar(request: HttpRequest) -> HttpResponse:
             "today": today,
             "this_month": Month.parse(None, today),
             "can_manage": has_social_manager_access(request),
+            "budget": _budget(month.first) if has_social_manager_access(request) else None,
+        },
+    )
+
+
+@dataclass(frozen=True)
+class Budget:
+    """A month's boost spend on the calendar against the monthly budget, for the team."""
+
+    spent_cents: int
+    budget_cents: int
+
+    @property
+    def over(self) -> bool:
+        return self.spent_cents > self.budget_cents
+
+    @property
+    def spent(self) -> str:
+        return f"${self.spent_cents / 100:,.2f}"
+
+    @property
+    def budget(self) -> str:
+        return f"${self.budget_cents / 100:,.2f}"
+
+    @property
+    def left(self) -> str:
+        return f"${abs(self.budget_cents - self.spent_cents) / 100:,.2f}"
+
+
+def _budget(first: datetime.date) -> Budget:
+    """The month starting ``first``: what the calendar's boosts spend in it, and the budget."""
+    return Budget(
+        Submission.objects.boost_spend_in_month(first.year, first.month),
+        SocialSettings.current().monthly_boost_budget_cents,
+    )
+
+
+@social_manager_required
+def settings(request: HttpRequest) -> HttpResponse:
+    """The Settings tab: the monthly boost budget, which a manager changes here, and every rule
+    posts are dated and boosted by (``social.schedule``), shown from the numbers the calendar uses."""
+    current = SocialSettings.current()
+    if request.method == "POST":
+        form = MonthlyBudgetForm(request.POST)
+        if form.is_valid():
+            current.set_monthly_boost_budget(form.cents, by=_member(request))
+            messages.success(request, f"Monthly boost budget set to ${form.cents / 100:,.2f}.")
+            return redirect("social:settings")
+        messages.error(request, _first_error(form))
+    else:
+        cents = current.monthly_boost_budget_cents
+        # Whole dollars show as 400, not 400.0; a budget with cents keeps them.
+        form = MonthlyBudgetForm(initial={"monthly_budget": cents // 100 if cents % 100 == 0 else cents / 100})
+    today = timezone.localdate()
+    return render(
+        request,
+        "social/settings.html",
+        {
+            **social_tabs(request, "settings"),
+            "form": form,
+            "current": current,
+            "this_month": _budget(today.replace(day=1)),
+            "today": today,
+            "rules": rules(),
+            "post_times": post_times(),
         },
     )
 
@@ -162,8 +248,8 @@ def post(request: HttpRequest, pk: int) -> HttpResponse:
     """One post, built for the person sharing it by hand: its files to download in carousel order,
     Copy Caption, and for the team Reschedule, Unschedule, Boost and Mark as Posted.
 
-    A member may open a post on the calendar (scheduled or posted), an Archive Viewer a posted one;
-    any other is a 404 to them. Both download its files and copy its caption, so a member can print
+    A member may open a post on the calendar (scheduled or posted) and their own at any stage, an
+    Archive Viewer a posted one; any other is a 404 to them. Both download its files and copy its caption, so a member can print
     a post or a flyer; neither sees a control that changes anything, nor a word about boosting.
     """
     submission = get_object_or_404(_visible(request).for_cards(), pk=pk)
@@ -178,11 +264,20 @@ def post(request: HttpRequest, pk: int) -> HttpResponse:
         tab = "archive"
     else:
         tab = "calendar"
+    # ?popup=1 is the post popup, opened from the Content Calendar or My Submissions: the same post,
+    # without the page around it, and every form sends you back to the page you opened it from (?return=).
+    popup = request.GET.get("popup") == "1"
+    return_to = request.GET.get("return", "")
+    if not (popup and return_to and url_has_allowed_host_and_scheme(return_to, allowed_hosts={request.get_host()})):
+        return_to = request.path
     return render(
         request,
-        "social/post.html",
+        "social/post_popup.html" if popup else "social/post.html",
         {
             **social_tabs(request, tab),
+            "popup": popup,
+            "return_to": return_to,
+            "time_form": (PostTimeForm(initial={"at": submission.post_time}) if manager and scheduled else None),
             "card": card,
             "share": _share_config(submission) if on_calendar else None,
             "submission": submission,
@@ -384,13 +479,32 @@ def edit_caption(request: HttpRequest, pk: int) -> HttpResponse:
 
 @require_POST
 @social_manager_required
+def set_time(request: HttpRequest, pk: int) -> HttpResponse:
+    """Choose the time a scheduled post goes out; an empty time, or the recommended one, means recommended."""
+    form = PostTimeForm(request.POST)
+    here = reverse("social:post", kwargs={"pk": pk})
+    if not form.is_valid():
+        messages.error(request, _first_error(form))
+        return _back(request, here)
+    at: datetime.time | None = form.cleaned_data["at"]
+    return _move(
+        request,
+        pk,
+        here,
+        lambda submission: submission.set_post_time(at),
+        f"Posting at {at:%-I:%M %p}." if at else "Posting at the recommended time.",
+    )
+
+
+@require_POST
+@social_manager_required
 def mark_posted(request: HttpRequest, pk: int) -> HttpResponse:
     """Record that a scheduled post went out on Instagram, with the link to it. It moves to the Archive."""
     form = MarkPostedForm(request.POST)
     here = reverse("social:post", kwargs={"pk": pk})
     if not form.is_valid():
         messages.error(request, _first_error(form))
-        return HttpResponseRedirect(here)
+        return _back(request, here)
     return _move(
         request,
         pk,
@@ -412,7 +526,7 @@ def approve_change(request: HttpRequest, pk: int) -> HttpResponse:
         messages.error(request, str(error))
     else:
         messages.success(request, "Change approved. The post now shows it.")
-    return HttpResponseRedirect(here)
+    return _back(request, here)
 
 
 @require_POST
@@ -424,11 +538,11 @@ def decline_change(request: HttpRequest, pk: int) -> HttpResponse:
     form = DeclineChangeForm(request.POST)
     if not form.is_valid():
         messages.error(request, _first_error(form))
-        return HttpResponseRedirect(here)
+        return _back(request, here)
     try:
         change.decline(by=_member(request), note=form.cleaned_data["note"])
     except ChangeRequestStatusError as error:
         messages.error(request, str(error))
     else:
         messages.success(request, "Change declined. The post stays as it was.")
-    return HttpResponseRedirect(here)
+    return _back(request, here)

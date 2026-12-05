@@ -42,7 +42,7 @@ The issue (#1457) is the full design; it ships in parts.
   one tab gets no row.
 - **Permissions:** `AdminCapability.Capability.SOCIAL_MEDIA_MANAGER` and `SOCIAL_ARCHIVE_VIEWER`
   (DESCRIPTIONS, GUIDES linking the Inbox and Archive, `SetupPermission`, `hub.forms.MemberCapabilitiesForm`,
-  membership 0304). No Get Set Up card, Discord role or notification yet. Gates in `hub.view_as`:
+  membership 0306). No Get Set Up card, Discord role or notification yet. Gates in `hub.view_as`:
   `social_manager_required`, `social_archive_access_required`, `social_calendar_access_required`,
   `social_post_access_required`, all passing admins by the actual role.
 - **Status** (`Submission.Status`): Inbox, Scheduled, Posted, Declined. Library was folded away: nothing
