@@ -226,3 +226,11 @@ def describe_Submission_post_time():
 
         with pytest.raises(SubmissionStatusError):
             SubmissionFactory().set_post_time(datetime.time(9, 0))
+
+
+def describe_Submission_headline():
+    def it_is_the_captions_first_line_with_words_on_it():
+        assert SubmissionFactory.build(caption="\n  Glaze night  \nBring an apron.").headline == "Glaze night"
+
+    def it_is_empty_without_a_caption():
+        assert SubmissionFactory.build(caption="").headline == ""
