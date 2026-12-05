@@ -13,8 +13,8 @@ its boost on its post page.
   registration is open past noon (``last_boost_day``). Each class sets its own cutoff (48, 36 or 24
   hours, or none), so the post carries the real closing time; a class with no cutoff takes
   sign-ups to the start and is boosted to the day before it.
-- A class with fewer than ``MIN_OPEN_SEATS_TO_BOOST`` seats left is still posted, but not boosted:
-  the money would buy reach for a class that can barely take anyone (``worth_boosting``).
+- Every class with a seat left is boosted, down to the last one: one or two sign-ups can be what
+  makes a class run (Morlock, 2026-12-05). Only a full class is posted unboosted (``worth_boosting``).
 - The monthly catalog goes up ``CATALOG_LEAD_DAYS`` before the 1st and is boosted at
   ``CATALOG_BOOST_CENTS_PER_DAY`` until the month's last class worth boosting closes registration,
   and never past the day before the next month's catalog goes up, so two catalogs never compete.
@@ -42,11 +42,19 @@ CATALOG_LEAD_DAYS = 7
 #: (Morlock left this open; $2.00 a day, about $76 for a 31-day month with its week of lead).
 CATALOG_BOOST_CENTS_PER_DAY = 200
 
+#: The most posts one day holds; the Content Calendar draws this many slots a day (Morlock, 2026-12-05).
+MAX_POSTS_PER_DAY = 2
+
+#: How many days later a planned post may go to get a day to itself, before it shares its own day.
+#: Short, because a later post has fewer days to sell the class.
+SHARE_LOOK_AHEAD_DAYS = 2
+
 #: Registration closing before noon leaves too little of that day to be worth paying for.
 BOOST_LAST_DAY_CUTOFF = datetime.time(12, 0)
 
-#: Fewer seats than this left: post it, don't boost it (Morlock, 2026-12-04: Sushi with one seat left).
-MIN_OPEN_SEATS_TO_BOOST = 2
+#: Fewer seats than this left: post it, don't boost it. Was 2 (2026-12-04: Sushi with one seat left);
+#: Morlock reversed it 2026-12-05, since the last seats can make a class, so only a full class goes unboosted.
+MIN_OPEN_SEATS_TO_BOOST = 1
 
 
 @dataclass(frozen=True)
@@ -235,8 +243,9 @@ def rules() -> list[Rule]:
             "before, or none); a class with no cutoff is boosted until the day before it starts.",
         ),
         Rule(
-            "Nearly full classes",
-            f"A class with fewer than {MIN_OPEN_SEATS_TO_BOOST} seats left is posted but not boosted.",
+            "Full classes",
+            "A class is boosted while it has a seat left, down to the last seats: one or two sign-ups can be "
+            "what makes a class run. A full class is still posted, to show it filled, but not boosted.",
         ),
         Rule(
             "The monthly catalog",
@@ -245,9 +254,11 @@ def rules() -> list[Rule]:
             "next month's catalog goes up.",
         ),
         Rule(
-            "One post a day",
-            "Start no more than one new post a day. Two posts on one day compete for the same followers' feeds, "
-            "and two boosts aimed at the same audience bid against each other.",
+            "One post a day, two at most",
+            "One post a day is the aim. A day may hold a second when it has to, and the calendar refuses a third. "
+            "Two posts on one day compete for the same followers' feeds, and two boosts aimed at the same "
+            "audience bid against each other, so a shared day should pair posts that won't compete: not two "
+            "boosted classes for the same crowd.",
         ),
         Rule(
             "The monthly budget",

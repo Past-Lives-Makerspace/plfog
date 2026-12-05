@@ -220,17 +220,20 @@ class DeclineChangeForm(forms.Form):
 
 
 class MarkPostedForm(forms.Form):
-    """The link to the live post, which Mark as Posted requires."""
+    """Mark as Posted: a tick, with the link to the live post optional (Morlock, 2026-12-05)."""
 
     instagram_url = forms.CharField(
         label="Instagram Post Link",
+        required=False,
         max_length=200,
         widget=forms.URLInput(attrs={"placeholder": "https://www.instagram.com/p/…", "autocomplete": "off"}),
         error_messages={"required": "Paste the link to the post on Instagram."},
     )
 
     def clean_instagram_url(self) -> str:
-        """The link, held to a post on instagram.com (:func:`social.models.check_instagram_url`)."""
+        """The link, held to a post on instagram.com (:func:`social.models.check_instagram_url`); blank is fine."""
+        if not self.cleaned_data["instagram_url"].strip():
+            return ""
         try:
             return check_instagram_url(self.cleaned_data["instagram_url"])
         except InstagramUrlError as error:

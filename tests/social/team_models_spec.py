@@ -17,6 +17,7 @@ from social.instagram_limits import InstagramLimitError
 from social.models import (
     Asset,
     BoostError,
+    DayFullError,
     ChangeRequestStatusError,
     FileOrderError,
     InstagramUrlError,
@@ -338,3 +339,64 @@ def describe_SubmissionChange():
         post, change, ids = _proposed(files=3)
         Asset.objects.filter(pk=ids[0]).delete()
         assert [asset.pk for asset in change.proposed_assets] == [ids[2], ids[1]]
+
+
+def describe_two_posts_a_day():
+    """A day holds two posts at most (Morlock, 2026-12-05): the calendar draws two slots a day."""
+
+    def _fill(day: datetime.date) -> None:
+        make_post(status=S.SCHEDULED, scheduled_for=day)
+        make_post(status=S.POSTED, scheduled_for=day)
+
+    def it_refuses_to_schedule_a_third_post_on_a_day():
+        _fill(DAY)
+        post = make_post()
+        with pytest.raises(DayFullError, match="already has two posts"):
+            post.schedule(DAY, by=_member())
+        post.refresh_from_db()
+        assert (post.status, post.scheduled_for) == (S.INBOX, None)
+
+    def it_refuses_to_move_a_post_onto_a_full_day():
+        _fill(DAY)
+        post = make_post(status=S.SCHEDULED, scheduled_for=DAY + datetime.timedelta(days=1))
+        with pytest.raises(DayFullError):
+            post.reschedule(DAY)
+
+    def it_lets_a_post_stay_on_its_own_full_day_and_ignores_declined_and_deleted_ones():
+        make_post(status=S.SCHEDULED, scheduled_for=DAY)
+        post = make_post(status=S.SCHEDULED, scheduled_for=DAY)
+        post.reschedule(DAY)
+        gone = make_post(status=S.SCHEDULED, scheduled_for=DAY + datetime.timedelta(days=1))
+        gone.delete_softly()
+        make_post(status=S.DECLINED, scheduled_for=DAY + datetime.timedelta(days=1))
+        make_post(status=S.SCHEDULED, scheduled_for=DAY + datetime.timedelta(days=1))
+        make_post().schedule(DAY + datetime.timedelta(days=1), by=_member())
+
+    def it_finds_the_first_day_with_room():
+        _fill(DAY)
+        make_post(status=S.SCHEDULED, scheduled_for=DAY + datetime.timedelta(days=1))
+        assert Submission.first_open_day(DAY) == DAY + datetime.timedelta(days=1)
+        _fill(DAY + datetime.timedelta(days=1))
+        assert Submission.first_open_day(DAY) == DAY + datetime.timedelta(days=2)
+
+    def it_prefers_a_day_of_its_own_within_two_days_then_shares():
+        make_post(status=S.SCHEDULED, scheduled_for=DAY)
+        assert Submission.best_day(DAY) == DAY + datetime.timedelta(days=1)
+        make_post(status=S.SCHEDULED, scheduled_for=DAY + datetime.timedelta(days=1))
+        make_post(status=S.SCHEDULED, scheduled_for=DAY + datetime.timedelta(days=2))
+        assert Submission.best_day(DAY) == DAY
+
+
+def describe_the_posted_tick():
+    def it_marks_posted_without_a_link_and_unmarks_back_to_scheduled():
+        post, who = make_post(status=S.SCHEDULED, scheduled_for=DAY), _member()
+        post.mark_posted(by=who)
+        post.refresh_from_db()
+        assert (post.status, post.instagram_url, post.posted_by) == (S.POSTED, "", who)
+        post.unmark_posted()
+        post.refresh_from_db()
+        assert (post.status, post.posted_at, post.posted_by, post.instagram_url) == (S.SCHEDULED, None, None, "")
+
+    def it_only_unmarks_a_posted_post():
+        with pytest.raises(SubmissionStatusError):
+            make_post(status=S.SCHEDULED, scheduled_for=DAY).unmark_posted()

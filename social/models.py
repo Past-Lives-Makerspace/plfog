@@ -43,6 +43,10 @@ class SubmissionStatusError(ValueError):
     """
 
 
+class DayFullError(SubmissionStatusError):
+    """A post put on a day that already holds ``schedule.MAX_POSTS_PER_DAY`` posts."""
+
+
 class NotYourSubmissionError(PermissionError):
     """A member tried to edit a submission someone else sent in."""
 
@@ -343,6 +347,7 @@ class Submission(models.Model):
         """
         with transaction.atomic():
             self._lock_in(Submission.Status.INBOX, "scheduled")
+            self._check_room(day)
             self.status = Submission.Status.SCHEDULED
             self.scheduled_for = day
             self.post_at = None  # a post added to a day takes that day's recommended time
@@ -415,6 +420,7 @@ class Submission(models.Model):
         """
         with transaction.atomic():
             self._lock_in(Submission.Status.SCHEDULED, "rescheduled")
+            self._check_room(day)
             self.scheduled_for = day
             self.post_at = None  # moved to a new day: that day's recommended time, until someone changes it
             fields = ["scheduled_for", "post_at"]
@@ -441,14 +447,17 @@ class Submission(models.Model):
             self.scheduled_for = None
             self.save(update_fields=["status", "scheduled_for"])
 
-    def mark_posted(self, instagram_url: str, *, by: Member) -> None:
-        """Record that ``by`` shared a scheduled post to Instagram, at ``instagram_url``, now. It joins the Archive.
+    def mark_posted(self, instagram_url: str = "", *, by: Member) -> None:
+        """Record that ``by`` shared a scheduled post to Instagram now. It joins the Archive.
+
+        The link is optional: the calendar's Posted box is a tick, with no link to paste (Morlock,
+        2026-12-05). One given is still held to a post on Instagram.
 
         Raises:
-            InstagramUrlError: The link is not a post on Instagram.
+            InstagramUrlError: A link was given and it is not a post on Instagram.
             SubmissionStatusError: It is not scheduled.
         """
-        url = check_instagram_url(instagram_url)
+        url = check_instagram_url(instagram_url) if instagram_url.strip() else ""
         with transaction.atomic():
             self._lock_in(Submission.Status.SCHEDULED, "marked posted")
             self.status = Submission.Status.POSTED
@@ -457,6 +466,20 @@ class Submission(models.Model):
             self.instagram_url = url
             self.save(update_fields=["status", "posted_at", "posted_by", "instagram_url"])
             self._log("SOCIAL_POSTED", by, {"url": url})
+
+    def unmark_posted(self) -> None:
+        """Undo :meth:`mark_posted` (the Posted box unticked): back to scheduled on the same day.
+
+        Raises:
+            SubmissionStatusError: It is not posted.
+        """
+        with transaction.atomic():
+            self._lock_in(Submission.Status.POSTED, "unmarked")
+            self.status = Submission.Status.SCHEDULED
+            self.posted_at = None
+            self.posted_by = None
+            self.instagram_url = ""
+            self.save(update_fields=["status", "posted_at", "posted_by", "instagram_url"])
 
     def decline(self, *, by: Member) -> None:
         """Set an Inbox submission aside. Nothing is deleted, and :meth:`reopen` brings it back.
@@ -618,6 +641,41 @@ class Submission(models.Model):
             label = Submission.Status(current).label.lower()
             raise SubmissionStatusError(f"This post is {label} now, so it can't be {verb}. Reload to see it.")
         self.status = current
+
+    @classmethod
+    def posts_on(cls, day: datetime.date) -> models.QuerySet[Submission]:
+        """The posts holding a slot on ``day``: scheduled or posted, not deleted."""
+        return cls.objects.filter(scheduled_for=day, status__in=(Submission.Status.SCHEDULED, Submission.Status.POSTED))
+
+    @classmethod
+    def first_open_day(cls, day: datetime.date) -> datetime.date:
+        """``day``, or the first day after it with a slot free."""
+        while cls.posts_on(day).count() >= schedule.MAX_POSTS_PER_DAY:
+            day += datetime.timedelta(days=1)
+        return day
+
+    @classmethod
+    def best_day(cls, day: datetime.date) -> datetime.date:
+        """Where a planned post should go: one a day if a day of its own is near, two only when not.
+
+        ``day`` if it is empty, else the first empty day up to ``schedule.SHARE_LOOK_AHEAD_DAYS``
+        later, else the first day from ``day`` with a slot free (Morlock, 2026-12-05: "ideally only
+        one post per day, but you're allowed if you have to").
+        """
+        for ahead in range(schedule.SHARE_LOOK_AHEAD_DAYS + 1):
+            candidate = day + datetime.timedelta(days=ahead)
+            if not cls.posts_on(candidate).exists():
+                return candidate
+        return cls.first_open_day(day)
+
+    def _check_room(self, day: datetime.date) -> None:
+        """Refuse ``day`` when it already holds the most posts a day may, not counting this one.
+
+        Raises:
+            DayFullError: The day is full.
+        """
+        if self.posts_on(day).exclude(pk=self.pk).count() >= schedule.MAX_POSTS_PER_DAY:
+            raise DayFullError(f"{day:%A, %B} {day.day} already has two posts, the most a day holds. Pick another day.")
 
     def _log(self, kind_name: str, by: Member, payload: dict[str, Any]) -> None:
         """One activity feed row, of the ``SiteActivity.Kind`` called ``kind_name``, for a move by ``by``."""

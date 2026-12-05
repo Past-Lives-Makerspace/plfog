@@ -28,6 +28,7 @@ urlpatterns = [
     path("posts/<int:pk>/reopen/", team_views.reopen, name="reopen"),
     path("posts/<int:pk>/caption/", team_views.edit_caption, name="caption"),
     path("posts/<int:pk>/posted/", team_views.mark_posted, name="posted"),
+    path("posts/<int:pk>/unposted/", team_views.unmark_posted, name="unposted"),
     path("posts/<int:pk>/time/", team_views.set_time, name="time"),
     path("changes/<int:pk>/approve/", team_views.approve_change, name="approve_change"),
     path("changes/<int:pk>/decline/", team_views.decline_change, name="decline_change"),

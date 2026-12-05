@@ -1,6 +1,7 @@
 """Put ready-made posts on the Content Calendar, dated and boosted by the rules (#1457).
 
     python manage.py import_planned_posts manifest.json
+    python manage.py import_planned_posts manifest.json --update   # refresh captions and slides in place
 
 The manifest names the member the posts are filed under and lists the posts::
 
@@ -13,7 +14,7 @@ The manifest names the member the posts are filed under and lists the posts::
 
 ``registration_closes_at`` (optional, ISO with its offset) stops the boost when sign-ups close: for
 a single class, its last run's; for a catalog, the month's last class worth boosting. A single
-class with ``open_seats`` under ``schedule.MIN_OPEN_SEATS_TO_BOOST`` is put on the calendar unboosted.
+full class (``open_seats`` 0) is put on the calendar unboosted.
 
 Each post's files go to the private bucket in order, then the post is scheduled for the day
 ``social.schedule`` gives and boosted for the days and budget it gives. A post whose caption is
@@ -40,6 +41,11 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser: CommandParser) -> None:
         parser.add_argument("manifest", type=Path, help="The JSON manifest of posts.")
+        parser.add_argument(
+            "--update",
+            action="store_true",
+            help="Refresh posts already on the calendar (caption and slide files) instead of adding new ones.",
+        )
 
     def handle(self, *args: Any, **options: Any) -> None:
         from membership.models import Member
@@ -49,7 +55,48 @@ class Command(BaseCommand):
         if member is None:
             raise CommandError(f"No member with the email {manifest['member']}.")
         for post in manifest["posts"]:
-            self._import(post, member)
+            if options["update"]:
+                self._update(post)
+            else:
+                self._import(post, member)
+
+    def _update(self, post: dict[str, Any]) -> None:
+        """Give the post already on the calendar this manifest's caption and slides.
+
+        A catalog is matched by its month; a class by its first slide's file name, which comes from the
+        class's catalog title and so stays the same when the post's title changes (two classes can start
+        the same day). A posted post is left alone: it is already on Instagram. Each slide's new bytes go
+        to the same stored file, so nothing else about the post changes.
+        """
+        paths = [Path(p) for p in post["files"]]
+        candidates = Submission.objects.exclude(status=Submission.Status.DECLINED).filter(plan_kind=post["kind"])
+        if post["kind"] == Submission.PlanKind.CATALOG:
+            candidates = candidates.filter(plan_month=datetime.date(post["year"], post["month"], 1))
+        else:
+            candidates = candidates.filter(assets__position=0, assets__original_name=paths[0].name)
+        submission = candidates.first()
+        first_line = post["caption"].splitlines()[0]
+        if submission is None:
+            self.stdout.write(f"  no match on the calendar, skipped: {first_line}")
+            return
+        if submission.status == Submission.Status.POSTED:
+            self.stdout.write(f"  already posted, left alone: {first_line}")
+            return
+        assets = list(submission.assets.order_by("position"))
+        if len(assets) != len(paths):
+            self.stdout.write(
+                f"  {len(assets)} slides on the calendar, {len(paths)} in the manifest, skipped: {first_line}"
+            )
+            return
+        client, bucket = uploads.client(), uploads.bucket_name()
+        for asset, path in zip(assets, paths, strict=True):
+            body = path.read_bytes()
+            client.put_object(Bucket=bucket, Key=asset.key, Body=body, ContentType=asset.content_type)
+            asset.size_bytes = len(body)
+            asset.save(update_fields=["size_bytes"])
+        submission.caption = post["caption"]
+        submission.save(update_fields=["caption"])
+        self.stdout.write(f"  updated: {first_line}")
 
     def _import(self, post: dict[str, Any], member: Any) -> None:
         caption = post["caption"]
@@ -58,7 +105,9 @@ class Command(BaseCommand):
             return
         ideal = self._plan(post)
         # A post whose rule day has passed goes up today, with the same budget squeezed into the days left.
-        plan = schedule.replan(max(ideal.post_on, timezone.localdate()), ideal)
+        # One post a day where a free day is near; a shared day only when none is.
+        day = Submission.best_day(max(ideal.post_on, timezone.localdate()))
+        plan = schedule.replan(day, ideal)
         paths = [Path(p) for p in post["files"]]
         specs = [FileSpec(p.name, mimetypes.guess_type(p.name)[0] or "image/png", p.stat().st_size) for p in paths]
         submission = Submission.start(

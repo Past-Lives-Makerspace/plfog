@@ -197,6 +197,17 @@ def describe_the_moves():
         assert (post.status, post.scheduled_for, post.boost_budget_cents) == (S.SCHEDULED, day, 2550)
         assert _toasts(response) == [f"Scheduled for {day:%A, %B} {day.day}. It's on the Content Calendar."]
 
+    def it_warns_when_a_post_shares_its_day_and_refuses_a_third():
+        day = _future(5)
+        make_post(status=S.SCHEDULED, scheduled_for=day)
+        second, third = make_post(), make_post()
+        response = signed_in(_manager()).post(_post_url(second, "social:schedule"), {"day": day.isoformat()})
+        assert any("shares" in toast and "won't compete" in toast for toast in _toasts(response))
+        response = signed_in(_manager()).post(_post_url(third, "social:schedule"), {"day": day.isoformat()})
+        third.refresh_from_db()
+        assert third.status == S.INBOX
+        assert any("already has two posts" in toast for toast in _toasts(response))
+
     @pytest.mark.parametrize(
         ("data", "message"),
         [
@@ -250,15 +261,38 @@ def describe_the_moves():
         response = client.post(_post_url(post, "social:caption"), {**data, "caption-1-caption": "x" * 2201})
         assert "Instagram allows 2200" in _toasts(response)[0]
 
-    def it_marks_posted_only_with_an_instagram_link():
+    def it_marks_posted_with_a_tick_and_no_link_and_untick_puts_it_back():
+        """Morlock, 2026-12-05: Mark as Posted is a checkbox; nobody has to paste a link."""
+        post = _scheduled()
+        client = signed_in(_manager())
+        response = client.post(_post_url(post, "social:posted"), {})
+        post.refresh_from_db()
+        assert (post.status, post.instagram_url) == (S.POSTED, "")
+        assert post.posted_by.full_legal_name == "Fenwick Sallowmere"
+        assert response["Location"] == _post_url(post)
+        client.post(_post_url(post, "social:unposted"))
+        post.refresh_from_db()
+        assert (post.status, post.posted_at, post.posted_by) == (S.SCHEDULED, None, None)
+
+    def it_still_refuses_a_link_that_isnt_instagram():
         post = _scheduled()
         client = signed_in(_manager())
         response = client.post(_post_url(post, "social:posted"), {"instagram_url": "https://example.com/x"})
-        assert response["Location"] == _post_url(post) and "Paste the link" in _toasts(response)[0]
-        response = client.post(_post_url(post, "social:posted"), {"instagram_url": LINK})
+        assert "Paste the link" in _toasts(response)[0]
+        client.post(_post_url(post, "social:posted"), {"instagram_url": LINK})
         post.refresh_from_db()
         assert (post.status, post.instagram_url) == (S.POSTED, LINK)
-        assert post.posted_by.full_legal_name == "Fenwick Sallowmere"
+
+    def it_shows_a_posted_checkbox_ticked_once_posted(r2):
+        post = _scheduled()
+        client = signed_in(_manager())
+        content = client.get(_post_url(post)).content.decode()
+        assert (
+            "data-social-posted-check" in content and "checked" not in content.split("data-social-posted-check")[1][:80]
+        )
+        client.post(_post_url(post, "social:posted"), {})
+        content = client.get(_post_url(post)).content.decode()
+        assert f'action="{_post_url(post, "social:unposted")}"' in content
 
     def it_saves_and_clears_a_boost_or_refuses_a_broken_one():
         post = _scheduled()
@@ -396,7 +430,7 @@ def describe_post_page():
         assert "data-social-copy-button" in content and "Print me\n\n@kiln.crew</textarea>" in content
         assert "x-data=\"plSocialShare('pl-social-share-config')\"" in content
         assert "data-social-share-button" in content and "data-social-share-desktop" in content
-        assert "On your phone, use Share to post this to your own Instagram. The caption is copied for you." in content
+        assert "On your phone, Share posts it to Instagram with the caption copied." in content
         config = json.loads(
             content.split('id="pl-social-share-config" type="application/json">')[1].split("</script>")[0]
         )
@@ -753,3 +787,28 @@ def describe_the_post_time():
         content = signed_in(_plain()).get(_post_url(post)).content.decode()
         assert "data-social-recommended" in content and "data-social-time" not in content
         assert signed_in(_plain()).post(_post_url(post, "social:time"), {"at": "08:15"}).status_code == 403
+
+
+def describe_the_phone_day_panel():
+    """The phone calendar opens a day's panel (sel): today in this month, else the month's first post day, else the 1st."""
+
+    def _opens_on(client, month: str) -> str:
+        content = client.get(f"{CALENDAR}?month={month}").content.decode()
+        return content.split("x-data=\"{ sel: '", 1)[1].split("'", 1)[0]
+
+    def it_opens_on_today_in_this_month(r2):
+        today = timezone.localdate()
+        assert _opens_on(signed_in(_plain()), f"{today:%Y-%m}") == f"{today:%Y-%m-%d}"
+
+    def it_opens_another_month_on_its_first_post_and_draws_a_panel_per_day(r2):
+        later = (timezone.localdate().replace(day=1) + datetime.timedelta(days=70)).replace(day=1)
+        make_post(status=S.SCHEDULED, scheduled_for=later + datetime.timedelta(days=11))
+        make_post(status=S.SCHEDULED, scheduled_for=later + datetime.timedelta(days=4))
+        client = signed_in(_plain())
+        assert _opens_on(client, f"{later:%Y-%m}") == f"{later + datetime.timedelta(days=4):%Y-%m-%d}"
+        content = client.get(f"{CALENDAR}?month={later:%Y-%m}").content.decode()
+        assert f'data-social-daysheet="{later + datetime.timedelta(days=4):%Y-%m-%d}"' in content
+
+    def it_opens_an_empty_month_on_its_first_day(r2):
+        later = (timezone.localdate().replace(day=1) + datetime.timedelta(days=100)).replace(day=1)
+        assert _opens_on(signed_in(_plain()), f"{later:%Y-%m}") == f"{later:%Y-%m-%d}"
