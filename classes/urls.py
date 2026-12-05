@@ -315,6 +315,7 @@ urlpatterns = [
         views.registration_confirm_pending,
         name="registration_confirm_pending",
     ),
+    path("registrations/<int:pk>/restore/", views.registration_restore, name="registration_restore"),
     path("admin/discount-codes/", views.admin_discount_codes, name="admin_discount_codes"),
     path("admin/discount-codes/new/", views.admin_discount_code_create, name="admin_discount_code_create"),
     path("admin/discount-codes/<int:pk>/edit/", views.admin_discount_code_edit, name="admin_discount_code_edit"),

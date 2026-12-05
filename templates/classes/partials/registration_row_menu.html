@@ -13,6 +13,10 @@ Student on top). Dividers render only between non-empty groups.
 <div class="pl-row-menu__divider" role="separator"></div>
 <button type="button" class="pl-row-menu__item" role="menuitem"
         @click="closeAndRefocus(); $dispatch('open-confirm', 'move-reg-{{ reg.pk }}')">Move Student</button>
+{% if reg.can_offer_restore %}
+<button type="button" class="pl-row-menu__item" role="menuitem" data-guidance-target="classes.restore-registration"
+        @click="closeAndRefocus(); $dispatch('{% if reg.restore_needs_charge_choice %}open-modal{% else %}open-confirm{% endif %}', 'restore-reg-{{ reg.pk }}')">Restore</button>
+{% endif %}
 {% endif %}
 {% if can_manage and reg.status == 'pending' %}
 <div class="pl-row-menu__divider" role="separator"></div>

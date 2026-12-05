@@ -26,7 +26,7 @@
             <span class="sub">{{ reg.class_offering.public_instructor_names }}</span>
           </div>
           <div class="bk-rec-method">Stripe</div>
-          <div class="bk-rec-amount">{{ reg.amount_paid_cents|cents_as_dollars }}</div>
+          <div class="bk-rec-amount">{{ reg.net_paid_cents|cents_as_dollars }}</div>
           <a class="bk-rec-action" href="{% url 'classes:my_registration' reg.self_serve_token %}">PDF →</a>
         </div>
       {% endfor %}

@@ -48,7 +48,7 @@
         </tr>
         <tr>
             <td style="font-weight:600; color:var(--hub-text-muted);">Paid</td>
-            <td>{{ registration.amount_paid_cents|cents_as_dollars }}{% if registration.discount_code %} <span style="font-size:0.8rem; color:var(--hub-text-muted);">(code: {{ registration.discount_code.code }})</span>{% endif %}</td>
+            <td>{{ registration.net_paid_cents|cents_as_dollars }}{% if registration.amount_refunded_cents %} <span class="pl-status-badge pl-status-badge--muted" data-refunded-cents>{{ registration.amount_refunded_cents|cents_as_dollars }} refunded</span>{% endif %}{% if registration.discount_code %} <span style="font-size:0.8rem; color:var(--hub-text-muted);">(code: {{ registration.discount_code.code }})</span>{% endif %}</td>
         </tr>
         {% if registration.payment_due_cents > 0 %}
         <tr>
