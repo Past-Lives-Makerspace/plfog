@@ -253,8 +253,13 @@
   document.addEventListener('keydown', function (event) {
     if (!document.querySelector('[data-search-open]')) return; // a page with no search control
     var key = event.key;
-    // An editor keeps Ctrl+K (Quill's link); / opens only outside a text field.
-    if ((key === 'k' || key === 'K') && (event.ctrlKey || event.metaKey) && !event.altKey && !(event.target && event.target.isContentEditable)) {
+    // Ctrl+K and Cmd+K open search outside a field; inside one (an input, a textarea, a select or an
+    // editor such as Quill, whose link tooltip and the Mac's kill to end of line use it) the key is the
+    // field's. In the search box's own input it does nothing, so the browser's address bar stays shut.
+    if ((key === 'k' || key === 'K') && (event.ctrlKey || event.metaKey) && !event.altKey) {
+      var own = event.target && event.target.hasAttribute && event.target.hasAttribute('data-search-input');
+      if (own) { event.preventDefault(); return; }
+      if (typing(event.target)) return;
       event.preventDefault();
       open();
       return;

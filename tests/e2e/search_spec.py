@@ -200,3 +200,49 @@ def describe_arrival():
         control = page.locator('[data-guidance-target="guild.email-polls"]')
         expect(control).to_have_class(re.compile(r"\bdriver-active-element\b"))
         assert f"{reverse('hub_guild_edit', kwargs={'pk': guild.pk})}?tab=announcements" in page.url
+
+
+#: Records, after every handler has run, whether anything cancelled the last keydown.
+_WATCH_KEYS = "window.addEventListener('keydown', (e) => { window.__plLastPrevented = e.defaultPrevented; })"
+
+
+def describe_keys_inside_a_field():
+    """`/` and Ctrl+K belong to the field they are typed in (#1477 fix round 1)."""
+
+    def it_leaves_slash_and_ctrl_k_to_an_input_and_a_textarea(page, live_server, login_via_code):
+        _sign_in(page, live_server, login_via_code, "search-fields@example.com")
+        page.goto(f"{live_server.url}{reverse('hub_beta_feedback')}")
+        page.evaluate(_WATCH_KEYS)
+        for field in ("#id_subject", "#id_message"):
+            box = page.locator(field)
+            box.click()
+            page.keyboard.type("a/b")
+            expect(box).to_have_value("a/b")
+            for combo in ("Control+k", "Meta+k"):
+                page.keyboard.press(combo)
+                assert page.evaluate("window.__plLastPrevented") is False, (field, combo)
+            expect(page.locator(BOX)).to_be_hidden()
+
+    def it_leaves_slash_and_ctrl_k_to_a_quill_editor(page, live_server, login_via_code):
+        from tests.e2e.boosted_navigation_spec import WIKI_EMAIL, _seed_admin_with_a_wiki_page
+
+        wiki_page = _seed_admin_with_a_wiki_page()
+        login_via_code(WIKI_EMAIL)
+        page.set_viewport_size({"width": 1280, "height": 900})
+        page.goto(f"{live_server.url}{reverse('hub_wiki_edit', args=[wiki_page.slug])}")
+        editor = page.locator(".ql-editor").first
+        expect(editor).to_be_visible()
+        editor.click()
+        page.keyboard.type("cut/fold")
+        expect(editor).to_contain_text("cut/fold")
+        page.keyboard.press("Control+k")
+        expect(page.locator(BOX)).to_be_hidden()
+
+    def it_does_nothing_on_ctrl_k_in_its_own_box(page, live_server, login_via_code):
+        _sign_in(page, live_server, login_via_code, "search-own@example.com")
+        page.evaluate(_WATCH_KEYS)
+        _search(page, "door")
+        page.keyboard.press("Control+k")
+        expect(page.locator(BOX)).to_be_visible()
+        expect(page.locator(INPUT)).to_have_value("door")
+        assert page.evaluate("window.__plLastPrevented") is True

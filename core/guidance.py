@@ -45,7 +45,8 @@ class Guidance:
     (``plfog.changelog.AUDIENCES``) who may reach the feature, required so a new feature never
     lists for everyone by default; an admin is offered every feature. ``keywords`` are the other
     words someone might type for it ("training", "stop emails"), and ``summary`` the one line of
-    what it does, which falls back to the first step.
+    what it does, which falls back to the first step. ``requires`` names the page's own gate when
+    no audience covers it (``"tour-guide"``: the Tours pages), a key of :data:`core.search.GATES`.
     """
 
     key: str
@@ -60,6 +61,7 @@ class Guidance:
     target: str | None = None
     keywords: tuple[str, ...] = ()
     summary: str = ""
+    requires: str = ""
 
     @property
     def where(self) -> str:
@@ -917,6 +919,7 @@ _GUIDANCE_LIST = (
     Guidance(
         key="tours.hours",
         audiences=("members",),
+        requires="tour-guide",
         title="Tour Hours",
         url_name="tours:upcoming",
         target="tours.my-hours",
@@ -957,6 +960,7 @@ _GUIDANCE_LIST = (
     Guidance(
         key="tours.calendar",
         audiences=("members",),
+        requires="tour-guide",
         title="Tours Calendar and Bookings",
         url_name="tours:calendar",
         target="tours.gaps",
@@ -970,6 +974,7 @@ _GUIDANCE_LIST = (
     Guidance(
         key="tours.follow-up",
         audiences=("members",),
+        requires="tour-guide",
         title="Tour Follow Up Email",
         url_name="tours:past",
         steps=(
@@ -982,6 +987,7 @@ _GUIDANCE_LIST = (
     Guidance(
         key="tours.trade",
         audiences=("members",),
+        requires="tour-guide",
         title="Trade a Tour",
         url_name="tours:upcoming",
         target="tours.trade",
@@ -995,6 +1001,7 @@ _GUIDANCE_LIST = (
     Guidance(
         key="tours.add-tour",
         audiences=("members",),
+        requires="tour-guide",
         title="Add a Tour",
         url_name="tours:upcoming",
         target="tours.add-tour",
@@ -1019,6 +1026,7 @@ _GUIDANCE_LIST = (
     Guidance(
         key="tours.get-set-up",
         audiences=("members",),
+        requires="tour-guide",
         title="Get Set Up as a Tour Guide",
         url_name="tours:upcoming",
         target="tours.get-set-up",

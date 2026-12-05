@@ -14,9 +14,9 @@ from django.test import RequestFactory
 from django.urls import reverse
 
 from core.guidance import GUIDANCE
-from core.search import SearchEntry, index_for, show_payload
+from core.search import GATES, SearchEntry, index_for, ring_payload
 from hub.view_as import ROLE_GUEST, ROLE_MEMBER, ViewAs, compute_actual_roles
-from membership.models import Member
+from membership.models import AdminCapability, Member
 from tests.membership.factories import GuildFactory, GuildMembershipFactory, MembershipPlanFactory
 
 pytestmark = pytest.mark.django_db
@@ -119,14 +119,64 @@ def describe_SearchEntry():
         assert "stop emails" in entry.as_json()["keywords"]
 
 
-def describe_show_payload():
-    def it_rings_a_features_target_under_its_title_and_one_line():
-        guidance = GUIDANCE["account.profile"]
-        assert show_payload("account.name-shown") == {
+TOUR_PAGES = {"tours.hours", "tours.add-tour", "tours.trade", "tours.calendar", "tours.follow-up", "tours.get-set-up"}
+
+
+def describe_the_tours_gate():
+    def it_names_only_gates_search_knows():
+        assert {g.requires for g in GUIDANCE.values() if g.requires} <= set(GATES)
+        assert {key for key, g in GUIDANCE.items() if g.requires == "tour-guide"} == TOUR_PAGES
+
+    def it_keeps_the_tours_pages_from_a_member_who_gives_no_tours():
+        keys = _keys(_member())
+        assert not keys & TOUR_PAGES
+        assert "tours.give" in keys  # Give Tours is where a member becomes a guide
+
+    def it_lists_the_tours_pages_for_a_tour_guide():
+        member = _member()
+        AdminCapability.objects.create(member=member, capability=AdminCapability.Capability.TOUR_GUIDE)
+        assert TOUR_PAGES <= _keys(member)
+
+
+def _request(member: Member) -> Any:
+    request = RequestFactory().get("/")
+    request.user = member.user
+    request.view_as = ViewAs(actual=compute_actual_roles(member.user), picked=None)
+    return request
+
+
+def describe_ring_payload():
+    def it_rings_a_features_target_under_its_title_and_one_line(monkeypatch):
+        monkeypatch.setattr("plfog.version.CHANGELOG", [])
+        assert ring_payload(_request(_member()), "account.name-shown") == {
             "target": "account.name-shown",
             "title": "Your Profile",
-            "body": guidance.what,
+            "body": GUIDANCE["account.profile"].what,
         }
 
-    def it_gives_nothing_for_a_key_no_feature_names():
-        assert show_payload("home.nothing-here") is None
+    def it_gives_a_member_nothing_for_an_admin_features_key(monkeypatch):
+        monkeypatch.setattr("plfog.version.CHANGELOG", [])
+        assert ring_payload(_request(_member()), "admin.discord-role-ids") is None
+
+    def it_gives_an_admin_any_whats_new_entry(monkeypatch):
+        entry = {
+            "date": "2026-12-01",
+            "title": "For instructors only",
+            "changes": ["First bullet."],
+            "slug": "members-only",
+            "audiences": ["instructors"],
+            "feature": "home.door-code",
+            "guidance": "link",
+            "target": "home.door-x",
+        }
+        monkeypatch.setattr("plfog.version.CHANGELOG", [entry])
+        admin = _member(fog_role=Member.FogRole.ADMIN)
+        assert ring_payload(_request(admin), "home.door-x") == {
+            "target": "home.door-x",
+            "title": "For instructors only",
+            "body": "First bullet.",
+        }
+
+    def it_gives_nothing_for_a_key_nothing_names(monkeypatch):
+        monkeypatch.setattr("plfog.version.CHANGELOG", [])
+        assert ring_payload(_request(_member()), "home.nothing-here") is None

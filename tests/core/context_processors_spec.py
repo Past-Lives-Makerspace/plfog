@@ -470,6 +470,15 @@ def _tour_request(path, user, *, method="GET", with_resolver=True):
     return request
 
 
+def _show_request(path, user):
+    """A ``?show=`` arrival as the middleware hands it on: with the viewer's View As."""
+    from hub.view_as import ViewAs, compute_actual_roles
+
+    request = _tour_request(path, user)
+    request.view_as = ViewAs(actual=compute_actual_roles(user), picked=None)
+    return request
+
+
 def describe_guidance_show():
     """``?show=<key>`` (#1051): the entry a page rings on arrival, or None."""
 
@@ -487,7 +496,7 @@ def describe_guidance_show():
     def it_names_the_entry_for_a_signed_in_get(monkeypatch):
         monkeypatch.setattr("plfog.version.CHANGELOG", [_ENTRY])
         member = _tour_member("gs-member")
-        request = _tour_request(f"{reverse('hub_home')}?show=home.whats-new-button", member.user)
+        request = _show_request(f"{reverse('hub_home')}?show=home.whats-new-button", member.user)
         assert guidance_show(request) == {
             "guidance_show": {
                 "target": "home.whats-new-button",
@@ -509,7 +518,7 @@ def describe_guidance_show():
 
         monkeypatch.setattr("plfog.version.CHANGELOG", [_ENTRY])
         member = _tour_member("gs-search")
-        request = _tour_request(f"{reverse('hub_user_settings')}?tab=profile&show=account.name-shown", member.user)
+        request = _show_request(f"{reverse('hub_user_settings')}?tab=profile&show=account.name-shown", member.user)
         assert guidance_show(request) == {
             "guidance_show": {
                 "target": "account.name-shown",
@@ -517,6 +526,27 @@ def describe_guidance_show():
                 "body": GUIDANCE["account.profile"].what,
             }
         }
+
+    def it_is_none_for_a_member_on_an_admin_features_key(monkeypatch):
+        # A member typing ?show=<an admin control> learns nothing about the admin feature (#1477).
+        monkeypatch.setattr("plfog.version.CHANGELOG", [])
+        member = _tour_member("gs-member-admin-key")
+        request = _show_request(f"{reverse('hub_home')}?show=admin.discord-role-ids", member.user)
+        assert guidance_show(request) == {"guidance_show": None}
+
+    def it_rings_an_admin_features_key_for_an_admin(monkeypatch):
+        monkeypatch.setattr("plfog.version.CHANGELOG", [])
+        admin = _tour_member("gs-admin", fog_role=Member.FogRole.ADMIN)
+        request = _show_request(f"{reverse('hub_home')}?show=admin.discord-role-ids", admin.user)
+        assert guidance_show(request)["guidance_show"]["title"] == "Discord Settings"
+
+    def it_is_none_for_a_whats_new_entry_outside_the_viewers_audiences(monkeypatch):
+        monkeypatch.setattr(
+            "plfog.version.CHANGELOG", [{**_ENTRY, "audiences": ["admins"], "target": "home.door-code-x"}]
+        )
+        member = _tour_member("gs-member-admin-entry")
+        request = _show_request(f"{reverse('hub_home')}?show=home.door-code-x", member.user)
+        assert guidance_show(request) == {"guidance_show": None}
 
     def it_is_none_for_an_anonymous_visitor_a_post_or_a_request_with_no_user(monkeypatch):
         monkeypatch.setattr("plfog.version.CHANGELOG", [_ENTRY])
