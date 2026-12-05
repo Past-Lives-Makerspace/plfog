@@ -72,7 +72,12 @@ def _run(tmp_path: Path, *posts: dict[str, Any]) -> None:
 def describe_import_planned_posts():
     def it_gives_each_post_a_day_of_its_own_when_one_is_near(tmp_path, bucket, poster):
         single = {"kind": "single", "first_starts_on": "2030-01-16"}
-        _run(tmp_path, {**single, "caption": "Cup one"}, {**single, "caption": "Cup two"}, {**single, "caption": "Cup three"})
+        _run(
+            tmp_path,
+            {**single, "caption": "Cup one"},
+            {**single, "caption": "Cup two"},
+            {**single, "caption": "Cup three"},
+        )
         days = sorted(Submission.objects.values_list("scheduled_for", flat=True))
         assert days == [D(2030, 1, 6), D(2030, 1, 7), D(2030, 1, 8)]
         assert Submission.objects.get(caption="Cup two").boost_starts_on == D(2030, 1, 7)
@@ -178,7 +183,11 @@ def describe_import_planned_posts_update():
     def it_replaces_the_caption_and_slide_of_the_matching_post_without_a_second_post(tmp_path, bucket, poster):
         call_command("import_planned_posts", str(_manifest(tmp_path, "beadwork", b"old slide")))
         post = Submission.objects.get()
-        call_command("import_planned_posts", str(_manifest(tmp_path, "Glass Beadmaking\n\nAbout it", b"a new, longer slide")), "--update")
+        call_command(
+            "import_planned_posts",
+            str(_manifest(tmp_path, "Glass Beadmaking\n\nAbout it", b"a new, longer slide")),
+            "--update",
+        )
         assert Submission.objects.count() == 1
         post.refresh_from_db()
         asset = post.assets.get()
@@ -188,7 +197,9 @@ def describe_import_planned_posts_update():
     def it_matches_by_the_first_slides_file_name_so_two_classes_on_one_day_stay_apart(tmp_path, bucket, poster):
         call_command("import_planned_posts", str(_manifest(tmp_path, "beadwork", b"bead", "beadwork.png")))
         call_command("import_planned_posts", str(_manifest(tmp_path, "zoo", b"zoo", "zoo.png")))
-        call_command("import_planned_posts", str(_manifest(tmp_path, "Glass Beadmaking", b"bead", "beadwork.png")), "--update")
+        call_command(
+            "import_planned_posts", str(_manifest(tmp_path, "Glass Beadmaking", b"bead", "beadwork.png")), "--update"
+        )
         assert sorted(Submission.objects.values_list("caption", flat=True)) == ["Glass Beadmaking", "zoo"]
 
     def it_leaves_a_posted_post_alone(tmp_path, bucket, poster):
@@ -212,3 +223,17 @@ def describe_import_planned_posts_update():
         call_command("import_planned_posts", str(tmp_path / "manifest.json"), "--update")
         assert Submission.objects.get().caption == "beadwork"
         assert "1 slides on the calendar, 2 in the manifest" in capsys.readouterr().out
+
+    def it_updates_the_months_catalog_matched_by_its_month(tmp_path, bucket, poster):
+        cover = tmp_path / "book.png"
+        cover.write_bytes(b"cover")
+        catalog = {"kind": "catalog", "year": 2030, "month": 1, "caption": "January classes", "files": [str(cover)]}
+        manifest = tmp_path / "catalog.json"
+        manifest.write_text(json.dumps({"member": "poster@pastlives.space", "posts": [catalog]}))
+        call_command("import_planned_posts", str(manifest))
+        catalog["caption"] = "January classes at Past Lives"
+        cover.write_bytes(b"a new cover")
+        manifest.write_text(json.dumps({"member": "poster@pastlives.space", "posts": [catalog]}))
+        call_command("import_planned_posts", str(manifest), "--update")
+        post = Submission.objects.get()
+        assert (post.caption, post.assets.get().size_bytes) == ("January classes at Past Lives", 11)

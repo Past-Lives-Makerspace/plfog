@@ -645,9 +645,7 @@ class Submission(models.Model):
     @classmethod
     def posts_on(cls, day: datetime.date) -> models.QuerySet[Submission]:
         """The posts holding a slot on ``day``: scheduled or posted, not deleted."""
-        return cls.objects.filter(
-            scheduled_for=day, status__in=(Submission.Status.SCHEDULED, Submission.Status.POSTED)
-        )
+        return cls.objects.filter(scheduled_for=day, status__in=(Submission.Status.SCHEDULED, Submission.Status.POSTED))
 
     @classmethod
     def first_open_day(cls, day: datetime.date) -> datetime.date:
@@ -677,9 +675,7 @@ class Submission(models.Model):
             DayFullError: The day is full.
         """
         if self.posts_on(day).exclude(pk=self.pk).count() >= schedule.MAX_POSTS_PER_DAY:
-            raise DayFullError(
-                f"{day:%A, %B} {day.day} already has two posts, the most a day holds. Pick another day."
-            )
+            raise DayFullError(f"{day:%A, %B} {day.day} already has two posts, the most a day holds. Pick another day.")
 
     def _log(self, kind_name: str, by: Member, payload: dict[str, Any]) -> None:
         """One activity feed row, of the ``SiteActivity.Kind`` called ``kind_name``, for a move by ``by``."""

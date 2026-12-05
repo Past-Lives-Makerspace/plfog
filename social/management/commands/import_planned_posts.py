@@ -84,7 +84,9 @@ class Command(BaseCommand):
             return
         assets = list(submission.assets.order_by("position"))
         if len(assets) != len(paths):
-            self.stdout.write(f"  {len(assets)} slides on the calendar, {len(paths)} in the manifest, skipped: {first_line}")
+            self.stdout.write(
+                f"  {len(assets)} slides on the calendar, {len(paths)} in the manifest, skipped: {first_line}"
+            )
             return
         client, bucket = uploads.client(), uploads.bucket_name()
         for asset, path in zip(assets, paths, strict=True):

@@ -287,7 +287,9 @@ def describe_the_moves():
         post = _scheduled()
         client = signed_in(_manager())
         content = client.get(_post_url(post)).content.decode()
-        assert 'data-social-posted-check' in content and "checked" not in content.split("data-social-posted-check")[1][:80]
+        assert (
+            "data-social-posted-check" in content and "checked" not in content.split("data-social-posted-check")[1][:80]
+        )
         client.post(_post_url(post, "social:posted"), {})
         content = client.get(_post_url(post)).content.decode()
         assert f'action="{_post_url(post, "social:unposted")}"' in content
