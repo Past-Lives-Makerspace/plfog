@@ -38,10 +38,11 @@ from django.conf import settings
 from django.db.models import TextChoices
 from django.template.defaultfilters import linebreaks_filter
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from django.utils.html import escape, strip_tags
 
 from core.html_sanitize import SPACER_PARAGRAPH_RE, AllowlistCleaner
-from core.integrations.eventbrite_choices import EventbriteFeePayer, EventbriteSyncState
+from core.integrations.eventbrite_choices import EventbriteEventStatus, EventbriteFeePayer, EventbriteSyncState
 from core.linkify import _TLDS as _LINKIFY_TLDS
 
 if TYPE_CHECKING:
@@ -382,8 +383,22 @@ class EventbriteClient:
         ``status=all_not_deleted`` keeps the refunded orders in the list, so a pull removes
         their rows as the webhook would; Eventbrite pages with a ``continuation`` token.
         """
+        return self._event_orders(event_id, {"expand": "attendees", "status": "all_not_deleted"})
+
+    def list_event_orders_by_status(
+        self, event_id: str, status: str, *, attendees: bool = False
+    ) -> list[dict[str, Any]]:
+        """Every order of an event in one of Eventbrite's order filters, every page read (#1438).
+
+        ``status`` is ``active`` (placed orders whose tickets attend) or ``inactive`` (orders
+        refunded or cancelled). ``attendees`` expands each order's attendees, for a count of the tickets in it.
+        """
+        params = {"status": status, **({"expand": "attendees"} if attendees else {})}
+        return self._event_orders(event_id, params)
+
+    def _event_orders(self, event_id: str, params: dict[str, str]) -> list[dict[str, Any]]:
+        """The orders list endpoint, following Eventbrite's ``continuation`` token to the last page."""
         orders: list[dict[str, Any]] = []
-        params: dict[str, str] = {"expand": "attendees", "status": "all_not_deleted"}
         while True:
             page = self._call("GET", f"/events/{event_id}/orders/", params=params)
             orders.extend(field(page, "orders"))
@@ -1068,3 +1083,72 @@ def push_ticket_quantity(source: ListingSource) -> bool:
         source.eventbrite_sync_state, source.eventbrite_sync_error = state.FAILED, str(exc)[:_SYNC_ERROR_MAX]
         return False
     return True
+
+
+@dataclass(frozen=True)
+class ListingInsight:
+    """What Eventbrite says of one listed event today (#1438): its status and its orders, counted.
+
+    Counts only: no buyer's name or email is kept from what was read. A deleted event
+    (:meth:`deleted`) carries no counts; the class keeps what it last read.
+    """
+
+    status: str
+    placed_orders: int
+    attendees: int
+    cancelled_orders: int
+    newest_order_at: datetime | None
+
+    @classmethod
+    def deleted(cls) -> ListingInsight:
+        """An event Eventbrite no longer has: reading it answered 404."""
+        return cls(EventbriteEventStatus.DELETED, 0, 0, 0, None)
+
+
+def read_listing_insight(client: EventbriteClient, event_id: str) -> ListingInsight:
+    """Read the event's status and its orders from Eventbrite; reads only, never writes.
+
+    Eventbrite's order filter splits orders into ``active`` ones, the placed orders whose
+    tickets still attend, and ``inactive`` ones, orders refunded or cancelled. Its API does not
+    report checkouts someone started and abandoned; those come only from Google Analytics
+    (``classes/AGENTS.md``). Attendees are the tickets in placed orders that are neither
+    refunded nor cancelled; the newest order is the latest ``created`` of the placed ones.
+    An event that answers 404 was deleted on Eventbrite and reads as :meth:`ListingInsight.deleted`.
+
+    Raises:
+        EventbriteError: A read failed for any other reason.
+    """
+    try:
+        event = client.get_event(event_id)
+    except EventbriteError as exc:
+        if exc.status == 404:
+            return ListingInsight.deleted()
+        raise
+    status = str(field(event, "status"))
+    placed = client.list_event_orders_by_status(event_id, "active", attendees=True)
+    cancelled = client.list_event_orders_by_status(event_id, "inactive")
+    attendees = sum(
+        1
+        for order in placed
+        for attendee in field(order, "attendees")
+        if not (bool(field(attendee, "refunded")) or bool(field(attendee, "cancelled")))
+    )
+    return ListingInsight(
+        status=status,
+        placed_orders=len(placed),
+        attendees=attendees,
+        cancelled_orders=len(cancelled),
+        newest_order_at=max((_order_created(order) for order in placed), default=None),
+    )
+
+
+def _order_created(order: dict[str, Any]) -> datetime:
+    """When Eventbrite says an order was created, as an aware datetime.
+
+    Raises:
+        EventbriteError: The order's ``created`` is not a timestamp Eventbrite sends.
+    """
+    created = parse_datetime(str(field(order, "created")))
+    if created is None or created.tzinfo is None:
+        raise EventbriteError(f"Unreadable order time: {order.get('created')!r}"[:300])
+    return created

@@ -64,11 +64,20 @@ if TYPE_CHECKING:
     from django.core.files.uploadedfile import UploadedFile
 
     from billing.models import PaymentRefund
-    from core.integrations.eventbrite import ListingCheck, ListingSchedule
+    from core.integrations.eventbrite import ListingCheck, ListingInsight, ListingSchedule
     from core.models import SiteActivity
     from membership.models import Guild, Member
 
 logger = logging.getLogger(__name__)
+
+# The daily Eventbrite listing check (#1438) stops reading a listing Eventbrite canceled or deleted,
+# and a class whose last session ended more than a week ago. Completed and ended are left to the
+# session cutoff: a class that gets new dates goes live on Eventbrite again and must be read again.
+EVENTBRITE_FINISHED_STATUSES = (
+    eventbrite_choices.EventbriteEventStatus.CANCELED,
+    eventbrite_choices.EventbriteEventStatus.DELETED,
+)
+EVENTBRITE_CHECK_AFTER_LAST_SESSION = timedelta(days=7)
 
 DEFAULT_LIABILITY_TEXT = """ASSUMPTION OF RISK AND WAIVER OF LIABILITY
 
@@ -724,6 +733,22 @@ class ClassOfferingQuerySet(models.QuerySet["ClassOffering"]):
                 ClassOffering.EventbriteSyncState.PENDING,
                 ClassOffering.EventbriteSyncState.FAILED,
             ]
+        )
+
+    def eventbrite_listings_to_check(self, now: datetime | None = None) -> "ClassOfferingQuerySet":
+        """Classes with an event on Eventbrite still worth reading: what the daily check covers (#1438).
+
+        Leaves out a listing plfog ended, one Eventbrite last read as canceled or deleted
+        (:data:`EVENTBRITE_FINISHED_STATUSES`), and a class whose last session
+        ended more than :data:`EVENTBRITE_CHECK_AFTER_LAST_SESSION` ago. A class with no session yet stays in.
+        """
+        cutoff = (now or timezone.now()) - EVENTBRITE_CHECK_AFTER_LAST_SESSION
+        return (
+            self.exclude(eventbrite_event_id="")
+            .exclude(eventbrite_sync_state=ClassOffering.EventbriteSyncState.ENDED)
+            .exclude(eventbrite_status__in=EVENTBRITE_FINISHED_STATUSES)
+            .annotate(eventbrite_last_session_ends_at=Max("sessions__ends_at"))
+            .filter(Q(eventbrite_last_session_ends_at__isnull=True) | Q(eventbrite_last_session_ends_at__gte=cutoff))
         )
 
     def mark_eventbrite_gallery_changed(self) -> int:
@@ -1466,6 +1491,9 @@ class ClassOffering(HeroCropMixin, models.Model):
     EventbriteFeePayer: ClassVar[type[eventbrite_choices.EventbriteFeePayer]] = eventbrite_choices.EventbriteFeePayer
     EventbriteSyncState: ClassVar[type[eventbrite_choices.EventbriteSyncState]] = eventbrite_choices.EventbriteSyncState
     EventbriteStage: ClassVar[type[eventbrite_choices.EventbriteStage]] = eventbrite_choices.EventbriteStage
+    EventbriteEventStatus: ClassVar[type[eventbrite_choices.EventbriteEventStatus]] = (
+        eventbrite_choices.EventbriteEventStatus
+    )
 
     title = models.CharField(max_length=255, help_text="Public class title.")
     # db_default as well as default: the migration applies while the previous release still
@@ -2051,6 +2079,52 @@ class ClassOffering(HeroCropMixin, models.Model):
         db_default=None,
         verbose_name="Agreed to Eventbrite's rules on",
         help_text="When Eventbrite's selling rules were agreed to for this class. Blank until they are.",
+    )
+
+    # What Eventbrite itself says of the listing (#1438), read once a day by check_eventbrite_listings.
+    # Counts only: no buyer's name or email. Each column has a db_default (STANDARDS.md section 10).
+    eventbrite_status = models.CharField(
+        max_length=20,
+        choices=eventbrite_choices.EventbriteEventStatus.choices,
+        blank=True,
+        default="",
+        db_default="",
+        verbose_name="Eventbrite status",
+        help_text="The listing's status on Eventbrite when last checked: live, draft, ended and so on. Blank until checked.",
+    )
+    eventbrite_checked_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        default=None,
+        db_default=None,
+        verbose_name="Last checked on Eventbrite",
+        help_text="When plfog last read this listing's status and orders from Eventbrite.",
+    )
+    eventbrite_placed_orders = models.PositiveIntegerField(
+        default=0,
+        db_default=0,
+        verbose_name="Placed orders",
+        help_text="Orders finished on Eventbrite (its active orders) when last checked.",
+    )
+    eventbrite_attendees = models.PositiveIntegerField(
+        default=0,
+        db_default=0,
+        verbose_name="Attendees",
+        help_text="Tickets in placed Eventbrite orders, less refunded and cancelled ones, when last checked.",
+    )
+    eventbrite_cancelled_orders = models.PositiveIntegerField(
+        default=0,
+        db_default=0,
+        verbose_name="Refunded or cancelled",
+        help_text="Eventbrite orders refunded or cancelled (its inactive orders) when last checked.",
+    )
+    eventbrite_newest_order_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        default=None,
+        db_default=None,
+        verbose_name="Newest order",
+        help_text="When the newest placed Eventbrite order was made. Blank when there is none.",
     )
 
     # A class leaves its space open unless the instructor says otherwise (#512 part 4).
@@ -3399,9 +3473,14 @@ class ClassOffering(HeroCropMixin, models.Model):
     @property
     def eventbrite_event_url(self) -> str:
         """The public Eventbrite page while the class is listed there, else ``""``."""
-        if self.eventbrite_sync_state != self.EventbriteSyncState.LISTED or not self.eventbrite_event_id:
+        if self.eventbrite_sync_state != self.EventbriteSyncState.LISTED:
             return ""
-        return f"https://www.eventbrite.com/e/{self.eventbrite_event_id}"
+        return self.eventbrite_listing_url
+
+    @property
+    def eventbrite_listing_url(self) -> str:
+        """The event's page on Eventbrite whatever plfog's sync says, else ``""`` with no event (#1438)."""
+        return f"https://www.eventbrite.com/e/{self.eventbrite_event_id}" if self.eventbrite_event_id else ""
 
     # --- Eventbrite listing source ----------------------------------------------------------
     # What core.integrations.eventbrite reads of a class (its ListingSource protocol), each a thin
@@ -3525,6 +3604,56 @@ class ClassOffering(HeroCropMixin, models.Model):
         if self.eventbrite_sync_state == state.FAILED:
             return stage.FAILED
         return stage.QUEUED
+
+    @property
+    def eventbrite_listing_down(self) -> bool:
+        """plfog published this listing and Eventbrite now reads it as a draft or deleted: unpublished, taken down or deleted outside plfog."""
+        return self.eventbrite_published and self.eventbrite_status in (
+            self.EventbriteEventStatus.DRAFT,
+            self.EventbriteEventStatus.DELETED,
+        )
+
+    @property
+    def eventbrite_status_label(self) -> str:
+        """Eventbrite's status in a word for the tab; a status Eventbrite adds later reads as sent."""
+        status = self.eventbrite_status
+        return str(self.EventbriteEventStatus(status).label) if status in self.EventbriteEventStatus.values else status
+
+    def record_eventbrite_insight(self, insight: "ListingInsight") -> bool:
+        """Store what Eventbrite says of the listing today (#1438), alerting the Webmasters on a new takedown or deletion.
+
+        The alert goes before the save: a listing plfog published that newly reads as a draft, or
+        as deleted, alerts once per change of status, and a failed alert leaves the old status, so
+        the next read tries again.
+        Writes only these columns through a queryset update, so no save hook, signal or
+        ``updated_at`` stamp runs for a read that changed nothing in the class itself.
+
+        Returns:
+            Whether this read found the listing newly down and alerted.
+        """
+        from classes.emails import send_eventbrite_listing_down_alert
+
+        previous = self.eventbrite_status
+        self.eventbrite_status = insight.status
+        if insight.status != self.EventbriteEventStatus.DELETED:
+            # A deleted event has no orders to read; the class keeps the counts it last read.
+            self.eventbrite_placed_orders = insight.placed_orders
+            self.eventbrite_attendees = insight.attendees
+            self.eventbrite_cancelled_orders = insight.cancelled_orders
+            self.eventbrite_newest_order_at = insight.newest_order_at
+        self.eventbrite_checked_at = timezone.now()
+        went_down = self.eventbrite_listing_down and insight.status != previous
+        if went_down:
+            send_eventbrite_listing_down_alert(self)
+        type(self).objects.filter(pk=self.pk).update(
+            eventbrite_status=self.eventbrite_status,
+            eventbrite_placed_orders=self.eventbrite_placed_orders,
+            eventbrite_attendees=self.eventbrite_attendees,
+            eventbrite_cancelled_orders=self.eventbrite_cancelled_orders,
+            eventbrite_newest_order_at=self.eventbrite_newest_order_at,
+            eventbrite_checked_at=self.eventbrite_checked_at,
+        )
+        return went_down
 
     @property
     def holds_eventbrite_orders(self) -> bool:

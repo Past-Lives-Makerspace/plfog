@@ -85,6 +85,7 @@ _DISPATCHER_DAILY = {
     "send_kiln_use_report",
     "check_needs_attention",
     "prune_task_results",
+    "check_eventbrite_listings",
 }
 _DISPATCHER_WEEKLY = {"post_weekly_calendar_digest", "post_weekly_classes_digest"}
 
