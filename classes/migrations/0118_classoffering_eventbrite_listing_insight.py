@@ -5,7 +5,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("classes", "0116_remove_classoffering_legacy_image_url_state"),
+        ("classes", "0117_cmsactivity_registration_restored"),
     ]
 
     operations = [
