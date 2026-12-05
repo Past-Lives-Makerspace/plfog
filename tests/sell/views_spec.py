@@ -266,6 +266,13 @@ def describe_hide_and_relist():
         piece.refresh_from_db()
         assert piece.status == Piece.Status.LISTED
 
+    def it_refuses_another_member_relisting(piece_sales_on):
+        piece = PieceFactory(is_hidden=True)
+        client = signed_in(MemberFactory())
+        assert client.post(_url("relist", piece)).status_code == 404
+        piece.refresh_from_db()
+        assert piece.status == Piece.Status.HIDDEN
+
     def it_takes_a_post_only(piece_sales_on):
         member = MemberFactory()
         piece = PieceFactory(created_by=member)
