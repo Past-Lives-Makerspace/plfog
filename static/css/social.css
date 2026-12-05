@@ -450,11 +450,25 @@
 .pl-social-month .pl-calendar-grid__day {
     height: auto;
     min-height: 112px;
+    overflow: visible;
 }
 
+/* The shared grid clips to its rounded corners; the Content Calendar lets a post's hover panel out,
+   and lifts the hovered day above its neighbours so the panel isn't painted under the next day. */
+.pl-calendar-grid.pl-social-month {
+    overflow: visible;
+}
+
+.pl-social-month .pl-calendar-grid__day:hover,
+.pl-social-month .pl-calendar-grid__day:focus-within {
+    position: relative;
+    z-index: 20;
+}
+
+/* Each day is two half-width slots; a post's cover fills its slot at Instagram's 4:5 (Morlock, 2026-12-04). */
 .pl-social-month__posts {
-    display: flex;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 4px;
 }
 
@@ -636,10 +650,94 @@
 
 /* The team's marks on the Content Calendar: a boosted post's badge, and the day a dragged post is over. */
 .pl-social-month__post {
-    display: inline-flex;
+    position: relative;
+    display: block;
+    min-width: 0;
+}
+
+.pl-social-month__post .pl-social-thumb {
+    position: relative;
+    width: 100%;
+    height: auto;
+    aspect-ratio: 4 / 5;
+}
+
+/* An empty slot: drawn faintly so a day reads as two places, and a drop target for the team. */
+.pl-social-month__slot {
+    aspect-ratio: 4 / 5;
+    border: 1px dashed var(--hub-border);
+    border-radius: 4px;
+    opacity: 0.6;
+}
+
+/* Corner marks on a tile, for the team: boosted ($) and a change waiting (!). */
+.pl-social-thumb__boost,
+.pl-social-thumb__change {
+    position: absolute;
+    top: 3px;
+    display: grid;
+    place-items: center;
+    width: 16px;
+    height: 16px;
+    border-radius: 999px;
+    font-size: 0.6875rem;
+    font-weight: 800;
+    line-height: 1;
+    color: #1a1a2e;
+}
+
+.pl-social-thumb__boost {
+    right: 3px;
+    background: var(--color-tuscan-yellow);
+}
+
+.pl-social-thumb__change {
+    left: 3px;
+    background: var(--color-error-bg, #fde2e1);
+    color: var(--color-error);
+}
+
+/* The hover panel: a post's basic facts, shown on hover or keyboard focus. */
+.pl-social-hover {
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 0;
+    z-index: 30;
+    display: none;
     flex-direction: column;
-    align-items: flex-start;
-    gap: 2px;
+    gap: 3px;
+    width: 230px;
+    padding: 10px 12px;
+    border: 1px solid var(--hub-border);
+    border-radius: 8px;
+    background: var(--hub-surface, var(--color-surface));
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+    font-size: 0.8125rem;
+    line-height: 1.35;
+    pointer-events: none;
+}
+
+.pl-social-month__posts--end .pl-social-hover {
+    right: 0;
+    left: auto;
+}
+
+.pl-social-month__post:hover .pl-social-hover,
+.pl-social-month__post:focus-within .pl-social-hover {
+    display: flex;
+}
+
+.pl-social-hover__title {
+    font-weight: 700;
+}
+
+.pl-social-hover__row {
+    color: var(--hub-text-muted);
+}
+
+.pl-social-hover__boost {
+    color: var(--color-tuscan-yellow);
+    font-weight: 600;
 }
 
 .pl-social-boost {

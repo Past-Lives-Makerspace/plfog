@@ -393,6 +393,11 @@ class Submission(models.Model):
             self.save(update_fields=["post_at"])
 
     @property
+    def headline(self) -> str:
+        """The caption's first line with words on it, for the calendar's hover panel; ``""`` with no caption."""
+        return next((line.strip() for line in self.caption.splitlines() if line.strip()), "")
+
+    @property
     def boost_per_day_dollars(self) -> str:
         """``"$1.50/day"`` for the calendar badge, or ``""`` without a full boost."""
         cents = self.boost_cents_per_day

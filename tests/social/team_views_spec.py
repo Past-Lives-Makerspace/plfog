@@ -301,9 +301,51 @@ def describe_content_calendar():
         month = late.scheduled_for.strftime("%Y-%m")
         content = signed_in(_manager()).get(f"{CALENDAR}?month={month}").content.decode()
         assert "data-social-move" in content and 'draggable="true"' in content
-        assert f'data-social-boosted="{late.pk}">Boosted $50</span>' in content
+        assert f'data-social-boosted="{late.pk}"' in content
+        hover = content.split(f'data-social-hover="{late.pk}">')[1].split('<span class="pl-social-hover" ')[0]
+        assert "Boosted $50" in hover and "Change requested" in hover
         assert f'data-social-change-badge="{late.pk}"' in content
         assert "pl-social-thumb--late" in content and "Not marked posted" in content
+
+
+def describe_the_calendar_day_slots_and_hover_panel():
+    """Morlock, 2026-12-04: each day is two half-width slots, and hovering a post shows its basic info."""
+
+    def it_draws_two_slots_for_an_empty_day_and_one_beside_a_single_post(r2):
+        post = _scheduled(caption="Glaze night\n\nBring an apron.")
+        content = signed_in(_plain()).get(CALENDAR, {"month": post.scheduled_for.strftime("%Y-%m")}).content.decode()
+        day = content.split(f'data-social-day="{post.scheduled_for:%Y-%m-%d}"')[1].split("data-social-day=")[0]
+        assert day.count("data-social-slot") == 1 and day.count("pl-social-month__slot") == 1
+        # A neighbour in the same rendered week: the grid always shows whole weeks, so it is on the page.
+        step = -1 if post.scheduled_for.weekday() > 0 else 1
+        other = post.scheduled_for + datetime.timedelta(days=step)
+        empty = content.split(f'data-social-day="{other:%Y-%m-%d}"')[1].split("data-social-day=")[0]
+        assert empty.count("pl-social-month__slot") == 2
+
+    def it_fills_both_slots_with_two_posts_and_draws_no_empty_one(r2):
+        day = _future()
+        make_post(status=S.SCHEDULED, scheduled_for=day)
+        make_post(status=S.SCHEDULED, scheduled_for=day)
+        content = signed_in(_plain()).get(CALENDAR, {"month": day.strftime("%Y-%m")}).content.decode()
+        cell = content.split(f'data-social-day="{day:%Y-%m-%d}"')[1].split("data-social-day=")[0]
+        assert cell.count("data-social-slot") == 2 and "pl-social-month__slot" not in cell
+
+    def it_shows_a_member_the_headline_day_and_status_but_no_boost(r2):
+        post = _scheduled(caption="\nGlaze night\n\nBring an apron.")
+        post.set_boost(5000, None, None)
+        content = signed_in(_plain()).get(CALENDAR, {"month": post.scheduled_for.strftime("%Y-%m")}).content.decode()
+        hover = content.split(f'data-social-hover="{post.pk}">')[1].split("</span>\n                </span>")[0]
+        assert "Glaze night" in hover and "Scheduled · 1 slide" in hover
+        assert "Boosted" not in hover and "From " not in hover
+
+    def it_opens_the_weekend_panels_to_the_left(r2):
+        saturday = _future()
+        while saturday.weekday() != 5:
+            saturday += datetime.timedelta(days=1)
+        make_post(status=S.SCHEDULED, scheduled_for=saturday)
+        content = signed_in(_plain()).get(CALENDAR, {"month": saturday.strftime("%Y-%m")}).content.decode()
+        cell = content.split(f'data-social-day="{saturday:%Y-%m-%d}"')[1].split("data-social-day=")[0]
+        assert "pl-social-month__posts--end" in cell
 
 
 #: Markup only the team's pages carry: boosts, change requests and every control that changes a post.
