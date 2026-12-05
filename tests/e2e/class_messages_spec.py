@@ -15,6 +15,7 @@ import io
 import os
 from pathlib import Path
 
+import pytest
 from django.contrib.auth import get_user_model
 from django.urls import reverse
 from django.utils import timezone
@@ -31,6 +32,12 @@ from tests.membership.factories import GuildFactory, MembershipPlanFactory
 LEAD = "cls-thread-lead-e2e@example.com"
 TEACHER = "cls-thread-teacher-e2e@example.com"
 SHOTS = os.environ.get("CAPTURE_THREAD_SHOTS", "")
+
+
+@pytest.fixture
+def browser_context_args(browser_context_args):
+    """Block the service worker: its fetch of the last page lands after a sign in clears the cookies and restores the old CSRF cookie, so the login form 403s."""
+    return {**browser_context_args, "service_workers": "block"}
 
 
 def _png(name: str, color: tuple[int, int, int]) -> dict:
