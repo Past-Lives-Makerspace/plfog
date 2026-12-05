@@ -24,7 +24,7 @@
 // and rings in place. Both hand them to pl_tour.js's one step mode, which does nothing at all
 // when no element carries data-guidance-target="<key>".
 // Top bar search (#1477) opens its results the same way, so the payload may instead be a
-// registered feature naming the key as its target (core.search.show_payload).
+// registered feature naming the key as its target (core.search.ring_payload).
 (function () {
   function csrfToken() {
     var meta = document.querySelector('meta[name="csrf-token"]');
