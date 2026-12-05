@@ -121,6 +121,7 @@ PAGE_NAMES = {
     "hub_wiki_home": "Member Wiki",
     "manage_activity": "Admin Tools › Activity Log",
     "polls:mine": "Polls",
+    "social:submit": "Social Media › Submit Content",
     "tours:calendar": "Tours › Calendar",
     "tours:give": "Give Tours",
     "tours:past": "Tours › Past",
@@ -1030,6 +1031,9 @@ _GUIDANCE_LIST = (
     ),
     Guidance(
         key="social.submit",
+        audiences=("members",),
+        keywords=("instagram", "social media", "post", "share photos", "upload", "caption"),
+        summary="Send photos, videos and a caption to the social media team for Instagram.",
         title="Submit Content",
         url_name="social:submit",
         steps=(
