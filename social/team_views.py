@@ -147,6 +147,11 @@ def content_calendar(request: HttpRequest) -> HttpResponse:
     scheduled = Submission.objects.on_calendar_between(month.grid_first, month.grid_last).for_cards()
     cards = cards_for(scheduled)
     in_month = [card for card in cards if card.submission.scheduled_for.month == month.first.month]  # type: ignore[union-attr]
+    # The day a phone's day panel opens on: today in this month, else the month's first day with a post, else the 1st.
+    if today.year == month.first.year and today.month == month.first.month:
+        selected_day = today
+    else:
+        selected_day = min((card.submission.scheduled_for for card in in_month), default=month.first)  # type: ignore[type-var]
     return render(
         request,
         "social/calendar.html",
@@ -156,6 +161,7 @@ def content_calendar(request: HttpRequest) -> HttpResponse:
             "headers": WEEKDAY_HEADERS,
             "days": month.days(cards, today),
             "listed": in_month,
+            "selected_day": selected_day,
             "today": today,
             "this_month": Month.parse(None, today),
             "can_manage": has_social_manager_access(request),
@@ -289,7 +295,11 @@ def post(request: HttpRequest, pk: int) -> HttpResponse:
                 else None
             ),
             "schedule_form": ScheduleForm(initial={"day": submission.scheduled_for}) if manager and scheduled else None,
-            "posted_form": MarkPostedForm() if manager and scheduled else None,
+            "posted_form": (
+                MarkPostedForm()
+                if manager and submission.status in (Submission.Status.SCHEDULED, Submission.Status.POSTED)
+                else None
+            ),
             "caption_form": (
                 CaptionForm.for_submission(submission, prefix="caption")
                 if manager and submission.status in (Submission.Status.INBOX, Submission.Status.SCHEDULED)
@@ -352,8 +362,13 @@ def download_all(request: HttpRequest, pk: int) -> FileResponse:
     return response
 
 
-def _move(request: HttpRequest, pk: int, default: str, act: Any, done: str) -> HttpResponse:
-    """Run one move on a submission and land back with a toast; a stale page gets the model's message."""
+def _move(
+    request: HttpRequest, pk: int, default: str, act: Any, done: str, day: datetime.date | None = None
+) -> HttpResponse:
+    """Run one move on a submission and land back with a toast; a stale page gets the model's message.
+
+    A move onto ``day`` that leaves the day shared adds a warning: one post a day is the aim.
+    """
     submission = get_object_or_404(Submission.objects.complete(), pk=pk)
     try:
         with transaction.atomic():
@@ -362,6 +377,12 @@ def _move(request: HttpRequest, pk: int, default: str, act: Any, done: str) -> H
         messages.error(request, str(error))
     else:
         messages.success(request, done)
+        if day is not None and Submission.posts_on(day).count() > 1:
+            messages.warning(
+                request,
+                f"{day:%A, %B} {day.day} shares two posts. One a day is better; if they stay together, "
+                "make sure they won't compete (not two boosted classes for the same crowd).",
+            )
     return _back(request, default)
 
 
@@ -388,6 +409,7 @@ def schedule(request: HttpRequest, pk: int) -> HttpResponse:
         reverse("social:inbox"),
         act,
         f"Scheduled for {day:%A, %B} {day.day}. It's on the Content Calendar.",
+        day,
     )
 
 
@@ -426,6 +448,7 @@ def reschedule(request: HttpRequest, pk: int) -> HttpResponse:
         reverse("social:post", kwargs={"pk": pk}),
         lambda submission: submission.reschedule(day),
         f"Moved to {day:%A, %B} {day.day}.",
+        day,
     )
 
 
@@ -499,7 +522,7 @@ def set_time(request: HttpRequest, pk: int) -> HttpResponse:
 @require_POST
 @social_manager_required
 def mark_posted(request: HttpRequest, pk: int) -> HttpResponse:
-    """Record that a scheduled post went out on Instagram, with the link to it. It moves to the Archive."""
+    """Record that a scheduled post went out on Instagram (the Posted tick; a link is optional)."""
     form = MarkPostedForm(request.POST)
     here = reverse("social:post", kwargs={"pk": pk})
     if not form.is_valid():
@@ -511,6 +534,15 @@ def mark_posted(request: HttpRequest, pk: int) -> HttpResponse:
         here,
         lambda submission: submission.mark_posted(form.cleaned_data["instagram_url"], by=_member(request)),
         "Marked as posted. It's in the Archive.",
+    )
+
+
+@require_POST
+@social_manager_required
+def unmark_posted(request: HttpRequest, pk: int) -> HttpResponse:
+    """Untick Posted: the post goes back to scheduled on its day."""
+    return _move(
+        request, pk, reverse("social:post", kwargs={"pk": pk}), Submission.unmark_posted, "No longer marked posted."
     )
 
 

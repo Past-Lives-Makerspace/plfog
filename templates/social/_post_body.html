@@ -49,117 +49,129 @@ calendar page it was opened from. Context as social/post.html, plus popup, retur
         </div>
 
         <div class="pl-social-post__side">
-            <p class="pl-social-status" data-social-status="{{ submission.status }}">
-                {% if submission.status == "posted" %}
-                Posted {{ submission.posted_at|date:"l, M j, g:i A" }} by {% if submission.posted_by %}{{ submission.posted_by.display_name }}{% else %}a former member{% endif %}.
-                {% elif submission.status == "scheduled" %}
-                Scheduled for {{ submission.scheduled_for|date:"l, F j" }} at {{ submission.post_time|time:"g:i A" }}{% if submission.post_time_is_recommended %} <span class="pl-social-recommended" data-social-recommended>(recommended)</span>{% endif %}.{% if can_manage and submission.scheduled_for < today %} <span class="pl-social-late">The day has passed and it isn't marked posted.</span>{% endif %}
-                {% else %}
-                {{ submission.get_status_display }}.
-                {% endif %}
-            </p>
-            {% if time_form %}
-            <form method="post" action="{% url 'social:time' submission.pk %}" class="pl-social-time" data-social-time>
-                {% csrf_token %}<input type="hidden" name="next" value="{{ return_to }}">
-                <label class="pl-form-label" for="pl-social-at">Post At</label>
-                <input class="pl-input pl-social-time__input" type="time" id="pl-social-at" name="at" value="{{ submission.post_time|time:'H:i' }}">
-                <span class="pl-social-time__hint">{% if submission.post_time_is_recommended %}(recommended){% else %}Recommended: {{ submission.recommended_time|time:"g:i A" }}{% endif %}</span>
-                <button type="submit" class="pl-btn pl-btn--secondary pl-btn--sm">Save Time</button>
-                {% if not submission.post_time_is_recommended %}<button type="submit" name="at" value="" class="pl-btn pl-btn--ghost pl-btn--sm" data-social-time-reset>Use Recommended</button>{% endif %}
-            </form>
-            {% endif %}
-            <p class="pl-social-item__meta">From <strong>{% if submission.submitted_by %}{{ submission.submitted_by.display_name }}{% else %}a former member{% endif %}</strong> · sent {{ submission.created_at|date:"M j, g:i A" }}</p>
+            {# 1. When it goes out, at a glance: day, time, boost. Everything else follows from here. #}
+            <header class="pl-social-head">
+                <p class="pl-social-status" data-social-status="{{ submission.status }}">
+                    {% if submission.status == "posted" %}
+                    <span class="pl-social-head__kicker">Posted</span>
+                    <span class="pl-social-head__when">{{ submission.scheduled_for|default:submission.posted_at|date:"l, F j" }}</span>
+                    {% elif submission.status == "scheduled" %}
+                    <span class="pl-social-head__kicker">Scheduled</span>
+                    <span class="pl-social-head__when">{{ submission.scheduled_for|date:"l, F j" }}</span>
+                    {% else %}
+                    <span class="pl-social-head__when">{{ submission.get_status_display }}</span>
+                    {% endif %}
+                </p>
+                <div class="pl-social-head__chips">
+                    {% if submission.status == "posted" %}
+                    <span class="pl-social-chip pl-social-chip--done">&#10003; Ticked {{ submission.posted_at|date:"M j, g:i A" }} by {% if submission.posted_by %}{{ submission.posted_by.display_name }}{% else %}a former member{% endif %}</span>
+                    {% elif submission.status == "scheduled" %}
+                    <span class="pl-social-chip">{{ submission.post_time|time:"g:i A" }}{% if submission.post_time_is_recommended %} <span class="pl-social-recommended" data-social-recommended>· recommended</span>{% endif %}</span>
+                    {% endif %}
+                    {% if can_manage and submission.is_boosted %}<span class="pl-social-chip pl-social-chip--boost">Boosted{% if submission.boost_budget_dollars %} {{ submission.boost_budget_dollars }}{% endif %}{% if submission.boost_starts_on %} · {{ submission.boost_starts_on|date:"M j" }}–{{ submission.boost_ends_on|date:"M j" }}{% endif %}</span>{% endif %}
+                </div>
+                {% if submission.status == "scheduled" and can_manage and submission.scheduled_for < today %}<p class="pl-social-late">The day has passed and it isn't marked posted.</p>{% endif %}
+                <p class="pl-social-head__from">From {% if submission.submitted_by %}{{ submission.submitted_by.display_name }}{% else %}a former member{% endif %} · sent {{ submission.created_at|date:"M j, g:i A" }}</p>
+            </header>
+
             {% if submission.instagram_url %}
-            <p><a href="{{ submission.instagram_url }}" target="_blank" rel="noopener" class="pl-btn pl-btn--secondary pl-btn--sm" data-social-instagram-link>View on Instagram</a></p>
+            <a href="{{ submission.instagram_url }}" target="_blank" rel="noopener" class="pl-btn pl-btn--secondary pl-btn--sm pl-social-actions__one" data-social-instagram-link>View on Instagram</a>
             {% endif %}
 
-            <section class="pl-social-panel" data-social-downloads>
-                <h2 class="pl-social-panel__title">Files, in Posting Order</h2>
+            {# 2. The three things you do to post it, in one row. The caption is in the preview, so no second copy is drawn. #}
+            {% if share %}{{ share|json_script:"pl-social-share-config" }}{% endif %}
+            <div class="pl-social-actions" x-data="{% if share %}plSocialShare('pl-social-share-config'){% else %}{ copied: false }{% endif %}">
+                <textarea class="pl-social-copy__text" x-ref="text" readonly tabindex="-1" aria-hidden="true" data-social-copy>{{ submission.caption_to_copy }}</textarea>
+                {% if can_zip %}
+                <a href="{% url 'social:download_all' submission.pk %}" class="pl-btn pl-btn--secondary" hx-boost="false" data-pl-download data-social-download-all>Download All</a>
+                {% endif %}
+                <button type="button" class="pl-btn pl-btn--secondary" @click="$refs.text.select(); window.isSecureContext && navigator.clipboard ? navigator.clipboard.writeText($refs.text.value) : document.execCommand('copy'); copied = true" x-text="copied ? 'Copied!' : 'Copy Caption'" data-social-copy-button>Copy Caption</button>
+                {% if share %}
+                <button type="button" class="pl-btn pl-btn--primary" x-show="supported" x-cloak @click="share()" :disabled="busy" x-text="busy ? 'Getting the files…' : 'Share'" data-social-share data-social-share-button>Share</button>
+                <p class="pl-social-actions__note" x-show="!supported" data-social-share-desktop>On your phone, Share posts it to Instagram with the caption copied.</p>
+                <p class="pl-social-actions__note" x-show="supported && copied" x-cloak>The caption is copied. Paste it into Instagram.</p>
+                <p class="pl-social-error" role="alert" x-cloak x-show="error" x-text="error"></p>
+                {% endif %}
+            </div>
+
+            {# 3. Single files, folded: the zip covers the usual case. #}
+            <details class="pl-social-files" data-social-downloads>
+                <summary>{{ card.slides|length }} file{{ card.slides|length|pluralize }}, in posting order</summary>
                 <ol class="pl-social-files-list">
                     {% for slide in card.slides %}
                     <li>
-                        <span class="pl-social-files-list__name"><span class="pl-social-files-list__order">{{ forloop.counter }}.</span> {{ slide.asset.original_name }}</span>
+                        <span class="pl-social-files-list__order">{{ forloop.counter }}</span>
+                        <span class="pl-social-files-list__name">{{ slide.asset.original_name }}</span>
                         <span class="pl-social-files-list__size">{{ slide.asset.size_bytes|filesizeformat }}</span>
-                        <a href="{% url 'social:download' slide.asset.pk %}" class="pl-btn pl-btn--secondary pl-btn--sm" hx-boost="false" data-pl-download data-social-download="{{ slide.asset.pk }}">Download</a>
+                        <a href="{% url 'social:download' slide.asset.pk %}" class="pl-social-files-list__get" hx-boost="false" data-pl-download data-social-download="{{ slide.asset.pk }}" aria-label="Download {{ slide.asset.original_name }}">Download</a>
                     </li>
                     {% endfor %}
                 </ol>
-                {% if can_zip %}
-                <a href="{% url 'social:download_all' submission.pk %}" class="pl-btn pl-btn--secondary pl-btn--sm" hx-boost="false" data-pl-download data-social-download-all>Download All (.zip)</a>
-                {% endif %}
-            </section>
-
-            {% if share %}
-            {{ share|json_script:"pl-social-share-config" }}
-            <section class="pl-social-panel" x-data="plSocialShare('pl-social-share-config')" data-social-share>
-                <h2 class="pl-social-panel__title">Share to Your Instagram</h2>
-                <div x-show="supported" x-cloak>
-                    <button type="button" class="pl-btn pl-btn--primary" @click="share()" :disabled="busy" x-text="busy ? 'Getting the files…' : 'Share'" data-social-share-button>Share</button>
-                    <p class="hub-text-muted pl-social-panel__lead pl-social-share__note" x-show="copied">The caption is copied. Paste it into Instagram.</p>
-                </div>
-                <p class="hub-text-muted pl-social-panel__lead" x-show="!supported" data-social-share-desktop>On your phone, use Share to post this to your own Instagram. The caption is copied for you.</p>
-                <p class="pl-social-error" role="alert" x-cloak x-show="error" x-text="error"></p>
-            </section>
-            {% endif %}
-
-            <section class="pl-social-panel" x-data="{ copied: false }" data-social-copy>
-                <h2 class="pl-social-panel__title">Caption</h2>
-                <textarea class="pl-input pl-social-copy__text" x-ref="text" readonly rows="6" aria-label="Caption to copy">{{ submission.caption_to_copy }}</textarea>
-                <button type="button" class="pl-btn pl-btn--primary pl-btn--sm" @click="$refs.text.select(); window.isSecureContext && navigator.clipboard ? navigator.clipboard.writeText($refs.text.value) : document.execCommand('copy'); copied = true" x-text="copied ? 'Copied!' : 'Copy Caption'" data-social-copy-button>Copy Caption</button>
-            </section>
+            </details>
 
             {% if posted_form %}
-            <section class="pl-social-panel" data-social-mark-posted>
-                <h2 class="pl-social-panel__title">Mark as Posted</h2>
-                <p class="hub-text-muted pl-social-panel__lead">Once it's live on Instagram, paste the link to the post. It moves to the Archive.</p>
-                <form method="post" action="{% url 'social:posted' submission.pk %}">
-                    {% csrf_token %}<input type="hidden" name="next" value="{{ return_to }}">
-                    {% include "components/form_field.html" with field=posted_form.instagram_url %}
-                    <button type="submit" class="pl-btn pl-btn--primary">Mark as Posted</button>
-                </form>
-            </section>
+            {# 4. The last step: one tick, saved the moment it changes (Morlock, 2026-12-05: no link to paste). #}
+            <form method="post" action="{% if submission.status == "posted" %}{% url 'social:unposted' submission.pk %}{% else %}{% url 'social:posted' submission.pk %}{% endif %}" class="pl-social-posted-tick{% if submission.status == "posted" %} pl-social-posted-tick--on{% endif %}" data-social-mark-posted>
+                {% csrf_token %}<input type="hidden" name="next" value="{{ return_to }}">
+                <label>
+                    <input type="checkbox" data-social-posted-check{% if submission.status == "posted" %} checked{% endif %} onchange="this.form.requestSubmit()">
+                    <span>Mark as Posted</span>
+                </label>
+            </form>
             {% endif %}
 
-            {% if schedule_form %}
-            <section class="pl-social-panel" data-social-reschedule>
-                <h2 class="pl-social-panel__title">Reschedule</h2>
-                <form method="post" action="{% url 'social:reschedule' submission.pk %}" class="pl-social-schedule">
+            {% if time_form or schedule_form or boost_form or caption_form %}
+            {# 5. Changes the team makes now and then, folded under one heading. #}
+            <details class="pl-social-panel pl-social-manage pl-social-edit" data-social-manage>
+                <summary>Change Time, Day, Boost or Caption</summary>
+
+                {% if time_form %}
+                <form method="post" action="{% url 'social:time' submission.pk %}" class="pl-social-manage__row pl-social-time" data-social-time>
                     {% csrf_token %}<input type="hidden" name="next" value="{{ return_to }}">
-                    <label for="pl-social-day" class="pl-form-label">Post On</label>
-                    <div class="pl-social-schedule__row">
+                    <label class="pl-social-manage__label" for="pl-social-at">Time</label>
+                    <input class="pl-input pl-social-time__input" type="time" id="pl-social-at" name="at" value="{{ submission.post_time|time:'H:i' }}">
+                    <button type="submit" class="pl-btn pl-btn--secondary pl-btn--sm">Save Time</button>
+                    {% if not submission.post_time_is_recommended %}<button type="submit" name="at" value="" class="pl-btn pl-btn--ghost pl-btn--sm" data-social-time-reset>Use Recommended ({{ submission.recommended_time|time:"g:i A" }})</button>{% endif %}
+                </form>
+                {% endif %}
+
+                {% if schedule_form %}
+                <div data-social-reschedule>
+                    <form method="post" action="{% url 'social:reschedule' submission.pk %}" class="pl-social-manage__row pl-social-schedule">
+                        {% csrf_token %}<input type="hidden" name="next" value="{{ return_to }}">
+                        <label for="pl-social-day" class="pl-social-manage__label">Day</label>
                         <input class="pl-input" type="date" id="pl-social-day" name="day" value="{{ submission.scheduled_for|date:'Y-m-d' }}" min="{{ today|date:'Y-m-d' }}" required>
                         <button type="submit" class="pl-btn pl-btn--secondary pl-btn--sm">Move</button>
-                    </div>
-                </form>
-                <form method="post" action="{% url 'social:unschedule' submission.pk %}" class="pl-social-item__actions">
-                    {% csrf_token %}<input type="hidden" name="next" value="{{ return_to }}">
-                    <button type="submit" class="pl-btn pl-btn--ghost pl-btn--sm" data-social-unschedule>Back to Inbox</button>
-                </form>
-            </section>
-            {% endif %}
+                    </form>
+                </div>
+                {% endif %}
 
-            {% if boost_form %}
-            <section class="pl-social-panel" data-social-boost>
-                <h2 class="pl-social-panel__title">Boost</h2>
-                <p class="hub-text-muted pl-social-panel__lead">For the team only. Leave it blank for no boost.</p>
-                <form method="post" action="{% url 'social:boost' submission.pk %}">
+                {% if boost_form %}
+                <form method="post" action="{% url 'social:boost' submission.pk %}" class="pl-social-manage__block" data-social-boost>
                     {% csrf_token %}<input type="hidden" name="next" value="{{ return_to }}">
+                    <h3 class="pl-social-manage__label">Boost <span class="pl-social-manage__hint">team only · blank for none</span></h3>
                     {% include "social/partials/_boost_fields.html" with form=boost_form id_prefix="post" %}
-                    <button type="submit" class="pl-btn pl-btn--secondary pl-btn--sm">Save</button>
+                    <button type="submit" class="pl-btn pl-btn--secondary pl-btn--sm">Save Boost</button>
                 </form>
-            </section>
-            {% endif %}
+                {% endif %}
 
-            {% if caption_form %}
-            <details class="pl-social-edit pl-social-panel" data-social-edit>
-                <summary>Edit Caption</summary>
-                <form method="post" action="{% url 'social:caption' submission.pk %}">
+                {% if caption_form %}
+                <form method="post" action="{% url 'social:caption' submission.pk %}" class="pl-social-manage__block" data-social-edit>
                     {% csrf_token %}<input type="hidden" name="next" value="{{ return_to }}">
+                    <h3 class="pl-social-manage__label">Edit Caption</h3>
                     <input type="hidden" name="prefix" value="{{ caption_form.prefix }}">
                     {% include "components/form_field.html" with field=caption_form.caption %}
                     {% include "components/form_field.html" with field=caption_form.instagram_handles %}
-                    <button type="submit" class="pl-btn pl-btn--secondary pl-btn--sm">Save</button>
+                    <button type="submit" class="pl-btn pl-btn--secondary pl-btn--sm">Save Caption</button>
                 </form>
+                {% endif %}
+
+                {% if schedule_form %}
+                <form method="post" action="{% url 'social:unschedule' submission.pk %}" class="pl-social-manage__foot">
+                    {% csrf_token %}<input type="hidden" name="next" value="{{ return_to }}">
+                    <button type="submit" class="pl-btn pl-btn--ghost pl-btn--sm" data-social-unschedule>Back to Inbox</button>
+                </form>
+                {% endif %}
             </details>
             {% endif %}
         </div>

@@ -75,8 +75,8 @@ def describe_catalog_plan():
 
 
 def describe_worth_boosting():
-    @pytest.mark.parametrize(("seats", "boost"), [(None, True), (0, False), (1, False), (2, True), (6, True)])
-    def it_boosts_only_a_class_with_two_or_more_seats_left(seats, boost):
+    @pytest.mark.parametrize(("seats", "boost"), [(None, True), (0, False), (1, True), (2, True), (6, True)])
+    def it_boosts_every_class_with_a_seat_left_and_never_a_full_one(seats, boost):
         assert schedule.worth_boosting(seats) is boost
 
 
@@ -146,7 +146,7 @@ def describe_rules():
         text = " ".join(rule.text for rule in schedule.rules())
         assert f"{schedule.SINGLE_CLASS_LEAD_DAYS} days before" in text
         assert "$1.50 a day" in text and "$2.00 a day" in text
-        assert f"fewer than {schedule.MIN_OPEN_SEATS_TO_BOOST} seats" in text
+        assert "last seats" in text and "full class" in text
 
     def it_names_every_rule_once():
         names = [rule.name for rule in schedule.rules()]

@@ -18,6 +18,7 @@ from django.core.management import call_command
 from membership.services.provisioning import provision_user_for_member
 from social import uploads
 from social.models import Submission
+from tests.social.factories import make_post
 from tests.membership.factories import MemberFactory
 
 pytestmark = pytest.mark.django_db
@@ -69,6 +70,19 @@ def _run(tmp_path: Path, *posts: dict[str, Any]) -> None:
 
 
 def describe_import_planned_posts():
+    def it_gives_each_post_a_day_of_its_own_when_one_is_near(tmp_path, bucket, poster):
+        single = {"kind": "single", "first_starts_on": "2030-01-16"}
+        _run(tmp_path, {**single, "caption": "Cup one"}, {**single, "caption": "Cup two"}, {**single, "caption": "Cup three"})
+        days = sorted(Submission.objects.values_list("scheduled_for", flat=True))
+        assert days == [D(2030, 1, 6), D(2030, 1, 7), D(2030, 1, 8)]
+        assert Submission.objects.get(caption="Cup two").boost_starts_on == D(2030, 1, 7)
+
+    def it_shares_its_own_day_when_no_day_nearby_is_free(tmp_path, bucket, poster):
+        for offset in range(3):
+            make_post(status=Submission.Status.SCHEDULED, scheduled_for=D(2030, 1, 6 + offset))
+        _run(tmp_path, {"kind": "single", "first_starts_on": "2030-01-16", "caption": "Cup four"})
+        assert Submission.objects.get(caption="Cup four").scheduled_for == D(2030, 1, 6)
+
     def it_stops_a_class_boost_when_registration_closes(tmp_path, bucket, poster):
         # Wed Jan 16 2030, 6 PM, 48-hour cutoff: closes Mon Jan 14, 6 PM.
         _run(
@@ -87,8 +101,8 @@ def describe_import_planned_posts():
         assert post.plan_registration_closes_at is not None
         assert len(bucket.keys) == 1
 
-    def it_posts_a_nearly_full_class_without_a_boost(tmp_path, bucket, poster):
-        _run(tmp_path, {"kind": "single", "first_starts_on": "2030-01-16", "open_seats": 1, "caption": "Sushi"})
+    def it_posts_a_full_class_without_a_boost(tmp_path, bucket, poster):
+        _run(tmp_path, {"kind": "single", "first_starts_on": "2030-01-16", "open_seats": 0, "caption": "Sushi"})
         post = Submission.objects.get()
         assert post.status == Submission.Status.SCHEDULED
         assert post.boost_budget_cents is None
@@ -139,11 +153,46 @@ def describe_import_planned_posts():
         with pytest.raises(CommandError, match="Unknown post kind"):
             _run(tmp_path, {"kind": "event", "caption": "x"})
 
-    def it_keeps_a_nearly_full_class_unboosted_when_a_manager_moves_it(tmp_path, bucket, poster):
+    def it_keeps_a_full_class_unboosted_when_a_manager_moves_it(tmp_path, bucket, poster):
         # Review of #1478: moving re-planned the boost for any post with a rule, so a drag boosted it.
-        _run(tmp_path, {"kind": "single", "first_starts_on": "2030-01-16", "open_seats": 1, "caption": "Sushi"})
+        _run(tmp_path, {"kind": "single", "first_starts_on": "2030-01-16", "open_seats": 0, "caption": "Sushi"})
         post = Submission.objects.get()
         post.reschedule(D(2030, 1, 8))
         post.refresh_from_db()
         assert post.scheduled_for == D(2030, 1, 8)
         assert (post.boost_budget_cents, post.boost_starts_on, post.boost_ends_on) == (None, None, None)
+
+
+def describe_import_planned_posts_update():
+    """--update refreshes posts already on the calendar from a re-rendered manifest (Morlock, 2026-12-05:
+    the bead class renamed and every caption given the class's full description)."""
+
+    def _manifest(tmp_path: Path, caption: str, slide: bytes, name: str = "beadwork.png") -> Path:
+        image = tmp_path / name
+        image.write_bytes(slide)
+        post = {"kind": "single", "first_starts_on": "2030-01-16", "caption": caption, "files": [str(image)]}
+        manifest = tmp_path / "manifest.json"
+        manifest.write_text(json.dumps({"member": "poster@pastlives.space", "posts": [post]}))
+        return manifest
+
+    def it_replaces_the_caption_and_slide_of_the_matching_post_without_a_second_post(tmp_path, bucket, poster):
+        call_command("import_planned_posts", str(_manifest(tmp_path, "beadwork", b"old slide")))
+        post = Submission.objects.get()
+        call_command("import_planned_posts", str(_manifest(tmp_path, "Glass Beadmaking\n\nAbout it", b"a new, longer slide")), "--update")
+        assert Submission.objects.count() == 1
+        post.refresh_from_db()
+        asset = post.assets.get()
+        assert post.caption == "Glass Beadmaking\n\nAbout it"
+        assert (asset.size_bytes, bucket.sizes[asset.key]) == (19, 19)
+
+    def it_matches_by_the_first_slides_file_name_so_two_classes_on_one_day_stay_apart(tmp_path, bucket, poster):
+        call_command("import_planned_posts", str(_manifest(tmp_path, "beadwork", b"bead", "beadwork.png")))
+        call_command("import_planned_posts", str(_manifest(tmp_path, "zoo", b"zoo", "zoo.png")))
+        call_command("import_planned_posts", str(_manifest(tmp_path, "Glass Beadmaking", b"bead", "beadwork.png")), "--update")
+        assert sorted(Submission.objects.values_list("caption", flat=True)) == ["Glass Beadmaking", "zoo"]
+
+    def it_leaves_a_posted_post_alone(tmp_path, bucket, poster):
+        call_command("import_planned_posts", str(_manifest(tmp_path, "beadwork", b"old")))
+        Submission.objects.update(status=Submission.Status.POSTED)
+        call_command("import_planned_posts", str(_manifest(tmp_path, "Glass Beadmaking", b"new")), "--update")
+        assert Submission.objects.get().caption == "beadwork"
