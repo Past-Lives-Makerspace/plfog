@@ -1,0 +1,64 @@
+{% extends "hub/base.html" %}
+{% load static %}
+{% block title %}Edit My Submission{% endblock %}
+{% block extra_head %}
+<link rel="stylesheet" href="{% static 'css/social.css' %}">
+{% endblock %}
+
+{% block content %}
+{% comment %}
+A member's edit of their own submission (#1457 part 3, social.views.edit_mine): caption, handles, and the
+carousel order, where a file can move earlier or later or be removed (the hidden order field carries the
+ids; a file left out is removed). Adding files is not offered here: send a new submission for that.
+In the Inbox the edit applies at once; a declined one is resubmitted to the Inbox; a scheduled one is sent
+to the team as a change request and the Content Calendar keeps the current version until they decide.
+
+Context: form (social.forms.MemberEditForm), submission, files ([{id, name, url, video}] in order), tab, tabs.
+{% endcomment %}
+<div class="hub-card">
+    {% include "social/partials/_top.html" with title="Edit My Submission" description="Change your caption, the handles to tag and the order of your photos and videos." %}
+
+    <p class="pl-social-back"><a href="{% url 'social:submit' %}#my-submissions">&#8249; My Submissions</a></p>
+
+    {% if submission.status == "scheduled" %}
+    <p class="pl-social-panel pl-social-panel__lead" data-social-edit-scheduled>This post is on the Content Calendar for {{ submission.scheduled_for|date:"l, F j" }}. Your changes go to the social media team, and the calendar keeps the current version until they approve them.</p>
+    {% elif submission.status == "declined" %}
+    <p class="pl-social-panel pl-social-panel__lead" data-social-edit-declined>The team didn't use this one. Saving sends it back to them.</p>
+    {% endif %}
+
+    {{ files|json_script:"pl-social-edit-files" }}
+    <form method="post" novalidate data-social-edit-mine
+          x-data="{ files: JSON.parse(document.getElementById('pl-social-edit-files').textContent), move(from, to) { const moved = this.files.splice(from, 1)[0]; this.files.splice(to, 0, moved); }, remove(index) { this.files.splice(index, 1); } }">
+        {% csrf_token %}
+        {% if form.non_field_errors %}<p class="pl-social-error" role="alert" data-social-error>{{ form.non_field_errors|first }}</p>
+        {% elif form.order.errors %}<p class="pl-social-error" role="alert" data-social-error>{{ form.order.errors|first }}</p>{% endif %}
+        {% include "components/form_field.html" with field=form.caption %}
+        {% include "components/form_field.html" with field=form.instagram_handles %}
+        <input type="hidden" name="order" value="{{ form.order.value|default_if_none:'' }}" :value="files.map(file => file.id).join(',')">
+
+        <p class="pl-form-label">Photos and Videos, in Posting Order</p>
+        <ul class="pl-social-files" data-social-edit-files>
+            <template x-for="(file, index) in files" :key="file.id">
+                <li class="pl-social-file">
+                    <span class="pl-social-file__thumb">
+                        <template x-if="file.url && !file.video"><img :src="file.url" alt=""></template>
+                        <template x-if="file.url && file.video"><video :src="file.url" muted playsinline preload="metadata"></video></template>
+                    </span>
+                    <span class="pl-social-file__order" x-text="index + 1"></span>
+                    <span class="pl-social-file__name" x-text="file.name"></span>
+                    <span class="pl-social-file__moves">
+                        <button type="button" class="pl-btn pl-btn--ghost pl-btn--sm" :disabled="index === 0" @click="move(index, index - 1)" :aria-label="'Move ' + file.name + ' earlier'">&#8249;</button>
+                        <button type="button" class="pl-btn pl-btn--ghost pl-btn--sm" :disabled="index === files.length - 1" @click="move(index, index + 1)" :aria-label="'Move ' + file.name + ' later'">&#8250;</button>
+                    </span>
+                    <button type="button" class="pl-btn pl-btn--ghost pl-btn--sm" :disabled="files.length === 1" @click="remove(index)">Remove</button>
+                </li>
+            </template>
+        </ul>
+        <p class="hub-text-muted pl-social-panel__lead">To add photos or videos, send a new submission.</p>
+
+        <div class="pl-social-actions">
+            <button type="submit" class="pl-btn pl-btn--primary" data-social-edit-save>{% if submission.status == "scheduled" %}Send to the Team{% elif submission.status == "declined" %}Save and Resubmit{% else %}Save{% endif %}</button>
+        </div>
+    </form>
+</div>
+{% endblock %}

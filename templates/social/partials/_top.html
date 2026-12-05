@@ -1,0 +1,20 @@
+{% comment %}
+The top of every Social Media page (#1457): the page header and, for anyone with more than one tab, the
+row of tabs (social.tabs.social_tabs). Submit a Post is every member's; Inbox and Content Calendar are
+the Social Media Managers' and admins'; Archive adds the Archive Viewers. A member with only Submit a
+Post sees no row, and the Submit page keeps its own title.
+
+Params: title, description (the open tab's), new_key (optional).
+Context: tab, tabs.
+{% endcomment %}
+{% load tab_picker %}
+{% if tabs %}
+{% include "components/page_header.html" with title="Social Media" description=description new_key=new_key %}
+{% tab_picker "Social Media" %}
+<nav class="pl-tabs" aria-label="Social Media">
+  {% for item in tabs %}<a href="{{ item.url }}" class="vote-tab{% if tab == item.key %} vote-tab--active{% endif %}"{% if tab == item.key %} aria-current="page"{% endif %} data-social-tab="{{ item.key }}">{{ item.label }}</a>{% endfor %}
+</nav>
+{% endtab_picker %}
+{% else %}
+{% include "components/page_header.html" with title=title description=description new_key=new_key %}
+{% endif %}

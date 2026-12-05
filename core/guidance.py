@@ -850,6 +850,16 @@ _GUIDANCE_LIST = (
         ),
     ),
     Guidance(
+        key="social.team",
+        title="Social Media Team Tabs",
+        url_name="social:inbox",
+        steps=(
+            "Press Social Media in the sidebar, then Inbox, to see what members sent in. Schedule a post for a day, set an optional boost, or decline it.",
+            "Content Calendar shows every scheduled post by day. Drag one to another day, or open it to download its files and copy the caption.",
+            "After sharing a post on Instagram, press Mark as Posted with its link. It moves to the Archive.",
+        ),
+    ),
+    Guidance(
         key="tours.get-set-up",
         title="Get Set Up as a Tour Guide",
         url_name="tours:upcoming",

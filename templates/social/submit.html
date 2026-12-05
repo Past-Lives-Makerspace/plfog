@@ -18,10 +18,11 @@ length, posts the caption, handles and file list to social:start, uploads each f
 bucket with a progress bar, confirms each one with social:confirm, then shows the thank-you state.
 A refusal from the server shows in the alert under the files.
 
-Context: form, storage_ready, config, limits, accept.
+Context: form, storage_ready, config, limits, accept, mine (the member's own PostCards), and social.tabs.social_tabs's tab, tabs and
+instagram_handle (the header's row of tabs for the team, #1457 part 3).
 {% endcomment %}
 <div class="hub-card">
-    {% include "components/page_header.html" with title="Submit Content" description="Send photos and videos for Past Lives' Instagram. The social media team picks what goes out and when." new_key="social.submit" %}
+    {% include "social/partials/_top.html" with title="Submit Content" description="Send photos and videos for Past Lives' Instagram. The social media team picks what goes out and when." new_key="social.submit" %}
 
     {% if not storage_ready %}
     <div class="pl-social-soon" data-social-soon>
@@ -141,6 +142,37 @@ Context: form, storage_ready, config, limits, accept.
             <button type="button" class="pl-btn pl-btn--secondary" @click="reset()">Submit More</button>
         </div>
     </div>
+    {% endif %}
+
+    {% comment %}
+    My Submissions (#1457 part 3): the member's own, newest first, each with where it stands. Edit opens
+    social:edit_mine for anything not yet posted; a scheduled one's edit waits for the team, and the row
+    says so while it waits. Nobody else's submissions, and no one else's requests, ever show here.
+    {% endcomment %}
+    {% if mine %}
+    <section class="pl-social-mine" id="my-submissions" data-social-mine>
+        <h2 class="pl-social-toolbar__title">My Submissions</h2>
+        <ul class="pl-social-list">
+            {% for card in mine %}
+            {% with submission=card.submission %}
+            <li class="pl-social-list__row" data-social-mine-row="{{ submission.pk }}">
+                <span class="pl-social-thumb pl-social-thumb--sm">
+                    {% if card.cover.url %}{% if card.cover.is_video %}<video src="{{ card.cover.url }}" muted playsinline preload="metadata"></video>{% else %}<img src="{{ card.cover.url }}" alt="" loading="lazy">{% endif %}{% endif %}
+                </span>
+                <div class="pl-social-list__text">
+                    <span class="pl-social-list__day" data-social-mine-status="{{ submission.status }}">{% if submission.status == "inbox" %}In review{% elif submission.status == "scheduled" %}Scheduled for {{ submission.scheduled_for|date:"l, M j" }}{% elif submission.status == "posted" %}Posted{% else %}Declined{% endif %}{% if submission.has_pending_change %} · <span class="pl-social-posted">Your change is waiting for approval</span>{% endif %}</span>
+                    <span class="pl-social-list__caption">{{ submission.caption|truncatechars:110|default:"No caption" }} · sent {{ submission.created_at|date:"M j" }}</span>
+                </div>
+                {% if submission.status == "posted" %}
+                {% if submission.instagram_url %}<a href="{{ submission.instagram_url }}" target="_blank" rel="noopener" class="pl-btn pl-btn--ghost pl-btn--sm">View</a>{% endif %}
+                {% else %}
+                <a href="{% url 'social:edit_mine' submission.pk %}" class="pl-btn pl-btn--secondary pl-btn--sm" data-social-mine-edit>{% if submission.status == "declined" %}Edit and Resubmit{% else %}Edit{% endif %}</a>
+                {% endif %}
+            </li>
+            {% endwith %}
+            {% endfor %}
+        </ul>
+    </section>
     {% endif %}
 </div>
 {% endblock %}

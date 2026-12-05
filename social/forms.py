@@ -1,4 +1,4 @@
-"""The Submit Content form (#1457, part 2).
+"""The Social Media tab's forms: Submit Content (#1457, part 2) and the team's (part 3).
 
 The page renders the caption and handles fields; the browser then posts them as JSON, with a
 description of each chosen file, to ``social:start``, which binds this same form to that JSON.
@@ -7,13 +7,17 @@ The form checks the shape of what arrived; Instagram's limits are :meth:`Submiss
 
 from __future__ import annotations
 
+import datetime
 import math
+from decimal import Decimal
 import re
 from typing import Any
 
 from django import forms
+from django.utils import timezone
 
-from social.models import FileSpec
+from social import instagram_limits
+from social.models import FileSpec, InstagramUrlError, Submission, check_instagram_url
 
 #: Handles are typed into one box, separated by spaces or commas.
 _HANDLE_SEPARATORS = re.compile(r"[\s,]+")
@@ -45,12 +49,7 @@ class SubmitContentForm(forms.Form):
 
     def clean_instagram_handles(self) -> list[str]:
         """Split the box into handles, without the @, each once, in the order typed."""
-        handles: list[str] = []
-        for word in _HANDLE_SEPARATORS.split(self.cleaned_data["instagram_handles"]):
-            handle = word.lstrip("@")
-            if handle and handle.casefold() not in {seen.casefold() for seen in handles}:
-                handles.append(handle)
-        return handles
+        return split_handles(self.cleaned_data["instagram_handles"])
 
     def clean_chosen_files(self) -> list[FileSpec]:
         """Each file as the browser described it: a name, a type, a size and, for a video, a length.
@@ -62,6 +61,169 @@ class SubmitContentForm(forms.Form):
         if not isinstance(value, list):
             raise forms.ValidationError(BAD_FILES_MESSAGE)
         return [_file_spec(item) for item in value]
+
+
+def split_handles(box: str) -> list[str]:
+    """The handles typed into one box, without the @, each once, in the order typed."""
+    handles: list[str] = []
+    for word in _HANDLE_SEPARATORS.split(box):
+        handle = word.lstrip("@")
+        if handle and handle.casefold() not in {seen.casefold() for seen in handles}:
+            handles.append(handle)
+    return handles
+
+
+class ScheduleForm(forms.Form):
+    """The day a post is meant to go out: Schedule in the Inbox, Reschedule on the post page."""
+
+    day = forms.DateField(
+        label="Post On",
+        widget=forms.DateInput(attrs={"type": "date"}),
+        error_messages={"required": "Pick a day.", "invalid": "Pick a day."},
+    )
+
+    def clean_day(self) -> datetime.date:
+        """A day from today on: a post cannot be scheduled into the past."""
+        day: datetime.date = self.cleaned_data["day"]
+        if day < timezone.localdate():
+            raise forms.ValidationError("Pick today or a later day.")
+        return day
+
+
+class BoostForm(forms.Form):
+    """The team's boost: a budget in dollars and a schedule, each optional. Never on a member's page.
+
+    Posted on its own from the post page, and beside the day when scheduling from the Inbox.
+    """
+
+    boost_budget = forms.DecimalField(
+        required=False,
+        label="Boost Budget ($)",
+        min_value=0,
+        max_digits=9,
+        decimal_places=2,
+        widget=forms.NumberInput(attrs={"step": "0.01", "min": "0", "inputmode": "decimal"}),
+    )
+    boost_starts_on = forms.DateField(
+        required=False, label="Boost From", widget=forms.DateInput(attrs={"type": "date"})
+    )
+    boost_ends_on = forms.DateField(required=False, label="Boost Until", widget=forms.DateInput(attrs={"type": "date"}))
+
+    @classmethod
+    def for_submission(cls, submission: Submission) -> BoostForm:
+        """The form filled with the boost as it stands."""
+        cents = submission.boost_budget_cents
+        return cls(
+            initial={
+                "boost_budget": None if cents is None else Decimal(cents) / 100,
+                "boost_starts_on": submission.boost_starts_on,
+                "boost_ends_on": submission.boost_ends_on,
+            }
+        )
+
+    def clean(self) -> dict[str, Any]:
+        """Both days or neither, the last on or after the first."""
+        cleaned: dict[str, Any] = super().clean()  # type: ignore[assignment]
+        starts, ends = cleaned.get("boost_starts_on"), cleaned.get("boost_ends_on")
+        if (starts is None) != (ends is None):
+            raise forms.ValidationError("Give the boost both a first and a last day, or neither.")
+        if starts is not None and ends < starts:
+            raise forms.ValidationError("The boost's last day can't be before its first.")
+        return cleaned
+
+    @property
+    def budget_cents(self) -> int | None:
+        """The budget in whole cents (call after ``is_valid``), or None when blank."""
+        budget: Decimal | None = self.cleaned_data["boost_budget"]
+        return None if budget is None else int(budget * 100)
+
+
+class CaptionForm(forms.Form):
+    """The team's edit of a submission's copy. Instagram's limits are :meth:`Submission.edit_caption`'s."""
+
+    caption = forms.CharField(
+        required=False,
+        strip=False,
+        label="Caption",
+        widget=forms.Textarea(attrs={"rows": 6}),
+    )
+    instagram_handles = forms.CharField(
+        required=False,
+        label="Instagram Handles to Tag",
+        help_text="Separated by spaces or commas. The @ is optional.",
+        widget=forms.TextInput(attrs={"autocomplete": "off", "class": "pl-social-handles"}),
+    )
+
+    @classmethod
+    def for_submission(cls, submission: Submission, prefix: str) -> CaptionForm:
+        """The form filled with the submission's copy as it stands."""
+        return cls(
+            prefix=prefix,
+            initial={"caption": submission.caption, "instagram_handles": " ".join(submission.instagram_handles)},
+        )
+
+    def clean_instagram_handles(self) -> list[str]:
+        """The handles box split as Submit splits it (:func:`split_handles`)."""
+        return split_handles(self.cleaned_data["instagram_handles"])
+
+    def clean(self) -> dict[str, Any]:
+        """Hold the copy to Instagram's limits, with the message saying what to change."""
+        cleaned: dict[str, Any] = super().clean()  # type: ignore[assignment]
+        try:
+            instagram_limits.check_caption(cleaned["caption"], cleaned["instagram_handles"])
+        except instagram_limits.InstagramLimitError as error:
+            raise forms.ValidationError(str(error)) from error
+        return cleaned
+
+
+class MemberEditForm(CaptionForm):
+    """A submitter's edit of their own submission: the copy, plus the carousel order as asset ids.
+
+    ``order`` is filled by the page as the member moves and removes files; a file it leaves out is
+    removed. Whether the ids are this submission's is :meth:`Submission.edit_by_submitter`'s check.
+    """
+
+    order = forms.CharField(widget=forms.HiddenInput, error_messages={"required": "Keep at least one photo or video."})
+
+    def clean_order(self) -> list[int]:
+        """The ids, in order.
+
+        Raises:
+            ValidationError: Anything but comma separated numbers.
+        """
+        try:
+            return [int(part) for part in self.cleaned_data["order"].split(",")]
+        except ValueError as error:
+            raise forms.ValidationError(BAD_FILES_MESSAGE) from error
+
+
+class DeclineChangeForm(forms.Form):
+    """A manager's optional note when declining a submitter's change."""
+
+    note = forms.CharField(
+        required=False,
+        max_length=500,
+        label="Note for the Submitter (optional)",
+        widget=forms.TextInput(attrs={"autocomplete": "off"}),
+    )
+
+
+class MarkPostedForm(forms.Form):
+    """The link to the live post, which Mark as Posted requires."""
+
+    instagram_url = forms.CharField(
+        label="Instagram Post Link",
+        max_length=200,
+        widget=forms.URLInput(attrs={"placeholder": "https://www.instagram.com/p/…", "autocomplete": "off"}),
+        error_messages={"required": "Paste the link to the post on Instagram."},
+    )
+
+    def clean_instagram_url(self) -> str:
+        """The link, held to a post on instagram.com (:func:`social.models.check_instagram_url`)."""
+        try:
+            return check_instagram_url(self.cleaned_data["instagram_url"])
+        except InstagramUrlError as error:
+            raise forms.ValidationError(str(error)) from error
 
 
 def _file_spec(item: Any) -> FileSpec:

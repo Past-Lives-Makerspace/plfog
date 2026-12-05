@@ -4538,6 +4538,10 @@ class AdminCapability(models.Model):
     (``tours``); ``FULL_TOUR_GUIDE`` adds tour hours offered to visitors and trades between guides,
     and always comes with ``TOUR_GUIDE`` (:meth:`with_implied`). Being an admin counts as neither. Booking
     notices to the guide arrive with the booking flow (#948).
+    ``SOCIAL_MEDIA_MANAGER`` and ``SOCIAL_ARCHIVE_VIEWER`` (#1457) are action-only and route nothing:
+    the first opens the Social Media tab's Inbox, Content Calendar and Archive and every move on a post,
+    the second the Archive alone, read only (``hub.view_as.social_manager_required`` and
+    ``social_archive_access_required``). Admins pass both by the actual role.
     For every capability but ``REFUNDS`` the capability is the master switch: ONLY holders
     receive the matching notifications (and see them on the settings page); the refund
     notice above is the one union with the Admin role. A plain Admin who does not hold it gets nothing
@@ -4558,6 +4562,8 @@ class AdminCapability(models.Model):
         WEBMASTER = "webmaster", "Webmaster"
         TOUR_GUIDE = "tour_guide", "Tour Guide"
         FULL_TOUR_GUIDE = "full_tour_guide", "Full Tour Guide"
+        SOCIAL_MEDIA_MANAGER = "social_media_manager", "Social Media Manager"
+        SOCIAL_ARCHIVE_VIEWER = "social_archive_viewer", "Social Archive Viewer"
 
     #: What each duty actually does, in one plain sentence — the SINGLE source of the
     #: human explanation. The member edit Permissions tab reads it for its toggle help
@@ -4603,6 +4609,14 @@ class AdminCapability(models.Model):
         Capability.FULL_TOUR_GUIDE: (
             "Everything a Limited Tour Guide does, plus tour hours visitors book on the website and the kiosk, "
             "and trading tours with other guides. Only an admin grants it."
+        ),
+        Capability.SOCIAL_MEDIA_MANAGER: (
+            "Runs the Social Media tab: reviews what members send in, schedules posts on the Content Calendar, "
+            "edits captions, declines what won't be used and marks posts posted with their Instagram link."
+        ),
+        Capability.SOCIAL_ARCHIVE_VIEWER: (
+            "Sees the Social Media Archive of everything posted, and downloads its photos and videos. "
+            "Cannot change anything."
         ),
     }
 
@@ -4712,6 +4726,21 @@ class AdminCapability(models.Model):
             "Your hours may overlap another guide's: the first visitor to book a time gives that tour to one guide.",
             (GuidePage("My Hours", "hours:my_hours"), GuidePage("Upcoming Tours", "tours:upcoming")),
         ),
+        Capability.SOCIAL_MEDIA_MANAGER: PermissionGuide(
+            Capability.SOCIAL_MEDIA_MANAGER.label,
+            DESCRIPTIONS[Capability.SOCIAL_MEDIA_MANAGER],
+            "Open Social Media in the sidebar. New submissions wait in the Inbox: schedule one for a day and "
+            "it moves to the Content Calendar. On the day, open the post, download its files, copy the caption, "
+            "post it on Instagram, then press Mark as Posted and paste the link. It moves to the Archive.",
+            (GuidePage("Inbox", "social:inbox"), GuidePage("Archive", "social:archive")),
+        ),
+        Capability.SOCIAL_ARCHIVE_VIEWER: PermissionGuide(
+            Capability.SOCIAL_ARCHIVE_VIEWER.label,
+            DESCRIPTIONS[Capability.SOCIAL_ARCHIVE_VIEWER],
+            "Open Social Media in the sidebar, then the Archive tab. Every post is listed by month, with its "
+            "Instagram link and who posted it. Open one to download its files.",
+            (GuidePage("Archive", "social:archive"),),
+        ),
         INSTRUCTOR: PermissionGuide(
             "Instructor",
             Member.INSTRUCTOR_PERMISSION_DESCRIPTION,
@@ -4788,6 +4817,8 @@ class SetupPermission(models.TextChoices):
     WEBMASTER = "webmaster", "Webmaster"
     TOUR_GUIDE = "tour_guide", "Tour Guide"
     FULL_TOUR_GUIDE = "full_tour_guide", "Full Tour Guide"
+    SOCIAL_MEDIA_MANAGER = "social_media_manager", "Social Media Manager"
+    SOCIAL_ARCHIVE_VIEWER = "social_archive_viewer", "Social Archive Viewer"
     INSTRUCTOR = "instructor", "Instructor"
     ADMIN_ROLE = "admin_role", "Admin"
     CLASS_REVIEWER = "class_reviewer", "Class Reviewer"

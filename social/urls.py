@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from django.urls import path
 
-from social import views
+from social import team_views, views
 
 app_name = "social"
 
@@ -12,4 +12,22 @@ urlpatterns = [
     path("", views.submit, name="submit"),
     path("submissions/", views.start, name="start"),
     path("files/<int:pk>/confirm/", views.confirm, name="confirm"),
+    path("mine/<int:pk>/edit/", views.edit_mine, name="edit_mine"),
+    # The team's tabs (#1457, part 3).
+    path("inbox/", team_views.inbox, name="inbox"),
+    path("calendar/", team_views.content_calendar, name="calendar"),
+    path("archive/", team_views.archive, name="archive"),
+    path("posts/<int:pk>/", team_views.post, name="post"),
+    path("posts/<int:pk>/download/", team_views.download_all, name="download_all"),
+    path("posts/<int:pk>/schedule/", team_views.schedule, name="schedule"),
+    path("posts/<int:pk>/boost/", team_views.boost, name="boost"),
+    path("posts/<int:pk>/reschedule/", team_views.reschedule, name="reschedule"),
+    path("posts/<int:pk>/unschedule/", team_views.unschedule, name="unschedule"),
+    path("posts/<int:pk>/decline/", team_views.decline, name="decline"),
+    path("posts/<int:pk>/reopen/", team_views.reopen, name="reopen"),
+    path("posts/<int:pk>/caption/", team_views.edit_caption, name="caption"),
+    path("posts/<int:pk>/posted/", team_views.mark_posted, name="posted"),
+    path("changes/<int:pk>/approve/", team_views.approve_change, name="approve_change"),
+    path("changes/<int:pk>/decline/", team_views.decline_change, name="decline_change"),
+    path("files/<int:pk>/download/", team_views.download, name="download"),
 ]

@@ -1,0 +1,21 @@
+bump = "minor"
+audience = ["members", "admins"]
+date = "2026-12-04"
+title = "The social media team's Inbox, Content Calendar and Archive"
+feature = "social.team"
+guidance = "shots"
+changes = [
+  "Social Media Managers get an Inbox of what members sent in. They schedule a post for a day, set an optional boost budget and dates, edit the caption, or decline it.",
+  "The Content Calendar shows every scheduled post by day, and any member can open one to download its files, copy its caption or share it from their phone.",
+  "Managers drag a post to another day, and press Mark as Posted with its Instagram link once it is up. Posted posts move to the Archive.",
+  "Members see where each of their own submissions stands, and can edit one; a change to a scheduled post waits for a manager's approval.",
+]
+
+[[shots]]
+caption = "Inbox lists what members sent in. Schedule a post for a day, with an optional boost, or decline it."
+
+[[shots]]
+caption = "Content Calendar shows every scheduled post by day. Drag one to another day to move it."
+
+[[shots]]
+caption = "Open a post to download its files and copy the caption. After sharing it, press Mark as Posted with its Instagram link."

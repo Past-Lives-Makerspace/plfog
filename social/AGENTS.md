@@ -34,6 +34,39 @@ The issue (#1457) is the full design; it ships in parts.
 - While the bucket is blank the page shows Submissions Open Soon and `start` answers 503. The
   bucket needs a CORS rule allowing POST from the portal's origin before the browser can upload.
 
+## Part 3: the team's tabs, and members' own edits
+
+- **Tabs** (`social/tabs.py`, `templates/social/partials/_top.html`, a `{% tab_picker %}` row): Submit a
+  Post (every active member, admins), Inbox (Social Media Managers, admins), Content Calendar (every
+  active member read only, and the team), Archive (the team and Social Archive Viewers). A viewer with
+  one tab gets no row.
+- **Permissions:** `AdminCapability.Capability.SOCIAL_MEDIA_MANAGER` and `SOCIAL_ARCHIVE_VIEWER`
+  (DESCRIPTIONS, GUIDES linking the Inbox and Archive, `SetupPermission`, `hub.forms.MemberCapabilitiesForm`,
+  membership 0304). No Get Set Up card, Discord role or notification yet. Gates in `hub.view_as`:
+  `social_manager_required`, `social_archive_access_required`, `social_calendar_access_required`,
+  `social_post_access_required`, all passing admins by the actual role.
+- **Status** (`Submission.Status`): Inbox, Scheduled, Posted, Declined. Library was folded away: nothing
+  ever set it, and Scheduled is the approved state now. Each move is a model method that locks the row
+  and checks the saved status (`SubmissionStatusError`): `schedule`, `reschedule`, `unschedule`,
+  `mark_posted` (needs an instagram.com link, `InstagramUrlError`), `decline` (soft), `reopen`,
+  `edit_caption`, `set_boost` (`BoostError`). Schedule, mark posted and decline write `SiteActivity` rows.
+- **Cards** (`social/cards.py`, `partials/_post_card.html`): the Submit preview drawn on the server, each
+  file through `uploads.view_urls`, a 15 minute signed GET. Never a public URL.
+- **Post page** (`team_views.post`): downloads through `social:download` (a redirect to a fresh signed
+  link with an attachment name; members for calendar posts, Archive Viewers for posted ones, the team
+  for all; Inbox and Declined files stay the team's), Download All (a zip built in the web process, up
+  to `uploads.MAX_ZIP_BYTES`), Copy Caption (`Submission.caption_to_copy`), and Share
+  (`static/js/social_share.js`, the Web Share API with files, so a phone can post it to the member's
+  own Instagram). It fetches files through `social:download`, so **the bucket's CORS rule must allow
+  GET from the portal's origin** as well as POST.
+- **Boosts** (`boost_budget_cents`, `boost_starts_on`, `boost_ends_on`) are the team's alone: no
+  member-facing page renders a boost field, value or badge (`team_views_spec::describe_what_a_member_never_sees`).
+- **Members' own edits** (`views.edit_mine`, `Submission.edit_by_submitter`): caption, handles, order and
+  removing files (a removed file's bucket object is kept). Inbox applies at once; Declined applies and
+  goes back to the Inbox; Scheduled saves one pending `SubmissionChange` that a manager approves
+  (applies it) or declines with a note on the post page; Posted cannot be edited. Adding files to an
+  existing submission is not offered: send a new one.
+
 ## Traps
 
 - **The social bucket is private and separate.** The media bucket (`R2_BUCKET_NAME`) is served
