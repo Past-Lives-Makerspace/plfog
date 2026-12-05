@@ -196,3 +196,19 @@ def describe_import_planned_posts_update():
         Submission.objects.update(status=Submission.Status.POSTED)
         call_command("import_planned_posts", str(_manifest(tmp_path, "Glass Beadmaking", b"new")), "--update")
         assert Submission.objects.get().caption == "beadwork"
+
+    def it_skips_a_manifest_post_with_no_match_on_the_calendar(tmp_path, bucket, poster, capsys):
+        call_command("import_planned_posts", str(_manifest(tmp_path, "Glass Beadmaking", b"new")), "--update")
+        assert Submission.objects.count() == 0
+        assert "no match on the calendar" in capsys.readouterr().out
+
+    def it_skips_a_post_whose_slide_count_changed(tmp_path, bucket, poster, capsys):
+        call_command("import_planned_posts", str(_manifest(tmp_path, "beadwork", b"old")))
+        manifest = json.loads(_manifest(tmp_path, "Glass Beadmaking", b"new").read_text())
+        extra = tmp_path / "back.png"
+        extra.write_bytes(b"back")
+        manifest["posts"][0]["files"].append(str(extra))
+        (tmp_path / "manifest.json").write_text(json.dumps(manifest))
+        call_command("import_planned_posts", str(tmp_path / "manifest.json"), "--update")
+        assert Submission.objects.get().caption == "beadwork"
+        assert "1 slides on the calendar, 2 in the manifest" in capsys.readouterr().out

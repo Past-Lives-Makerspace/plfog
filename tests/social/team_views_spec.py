@@ -785,3 +785,28 @@ def describe_the_post_time():
         content = signed_in(_plain()).get(_post_url(post)).content.decode()
         assert "data-social-recommended" in content and "data-social-time" not in content
         assert signed_in(_plain()).post(_post_url(post, "social:time"), {"at": "08:15"}).status_code == 403
+
+
+def describe_the_phone_day_panel():
+    """The phone calendar opens a day's panel (sel): today in this month, else the month's first post day, else the 1st."""
+
+    def _opens_on(client, month: str) -> str:
+        content = client.get(f"{CALENDAR}?month={month}").content.decode()
+        return content.split("x-data=\"{ sel: '", 1)[1].split("'", 1)[0]
+
+    def it_opens_on_today_in_this_month(r2):
+        today = timezone.localdate()
+        assert _opens_on(signed_in(_plain()), f"{today:%Y-%m}") == f"{today:%Y-%m-%d}"
+
+    def it_opens_another_month_on_its_first_post_and_draws_a_panel_per_day(r2):
+        later = (timezone.localdate().replace(day=1) + datetime.timedelta(days=70)).replace(day=1)
+        make_post(status=S.SCHEDULED, scheduled_for=later + datetime.timedelta(days=11))
+        make_post(status=S.SCHEDULED, scheduled_for=later + datetime.timedelta(days=4))
+        client = signed_in(_plain())
+        assert _opens_on(client, f"{later:%Y-%m}") == f"{later + datetime.timedelta(days=4):%Y-%m-%d}"
+        content = client.get(f"{CALENDAR}?month={later:%Y-%m}").content.decode()
+        assert f'data-social-daysheet="{later + datetime.timedelta(days=4):%Y-%m-%d}"' in content
+
+    def it_opens_an_empty_month_on_its_first_day(r2):
+        later = (timezone.localdate().replace(day=1) + datetime.timedelta(days=100)).replace(day=1)
+        assert _opens_on(signed_in(_plain()), f"{later:%Y-%m}") == f"{later:%Y-%m-%d}"
