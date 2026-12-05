@@ -30,8 +30,8 @@ def describe_the_post_preview_caption():
         member.save(update_fields=["welcome_dismissed_at", "guided_tours_enabled"])
         page.goto(f"{live_server.url}{reverse('social:submit')}")
 
-        page.locator("textarea").fill("Saturday's mugs & \"cups\" #ceramics @pastlives")
+        page.locator("textarea").fill('Saturday\'s mugs & "cups" #ceramics @pastlives')
 
         caption = page.locator(".pl-ig__caption")
-        expect(caption).to_contain_text("Saturday's mugs & \"cups\" #ceramics @pastlives")
+        expect(caption).to_contain_text('Saturday\'s mugs & "cups" #ceramics @pastlives')
         expect(caption.locator(".pl-ig__link")).to_have_text(["#ceramics", "@pastlives"])
