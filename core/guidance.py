@@ -45,8 +45,9 @@ class Guidance:
     (``plfog.changelog.AUDIENCES``) who may reach the feature, required so a new feature never
     lists for everyone by default; an admin is offered every feature. ``keywords`` are the other
     words someone might type for it ("training", "stop emails"), and ``summary`` the one line of
-    what it does, which falls back to the first step. ``requires`` names the page's own gate when
-    no audience covers it (``"tour-guide"``: the Tours pages), a key of :data:`core.search.GATES`.
+    what it does, which falls back to the first step. ``requires`` names the page's own gate, a key
+    of :data:`core.search.GATES`, for a page some viewers reach by a permission no audience names
+    (the Tours pages, Manage Events, Payments); when set, that gate alone decides who lists it.
     """
 
     key: str
@@ -705,6 +706,7 @@ _GUIDANCE_LIST = (
     Guidance(
         key="classes.review",
         audiences=("admins", "class-reviewers"),
+        requires="class-approver",
         title="Class Review",
         url_name="classes:admin_classes",
         url_kwargs=_review_queue,
@@ -770,6 +772,7 @@ _GUIDANCE_LIST = (
     Guidance(
         key="admin.reconciliation",
         audiences=("admins",),
+        requires="payments",
         title="Reconciliation",
         url_name="billing_admin_reports",
         help_key="admin.reconciliation",
@@ -782,6 +785,7 @@ _GUIDANCE_LIST = (
     Guidance(
         key="billing.payments",
         audiences=("admins", "guild-staff", "instructors"),
+        requires="payments",
         title="Payments and Reports",
         url_name="billing_admin_dashboard",
         query={"tab": "payments"},
@@ -831,6 +835,7 @@ _GUIDANCE_LIST = (
     Guidance(
         key="admin.events",
         audiences=("admins",),
+        requires="events-approver",
         title="Manage Events",
         url_name="hub_admin_events",
         help_key="admin.event-review",

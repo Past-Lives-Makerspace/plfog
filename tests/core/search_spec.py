@@ -180,3 +180,64 @@ def describe_ring_payload():
     def it_gives_nothing_for_a_key_nothing_names(monkeypatch):
         monkeypatch.setattr("plfog.version.CHANGELOG", [])
         assert ring_payload(_request(_member()), "home.nothing-here") is None
+
+
+#: Admin role pages: their views are fog admin (or Django staff, which is the admin role) only.
+ADMIN_ONLY = {"admin.manage-members", "admin.site-activity", "admin.discord-settings", "admin.guilds", "home.admin"}
+
+#: The entries a permission opens, by the capability that opens them (each page's own decorator).
+BY_CAPABILITY = {
+    AdminCapability.Capability.CLASS_APPROVER: {"classes.review"},
+    AdminCapability.Capability.EVENTS_APPROVER: {"admin.events"},
+    AdminCapability.Capability.BILLING_APPROVER: {"billing.payments", "admin.reconciliation"},
+    AdminCapability.Capability.TOUR_GUIDE: TOUR_PAGES,
+}
+
+#: Every entry a gate or the admin role decides, which a member previewed by an admin never gets.
+GATED = ADMIN_ONLY | {key for keys in BY_CAPABILITY.values() for key in keys} | {"admin.payment-report"}
+
+
+def describe_admin_entries_mirror_each_pages_gate():
+    def it_keeps_the_admin_pages_from_a_tour_guide(monkeypatch):
+        monkeypatch.setattr("plfog.version.CHANGELOG", [])
+        member = _member()
+        AdminCapability.objects.create(member=member, capability=AdminCapability.Capability.TOUR_GUIDE)
+        assert not _keys(member) & ADMIN_ONLY
+        for key in ("admin.discord-role-ids", "activity.email-search", "activity.new-members"):
+            assert ring_payload(_request(member), key) is None, key
+
+    def it_keeps_an_admins_whats_new_entry_from_a_capability_holder(monkeypatch):
+        entry = {
+            "date": "2026-12-01",
+            "title": "For admins",
+            "changes": ["First bullet."],
+            "slug": "for-admins",
+            "audiences": ["admins"],
+            "feature": "admin.manage-members",
+            "guidance": "link",
+            "target": "admin.members-x",
+        }
+        monkeypatch.setattr("plfog.version.CHANGELOG", [entry])
+        member = _member()
+        AdminCapability.objects.create(member=member, capability=AdminCapability.Capability.TOUR_GUIDE)
+        assert ring_payload(_request(member), "admin.members-x") is None
+
+    @pytest.mark.parametrize("capability", list(BY_CAPABILITY))
+    def it_gives_a_capability_holder_the_pages_it_opens_and_no_others(capability):
+        member = _member()
+        AdminCapability.objects.create(member=member, capability=capability)
+        keys = _keys(member)
+        assert BY_CAPABILITY[capability] <= keys
+        assert not keys & ADMIN_ONLY
+        others = {key for other, opened in BY_CAPABILITY.items() if other != capability for key in opened}
+        assert not keys & (others - BY_CAPABILITY[capability])
+
+    def it_gives_an_admin_every_gated_entry():
+        member = _member(fog_role=Member.FogRole.ADMIN)
+        GuildFactory(is_active=True)
+        assert GATED <= _keys(member)
+
+    def it_gives_an_admin_previewing_as_a_member_none_of_them():
+        member = _member(fog_role=Member.FogRole.ADMIN)
+        GuildFactory(is_active=True)
+        assert not _keys(member, picked=ROLE_MEMBER) & GATED
