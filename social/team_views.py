@@ -151,7 +151,8 @@ def content_calendar(request: HttpRequest) -> HttpResponse:
     if today.year == month.first.year and today.month == month.first.month:
         selected_day = today
     else:
-        selected_day = min((card.submission.scheduled_for for card in in_month), default=month.first)  # type: ignore[type-var]
+        post_days = [card.submission.scheduled_for for card in in_month if card.submission.scheduled_for]
+        selected_day = min(post_days, default=month.first)
     return render(
         request,
         "social/calendar.html",
