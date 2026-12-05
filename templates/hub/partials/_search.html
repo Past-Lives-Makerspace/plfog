@@ -1,0 +1,12 @@
+{% comment %}
+The top bar search box's body (#1477), inside components/modal.html as modal_id="search". static/js/search.js
+fills [data-search-body] with the hint, the results, No matches or the unavailable line, from the index at
+data-index-url; data-help-url is the help search a no match links to, empty when Help is off.
+{% endcomment %}
+<div class="pl-search__field">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+    <input class="pl-search__input" type="search" placeholder="Search settings, pages and tools" aria-label="Search settings, pages and tools" role="combobox" aria-expanded="false" aria-controls="pl-search-list" aria-autocomplete="list" autocomplete="off" spellcheck="false" data-search-input data-index-url="{% url 'hub_search_index' %}" data-help-url="{% if help_page_enabled %}{% url 'hub_help_search' %}{% endif %}">
+    <button type="button" class="pl-search__esc" @click="open = false">Esc</button>
+</div>
+<div data-search-body aria-live="polite"></div>
+<div class="pl-search__foot" aria-hidden="true"><span>↑ ↓ to move</span><span>Enter to open</span><span>Esc to close</span></div>

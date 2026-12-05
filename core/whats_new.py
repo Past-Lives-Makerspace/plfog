@@ -480,14 +480,19 @@ class WhatsNew:
         Six ``guild.*`` entries share ``_guild_slug``, so the guild is looked up once for the
         page, not once per entry.
         """
+        return self.feature_url(entry.feature) if entry.feature else ""
+
+    def feature_url(self, feature: str) -> str:
+        """Where ``feature`` lives for the viewer, or ``""`` when it has nothing to open it on; each resolver runs once.
+
+        Search (#1477) reads every feature through this, so the index costs one guild lookup.
+        """
         assert self.member is not None
-        if not entry.feature:
-            return ""
-        if entry.feature not in self._urls:
-            guidance = GUIDANCE[entry.feature]
+        if feature not in self._urls:
+            guidance = GUIDANCE[feature]
             resolver = guidance.url_kwargs
             if resolver is None:
-                self._urls[entry.feature] = guidance.url({})
+                self._urls[feature] = guidance.url({})
             else:
                 if resolver not in self._kwargs:
                     try:
@@ -495,8 +500,8 @@ class WhatsNew:
                     except ValueError:
                         self._kwargs[resolver] = None
                 kwargs = self._kwargs[resolver]
-                self._urls[entry.feature] = guidance.url(kwargs) if kwargs is not None else ""
-        return self._urls[entry.feature]
+                self._urls[feature] = guidance.url(kwargs) if kwargs is not None else ""
+        return self._urls[feature]
 
     def is_unseen(self, entry: Entry) -> bool:
         """Whether the viewer has an unseen entry here: inside the window, not yet looked at, and in their audiences.

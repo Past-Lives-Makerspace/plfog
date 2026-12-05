@@ -25,6 +25,7 @@ from . import (
     notification_views,
     orientations_views,
     permission_setup_views,
+    search_views,
     spotlight_views,
     staff_onboarding_views,
     thread_views,
@@ -863,6 +864,7 @@ urlpatterns = [
         "home/council-notes/<int:pk>/delete/", council_notes_views.council_note_delete, name="hub_council_note_delete"
     ),
     # What's New (#1007): the modal body by tab and feature, and the seen write a badge click makes.
+    path("search/index/", search_views.hub_search_index, name="hub_search_index"),
     path("whats-new/", whats_new_views.hub_whats_new, name="hub_whats_new"),
     path("whats-new/seen/<str:key>/", whats_new_views.hub_whats_new_seen, name="hub_whats_new_seen"),
     path("calendar/", views.community_calendar, name="hub_community_calendar"),
