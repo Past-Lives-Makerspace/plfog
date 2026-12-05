@@ -1,0 +1,21 @@
+bump = "minor"
+audience = ["members", "admins"]
+date = "2026-12-05"
+title = "A clearer Content Calendar: two posts a day at most, a Posted tick, and a tidier post popup"
+feature = "social.team"
+guidance = "shots"
+changes = [
+  "The Content Calendar draws each day and each post slot with clearer lines, and a day holds two posts at most. Moving or scheduling a third onto a full day is refused, and a shared day gets a reminder that one post a day is better.",
+  "Mark as Posted is now a checkbox: no link to paste. A posted post gets a big green check on the calendar, and unticking it puts it back.",
+  "The post popup is reorganized: the day, time and boost at the top, then Download All, Copy Caption and Share in one row, with the file list and the rarely used changes folded away.",
+  "A class is boosted while it has any seat left. Only a full class is posted without a boost.",
+]
+
+[[shots]]
+caption = "Content Calendar: two slots a day, clearer lines, and a green check on every post marked posted."
+
+[[shots]]
+caption = "Open a post: when it goes up at the top, then Download All, Copy Caption and Share in one row."
+
+[[shots]]
+caption = "Tick Mark as Posted once it is up on Instagram. Untick it to put the post back."
