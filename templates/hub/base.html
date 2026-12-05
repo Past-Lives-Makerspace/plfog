@@ -21,6 +21,7 @@
     <link rel="stylesheet" href="{% static 'css/spotlight.css' %}">
     <link rel="stylesheet" href="{% static 'css/thread.css' %}">
     <link rel="stylesheet" href="{% static 'css/guidance.css' %}">
+    <link rel="stylesheet" href="{% static 'css/search.css' %}">
     <link rel="stylesheet" href="{% static 'css/space-open.css' %}">
     <meta name="default-theme" content="{% block default_theme %}dark{% endblock %}">
     {% include "includes/google_analytics.html" %}
@@ -111,6 +112,7 @@
     <script defer src="{% static 'js/inquiry_member_picker.js' %}"></script>
     <script defer src="{% static 'js/tab_picker.js' %}"></script>
     <script defer src="{% static 'js/guidance.js' %}"></script>
+    <script defer src="{% static 'js/search.js' %}"></script>
     <script defer src="{% static 'js/pl-rotator.js' %}"></script>
     <script defer src="{% static 'js/pl-upcoming-queue.js' %}"></script>
     <script defer src="{% static 'js/tour_dates.js' %}"></script>
@@ -390,6 +392,13 @@
             </div>
             {% endif %}
             <div class="pl-topbar__spacer"></div>
+            {% if not kiln_nav.guest_only and not is_guilds_surface %}
+            {# Top bar search (#1477): static/js/search.js opens the search modal from here, Ctrl+K, Cmd+K or /. #}
+            <button type="button" class="pl-search-btn" data-search-open aria-label="Search settings and pages" aria-keyshortcuts="Control+K Meta+K /">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+                <span class="pl-search-btn__label">Search</span><span class="pl-search-btn__keys" data-search-keys>Ctrl K</span>
+            </button>
+            {% endif %}
             {% if not kiln_nav.guest_only %}{% include "hub/_notification_bell.html" %}{% endif %}
             {% if tab_balance is not None and not kiln_nav.guest_only %}
             <a href="{% url 'hub_tab_detail' %}" class="pl-topbar__tab-pill{% if tab_is_locked %} pl-topbar__tab-pill--locked{% endif %}" title="My Tab">
@@ -489,6 +498,8 @@
     {% endif %}
     {# The What's New modal (#1007), once for every hub page: any page's {% whats_new_button %} loads hub_whats_new into it. Not on the guilds host, which serves no hub_whats_new and draws no button. #}
     {% if not is_guilds_surface %}{% include "components/modal.html" with modal_id="whats-new" modal_title="What's New" modal_size="lg" %}{% endif %}
+    {# Top bar search (#1477): one box for every hub page, beside the top bar button above. #}
+    {% if user.is_authenticated and not request.GET.public and not is_guest_surface and not is_framed and not is_guilds_surface and not kiln_nav.guest_only %}{% include "components/modal.html" with modal_id="search" modal_title="Search" modal_headless=True modal_class="pl-search" modal_backdrop_class="pl-search-backdrop" modal_body_include="hub/partials/_search.html" %}{% endif %}
     {# HTMX fires HX-Trigger JSON keys as events plus a kebab alias, so trigger_toast's #}
     {# `showToast` key reaches the toast script (components/toast.html) as `show-toast`. #}
     <script>

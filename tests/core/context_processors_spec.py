@@ -503,6 +503,21 @@ def describe_guidance_show():
             request = _tour_request(f"{reverse('hub_home')}{query}", member.user)
             assert guidance_show(request) == {"guidance_show": None}, query
 
+    def it_falls_back_to_the_feature_naming_the_key_for_a_search_arrival(monkeypatch):
+        # Top bar search (#1477) opens any feature with ?show=<its target>, named by no entry.
+        from core.guidance import GUIDANCE
+
+        monkeypatch.setattr("plfog.version.CHANGELOG", [_ENTRY])
+        member = _tour_member("gs-search")
+        request = _tour_request(f"{reverse('hub_user_settings')}?tab=profile&show=account.name-shown", member.user)
+        assert guidance_show(request) == {
+            "guidance_show": {
+                "target": "account.name-shown",
+                "title": "Your Profile",
+                "body": GUIDANCE["account.profile"].what,
+            }
+        }
+
     def it_is_none_for_an_anonymous_visitor_a_post_or_a_request_with_no_user(monkeypatch):
         monkeypatch.setattr("plfog.version.CHANGELOG", [_ENTRY])
         path = f"{reverse('hub_home')}?show=home.whats-new-button"

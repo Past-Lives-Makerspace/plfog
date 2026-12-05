@@ -320,10 +320,13 @@ def guidance_show(request: HttpRequest) -> dict[str, Any]:
 
     Open <feature> on a What's New entry lands on the feature's page with ``?show=<target>``; the
     page carries the entry's title and first bullet as ``#pl-guidance-show`` and the script rings
-    the element marked ``data-guidance-target="<key>"``. Only on a signed in GET, and only for a
-    key in the help key grammar that an entry names: anything else is ``None``, never an error,
-    as a stale link should be. ``request.user`` is read defensively, as :func:`tour_runtime` does.
+    the element marked ``data-guidance-target="<key>"``. Search (#1477) opens results the same way,
+    so a key no entry names but a registered feature does rings too, under the feature's title and
+    one line. Only on a signed in GET, and only for a key in the help key grammar that an entry or a
+    feature names: anything else is ``None``, never an error, as a stale link should be.
+    ``request.user`` is read defensively, as :func:`tour_runtime` does.
     """
+    from core import search
     from core.help_registry import KEY_PATTERN
     from core.whats_new import show_payload
 
@@ -331,4 +334,4 @@ def guidance_show(request: HttpRequest) -> dict[str, Any]:
     key = request.GET.get("show", "") if getattr(request, "method", "GET") == "GET" else ""
     if not key or user is None or not user.is_authenticated or not KEY_PATTERN.match(key):
         return {"guidance_show": None}
-    return {"guidance_show": show_payload(key)}
+    return {"guidance_show": show_payload(key) or search.show_payload(key)}
