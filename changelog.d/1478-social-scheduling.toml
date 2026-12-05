@@ -1,0 +1,21 @@
+bump = "minor"
+audience = ["members", "admins"]
+date = "2026-12-04"
+title = "Posting rules, a monthly boost budget and a Settings tab for the social media team"
+feature = "social.settings"
+guidance = "shots"
+changes = [
+  "Class posts and the monthly catalog are dated and boosted by set rules, and a boost stops on the last day sign-ups are open. A nearly full class is posted but not boosted.",
+  "Dragging a post to another day re-plans its boost, and each post defaults to the best time to post on its day.",
+  "A Settings tab lists every rule and holds one monthly boost budget, $400 to start. The Content Calendar shows each month's planned spend against it.",
+  "Clicking a post anywhere on the calendar or in My Submissions opens it in a popup.",
+]
+
+[[shots]]
+caption = "Settings holds the monthly boost budget and lists every rule posts are dated and boosted by."
+
+[[shots]]
+caption = "The Content Calendar shows the month's planned boost spend against the budget."
+
+[[shots]]
+caption = "Click any post on the calendar or in My Submissions to open it in a popup."

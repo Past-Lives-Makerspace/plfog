@@ -18,9 +18,10 @@ from typing import cast
 import pytest
 from django.urls import reverse
 
-from core.guidance import GUIDANCE, Guidance, url_for
+from core.guidance import GUIDANCE, PAGE_NAMES, TAB_NAMES, Guidance, url_for
 from core.help_registry import HELP_KEYS, KEY_PATTERN
 from core.tours import TOURS
+from plfog.changelog import AUDIENCES
 from membership.models import AdminCapability, Member
 from tests.membership.factories import GuildFactory, GuildMembershipFactory, MemberFactory
 
@@ -60,6 +61,20 @@ def describe_GUIDANCE():
             assert guidance.title, guidance.key
             assert 2 <= len(guidance.steps) <= 5, guidance.key
             assert all(step.strip() for step in guidance.steps), guidance.key
+
+    def it_names_who_may_reach_every_feature_in_whats_new_audience_keys():
+        # Search (#1477) lists a feature only for these audiences; an unknown key would hide it from everyone.
+        bad = [g.key for g in GUIDANCE.values() if not g.audiences or not set(g.audiences) <= set(AUDIENCES)]
+        assert not bad, bad
+
+    def it_keeps_admin_features_from_members():
+        open_to_members = [g.key for g in GUIDANCE.values() if g.key.startswith("admin.") and "members" in g.audiences]
+        assert not open_to_members, open_to_members
+
+    def it_names_the_page_and_tab_of_every_feature():
+        # A new page or tab fails here until search can say where it lives.
+        assert {g.url_name for g in GUIDANCE.values()} <= set(PAGE_NAMES)
+        assert {value for g in GUIDANCE.values() for value in (g.query or {}).values()} <= set(TAB_NAMES)
 
     def it_only_names_registered_tours():
         unknown = [g.key for g in GUIDANCE.values() if g.tour is not None and g.tour not in TOURS]
@@ -174,7 +189,7 @@ def describe_url_for():
 
 def describe_Guidance():
     def it_defaults_the_optional_materials_to_none():
-        guidance = Guidance(key="a.b", title="T", url_name="hub_home", steps=("One.", "Two."))
+        guidance = Guidance(key="a.b", title="T", url_name="hub_home", steps=("One.", "Two."), audiences=("members",))
         assert (guidance.url_kwargs, guidance.query, guidance.tour, guidance.help_key, guidance.target) == (
             None,
             None,
@@ -182,3 +197,13 @@ def describe_Guidance():
             None,
             None,
         )
+
+    def it_says_where_a_feature_lives_by_page_and_tab():
+        assert GUIDANCE["account.notifications"].where == "Settings › Notifications"
+        assert GUIDANCE["guild.cubbies"].where == "Guild Page › Cubbies"
+        assert GUIDANCE["home.door-code"].where == "Home"
+
+    def it_says_what_a_feature_does_from_its_summary_else_its_first_step():
+        assert GUIDANCE["home.door-code"].what == "Tap to reveal the front door code."
+        guidance = Guidance(key="a.b", title="T", url_name="hub_home", steps=("One.", "Two."), audiences=("members",))
+        assert guidance.what == "One."

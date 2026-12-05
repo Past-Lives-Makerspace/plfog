@@ -134,7 +134,8 @@ def describe_admin_instructor_resources():
             assert ">Remove</button>" in template
             assert "DELETE" not in template
             assert content.count(">Save</button>") == 1
-            after_save = content.split(">Save</button>")[1]
+            # The form ends the check: the top bar search box sits outside it, on every page (#1477).
+            after_save = content.split(">Save</button>")[1].split("</form>")[0]
             assert "<input" not in after_save and "<textarea" not in after_save
             assert content.index("+ Add a link") < content.index(">Save</button>")
 

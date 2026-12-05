@@ -1,0 +1,107 @@
+{% extends "hub/base.html" %}
+{% load static %}
+{% block title %}Social Media: Content Calendar{% endblock %}
+{% block extra_head %}
+<link rel="stylesheet" href="{% static 'css/calendar.css' %}">
+<link rel="stylesheet" href="{% static 'css/social.css' %}">
+{% endblock %}
+
+{% block content %}
+{% comment %}
+Drag and drop: the dragged tile's move URL is held in window.plSocialMoveUrl, not in dataTransfer, which a drop on a link read back empty and posted the calendar page itself. A drop with no URL does nothing.
+The Content Calendar tab (#1457 part 3, social.team_views.content_calendar), for Social Media Managers
+and admins: a month, Monday first, in the portal calendar's grid (.pl-calendar-grid in calendar.css),
+each scheduled or posted post a thumbnail on the day it was set for (a posted one dimmed with a
+check), opening the post page. Every active member sees it, read
+only. Each day is two half-width slots a post's cover fills, an empty one drawn faintly; hovering or
+focusing a post opens its info panel (headline, day and time, status, slides; for the team, who sent it,
+its boost and a change request). For the team alone (can_manage): a post whose day has passed without
+Mark as Posted is ringed, a boosted post carries a small $ corner, and a thumbnail drags onto another day, which
+posts the hidden move form to social:reschedule (a past day is refused with a toast). A member's page
+carries none of that markup. Only a scheduled post drags. Under the grid the month's posts again as a list. ?month=YYYY-MM.
+
+Context: month (social.content_calendar.Month), headers, days, listed (PostCards), today, this_month,
+can_manage, budget (team_views.Budget, the team's only), tab, tabs, instagram_handle.
+{% endcomment %}
+<div class="hub-card">
+    {% include "social/partials/_top.html" with description="Scheduled posts by day. Open one to download its files, copy the caption and mark it posted." new_key="social.team" %}
+
+    <div class="pl-calendar-nav" data-social-month="{{ month.key }}">
+        <a class="pl-calendar-nav__btn" href="?month={{ month.previous.key }}" aria-label="Previous month" data-social-month-prev>
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+        </a>
+        <span class="pl-calendar-nav__label">{{ month.first|date:"F Y" }}{% if month.key != this_month.key %} · <a href="{% url 'social:calendar' %}" class="pl-social-toolbar__link">This Month</a>{% endif %}</span>
+        <a class="pl-calendar-nav__btn" href="?month={{ month.next.key }}" aria-label="Next month" data-social-month-next>
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+        </a>
+    </div>
+
+    {% if budget %}
+    <p class="pl-social-budget{% if budget.over %} pl-social-budget--over{% endif %}" data-social-month-budget>
+        Boosts this month: {{ budget.spent }} of {{ budget.budget }}{% if budget.over %}, {{ budget.left }} over{% endif %}.
+        <a href="{% url 'social:settings' %}" class="pl-social-toolbar__link">Budget</a>
+    </p>
+    {% endif %}
+
+    {% if can_manage %}
+    <form method="post" id="pl-social-move" class="pl-social-move" hidden hx-boost="false" data-social-move>
+        {% csrf_token %}
+        <input type="hidden" name="day">
+        <input type="hidden" name="next" value="{{ request.get_full_path }}">
+    </form>
+    {% endif %}
+    <div class="pl-calendar-grid pl-calendar-grid--month pl-social-month">
+        {% for header in headers %}<div class="pl-calendar-grid__week-header">{{ header }}</div>{% endfor %}
+        {% for day in days %}
+        <div class="pl-calendar-grid__day{% if day.is_today %} pl-calendar-grid__day--today{% endif %}{% if not day.in_month %} pl-calendar-grid__day--faded{% endif %}" data-social-day="{{ day.date|date:'Y-m-d' }}"{% if can_manage %} x-data="{ over: false }" :class="{ 'pl-social-day--over': over }" @dragover.prevent="over = true" @dragleave="over = false" @drop.prevent="over = false; const url = window.plSocialMoveUrl; window.plSocialMoveUrl = ''; if (!url) return; const form = document.getElementById('pl-social-move'); form.action = url; form.elements.day.value = '{{ day.date|date:'Y-m-d' }}'; form.requestSubmit()"{% endif %}>
+            <div class="pl-calendar-grid__day-header">
+                <span class="pl-calendar-grid__day-num{% if day.is_today %} pl-calendar-grid__day-num--today{% endif %}">{{ day.date|date:"j" }}</span>
+            </div>
+            <div class="pl-social-month__posts{% if day.date|date:'w' == '0' or day.date|date:'w' == '6' %} pl-social-month__posts--end{% endif %}">
+                {% for card in day.cards %}
+                <span class="pl-social-month__post" tabindex="-1" data-social-slot>
+                <a href="{% url 'social:post' card.submission.pk %}" hx-boost="false" data-social-cal-open class="pl-social-thumb{% if card.submission.status == 'posted' %} pl-social-thumb--posted{% elif can_manage and day.date < today %} pl-social-thumb--late{% endif %}" aria-describedby="pl-social-hover-{{ card.submission.pk }}" data-social-cal-post="{{ card.submission.pk }}"{% if can_manage and card.submission.status == 'scheduled' %} draggable="true" @dragstart="$event.dataTransfer.effectAllowed = 'move'; $event.dataTransfer.setData('text/plain', ''); window.plSocialMoveUrl = '{% url 'social:reschedule' card.submission.pk %}'" @dragend="setTimeout(() => { window.plSocialMoveUrl = '' }, 0)"{% endif %}>
+                    {% if card.cover.url %}{% if card.cover.is_video %}<video src="{{ card.cover.url }}" muted playsinline preload="metadata"></video>{% else %}<img src="{{ card.cover.url }}" alt="Post {{ card.submission.pk }}" loading="lazy" draggable="false">{% endif %}{% else %}<span class="pl-social-thumb__none">{{ card.slides|length }}</span>{% endif %}
+                    {% if can_manage and card.submission.is_boosted %}<span class="pl-social-thumb__boost" data-social-boosted="{{ card.submission.pk }}" aria-hidden="true">$</span>{% endif %}
+                    {% if can_manage and card.submission.has_pending_change %}<span class="pl-social-thumb__change" data-social-change-badge="{{ card.submission.pk }}" aria-hidden="true">!</span>{% endif %}
+                </a>
+                <span class="pl-social-hover" role="tooltip" id="pl-social-hover-{{ card.submission.pk }}" data-social-hover="{{ card.submission.pk }}">
+                    <strong class="pl-social-hover__title">{{ card.submission.headline|default:"No caption"|truncatechars:70 }}</strong>
+                    <span class="pl-social-hover__row">{{ card.submission.scheduled_for|date:"D, M j" }}{% if card.submission.status == "scheduled" %} · <span data-social-cal-time>{{ card.submission.post_time|time:"g:i A" }}</span>{% if not card.submission.post_at %} (recommended){% endif %}{% endif %}</span>
+                    <span class="pl-social-hover__row">{% if card.submission.status == "posted" %}Posted{% elif can_manage and day.date < today %}<span class="pl-social-late">Not marked posted</span>{% else %}Scheduled{% endif %} · {{ card.slides|length }} slide{{ card.slides|length|pluralize }}</span>
+                    {% if can_manage %}
+                    <span class="pl-social-hover__row">From {{ card.submission.submitted_by.display_name|default:"a former member" }}</span>
+                    {% if card.submission.is_boosted %}<span class="pl-social-hover__row pl-social-hover__boost">Boosted {{ card.submission.boost_budget_dollars }}{% if card.submission.boost_starts_on %} · {{ card.submission.boost_starts_on|date:"M j" }}–{{ card.submission.boost_ends_on|date:"M j" }}{% endif %}{% if card.submission.boost_per_day_dollars %} · {{ card.submission.boost_per_day_dollars }}{% endif %}</span>{% else %}<span class="pl-social-hover__row">Not boosted</span>{% endif %}
+                    {% if card.submission.has_pending_change %}<span class="pl-social-hover__row"><span class="pl-social-change-badge">Change requested</span></span>{% endif %}
+                    {% endif %}
+                </span>
+                </span>
+                {% endfor %}
+                {% if day.cards|length < 2 %}<span class="pl-social-month__slot" aria-hidden="true"></span>{% endif %}{% if not day.cards %}<span class="pl-social-month__slot" aria-hidden="true"></span>{% endif %}
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+
+    <h2 class="pl-social-toolbar__title pl-social-list__title">{{ month.first|date:"F" }}'s Posts</h2>
+    {% if listed %}
+    <ul class="pl-social-list" data-social-list>
+        {% for card in listed %}
+        <li class="pl-social-list__row" data-social-list-post="{{ card.submission.pk }}">
+            <a href="{% url 'social:post' card.submission.pk %}" hx-boost="false" data-social-cal-open class="pl-social-thumb pl-social-thumb--sm">
+                {% if card.cover.url %}{% if card.cover.is_video %}<video src="{{ card.cover.url }}" muted playsinline preload="metadata"></video>{% else %}<img src="{{ card.cover.url }}" alt="" loading="lazy">{% endif %}{% endif %}
+            </a>
+            <a href="{% url 'social:post' card.submission.pk %}" hx-boost="false" data-social-cal-open class="pl-social-list__text pl-social-list__open">
+                <span class="pl-social-list__day">{{ card.submission.scheduled_for|date:"l, M j" }}{% if card.submission.status != 'posted' %} · {{ card.submission.post_time|time:"g:i A" }}{% endif %}{% if card.submission.status == 'posted' %} · <span class="pl-social-posted">Posted</span>{% elif can_manage and card.submission.scheduled_for < today %} · <span class="pl-social-late">Not marked posted</span>{% endif %}{% if can_manage and card.submission.is_boosted %} <span class="pl-social-boost">Boosted{% if card.submission.boost_budget_dollars %} {{ card.submission.boost_budget_dollars }}{% endif %}{% if card.submission.boost_per_day_dollars %} · {{ card.submission.boost_per_day_dollars }}{% endif %}</span>{% endif %}</span>
+                <span class="pl-social-list__caption">{{ card.submission.caption|truncatechars:110|default:"No caption" }}</span>
+            </a>
+            <a href="{% url 'social:post' card.submission.pk %}" hx-boost="false" data-social-cal-open class="pl-btn pl-btn--secondary pl-btn--sm">Open</a>
+        </li>
+        {% endfor %}
+    </ul>
+    {% else %}
+    <p class="hub-text-muted pl-social-empty" data-social-empty>Nothing is scheduled in {{ month.first|date:"F" }}.{% if can_manage %} Schedule posts from the Inbox.{% endif %}</p>
+    {% endif %}
+</div>
+<dialog class="pl-social-dialog" data-social-dialog aria-label="Post"><div data-social-dialog-body></div></dialog>
+{% endblock %}

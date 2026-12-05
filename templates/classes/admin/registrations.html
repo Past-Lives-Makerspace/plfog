@@ -112,7 +112,7 @@
             <td><a href="{% url 'classes:admin_registration_detail' pk=r.pk %}">{{ r.first_name }} {{ r.last_name }}</a> <small style="color:var(--hub-text-muted);">({{ r.email }})</small></td>
             <td>{% if r.member %}Yes{% else %}—{% endif %}</td>
             <td>{{ r.get_status_display }}</td>
-            <td>{{ r.amount_paid_cents|cents_as_dollars }}</td>
+            <td>{{ r.net_paid_cents|cents_as_dollars }}</td>
         </tr>
     {% empty %}
         <tr>

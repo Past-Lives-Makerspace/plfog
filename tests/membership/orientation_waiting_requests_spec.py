@@ -9,12 +9,14 @@ manager is sent the requests already waiting on the people in their seat.
 
 from __future__ import annotations
 
+import importlib
 import re
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 from unittest.mock import patch
 
 import pytest
+from django.apps import apps
 from django.contrib.auth.models import User
 from django.core import mail
 from django.db import connection
@@ -23,6 +25,8 @@ from django.urls import reverse
 from django.utils import timezone
 from django.utils.html import escape
 
+from core.events.channels import DigestAdapter, Message, digest_adapter
+from core.events.scheduler import flush_digests
 from core.models import EventDelivery, Notification
 from membership import orientations
 from membership.models import Equipment, Guild, GuildStaffMembership, Member, OrientationBooking, OrientationSlot
@@ -513,3 +517,302 @@ def describe_a_new_item_manager_inherits_the_waiting_requests():
 
         assert response.status_code == 302
         assert len(_request_emails(newcomer)) == 1
+
+
+def _morning_lines(member: Member, morning: datetime) -> list[str]:
+    """Send the digest at ``morning``; return the waiting lines ``member``'s email from it carries."""
+    before = len(mail.outbox)
+    flush_digests(morning)
+    return [
+        line
+        for m in mail.outbox[before:]
+        if m.to == [member.primary_email]
+        for line in m.body.splitlines()
+        if line.strip().startswith("For ")
+    ]
+
+
+def _spoken(moment: datetime) -> str:
+    """``moment`` as the digest says it: "Saturday, December 5 at 7:20 PM", Pacific."""
+    local = timezone.localtime(moment)
+    return f"{local:%A, %B} {local.day} at {local.hour % 12 or 12}:{local:%M %p}"
+
+
+def _requested(booking: OrientationBooking, at: datetime) -> None:
+    OrientationBooking.objects.filter(pk=booking.pk).update(requested_at=at)
+
+
+def describe_the_morning_digest_line_repeats():
+    def it_reaches_the_lead_and_co_lead_every_morning_while_the_request_waits(cx: Ceramics):
+        cx.request(days=6)
+        first = next_8am()
+
+        for morning in (first, first + timedelta(days=1), first + timedelta(days=2)):
+            flush_digests(morning)
+
+        for member in (cx.lead, cx.co_lead):
+            digests = [m for m in mail.outbox if m.to == [member.primary_email]]
+            assert len(digests) == 3
+            assert all(m.body.count("Orientation request waiting: Rita Quartzasker") == 1 for m in digests)
+        assert EventDelivery.objects.filter(event_key="orientation.waiting_to_lead", status="pending").count() == 2
+
+    @pytest.mark.parametrize("answer", ["confirm", "decline", "cancel"])
+    def it_stops_the_morning_after_the_request_is_answered(cx: Ceramics, answer: str):
+        booking = cx.request(days=6)
+        first = next_8am()
+        assert len(_morning_lines(cx.lead, first)) == 1
+
+        if answer == "confirm":
+            orientations.confirm_orientation(booking, oriented_by=cx.olive)
+        elif answer == "decline":
+            orientations.decline_orientation(booking, actor=cx.olive.user)
+        else:
+            OrientationBooking.objects.filter(pk=booking.pk).update(status=OrientationBooking.Status.CANCELLED)
+
+        assert _morning_lines(cx.lead, first + timedelta(days=1)) == []
+        assert not EventDelivery.objects.filter(event_key="orientation.waiting_to_lead", channel="digest").exists()
+
+    def it_stops_once_the_orientation_time_has_passed(cx: Ceramics):
+        booking = cx.request(days=6)
+        first = next_8am()
+        assert len(_morning_lines(cx.lead, first)) == 1
+
+        OrientationSlot.objects.filter(pk=booking.slot_id).update(starts_at=first + timedelta(hours=2))
+        with patch("django.utils.timezone.now", return_value=first + timedelta(days=1)):
+            assert _morning_lines(cx.lead, first + timedelta(days=1)) == []
+
+    def it_keeps_other_digest_lines_to_one_morning(cx: Ceramics):
+        cx.request(days=6)
+        digest_adapter().enqueue(cx.lead.user, _message("A new member"), event_key="new_member_joined", period="m:1")
+        with patch.object(DigestAdapter, "wanted_event_keys", side_effect=lambda _user, keys: keys):
+            flush_digests(next_8am())
+
+        lead_lines = EventDelivery.objects.filter(target_ref=f"user:{cx.lead.user_id}", channel="digest")
+        assert dict(lead_lines.values_list("event_key", "status")) == {
+            "new_member_joined": "sent",
+            "orientation.waiting_to_lead": "pending",
+        }
+
+
+def _message(title: str) -> Message:
+    return Message(title=title, body="A line.", url="/a/", trigger_kind="new_member_joined")
+
+
+def describe_how_long_the_line_says_it_waited():
+    @pytest.mark.parametrize(
+        ("waited", "said", "left"),
+        [
+            (timedelta(minutes=20), "Requested 1 hour ago.", "in 2 days"),
+            (timedelta(hours=1), "Requested 1 hour ago.", "in 2 days"),
+            (timedelta(hours=18), "Requested 18 hours ago.", "in 2 days"),
+            (timedelta(hours=47, minutes=59), "Requested 47 hours ago.", "in 24 hours"),
+            (timedelta(hours=48), "Requested 2 days ago.", "in 24 hours"),
+            # Past its deadline and not yet swept: the sweep declines it within 15 minutes.
+            (timedelta(days=3, hours=5), "Requested 3 days ago.", "within the hour"),
+        ],
+    )
+    def it_counts_hours_then_days_from_48_hours_at_send_time(cx: Ceramics, waited: timedelta, said: str, left: str):
+        booking = cx.request(days=6)
+        morning = next_8am()
+        _requested(booking, morning - waited)
+
+        (line,) = _morning_lines(cx.lead, morning)
+        assert line.strip() == (
+            f"For {_spoken(booking.slot.starts_at)}. {said} Olive Quartzorient and Otto Quartzorient were asked"
+            f" to respond. Auto-declines {left}. Act now!"
+        )
+
+    def it_counts_again_on_the_next_morning(cx: Ceramics):
+        booking = cx.request(days=6)
+        first = next_8am()
+        _requested(booking, first - timedelta(hours=18))
+
+        assert "Requested 18 hours ago." in _morning_lines(cx.lead, first)[0]
+        assert "Requested 42 hours ago." in _morning_lines(cx.lead, first + timedelta(days=1))[0]
+        assert "Requested 2 days ago." in _morning_lines(cx.lead, first + timedelta(days=2))[0]
+
+
+def describe_the_auto_decline_countdown():
+    """Every waiting line counts down to the request's auto-decline at send time (#1469)."""
+
+    def _hold(booking: OrientationBooking, *, release_by: datetime | None, authorized_at: datetime) -> None:
+        OrientationBooking.objects.filter(pk=booking.pk).update(
+            authorized_cents=15000, authorized_at=authorized_at, hold_release_by=release_by
+        )
+        booking.refresh_from_db()
+
+    @pytest.mark.parametrize(
+        ("left", "said"),
+        [
+            (timedelta(hours=14), "Auto-declines in 14 hours. Act now!"),
+            (timedelta(hours=1), "Auto-declines in 1 hour. Act now!"),
+            (timedelta(minutes=30), "Auto-declines within the hour. Act now!"),
+            (timedelta(hours=47, minutes=59), "Auto-declines in 47 hours. Act now!"),
+            (timedelta(hours=48), "Auto-declines in 2 days. Act now!"),
+        ],
+    )
+    def it_counts_hours_then_days_from_48_hours_to_72_hours_after_a_free_request(
+        cx: Ceramics, left: timedelta, said: str
+    ):
+        booking = cx.request(days=6)
+        morning = next_8am()
+        _requested(booking, morning - (OrientationBooking.UNANSWERED_WINDOW - left))
+
+        (line,) = _morning_lines(cx.lead, morning)
+        assert line.strip().endswith(f"were asked to respond. {said}")
+        booking.refresh_from_db()
+        assert booking.auto_declines_at == morning + left
+
+    def it_counts_down_to_the_start_when_the_orientation_starts_first(cx: Ceramics):
+        booking = cx.request(days=6)
+        morning = next_8am()
+        _requested(booking, morning - timedelta(hours=1))
+        OrientationSlot.objects.filter(pk=booking.slot_id).update(starts_at=morning + timedelta(hours=10))
+
+        (line,) = _morning_lines(cx.lead, morning)
+        assert line.strip().endswith("Auto-declines in 10 hours. Act now!")
+
+    def it_counts_down_to_a_card_hold_deadline_that_comes_first(cx: Ceramics):
+        booking = cx.request(days=6)
+        morning = next_8am()
+        _hold(booking, release_by=morning + timedelta(hours=20), authorized_at=morning - timedelta(hours=1))
+
+        (line,) = _morning_lines(cx.lead, morning)
+        assert line.strip().endswith("Auto-declines in 20 hours. Act now!")
+        assert booking.auto_declines_at == morning + timedelta(hours=20)
+
+    def it_counts_72_hours_from_when_a_paid_request_left_checkout(cx: Ceramics):
+        booking = cx.request(days=6)
+        morning = next_8am()
+        _requested(booking, morning - timedelta(hours=30))
+        _hold(booking, release_by=None, authorized_at=morning - timedelta(hours=2))
+
+        (line,) = _morning_lines(cx.lead, morning)
+        assert line.strip().endswith("Auto-declines in 2 days. Act now!")
+        assert booking.auto_declines_at == morning + timedelta(hours=70)
+
+    def it_counts_down_again_each_morning(cx: Ceramics):
+        booking = cx.request(days=6)
+        first = next_8am()
+        _requested(booking, first - timedelta(hours=1))
+
+        assert _morning_lines(cx.lead, first)[0].strip().endswith("Auto-declines in 2 days. Act now!")
+        assert (
+            _morning_lines(cx.lead, first + timedelta(days=1))[0]
+            .strip()
+            .endswith("Auto-declines in 47 hours. Act now!")
+        )
+        assert (
+            _morning_lines(cx.lead, first + timedelta(days=2))[0]
+            .strip()
+            .endswith("Auto-declines in 23 hours. Act now!")
+        )
+
+
+def describe_the_auto_decline_deadline():
+    def it_has_none_once_the_request_is_answered(cx: Ceramics):
+        booking = cx.request(days=6)
+        booking.status = OrientationBooking.Status.CONFIRMED
+
+        assert booking.auto_declines_at is None
+
+    def it_drops_the_hold_deadline_once_the_hold_was_charged(cx: Ceramics):
+        booking = cx.request(days=6)
+        booking.authorized_cents = 15000
+        booking.authorized_at = booking.requested_at
+        booking.hold_release_by = booking.requested_at + timedelta(hours=5)
+        assert booking.auto_declines_at == booking.requested_at + timedelta(hours=5)
+
+        booking.amount_paid_cents = 15000
+        assert booking.hold_deadline is None
+        assert booking.auto_declines_at == booking.requested_at + OrientationBooking.UNANSWERED_WINDOW
+
+    def it_falls_back_to_six_days_after_a_hold_with_no_release_time(cx: Ceramics):
+        booking = cx.request(days=6)
+        booking.authorized_cents = 15000
+        booking.authorized_at = booking.requested_at
+
+        assert booking.hold_deadline == booking.requested_at + OrientationBooking.HOLD_CONFIRM_WINDOW
+        assert booking.auto_declines_at == booking.requested_at + OrientationBooking.UNANSWERED_WINDOW
+
+    def it_has_no_hold_deadline_for_a_hold_with_no_time_recorded(cx: Ceramics):
+        booking = cx.request(days=6)
+        booking.authorized_cents = 15000
+
+        assert booking.hold_deadline is None
+        assert booking.auto_declines_at == booking.requested_at + OrientationBooking.UNANSWERED_WINDOW
+
+
+_MIGRATION = importlib.import_module("membership.migrations.0304_waiting_digest_lines_repeat")
+
+
+def describe_the_requeue_migration():
+    def _sent_line(cx: Ceramics, booking: OrientationBooking) -> EventDelivery:
+        return EventDelivery.objects.create(
+            event_key="orientation.waiting_to_lead",
+            target_ref=f"user:{cx.lead.user_id}",
+            channel="digest",
+            period=f"booking:{booking.pk}:waiting",
+            status=EventDelivery.Status.SENT,
+            title="Orientation request waiting",
+            body="For Saturday, December 6 at 9:00 AM. Nobody has answered it yet. Olive Quartzorient was asked to respond.",
+            url="/r/",
+        )
+
+    def it_puts_a_still_requested_line_back_in_the_queue_with_only_who_was_asked(cx: Ceramics):
+        booking = OrientationBookingFactory(slot=OrientationSlotFactory(guild=cx.guild), member=cx.asker)
+        row = _sent_line(cx, booking)
+
+        _MIGRATION.requeue_waiting_lines(apps, None)
+
+        row.refresh_from_db()
+        assert (row.status, row.body) == ("pending", "Olive Quartzorient was asked to respond.")
+        assert len(_morning_lines(cx.lead, next_8am())) == 1
+
+    def it_leaves_an_answered_request_sent(cx: Ceramics):
+        booking = OrientationBookingFactory(
+            slot=OrientationSlotFactory(guild=cx.guild), member=cx.asker, status=OrientationBooking.Status.CONFIRMED
+        )
+        row = _sent_line(cx, booking)
+
+        _MIGRATION.requeue_waiting_lines(apps, None)
+
+        row.refresh_from_db()
+        assert (row.status, row.body) == ("sent", "Olive Quartzorient was asked to respond.")
+
+    def it_keeps_a_line_already_in_the_new_shape(cx: Ceramics):
+        booking = cx.request(days=6)
+
+        _MIGRATION.requeue_waiting_lines(apps, None)
+
+        row = EventDelivery.objects.get(
+            event_key="orientation.waiting_to_lead", target_ref=f"user:{cx.lead.user_id}", channel="digest"
+        )
+        assert (row.status, row.body) == ("pending", "Olive Quartzorient and Otto Quartzorient were asked to respond.")
+        assert booking.pk
+
+    def it_reverses_to_the_old_frozen_line_and_leaves_the_status(cx: Ceramics):
+        booking = OrientationBookingFactory(slot=OrientationSlotFactory(guild=cx.guild), member=cx.asker)
+        row = _sent_line(cx, booking)
+        old_body = (
+            f"For {orientations._when(booking.slot.starts_at)}. Nobody has answered it yet."
+            " Olive Quartzorient was asked to respond."
+        )
+        EventDelivery.objects.filter(pk=row.pk).update(body=old_body)
+
+        _MIGRATION.requeue_waiting_lines(apps, None)
+        _MIGRATION.restore_frozen_lines(apps, None)
+        _MIGRATION.restore_frozen_lines(apps, None)
+
+        row.refresh_from_db()
+        assert (row.status, row.body) == ("pending", old_body)
+
+    def it_reverses_nothing_for_a_line_whose_booking_is_gone(cx: Ceramics):
+        booking = OrientationBookingFactory(slot=OrientationSlotFactory(guild=cx.guild), member=cx.asker)
+        row = _sent_line(cx, booking)
+        EventDelivery.objects.filter(pk=row.pk).update(period="booking:999999:waiting", body="Nobody could be asked.")
+
+        _MIGRATION.restore_frozen_lines(apps, None)
+
+        row.refresh_from_db()
+        assert row.body == "Nobody could be asked."

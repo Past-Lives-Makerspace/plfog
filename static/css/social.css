@@ -1,0 +1,963 @@
+/* Submit Content on the Social Media tab (#1457), templates/social/submit.html.
+   Theme tokens only, so both themes come from hub.css. */
+
+/* The handles box holds a line of names, not a paragraph (FRONTEND rule 28). */
+.pl-social-handles {
+    max-width: 520px;
+}
+
+/* The live count under the caption; a limit passed turns its count red. */
+.pl-social-counter {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 1.25rem;
+    margin: -0.25rem 0 1rem;
+    font-size: 0.8125rem;
+    color: var(--hub-text-muted);
+}
+
+.pl-social-counter--over {
+    color: var(--hub-danger-text);
+    font-weight: 600;
+}
+
+.pl-social-files {
+    list-style: none;
+    margin: 0.75rem 0 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+}
+
+.pl-social-file {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.75rem;
+    padding: 0.5rem 0.75rem;
+    border-radius: 6px;
+    background: var(--hub-surface);
+}
+
+.pl-social-file__name {
+    flex: 1 1 12rem;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    color: var(--hub-text);
+}
+
+.pl-social-file__size,
+.pl-social-file__state {
+    font-size: 0.8125rem;
+    color: var(--hub-text-muted);
+}
+
+.pl-social-file__bar {
+    flex: 1 1 8rem;
+    height: 0.5rem;
+    accent-color: var(--color-tuscan-yellow);
+}
+
+.pl-social-error {
+    margin-top: 0.75rem;
+    padding: 0.625rem 0.875rem;
+    border-left: 3px solid var(--hub-danger-text);
+    color: var(--hub-danger-text);
+}
+
+.pl-social-actions {
+    margin-top: 1.5rem;
+}
+
+/* The dark state and the thank-you state: one short panel in place of the form. */
+.pl-social-soon,
+.pl-social-thanks {
+    margin-top: 1.5rem;
+    padding: 1.5rem;
+    border-radius: 8px;
+    background: var(--hub-surface);
+    text-align: center;
+}
+
+.pl-social-soon__title,
+.pl-social-thanks__title {
+    font-size: 1.25rem;
+    color: var(--color-tuscan-yellow);
+}
+
+.pl-social-soon__text,
+.pl-social-thanks__text {
+    margin: 0.75rem auto 0;
+    max-width: 36rem;
+    color: var(--hub-text-muted);
+}
+
+.pl-social-thanks .pl-btn {
+    margin-top: 1.5rem;
+}
+
+/* The form and the post preview side by side; stacked on a phone, preview first under the form. */
+.pl-social-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 340px;
+    gap: 1.5rem 2rem;
+    align-items: start;
+}
+
+.pl-social-layout > .pl-social-thanks {
+    grid-column: 1 / -1;
+}
+
+@media (max-width: 960px) {
+    .pl-social-layout {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+/* The drop zone is the control; the browser's own file button ("No file chosen") stays hidden but focusable. */
+.pl-social-layout .cls-image-upload-zone {
+    position: relative;
+}
+
+.pl-social-layout .cls-image-upload-zone input[type="file"] {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+    overflow: hidden;
+}
+
+/* The post preview, drawn as Instagram's feed draws a post: Instagram's own white card and type in
+   both themes, because it is a picture of a post on Instagram, not part of the portal. */
+.pl-ig {
+    position: sticky;
+    top: 1rem;
+}
+
+.pl-ig__label {
+    margin: 0 0 0.5rem;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    color: var(--hub-text-muted);
+}
+
+.pl-ig__card {
+    background: #fff;
+    color: #000;
+    border: 1px solid #dbdbdb;
+    border-radius: 8px;
+    overflow: hidden;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    font-size: 14px;
+    line-height: 18px;
+}
+
+.pl-ig__head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 12px;
+}
+
+.pl-ig__avatar {
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    object-fit: cover;
+    box-shadow: 0 0 0 2px #fff, 0 0 0 3.5px #d6249f;
+}
+
+.pl-ig__name {
+    font-weight: 600;
+}
+
+/* Instagram's tallest feed shape, 4:5. */
+.pl-ig__media {
+    position: relative;
+    aspect-ratio: 4 / 5;
+    background: #efefef;
+}
+
+.pl-ig__slide,
+.pl-ig__slide img,
+.pl-ig__slide video {
+    width: 100%;
+    height: 100%;
+}
+
+.pl-ig__slide img,
+.pl-ig__slide video {
+    display: block;
+    object-fit: cover;
+}
+
+.pl-ig__empty {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    padding: 1.5rem;
+    text-align: center;
+    color: #737373;
+}
+
+.pl-ig__count {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    padding: 3px 8px;
+    border-radius: 12px;
+    background: rgba(18, 18, 18, 0.7);
+    color: #fff;
+    font-size: 12px;
+}
+
+.pl-ig__arrow {
+    position: absolute;
+    top: 50%;
+    width: 26px;
+    height: 26px;
+    margin-top: -13px;
+    border: 0;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.85);
+    color: #262626;
+    font-size: 20px;
+    line-height: 24px;
+    cursor: pointer;
+}
+
+.pl-ig__arrow--prev {
+    left: 8px;
+}
+
+.pl-ig__arrow--next {
+    right: 8px;
+}
+
+.pl-ig__dots {
+    display: flex;
+    justify-content: center;
+    gap: 4px;
+    padding-top: 10px;
+}
+
+.pl-ig__dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #c7c7c7;
+}
+
+.pl-ig__dot--on {
+    background: #0095f6;
+}
+
+.pl-ig__actions {
+    display: flex;
+    gap: 14px;
+    padding: 8px 12px 4px;
+}
+
+.pl-ig__actions svg {
+    width: 24px;
+    height: 24px;
+    fill: none;
+    stroke: #262626;
+    stroke-width: 1.8;
+    stroke-linejoin: round;
+}
+
+.pl-ig__save {
+    margin-left: auto;
+}
+
+.pl-ig__caption,
+.pl-ig__tagged {
+    margin: 0;
+    padding: 4px 12px 12px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.pl-ig__tagged {
+    padding-top: 0;
+    color: #737373;
+}
+
+.pl-ig__link {
+    color: #00376b;
+}
+
+.pl-ig__more {
+    border: 0;
+    padding: 0;
+    background: none;
+    color: #737373;
+    font: inherit;
+    cursor: pointer;
+}
+
+/* A file tile: grip, thumbnail and its place in the carousel. The whole tile drags. */
+.pl-social-file[draggable="true"] {
+    cursor: grab;
+}
+
+.pl-social-file--dragging {
+    opacity: 0.45;
+}
+
+.pl-social-file--over {
+    outline: 2px dashed var(--hub-accent, #eeb44b);
+    outline-offset: 2px;
+}
+
+.pl-social-file__grip {
+    font-size: 1.25rem;
+    line-height: 1;
+    color: var(--hub-text-muted);
+    cursor: grab;
+}
+
+.pl-social-file__thumb {
+    width: 56px;
+    height: 70px;
+    flex: none;
+    overflow: hidden;
+    border-radius: 4px;
+    background: var(--hub-border);
+}
+
+.pl-social-file__thumb img,
+.pl-social-file__thumb video {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+
+.pl-social-file__order {
+    min-width: 1.5rem;
+    font-weight: 600;
+    color: var(--hub-text-muted);
+}
+
+.pl-social-file__moves {
+    display: inline-flex;
+    gap: 0.25rem;
+}
+
+/* ── The team's tabs (#1457 part 3): Inbox, Content Calendar, a post, Archive ── */
+
+.pl-social-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
+    margin: 1.25rem 0 1rem;
+}
+
+.pl-social-toolbar__title {
+    margin: 0;
+    font-size: 1.0625rem;
+    color: var(--hub-text);
+}
+
+.pl-social-toolbar__link {
+    font-size: 0.875rem;
+    color: var(--hub-text-muted);
+}
+
+.pl-social-empty {
+    margin: 1.5rem 0;
+}
+
+/* Instagram's feed width: a card is never wider than a phone's post, on every tab. */
+:root {
+    --pl-social-card-width: 380px;
+}
+
+/* Cards side by side at feed width, as many as fit (2 or 3 on a desktop, 1 on a phone), each with its actions under it. */
+.pl-social-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), var(--pl-social-card-width)));
+    justify-content: start;
+    gap: 1.75rem 1.5rem;
+    align-items: start;
+}
+
+.pl-social-item {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    min-width: 0;
+    width: 100%;
+    max-width: var(--pl-social-card-width);
+}
+
+.pl-social-item__meta {
+    margin: 0;
+    font-size: 0.875rem;
+    color: var(--hub-text-muted);
+}
+
+.pl-social-item__meta strong {
+    color: var(--hub-text);
+}
+
+.pl-social-item__actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
+.pl-social-schedule .pl-form-label {
+    display: block;
+    margin-bottom: 0.25rem;
+}
+
+.pl-social-schedule__row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    align-items: center;
+}
+
+.pl-social-schedule__row input[type="date"] {
+    flex: 1 1 10rem;
+    min-width: 0;
+}
+
+.pl-social-edit summary {
+    cursor: pointer;
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: var(--hub-text);
+}
+
+.pl-social-edit[open] summary {
+    margin-bottom: 0.75rem;
+}
+
+/* The preview card's slides: a video gets its controls back. */
+.pl-ig__slide video[controls] {
+    background: #000;
+}
+
+/* Content Calendar: thumbnails on each day of the shared month grid. */
+.pl-social-month .pl-calendar-grid__day {
+    height: auto;
+    min-height: 112px;
+    overflow: visible;
+}
+
+/* The shared grid clips to its rounded corners; the Content Calendar lets a post's hover panel out,
+   and lifts the hovered day above its neighbours so the panel isn't painted under the next day. */
+.pl-calendar-grid.pl-social-month {
+    overflow: visible;
+}
+
+.pl-social-month .pl-calendar-grid__day:hover,
+.pl-social-month .pl-calendar-grid__day:focus-within {
+    position: relative;
+    z-index: 20;
+}
+
+/* Each day is two half-width slots; a post's cover fills its slot at Instagram's 4:5 (Morlock, 2026-12-04). */
+.pl-social-month__posts {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px;
+}
+
+.pl-social-thumb {
+    display: block;
+    width: 44px;
+    height: 55px;
+    flex: none;
+    overflow: hidden;
+    border-radius: 4px;
+    background: var(--hub-border);
+    outline-offset: 1px;
+}
+
+.pl-social-thumb img,
+.pl-social-thumb video {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.pl-social-thumb__none {
+    display: grid;
+    place-items: center;
+    height: 100%;
+    font-size: 0.75rem;
+    color: var(--hub-text-muted);
+}
+
+/* A post whose day has passed and is not marked posted. */
+.pl-social-thumb--late {
+    outline: 2px solid var(--hub-danger-text);
+}
+
+.pl-social-late {
+    color: var(--hub-danger-text);
+    font-weight: 600;
+}
+
+.pl-social-thumb--sm {
+    width: 40px;
+    height: 50px;
+}
+
+.pl-social-list__title {
+    margin-top: 1.75rem;
+}
+
+.pl-social-list {
+    list-style: none;
+    margin: 0.75rem 0 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+}
+
+.pl-social-list__row {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.5rem 0.75rem;
+    border-radius: 6px;
+    background: var(--hub-surface);
+}
+
+.pl-social-list__text {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.125rem;
+}
+
+.pl-social-list__day {
+    font-weight: 600;
+    color: var(--hub-text);
+}
+
+.pl-social-list__caption {
+    font-size: 0.875rem;
+    color: var(--hub-text-muted);
+    overflow-wrap: anywhere;
+}
+
+/* A post: the card beside what the person posting it needs. */
+.pl-social-back {
+    margin: 1rem 0;
+    font-size: 0.875rem;
+}
+
+.pl-social-post {
+    display: grid;
+    grid-template-columns: minmax(0, var(--pl-social-card-width)) minmax(0, 1fr);
+    gap: 1.5rem 2rem;
+    align-items: start;
+}
+
+@media (max-width: 860px) {
+    .pl-social-post {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+.pl-social-post__card {
+    width: 100%;
+    max-width: var(--pl-social-card-width);
+}
+
+.pl-social-post__side {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    min-width: 0;
+}
+
+.pl-social-status {
+    margin: 0;
+    font-size: 1rem;
+    font-weight: 600;
+    color: var(--hub-text);
+}
+
+.pl-social-panel {
+    padding: 1rem;
+    border-radius: 8px;
+    background: var(--hub-surface);
+}
+
+.pl-social-panel__title {
+    margin: 0 0 0.75rem;
+    font-size: 0.9375rem;
+    color: var(--hub-text);
+}
+
+.pl-social-panel__lead {
+    margin: -0.25rem 0 0.75rem;
+    font-size: 0.875rem;
+}
+
+.pl-social-files-list {
+    list-style: none;
+    margin: 0 0 0.75rem;
+    padding-left: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+}
+
+.pl-social-files-list li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 0.75rem;
+}
+
+.pl-social-files-list__name {
+    flex: 1 1 10rem;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    color: var(--hub-text);
+}
+
+.pl-social-files-list__size {
+    font-size: 0.8125rem;
+    color: var(--hub-text-muted);
+}
+
+.pl-social-copy__text {
+    width: 100%;
+    margin-bottom: 0.75rem;
+    resize: vertical;
+}
+
+.pl-social-month-group + .pl-social-month-group {
+    margin-top: 2rem;
+}
+
+/* The team's marks on the Content Calendar: a boosted post's badge, and the day a dragged post is over. */
+.pl-social-month__post {
+    position: relative;
+    display: block;
+    min-width: 0;
+}
+
+.pl-social-month__post .pl-social-thumb {
+    position: relative;
+    width: 100%;
+    height: auto;
+    aspect-ratio: 4 / 5;
+}
+
+/* An empty slot: drawn faintly so a day reads as two places, and a drop target for the team. */
+.pl-social-month__slot {
+    aspect-ratio: 4 / 5;
+    border: 1px dashed var(--hub-border);
+    border-radius: 4px;
+    opacity: 0.6;
+}
+
+/* Corner marks on a tile, for the team: boosted ($) and a change waiting (!). */
+.pl-social-thumb__boost,
+.pl-social-thumb__change {
+    position: absolute;
+    top: 3px;
+    display: grid;
+    place-items: center;
+    width: 16px;
+    height: 16px;
+    border-radius: 999px;
+    font-size: 0.6875rem;
+    font-weight: 800;
+    line-height: 1;
+    color: #1a1a2e;
+}
+
+.pl-social-thumb__boost {
+    right: 3px;
+    background: var(--color-tuscan-yellow);
+}
+
+.pl-social-thumb__change {
+    left: 3px;
+    background: var(--color-error-bg, #fde2e1);
+    color: var(--color-error);
+}
+
+/* The hover panel: a post's basic facts, shown on hover or keyboard focus. */
+.pl-social-hover {
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 0;
+    z-index: 30;
+    display: none;
+    flex-direction: column;
+    gap: 3px;
+    width: 230px;
+    padding: 10px 12px;
+    border: 1px solid var(--hub-border);
+    border-radius: 8px;
+    background: var(--hub-surface, var(--color-surface));
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+    font-size: 0.8125rem;
+    line-height: 1.35;
+    pointer-events: none;
+}
+
+.pl-social-month__posts--end .pl-social-hover {
+    right: 0;
+    left: auto;
+}
+
+.pl-social-month__post:hover .pl-social-hover,
+.pl-social-month__post:focus-within .pl-social-hover {
+    display: flex;
+}
+
+.pl-social-hover__title {
+    font-weight: 700;
+}
+
+.pl-social-hover__row {
+    color: var(--hub-text-muted);
+}
+
+.pl-social-hover__boost {
+    color: var(--color-tuscan-yellow);
+    font-weight: 600;
+}
+
+.pl-social-boost {
+    display: inline-block;
+    padding: 1px 5px;
+    border-radius: 999px;
+    background: var(--color-tuscan-yellow);
+    color: #1a1a2e;
+    font-size: 0.6875rem;
+    font-weight: 700;
+    line-height: 1.4;
+    white-space: nowrap;
+}
+
+.pl-social-day--over {
+    outline: 2px dashed var(--color-tuscan-yellow);
+    outline-offset: -2px;
+}
+
+.pl-social-thumb[draggable="true"] {
+    cursor: grab;
+}
+
+.pl-social-boost-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
+    gap: 0.5rem 0.75rem;
+    margin-bottom: 0.75rem;
+}
+
+.pl-social-boost-fields {
+    margin-top: 0.75rem;
+}
+
+/* A post already shared: still on its day, dimmed, with a check. */
+.pl-social-thumb--posted {
+    position: relative;
+    opacity: 0.7;
+}
+
+.pl-social-thumb--posted::after {
+    content: "\2713";
+    position: absolute;
+    right: 2px;
+    bottom: 2px;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: var(--hub-success-text, #3fae6b);
+    color: #fff;
+    font-size: 11px;
+    line-height: 16px;
+    text-align: center;
+}
+
+.pl-social-posted {
+    font-weight: 600;
+    color: var(--hub-text-muted);
+}
+
+/* A submitter's change waiting for the team: the badge, and current beside proposed on the post page. */
+.pl-social-change-badge {
+    display: inline-block;
+    align-self: flex-start;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: var(--hub-danger-text);
+    color: #fff;
+    font-size: 0.6875rem;
+    font-weight: 700;
+    line-height: 1.4;
+    white-space: nowrap;
+    text-decoration: none;
+}
+
+.pl-social-change,
+.pl-social-requests,
+.pl-social-mine {
+    margin: 1.25rem 0;
+}
+
+.pl-social-change__sides {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 1rem;
+}
+
+.pl-social-change__label {
+    margin: 0 0 0.5rem;
+    font-size: 0.8125rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--hub-text-muted);
+}
+
+.pl-social-change__files {
+    list-style: none;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin: 0 0 0.5rem;
+    padding: 0;
+}
+
+.pl-social-change__caption {
+    margin: 0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    color: var(--hub-text);
+}
+
+.pl-social-change__decide {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 1rem;
+    margin-top: 1rem;
+}
+
+.pl-social-change__decline {
+    flex: 1 1 18rem;
+}
+
+.pl-social-mine {
+    margin-top: 2rem;
+}
+
+.pl-social-files-list__order {
+    font-weight: 600;
+    color: var(--hub-text-muted);
+}
+
+.pl-social-boost-grid .pl-input {
+    margin-top: 0.25rem;
+}
+
+/* The Content Calendar's post popup (static/js/social_calendar.js). */
+.pl-social-dialog {
+    position: fixed;
+    inset: 0;
+    margin: auto;
+    width: min(760px, calc(100vw - 2rem));
+    max-height: calc(100vh - 3rem);
+    padding: 0;
+    border: 1px solid var(--hub-border);
+    border-radius: 10px;
+    background: var(--hub-card-bg, var(--hub-surface));
+    color: var(--hub-text);
+    overflow: auto;
+}
+
+.pl-social-dialog::backdrop {
+    background: rgba(0, 0, 0, 0.55);
+}
+
+.pl-social-dialog__loading {
+    padding: 2rem;
+    text-align: center;
+    color: var(--hub-text-muted);
+}
+
+.pl-social-popup {
+    padding: 0.75rem 1.25rem 1.25rem;
+}
+
+.pl-social-popup__head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 0.5rem;
+}
+
+.pl-social-popup__full {
+    font-size: 0.8125rem;
+}
+
+.pl-social-popup__close {
+    border: 0;
+    background: none;
+    color: var(--hub-text-muted);
+    font-size: 1.75rem;
+    line-height: 1;
+    cursor: pointer;
+}
+
+/* The post time and its (recommended) mark. */
+.pl-social-recommended,
+.pl-social-time__hint {
+    color: var(--hub-text-muted);
+    font-size: 0.875em;
+}
+
+.pl-social-time {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.75rem;
+    margin: 0.5rem 0 1rem;
+}
+
+.pl-social-time__input {
+    width: auto;
+}
+
+/* The time under a calendar thumbnail. */
+.pl-social-thumb__time {
+    display: block;
+    font-size: 0.6875rem;
+    color: var(--hub-text-muted);
+}
+
+/* Settings tab and the calendar's budget line (#1457) */
+.pl-social-budget { margin: 0.5rem 0 1rem; font-weight: 600; }
+.pl-social-budget--over { color: var(--color-error); }
+.pl-social-budget-form { display: flex; gap: 0.75rem; align-items: flex-end; flex-wrap: wrap; margin: 0.75rem 0; }
+.pl-social-budget-form .pl-input { max-width: 10rem; }
+.pl-social-rules dt { font-weight: 700; margin-top: 0.75rem; }
+.pl-social-rules dd { margin: 0.15rem 0 0; }
+.pl-social-times th { text-align: left; padding: 0.2rem 1.5rem 0.2rem 0; font-weight: 600; }
+
+/* A list row's words open the post popup (Content Calendar list, My Submissions) */
+a.pl-social-list__open { color: inherit; text-decoration: none; cursor: pointer; }
+a.pl-social-list__open:hover .pl-social-list__caption { text-decoration: underline; }

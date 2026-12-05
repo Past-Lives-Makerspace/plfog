@@ -1,0 +1,109 @@
+{% extends "hub/base.html" %}
+{% load static %}
+{% block title %}Social Media: Inbox{% endblock %}
+{% block extra_head %}
+<link rel="stylesheet" href="{% static 'css/social.css' %}">
+{% endblock %}
+
+{% block content %}
+{% comment %}
+The Inbox tab (#1457 part 3, social.team_views.inbox), for Social Media Managers and admins: every
+complete submission waiting for the team, newest first, each as its preview card with who sent it and
+when. Schedule puts it on the Content Calendar for a day; Boost (optional) beside it sets a budget and a
+schedule for the boost; Edit Caption opens the team's copy of the
+caption and handles; Decline sets it aside under Declined, never deleting it. ?show=declined lists the
+declined ones, each with Move to Inbox.
+
+Change Requests above the list are scheduled posts whose submitter asked for a change, each opening
+the post page to approve or decline it.
+
+Context: change_requests (PostCards), cards (each {card, caption_form}), boost_form (blank, for the fields beside Schedule), declined, declined_count, today, tab, tabs, instagram_handle.
+{% endcomment %}
+<div class="hub-card">
+    {% include "social/partials/_top.html" with description="What members sent in, newest first. Schedule a post for a day and it moves to the Content Calendar." new_key="social.team" %}
+
+    <div class="pl-social-toolbar">
+        {% if declined %}
+        <h2 class="pl-social-toolbar__title">Declined</h2>
+        <a href="{% url 'social:inbox' %}" class="pl-social-toolbar__link" data-social-inbox-link>Back to the Inbox</a>
+        {% else %}
+        <h2 class="pl-social-toolbar__title">{{ cards|length }} Waiting</h2>
+        <a href="{% url 'social:inbox' %}?show=declined" class="pl-social-toolbar__link" data-social-declined-link>Declined ({{ declined_count }})</a>
+        {% endif %}
+    </div>
+
+    {% if change_requests %}
+    <section class="pl-social-panel pl-social-requests" data-social-change-requests>
+        <h2 class="pl-social-panel__title">Change Requests</h2>
+        <p class="hub-text-muted pl-social-panel__lead">Members asked to change these scheduled posts. The calendar keeps the current version until you decide.</p>
+        <ul class="pl-social-list">
+            {% for card in change_requests %}
+            <li class="pl-social-list__row" data-social-change-request="{{ card.submission.pk }}">
+                <span class="pl-social-thumb pl-social-thumb--sm">{% if card.cover.url %}{% if card.cover.is_video %}<video src="{{ card.cover.url }}" muted playsinline preload="metadata"></video>{% else %}<img src="{{ card.cover.url }}" alt="" loading="lazy">{% endif %}{% endif %}</span>
+                <div class="pl-social-list__text">
+                    <span class="pl-social-list__day"><span class="pl-social-change-badge">Change requested</span> {{ card.submission.scheduled_for|date:"l, M j" }}</span>
+                    <span class="pl-social-list__caption">{{ card.submission.caption|truncatechars:110|default:"No caption" }}</span>
+                </div>
+                <a href="{% url 'social:post' card.submission.pk %}" class="pl-btn pl-btn--secondary pl-btn--sm">Review</a>
+            </li>
+            {% endfor %}
+        </ul>
+    </section>
+    {% endif %}
+
+    {% if not cards %}
+    <p class="hub-text-muted pl-social-empty" data-social-empty>{% if declined %}Nothing has been declined.{% else %}The Inbox is empty. New submissions show up here.{% endif %}</p>
+    {% else %}
+    <div class="pl-social-grid">
+        {% for item in cards %}
+        {% with submission=item.card.submission %}
+        <article class="pl-social-item" data-social-item="{{ submission.pk }}">
+            {% include "social/partials/_post_card.html" with card=item.card %}
+            {% if submission.has_pending_change %}<a href="{% url 'social:post' submission.pk %}" class="pl-social-change-badge" data-social-change-badge>Change requested</a>{% endif %}
+            <p class="pl-social-item__meta" data-social-meta>
+                From <strong>{% if submission.submitted_by %}{{ submission.submitted_by.display_name }}{% else %}a former member{% endif %}</strong>
+                · {{ submission.created_at|date:"M j, g:i A" }}
+            </p>
+
+            {% if declined %}
+            <form method="post" action="{% url 'social:reopen' submission.pk %}" class="pl-social-item__actions">
+                {% csrf_token %}
+                <button type="submit" class="pl-btn pl-btn--secondary pl-btn--sm" data-social-reopen>Move to Inbox</button>
+            </form>
+            {% else %}
+            <form method="post" action="{% url 'social:schedule' submission.pk %}" class="pl-social-schedule" data-social-schedule>
+                {% csrf_token %}
+                <label for="pl-social-day-{{ submission.pk }}" class="pl-form-label">Post On</label>
+                <div class="pl-social-schedule__row">
+                    <input class="pl-input" type="date" id="pl-social-day-{{ submission.pk }}" name="day" min="{{ today|date:'Y-m-d' }}" required>
+                    <button type="submit" class="pl-btn pl-btn--primary pl-btn--sm">Schedule</button>
+                </div>
+                <details class="pl-social-edit pl-social-boost-fields" data-social-boost-fields>
+                    <summary>Boost (optional)</summary>
+                    {% include "social/partials/_boost_fields.html" with form=boost_form id_prefix=submission.pk %}
+                </details>
+            </form>
+
+            <details class="pl-social-edit" data-social-edit>
+                <summary>Edit Caption</summary>
+                <form method="post" action="{% url 'social:caption' submission.pk %}">
+                    {% csrf_token %}
+                    <input type="hidden" name="prefix" value="{{ item.caption_form.prefix }}">
+                    {% include "components/form_field.html" with field=item.caption_form.caption %}
+                    {% include "components/form_field.html" with field=item.caption_form.instagram_handles %}
+                    <button type="submit" class="pl-btn pl-btn--secondary pl-btn--sm">Save</button>
+                </form>
+            </details>
+
+            <form method="post" action="{% url 'social:decline' submission.pk %}" class="pl-social-item__actions">
+                {% csrf_token %}
+                <button type="submit" class="pl-btn pl-btn--ghost pl-btn--sm" data-social-decline>Decline</button>
+            </form>
+            {% endif %}
+        </article>
+        {% endwith %}
+        {% endfor %}
+    </div>
+    {% endif %}
+</div>
+{% endblock %}

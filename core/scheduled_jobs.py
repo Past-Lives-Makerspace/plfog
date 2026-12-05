@@ -531,8 +531,8 @@ SCHEDULED_JOBS: list[ScheduledJob] = [
         key="release_orientation_card_holds",
         name="Release unconfirmed orientation card holds",
         description=(
-            "Declines paid orientation requests no Orientor confirmed within 6 days, releasing the hold on the "
-            "member's card before Stripe's 7 day limit and emailing them why."
+            "Declines orientation requests no Orientor confirmed within 72 hours or by their start time, releasing "
+            "any hold on the member's card before Stripe's 7 day limit and emailing them why."
         ),
         command="release_orientation_card_holds",
         schedule_label="Every 15 min",

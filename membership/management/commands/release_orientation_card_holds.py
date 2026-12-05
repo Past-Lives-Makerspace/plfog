@@ -1,4 +1,4 @@
-"""Decline paid orientation requests left unconfirmed for 6 days and release their card holds (#1128)."""
+"""Decline orientation requests nobody confirmed in time and release their card holds (#1128, #1469)."""
 
 from __future__ import annotations
 
@@ -11,8 +11,8 @@ from membership import orientations
 
 class Command(BaseCommand):
     help = (
-        "Decline orientation requests whose card hold has waited 6 days for an Orientor, releasing the hold "
-        "a day before Stripe's 7 day limit and emailing the member, then retry any hold Stripe did not release."
+        "Decline orientation requests nobody confirmed within 72 hours, by their start time or before their card "
+        "hold runs out, releasing any hold and emailing the member, then retry any hold Stripe did not release."
     )
 
     def handle(self, *args: Any, **options: Any) -> None:

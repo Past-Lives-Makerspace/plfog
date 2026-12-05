@@ -1482,22 +1482,23 @@ def stop_past_student_emails(request: HttpRequest, token: str) -> HttpResponse:
 
 
 def my_registration_cancel(request: HttpRequest, token: str) -> HttpResponse:
-    """Self-cancel a registration. Refunds aren't automated — admins handle them."""
+    """Self-cancel a registration; 48 hours or more before class the payment is refunded (#1450)."""
+    from classes.exceptions import RegistrationStateError
+
     registration = get_object_or_404(Registration, self_serve_token=token)
     if request.method != "POST":
         return redirect("classes:my_registration", token=token)
-    if registration.status not in {
-        Registration.Status.PENDING,
-        Registration.Status.CONFIRMED,
-        Registration.Status.WAITLISTED,
-    }:
+    try:
+        refund_cents = registration.cancel_by_registrant(
+            actor=request.user if request.user.is_authenticated else None,
+        )
+    except RegistrationStateError:
         messages.info(request, "This registration is already cancelled.")
         return redirect("classes:my_registration", token=token)
-    registration.cancel(
-        reason="self-serve",
-        actor=request.user if request.user.is_authenticated else None,
-    )
-    messages.success(request, "Your registration is cancelled.")
+    note = "Your registration is cancelled."
+    if refund_cents:
+        note = f"{note} You'll be refunded ${refund_cents / 100:,.2f}."
+    messages.success(request, note)
     return redirect("classes:my_registration", token=token)
 
 
@@ -4234,7 +4235,9 @@ def admin_overview(request: HttpRequest) -> HttpResponse:
         .order_by("-waiting")
     )
 
-    recent_registrations = registrations.select_related("class_offering").order_by("-registered_at")[:8]
+    recent_registrations = (
+        registrations.select_related("class_offering").prefetch_related("refunds").order_by("-registered_at")[:8]
+    )
 
     # Daily registration series across the window, bounded so long ranges stay legible.
     chart_days = min(range_days or 30, 90)
@@ -4260,7 +4263,8 @@ def admin_overview(request: HttpRequest) -> HttpResponse:
         "needs_attention": len(waiting_on_you) + len(with_guild_leads),
         "new_regs": registrations.count(),
         "active_registrations": confirmed.count(),
-        "collected": confirmed.aggregate(total=Sum("amount_paid_cents"))["total"] or 0,
+        # Net of refunds (#1450): a refunded signup restored with no charge is confirmed again.
+        "collected": confirmed.net_paid_cents_total(),
     }
 
     return render(
@@ -5019,6 +5023,7 @@ _ACTIVITY_GROUPS = {
         CmsActivity.Kind.DUPLICATE_PAYMENT,
         CmsActivity.Kind.REGISTRATION_CANCELLED,
         CmsActivity.Kind.REGISTRATION_REFUNDED,
+        CmsActivity.Kind.REGISTRATION_RESTORED,
     ],
     "waitlist": [
         CmsActivity.Kind.WAITLIST_JOINED,
@@ -5795,7 +5800,7 @@ def admin_registrations(request: HttpRequest) -> HttpResponse:
     # The Class Date column and its sort: the class's sessions, the same span the admin
     # Classes list shows as Date(s). Annotated here rather than in _filter_registrations so
     # the CSV export keeps its own columns.
-    rows = filtered.annotate(
+    rows = filtered.prefetch_related("refunds").annotate(
         class_first_session=Min("class_offering__sessions__starts_at"),
         class_last_session=Max("class_offering__sessions__starts_at"),
     )
@@ -6326,6 +6331,44 @@ def registration_confirm_pending(request: HttpRequest, pk: int) -> HttpResponse:
     response = _row_response(request, registration)
     trigger_toast(response, note, "success")
     return response
+
+
+@login_required
+@require_POST
+def registration_restore(request: HttpRequest, pk: int) -> HttpResponse:
+    """Put a cancelled or refunded registration back in its class from a roster row (#1450).
+
+    Move's gate: actual admins, or the class's own instructor. Plain POST and redirect, like
+    Move: a refunded signup restored with a payment link comes back as a new row, so an
+    in-place row swap would draw a stale table.
+    """
+    from django.core.exceptions import PermissionDenied
+
+    from classes.exceptions import RegistrationStateError
+    from classes.forms import RegistrationRestoreForm
+
+    registration = get_object_or_404(Registration.objects.select_related("class_offering"), pk=pk)
+    offering = registration.class_offering
+    if _registration_move_form(request, offering) is None:
+        raise PermissionDenied("You don't have access to restore this registration.")
+    form = RegistrationRestoreForm(request.POST)
+    if not form.is_valid():
+        messages.error(request, "Choose Send payment link or Confirm with no charge.")
+        return redirect("classes:teach_class_registrations", pk=offering.pk)
+    try:
+        seat = registration.restore(
+            actor=request.user if request.user.is_authenticated else None,
+            charge=form.cleaned_data["charge"],
+        )
+    except RegistrationStateError as exc:
+        messages.error(request, str(exc))
+        return redirect("classes:teach_class_registrations", pk=offering.pk)
+    if seat.is_unpaid:
+        note = f"A payment link for ${seat.balance_due_cents / 100:,.2f} is on its way."
+    else:
+        note = "Their confirmation email is on its way."
+    messages.success(request, f"{seat.first_name} is back in the class. {note}")
+    return redirect("classes:teach_class_registrations", pk=offering.pk)
 
 
 @login_required

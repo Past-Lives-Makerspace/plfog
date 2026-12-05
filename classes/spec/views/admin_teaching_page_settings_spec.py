@@ -74,7 +74,8 @@ def describe_admin_teaching_page_settings():
         ):
             assert f'class="pl-teach-page-settings__section">{heading}</h3>' in content
         assert ">Save</button>" in content
-        after_save = content.split(">Save</button>")[1]
+        # The form ends the check: the top bar search box sits outside it, on every page (#1477).
+        after_save = content.split(">Save</button>")[1].split("</form>")[0]
         assert "<input" not in after_save and "<textarea" not in after_save
 
     def it_mounts_the_rich_editor_on_the_three_prose_fields_only(admin_user, client, db):

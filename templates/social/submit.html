@@ -1,0 +1,180 @@
+{% extends "hub/base.html" %}
+{% load static %}
+{% block title %}Submit Content{% endblock %}
+{% block extra_head %}
+<link rel="stylesheet" href="{% static 'css/social.css' %}">
+{% endblock %}
+
+{% block content %}
+{% comment %}
+Submit Content (#1457 part 2, social.views.submit): where the sidebar's Social Media entry lands for every
+active member and admin. While the private bucket is not set (storage_ready off) the page says
+Submissions Open Soon and shows no form; the start endpoint answers 503 then too.
+
+The form is the plSocialSubmit component (static/js/social_submit.js, loaded from hub/base.html's head):
+it counts the caption against Instagram's limits as the member types (the numbers come from
+social.instagram_limits through the json_script config, never from the script), reads each video's
+length, posts the caption, handles and file list to social:start, uploads each file straight to the
+bucket with a progress bar, confirms each one with social:confirm, then shows the thank-you state.
+A refusal from the server shows in the alert under the files.
+
+Context: form, storage_ready, config, limits, accept, mine (the member's own PostCards), and social.tabs.social_tabs's tab, tabs and
+instagram_handle (the header's row of tabs for the team, #1457 part 3).
+{% endcomment %}
+<div class="hub-card">
+    {% include "social/partials/_top.html" with title="Submit Content" description="Send photos and videos for Past Lives' Instagram. The social media team picks what goes out and when." new_key="social.submit" %}
+
+    {% if not storage_ready %}
+    <div class="pl-social-soon" data-social-soon>
+        <h2 class="pl-social-soon__title">Submissions Open Soon</h2>
+        <p class="pl-social-soon__text">This is where you'll send photos and videos from the shop for our Instagram. It isn't open yet. Check back soon.</p>
+    </div>
+    {% else %}
+    {{ config|json_script:"pl-social-submit-config" }}
+    <div x-data="plSocialSubmit('pl-social-submit-config')" class="pl-social-layout" data-social-submit>
+        <form x-show="phase !== 'done'" @submit.prevent="submit()" hx-boost="false" novalidate data-social-form>
+            {% include "components/form_field.html" with field=form.caption %}
+            <p class="pl-social-counter" aria-live="polite" data-social-counter>
+                <span :class="{ 'pl-social-counter--over': characters > max.characters }"><span x-text="characters">0</span> / {{ limits.characters }} characters</span>
+                <span :class="{ 'pl-social-counter--over': hashtags > max.hashtags }"><span x-text="hashtags">0</span> / {{ limits.hashtags }} hashtags</span>
+                <span :class="{ 'pl-social-counter--over': mentions > max.mentions }"><span x-text="mentions">0</span> / {{ limits.mentions }} @ tags</span>
+            </p>
+            {% include "components/form_field.html" with field=form.instagram_handles %}
+
+            <div class="pl-form-group">
+                <div class="pl-form-label-row">
+                    <label for="pl-social-files" class="pl-form-label">Photos and Videos</label>
+                    <span class="pl-help">
+                        <span class="pl-help__icon" tabindex="0" role="img" aria-label="File limits: up to {{ limits.files }} files. Photos up to {{ limits.photo_mb }} MB. Videos MP4 or MOV, {{ limits.video_min_seconds }} seconds to {{ limits.video_max_minutes }} minutes, up to {{ limits.video_mb }} MB.">?</span>
+                        <span class="pl-help__bubble">Up to {{ limits.files }} files, in the order they should appear. Photos: JPEG, PNG, HEIC or WebP, up to {{ limits.photo_mb }} MB. Videos: MP4 or MOV, {{ limits.video_min_seconds }} seconds to {{ limits.video_max_minutes }} minutes, up to {{ limits.video_mb }} MB.</span>
+                    </span>
+                </div>
+                <label class="cls-image-upload-zone" for="pl-social-files" :class="{ 'drag-hover': dragging }" @dragover.prevent="dragging = true" @dragleave="dragging = false" @drop.prevent="drop($event)" data-guidance-target="social.files">
+                    <span class="cls-image-upload-label">Choose photos and videos or drag them here</span>
+                    <span class="cls-image-upload-hint">Up to {{ limits.files }} files. Photos or videos straight from your phone are fine.</span>
+                    <input type="file" id="pl-social-files" multiple accept="{{ accept }}" :disabled="phase === 'sending'" @change="add($event.target.files); $event.target.value = ''">
+                </label>
+            </div>
+
+            {# One tile per file, in carousel order: drag a tile by its grip onto another to move it, or use its arrows. #}
+            <ul class="pl-social-files" x-cloak x-show="files.length" data-social-files>
+                <template x-for="(entry, index) in files" :key="entry.id">
+                    <li class="pl-social-file"
+                        :class="{ 'pl-social-file--dragging': dragFrom === index, 'pl-social-file--over': dragOver === index && dragFrom !== index }"
+                        :draggable="phase === 'form'"
+                        @dragstart="dragStart(index, $event)" @dragend="dragEnd()"
+                        @dragover.prevent="dragOver = index" @dragleave="dragOver = null" @drop.prevent.stop="dropOn(index)"
+                        @click="slide = index">
+                        <span class="pl-social-file__grip" aria-hidden="true" title="Drag to reorder">&#x2807;</span>
+                        <span class="pl-social-file__thumb">
+                            <template x-if="entry.kind === 'photo'"><img :src="entry.url" alt="" x-show="!entry.unviewable" @error="entry.unviewable = true"></template>
+                            <template x-if="entry.kind === 'video'"><video :src="entry.url" muted playsinline preload="metadata"></video></template>
+                        </span>
+                        <span class="pl-social-file__order" x-text="index + 1"></span>
+                        <span class="pl-social-file__name" x-text="entry.name"></span>
+                        <span class="pl-social-file__size" x-text="entry.sizeLabel"></span>
+                        <progress class="pl-social-file__bar" max="100" :value="entry.progress" x-show="phase === 'sending'"></progress>
+                        <span class="pl-social-file__state" x-show="phase === 'sending'" x-text="entry.state"></span>
+                        <span class="pl-social-file__moves" x-show="phase === 'form' && files.length > 1">
+                            <button type="button" class="pl-btn pl-btn--ghost pl-btn--sm" :disabled="index === 0" @click.stop="move(index, index - 1)" :aria-label="'Move ' + entry.name + ' earlier'">&#8249;</button>
+                            <button type="button" class="pl-btn pl-btn--ghost pl-btn--sm" :disabled="index === files.length - 1" @click.stop="move(index, index + 1)" :aria-label="'Move ' + entry.name + ' later'">&#8250;</button>
+                        </span>
+                        <button type="button" class="pl-btn pl-btn--ghost pl-btn--sm" x-show="phase === 'form'" @click.stop="remove(index)">Remove</button>
+                    </li>
+                </template>
+            </ul>
+
+            <p class="pl-social-error" role="alert" x-cloak x-show="error" x-text="error" data-social-error></p>
+
+            <div class="pl-social-actions">
+                <button type="submit" class="pl-btn pl-btn--primary" :disabled="phase === 'sending'" x-text="phase === 'sending' ? 'Sending…' : 'Submit'" data-guidance-target="social.submit-button">Submit</button>
+            </div>
+        </form>
+
+        {% comment %}
+        The post preview: the member's own photos and caption, laid out the way Instagram's feed shows them, so they see
+        the post before they send it. Built in the browser from the chosen files (object URLs), so nothing uploads to
+        draw it. HEIC photos only show in Safari; elsewhere the slide says they will still post.
+        {% endcomment %}
+        <aside class="pl-ig" x-show="phase !== 'done'" aria-label="Post preview" data-social-preview>
+            <p class="pl-ig__label">Preview</p>
+            <div class="pl-ig__card">
+                <div class="pl-ig__head">
+                    <img class="pl-ig__avatar" src="{% static 'img/favicon.png' %}" alt="" width="32" height="32">
+                    <span class="pl-ig__name">{{ instagram_handle }}</span>
+                </div>
+                <div class="pl-ig__media">
+                    <div class="pl-ig__empty" x-show="!files.length">Your photos and videos show here.</div>
+                    <template x-for="(entry, index) in files" :key="entry.id">
+                        <div class="pl-ig__slide" x-show="index === slide">
+                            <template x-if="entry.kind === 'photo'">
+                                <img :src="entry.url" alt="" x-show="!entry.unviewable" @error="entry.unviewable = true">
+                            </template>
+                            <template x-if="entry.kind === 'video'">
+                                <video :src="entry.url" muted loop playsinline autoplay></video>
+                            </template>
+                            <div class="pl-ig__empty" x-show="entry.unviewable">This browser can't show this photo, but it will still post.</div>
+                        </div>
+                    </template>
+                    <span class="pl-ig__count" x-show="files.length > 1" x-text="(slide + 1) + '/' + files.length"></span>
+                    <button type="button" class="pl-ig__arrow pl-ig__arrow--prev" x-show="slide > 0" @click="go(-1)" aria-label="Previous photo">&#8249;</button>
+                    <button type="button" class="pl-ig__arrow pl-ig__arrow--next" x-show="slide < files.length - 1" @click="go(1)" aria-label="Next photo">&#8250;</button>
+                </div>
+                <div class="pl-ig__dots" x-show="files.length > 1">
+                    <template x-for="(entry, index) in files" :key="entry.id">
+                        <span class="pl-ig__dot" :class="{ 'pl-ig__dot--on': index === slide }"></span>
+                    </template>
+                </div>
+                <div class="pl-ig__actions" aria-hidden="true">
+                    <svg viewBox="0 0 24 24"><path d="M12 21s-7-4.4-9.3-9C1 8.4 3.3 4.5 7 4.5c2 0 3.4 1.1 5 3 1.6-1.9 3-3 5-3 3.7 0 6 3.9 4.3 7.5C19 16.6 12 21 12 21z"/></svg>
+                    <svg viewBox="0 0 24 24"><path d="M21 12a8.5 8.5 0 0 1-12.6 7.4L3 21l1.6-5.2A8.5 8.5 0 1 1 21 12z"/></svg>
+                    <svg viewBox="0 0 24 24"><path d="M22 3 2 10.5l7.5 3L13 21z M9.5 13.5 22 3"/></svg>
+                    <svg class="pl-ig__save" viewBox="0 0 24 24"><path d="M6 3h12v18l-6-5-6 5z"/></svg>
+                </div>
+                <p class="pl-ig__caption"><span class="pl-ig__name">{{ instagram_handle }}</span> <span x-html="captionHtml"></span><button type="button" class="pl-ig__more" x-show="captionCut" @click="captionOpen = true"> more</button></p>
+                <p class="pl-ig__tagged" x-show="tagged.length">Tagged: <span x-text="tagged.map(h => '@' + h).join(', ')"></span></p>
+            </div>
+        </aside>
+
+        <div class="pl-social-thanks" x-cloak x-show="phase === 'done'" data-social-thanks>
+            <h2 class="pl-social-thanks__title">Thank You!</h2>
+            <p class="pl-social-thanks__text">Your content is with the social media team. They'll choose what to post and when.</p>
+            <button type="button" class="pl-btn pl-btn--secondary" @click="reset()">Submit More</button>
+        </div>
+    </div>
+    {% endif %}
+
+    {% comment %}
+    My Submissions (#1457 part 3): the member's own, newest first, each with where it stands. A click on
+    its picture or words opens it in the same post popup as the Content Calendar. Edit opens
+    social:edit_mine for anything not yet posted; a scheduled one's edit waits for the team, and the row
+    says so while it waits. Nobody else's submissions, and no one else's requests, ever show here.
+    {% endcomment %}
+    {% if mine %}
+    <section class="pl-social-mine" id="my-submissions" data-social-mine>
+        <h2 class="pl-social-toolbar__title">My Submissions</h2>
+        <ul class="pl-social-list">
+            {% for card in mine %}
+            {% with submission=card.submission %}
+            <li class="pl-social-list__row" data-social-mine-row="{{ submission.pk }}">
+                <a href="{% url 'social:post' submission.pk %}" hx-boost="false" data-social-cal-open class="pl-social-thumb pl-social-thumb--sm">
+                    {% if card.cover.url %}{% if card.cover.is_video %}<video src="{{ card.cover.url }}" muted playsinline preload="metadata"></video>{% else %}<img src="{{ card.cover.url }}" alt="" loading="lazy">{% endif %}{% endif %}
+                </a>
+                <a href="{% url 'social:post' submission.pk %}" hx-boost="false" data-social-cal-open data-social-mine-open class="pl-social-list__text pl-social-list__open">
+                    <span class="pl-social-list__day" data-social-mine-status="{{ submission.status }}">{% if submission.status == "inbox" %}In review{% elif submission.status == "scheduled" %}Scheduled for {{ submission.scheduled_for|date:"l, M j" }}{% elif submission.status == "posted" %}Posted{% else %}Declined{% endif %}{% if submission.has_pending_change %} · <span class="pl-social-posted">Your change is waiting for approval</span>{% endif %}</span>
+                    <span class="pl-social-list__caption">{{ submission.caption|truncatechars:110|default:"No caption" }} · sent {{ submission.created_at|date:"M j" }}</span>
+                </a>
+                {% if submission.status == "posted" %}
+                {% if submission.instagram_url %}<a href="{{ submission.instagram_url }}" target="_blank" rel="noopener" class="pl-btn pl-btn--ghost pl-btn--sm">View</a>{% endif %}
+                {% else %}
+                <a href="{% url 'social:edit_mine' submission.pk %}" class="pl-btn pl-btn--secondary pl-btn--sm" data-social-mine-edit>{% if submission.status == "declined" %}Edit and Resubmit{% else %}Edit{% endif %}</a>
+                {% endif %}
+            </li>
+            {% endwith %}
+            {% endfor %}
+        </ul>
+    </section>
+    {% endif %}
+</div>
+<dialog class="pl-social-dialog" data-social-dialog aria-label="Post"><div data-social-dialog-body></div></dialog>
+{% endblock %}

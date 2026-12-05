@@ -2289,6 +2289,16 @@ class SiteActivity(models.Model):
         # An admin moved a member feature between On, Coming soon and Hidden on Manage Features,
         # one row per feature, so "who hid it" outlives the switch's own updated_by stamp.
         FEATURE_SWITCHED = "feature_switched", "Feature switched"
+        # A member's content reached the Social Media tab's inbox (#1457): logged once its last file arrived.
+        SOCIAL_SUBMITTED = "social_submitted", "Submitted social media content"
+        # The Social Media team's moves on a submission (#1457, part 3), written by its model methods.
+        SOCIAL_SCHEDULED = "social_scheduled", "Scheduled a social media post"
+        SOCIAL_POSTED = "social_posted", "Posted to Instagram"
+        SOCIAL_DECLINED = "social_declined", "Declined social media content"
+        # A submitter's edit to a scheduled post, and a manager's decision on it (#1457, part 3).
+        SOCIAL_CHANGE_REQUESTED = "social_change_requested", "Asked to change a scheduled post"
+        SOCIAL_CHANGE_APPROVED = "social_change_approved", "Approved a change to a post"
+        SOCIAL_CHANGE_DECLINED = "social_change_declined", "Declined a change to a post"
 
     actor = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -2590,6 +2600,18 @@ SITE_ACTIVITY_CATEGORIES: dict[str, tuple[str, tuple[SiteActivity.Kind, ...]]] =
             _Kind.WIKI_PAGE_ARCHIVED,
             _Kind.WIKI_PAGE_DELETED,
             _Kind.WIKI_PAGE_REVERTED,
+        ),
+    ),
+    "social": (
+        "Social media",
+        (
+            _Kind.SOCIAL_SUBMITTED,
+            _Kind.SOCIAL_SCHEDULED,
+            _Kind.SOCIAL_POSTED,
+            _Kind.SOCIAL_DECLINED,
+            _Kind.SOCIAL_CHANGE_REQUESTED,
+            _Kind.SOCIAL_CHANGE_APPROVED,
+            _Kind.SOCIAL_CHANGE_DECLINED,
         ),
     ),
 }

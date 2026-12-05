@@ -1,0 +1,548 @@
+"""The Social Media tab's team side (#1457, part 3): Inbox, Content Calendar, the post page and Archive.
+
+Who sees what:
+
+- Inbox and every move on a post (schedule, reschedule, unschedule, decline, edit, boost, mark
+  posted): Social Media Managers and admins (:func:`hub.view_as.social_manager_required`).
+- Content Calendar: every active member too, read only (:func:`hub.view_as.social_calendar_access_required`).
+  A member opens a calendar post's page (scheduled or posted), downloads its files and copies its
+  caption, so they can print a post or a flyer; never a button that changes anything, and never a
+  word about boosting. Inbox and Declined posts, and their files, stay the team's.
+- Settings: Social Media Managers and admins. The rules posts are dated and boosted by, and the
+  monthly boost budget, the one number the team changes there.
+- Archive: the team and Archive Viewers (:func:`hub.view_as.social_archive_access_required`), who
+  open and download posted posts only.
+
+Each move is one model method (:class:`social.models.Submission`); a view parses the form, calls
+it and lands back where the team member was, with a toast.
+"""
+
+from __future__ import annotations
+
+import datetime
+import tempfile
+from collections import OrderedDict
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
+
+from django.contrib import messages
+from django.db import transaction
+from django.http import FileResponse, Http404, HttpResponseRedirect
+from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
+from django.utils import timezone
+from django.utils.http import url_has_allowed_host_and_scheme
+from django.views.decorators.http import require_POST
+
+from hub.view_as import (
+    has_social_archive_access,
+    has_social_calendar_access,
+    has_social_manager_access,
+    social_archive_access_required,
+    social_calendar_access_required,
+    social_manager_required,
+    social_post_access_required,
+)
+from social import instagram_limits, uploads
+from social.cards import cards_for
+from social.content_calendar import WEEKDAY_HEADERS, Month
+from social.forms import (
+    BoostForm,
+    CaptionForm,
+    DeclineChangeForm,
+    MarkPostedForm,
+    MonthlyBudgetForm,
+    PostTimeForm,
+    ScheduleForm,
+)
+from social.schedule import post_times, rules
+from social.models import (
+    Asset,
+    ChangeRequestStatusError,
+    SocialSettings,
+    Submission,
+    SubmissionChange,
+    SubmissionStatusError,
+)
+from social.tabs import social_tabs
+
+if TYPE_CHECKING:
+    from django.forms import Form
+    from django.http import HttpRequest, HttpResponse
+
+    from membership.models import Member
+
+
+def _member(request: HttpRequest) -> Member:
+    """The member pressing the button; a Social Media Manager always has one, and an admin's user is linked to one."""
+    member: Member = request.user.member  # type: ignore[union-attr]
+    return member
+
+
+def _back(request: HttpRequest, default: str) -> HttpResponseRedirect:
+    """Back to the posted ``next`` when it is a path on this site, else to ``default``."""
+    next_url = request.POST.get("next", "")
+    if next_url and url_has_allowed_host_and_scheme(next_url, allowed_hosts={request.get_host()}):
+        return HttpResponseRedirect(next_url)
+    return HttpResponseRedirect(default)
+
+
+def _first_error(form: Form) -> str:
+    """The form's first message, for the toast."""
+    return str(next(iter(form.errors.values()))[0])
+
+
+def _visible(request: HttpRequest) -> Any:
+    """The posts this viewer may open and download from: every complete one for the team; the
+    calendar's (scheduled and posted) for a member, plus their own at any stage, so My Submissions
+    opens in the popup too; posted ones for an Archive Viewer. Anyone else's Inbox and Declined
+    files stay the team's."""
+    if has_social_manager_access(request):
+        return Submission.objects.complete()
+    own = Submission.objects.complete().filter(submitted_by=getattr(request.user, "member", None))
+    if has_social_calendar_access(request):
+        return Submission.objects.on_calendar() | own
+    return Submission.objects.complete().filter(status=Submission.Status.POSTED) | own
+
+
+@social_manager_required
+def inbox(request: HttpRequest) -> HttpResponse:
+    """The Inbox: every complete submission waiting for the team, newest first, each as its preview card.
+
+    ``?show=declined`` lists the declined ones instead, each with Move to Inbox.
+    """
+    declined = request.GET.get("show") == "declined"
+    submissions = Submission.objects.declined() if declined else Submission.objects.inbox()
+    cards = cards_for(submissions.for_cards())
+    return render(
+        request,
+        "social/inbox.html",
+        {
+            **social_tabs(request, "inbox"),
+            "cards": [
+                {
+                    "card": card,
+                    "caption_form": CaptionForm.for_submission(card.submission, prefix=f"caption-{card.submission.pk}"),
+                }
+                for card in cards
+            ],
+            "boost_form": BoostForm(),
+            "change_requests": [] if declined else cards_for(Submission.objects.with_pending_change().for_cards()),
+            "declined": declined,
+            "declined_count": 0 if declined else Submission.objects.declined().count(),
+            "today": timezone.localdate(),
+            "max_characters": instagram_limits.MAX_CAPTION_CHARACTERS,
+        },
+    )
+
+
+@social_calendar_access_required
+def content_calendar(request: HttpRequest) -> HttpResponse:
+    """The Content Calendar: a month of scheduled posts, a thumbnail on each day, then the same posts as a list.
+
+    Every member sees it; only the team gets the Boosted badges and can drag a post to another day.
+    """
+    today = timezone.localdate()
+    month = Month.parse(request.GET.get("month"), today)
+    scheduled = Submission.objects.on_calendar_between(month.grid_first, month.grid_last).for_cards()
+    cards = cards_for(scheduled)
+    in_month = [card for card in cards if card.submission.scheduled_for.month == month.first.month]  # type: ignore[union-attr]
+    return render(
+        request,
+        "social/calendar.html",
+        {
+            **social_tabs(request, "calendar"),
+            "month": month,
+            "headers": WEEKDAY_HEADERS,
+            "days": month.days(cards, today),
+            "listed": in_month,
+            "today": today,
+            "this_month": Month.parse(None, today),
+            "can_manage": has_social_manager_access(request),
+            "budget": _budget(month.first) if has_social_manager_access(request) else None,
+        },
+    )
+
+
+@dataclass(frozen=True)
+class Budget:
+    """A month's boost spend on the calendar against the monthly budget, for the team."""
+
+    spent_cents: int
+    budget_cents: int
+
+    @property
+    def over(self) -> bool:
+        return self.spent_cents > self.budget_cents
+
+    @property
+    def spent(self) -> str:
+        return f"${self.spent_cents / 100:,.2f}"
+
+    @property
+    def budget(self) -> str:
+        return f"${self.budget_cents / 100:,.2f}"
+
+    @property
+    def left(self) -> str:
+        return f"${abs(self.budget_cents - self.spent_cents) / 100:,.2f}"
+
+
+def _budget(first: datetime.date) -> Budget:
+    """The month starting ``first``: what the calendar's boosts spend in it, and the budget."""
+    return Budget(
+        Submission.objects.boost_spend_in_month(first.year, first.month),
+        SocialSettings.current().monthly_boost_budget_cents,
+    )
+
+
+@social_manager_required
+def settings(request: HttpRequest) -> HttpResponse:
+    """The Settings tab: the monthly boost budget, which a manager changes here, and every rule
+    posts are dated and boosted by (``social.schedule``), shown from the numbers the calendar uses."""
+    current = SocialSettings.current()
+    if request.method == "POST":
+        form = MonthlyBudgetForm(request.POST)
+        if form.is_valid():
+            current.set_monthly_boost_budget(form.cents, by=_member(request))
+            messages.success(request, f"Monthly boost budget set to ${form.cents / 100:,.2f}.")
+            return redirect("social:settings")
+        messages.error(request, _first_error(form))
+    else:
+        cents = current.monthly_boost_budget_cents
+        # Whole dollars show as 400, not 400.0; a budget with cents keeps them.
+        form = MonthlyBudgetForm(initial={"monthly_budget": cents // 100 if cents % 100 == 0 else cents / 100})
+    today = timezone.localdate()
+    return render(
+        request,
+        "social/settings.html",
+        {
+            **social_tabs(request, "settings"),
+            "form": form,
+            "current": current,
+            "this_month": _budget(today.replace(day=1)),
+            "today": today,
+            "rules": rules(),
+            "post_times": post_times(),
+        },
+    )
+
+
+@social_archive_access_required
+def archive(request: HttpRequest) -> HttpResponse:
+    """The Archive: everything posted, grouped by the month it was posted, newest first."""
+    cards = cards_for(Submission.objects.complete().posted().for_cards())
+    months: OrderedDict[datetime.date, list[Any]] = OrderedDict()
+    for card in cards:
+        posted = timezone.localtime(card.submission.posted_at).date()  # type: ignore[arg-type]
+        months.setdefault(posted.replace(day=1), []).append(card)
+    return render(
+        request,
+        "social/archive.html",
+        {**social_tabs(request, "archive"), "months": list(months.items())},
+    )
+
+
+@social_post_access_required
+def post(request: HttpRequest, pk: int) -> HttpResponse:
+    """One post, built for the person sharing it by hand: its files to download in carousel order,
+    Copy Caption, and for the team Reschedule, Unschedule, Boost and Mark as Posted.
+
+    A member may open a post on the calendar (scheduled or posted) and their own at any stage, an
+    Archive Viewer a posted one; any other is a 404 to them. Both download its files and copy its caption, so a member can print
+    a post or a flyer; neither sees a control that changes anything, nor a word about boosting.
+    """
+    submission = get_object_or_404(_visible(request).for_cards(), pk=pk)
+    [card] = cards_for([submission])
+    total_bytes = sum(asset.size_bytes for asset in submission.assets.all())
+    manager = has_social_manager_access(request)
+    scheduled = submission.status == Submission.Status.SCHEDULED
+    on_calendar = submission.status in (Submission.Status.SCHEDULED, Submission.Status.POSTED)
+    if not on_calendar:
+        tab = "inbox"
+    elif submission.status == Submission.Status.POSTED and has_social_archive_access(request):
+        tab = "archive"
+    else:
+        tab = "calendar"
+    # ?popup=1 is the post popup, opened from the Content Calendar or My Submissions: the same post,
+    # without the page around it, and every form sends you back to the page you opened it from (?return=).
+    popup = request.GET.get("popup") == "1"
+    return_to = request.GET.get("return", "")
+    if not (popup and return_to and url_has_allowed_host_and_scheme(return_to, allowed_hosts={request.get_host()})):
+        return_to = request.path
+    return render(
+        request,
+        "social/post_popup.html" if popup else "social/post.html",
+        {
+            **social_tabs(request, tab),
+            "popup": popup,
+            "return_to": return_to,
+            "time_form": (PostTimeForm(initial={"at": submission.post_time}) if manager and scheduled else None),
+            "card": card,
+            "share": _share_config(submission) if on_calendar else None,
+            "submission": submission,
+            "can_zip": 1 < len(card.slides) and total_bytes <= uploads.MAX_ZIP_BYTES,
+            "can_manage": manager,
+            "boost_form": (
+                BoostForm.for_submission(submission)
+                if manager and submission.status != Submission.Status.DECLINED
+                else None
+            ),
+            "schedule_form": ScheduleForm(initial={"day": submission.scheduled_for}) if manager and scheduled else None,
+            "posted_form": MarkPostedForm() if manager and scheduled else None,
+            "caption_form": (
+                CaptionForm.for_submission(submission, prefix="caption")
+                if manager and submission.status in (Submission.Status.INBOX, Submission.Status.SCHEDULED)
+                else None
+            ),
+            "change": _change_view(submission, card) if manager else None,
+            "decline_change_form": DeclineChangeForm() if manager else None,
+            "today": timezone.localdate(),
+        },
+    )
+
+
+def _change_view(submission: Submission, card: Any) -> dict[str, Any] | None:
+    """The pending change beside the current version, for the team's side by side: the request and
+    its proposed files in order (each with the card's signed link), or None with no pending change."""
+    change = submission.pending_change
+    if change is None:
+        return None
+    slides = {slide.asset.pk: slide for slide in card.slides}
+    return {"request": change, "slides": [slides[asset.pk] for asset in change.proposed_assets]}
+
+
+def _share_config(submission: Submission) -> dict[str, Any]:
+    """What the post page's Share button reads (``static/js/social_share.js``): the caption it copies
+    first, and each file in carousel order, fetched through the members-gated ``social:download``."""
+    return {
+        "caption": submission.caption_to_copy,
+        "files": [
+            {
+                "url": reverse("social:download", kwargs={"pk": asset.pk}),
+                "name": asset.download_name,
+                "type": asset.content_type,
+            }
+            for asset in submission.assets.all()
+        ],
+    }
+
+
+@social_post_access_required
+def download(request: HttpRequest, pk: int) -> HttpResponse:
+    """One file, as a download: a redirect to a fresh short-lived signed link that saves it under its carousel name."""
+    asset = get_object_or_404(Asset.objects.filter(submission__in=_visible(request)), pk=pk)
+    return redirect(uploads.view_url(asset, download=True))
+
+
+@social_post_access_required
+def download_all(request: HttpRequest, pk: int) -> FileResponse:
+    """Every file of a post in one zip, in carousel order. 404 for a post too big to zip here (long videos)."""
+    submission = get_object_or_404(_visible(request).prefetch_related("assets"), pk=pk)
+    assets = list(submission.assets.all())
+    if sum(asset.size_bytes for asset in assets) > uploads.MAX_ZIP_BYTES:
+        raise Http404("Too big to zip; download the files one by one.")
+    # On disk past 20 MB, so a carousel of large photos never sits in memory whole.
+    spool = tempfile.SpooledTemporaryFile(max_size=20 * 1000 * 1000)  # noqa: SIM115 — FileResponse closes it
+    uploads.write_zip(assets, spool)
+    spool.seek(0)
+    name = f"past-lives-post-{submission.pk}.zip"
+    response = FileResponse(spool, content_type="application/zip")
+    response["Content-Disposition"] = f'attachment; filename="{name}"'
+    return response
+
+
+def _move(request: HttpRequest, pk: int, default: str, act: Any, done: str) -> HttpResponse:
+    """Run one move on a submission and land back with a toast; a stale page gets the model's message."""
+    submission = get_object_or_404(Submission.objects.complete(), pk=pk)
+    try:
+        with transaction.atomic():
+            act(submission)
+    except SubmissionStatusError as error:
+        messages.error(request, str(error))
+    else:
+        messages.success(request, done)
+    return _back(request, default)
+
+
+@require_POST
+@social_manager_required
+def schedule(request: HttpRequest, pk: int) -> HttpResponse:
+    """Schedule an Inbox submission for a day, with an optional boost; it moves to the Content Calendar."""
+    form, boost = ScheduleForm(request.POST), BoostForm(request.POST)
+    for checked in (form, boost):
+        if not checked.is_valid():
+            messages.error(request, _first_error(checked))
+            return _back(request, reverse("social:inbox"))
+    day: datetime.date = form.cleaned_data["day"]
+
+    def act(submission: Submission) -> None:
+        submission.schedule(day, by=_member(request))
+        submission.set_boost(
+            boost.budget_cents, boost.cleaned_data["boost_starts_on"], boost.cleaned_data["boost_ends_on"]
+        )
+
+    return _move(
+        request,
+        pk,
+        reverse("social:inbox"),
+        act,
+        f"Scheduled for {day:%A, %B} {day.day}. It's on the Content Calendar.",
+    )
+
+
+@require_POST
+@social_manager_required
+def boost(request: HttpRequest, pk: int) -> HttpResponse:
+    """Set, change or clear a post's boost budget and schedule. Managers only; no member ever sees it."""
+    form = BoostForm(request.POST)
+    here = reverse("social:post", kwargs={"pk": pk})
+    if not form.is_valid():
+        messages.error(request, _first_error(form))
+        return _back(request, here)
+    return _move(
+        request,
+        pk,
+        here,
+        lambda submission: submission.set_boost(
+            form.budget_cents, form.cleaned_data["boost_starts_on"], form.cleaned_data["boost_ends_on"]
+        ),
+        "Boost saved.",
+    )
+
+
+@require_POST
+@social_manager_required
+def reschedule(request: HttpRequest, pk: int) -> HttpResponse:
+    """Move a scheduled post to another day: the post page's Move, or a drag on the Content Calendar (``next``)."""
+    form = ScheduleForm(request.POST)
+    if not form.is_valid():
+        messages.error(request, _first_error(form))
+        return _back(request, reverse("social:post", kwargs={"pk": pk}))
+    day: datetime.date = form.cleaned_data["day"]
+    return _move(
+        request,
+        pk,
+        reverse("social:post", kwargs={"pk": pk}),
+        lambda submission: submission.reschedule(day),
+        f"Moved to {day:%A, %B} {day.day}.",
+    )
+
+
+@require_POST
+@social_manager_required
+def unschedule(request: HttpRequest, pk: int) -> HttpResponse:
+    """Take a post off the Content Calendar, back to the Inbox."""
+    return _move(request, pk, reverse("social:inbox"), Submission.unschedule, "Back in the Inbox.")
+
+
+@require_POST
+@social_manager_required
+def decline(request: HttpRequest, pk: int) -> HttpResponse:
+    """Set an Inbox submission aside. Nothing is deleted; it waits under Declined."""
+    return _move(
+        request,
+        pk,
+        reverse("social:inbox"),
+        lambda submission: submission.decline(by=_member(request)),
+        "Declined. It's kept under Declined if you change your mind.",
+    )
+
+
+@require_POST
+@social_manager_required
+def reopen(request: HttpRequest, pk: int) -> HttpResponse:
+    """Move a declined submission back to the Inbox."""
+    return _move(request, pk, f"{reverse('social:inbox')}?show=declined", Submission.reopen, "Moved back to the Inbox.")
+
+
+@require_POST
+@social_manager_required
+def edit_caption(request: HttpRequest, pk: int) -> HttpResponse:
+    """Save the team's edit of the caption and the handles to tag, held to Instagram's limits."""
+    prefix = request.POST.get("prefix", "caption")
+    form = CaptionForm(request.POST, prefix=prefix)
+    default = reverse("social:inbox")
+    if not form.is_valid():
+        messages.error(request, _first_error(form))
+        return _back(request, default)
+    return _move(
+        request,
+        pk,
+        default,
+        lambda submission: submission.edit_caption(
+            form.cleaned_data["caption"], form.cleaned_data["instagram_handles"]
+        ),
+        "Caption saved.",
+    )
+
+
+@require_POST
+@social_manager_required
+def set_time(request: HttpRequest, pk: int) -> HttpResponse:
+    """Choose the time a scheduled post goes out; an empty time, or the recommended one, means recommended."""
+    form = PostTimeForm(request.POST)
+    here = reverse("social:post", kwargs={"pk": pk})
+    if not form.is_valid():
+        messages.error(request, _first_error(form))
+        return _back(request, here)
+    at: datetime.time | None = form.cleaned_data["at"]
+    return _move(
+        request,
+        pk,
+        here,
+        lambda submission: submission.set_post_time(at),
+        f"Posting at {at:%-I:%M %p}." if at else "Posting at the recommended time.",
+    )
+
+
+@require_POST
+@social_manager_required
+def mark_posted(request: HttpRequest, pk: int) -> HttpResponse:
+    """Record that a scheduled post went out on Instagram, with the link to it. It moves to the Archive."""
+    form = MarkPostedForm(request.POST)
+    here = reverse("social:post", kwargs={"pk": pk})
+    if not form.is_valid():
+        messages.error(request, _first_error(form))
+        return _back(request, here)
+    return _move(
+        request,
+        pk,
+        here,
+        lambda submission: submission.mark_posted(form.cleaned_data["instagram_url"], by=_member(request)),
+        "Marked as posted. It's in the Archive.",
+    )
+
+
+@require_POST
+@social_manager_required
+def approve_change(request: HttpRequest, pk: int) -> HttpResponse:
+    """Apply a submitter's change to the post on the calendar."""
+    change = get_object_or_404(SubmissionChange.objects.select_related("submission"), pk=pk)
+    here = reverse("social:post", kwargs={"pk": change.submission_id})
+    try:
+        change.approve(by=_member(request))
+    except (ChangeRequestStatusError, SubmissionStatusError) as error:
+        messages.error(request, str(error))
+    else:
+        messages.success(request, "Change approved. The post now shows it.")
+    return _back(request, here)
+
+
+@require_POST
+@social_manager_required
+def decline_change(request: HttpRequest, pk: int) -> HttpResponse:
+    """Leave the post as it is, with an optional note for the submitter."""
+    change = get_object_or_404(SubmissionChange.objects.select_related("submission"), pk=pk)
+    here = reverse("social:post", kwargs={"pk": change.submission_id})
+    form = DeclineChangeForm(request.POST)
+    if not form.is_valid():
+        messages.error(request, _first_error(form))
+        return _back(request, here)
+    try:
+        change.decline(by=_member(request), note=form.cleaned_data["note"])
+    except ChangeRequestStatusError as error:
+        messages.error(request, str(error))
+    else:
+        messages.success(request, "Change declined. The post stays as it was.")
+    return _back(request, here)

@@ -4,22 +4,76 @@ A :class:`Submission` is one thing a member wants posted: the files and the copy
 with them. Its :class:`Asset` rows are the files, in carousel order, each uploaded by the
 browser straight to the private social bucket (:mod:`social.uploads`), so a large video never
 passes through the web process. This is the bronze layer of the tab: raw material as it
-arrived. The Library, Posts and Archive build on it in later parts.
+arrived. The team's side (#1457, part 3) moves a submission through its status: the Inbox,
+then Scheduled for a day on the Content Calendar, then Posted, once a person has shared it to
+Instagram by hand, when it joins the Archive. Declined is the soft no: kept, and reversible.
+Each move is a method here that checks the status it starts from (:class:`SubmissionStatusError`).
 """
 
 from __future__ import annotations
 
+import calendar
+import datetime
+import re
 import uuid
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
+from urllib.parse import urlsplit
 
 from django.db import models, transaction
+from django.db.models import Exists, OuterRef
 from django.utils import timezone
 
-from social import instagram_limits
+from social import instagram_limits, schedule
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
+    from social.schedule import PostPlan
     from membership.models import Member
+
+#: The hosts a live Instagram post's link may be on.
+INSTAGRAM_HOSTS = frozenset({"instagram.com", "www.instagram.com"})
+
+
+class SubmissionStatusError(ValueError):
+    """A move the submission's status does not allow, such as posting one still in the Inbox.
+
+    Usually two people acting on the same post at once; the message says what happened, for the team.
+    """
+
+
+class NotYourSubmissionError(PermissionError):
+    """A member tried to edit a submission someone else sent in."""
+
+
+class FileOrderError(ValueError):
+    """A proposed carousel order naming a file the submission does not have, or a file twice."""
+
+
+class ChangeRequestStatusError(ValueError):
+    """A decision on a change request that is no longer pending (someone else already decided it)."""
+
+
+class BoostError(ValueError):
+    """A boost schedule with one day and not the other, or ending before it starts."""
+
+
+class InstagramUrlError(ValueError):
+    """Mark as posted was given a link that is not a post on Instagram."""
+
+
+def check_instagram_url(url: str) -> str:
+    """The link to a live Instagram post, trimmed.
+
+    Raises:
+        InstagramUrlError: Not an http(s) link on instagram.com with a path to a post.
+    """
+    url = url.strip()
+    parts = urlsplit(url)
+    if parts.scheme not in {"http", "https"} or parts.hostname not in INSTAGRAM_HOSTS or parts.path in {"", "/"}:
+        raise InstagramUrlError("Paste the link to the post on Instagram, starting https://www.instagram.com/.")
+    return url
 
 
 @dataclass(frozen=True)
@@ -33,19 +87,96 @@ class FileSpec:
     duration_seconds: float | None = None
 
 
-class SubmissionManager(models.Manager["Submission"]):
-    """Submissions not deleted. ``Submission.all_objects`` includes the deleted ones."""
+class SubmissionQuerySet(models.QuerySet["Submission"]):
+    """Filters for the team's tabs."""
 
-    def get_queryset(self) -> models.QuerySet[Submission]:
-        return super().get_queryset().filter(deleted_at__isnull=True)
+    def complete(self) -> SubmissionQuerySet:
+        """Submissions whose every file arrived; one whose upload was abandoned is never shown to the team."""
+        missing = Asset.objects.filter(submission=OuterRef("pk"), uploaded_at__isnull=True)
+        return self.exclude(Exists(missing))
+
+    def for_cards(self) -> SubmissionQuerySet:
+        """With what a preview card reads: who sent and posted it, its files in carousel order, and
+        ``has_pending_change`` for the team's Change Requested badge."""
+        pending = SubmissionChange.objects.filter(submission=OuterRef("pk"), status=SubmissionChange.Status.PENDING)
+        return (
+            self.select_related("submitted_by", "posted_by")
+            .prefetch_related("assets")
+            .annotate(has_pending_change=Exists(pending))
+        )
+
+    def with_pending_change(self) -> SubmissionQuerySet:
+        """Posts a submitter asked to change, waiting for a manager, oldest request first."""
+        return self.filter(changes__status=SubmissionChange.Status.PENDING).order_by("changes__created_at")
+
+    def inbox(self) -> SubmissionQuerySet:
+        """The Inbox: complete submissions waiting for the team, newest first."""
+        return self.complete().filter(status=Submission.Status.INBOX).order_by("-created_at")
+
+    def declined(self) -> SubmissionQuerySet:
+        """Declined submissions, newest first."""
+        return self.complete().filter(status=Submission.Status.DECLINED).order_by("-created_at")
+
+    def on_calendar(self) -> SubmissionQuerySet:
+        """What the Content Calendar shows: scheduled posts and posted ones, on the day they were set for."""
+        return self.complete().filter(status__in=(Submission.Status.SCHEDULED, Submission.Status.POSTED))
+
+    def on_calendar_between(self, first: datetime.date, last: datetime.date) -> SubmissionQuerySet:
+        """Calendar posts set for ``first`` to ``last``, both included, in day order."""
+        return (
+            self.on_calendar()
+            .filter(scheduled_for__gte=first, scheduled_for__lte=last)
+            .order_by("scheduled_for", "created_at")
+        )
+
+    def posted(self) -> SubmissionQuerySet:
+        """The Archive: everything posted, newest first."""
+        return self.filter(status=Submission.Status.POSTED).order_by("-posted_at")
+
+    def boost_spend_in_month(self, year: int, month: int) -> int:
+        """The cents the calendar's boosts spend in ``year``/``month``, every kind of post counted.
+
+        Each boost's budget is spread evenly over its days (``social.schedule.boost_spend_in_month``).
+        """
+        first = datetime.date(year, month, 1)
+        last = datetime.date(year, month, calendar.monthrange(year, month)[1])
+        boosts = (
+            self.on_calendar()
+            .filter(boost_budget_cents__isnull=False, boost_starts_on__lte=last, boost_ends_on__gte=first)
+            .values_list("boost_budget_cents", "boost_starts_on", "boost_ends_on")
+        )
+        # The filter above leaves no blank budget or day, which the stubs can't see.
+        return schedule.boost_spend_in_month(
+            cast("Iterable[tuple[int, datetime.date, datetime.date]]", boosts), year, month
+        )
+
+
+_SubmissionManagerBase = models.Manager.from_queryset(SubmissionQuerySet)
+
+
+class SubmissionManager(_SubmissionManagerBase):  # type: ignore[valid-type,misc]
+    """Submissions not deleted, with :class:`SubmissionQuerySet`'s filters. ``all_objects`` includes the deleted ones."""
+
+    def get_queryset(self) -> SubmissionQuerySet:  # type: ignore[override]
+        queryset = super().get_queryset().filter(deleted_at__isnull=True)
+        return cast("SubmissionQuerySet", queryset)
 
 
 class Submission(models.Model):
     """One thing a member sent in to be posted: files plus the copy for them."""
 
+    class PlanKind(models.TextChoices):
+        """Which posting rule in ``social.schedule`` dates and boosts a post; blank is none."""
+
+        NONE = "", "None"
+        SINGLE = "single", "Single class"
+        CATALOG = "catalog", "Monthly catalog"
+
     class Status(models.TextChoices):
         INBOX = "inbox", "Inbox"
-        LIBRARY = "library", "Library"
+        SCHEDULED = "scheduled", "Scheduled"
+        POSTED = "posted", "Posted"
+        DECLINED = "declined", "Declined"
 
     submitted_by = models.ForeignKey(
         "membership.Member",
@@ -80,7 +211,65 @@ class Submission(models.Model):
         max_length=10,
         choices=Status.choices,
         default=Status.INBOX,
-        help_text="Inbox is raw and unreviewed; Library is approved and ready to use.",
+        help_text=(
+            "Inbox: waiting for the team. Scheduled: on the Content Calendar. Posted: shared to Instagram, "
+            "in the Archive. Declined: not used, kept."
+        ),
+    )
+    scheduled_for = models.DateField(
+        null=True,
+        blank=True,
+        help_text="The day it is meant to go out. Set while Scheduled, and kept once Posted.",
+    )
+    posted_at = models.DateTimeField(null=True, blank=True, help_text="When it was marked posted.")
+    posted_by = models.ForeignKey(
+        "membership.Member",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="social_posts",
+        help_text="Who marked it posted. Kept null if they are deleted, so the archive survives.",
+    )
+    instagram_url = models.URLField(blank=True, help_text="The link to the live post on Instagram.")
+    # Boosting is the managers' alone: no member-facing page ever shows these (#1457, part 3).
+    boost_budget_cents = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text="What the team plans to spend boosting the post, in cents. Blank: not boosted.",
+    )
+    boost_starts_on = models.DateField(
+        null=True, blank=True, help_text="The boost's first day. Set together with its last day, or neither."
+    )
+    boost_ends_on = models.DateField(
+        null=True, blank=True, help_text="The boost's last day, on or after its first. Set together, or neither."
+    )
+    post_at = models.TimeField(
+        null=True,
+        blank=True,
+        help_text="The time to post on its day, Pacific. Blank: the recommended time for that weekday (social.schedule).",
+    )
+    # What a post is for, so moving it re-plans its boost by social.schedule's rules. Blank for a member's own post.
+    plan_kind = models.CharField(
+        max_length=10,
+        choices=PlanKind.choices,
+        default=PlanKind.NONE,
+        blank=True,
+        help_text="Which posting rule dates and boosts this post. Blank: none, the team sets it by hand.",
+    )
+    plan_first_starts_on = models.DateField(
+        null=True, blank=True, help_text="A single-class post's first run, for its rule."
+    )
+    plan_last_starts_on = models.DateField(
+        null=True, blank=True, help_text="A single-class post's last run, for its rule."
+    )
+    plan_month = models.DateField(null=True, blank=True, help_text="A catalog post's month (its 1st), for its rule.")
+    plan_registration_closes_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text=(
+            "When sign-ups close: a single-class post's last run, or a catalog's last class worth boosting. "
+            "The boost stops then. Blank is no cutoff."
+        ),
     )
     created_at = models.DateTimeField(auto_now_add=True, help_text="When it was submitted.")
     deleted_at = models.DateTimeField(
@@ -143,10 +332,478 @@ class Submission(models.Model):
         self.deleted_at = None
         self.save(update_fields=["deleted_at"])
 
+    # -- The team's moves (#1457, part 3). Each locks the row and checks the status it starts from,
+    # so two people pressing at once cannot, say, schedule a post the other just declined.
+
+    def schedule(self, day: datetime.date, *, by: Member) -> None:
+        """Put an Inbox submission on the Content Calendar for ``day``, and record it in the activity feed.
+
+        Raises:
+            SubmissionStatusError: It is not in the Inbox.
+        """
+        with transaction.atomic():
+            self._lock_in(Submission.Status.INBOX, "scheduled")
+            self.status = Submission.Status.SCHEDULED
+            self.scheduled_for = day
+            self.post_at = None  # a post added to a day takes that day's recommended time
+            self.save(update_fields=["status", "scheduled_for", "post_at"])
+            self._log("SOCIAL_SCHEDULED", by, {"day": day.isoformat()})
+
+    def ideal_plan(self) -> PostPlan | None:
+        """The rule's own plan for this post, or ``None`` for a post no rule covers."""
+        if self.plan_kind == Submission.PlanKind.SINGLE and self.plan_first_starts_on:
+            return schedule.single_class_plan(
+                self.plan_first_starts_on, self.plan_last_starts_on, self.plan_registration_closes_at
+            )
+        if self.plan_kind == Submission.PlanKind.CATALOG and self.plan_month:
+            return schedule.catalog_plan(self.plan_month.year, self.plan_month.month, self.plan_registration_closes_at)
+        return None
+
+    @property
+    def boost_cents_per_day(self) -> int | None:
+        """The daily boost spend, rounded to the cent; ``None`` when the post has no full boost."""
+        if not (self.boost_budget_cents and self.boost_starts_on and self.boost_ends_on):
+            return None
+        return round(self.boost_budget_cents / ((self.boost_ends_on - self.boost_starts_on).days + 1))
+
+    @property
+    def recommended_time(self) -> datetime.time | None:
+        """The researched best time for the scheduled day's weekday (``social.schedule.best_post_time``)."""
+        return schedule.best_post_time(self.scheduled_for) if self.scheduled_for else None
+
+    @property
+    def post_time(self) -> datetime.time | None:
+        """When to post on the scheduled day, Pacific: the team's chosen time, else the recommended one."""
+        return self.post_at or self.recommended_time
+
+    @property
+    def post_time_is_recommended(self) -> bool:
+        """True while the post goes out at its day's recommended time."""
+        return self.post_time is not None and self.post_time == self.recommended_time
+
+    def set_post_time(self, at: datetime.time | None) -> None:
+        """Choose the time a scheduled post goes out; ``None`` goes back to the recommended time.
+
+        Raises:
+            SubmissionStatusError: It is not scheduled.
+        """
+        with transaction.atomic():
+            self._lock_in(Submission.Status.SCHEDULED, "timed")
+            self.post_at = None if at is None or at == self.recommended_time else at
+            self.save(update_fields=["post_at"])
+
+    @property
+    def headline(self) -> str:
+        """The caption's first line with words on it, for the calendar's hover panel; ``""`` with no caption."""
+        return next((line.strip() for line in self.caption.splitlines() if line.strip()), "")
+
+    @property
+    def boost_per_day_dollars(self) -> str:
+        """``"$1.50/day"`` for the calendar badge, or ``""`` without a full boost."""
+        cents = self.boost_cents_per_day
+        return "" if cents is None else f"${cents / 100:.2f}/day"
+
+    def reschedule(self, day: datetime.date) -> None:
+        """Move a scheduled post to another day; a post a rule covers gets its boost re-planned for the day.
+
+        The rule's budget stays the same and runs from the new day to the rule's last day, so a later
+        post spends more per day over fewer days (``social.schedule.replan``). A post with no boost
+        keeps none.
+
+        Raises:
+            SubmissionStatusError: It is not scheduled.
+        """
+        with transaction.atomic():
+            self._lock_in(Submission.Status.SCHEDULED, "rescheduled")
+            self.scheduled_for = day
+            self.post_at = None  # moved to a new day: that day's recommended time, until someone changes it
+            fields = ["scheduled_for", "post_at"]
+            ideal = self.ideal_plan()
+            # Only a post that is boosted gets its boost re-planned: one left unboosted (a nearly full
+            # class, or a boost a manager cleared) stays unboosted wherever it moves.
+            if ideal is not None and self.boost_budget_cents is not None:
+                plan = schedule.replan(day, ideal)
+                self.boost_budget_cents = plan.boost_budget_cents
+                self.boost_starts_on = plan.boost_starts_on
+                self.boost_ends_on = plan.boost_ends_on
+                fields += ["boost_budget_cents", "boost_starts_on", "boost_ends_on"]
+            self.save(update_fields=fields)
+
+    def unschedule(self) -> None:
+        """Take a scheduled post off the Content Calendar and back to the Inbox.
+
+        Raises:
+            SubmissionStatusError: It is not scheduled.
+        """
+        with transaction.atomic():
+            self._lock_in(Submission.Status.SCHEDULED, "unscheduled")
+            self.status = Submission.Status.INBOX
+            self.scheduled_for = None
+            self.save(update_fields=["status", "scheduled_for"])
+
+    def mark_posted(self, instagram_url: str, *, by: Member) -> None:
+        """Record that ``by`` shared a scheduled post to Instagram, at ``instagram_url``, now. It joins the Archive.
+
+        Raises:
+            InstagramUrlError: The link is not a post on Instagram.
+            SubmissionStatusError: It is not scheduled.
+        """
+        url = check_instagram_url(instagram_url)
+        with transaction.atomic():
+            self._lock_in(Submission.Status.SCHEDULED, "marked posted")
+            self.status = Submission.Status.POSTED
+            self.posted_at = timezone.now()
+            self.posted_by = by
+            self.instagram_url = url
+            self.save(update_fields=["status", "posted_at", "posted_by", "instagram_url"])
+            self._log("SOCIAL_POSTED", by, {"url": url})
+
+    def decline(self, *, by: Member) -> None:
+        """Set an Inbox submission aside. Nothing is deleted, and :meth:`reopen` brings it back.
+
+        Raises:
+            SubmissionStatusError: It is not in the Inbox.
+        """
+        with transaction.atomic():
+            self._lock_in(Submission.Status.INBOX, "declined")
+            self.status = Submission.Status.DECLINED
+            self.save(update_fields=["status"])
+            self._log("SOCIAL_DECLINED", by, {})
+
+    def reopen(self) -> None:
+        """Move a declined submission back to the Inbox.
+
+        Raises:
+            SubmissionStatusError: It is not declined.
+        """
+        with transaction.atomic():
+            self._lock_in(Submission.Status.DECLINED, "moved back to the Inbox")
+            self.status = Submission.Status.INBOX
+            self.save(update_fields=["status"])
+
+    def edit_caption(self, caption: str, instagram_handles: list[str]) -> None:
+        """The team's edit of the copy, held to Instagram's limits. Only before it is posted or declined.
+
+        Raises:
+            InstagramLimitError: Something Instagram would refuse; the message says what to change.
+            SubmissionStatusError: It is posted or declined.
+        """
+        instagram_limits.check_caption(caption, instagram_handles)
+        with transaction.atomic():
+            self._lock_in((Submission.Status.INBOX, Submission.Status.SCHEDULED), "edited")
+            self.caption = caption
+            self.instagram_handles = instagram_handles
+            self.save(update_fields=["caption", "instagram_handles"])
+
+    def set_boost(
+        self,
+        budget_cents: int | None,
+        starts_on: datetime.date | None,
+        ends_on: datetime.date | None,
+    ) -> None:
+        """Set, change or clear the team's boost: a budget and a schedule, each optional.
+
+        Raises:
+            BoostError: Only one of the two days, a last day before the first, or a negative budget.
+            SubmissionStatusError: It is declined.
+        """
+        if (starts_on is None) != (ends_on is None):
+            raise BoostError("Give the boost both a first and a last day, or neither.")
+        if starts_on is not None and ends_on is not None and ends_on < starts_on:
+            raise BoostError("The boost's last day can't be before its first.")
+        if budget_cents is not None and budget_cents < 0:
+            raise BoostError("The boost budget can't be negative.")
+        live = (Submission.Status.INBOX, Submission.Status.SCHEDULED, Submission.Status.POSTED)
+        with transaction.atomic():
+            self._lock_in(live, "boosted")
+            self.boost_budget_cents = budget_cents
+            self.boost_starts_on = starts_on
+            self.boost_ends_on = ends_on
+            self.save(update_fields=["boost_budget_cents", "boost_starts_on", "boost_ends_on"])
+
+    @property
+    def is_boosted(self) -> bool:
+        """True when the team has set a boost budget or a boost schedule."""
+        return self.boost_budget_cents is not None or self.boost_starts_on is not None
+
+    @property
+    def boost_budget_dollars(self) -> str:
+        """The budget as the badge shows it, "$50" or "$12.50"; "" with no budget."""
+        if self.boost_budget_cents is None:
+            return ""
+        dollars, cents = divmod(self.boost_budget_cents, 100)
+        return f"${dollars:,}" if cents == 0 else f"${dollars:,}.{cents:02d}"
+
+    def edit_by_submitter(
+        self, member: Member, caption: str, instagram_handles: list[str], order: list[int]
+    ) -> SubmissionChange | None:
+        """The submitter's own edit: the copy, the handles and the carousel order (leaving a file out removes it).
+
+        In the Inbox it applies at once. A declined submission is applied and goes back to the Inbox,
+        resubmitted. A scheduled one is on the Content Calendar, so the edit does not touch it: it
+        becomes the one pending :class:`SubmissionChange` (replacing any earlier one) for a Social
+        Media Manager to approve or decline.
+
+        Returns:
+            The pending change for a scheduled submission, else None.
+
+        Raises:
+            NotYourSubmissionError: ``member`` did not send it in.
+            InstagramLimitError: Something Instagram would refuse.
+            FileOrderError: ``order`` names a file it does not have, or one twice.
+            SubmissionStatusError: It is posted (already on Instagram).
+        """
+        if self.submitted_by_id != member.pk:
+            raise NotYourSubmissionError("Only the member who sent it in can edit a submission this way.")
+        instagram_limits.check_caption(caption, instagram_handles)
+        self._check_order(order)
+        editable = (Submission.Status.INBOX, Submission.Status.DECLINED, Submission.Status.SCHEDULED)
+        with transaction.atomic():
+            self._lock_in(editable, "edited, because it's already on Instagram")
+            if self.status == Submission.Status.SCHEDULED:
+                return SubmissionChange.propose(self, member, caption, instagram_handles, order)
+            resubmitted = self.status == Submission.Status.DECLINED
+            self.caption = caption
+            self.instagram_handles = instagram_handles
+            self.status = Submission.Status.INBOX
+            self.save(update_fields=["caption", "instagram_handles", "status"])
+            self._apply_order(order)
+            if resubmitted:
+                self._log("SOCIAL_SUBMITTED", member, {"files": len(order), "resubmitted": True})
+        return None
+
+    def _check_order(self, order: list[int]) -> None:
+        """Refuse an order that is not some of this submission's files, each once, within Instagram's count.
+
+        Raises:
+            FileOrderError: An unknown file, or one named twice.
+            InstagramLimitError: No files left.
+        """
+        if len(set(order)) != len(order) or not set(order) <= set(self.assets.values_list("pk", flat=True)):
+            raise FileOrderError("The files didn't come through. Reload the page and try again.")
+        instagram_limits.check_file_count(len(order))
+
+    def _apply_order(self, order: list[int]) -> None:
+        """Put the files in ``order`` and drop any it leaves out (their bucket objects are kept).
+
+        Positions are unique per submission, so every file is moved out of the way first.
+        """
+        self.assets.exclude(pk__in=order).delete()
+        assets = {asset.pk: asset for asset in self.assets.all()}
+        offset = len(assets) + instagram_limits.MAX_FILES_PER_POST
+        for asset in assets.values():
+            asset.position += offset
+        Asset.objects.bulk_update(assets.values(), ["position"])
+        for position, pk in enumerate(order):
+            assets[pk].position = position
+        Asset.objects.bulk_update(assets.values(), ["position"])
+
+    @property
+    def pending_change(self) -> SubmissionChange | None:
+        """The change request waiting for a manager, if there is one."""
+        return self.changes.filter(status=SubmissionChange.Status.PENDING).first()
+
+    def _lock_in(self, allowed: str | tuple[str, ...], verb: str) -> None:
+        """Lock the row and refuse unless its saved status is ``allowed``.
+
+        Reads the status from the database, not from this instance, so a page left open while
+        someone else moved the post cannot undo their move.
+
+        Raises:
+            SubmissionStatusError: The saved status is not ``allowed``.
+        """
+        statuses = (allowed,) if isinstance(allowed, str) else allowed
+        current = Submission.objects.select_for_update().values_list("status", flat=True).get(pk=self.pk)
+        if current not in statuses:
+            label = Submission.Status(current).label.lower()
+            raise SubmissionStatusError(f"This post is {label} now, so it can't be {verb}. Reload to see it.")
+        self.status = current
+
+    def _log(self, kind_name: str, by: Member, payload: dict[str, Any]) -> None:
+        """One activity feed row, of the ``SiteActivity.Kind`` called ``kind_name``, for a move by ``by``."""
+        from core.models import SiteActivity
+
+        SiteActivity.log(SiteActivity.Kind[kind_name], actor=by.user, target=self, payload=payload)
+
+    @property
+    def caption_to_copy(self) -> str:
+        """What Copy Caption puts on the clipboard: the caption, then each handle to tag as an @ tag.
+
+        A handle the caption already @ tags is not added twice.
+        """
+        in_caption = {match.casefold() for match in instagram_limits.mentions_in(self.caption)}
+        extra = [f"@{handle}" for handle in self.instagram_handles if handle.casefold() not in in_caption]
+        if not extra:
+            return self.caption
+        return f"{self.caption.rstrip()}\n\n{' '.join(extra)}".lstrip()
+
+    @property
+    def cover(self) -> Asset | None:
+        """The first file of the carousel, for a thumbnail. Reads the prefetched files when there are any."""
+        return next(iter(self.assets.all()), None)
+
     @property
     def is_complete(self) -> bool:
         """True once every file has arrived in the bucket."""
         return not self.assets.filter(uploaded_at__isnull=True).exists()
+
+    def upload_forms(self) -> list[dict[str, Any]]:
+        """One signed upload form per file, in carousel order, for the browser to post each file to.
+
+        Returns:
+            ``[{"asset": pk, "url": ..., "fields": {...}}, ...]``.
+
+        Raises:
+            SocialStorageNotConfigured: The private bucket or an R2 key is blank.
+        """
+        from social import uploads
+
+        return [{"asset": asset.pk, **uploads.presign(asset)} for asset in self.assets.all()]
+
+    def log_if_complete(self) -> None:
+        """Record the submission in the site activity feed once its last file has arrived, and only once.
+
+        The row is locked so two files confirmed at the same moment cannot both write it.
+        """
+        from django.contrib.contenttypes.models import ContentType
+
+        from core.models import SiteActivity
+
+        with transaction.atomic():
+            Submission.objects.select_for_update().filter(pk=self.pk).first()
+            if not self.is_complete:
+                return
+            logged = SiteActivity.objects.filter(
+                kind=SiteActivity.Kind.SOCIAL_SUBMITTED,
+                target_ct=ContentType.objects.get_for_model(Submission),
+                target_id=self.pk,
+            ).exists()
+            if logged:
+                return
+            member = self.submitted_by
+            SiteActivity.log(
+                SiteActivity.Kind.SOCIAL_SUBMITTED,
+                actor=member.user if member is not None else None,
+                target=self,
+                payload={"files": self.assets.count()},
+            )
+
+
+class SubmissionChange(models.Model):
+    """A submitter's edit to a post already on the Content Calendar, waiting for a Social Media Manager.
+
+    The calendar version is untouched until a manager approves it (:meth:`approve` applies it) or
+    declines it, with an optional note. At most one is pending per submission; a newer edit
+    replaces it (:meth:`propose`).
+    """
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending"
+        APPROVED = "approved", "Approved"
+        DECLINED = "declined", "Declined"
+
+    submission = models.ForeignKey(
+        Submission, on_delete=models.CASCADE, related_name="changes", help_text="The post the change is for."
+    )
+    requested_by = models.ForeignKey(
+        "membership.Member",
+        on_delete=models.SET_NULL,
+        null=True,
+        related_name="social_change_requests",
+        help_text="The submitter who asked for it.",
+    )
+    caption = models.TextField(blank=True, help_text="The proposed caption.")
+    instagram_handles = models.JSONField(default=list, blank=True, help_text="The proposed handles, without the @.")
+    asset_order = models.JSONField(
+        default=list, help_text="The proposed carousel: asset ids in order. A file left out would be removed."
+    )
+    status = models.CharField(
+        max_length=10, choices=Status.choices, default=Status.PENDING, help_text="Pending until a manager decides."
+    )
+    created_at = models.DateTimeField(auto_now_add=True, help_text="When it was asked for.")
+    decided_at = models.DateTimeField(null=True, blank=True, help_text="When a manager approved or declined it.")
+    decided_by = models.ForeignKey(
+        "membership.Member",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        help_text="The manager who decided it.",
+    )
+    note = models.TextField(blank=True, help_text="The manager's note when declining, for the submitter.")
+
+    class Meta:
+        ordering = ["-created_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["submission"],
+                condition=models.Q(status="pending"),
+                name="social_change_one_pending",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.get_status_display()} change to submission {self.submission_id}"
+
+    @classmethod
+    def propose(
+        cls, submission: Submission, member: Member, caption: str, instagram_handles: list[str], order: list[int]
+    ) -> SubmissionChange:
+        """Record the submitter's edit as the one pending change, replacing any earlier pending one."""
+        cls.objects.filter(submission=submission, status=cls.Status.PENDING).delete()
+        change = cls.objects.create(
+            submission=submission,
+            requested_by=member,
+            caption=caption,
+            instagram_handles=instagram_handles,
+            asset_order=order,
+        )
+        submission._log("SOCIAL_CHANGE_REQUESTED", member, {"change": change.pk})
+        return change
+
+    @property
+    def proposed_assets(self) -> list[Asset]:
+        """The files in the proposed order, skipping any removed since it was asked for."""
+        assets = {asset.pk: asset for asset in self.submission.assets.all()}
+        return [assets[pk] for pk in self.asset_order if pk in assets]
+
+    def approve(self, *, by: Member) -> None:
+        """Apply the change to the post and record the decision.
+
+        Raises:
+            ChangeRequestStatusError: It is no longer pending.
+            SubmissionStatusError: The post has been posted since it was asked for.
+        """
+        with transaction.atomic():
+            self._decide(SubmissionChange.Status.APPROVED, by, "")
+            submission = self.submission
+            submission._lock_in((Submission.Status.INBOX, Submission.Status.SCHEDULED), "changed")
+            submission.caption = self.caption
+            submission.instagram_handles = self.instagram_handles
+            submission.save(update_fields=["caption", "instagram_handles"])
+            submission._apply_order([asset.pk for asset in self.proposed_assets])
+            submission._log("SOCIAL_CHANGE_APPROVED", by, {"change": self.pk})
+
+    def decline(self, *, by: Member, note: str = "") -> None:
+        """Leave the post as it is and record the decision, with an optional note for the submitter.
+
+        Raises:
+            ChangeRequestStatusError: It is no longer pending.
+        """
+        with transaction.atomic():
+            self._decide(SubmissionChange.Status.DECLINED, by, note.strip())
+            self.submission._log("SOCIAL_CHANGE_DECLINED", by, {"change": self.pk})
+
+    def _decide(self, status: str, by: Member, note: str) -> None:
+        """Lock the row, refuse unless it is pending, and record the decision."""
+        current = SubmissionChange.objects.select_for_update().values_list("status", flat=True).get(pk=self.pk)
+        if current != SubmissionChange.Status.PENDING:
+            raise ChangeRequestStatusError("This change was already decided. Reload to see it.")
+        self.status = status
+        self.decided_by = by
+        self.decided_at = timezone.now()
+        self.note = note
+        self.save(update_fields=["status", "decided_by", "decided_at", "note"])
 
 
 class Asset(models.Model):
@@ -224,9 +881,71 @@ class Asset(models.Model):
             key=f"inbox/{uuid.uuid4().hex}.{extension[:8]}",
         )
 
+    def confirm_upload(self) -> None:
+        """Mark this file uploaded once the bucket shows it arrived, then log the submission if it was the last.
+
+        A file already confirmed is not checked again, so a retried confirm is harmless.
+
+        Raises:
+            UploadNotFound: Nothing is at the asset's key.
+            UploadMismatch: The stored size differs from the declared size.
+            SocialStorageNotConfigured: The private bucket or an R2 key is blank.
+        """
+        from social import uploads
+
+        if self.uploaded_at is None:
+            uploads.confirm(self)
+        self.submission.log_if_complete()
+
+    @property
+    def download_name(self) -> str:
+        """The file's name in a download: its place in the carousel first, so the files sort in posting order."""
+        safe = re.sub(r"[^A-Za-z0-9._-]+", "-", self.original_name).strip("-.") or "file"
+        return f"{self.position + 1:02d}-{safe}"
+
     @property
     def max_bytes(self) -> int:
         """The most the bucket will accept for this file, enforced in the signed upload."""
         if self.kind == Asset.Kind.VIDEO:
             return instagram_limits.MAX_VIDEO_BYTES
         return instagram_limits.MAX_RAW_PHOTO_BYTES
+
+
+class SocialSettings(models.Model):
+    """The Social Media team's settings that change without a release: one row (Morlock, 2026-12-04).
+
+    Every other rule is a number in ``social.schedule``; this is what the team sets on the Settings tab.
+    """
+
+    monthly_boost_budget_cents = models.PositiveIntegerField(
+        default=schedule.DEFAULT_MONTHLY_BOOST_BUDGET_CENTS,
+        help_text="What every kind of boost together may spend in a month, in cents.",
+    )
+    updated_at = models.DateTimeField(auto_now=True, help_text="When a setting last changed.")
+    updated_by = models.ForeignKey(
+        "membership.Member",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+        help_text="Who last changed a setting.",
+    )
+
+    class Meta:
+        verbose_name = "Social Media settings"
+        verbose_name_plural = "Social Media settings"
+
+    def __str__(self) -> str:
+        return f"Social Media settings (${self.monthly_boost_budget_cents / 100:.2f}/month)"
+
+    @classmethod
+    def current(cls) -> SocialSettings:
+        """The one row, made with the defaults the first time it is read."""
+        settings, _ = cls.objects.get_or_create(pk=1)
+        return settings
+
+    def set_monthly_boost_budget(self, cents: int, *, by: Member) -> None:
+        """Change the monthly boost budget, recording who did it."""
+        self.monthly_boost_budget_cents = cents
+        self.updated_by = by
+        self.save(update_fields=["monthly_boost_budget_cents", "updated_by", "updated_at"])

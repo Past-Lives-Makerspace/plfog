@@ -130,7 +130,7 @@
           <tr>
             <td><a href="{% url 'classes:admin_registration_detail' pk=r.pk %}">{{ r.first_name }} {{ r.last_name }}</a></td>
             <td>{{ r.class_offering.title }}</td>
-            <td style="text-align:right;white-space:nowrap;">{% if r.amount_paid_cents %}{{ r.amount_paid_cents|cents_as_dollars }}{% else %}<span style="color:var(--hub-text-muted);">Free</span>{% endif %}</td>
+            <td style="text-align:right;white-space:nowrap;">{% if r.amount_paid_cents %}{{ r.net_paid_cents|cents_as_dollars }}{% else %}<span style="color:var(--hub-text-muted);">Free</span>{% endif %}</td>
           </tr>
         {% empty %}
           <tr><td colspan="3" style="color:var(--hub-text-muted);padding:1.5rem 0.75rem;">No sign-ups in this window.</td></tr>

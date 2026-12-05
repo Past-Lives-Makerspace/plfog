@@ -1,0 +1,33 @@
+{% extends "hub/base.html" %}
+{% load static %}
+{% block title %}Social Media: Post{% endblock %}
+{% block extra_head %}
+<link rel="stylesheet" href="{% static 'css/social.css' %}">
+{% endblock %}
+
+{% block content %}
+{% comment %}
+One post (#1457 part 3, social.team_views.post), built for the person sharing it to Instagram by hand:
+the preview card; each file to download in carousel order (social:download signs a fresh link on every
+press, so a page left open still works) and, for a post small enough, Download All as one zip; Copy
+Caption, which puts the caption and each handle as an @ tag on the clipboard. For the team only
+(can_manage) and while it is scheduled: Reschedule, Back to Inbox and Mark as Posted, which needs the
+link to the live post. Once posted it says who posted it, when, and links the post on Instagram.
+A member reaches the calendar's posts (scheduled or posted), an Archive Viewer posted ones; both get
+the downloads and Copy Caption, so a member can print a post or a flyer, and neither gets a control
+that changes anything or any boost markup (boost_form is the team's alone).
+
+On a calendar post, Share (static/js/social_share.js, share) copies the caption and opens a phone's
+share sheet with the files, so a member can post it to their own Instagram; elsewhere a line says to
+use a phone.
+
+Context: card, submission, share, can_zip, can_manage, schedule_form, posted_form, boost_form,
+caption_form, change ({request, slides} while a submitter's change waits, the team's only),
+decline_change_form, today,
+tab, tabs, instagram_handle.
+{% endcomment %}
+<div class="hub-card">
+    {% include "social/partials/_top.html" with description="Download the files in order, copy the caption, post it on Instagram, then mark it posted." %}
+    {% include "social/_post_body.html" %}
+</div>
+{% endblock %}

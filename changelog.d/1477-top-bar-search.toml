@@ -1,0 +1,19 @@
+bump = "minor"
+date = "2026-12-04"
+feature = "home.search"
+guidance = "shots"
+title = "Search the portal for any page, tab or setting"
+changes = [
+  "Press Search in the top bar, or Ctrl+K (Cmd+K on a Mac), and type what you are looking for. A rough word works: part of a word, a typo or a related word still finds it.",
+  "Each result says where it lives. Pick one to go straight there, with the setting highlighted.",
+  "You only see results for the pages and settings you can use.",
+]
+
+[[shots]]
+caption = "Press Search in the top bar, or Ctrl+K."
+
+[[shots]]
+caption = "Type any word, even a rough one, and pick a result."
+
+[[shots]]
+caption = "The page opens with the setting highlighted."

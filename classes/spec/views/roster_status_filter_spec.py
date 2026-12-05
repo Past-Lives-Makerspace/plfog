@@ -166,7 +166,7 @@ def describe_the_registrations_tab():
             url = reverse("classes:teach_class_registrations", args=[offering.pk])
             body = client.get(url, {"show_cancelled": "1"}).content.decode()
             for reg in cancelled:
-                assert "opacity:0.5" in _row_markup(body, reg.pk)
+                assert 'class="pl-row--inactive"' in _row_markup(body, reg.pk)
 
         def it_leaves_the_waitlist_to_its_own_tab(crowded, client):
             offering, _confirmed, _cancelled, waitlisted = crowded

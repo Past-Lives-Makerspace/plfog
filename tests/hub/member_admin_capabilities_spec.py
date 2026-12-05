@@ -86,10 +86,11 @@ def describe_capabilities_form():
         assert initial["cap_equipment"] is False
 
     def it_offers_the_webmaster_toggle_right_before_tour_guide():
+        # Then Limited and Full Tour Guide (#1451), then the two Social Media permissions (#1457).
         form = MemberCapabilitiesForm({"cap_webmaster": "on"})
         assert form.is_valid()
         assert form.selected() == ["webmaster"]
-        assert list(form.fields)[-3] == "cap_webmaster"  # then Limited and Full Tour Guide (#1451)
+        assert list(form.fields)[-5] == "cap_webmaster"
         assert form.fields["cap_webmaster"].label == "Webmaster"
         assert form.fields["cap_webmaster"].help_text == (
             "Gets an alert when an automation fails, such as the reminder emails, saying what broke and when. "
@@ -113,18 +114,39 @@ def describe_capabilities_form():
             == (AdminCapability.DESCRIPTIONS[AdminCapability.Capability.EVENT_CREATOR])
         )
 
-    def it_offers_limited_then_full_tour_guide_last():
+    def it_offers_limited_then_full_tour_guide_before_the_social_media_permissions():
         # #947, #1451: the Tour Guide grant is named Limited here; Full, which visitors are offered, follows it.
         form = MemberCapabilitiesForm({"cap_tour_guide": "on", "cap_full_tour_guide": "on"})
         assert form.is_valid()
         assert form.selected() == ["tour_guide", "full_tour_guide"]
-        assert list(form.fields)[-2:] == ["cap_tour_guide", "cap_full_tour_guide"]
+        assert list(form.fields)[-4:-2] == ["cap_tour_guide", "cap_full_tour_guide"]
         assert form.fields["cap_tour_guide"].label == "Limited Tour Guide"
         assert form.fields["cap_full_tour_guide"].label == "Full Tour Guide"
         assert (
             form.fields["cap_full_tour_guide"].help_text
             == (AdminCapability.DESCRIPTIONS[AdminCapability.Capability.FULL_TOUR_GUIDE])
         )
+
+    def it_offers_social_media_manager_then_social_archive_viewer_last():
+        # #1457: the Social Media tab's two permissions, labelled and explained from AdminCapability.
+        form = MemberCapabilitiesForm({"cap_social_media_manager": "on", "cap_social_archive_viewer": "on"})
+        assert form.is_valid()
+        assert form.selected() == ["social_media_manager", "social_archive_viewer"]
+        assert list(form.fields)[-2:] == ["cap_social_media_manager", "cap_social_archive_viewer"]
+        assert form.fields["cap_social_media_manager"].label == "Social Media Manager"
+        assert form.fields["cap_social_archive_viewer"].label == "Social Archive Viewer"
+        for name, capability in (
+            ("cap_social_media_manager", AdminCapability.Capability.SOCIAL_MEDIA_MANAGER),
+            ("cap_social_archive_viewer", AdminCapability.Capability.SOCIAL_ARCHIVE_VIEWER),
+        ):
+            assert form.fields[name].help_text == AdminCapability.DESCRIPTIONS[capability]
+
+    def it_initializes_the_social_media_toggles_from_existing_grants():
+        member = _member_user("socialinit").member
+        member.admin_capabilities.create(capability=AdminCapability.Capability.SOCIAL_ARCHIVE_VIEWER)
+        initial = MemberCapabilitiesForm.initial_for(member)
+        assert initial["cap_social_archive_viewer"] is True
+        assert initial["cap_social_media_manager"] is False
 
     def it_initializes_the_tour_guide_toggle_from_an_existing_grant():
         member = _member_user("guideinit").member

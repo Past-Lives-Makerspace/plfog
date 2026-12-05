@@ -3129,6 +3129,24 @@ class RosterSelectionForm(forms.Form):
         return str(self.non_field_errors()[0])
 
 
+class RegistrationRestoreForm(forms.Form):
+    """The charge staff pick on a Restore when money was refunded or never paid (#1450).
+
+    Blank when the payment stands and there is nothing to pick; the model decides whether a
+    choice was needed.
+    """
+
+    charge = forms.TypedChoiceField(
+        choices=[
+            (Registration.RestoreCharge.PAYMENT_LINK.value, Registration.RestoreCharge.PAYMENT_LINK.label),
+            (Registration.RestoreCharge.NO_CHARGE.value, Registration.RestoreCharge.NO_CHARGE.label),
+        ],
+        coerce=Registration.RestoreCharge,
+        required=False,
+        empty_value=None,
+    )
+
+
 class RegistrationMoveForm(forms.Form):
     """Pick a different class to reassign a registration to.
 

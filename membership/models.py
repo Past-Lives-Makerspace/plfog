@@ -4538,6 +4538,10 @@ class AdminCapability(models.Model):
     (``tours``); ``FULL_TOUR_GUIDE`` adds tour hours offered to visitors and trades between guides,
     and always comes with ``TOUR_GUIDE`` (:meth:`with_implied`). Being an admin counts as neither. Booking
     notices to the guide arrive with the booking flow (#948).
+    ``SOCIAL_MEDIA_MANAGER`` and ``SOCIAL_ARCHIVE_VIEWER`` (#1457) are action-only and route nothing:
+    the first opens the Social Media tab's Inbox, Content Calendar and Archive and every move on a post,
+    the second the Archive alone, read only (``hub.view_as.social_manager_required`` and
+    ``social_archive_access_required``). Admins pass both by the actual role.
     For every capability but ``REFUNDS`` the capability is the master switch: ONLY holders
     receive the matching notifications (and see them on the settings page); the refund
     notice above is the one union with the Admin role. A plain Admin who does not hold it gets nothing
@@ -4558,6 +4562,8 @@ class AdminCapability(models.Model):
         WEBMASTER = "webmaster", "Webmaster"
         TOUR_GUIDE = "tour_guide", "Tour Guide"
         FULL_TOUR_GUIDE = "full_tour_guide", "Full Tour Guide"
+        SOCIAL_MEDIA_MANAGER = "social_media_manager", "Social Media Manager"
+        SOCIAL_ARCHIVE_VIEWER = "social_archive_viewer", "Social Archive Viewer"
 
     #: What each duty actually does, in one plain sentence — the SINGLE source of the
     #: human explanation. The member edit Permissions tab reads it for its toggle help
@@ -4603,6 +4609,14 @@ class AdminCapability(models.Model):
         Capability.FULL_TOUR_GUIDE: (
             "Everything a Limited Tour Guide does, plus tour hours visitors book on the website and the kiosk, "
             "and trading tours with other guides. Only an admin grants it."
+        ),
+        Capability.SOCIAL_MEDIA_MANAGER: (
+            "Runs the Social Media tab: reviews what members send in, schedules posts on the Content Calendar, "
+            "edits captions, declines what won't be used and marks posts posted with their Instagram link."
+        ),
+        Capability.SOCIAL_ARCHIVE_VIEWER: (
+            "Sees the Social Media Archive of everything posted, and downloads its photos and videos. "
+            "Cannot change anything."
         ),
     }
 
@@ -4712,6 +4726,21 @@ class AdminCapability(models.Model):
             "Your hours may overlap another guide's: the first visitor to book a time gives that tour to one guide.",
             (GuidePage("My Hours", "hours:my_hours"), GuidePage("Upcoming Tours", "tours:upcoming")),
         ),
+        Capability.SOCIAL_MEDIA_MANAGER: PermissionGuide(
+            Capability.SOCIAL_MEDIA_MANAGER.label,
+            DESCRIPTIONS[Capability.SOCIAL_MEDIA_MANAGER],
+            "Open Social Media in the sidebar. New submissions wait in the Inbox: schedule one for a day and "
+            "it moves to the Content Calendar. On the day, open the post, download its files, copy the caption, "
+            "post it on Instagram, then press Mark as Posted and paste the link. It moves to the Archive.",
+            (GuidePage("Inbox", "social:inbox"), GuidePage("Archive", "social:archive")),
+        ),
+        Capability.SOCIAL_ARCHIVE_VIEWER: PermissionGuide(
+            Capability.SOCIAL_ARCHIVE_VIEWER.label,
+            DESCRIPTIONS[Capability.SOCIAL_ARCHIVE_VIEWER],
+            "Open Social Media in the sidebar, then the Archive tab. Every post is listed by month, with its "
+            "Instagram link and who posted it. Open one to download its files.",
+            (GuidePage("Archive", "social:archive"),),
+        ),
         INSTRUCTOR: PermissionGuide(
             "Instructor",
             Member.INSTRUCTOR_PERMISSION_DESCRIPTION,
@@ -4788,6 +4817,8 @@ class SetupPermission(models.TextChoices):
     WEBMASTER = "webmaster", "Webmaster"
     TOUR_GUIDE = "tour_guide", "Tour Guide"
     FULL_TOUR_GUIDE = "full_tour_guide", "Full Tour Guide"
+    SOCIAL_MEDIA_MANAGER = "social_media_manager", "Social Media Manager"
+    SOCIAL_ARCHIVE_VIEWER = "social_archive_viewer", "Social Archive Viewer"
     INSTRUCTOR = "instructor", "Instructor"
     ADMIN_ROLE = "admin_role", "Admin"
     CLASS_REVIEWER = "class_reviewer", "Class Reviewer"
@@ -14912,6 +14943,13 @@ class GuildOrientationSettings(models.Model):
     allow_custom_requests = models.BooleanField(
         default=True, help_text="Let members propose their own orientation time instead of only picking a posted slot."
     )
+    show_going = models.BooleanField(
+        default=True,
+        help_text=(
+            "Orientation times people already booked, with seats left, come first and say how many are going, "
+            "to invite others to join them. Names are never shown."
+        ),
+    )
     info = models.TextField(blank=True, default="", help_text="Orientation info shown to members before they book.")
     is_closed = models.BooleanField(default=False, help_text="Temporarily stop taking orientation bookings.")
     closed_message = models.CharField(
@@ -16738,6 +16776,9 @@ class OrientationSlot(models.Model):
     # View-attached display label ("with Bob P.") — set where a slot list is built
     # with the guild-wide duplicate-first-name disambiguation map.
     with_display: str
+    # View-attached on the guild page (#1473): people going (requested + confirmed) on a time
+    # with seats left while the guild shows it, else 0. A count only, never who.
+    going: int
     # Queryset annotation (set by OrientationSlotQuerySet.with_active_booking_count)
     active_booking_count: int
     # Queryset annotation (set by OrientationSlotQuerySet.with_pending_hold_count)
@@ -17686,11 +17727,48 @@ class OrientationBooking(models.Model):
     #: The last call when the card's deadline is under a day away: the request is declined this long
     #: before it instead, so a just-paid request is never declined by the next sweep for a day it never had.
     HOLD_LAST_CALL: ClassVar[timedelta] = timedelta(hours=1)
+    #: How long any request, free or paid, waits for an Orientor before it is declined (#1469),
+    #: unless its slot starts or its card hold runs out first.
+    UNANSWERED_WINDOW: ClassVar[timedelta] = timedelta(hours=72)
 
     @property
     def hold_is_open(self) -> bool:
         """Whether the member's card is held for this booking and not yet charged or released."""
         return self.authorized_cents > 0 and self.amount_paid_cents == 0 and self.hold_released_at is None
+
+    @property
+    def hold_deadline(self) -> datetime_type | None:
+        """When an open card hold must be released by: ``hold_release_by``, else :attr:`HOLD_CONFIRM_WINDOW`
+        after the hold was placed. ``None`` with no open hold, or a hold with no time recorded."""
+        if not self.hold_is_open:
+            return None
+        if self.hold_release_by is not None:
+            return self.hold_release_by
+        if self.authorized_at is None:
+            return None
+        return self.authorized_at + self.HOLD_CONFIRM_WINDOW
+
+    @property
+    def unanswered_deadline(self) -> datetime_type:
+        """When this request is declined if nobody confirms it (#1469), whatever its status.
+
+        The earliest of :attr:`UNANSWERED_WINDOW` after it became a request (``authorized_at`` for
+        a card hold, which is when its checkout landed, else ``requested_at``), the slot's start,
+        and :attr:`hold_deadline`.
+        """
+        asked_at = self.authorized_at or self.requested_at
+        deadlines = [asked_at + self.UNANSWERED_WINDOW, self.slot.starts_at]
+        if self.hold_deadline is not None:
+            deadlines.append(self.hold_deadline)
+        return min(deadlines)
+
+    @property
+    def auto_declines_at(self) -> datetime_type | None:
+        """When :func:`membership.orientations.release_unconfirmed_holds` declines this request if nobody
+        confirms it (#1467, #1469): :attr:`unanswered_deadline` while it is requested, else ``None``."""
+        if self.status != self.Status.REQUESTED:
+            return None
+        return self.unanswered_deadline
 
     @property
     def hold_state(self) -> str:
