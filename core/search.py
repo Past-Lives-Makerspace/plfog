@@ -60,6 +60,13 @@ def _payments(request: HttpRequest) -> bool:
     return not PaymentsScope.for_request(request).is_empty
 
 
+def _social_manager(request: HttpRequest) -> bool:
+    """The Social Media team tabs' test (``social_manager_required``): an admin or a Social Media Manager."""
+    from hub.view_as import has_social_manager_access
+
+    return has_social_manager_access(request)
+
+
 #: The gates a feature's ``requires`` may name, each the predicate its pages' decorator applies;
 #: imported inside each, so hub and billing load only when a viewer's index is built.
 GATES: dict[str, Callable[[HttpRequest], bool]] = {
@@ -67,6 +74,7 @@ GATES: dict[str, Callable[[HttpRequest], bool]] = {
     "class-approver": _class_approver,
     "events-approver": _events_approver,
     "payments": _payments,
+    "social-manager": _social_manager,
 }
 
 
