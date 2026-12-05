@@ -1,0 +1,12 @@
+{% comment %}
+The Sell Your Work entry (#1484) in the sidebar's main group, in its alphabetical place (#1286). sell_nav
+(hub.context_processors._sell_nav) is lazy: it asks the Piece sales switch only for an active member, and
+is None for everyone else and for everyone while the switch is off. Lights on every /sell/ path.
+{% endcomment %}
+{% load guidance %}
+{% if sell_nav %}
+<a href="{{ sell_nav.url }}" class="hub-sidebar__link {{ sell_nav.active_class }}" data-nav="sell">
+    {% include "hub/partials/nav_icons/_sell.html" %}
+    Sell Your Work{% new_badge "sell.your-work" %}
+</a>
+{% endif %}

@@ -67,6 +67,13 @@ def _social_manager(request: HttpRequest) -> bool:
     return has_social_manager_access(request)
 
 
+def _piece_sales(request: HttpRequest) -> bool:
+    """Sell Your Work's test (``piece_sales_access_required``): an active member, while Piece sales is on."""
+    from hub.view_as import has_piece_sales_access
+
+    return has_piece_sales_access(request)
+
+
 #: The gates a feature's ``requires`` may name, each the predicate its pages' decorator applies;
 #: imported inside each, so hub and billing load only when a viewer's index is built.
 GATES: dict[str, Callable[[HttpRequest], bool]] = {
@@ -75,6 +82,7 @@ GATES: dict[str, Callable[[HttpRequest], bool]] = {
     "events-approver": _events_approver,
     "payments": _payments,
     "social-manager": _social_manager,
+    "piece-sales": _piece_sales,
 }
 
 

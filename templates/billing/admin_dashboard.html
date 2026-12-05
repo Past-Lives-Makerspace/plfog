@@ -404,6 +404,8 @@
         {% if settings_form.retry_interval_hours.errors %}<div class="pl-form-errors">{{ settings_form.retry_interval_hours.errors }}</div>{% endif %}
       </div>
 
+      {% include "components/form_field.html" with field=settings_form.piece_sales_enabled field_label="Piece sales" field_hint="Off by default. When on, active members see Sell Your Work in the sidebar and can list pieces. Nothing is sold yet." %}
+
       <button type="submit" class="pl-btn pl-btn--primary">Save Settings</button>
     </form>
   </div>

@@ -1,0 +1,17 @@
+"""Sell Your Work's URLs, all under ``/sell/`` (#1484)."""
+
+from __future__ import annotations
+
+from django.urls import path
+
+from sell import views
+
+app_name = "sell"
+
+urlpatterns = [
+    path("", views.pieces, name="pieces"),
+    path("new/", views.new_piece, name="new"),
+    path("<int:pk>/edit/", views.edit_piece, name="edit"),
+    path("<int:pk>/hide/", views.hide_piece, name="hide"),
+    path("<int:pk>/relist/", views.relist_piece, name="relist"),
+]

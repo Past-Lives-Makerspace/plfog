@@ -184,7 +184,8 @@ def describe_query_count():
 #: 33 since the hidden-guild sidebar: the guild list reads the demo guild setting inside its one query.
 #: 34 with the usage log (#1078): its one insert.
 #: 29 since SiteConfiguration is read once per request (#1436).
-QUERIES = 29
+#: 30 with Sell Your Work (#1484): the sidebar reads the Piece sales switch for an active member.
+QUERIES = 30
 
 
 def describe_admin_tools_card():

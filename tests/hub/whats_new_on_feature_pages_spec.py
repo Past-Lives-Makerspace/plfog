@@ -22,6 +22,7 @@ from django.test import Client
 from django.urls import reverse
 from django.utils import timezone
 
+from billing.models import BillingSettings
 from classes.factories import ClassOfferingFactory
 from core.guidance import GUIDANCE, covers, url_for
 from core.whats_new import TABS
@@ -77,6 +78,8 @@ def admin_lead(client: Client) -> Member:
     MembershipPlanFactory()
     for key in ("catalog", "teach", "orientations", "equipment", "voting", "wiki", "guilds"):
         turn_on(key)
+    # Sell Your Work (#1484) opens only while the Piece sales switch on Billing Settings is on.
+    BillingSettings.objects.update_or_create(pk=1, defaults={"piece_sales_enabled": True})
     user = User.objects.create_user(username="lead", password="pass")
     member = user.member
     member.fog_role = Member.FogRole.ADMIN
