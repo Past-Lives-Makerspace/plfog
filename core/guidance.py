@@ -1029,6 +1029,16 @@ _GUIDANCE_LIST = (
         ),
     ),
     Guidance(
+        key="social.submit",
+        title="Submit Content",
+        url_name="social:submit",
+        steps=(
+            "Press Social Media in the sidebar. It opens Submit Content.",
+            "Write a caption, add any Instagram handles to tag, and choose your photos and videos. The counts under the caption show how close you are to Instagram's limits.",
+            "Press Submit and keep the page open until every file is done. The social media team takes it from there.",
+        ),
+    ),
+    Guidance(
         key="tours.get-set-up",
         audiences=("members",),
         requires="tour-guide",

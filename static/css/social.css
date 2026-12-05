@@ -1,0 +1,349 @@
+/* Submit Content on the Social Media tab (#1457), templates/social/submit.html.
+   Theme tokens only, so both themes come from hub.css. */
+
+/* The handles box holds a line of names, not a paragraph (FRONTEND rule 28). */
+.pl-social-handles {
+    max-width: 520px;
+}
+
+/* The live count under the caption; a limit passed turns its count red. */
+.pl-social-counter {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 1.25rem;
+    margin: -0.25rem 0 1rem;
+    font-size: 0.8125rem;
+    color: var(--hub-text-muted);
+}
+
+.pl-social-counter--over {
+    color: var(--hub-danger-text);
+    font-weight: 600;
+}
+
+.pl-social-files {
+    list-style: none;
+    margin: 0.75rem 0 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+}
+
+.pl-social-file {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.75rem;
+    padding: 0.5rem 0.75rem;
+    border-radius: 6px;
+    background: var(--hub-surface);
+}
+
+.pl-social-file__name {
+    flex: 1 1 12rem;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    color: var(--hub-text);
+}
+
+.pl-social-file__size,
+.pl-social-file__state {
+    font-size: 0.8125rem;
+    color: var(--hub-text-muted);
+}
+
+.pl-social-file__bar {
+    flex: 1 1 8rem;
+    height: 0.5rem;
+    accent-color: var(--color-tuscan-yellow);
+}
+
+.pl-social-error {
+    margin-top: 0.75rem;
+    padding: 0.625rem 0.875rem;
+    border-left: 3px solid var(--hub-danger-text);
+    color: var(--hub-danger-text);
+}
+
+.pl-social-actions {
+    margin-top: 1.5rem;
+}
+
+/* The dark state and the thank-you state: one short panel in place of the form. */
+.pl-social-soon,
+.pl-social-thanks {
+    margin-top: 1.5rem;
+    padding: 1.5rem;
+    border-radius: 8px;
+    background: var(--hub-surface);
+    text-align: center;
+}
+
+.pl-social-soon__title,
+.pl-social-thanks__title {
+    font-size: 1.25rem;
+    color: var(--color-tuscan-yellow);
+}
+
+.pl-social-soon__text,
+.pl-social-thanks__text {
+    margin: 0.75rem auto 0;
+    max-width: 36rem;
+    color: var(--hub-text-muted);
+}
+
+.pl-social-thanks .pl-btn {
+    margin-top: 1.5rem;
+}
+
+/* The form and the post preview side by side; stacked on a phone, preview first under the form. */
+.pl-social-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 340px;
+    gap: 1.5rem 2rem;
+    align-items: start;
+}
+
+.pl-social-layout > .pl-social-thanks {
+    grid-column: 1 / -1;
+}
+
+@media (max-width: 960px) {
+    .pl-social-layout {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+/* The drop zone is the control; the browser's own file button ("No file chosen") stays hidden but focusable. */
+.pl-social-layout .cls-image-upload-zone {
+    position: relative;
+}
+
+.pl-social-layout .cls-image-upload-zone input[type="file"] {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+    overflow: hidden;
+}
+
+/* The post preview, drawn as Instagram's feed draws a post: Instagram's own white card and type in
+   both themes, because it is a picture of a post on Instagram, not part of the portal. */
+.pl-ig {
+    position: sticky;
+    top: 1rem;
+}
+
+.pl-ig__label {
+    margin: 0 0 0.5rem;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    color: var(--hub-text-muted);
+}
+
+.pl-ig__card {
+    background: #fff;
+    color: #000;
+    border: 1px solid #dbdbdb;
+    border-radius: 8px;
+    overflow: hidden;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    font-size: 14px;
+    line-height: 18px;
+}
+
+.pl-ig__head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 12px;
+}
+
+.pl-ig__avatar {
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    object-fit: cover;
+    box-shadow: 0 0 0 2px #fff, 0 0 0 3.5px #d6249f;
+}
+
+.pl-ig__name {
+    font-weight: 600;
+}
+
+/* Instagram's tallest feed shape, 4:5. */
+.pl-ig__media {
+    position: relative;
+    aspect-ratio: 4 / 5;
+    background: #efefef;
+}
+
+.pl-ig__slide,
+.pl-ig__slide img,
+.pl-ig__slide video {
+    width: 100%;
+    height: 100%;
+}
+
+.pl-ig__slide img,
+.pl-ig__slide video {
+    display: block;
+    object-fit: cover;
+}
+
+.pl-ig__empty {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    padding: 1.5rem;
+    text-align: center;
+    color: #737373;
+}
+
+.pl-ig__count {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    padding: 3px 8px;
+    border-radius: 12px;
+    background: rgba(18, 18, 18, 0.7);
+    color: #fff;
+    font-size: 12px;
+}
+
+.pl-ig__arrow {
+    position: absolute;
+    top: 50%;
+    width: 26px;
+    height: 26px;
+    margin-top: -13px;
+    border: 0;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.85);
+    color: #262626;
+    font-size: 20px;
+    line-height: 24px;
+    cursor: pointer;
+}
+
+.pl-ig__arrow--prev {
+    left: 8px;
+}
+
+.pl-ig__arrow--next {
+    right: 8px;
+}
+
+.pl-ig__dots {
+    display: flex;
+    justify-content: center;
+    gap: 4px;
+    padding-top: 10px;
+}
+
+.pl-ig__dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #c7c7c7;
+}
+
+.pl-ig__dot--on {
+    background: #0095f6;
+}
+
+.pl-ig__actions {
+    display: flex;
+    gap: 14px;
+    padding: 8px 12px 4px;
+}
+
+.pl-ig__actions svg {
+    width: 24px;
+    height: 24px;
+    fill: none;
+    stroke: #262626;
+    stroke-width: 1.8;
+    stroke-linejoin: round;
+}
+
+.pl-ig__save {
+    margin-left: auto;
+}
+
+.pl-ig__caption,
+.pl-ig__tagged {
+    margin: 0;
+    padding: 4px 12px 12px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.pl-ig__tagged {
+    padding-top: 0;
+    color: #737373;
+}
+
+.pl-ig__link {
+    color: #00376b;
+}
+
+.pl-ig__more {
+    border: 0;
+    padding: 0;
+    background: none;
+    color: #737373;
+    font: inherit;
+    cursor: pointer;
+}
+
+/* A file tile: grip, thumbnail and its place in the carousel. The whole tile drags. */
+.pl-social-file[draggable="true"] {
+    cursor: grab;
+}
+
+.pl-social-file--dragging {
+    opacity: 0.45;
+}
+
+.pl-social-file--over {
+    outline: 2px dashed var(--hub-accent, #eeb44b);
+    outline-offset: 2px;
+}
+
+.pl-social-file__grip {
+    font-size: 1.25rem;
+    line-height: 1;
+    color: var(--hub-text-muted);
+    cursor: grab;
+}
+
+.pl-social-file__thumb {
+    width: 56px;
+    height: 70px;
+    flex: none;
+    overflow: hidden;
+    border-radius: 4px;
+    background: var(--hub-border);
+}
+
+.pl-social-file__thumb img,
+.pl-social-file__thumb video {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+
+.pl-social-file__order {
+    min-width: 1.5rem;
+    font-weight: 600;
+    color: var(--hub-text-muted);
+}
+
+.pl-social-file__moves {
+    display: inline-flex;
+    gap: 0.25rem;
+}

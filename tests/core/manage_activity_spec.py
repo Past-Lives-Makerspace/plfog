@@ -331,7 +331,7 @@ def describe_activity_feed_filters():
 
     def it_groups_the_event_options_by_category(client):
         content = _feed(client).content.decode()
-        assert content.count("<optgroup ") == 13
+        assert content.count("<optgroup ") == 14
         assert re.search(r'<option value="permissions"\s*>Permissions</option>', content)
         assert re.search(r'<optgroup label="Voting">\s*<option value="vote_submitted"', content)
         assert re.search(r'<option value="voting"\s*>Voting</option>', content)

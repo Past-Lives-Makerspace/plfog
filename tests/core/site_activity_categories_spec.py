@@ -36,6 +36,7 @@ def describe_site_activity_categories():
             "Features",
             "Meetings",
             "Wiki",
+            "Social media",
         ]
 
     def it_puts_late_fees_and_reconciliation_under_money():

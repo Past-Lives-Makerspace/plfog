@@ -6,38 +6,14 @@ import base64
 import json
 
 import pytest
-from botocore.stub import Stubber
 
 from social import uploads
 from social.instagram_limits import MAX_VIDEO_BYTES
 from social.models import Asset
+from tests.social.conftest import R2
 from tests.social.factories import AssetFactory
 
 pytestmark = pytest.mark.django_db
-
-R2 = {
-    "SOCIAL_R2_BUCKET_NAME": "plfog-social",
-    "R2_ACCOUNT_ID": "acct",
-    "R2_ACCESS_KEY_ID": "key-id",
-    "R2_SECRET_ACCESS_KEY": "secret",
-}
-
-
-@pytest.fixture
-def r2(settings):
-    for name, value in R2.items():
-        setattr(settings, name, value)
-    return settings
-
-
-@pytest.fixture
-def stubbed(r2, monkeypatch):
-    """A real client on the stubbed wire, so no request leaves the test."""
-    real = uploads.client()
-    monkeypatch.setattr(uploads, "client", lambda: real)
-    with Stubber(real) as stubber:
-        yield stubber
-        stubber.assert_no_pending_responses()
 
 
 def describe_bucket_name():
@@ -51,9 +27,23 @@ def describe_bucket_name():
         assert uploads.bucket_name() == "plfog-social"
 
 
+def describe_is_configured():
+    def it_is_true_once_every_setting_is_there(r2):
+        assert uploads.is_configured() is True
+
+    def it_is_false_while_any_is_blank(dark):
+        assert uploads.is_configured() is False
+
+
 def describe_client():
     def it_talks_to_the_r2_account(r2):
         assert uploads.client().meta.endpoint_url == "https://acct.r2.cloudflarestorage.com"
+
+    def it_talks_to_a_local_stand_in_by_path_when_one_is_set(r2):
+        r2.SOCIAL_R2_ENDPOINT_URL = "http://127.0.0.1:9000"
+        made = uploads.client()
+        assert made.meta.endpoint_url == "http://127.0.0.1:9000"
+        assert made.meta.config.s3 == {"addressing_style": "path"}
 
 
 def describe_presign():

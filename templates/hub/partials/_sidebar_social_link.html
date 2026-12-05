@@ -1,0 +1,13 @@
+{% comment %}
+The Social Media entry (#1457) in the sidebar's main group, in its alphabetical place (#1286). social_nav
+(hub.context_processors._social_nav) is there for every active member and every admin, the Submit Content
+page's own rule, and lights on every /social-media/ path. No feature switch: until the private bucket is
+set the page itself says submissions open soon.
+{% endcomment %}
+{% load guidance %}
+{% if social_nav %}
+<a href="{{ social_nav.url }}" class="hub-sidebar__link {{ social_nav.active_class }}" data-nav="social" data-guidance-target="social.sidebar-entry">
+    {% include "hub/partials/nav_icons/_social.html" %}
+    Social Media{% new_badge "social.submit" %}
+</a>
+{% endif %}
