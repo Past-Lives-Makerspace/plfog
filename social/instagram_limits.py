@@ -39,6 +39,8 @@ VIDEO_CONTENT_TYPES = frozenset({"video/mp4", "video/quicktime"})
 _HANDLE = re.compile(r"^[A-Za-z0-9._]{1,30}$")
 _HASHTAG = re.compile(r"(?<![\w#])#\w+")
 _MENTION = re.compile(r"(?<![\w@])@[A-Za-z0-9._]+")
+#: A hashtag or an @ tag, counted as above: where Instagram shows a caption's words in its link colour.
+TAG_PATTERN = re.compile(f"{_HASHTAG.pattern}|{_MENTION.pattern}")
 
 
 class InstagramLimitError(ValueError):
@@ -69,6 +71,11 @@ def count_caption(caption: str, handles: list[str]) -> CaptionCounts:
         hashtags=len(_HASHTAG.findall(caption)),
         mentions=len(_MENTION.findall(caption)) + len(handles),
     )
+
+
+def mentions_in(caption: str) -> list[str]:
+    """The accounts a caption @ tags, without the @, in the order written."""
+    return [mention[1:] for mention in _MENTION.findall(caption)]
 
 
 def check_caption(caption: str, handles: list[str]) -> None:

@@ -1,0 +1,42 @@
+{% extends "hub/base.html" %}
+{% load static %}
+{% block title %}Social Media: Archive{% endblock %}
+{% block extra_head %}
+<link rel="stylesheet" href="{% static 'css/social.css' %}">
+{% endblock %}
+
+{% block content %}
+{% comment %}
+The Archive tab (#1457 part 3, social.team_views.archive), for Social Media Managers, Archive Viewers and
+admins: everything posted, grouped by the month it went out, newest first, each as its preview card
+with the Instagram link, who posted it and when. Open goes to the post page, where its files download;
+nothing here changes anything.
+
+Context: months ([(first day of month, [PostCard])]), tab, tabs, instagram_handle.
+{% endcomment %}
+<div class="hub-card">
+    {% include "social/partials/_top.html" with description="Everything Past Lives has posted, newest first, with who posted it and the link to it on Instagram." new_key="social.team" %}
+
+    {% for first, cards in months %}
+    <section class="pl-social-month-group" data-social-archive-month="{{ first|date:'Y-m' }}">
+        <h2 class="pl-social-toolbar__title">{{ first|date:"F Y" }}</h2>
+        <div class="pl-social-grid">
+            {% for card in cards %}
+            <article class="pl-social-item" data-social-item="{{ card.submission.pk }}">
+                {% include "social/partials/_post_card.html" with card=card %}
+                <p class="pl-social-item__meta" data-social-meta>
+                    Posted {{ card.submission.posted_at|date:"M j, g:i A" }} by <strong>{% if card.submission.posted_by %}{{ card.submission.posted_by.display_name }}{% else %}a former member{% endif %}</strong>
+                </p>
+                <div class="pl-social-item__actions">
+                    <a href="{{ card.submission.instagram_url }}" target="_blank" rel="noopener" class="pl-btn pl-btn--secondary pl-btn--sm" data-social-instagram-link>View on Instagram</a>
+                    <a href="{% url 'social:post' card.submission.pk %}" class="pl-btn pl-btn--ghost pl-btn--sm" data-social-open>Open</a>
+                </div>
+            </article>
+            {% endfor %}
+        </div>
+    </section>
+    {% empty %}
+    <p class="hub-text-muted pl-social-empty" data-social-empty>Nothing has been posted yet. Posts land here once they're marked posted.</p>
+    {% endfor %}
+</div>
+{% endblock %}

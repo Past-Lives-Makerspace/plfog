@@ -1,4 +1,4 @@
-"""Submit Content, the Social Media tab's page for members (#1457, part 2).
+"""Submit Content, the Social Media tab's page for members (#1457, part 2), with My Submissions (part 3).
 
 Three views, all behind :func:`hub.view_as.social_submit_access_required` (every active member,
 and admins): the page, the start endpoint the page posts its JSON to, which records the
@@ -11,25 +11,35 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING, Any
 
+from django.contrib import messages
 from django.http import JsonResponse
-from django.shortcuts import get_object_or_404, render
+from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.views.decorators.http import require_POST
 
 from hub.view_as import social_submit_access_required
 from social import instagram_limits, uploads
-from social.forms import SubmitContentForm
-from social.models import Asset, Submission
+from social.cards import PostCard, cards_for
+from social.forms import MemberEditForm, SubmitContentForm
+from social.models import Asset, FileOrderError, Submission, SubmissionStatusError
+from social.tabs import social_tabs
 
 if TYPE_CHECKING:
     from django.http import HttpRequest, HttpResponse
 
     from membership.models import Member
 
-#: Past Lives' Instagram account, named on the post preview.
-INSTAGRAM_HANDLE = "pastlivesmakerspace"
-
 #: The start endpoint's answer while the private bucket is not set (the page shows Submissions Open Soon).
 CLOSED_MESSAGE = "Submissions open soon. Nothing was sent."
+
+#: A member opening the edit page of a post already on Instagram.
+POSTED_MESSAGE = "That post is already on Instagram, so it can't be edited."
+
+#: A member's edit saved straight away (in the Inbox, or a declined one sent back to it).
+SAVED_MESSAGE = "Saved. It's with the social media team."
+
+#: A member's edit of a scheduled post, waiting for the team.
+CHANGE_SENT_MESSAGE = "Sent to the social media team. The calendar keeps the current version until they approve it."
 
 #: The confirm endpoint's answer when the bucket does not hold the file the browser said it sent.
 NOT_ARRIVED_MESSAGE = "A file didn't finish uploading. Press Submit to send it again."
@@ -63,7 +73,8 @@ def submit(request: HttpRequest) -> HttpResponse:
         {
             "form": SubmitContentForm(),
             "storage_ready": uploads.is_configured(),
-            "instagram_handle": INSTAGRAM_HANDLE,
+            **social_tabs(request, "submit"),
+            "mine": _my_submissions(_member(request)),
             "config": _page_config(),
             "limits": {
                 "files": instagram_limits.MAX_FILES_PER_POST,
@@ -77,6 +88,85 @@ def submit(request: HttpRequest) -> HttpResponse:
             },
             "accept": ",".join(sorted(instagram_limits.PHOTO_CONTENT_TYPES | instagram_limits.VIDEO_CONTENT_TYPES)),
         },
+    )
+
+
+#: How many of a member's own submissions My Submissions lists, newest first.
+MY_SUBMISSIONS_SHOWN = 30
+
+
+def _my_submissions(member: Member) -> list[PostCard]:
+    """The member's own complete submissions, newest first, as cards (their own files, signed)."""
+    mine = Submission.objects.complete().filter(submitted_by=member).order_by("-created_at").for_cards()
+    return cards_for(mine[:MY_SUBMISSIONS_SHOWN])
+
+
+@social_submit_access_required
+def edit_mine(request: HttpRequest, pk: int) -> HttpResponse:
+    """A member's edit of their own submission: caption, handles, carousel order and removing files.
+
+    Anyone else's submission is a 404. In the Inbox the edit applies at once; a declined one goes
+    back to the Inbox; a scheduled one becomes a change request the team approves or declines, and
+    the Content Calendar keeps the current version until then. A posted one is already on Instagram
+    and cannot be edited.
+    """
+    member = _member(request)
+    submission = get_object_or_404(
+        Submission.objects.complete().filter(submitted_by=member).prefetch_related("assets"), pk=pk
+    )
+    if submission.status == Submission.Status.POSTED:
+        messages.error(request, POSTED_MESSAGE)
+        return redirect("social:submit")
+    if request.method == "POST":
+        form = MemberEditForm(request.POST)
+        if form.is_valid():
+            try:
+                change = submission.edit_by_submitter(
+                    member,
+                    form.cleaned_data["caption"],
+                    form.cleaned_data["instagram_handles"],
+                    form.cleaned_data["order"],
+                )
+            except (instagram_limits.InstagramLimitError, FileOrderError) as error:
+                form.add_error(None, str(error))
+            except SubmissionStatusError as error:
+                messages.error(request, str(error))
+                return redirect("social:submit")
+            else:
+                messages.success(request, CHANGE_SENT_MESSAGE if change is not None else SAVED_MESSAGE)
+                return redirect(f"{reverse('social:submit')}#my-submissions")
+    else:
+        form = _edit_form_for(submission)
+    [card] = cards_for([submission])
+    order = [int(part) for part in str(form["order"].value() or "").split(",") if part.isdigit()]
+    slides = {slide.asset.pk: slide for slide in card.slides}
+    return render(
+        request,
+        "social/edit_mine.html",
+        {
+            **social_tabs(request, "submit"),
+            "form": form,
+            "submission": submission,
+            "files": [
+                {"id": pk, "name": slides[pk].asset.original_name, "url": slides[pk].url, "video": slides[pk].is_video}
+                for pk in order
+                if pk in slides
+            ],
+        },
+    )
+
+
+def _edit_form_for(submission: Submission) -> MemberEditForm:
+    """The edit form filled with what the member last wrote: their pending change, if there is one."""
+    change = submission.pending_change
+    source = change if change is not None else submission
+    order = change.asset_order if change is not None else [asset.pk for asset in submission.assets.all()]
+    return MemberEditForm(
+        initial={
+            "caption": source.caption,
+            "instagram_handles": " ".join(source.instagram_handles),
+            "order": ",".join(str(pk) for pk in order),
+        }
     )
 
 

@@ -1,0 +1,51 @@
+{% comment %}
+A post's preview card drawn on the server (#1457, part 3): the Submit page's Instagram card (.pl-ig__*
+in social.css), built from the stored files rather than the member's own. Each file is a short-lived
+signed link from the private bucket (social.cards.cards_for); while the bucket is not set the slides
+say so. A HEIC photo shows only in Safari; elsewhere its slide says it will still post.
+
+Params: card (social.cards.PostCard). Context: instagram_handle.
+{% endcomment %}
+{% load static %}
+<div class="pl-ig__card" x-data="{ slide: 0 }" data-social-card="{{ card.submission.pk }}">
+    <div class="pl-ig__head">
+        <img class="pl-ig__avatar" src="{% static 'img/favicon.png' %}" alt="" width="32" height="32">
+        <span class="pl-ig__name">{{ instagram_handle }}</span>
+    </div>
+    <div class="pl-ig__media">
+        {% for slide in card.slides %}
+        <div class="pl-ig__slide" x-show="slide === {{ forloop.counter0 }}"{% if not forloop.first %} style="display: none;"{% endif %} x-data="{ unviewable: false }">
+            {% if not slide.url %}
+            <div class="pl-ig__empty">Photos show here once the private bucket is set.</div>
+            {% elif slide.is_video %}
+            <video src="{{ slide.url }}" muted loop playsinline controls preload="metadata" data-social-slide="{{ slide.asset.pk }}"></video>
+            {% else %}
+            <img src="{{ slide.url }}" alt="" loading="lazy" x-show="!unviewable" @error="unviewable = true" data-social-slide="{{ slide.asset.pk }}">
+            <div class="pl-ig__empty" x-cloak x-show="unviewable">This browser can't show this photo, but it will still post.</div>
+            {% endif %}
+        </div>
+        {% endfor %}
+        {% with count=card.slides|length %}
+        {% if count > 1 %}
+        <span class="pl-ig__count" x-text="(slide + 1) + '/{{ count }}'">1/{{ count }}</span>
+        <button type="button" class="pl-ig__arrow pl-ig__arrow--prev" x-cloak x-show="slide > 0" @click="slide -= 1" aria-label="Previous photo">&#8249;</button>
+        <button type="button" class="pl-ig__arrow pl-ig__arrow--next" x-show="slide < {{ count|add:'-1' }}" @click="slide += 1" aria-label="Next photo">&#8250;</button>
+        {% endif %}
+        {% endwith %}
+    </div>
+    {% if card.slides|length > 1 %}
+    <div class="pl-ig__dots">
+        {% for slide in card.slides %}<span class="pl-ig__dot" :class="{ 'pl-ig__dot--on': slide === {{ forloop.counter0 }} }"></span>{% endfor %}
+    </div>
+    {% endif %}
+    <div class="pl-ig__actions" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><path d="M12 21s-7-4.4-9.3-9C1 8.4 3.3 4.5 7 4.5c2 0 3.4 1.1 5 3 1.6-1.9 3-3 5-3 3.7 0 6 3.9 4.3 7.5C19 16.6 12 21 12 21z"/></svg>
+        <svg viewBox="0 0 24 24"><path d="M21 12a8.5 8.5 0 0 1-12.6 7.4L3 21l1.6-5.2A8.5 8.5 0 1 1 21 12z"/></svg>
+        <svg viewBox="0 0 24 24"><path d="M22 3 2 10.5l7.5 3L13 21z M9.5 13.5 22 3"/></svg>
+        <svg class="pl-ig__save" viewBox="0 0 24 24"><path d="M6 3h12v18l-6-5-6 5z"/></svg>
+    </div>
+    <p class="pl-ig__caption" data-social-caption><span class="pl-ig__name">{{ instagram_handle }}</span> {{ card.caption_html }}</p>
+    {% if card.submission.instagram_handles %}
+    <p class="pl-ig__tagged">Tagged: {% for handle in card.submission.instagram_handles %}@{{ handle }}{% if not forloop.last %}, {% endif %}{% endfor %}</p>
+    {% endif %}
+</div>

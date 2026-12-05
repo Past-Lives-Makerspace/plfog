@@ -527,6 +527,117 @@ def has_social_submit_access(request: "HttpRequest") -> bool:
     return bool(member.status == Member.Status.ACTIVE)
 
 
+def social_manager_required(view_func: _ViewFunc) -> _ViewFunc:
+    """Decorator gating the Social Media team's pages and every move on a post (#1457): admins or Social Media Managers.
+
+    By the actual role, like every gate here; anyone else gets a 403.
+    """
+    from membership.models import AdminCapability
+
+    return _capability_or_admin_required(
+        AdminCapability.Capability.SOCIAL_MEDIA_MANAGER,
+        "The Social Media team's pages require admin privileges or the Social Media Manager permission.",
+    )(view_func)
+
+
+def has_social_manager_access(request: "HttpRequest") -> bool:
+    """True when the user may run the Social Media tab: fog-admin (actual) or ``SOCIAL_MEDIA_MANAGER`` holder.
+
+    The template-side twin of :func:`social_manager_required`, deciding which tabs and buttons show;
+    it grants nothing, and the views stay decorator gated regardless.
+    """
+    from membership.models import AdminCapability
+
+    view_as = getattr(request, "view_as", None)
+    if view_as is not None and view_as.has_actual(ROLE_ADMIN):
+        return True
+    member = getattr(request.user, "member", None)
+    return member is not None and member.has_admin_capability(AdminCapability.Capability.SOCIAL_MEDIA_MANAGER)
+
+
+def social_archive_access_required(view_func: _ViewFunc) -> _ViewFunc:
+    """Decorator gating the Social Media Archive and its downloads (#1457): admins, Managers and Archive Viewers.
+
+    The test is :func:`has_social_archive_access`; anyone else gets a 403. What a viewer may open
+    inside it (posted posts only) is the view's own check.
+    """
+    from functools import wraps
+    from typing import Any
+
+    from django.contrib.auth.decorators import login_required
+    from django.http import HttpResponseForbidden
+
+    @wraps(view_func)
+    def wrapper(request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponseBase:
+        if has_social_archive_access(request):
+            return view_func(request, *args, **kwargs)
+        return HttpResponseForbidden(
+            "The Social Media Archive requires admin privileges or the Social Media Manager or "
+            "Social Archive Viewer permission."
+        )
+
+    return login_required(wrapper)  # type: ignore[return-value]
+
+
+def has_social_archive_access(request: "HttpRequest") -> bool:
+    """True when the user may open the Social Media Archive: anyone :func:`has_social_manager_access` admits,
+    or a ``SOCIAL_ARCHIVE_VIEWER`` holder, who may look and download but never change anything.
+    """
+    from membership.models import AdminCapability
+
+    if has_social_manager_access(request):
+        return True
+    member = getattr(request.user, "member", None)
+    return member is not None and member.has_admin_capability(AdminCapability.Capability.SOCIAL_ARCHIVE_VIEWER)
+
+
+def social_calendar_access_required(view_func: _ViewFunc) -> _ViewFunc:
+    """Decorator gating the Content Calendar (#1457): every active member, read only, and the team.
+
+    The test is :func:`has_social_calendar_access`; anyone else gets a 403. Every move on the
+    calendar keeps :func:`social_manager_required`.
+    """
+    from functools import wraps
+    from typing import Any
+
+    from django.contrib.auth.decorators import login_required
+    from django.http import HttpResponseForbidden
+
+    @wraps(view_func)
+    def wrapper(request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponseBase:
+        if has_social_calendar_access(request):
+            return view_func(request, *args, **kwargs)
+        return HttpResponseForbidden("The Content Calendar is for active members.")
+
+    return login_required(wrapper)  # type: ignore[return-value]
+
+
+def has_social_calendar_access(request: "HttpRequest") -> bool:
+    """True when the user may look at the Content Calendar: anyone who may submit, or the team."""
+    return has_social_submit_access(request) or has_social_manager_access(request)
+
+
+def social_post_access_required(view_func: _ViewFunc) -> _ViewFunc:
+    """Decorator gating a post's own page (#1457): anyone who reaches the Content Calendar or the Archive.
+
+    Which posts each may open (scheduled ones from the calendar, posted ones from the archive, any
+    for the team) is the view's own check; anyone else gets a 403.
+    """
+    from functools import wraps
+    from typing import Any
+
+    from django.contrib.auth.decorators import login_required
+    from django.http import HttpResponseForbidden
+
+    @wraps(view_func)
+    def wrapper(request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponseBase:
+        if has_social_calendar_access(request) or has_social_archive_access(request):
+            return view_func(request, *args, **kwargs)
+        return HttpResponseForbidden("Social Media posts are for active members.")
+
+    return login_required(wrapper)  # type: ignore[return-value]
+
+
 def has_tour_guide_access(request: "HttpRequest") -> bool:
     """True when the user may open the Tours page: fog-admin (actual) or ``TOUR_GUIDE`` holder.
 
