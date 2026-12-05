@@ -69,6 +69,7 @@ def hub_sidebar(request: HttpRequest) -> dict[str, Any]:
             "teach_nav": None,
             "tours_nav": None,
             "social_nav": None,
+            "sell_nav": None,
             "manage_bookings_nav": None,
             "tools_nav_active": False,
             "classes_admin_nav_active": False,
@@ -122,6 +123,8 @@ def hub_sidebar(request: HttpRequest) -> dict[str, Any]:
         "latest_update": LatestUpdate.newest() if version_card else None,
         # The Holiday Bizarre entry: one query, run only when the sidebar renders it.
         "hq_nav": SimpleLazyObject(partial(_hq_nav, request, member)),
+        # The Sell Your Work entry (#1484): no query for anyone but an active member, then one, run only when the sidebar renders it.
+        "sell_nav": SimpleLazyObject(partial(_sell_nav, request)),
         # The What's New button's dot (#1007): one query, run only on a page that draws the button (Home). Off once the viewer has opened What's New, until a release adds an entry.
         "whats_new_unopened": SimpleLazyObject(partial(unopened, request)),
         # The main group, alphabetical by the label this viewer reads (#1286). No query.
@@ -193,6 +196,7 @@ def _sidebar_main_nav(
     entries = [
         SidebarEntry(label="Calendar", template="hub/partials/_sidebar_calendar_link.html"),
         SidebarEntry(label="Holiday Bizarre", template="hub/partials/_sidebar_hq_link.html"),
+        SidebarEntry(label="Sell Your Work", template="hub/partials/_sidebar_sell_link.html"),
         SidebarEntry(
             label="Classes",
             feature="catalog",
@@ -401,6 +405,23 @@ def _social_nav(request: HttpRequest) -> dict[str, Any] | None:
         return None
     is_active = request.path.startswith("/social-media/")
     return {"url": reverse("social:submit"), "active_class": "active" if is_active else ""}
+
+
+def _sell_nav(request: HttpRequest) -> dict[str, Any] | None:
+    """The sidebar's Sell Your Work entry (#1484), or ``None`` for anyone the page refuses.
+
+    The rule is the page's own (``hub.view_as.has_piece_sales_access``): an active member while
+    the Piece sales switch is on. Read lazily from the template, so a page that draws no sidebar
+    never asks. Lights on every ``/sell/`` path.
+    """
+    from django.urls import reverse
+
+    from hub.view_as import has_piece_sales_access
+
+    if not has_piece_sales_access(request):
+        return None
+    is_active = request.path.startswith("/sell/")
+    return {"url": reverse("sell:pieces"), "active_class": "active" if is_active else ""}
 
 
 def _manage_bookings_nav(request: HttpRequest) -> dict[str, Any] | None:

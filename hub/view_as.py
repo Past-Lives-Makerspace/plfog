@@ -527,6 +527,42 @@ def has_social_submit_access(request: "HttpRequest") -> bool:
     return bool(member.status == Member.Status.ACTIVE)
 
 
+def piece_sales_access_required(view_func: _ViewFunc) -> _ViewFunc:
+    """Decorator gating Sell Your Work (#1484): every active member, while the Piece sales switch is on.
+
+    The test is :func:`has_piece_sales_access`; anyone else gets a 403. No admin bypass: a piece
+    belongs to the member who lists it, and an admin hides one from the Django admin.
+    """
+    from functools import wraps
+    from typing import Any
+
+    from django.contrib.auth.decorators import login_required
+    from django.http import HttpResponseForbidden
+
+    @wraps(view_func)
+    def wrapper(request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponseBase:
+        if has_piece_sales_access(request):
+            return view_func(request, *args, **kwargs)
+        return HttpResponseForbidden("Sell Your Work is for active members, once piece sales are on.")
+
+    return login_required(wrapper)  # type: ignore[return-value]
+
+
+def has_piece_sales_access(request: "HttpRequest") -> bool:
+    """True when the user may list and manage pieces on Sell Your Work (#1484).
+
+    An active member may, while ``BillingSettings.piece_sales_enabled`` is on. The member test
+    comes first and costs no query, so the sidebar asks the switch only for an active member.
+    """
+    from billing.models import BillingSettings
+    from membership.models import Member
+
+    member = getattr(request.user, "member", None)
+    if member is None or member.status != Member.Status.ACTIVE:
+        return False
+    return BillingSettings.piece_sales_on()
+
+
 def social_manager_required(view_func: _ViewFunc) -> _ViewFunc:
     """Decorator gating the Social Media team's pages and every move on a post (#1457): admins or Social Media Managers.
 

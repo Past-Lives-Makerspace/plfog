@@ -1,0 +1,81 @@
+/* Sell Your Work (#1484), templates/sell/. Theme tokens only, so both themes come from hub.css. */
+
+.pl-sell-back {
+    margin-bottom: 1rem;
+}
+
+.pl-sell-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+}
+
+/* One piece: cover, title and price, status, then the "..." menu. */
+.pl-sell-row {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    padding: 0.75rem;
+    border-radius: 8px;
+    background: var(--hub-surface);
+}
+
+.pl-sell-row__cover {
+    flex: 0 0 64px;
+    width: 64px;
+    height: 64px;
+    border-radius: 6px;
+    overflow: hidden;
+    background: var(--hub-elevated);
+}
+
+.pl-sell-row__cover img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+
+.pl-sell-row__text {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+}
+
+.pl-sell-row__title {
+    font-weight: 600;
+    color: var(--hub-text);
+    overflow-wrap: anywhere;
+}
+
+.pl-sell-row__meta {
+    font-size: 0.875rem;
+    color: var(--hub-text-muted);
+}
+
+/* The status reads in words; the colour only backs it up. */
+.pl-sell-status {
+    flex: 0 0 auto;
+    font-size: 0.75rem;
+    font-weight: 700;
+    padding: 0.125rem 0.5rem;
+    border-radius: 10px;
+    border: 1px solid currentColor;
+}
+
+.pl-sell-status--listed {
+    color: var(--pl-lifecycle-live);
+}
+
+.pl-sell-status--sold {
+    color: var(--pl-lifecycle-review);
+}
+
+.pl-sell-status--hidden {
+    color: var(--hub-text-muted);
+}

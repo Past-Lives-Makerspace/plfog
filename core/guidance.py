@@ -124,6 +124,7 @@ PAGE_NAMES = {
     "social:submit": "Social Media › Submit Content",
     "social:inbox": "Social Media › Inbox",
     "social:settings": "Social Media › Settings",
+    "sell:pieces": "Sell Your Work",
     "tours:calendar": "Tours › Calendar",
     "tours:give": "Give Tours",
     "tours:past": "Tours › Past",
@@ -1056,6 +1057,20 @@ _GUIDANCE_LIST = (
             "Press Social Media in the sidebar, then Inbox, to see what members sent in. Schedule a post for a day, set an optional boost, or decline it.",
             "Content Calendar shows every scheduled post by day. Drag one to another day, or open it to download its files and copy the caption.",
             "After sharing a post on Instagram, press Mark as Posted with its link. It moves to the Archive.",
+        ),
+    ),
+    Guidance(
+        key="sell.your-work",
+        audiences=("members",),
+        requires="piece-sales",
+        keywords=("sell", "sell my work", "piece", "price", "shelf", "qr label"),
+        summary="List pieces you made to sell from the shelf, with photos, a price and how many you have.",
+        title="Sell Your Work",
+        url_name="sell:pieces",
+        steps=(
+            "Press Sell Your Work in the sidebar, then New Piece.",
+            "Add one or more photos (the first is the cover), a title, a short description, a price of at least $1 and how many you have. Add any members who made it with you.",
+            "Press Save. Your piece is listed with its status. Use the ... menu to edit it, or hide it and relist it later.",
         ),
     ),
     Guidance(

@@ -452,7 +452,8 @@ def describe_equipment_index():
             # 40 with the usage log (#1078): its one insert.
             # 41 with Get Set Up (#1167): the one query asking whether the viewer holds Equipment or Space Manager.
             # 35 since SiteConfiguration is read once per request (#1436).
-            with django_assert_num_queries(35):
+            # 36 with Sell Your Work (#1484): the sidebar reads the Piece sales switch for an active member.
+            with django_assert_num_queries(36):
                 assert client.get(url).status_code == 200
 
         def it_answers_an_empty_grid_without_the_member_lookups(django_assert_num_queries):

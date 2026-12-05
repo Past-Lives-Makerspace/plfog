@@ -238,6 +238,15 @@ class BillingSettings(models.Model):
         ),
     )
 
+    # ---- Piece sales (#1484) ----
+    piece_sales_enabled = models.BooleanField(
+        default=False,
+        help_text=(
+            "Let active members list pieces for sale on Sell Your Work (#1484). Off by default; while off the "
+            "sidebar entry is gone and the pages refuse everyone."
+        ),
+    )
+
     # ---- Stripe TEST-mode credential slot ----
     # A parallel set of credentials so the platform can flip between test and
     # live keys instantly without re-pasting anything. ``active_*`` accessors
@@ -483,6 +492,16 @@ class BillingSettings(models.Model):
         """Load the singleton instance, creating it with defaults if needed."""
         obj, _created = cls.objects.get_or_create(pk=1)
         return obj
+
+    @classmethod
+    def piece_sales_on(cls) -> bool:
+        """Whether the Piece sales switch is on, in one query that never creates the row.
+
+        Every hub page asks this for an active member (the Sell Your Work sidebar entry), so it reads
+        the one column rather than :meth:`load`, whose ``get_or_create`` writes on a fresh database.
+        No row yet means every field is at its default, and the switch defaults to off.
+        """
+        return bool(cls.objects.filter(pk=1).values_list("piece_sales_enabled", flat=True).first())
 
     def next_charge_at(self) -> datetime | None:
         """Return the next scheduled charge datetime in Pacific time.

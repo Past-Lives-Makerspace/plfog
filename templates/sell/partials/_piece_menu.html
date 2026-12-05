@@ -1,0 +1,14 @@
+{% comment %}
+The "..." menu of one piece on Sell Your Work (#1484), rendered inside components/row_actions.html from the
+pieces loop. Edit opens the piece's page; Hide opens its confirm (in sell/pieces.html); a hidden piece
+offers Relist, which posts at once.
+{% endcomment %}
+<a href="{% url 'sell:edit' piece.pk %}" class="pl-row-menu__item" role="menuitem" data-sell-edit="{{ piece.pk }}">Edit</a>
+{% if piece.status == "hidden" %}
+<form method="post" action="{% url 'sell:relist' piece.pk %}">
+  {% csrf_token %}
+  <button type="submit" class="pl-row-menu__item" role="menuitem" data-sell-relist="{{ piece.pk }}">Relist</button>
+</form>
+{% else %}
+<button type="button" class="pl-row-menu__item pl-row-menu__item--danger" role="menuitem" @click="closeAndRefocus(); $dispatch('open-confirm', 'sell-hide-{{ piece.pk }}')" data-sell-hide="{{ piece.pk }}">Hide</button>
+{% endif %}

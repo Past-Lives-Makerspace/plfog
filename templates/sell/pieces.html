@@ -1,0 +1,42 @@
+{% extends "hub/base.html" %}
+{% load static %}
+{% block title %}Sell Your Work{% endblock %}
+{% block extra_head %}
+<link rel="stylesheet" href="{% static 'css/sell.css' %}">
+{% endblock %}
+
+{% block content %}
+{% comment %}
+Sell Your Work (#1484, sell.views.pieces): the viewer's pieces, the ones they listed and the ones they were
+added to as a co-artist, newest first. Each row shows its cover, title, price, how many are left and its
+status, and a "..." menu with Edit, Hide (behind a confirm) or Relist. There is no delete: Hide is the off
+switch. Context: pieces (Piece rows with photos prefetched).
+{% endcomment %}
+{% url 'sell:new' as new_url %}
+{% include "components/page_header.html" with title="Sell Your Work" description="List pieces you made to sell from the shelf. Each one will get its own QR label." new_key="sell.your-work" action_url=new_url action_label="+ New Piece" action_class="pl-btn pl-btn--primary" %}
+
+<div class="hub-card">
+    {% if pieces %}
+    <ul class="pl-sell-list" data-sell-list>
+        {% for piece in pieces %}
+        <li class="pl-sell-row" data-sell-piece="{{ piece.pk }}">
+            <span class="pl-sell-row__cover">{% with cover=piece.cover %}{% if cover %}<img src="{{ cover.image.url }}" alt="">{% endif %}{% endwith %}</span>
+            <span class="pl-sell-row__text">
+                <span class="pl-sell-row__title">{{ piece.title }}</span>
+                <span class="pl-sell-row__meta"><span data-sell-price>${{ piece.price }}</span> · <span data-sell-quantity>{{ piece.quantity }} left</span></span>
+            </span>
+            <span class="pl-sell-status pl-sell-status--{{ piece.status }}" data-sell-status="{{ piece.status }}">{{ piece.status.label }}</span>
+            {% include "components/row_actions.html" with menu_include="sell/partials/_piece_menu.html" menu_label="Actions for "|add:piece.title %}
+        </li>
+        {% endfor %}
+    </ul>
+    {% else %}
+    <p class="pl-table-empty" data-sell-empty>You have no pieces yet. Add your first one to get its QR label.</p>
+    {% endif %}
+</div>
+
+{% for piece in pieces %}{% if piece.status != "hidden" %}
+{% url 'sell:hide' piece.pk as hide_url %}{% with pks=piece.pk|stringformat:"s" %}
+{% include "components/confirm_modal.html" with confirm_id="sell-hide-"|add:pks confirm_title="Hide this piece?" confirm_message="Shoppers who scan its label will be told to look for another QR code." confirm_action_url=hide_url confirm_button_text="Hide Piece" %}
+{% endwith %}{% endif %}{% endfor %}
+{% endblock %}

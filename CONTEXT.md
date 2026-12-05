@@ -147,3 +147,11 @@ _Avoid_: read (that is a notification), dismissed, acknowledged.
 **Kiln ticket**:
 One piece, or a set of identical pieces, a maker puts on the Ceramics Guild's shelf to be fired (`kiln.KilnTicket`, #691): photos with one cover, the guild's questions, and its status (Draft, In the queue, In the kiln, Ready for pickup). The **kiln crew** is the Ceramics Guild's lead and staff; a **flag** asks the crew to double check a ticket and never blocks it.
 _Avoid_: slip (the paper form it replaces), order, job.
+
+**Piece**:
+One item a Member sells from a shelf by its QR code (`sell.Piece`, #1484): photos with one cover, a title, a short description, a price of at least $1, how many are left, and its artists (the Member who listed it and any co-artists). Its status is Listed, Hidden or Sold (none left). It is never deleted; Hide takes it off sale.
+_Avoid_: item, product, listing, artwork.
+
+**Shopper**:
+The person who scans a Piece's QR code and buys it. Not a Member, and needs no account.
+_Avoid_: customer, buyer, user.

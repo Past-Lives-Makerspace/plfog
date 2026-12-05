@@ -1,0 +1,58 @@
+{% extends "hub/base.html" %}
+{% load static %}
+{% block title %}{% if piece %}Edit Piece{% else %}New Piece{% endif %}{% endblock %}
+{% block extra_head %}
+<link rel="stylesheet" href="{% static 'css/sell.css' %}">
+{% endblock %}
+
+{% block content %}
+{% comment %}
+New Piece and Edit (#1484, sell.views.new_piece / edit_piece). New Piece takes the photos through
+gallery_manager's create mode: pick several, remove any before Save, and the first one left is the cover.
+Once saved the photos are fixed, so Edit shows them read only and changes every other field.
+Context: form (sell.forms.PieceForm), piece (None on New Piece).
+{% endcomment %}
+<p class="pl-sell-back"><a href="{% url 'sell:pieces' %}">&#8249; Sell Your Work</a></p>
+{% if piece %}
+{% include "components/page_header.html" with title="Edit Piece" %}
+{% else %}
+{% include "components/page_header.html" with title="New Piece" description="Add photos and the details shoppers will see." %}
+{% endif %}
+
+<div class="hub-card">
+    <form method="post" {% if not piece %}enctype="multipart/form-data" {% endif %}novalidate data-pl-busy-submit data-sell-form>
+        {% csrf_token %}
+        <div class="pl-form-group">
+            <p class="pl-form-label">Photos
+                <span class="pl-help">
+                    <span class="pl-help__icon" tabindex="0" role="img" aria-label="Photos: JPG, PNG or a phone photo (HEIC), up to 10 MB each. The first photo is the cover.">?</span>
+                    <span class="pl-help__bubble">JPG, PNG or a phone photo (HEIC), up to 10 MB each, at most 10. The first photo is the cover.</span>
+                </span>
+            </p>
+            {% if piece %}
+            <div class="cls-image-grid" data-sell-photos>
+                {% for photo in piece.photos.all %}
+                <div class="cls-image-cell has-image"><div class="cls-image-thumb"><img src="{{ photo.image.url }}" alt=""></div></div>
+                {% endfor %}
+            </div>
+            <p class="hub-text-muted" data-sell-photos-locked>Photos can't be changed after a piece is listed. To use different photos, hide this piece and add a new one.</p>
+            {% else %}
+            {% include "components/gallery_manager.html" with instance=None %}
+            {% if form.non_field_errors %}
+            <ul class="pl-field-errors" data-sell-photo-errors>
+                {% for error in form.non_field_errors %}<li class="pl-field-error">{{ error }}</li>{% endfor %}
+            </ul>
+            {% endif %}
+            {% endif %}
+        </div>
+        {% include "components/form_field.html" with field=form.title %}
+        {% include "components/form_field.html" with field=form.description %}
+        {% include "components/form_field.html" with field=form.price %}
+        {% include "components/form_field.html" with field=form.quantity %}
+        {% include "components/form_field.html" with field=form.co_artists %}
+        {% include "components/form_field.html" with field=form.thank_you_line %}
+        <button type="submit" class="pl-btn pl-btn--primary pl-btn--spaced" data-pl-busy data-sell-save>Save</button>
+    </form>
+</div>
+{% include "components/busy_submit.html" %}
+{% endblock %}
