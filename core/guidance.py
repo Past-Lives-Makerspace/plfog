@@ -264,6 +264,21 @@ _GUIDANCE_LIST = (
             "Press Tap to reveal to see the code, and Tap to hide to mask it again.",
         ),
     ),
+    # Top bar search (#1477): the magnifier left of the bell on every hub page.
+    Guidance(
+        key="home.search",
+        audiences=("members",),
+        title="Search",
+        url_name="hub_home",
+        target="home.search",
+        keywords=("find", "look up", "where is", "shortcut", "ctrl k"),
+        summary="Find any page, tab or setting by typing a word or two.",
+        steps=(
+            "Press Search in the top bar, or press Ctrl+K (Cmd+K on a Mac) or / on any page.",
+            "Type what you are looking for. A rough word works, even with a typo.",
+            "Pick a result. It opens the page and tab and rings the setting.",
+        ),
+    ),
     Guidance(
         key="home.upcoming",
         audiences=("members",),
