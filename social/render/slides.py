@@ -70,6 +70,10 @@ def _text_font(size: float) -> ImageFont.FreeTypeFont:
     return _font("LibreCaslonText-Variable.ttf", size, 400)
 
 
+def _italic_font(size: float) -> ImageFont.FreeTypeFont:
+    return _font("LibreCaslonText-Italic-Variable.ttf", size, 400)
+
+
 @cache
 def _asset(name: str) -> Image.Image:
     return Image.open(ASSETS / name).convert("RGBA")
@@ -249,7 +253,6 @@ class _Block:
     track: float = 0
     gap_before: float = 0  # SS px
     alpha: int = 255
-    italic: bool = False
 
 
 def _note_blocks(slides: ClassSlides, about_size: int) -> list[_Block]:
@@ -285,9 +288,8 @@ def _note_blocks(slides: ClassSlides, about_size: int) -> list[_Block]:
     blocks.append(
         _Block(
             ["Book at members.pastlives.space/classes", "Class sizes are small. Link in bio."],
-            foot_font,
+            _italic_font(22),
             22 * 1.6 * SS,
-            italic=True,
         )
     )
     return blocks
@@ -315,13 +317,6 @@ def _note_sheet(note_h: int) -> Image.Image:
     return note
 
 
-def _oblique(mask: Image.Image) -> Image.Image:
-    """A slanted copy, standing in for the italic face."""
-    return mask.transform(
-        mask.size, Image.Transform.AFFINE, (1, 0.2, -0.2 * mask.height / 2, 0, 1, 0), Image.Resampling.BICUBIC
-    )
-
-
 def _note_masks(blocks: list[_Block], size: tuple[int, int]) -> tuple[Image.Image, Image.Image]:
     """The note's words and its short rule as alpha masks, at SS scale."""
     mask_ink, mask_rule = Image.new("L", size, 0), Image.new("L", size, 0)
@@ -337,8 +332,6 @@ def _note_masks(blocks: list[_Block], size: tuple[int, int]) -> tuple[Image.Imag
             if line:
                 _draw_line(target, line, block.font, centre, y, block.leading, block.track)
             y += block.leading
-        if block.italic:
-            target = _oblique(target)
         mask_ink = ImageChops.lighter(mask_ink, _scaled_alpha(target, block.alpha))
     return mask_ink, mask_rule
 
