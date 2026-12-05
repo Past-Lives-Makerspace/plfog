@@ -12,6 +12,8 @@ Each move is a method here that checks the status it starts from (:class:`Submis
 
 from __future__ import annotations
 
+import calendar
+import datetime
 import re
 import uuid
 from dataclasses import dataclass
@@ -22,11 +24,12 @@ from django.db import models, transaction
 from django.db.models import Exists, OuterRef
 from django.utils import timezone
 
-from social import instagram_limits
+from social import instagram_limits, schedule
 
 if TYPE_CHECKING:
-    import datetime
+    from collections.abc import Iterable
 
+    from social.schedule import PostPlan
     from membership.models import Member
 
 #: The hosts a live Instagram post's link may be on.
@@ -130,6 +133,23 @@ class SubmissionQuerySet(models.QuerySet["Submission"]):
         """The Archive: everything posted, newest first."""
         return self.filter(status=Submission.Status.POSTED).order_by("-posted_at")
 
+    def boost_spend_in_month(self, year: int, month: int) -> int:
+        """The cents the calendar's boosts spend in ``year``/``month``, every kind of post counted.
+
+        Each boost's budget is spread evenly over its days (``social.schedule.boost_spend_in_month``).
+        """
+        first = datetime.date(year, month, 1)
+        last = datetime.date(year, month, calendar.monthrange(year, month)[1])
+        boosts = (
+            self.on_calendar()
+            .filter(boost_budget_cents__isnull=False, boost_starts_on__lte=last, boost_ends_on__gte=first)
+            .values_list("boost_budget_cents", "boost_starts_on", "boost_ends_on")
+        )
+        # The filter above leaves no blank budget or day, which the stubs can't see.
+        return schedule.boost_spend_in_month(
+            cast("Iterable[tuple[int, datetime.date, datetime.date]]", boosts), year, month
+        )
+
 
 _SubmissionManagerBase = models.Manager.from_queryset(SubmissionQuerySet)
 
@@ -144,6 +164,13 @@ class SubmissionManager(_SubmissionManagerBase):  # type: ignore[valid-type,misc
 
 class Submission(models.Model):
     """One thing a member sent in to be posted: files plus the copy for them."""
+
+    class PlanKind(models.TextChoices):
+        """Which posting rule in ``social.schedule`` dates and boosts a post; blank is none."""
+
+        NONE = "", "None"
+        SINGLE = "single", "Single class"
+        CATALOG = "catalog", "Monthly catalog"
 
     class Status(models.TextChoices):
         INBOX = "inbox", "Inbox"
@@ -215,6 +242,34 @@ class Submission(models.Model):
     )
     boost_ends_on = models.DateField(
         null=True, blank=True, help_text="The boost's last day, on or after its first. Set together, or neither."
+    )
+    post_at = models.TimeField(
+        null=True,
+        blank=True,
+        help_text="The time to post on its day, Pacific. Blank: the recommended time for that weekday (social.schedule).",
+    )
+    # What a post is for, so moving it re-plans its boost by social.schedule's rules. Blank for a member's own post.
+    plan_kind = models.CharField(
+        max_length=10,
+        choices=PlanKind.choices,
+        default=PlanKind.NONE,
+        blank=True,
+        help_text="Which posting rule dates and boosts this post. Blank: none, the team sets it by hand.",
+    )
+    plan_first_starts_on = models.DateField(
+        null=True, blank=True, help_text="A single-class post's first run, for its rule."
+    )
+    plan_last_starts_on = models.DateField(
+        null=True, blank=True, help_text="A single-class post's last run, for its rule."
+    )
+    plan_month = models.DateField(null=True, blank=True, help_text="A catalog post's month (its 1st), for its rule.")
+    plan_registration_closes_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text=(
+            "When sign-ups close: a single-class post's last run, or a catalog's last class worth boosting. "
+            "The boost stops then. Blank is no cutoff."
+        ),
     )
     created_at = models.DateTimeField(auto_now_add=True, help_text="When it was submitted.")
     deleted_at = models.DateTimeField(
@@ -290,11 +345,65 @@ class Submission(models.Model):
             self._lock_in(Submission.Status.INBOX, "scheduled")
             self.status = Submission.Status.SCHEDULED
             self.scheduled_for = day
-            self.save(update_fields=["status", "scheduled_for"])
+            self.post_at = None  # a post added to a day takes that day's recommended time
+            self.save(update_fields=["status", "scheduled_for", "post_at"])
             self._log("SOCIAL_SCHEDULED", by, {"day": day.isoformat()})
 
+    def ideal_plan(self) -> PostPlan | None:
+        """The rule's own plan for this post, or ``None`` for a post no rule covers."""
+        if self.plan_kind == Submission.PlanKind.SINGLE and self.plan_first_starts_on:
+            return schedule.single_class_plan(
+                self.plan_first_starts_on, self.plan_last_starts_on, self.plan_registration_closes_at
+            )
+        if self.plan_kind == Submission.PlanKind.CATALOG and self.plan_month:
+            return schedule.catalog_plan(self.plan_month.year, self.plan_month.month, self.plan_registration_closes_at)
+        return None
+
+    @property
+    def boost_cents_per_day(self) -> int | None:
+        """The daily boost spend, rounded to the cent; ``None`` when the post has no full boost."""
+        if not (self.boost_budget_cents and self.boost_starts_on and self.boost_ends_on):
+            return None
+        return round(self.boost_budget_cents / ((self.boost_ends_on - self.boost_starts_on).days + 1))
+
+    @property
+    def recommended_time(self) -> datetime.time | None:
+        """The researched best time for the scheduled day's weekday (``social.schedule.best_post_time``)."""
+        return schedule.best_post_time(self.scheduled_for) if self.scheduled_for else None
+
+    @property
+    def post_time(self) -> datetime.time | None:
+        """When to post on the scheduled day, Pacific: the team's chosen time, else the recommended one."""
+        return self.post_at or self.recommended_time
+
+    @property
+    def post_time_is_recommended(self) -> bool:
+        """True while the post goes out at its day's recommended time."""
+        return self.post_time is not None and self.post_time == self.recommended_time
+
+    def set_post_time(self, at: datetime.time | None) -> None:
+        """Choose the time a scheduled post goes out; ``None`` goes back to the recommended time.
+
+        Raises:
+            SubmissionStatusError: It is not scheduled.
+        """
+        with transaction.atomic():
+            self._lock_in(Submission.Status.SCHEDULED, "timed")
+            self.post_at = None if at is None or at == self.recommended_time else at
+            self.save(update_fields=["post_at"])
+
+    @property
+    def boost_per_day_dollars(self) -> str:
+        """``"$1.50/day"`` for the calendar badge, or ``""`` without a full boost."""
+        cents = self.boost_cents_per_day
+        return "" if cents is None else f"${cents / 100:.2f}/day"
+
     def reschedule(self, day: datetime.date) -> None:
-        """Move a scheduled post to another day.
+        """Move a scheduled post to another day; a post a rule covers gets its boost re-planned for the day.
+
+        The rule's budget stays the same and runs from the new day to the rule's last day, so a later
+        post spends more per day over fewer days (``social.schedule.replan``). A post with no boost
+        keeps none.
 
         Raises:
             SubmissionStatusError: It is not scheduled.
@@ -302,7 +411,18 @@ class Submission(models.Model):
         with transaction.atomic():
             self._lock_in(Submission.Status.SCHEDULED, "rescheduled")
             self.scheduled_for = day
-            self.save(update_fields=["scheduled_for"])
+            self.post_at = None  # moved to a new day: that day's recommended time, until someone changes it
+            fields = ["scheduled_for", "post_at"]
+            ideal = self.ideal_plan()
+            # Only a post that is boosted gets its boost re-planned: one left unboosted (a nearly full
+            # class, or a boost a manager cleared) stays unboosted wherever it moves.
+            if ideal is not None and self.boost_budget_cents is not None:
+                plan = schedule.replan(day, ideal)
+                self.boost_budget_cents = plan.boost_budget_cents
+                self.boost_starts_on = plan.boost_starts_on
+                self.boost_ends_on = plan.boost_ends_on
+                fields += ["boost_budget_cents", "boost_starts_on", "boost_ends_on"]
+            self.save(update_fields=fields)
 
     def unschedule(self) -> None:
         """Take a scheduled post off the Content Calendar and back to the Inbox.
@@ -784,3 +904,43 @@ class Asset(models.Model):
         if self.kind == Asset.Kind.VIDEO:
             return instagram_limits.MAX_VIDEO_BYTES
         return instagram_limits.MAX_RAW_PHOTO_BYTES
+
+
+class SocialSettings(models.Model):
+    """The Social Media team's settings that change without a release: one row (Morlock, 2026-12-04).
+
+    Every other rule is a number in ``social.schedule``; this is what the team sets on the Settings tab.
+    """
+
+    monthly_boost_budget_cents = models.PositiveIntegerField(
+        default=schedule.DEFAULT_MONTHLY_BOOST_BUDGET_CENTS,
+        help_text="What every kind of boost together may spend in a month, in cents.",
+    )
+    updated_at = models.DateTimeField(auto_now=True, help_text="When a setting last changed.")
+    updated_by = models.ForeignKey(
+        "membership.Member",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+        help_text="Who last changed a setting.",
+    )
+
+    class Meta:
+        verbose_name = "Social Media settings"
+        verbose_name_plural = "Social Media settings"
+
+    def __str__(self) -> str:
+        return f"Social Media settings (${self.monthly_boost_budget_cents / 100:.2f}/month)"
+
+    @classmethod
+    def current(cls) -> SocialSettings:
+        """The one row, made with the defaults the first time it is read."""
+        settings, _ = cls.objects.get_or_create(pk=1)
+        return settings
+
+    def set_monthly_boost_budget(self, cents: int, *, by: Member) -> None:
+        """Change the monthly boost budget, recording who did it."""
+        self.monthly_boost_budget_cents = cents
+        self.updated_by = by
+        self.save(update_fields=["monthly_boost_budget_cents", "updated_by", "updated_at"])

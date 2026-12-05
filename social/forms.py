@@ -73,6 +73,17 @@ def split_handles(box: str) -> list[str]:
     return handles
 
 
+class PostTimeForm(forms.Form):
+    """The time a scheduled post goes out; blank goes back to the day's recommended time."""
+
+    at = forms.TimeField(
+        label="Post At",
+        required=False,
+        widget=forms.TimeInput(attrs={"type": "time"}),
+        error_messages={"invalid": "Pick a time."},
+    )
+
+
 class ScheduleForm(forms.Form):
     """The day a post is meant to go out: Schedule in the Inbox, Reschedule on the post page."""
 
@@ -249,3 +260,20 @@ def _file_spec(item: Any) -> FileSpec:
         size_bytes=size,
         duration_seconds=float(duration) if duration is not None else None,
     )
+
+
+class MonthlyBudgetForm(forms.Form):
+    """The Settings tab's monthly boost budget, in dollars: what every kind of boost together may spend."""
+
+    monthly_budget = forms.DecimalField(
+        label="Monthly Boost Budget ($)",
+        min_value=0,
+        max_digits=9,
+        decimal_places=2,
+        widget=forms.NumberInput(attrs={"step": "1", "min": "0", "inputmode": "decimal"}),
+    )
+
+    @property
+    def cents(self) -> int:
+        """The budget in cents; call after ``is_valid()``."""
+        return int(self.cleaned_data["monthly_budget"] * 100)

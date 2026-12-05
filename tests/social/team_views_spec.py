@@ -138,12 +138,13 @@ def describe_the_tabs():
     def it_shows_each_viewer_their_tabs(r2):
         expected = {
             _plain(): ["submit", "calendar"],
-            _manager(): ["submit", "inbox", "calendar", "archive"],
-            _admin(): ["submit", "inbox", "calendar", "archive"],
+            _manager(): ["submit", "inbox", "calendar", "archive", "settings"],
+            _admin(): ["submit", "inbox", "calendar", "archive", "settings"],
         }
         for who, tabs in expected.items():
             content = signed_in(who).get(CALENDAR).content.decode()
-            shown = [tab for tab in ("submit", "inbox", "calendar", "archive") if f'data-social-tab="{tab}"' in content]
+            keys = ("submit", "inbox", "calendar", "archive", "settings")
+            shown = [tab for tab in keys if f'data-social-tab="{tab}"' in content]
             assert shown == tabs
             assert 'data-social-tab="calendar">Content Calendar</a>' in content
             assert 'aria-current="page" data-social-tab="calendar"' in content
@@ -609,3 +610,104 @@ def describe_edit_mine():
         assert response["Location"] == reverse("social:submit")
         [toast] = _toasts(response)
         assert toast.startswith("This post is posted now, so it can't be")
+
+
+def describe_the_calendar_popup():
+    def it_opens_a_post_without_the_page_around_it_and_sends_its_forms_back_to_the_calendar(r2):
+        post = _scheduled()
+        calendar = f"{CALENDAR}?month=2027-01"
+        content = signed_in(_manager()).get(_post_url(post), {"popup": "1", "return": calendar}).content.decode()
+        assert f'data-social-popup="{post.pk}"' in content
+        assert "<html" not in content
+        assert f'name="next" value="{calendar}"' in content
+        assert content.count('name="next" value="/') == content.count(f'name="next" value="{calendar}"')
+
+    def it_never_sends_a_form_off_the_site(r2):
+        post = _scheduled()
+        content = (
+            signed_in(_manager())
+            .get(_post_url(post), {"popup": "1", "return": "https://evil.example/"})
+            .content.decode()
+        )
+        assert "evil.example" not in content
+        assert f'name="next" value="{_post_url(post)}"' in content
+
+    def it_keeps_the_full_page_for_a_plain_visit(r2):
+        content = signed_in(_manager()).get(_post_url(_scheduled())).content.decode()
+        assert "data-social-popup=" not in content and "<html" in content
+
+    def it_marks_the_calendars_posts_to_open_in_the_popup(r2):
+        _scheduled()
+        content = signed_in(_plain()).get(CALENDAR, {"month": _future().strftime("%Y-%m")}).content.decode()
+        assert "data-social-dialog" in content
+        assert 'hx-boost="false" data-social-cal-open' in content
+        assert "data-social-cal-time" in content
+
+
+def describe_the_post_popup_everywhere():
+    """Morlock, 2026-12-04: a click on a post in My Submissions or anywhere on the calendar opens the same popup."""
+
+    def it_opens_a_members_own_post_in_review_in_the_popup(r2):
+        me = _plain()
+        mine = make_post(submitted_by=me, caption="Mine still in review")
+        content = (
+            signed_in(me).get(_post_url(mine), {"popup": "1", "return": reverse("social:submit")}).content.decode()
+        )
+        assert f'data-social-popup="{mine.pk}"' in content and "Mine still in review" in content
+
+    def it_still_keeps_everyone_elses_inbox_and_declined_posts_from_a_member(r2):
+        someone_elses = make_post(caption="Not yours")
+        declined = make_post(status=S.DECLINED)
+        for post in (someone_elses, declined):
+            assert signed_in(_plain()).get(_post_url(post)).status_code == 404
+
+    def it_shows_a_member_no_team_controls_on_their_own_post(r2):
+        me = _plain()
+        content = signed_in(me).get(_post_url(make_post(submitted_by=me)), {"popup": "1"}).content.decode()
+        assert "Boost" not in content and "Decline" not in content
+
+    def it_opens_my_submissions_rows_in_the_popup(r2):
+        me = _plain()
+        mine = make_post(submitted_by=me)
+        content = signed_in(me).get(reverse("social:submit")).content.decode()
+        assert "data-social-dialog" in content
+        assert f'href="{_post_url(mine)}" hx-boost="false" data-social-cal-open data-social-mine-open' in content
+
+    def it_opens_the_calendar_lists_picture_and_words_in_the_popup_too(r2):
+        post = _scheduled()
+        content = signed_in(_plain()).get(CALENDAR, {"month": post.scheduled_for.strftime("%Y-%m")}).content.decode()
+        row = content.split(f'data-social-list-post="{post.pk}"')[1].split("</li>")[0]
+        assert row.count("data-social-cal-open") == 3  # picture, words, Open
+
+
+def describe_the_post_time():
+    def it_shows_the_recommended_time_and_lets_a_manager_change_it(r2):
+        post = _scheduled()
+        client = signed_in(_manager())
+        content = client.get(_post_url(post)).content.decode()
+        assert "data-social-recommended" in content and "data-social-time" in content
+        response = client.post(_post_url(post, "social:time"), {"at": "08:15", "next": CALENDAR})
+        assert response.status_code == 302 and response.url == CALENDAR
+        post.refresh_from_db()
+        assert post.post_at == datetime.time(8, 15)
+        assert "Posting at 8:15 AM." in _toasts(response)
+        assert "Use Recommended" in client.get(_post_url(post)).content.decode()
+
+    def it_goes_back_to_the_recommended_time_when_the_time_is_cleared(r2):
+        post = _scheduled(post_at=datetime.time(8, 15))
+        response = signed_in(_manager()).post(_post_url(post, "social:time"), {"at": ""})
+        post.refresh_from_db()
+        assert post.post_at is None
+        assert "Posting at the recommended time." in _toasts(response)
+
+    def it_refuses_a_time_that_is_not_one(r2):
+        post = _scheduled()
+        response = signed_in(_manager()).post(_post_url(post, "social:time"), {"at": "noonish"})
+        post.refresh_from_db()
+        assert post.post_at is None and "Pick a time." in _toasts(response)
+
+    def it_gives_a_member_the_time_but_no_way_to_change_it(r2):
+        post = _scheduled()
+        content = signed_in(_plain()).get(_post_url(post)).content.decode()
+        assert "data-social-recommended" in content and "data-social-time" not in content
+        assert signed_in(_plain()).post(_post_url(post, "social:time"), {"at": "08:15"}).status_code == 403

@@ -860,6 +860,16 @@ _GUIDANCE_LIST = (
         ),
     ),
     Guidance(
+        key="social.settings",
+        title="Social Media Settings and Boost Budget",
+        url_name="social:settings",
+        steps=(
+            "Press Social Media in the sidebar, then Settings. Set the monthly boost budget every kind of boost counts against.",
+            "The Content Calendar shows each month's planned boost spend against the budget, in red when it goes over.",
+            "Click any post on the calendar or in My Submissions to open it in a popup.",
+        ),
+    ),
+    Guidance(
         key="tours.get-set-up",
         title="Get Set Up as a Tour Guide",
         url_name="tours:upcoming",
