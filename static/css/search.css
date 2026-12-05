@@ -27,7 +27,8 @@
 
 @media (max-width: 640px) {
   .pl-search-btn { border: none; padding: 0.4rem; }
-  .pl-search-btn__label, .pl-search-btn__keys { display: none; }
+  /* Clipped, not removed: the button keeps "Search" as its name on a phone (#1477). */
+  .pl-search-btn__label, .pl-search-btn__keys { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
   .pl-search-backdrop { padding-top: 0; }
   .pl-search { width: 100vw; border-radius: 0 0 14px 14px; border-top: none; }
   .pl-search__foot { display: none; }
