@@ -68,6 +68,7 @@ def hub_sidebar(request: HttpRequest) -> dict[str, Any]:
             "can_create_classes": False,
             "teach_nav": None,
             "tours_nav": None,
+            "social_nav": None,
             "manage_bookings_nav": None,
             "tools_nav_active": False,
             "classes_admin_nav_active": False,
@@ -91,6 +92,7 @@ def hub_sidebar(request: HttpRequest) -> dict[str, Any]:
     tools_page_title = _tools_page_title(request, member)
     version_card = sees_spotlight(member)
     tours_nav = _tours_nav(request, member)
+    social_nav = _social_nav(request)
     catalog_active = _classes_catalog_active_class(request, admin_nav_active, teach_nav)
     manage_bookings_nav = _manage_bookings_nav(request)
     return {
@@ -107,6 +109,7 @@ def hub_sidebar(request: HttpRequest) -> dict[str, Any]:
         "can_create_classes": member is not None and member.can_create_classes,
         "teach_nav": teach_nav,
         "tours_nav": tours_nav,
+        "social_nav": social_nav,
         "manage_bookings_nav": manage_bookings_nav,
         "tools_nav_active": admin_nav_active,
         "classes_admin_nav_active": admin_nav_active,
@@ -128,6 +131,7 @@ def hub_sidebar(request: HttpRequest) -> dict[str, Any]:
             teach_nav=teach_nav,
             catalog_active=catalog_active,
             tours_nav=tours_nav,
+            social_nav=social_nav,
             manage_bookings_nav=manage_bookings_nav,
         ),
     }
@@ -172,6 +176,7 @@ def _sidebar_main_nav(
     teach_nav: dict[str, Any] | None,
     catalog_active: str,
     tours_nav: dict[str, Any] | None,
+    social_nav: dict[str, Any] | None,
     manage_bookings_nav: dict[str, Any] | None,
 ) -> list[SidebarEntry]:
     """The sidebar's main group in alphabetical order by visible label, ignoring case (#1286, Felix).
@@ -219,6 +224,8 @@ def _sidebar_main_nav(
         entries.append(SidebarEntry(label=teach_nav["label"], template="hub/partials/_sidebar_teach_link.html"))
     if tours_nav is not None:
         entries.append(SidebarEntry(label="Tours", template="hub/partials/_sidebar_tours_link.html"))
+    if social_nav is not None:
+        entries.append(SidebarEntry(label="Social Media", template="hub/partials/_sidebar_social_link.html"))
     if manage_bookings_nav is not None:
         entries.append(
             SidebarEntry(label="Manage Bookings", template="hub/partials/_sidebar_manage_bookings_link.html")
@@ -377,6 +384,23 @@ def _tours_nav(request: HttpRequest, member: Member | None) -> dict[str, Any] | 
         return None
     is_active = request.path.startswith("/facility-tours/")
     return {"url": reverse("tours:upcoming"), "active_class": "active" if is_active else ""}
+
+
+def _social_nav(request: HttpRequest) -> dict[str, Any] | None:
+    """The sidebar's Social Media entry (#1457), or ``None`` for anyone who may not submit content. No query.
+
+    The rule is the Submit Content page's own (``hub.view_as.has_social_submit_access``): every active
+    member, and an admin by the actual role whatever their member status. Lights on every
+    ``/social-media/`` path.
+    """
+    from django.urls import reverse
+
+    from hub.view_as import has_social_submit_access
+
+    if not has_social_submit_access(request):
+        return None
+    is_active = request.path.startswith("/social-media/")
+    return {"url": reverse("social:submit"), "active_class": "active" if is_active else ""}
 
 
 def _manage_bookings_nav(request: HttpRequest) -> dict[str, Any] | None:

@@ -168,6 +168,7 @@ def describe_the_sidebar_order():
             "My Tab",
             "Orientations",
             "Reservations",
+            "Social Media",
             "Spaces",
             "Tours",
         ]
@@ -184,6 +185,7 @@ def describe_the_sidebar_order():
             "My Tab",
             "Orientations",
             "Reservations",
+            "Social Media",
             "Spaces",
             "Tours",
         ]

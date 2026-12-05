@@ -2289,6 +2289,8 @@ class SiteActivity(models.Model):
         # An admin moved a member feature between On, Coming soon and Hidden on Manage Features,
         # one row per feature, so "who hid it" outlives the switch's own updated_by stamp.
         FEATURE_SWITCHED = "feature_switched", "Feature switched"
+        # A member's content reached the Social Media tab's inbox (#1457): logged once its last file arrived.
+        SOCIAL_SUBMITTED = "social_submitted", "Submitted social media content"
 
     actor = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -2592,6 +2594,7 @@ SITE_ACTIVITY_CATEGORIES: dict[str, tuple[str, tuple[SiteActivity.Kind, ...]]] =
             _Kind.WIKI_PAGE_REVERTED,
         ),
     ),
+    "social": ("Social media", (_Kind.SOCIAL_SUBMITTED,)),
 }
 
 # The kinds that also post one line to Site Settings' Activity log webhook (#1330), the

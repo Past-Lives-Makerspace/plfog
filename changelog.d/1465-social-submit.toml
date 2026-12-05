@@ -1,0 +1,21 @@
+bump = "minor"
+audience = ["members"]
+date = "2026-12-04"
+title = "Send photos and videos for Past Lives' Instagram"
+feature = "social.submit"
+guidance = "shots"
+changes = [
+  "Social Media in the sidebar opens Submit Content. Any active member can send photos and videos for Past Lives' Instagram, with a caption and the handles to tag.",
+  "Counts under the caption show how close you are to Instagram's limits on characters, hashtags and @ tags as you type.",
+  "A live preview shows your post the way it will look on Instagram, and you drag the photo tiles to set their order.",
+  "Until uploads are switched on, the page says submissions open soon.",
+]
+
+[[shots]]
+caption = "Press Social Media in the sidebar to open Submit Content."
+
+[[shots]]
+caption = "Write a caption, add the handles to tag and choose your photos and videos. The counts under the caption keep you inside Instagram's limits."
+
+[[shots]]
+caption = "Press Submit and keep the page open until it says Thank You!"

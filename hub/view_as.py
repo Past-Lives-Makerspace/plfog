@@ -489,6 +489,44 @@ def give_tours_access_required(view_func: _ViewFunc) -> _ViewFunc:
     return login_required(wrapper)  # type: ignore[return-value]
 
 
+def social_submit_access_required(view_func: _ViewFunc) -> _ViewFunc:
+    """Decorator gating Submit Content on the Social Media tab (#1457): every active member, and admins.
+
+    The test is :func:`has_social_submit_access`; anyone else gets a 403.
+    """
+    from functools import wraps
+    from typing import Any
+
+    from django.contrib.auth.decorators import login_required
+    from django.http import HttpResponseForbidden
+
+    @wraps(view_func)
+    def wrapper(request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponseBase:
+        if has_social_submit_access(request):
+            return view_func(request, *args, **kwargs)
+        return HttpResponseForbidden("Submit Content is for active members.")
+
+    return login_required(wrapper)  # type: ignore[return-value]
+
+
+def has_social_submit_access(request: "HttpRequest") -> bool:
+    """True when the user may send content to the Social Media tab (#1457).
+
+    Every active member may; an admin (the actual role, as the Tours entry reads it) may whatever
+    their member status says. An account with no member record may not, because a submission
+    belongs to a member.
+    """
+    from membership.models import Member
+
+    member = getattr(request.user, "member", None)
+    if member is None:
+        return False
+    view_as = getattr(request, "view_as", None)
+    if view_as is not None and view_as.has_actual(ROLE_ADMIN):
+        return True
+    return bool(member.status == Member.Status.ACTIVE)
+
+
 def has_tour_guide_access(request: "HttpRequest") -> bool:
     """True when the user may open the Tours page: fog-admin (actual) or ``TOUR_GUIDE`` holder.
 
