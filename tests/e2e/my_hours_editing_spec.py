@@ -155,6 +155,52 @@ def describe_my_hours_editing():
         assert not row.locator(".pl-field-error").count()
         _capture_1419(page, block)
 
+    def it_saves_any_orientation_beside_another_guilds_fixed_times(live_server, page, login_via_code):
+        """Feedback #53 (#1489): Printmaking on Any orientation shares a set with Ceramics' Fixed start times."""
+        robin = _robin()
+        ceramics = GuildFactory(name="Ceramics Guild", guild_lead=robin)
+        printing = GuildFactory(name="Printmaking Guild", guild_lead=robin)
+        for guild, name in ((ceramics, "Wheel Throwing"), (printing, "Complete Beginner to Printmaking")):
+            GuildOrientationSettingsFactory(guild=guild)
+            OrientationTypeFactory(guild=guild, name=name)
+        login_via_code(EMAIL)
+        page.set_viewport_size(DESKTOP)
+        page.goto(f"{live_server.url}{reverse('hours:my_hours')}")
+        page.locator("[data-hours-add]").click()
+        row = page.locator("[data-hours-weekly] [data-hours-set]").first
+        row.locator("[data-hours-set-body]").wait_for(state="visible")
+        row.locator('select[name="weekly-0-weekday"]').select_option("2")
+        row.locator('select[name="weekly-0-start_time"]').select_option("12:00")
+        before = _saves(page)
+        row.locator('select[name="weekly-0-end_time"]').select_option("18:00")
+        _saved_past(page, before + 1)
+
+        block = row.locator(f'[data-hours-kind="guild-{printing.pk}"]')
+        before = _saves(page)
+        block.locator(f'select[name="weekly-0-guild-{printing.pk}-orientation_type"]').select_option("")
+        _saved_past(page, before + 1)
+        assert not row.locator(".pl-field-error").count()
+        window = OrientationAvailability.objects.get(guild=printing)
+        fixed = OrientationAvailability.objects.get(guild=ceramics)
+        assert (window.is_open, window.orientation_type, window.is_active) == (True, None, True)
+        assert (fixed.is_open, fixed.is_active) == (False, True) and window.hours == fixed.hours
+        folder = os.environ.get("CAPTURE_1489_DIR")
+        if folder:
+            Path(folder).mkdir(parents=True, exist_ok=True)
+            page.set_viewport_size({"width": DESKTOP["width"], "height": 1600})
+            page.reload()
+            saved = page.locator("[data-hours-weekly] [data-hours-set]").first
+            saved.locator("[data-hours-set-edit]").click()
+            saved.locator("[data-hours-set-body]").wait_for(state="visible")
+            for theme in ("dark", "light"):
+                page.evaluate(
+                    "(t) => t === 'light' ? document.documentElement.setAttribute('data-theme', 'light')"
+                    " : document.documentElement.removeAttribute('data-theme')",
+                    theme,
+                )
+                page.wait_for_timeout(400)
+                saved.screenshot(path=str(Path(folder) / f"1489-shared-hours-{theme}.png"))
+
     def it_opens_a_set_as_the_mockup_draws_it(live_server, page, login_via_code, settings):
         settings.GOOGLE_OAUTH_CLIENT_ID = "client-id"
         settings.GOOGLE_OAUTH_CLIENT_SECRET = "client-secret"

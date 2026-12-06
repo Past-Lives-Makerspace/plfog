@@ -1,0 +1,11 @@
+bump = "minor"
+date = "2026-12-06"
+audience = ["orientors", "guild-leads"]
+feature = "hours.my-hours"
+guidance = "link"
+title = "Any orientation can share your hours with your other guilds"
+changes = [
+  "On My Hours, one set of hours can now offer Any time in the window for one guild beside another guild's fixed start times, another window, or Tours. It used to refuse to save.",
+  "Once someone books a time inside those hours, that time is held for you and disappears from everything else on them, so you are never booked twice.",
+]
+requests = [53]

@@ -5,7 +5,7 @@ set follows them (``hours.follow``). :class:`HoursEdit` is one edit of one set, 
 time once (``TimeKey``), whether it is open to Tours and with what tour length and seats, and each
 orientation it is open to with that row's own settings. :meth:`HoursEdit.problems` checks it the
 way the old editors check their rows (each row's own ``clean``, a guide's tour rows never
-overlapping, an open window sharing its hours with nothing); :meth:`HoursEdit.save` writes it
+overlapping; orientations, an open window among them, share a set freely, #1489); :meth:`HoursEdit.save` writes it
 through the services those editors use, so slots and windows regenerate as they always have: a
 restyled orientation retires its old shape first, an orientation ticked off is paused (its open
 times retired, booked slots stay, its settings kept for when it is ticked on again: the old editors'
@@ -35,8 +35,6 @@ if TYPE_CHECKING:
     from membership.models import Member
 
 TOURS = "tours"
-#: The rule an open window keeps (#532); the refusal goes on to name the way out (#1354).
-OPEN_ALONE = "Any time in the window needs these hours to itself."
 #: Where a problem with the set's own time lands, apart from any one kind.
 TIME = "time"
 #: Fields of a kind row that are the set's time: an error on one of them is the time's.
@@ -235,21 +233,13 @@ class HoursEdit:
                 add(TOURS, None, f"These hours overlap your tours {_when(other)}. You give one tour at a time.")
 
     def _check_orientations(self, on: list[OrientationOffer], add: Any) -> None:
-        # Every saved row of this set is checked as posted, not as stored: one ticked off in this
-        # edit is still active in the database until save() pauses it, and must not clash (#1354).
-        siblings = frozenset(offer.rule.pk for offer in self.orientations if offer.rule is not None)
+        # Kinds share a set freely, an open window too (#1489): the busy rule (hours.busy) holds the
+        # person's time once anything in the set is booked, so nothing here compares them.
         self._built = []
         for offer in on:
             rule = self._rule_built(offer)
-            rule.overlap_skip_pks = siblings
             self._check_row(rule, offer.key, add, exclude=["hours", "orienter", "guild", "location"])
             self._built.append((offer, rule))
-        if len(on) > 1:
-            first_open = next((offer for offer, rule in self._built if rule.is_open), None)
-            if first_open is not None:
-                # Said once, on the first window, naming what to untick (#1354).
-                others = and_list(list(dict.fromkeys(o.owner.label for o in on if o is not first_open)))
-                add(first_open.key, "booking_style", f"{OPEN_ALONE} Untick {others} here, or pick Fixed start times.")
 
     def _check_time(self, add: Any) -> None:
         key = self.key

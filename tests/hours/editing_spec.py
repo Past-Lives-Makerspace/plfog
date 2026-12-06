@@ -309,19 +309,33 @@ def describe_every_week():
         assert response.status_code == 422
         assert json.loads(response.content)["errors"]["weekly-0-end_time"] == ["Until must be after From."]
 
+    def it_saves_any_orientation_beside_another_guilds_fixed_times():
+        # #1489, Feedback #53: the window shares the set with Clay's Fixed start times and Tours.
+        person, guild = _orientor()
+        second = GuildFactory(name="Clay Guild", guild_lead=person)
+        GuildOrientationSettingsFactory(guild=second)
+        wheel = OrientationTypeFactory(guild=second, name="Wheel Intro")
+        row = _new(
+            person, weekday="1", start_time="10:00", end_time="12:00", **{f"guild-{guild.pk}-orientation_type": ""}
+        )
+        response = _autosave(signed_in(person), _post(person, [row]))
+        body = json.loads(response.content)
+        assert response.status_code == 200 and body["saved"] is True and not body.get("errors")
+        window = OrientationAvailability.objects.get(guild=guild)
+        fixed = OrientationAvailability.objects.get(guild=second)
+        assert (window.is_open, window.orientation_type) == (True, None)
+        assert (fixed.is_open, fixed.orientation_type) == (False, wheel)
+        assert window.hours == fixed.hours == TourHours.objects.get().hours
+        assert b"needs these hours to itself" not in response.content
+
     def it_puts_a_kinds_problem_in_its_block():
         person, guild = _orientor()
         second = GuildFactory(name="Clay Guild", guild_lead=person)
         GuildOrientationSettingsFactory(guild=second)
         OrientationTypeFactory(guild=second, name="Wheel Intro")
-        row = _new(
-            person, weekday="1", start_time="10:00", end_time="12:00", **{f"guild-{guild.pk}-orientation_type": ""}
-        )
+        row = _new(person, weekday="1", start_time="10:00", end_time="12:00", **{f"guild-{guild.pk}-seats": "0"})
         errors = json.loads(_autosave(signed_in(person), _post(person, [row])).content)["errors"]
-        assert errors[f"weekly-0-guild-{guild.pk}-booking_style"] == [
-            "Any time in the window needs these hours to itself. Untick Clay Guild orientations here, "
-            "or pick Fixed start times."
-        ]
+        assert list(errors) == [f"weekly-0-guild-{guild.pk}-seats"]
         tours = _new(
             person,
             weekday="1",

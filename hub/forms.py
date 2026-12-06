@@ -3585,17 +3585,15 @@ class OrientationAvailabilityForm(forms.ModelForm):
         equipment: Equipment | None = None,
         orienter: Member | None = None,
         allow_open: bool = False,
-        sibling_pks: frozenset[int] = frozenset(),
         **kwargs: Any,
     ) -> None:
         super().__init__(*args, **kwargs)
         self.allow_open = allow_open
-        self.instance.overlap_skip_pks = sibling_pks
         if guild is None and equipment is None and self.instance is not None and self.instance.guild_id is not None:
             guild = self.instance.guild
         if orienter is not None and self.instance is not None and self.instance.orienter_id is None:
             # Stamp the scope's person BEFORE validation: the model's clean reads orienter_id
-            # for the open row rules and the one person one calendar overlap check (#532).
+            # for the open row rules (#532).
             self.instance.orienter = orienter
         type_field = cast(forms.ModelChoiceField, self.fields["orientation_type"])
         # A fixed row needs its type; an open row may say Any orientation, a NULL type (#532).
@@ -3671,29 +3669,7 @@ class OrientationAvailabilityForm(forms.ModelForm):
 
 
 class _OrientationAvailabilityBaseFormSet(forms.BaseInlineFormSet):
-    """One person's hours, saved together: the overlap rule runs on what was submitted (#532).
-
-    Each row's own check skips the rows this save resubmits, since their stored hours are
-    about to be replaced (a row deleted or moved here must not block another), and
-    :meth:`clean` then compares the submitted rows with each other, which the database
-    check cannot see before save.
-    """
-
-    def get_form_kwargs(self, index: int | None) -> dict[str, Any]:
-        kwargs = super().get_form_kwargs(index)
-        kwargs["sibling_pks"] = self._submitted_pks()
-        return kwargs
-
-    def _submitted_pks(self) -> frozenset[int]:
-        """The stored rows this POST carries. A row left out of the POST keeps its stored hours, so it stays checked."""
-        if not self.is_bound:
-            return frozenset()
-        posted = {
-            int(raw)
-            for index in range(self.initial_form_count())
-            if (raw := str(self.data.get(f"{self.add_prefix(index)}-id", ""))).isdigit()
-        }
-        return frozenset(row.pk for row in self.get_queryset() if row.pk in posted)
+    """One person's hours, saved together: :meth:`clean` compares the submitted rows with each other (#532)."""
 
     def clean(self) -> None:
         super().clean()
