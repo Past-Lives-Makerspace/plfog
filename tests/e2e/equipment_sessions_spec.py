@@ -21,7 +21,8 @@ from django.urls import reverse
 from django.utils import timezone
 from playwright.sync_api import expect
 
-from membership.models import Equipment, EquipmentCredit, EquipmentReservation, Member
+from billing.models import Credit
+from membership.models import Equipment, EquipmentReservation, Member
 from tests.e2e.guidance import FRAMES, shoot
 from tests.membership.factories import (
     EquipmentFactory,
@@ -122,4 +123,4 @@ def describe_machine_sessions():
         booking.refresh_from_db()
         assert booking.session_stopped_at is not None
         assert booking.status == EquipmentReservation.Status.CONFIRMED
-        assert EquipmentCredit.objects.balance_for(member, laser) >= 360
+        assert Credit.objects.balance_for(member, laser) >= 360

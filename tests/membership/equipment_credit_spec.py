@@ -23,9 +23,9 @@ from core.events.registry import Channel, ChannelDefault, Recipients, get_event
 from core.events.rendering import render_text
 from core.models import Notification
 from membership import equipment as equipment_service
+from billing.models import Credit
 from membership.models import (
     Equipment,
-    EquipmentCredit,
     EquipmentError,
     EquipmentReservation,
     Member,
@@ -79,14 +79,14 @@ def _manager(equipment: Equipment, username: str = "sprocketta") -> Member:
     return manager
 
 
-def _give(equipment: Equipment, member: Member, minutes: int, **kwargs) -> EquipmentCredit:
-    return EquipmentCredit.objects.create(
-        equipment=equipment, member=member, minutes=minutes, kind=EquipmentCredit.Kind.GRANTED, **kwargs
+def _give(equipment: Equipment, member: Member, minutes: int, **kwargs) -> Credit:
+    return Credit.objects.create(
+        unit=Credit.Unit.HOURS, equipment=equipment, member=member, amount=minutes, kind=Credit.Kind.GRANTED, **kwargs
     )
 
 
 def _balance(member: Member, equipment: Equipment) -> int:
-    return EquipmentCredit.objects.balance_for(member, equipment)
+    return Credit.objects.balance_for(member, equipment)
 
 
 def _started(equipment: Equipment, member: Member, *, hours: int = 8, **kwargs) -> EquipmentReservation:
@@ -105,7 +105,9 @@ def describe_the_ledger():
         assert _balance(member, router) == 0
         _give(router, member, 120)
         _give(router, member, 90)
-        EquipmentCredit.objects.create(equipment=router, member=member, minutes=-60, kind=EquipmentCredit.Kind.SPENT)
+        Credit.objects.create(
+            unit=Credit.Unit.HOURS, equipment=router, member=member, amount=-60, kind=Credit.Kind.SPENT
+        )
         _give(lathe, member, 600)
         _give(router, _member("othermoss"), 300)
         assert _balance(member, router) == 150
@@ -121,14 +123,16 @@ def describe_the_ledger():
         spent_out = _member("spentout")
         _give(router, zed, 60, note="First")
         _give(router, zed, 60, note="Cabinet project")
-        EquipmentCredit.objects.create(equipment=router, member=zed, minutes=30, kind=EquipmentCredit.Kind.RESTORED)
+        Credit.objects.create(
+            unit=Credit.Unit.HOURS, equipment=router, member=zed, amount=30, kind=Credit.Kind.RESTORED
+        )
         _give(router, abel, 30)
         _give(router, spent_out, 60)
-        EquipmentCredit.objects.create(
-            equipment=router, member=spent_out, minutes=-60, kind=EquipmentCredit.Kind.TAKEN_BACK
+        Credit.objects.create(
+            unit=Credit.Unit.HOURS, equipment=router, member=spent_out, amount=-60, kind=Credit.Kind.TAKEN_BACK
         )
 
-        holders = EquipmentCredit.objects.holders(router)
+        holders = Credit.objects.holders(router)
 
         assert [(h.member, h.minutes, h.note, h.hours_label) for h in holders] == [
             (abel, 30, "", "0.5h"),
@@ -141,7 +145,7 @@ def describe_the_ledger():
         for index in range(3):
             _give(router, _member(f"holder{index}"), 60)
         with django_assert_num_queries(2):
-            EquipmentCredit.objects.holders(router)
+            Credit.objects.holders(router)
 
     def it_writes_short_hours_and_a_readable_line():
         assert credit_hours_short(120) == "2h"
@@ -182,7 +186,7 @@ def describe_grant_credit():
 
         credit = equipment_service.grant_credit(router, member, manager, 120, note="  Storage cabinet  ")
 
-        assert credit.kind == EquipmentCredit.Kind.GRANTED
+        assert credit.kind == Credit.Kind.GRANTED
         assert credit.granted_by == manager
         assert credit.note == "Storage cabinet"
         assert credit.reservation is None
@@ -216,7 +220,7 @@ def describe_grant_credit():
         free = EquipmentFactory(name="Free Saw")
         with pytest.raises(EquipmentError, match=r"^Credit is only for items that charge by the hour\.$"):
             equipment_service.grant_credit(free, member, _manager(free, "freekeeper"), 60)
-        assert not EquipmentCredit.objects.exists()
+        assert not Credit.objects.exists()
 
     @pytest.mark.parametrize("minutes", [0, 45, -60, 6030])
     def it_refuses_minutes_off_the_half_hour_grid_or_out_of_range(minutes):
@@ -245,10 +249,10 @@ def describe_credit_unused_time():
 
         credit = equipment_service.grant_credit(router, _member("ignored"), manager, 120, reservation=booking)
 
-        assert credit.kind == EquipmentCredit.Kind.UNUSED
+        assert credit.kind == Credit.Kind.UNUSED
         assert credit.reservation == booking
         assert credit.member == member
-        assert EquipmentCredit.objects.credited_on(booking) == 120
+        assert Credit.objects.credited_on(booking) == 120
 
     def it_never_credits_past_the_bookings_length():
         router = _hourly()
@@ -298,8 +302,8 @@ def describe_take_back_credit():
         assert equipment_service.take_back_credit(router, member, manager) == 150
 
         assert _balance(member, router) == 0
-        line = EquipmentCredit.objects.filter(kind=EquipmentCredit.Kind.TAKEN_BACK).get()
-        assert (line.minutes, line.granted_by) == (-150, manager)
+        line = Credit.objects.filter(kind=Credit.Kind.TAKEN_BACK).get()
+        assert (line.amount, line.granted_by) == (-150, manager)
         assert mail.outbox == []
 
     def it_refuses_when_there_is_nothing_to_take_back_or_the_actor_does_not_manage():
@@ -326,8 +330,8 @@ def describe_spending_on_the_free_road():
         assert booking.credit_minutes == 240
         assert booking.amount_paid_cents == 0
         assert _balance(member, router) == 0
-        spent = EquipmentCredit.objects.get(kind=EquipmentCredit.Kind.SPENT)
-        assert (spent.minutes, spent.reservation) == (-240, booking)
+        spent = Credit.objects.get(kind=Credit.Kind.SPENT)
+        assert (spent.amount, spent.reservation) == (-240, booking)
         assert any("Reserved" in m.subject or "reservation" in m.subject.lower() for m in mail.outbox)
 
     def it_waits_for_approval_when_the_item_needs_it():
@@ -412,7 +416,7 @@ def describe_spending_on_the_checkout_road():
         assert equipment_service.release_hold_if_unpaid(hold) == "released"
 
         assert not EquipmentReservation.objects.exists()
-        assert not EquipmentCredit.objects.filter(kind=EquipmentCredit.Kind.SPENT).exists()
+        assert not Credit.objects.filter(kind=Credit.Kind.SPENT).exists()
         assert _balance(member, router) == 120
 
     def it_keeps_the_spend_when_the_hold_is_paid():
@@ -445,8 +449,13 @@ def describe_giving_it_back():
             **kwargs,
         )
         _give(router, member, 120)
-        EquipmentCredit.objects.create(
-            equipment=router, member=member, minutes=-120, kind=EquipmentCredit.Kind.SPENT, reservation=booking
+        Credit.objects.create(
+            unit=Credit.Unit.HOURS,
+            equipment=router,
+            member=member,
+            amount=-120,
+            kind=Credit.Kind.SPENT,
+            reservation=booking,
         )
         return booking
 
@@ -459,8 +468,8 @@ def describe_giving_it_back():
         booking.cancel(member)
 
         assert _balance(member, router) == 120
-        restored = EquipmentCredit.objects.get(kind=EquipmentCredit.Kind.RESTORED)
-        assert (restored.minutes, restored.reservation) == (120, booking)
+        restored = Credit.objects.get(kind=Credit.Kind.RESTORED)
+        assert (restored.amount, restored.reservation) == (120, booking)
         assert mock_refund.call_args.kwargs["amount_cents"] == 15000
         assert booking.refund_outcome == "refunded"
 
@@ -500,13 +509,13 @@ def describe_giving_it_back():
         with pytest.raises(EquipmentError):
             stale.cancel(member)
         assert _balance(member, router) == 240
-        assert EquipmentCredit.objects.filter(kind=EquipmentCredit.Kind.RESTORED).count() == 1
+        assert Credit.objects.filter(kind=Credit.Kind.RESTORED).count() == 1
 
     def it_restores_nothing_for_a_booking_that_used_no_credit():
         router = _hourly()
         booking = EquipmentReservationFactory(equipment=router, starts_at=timezone.now() + timedelta(days=3))
         booking.cancel(booking.member)
-        assert not EquipmentCredit.objects.exists()
+        assert not Credit.objects.exists()
 
 
 def describe_the_credit_email_event():
@@ -572,8 +581,13 @@ def describe_review_round_one():
         router = _hourly(requires_approval=True)
         manager = _manager(router)
         booking = EquipmentReservationFactory(equipment=router, status=EquipmentReservation.Status.PENDING_APPROVAL)
-        EquipmentCredit.objects.create(
-            equipment=router, member=booking.member, minutes=60, kind=EquipmentCredit.Kind.UNUSED, reservation=booking
+        Credit.objects.create(
+            unit=Credit.Unit.HOURS,
+            equipment=router,
+            member=booking.member,
+            amount=60,
+            kind=Credit.Kind.UNUSED,
+            reservation=booking,
         )
         with pytest.raises(EquipmentError, match="already credited"):
             booking.decline(manager, reason="No")
@@ -588,7 +602,7 @@ def describe_review_round_one():
         equipment_service.grant_credit(router, booking.member, manager, 120, reservation=booking)
         with pytest.raises(EquipmentError, match="already credited"):
             equipment_service.grant_credit(router, booking.member, manager, 30, reservation=booking)
-        assert EquipmentCredit.objects.credited_on(booking) == 480
+        assert Credit.objects.credited_on(booking) == 480
 
     def it_only_ever_deletes_an_unpaid_hold_so_other_ledger_rows_survive():
         router = _hourly()
@@ -597,7 +611,7 @@ def describe_review_round_one():
         booking = equipment_service.reserve(router, member, _at(_day(), 9), 240, credit_expected=240)
         equipment_service._delete_hold(booking, expire_session=False)
         assert EquipmentReservation.objects.filter(pk=booking.pk).exists()
-        assert EquipmentCredit.objects.filter(reservation=booking, kind=EquipmentCredit.Kind.SPENT).exists()
+        assert Credit.objects.filter(reservation=booking, kind=Credit.Kind.SPENT).exists()
         assert _balance(member, router) == 0
 
 
@@ -630,7 +644,7 @@ def describe_review_round_two():
         # Credit Unused Time re-reads the booking under the Equipment lock the cancel also took.
         with pytest.raises(EquipmentError, match="Only a confirmed reservation"):
             equipment_service.grant_credit(router, stale.member, manager, 60, reservation=stale)
-        assert not EquipmentCredit.objects.exists()
+        assert not Credit.objects.exists()
 
     def it_refuses_a_cancel_from_a_copy_read_before_the_credit_was_given():
         router = _hourly()

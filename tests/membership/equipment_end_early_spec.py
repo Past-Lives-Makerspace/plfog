@@ -21,7 +21,8 @@ from django.urls import reverse
 from django.utils import timezone
 
 from membership import equipment as equipment_service
-from membership.models import Equipment, EquipmentCredit, EquipmentError, EquipmentReservation, Member
+from billing.models import Credit
+from membership.models import Equipment, EquipmentError, EquipmentReservation, Member
 from tests.membership.factories import (
     EquipmentFactory,
     EquipmentReservationFactory,
@@ -64,7 +65,7 @@ def _booking(router: Equipment, member: Member, **kwargs: Any) -> EquipmentReser
 
 
 def _balance(member: Member, router: Equipment) -> int:
-    return EquipmentCredit.objects.balance_for(member, router)
+    return Credit.objects.balance_for(member, router)
 
 
 def describe_the_rounding():
@@ -81,9 +82,9 @@ def describe_the_rounding():
         booking.refresh_from_db()
         assert booking.ends_at == _at(10)
         assert (booking.status, booking.amount_paid_cents) == (EquipmentReservation.Status.CONFIRMED, 20000)
-        line = EquipmentCredit.objects.get()
-        assert (line.kind, line.minutes, line.reservation, line.member) == (
-            EquipmentCredit.Kind.ENDED_EARLY,
+        line = Credit.objects.get()
+        assert (line.kind, line.amount, line.reservation, line.member) == (
+            Credit.Kind.ENDED_EARLY,
             360,
             booking,
             member,
@@ -172,7 +173,7 @@ def describe_the_gates():
             booking.end_early(actor, now=now)
         booking.refresh_from_db()
         assert booking.ends_at == _at(16)
-        assert not EquipmentCredit.objects.exists()
+        assert not Credit.objects.exists()
 
     def it_offers_end_early_only_on_a_row_that_would_take_it():
         router = _router()
@@ -217,7 +218,7 @@ def describe_with_credit_unused_time():
         minutes = booking.end_early(member)
         assert minutes == 480
         booking.refresh_from_db()
-        assert EquipmentCredit.objects.credited_on(booking) == minutes
+        assert Credit.objects.credited_on(booking) == minutes
         with pytest.raises(EquipmentError, match="already credited"):
             equipment_service.grant_credit(router, member, manager, 30, reservation=booking)
         with pytest.raises(EquipmentError, match="already credited, so it can't be cancelled"):
@@ -358,7 +359,7 @@ def describe_the_schedule_button():
             )
         response = client.post(_end_url(booking), {}, HTTP_HX_REQUEST="true")
         assert json.loads(response["HX-Trigger"])["showToast"]["type"] == "error"
-        assert not EquipmentCredit.objects.exists()
+        assert not Credit.objects.exists()
 
     def it_refuses_a_memberless_account(client: Client):
         router = _router()
