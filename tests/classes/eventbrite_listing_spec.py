@@ -1510,7 +1510,7 @@ def describe_the_rules_on_the_pages():
 
         assert section.index('name="eventbrite_enabled"') < section.index("data-eventbrite-rules>")
         assert "data-eventbrite-rules>Eventbrite takes down listings that send buyers anywhere else." in section
-        assert "ebOn: false" in section
+        assert "ebOn: true" in section  # a new class starts ticked (Morlock, 2026-12-05); untick hides the rest
         details = section.split("data-eventbrite-details", 1)[1]
         assert details.startswith(' x-show="ebOn" x-cloak>')
         assert 'name="eventbrite_fee_payer"' in details
