@@ -20988,13 +20988,14 @@ class EquipmentReservationQuerySet(models.QuerySet["EquipmentReservation"]):
         from billing.models import Credit
 
         credited = (
-            Credit.objects.filter(reservation=OuterRef("pk"), kind__in=Credit.UNUSED_KINDS)
+            Credit.objects.hours()
+            .filter(reservation=OuterRef("pk"), kind__in=Credit.UNUSED_KINDS)
             .order_by()
             .values("reservation")
             .annotate(total=Sum("amount"))
             .values("total")
         )
-        ended_early = Credit.objects.filter(reservation=OuterRef("pk"), kind=Credit.Kind.ENDED_EARLY)
+        ended_early = Credit.objects.hours().filter(reservation=OuterRef("pk"), kind=Credit.Kind.ENDED_EARLY)
         return self.annotate(
             credited_minutes_total=Coalesce(Subquery(credited), 0), has_ended_early=Exists(ended_early)
         )

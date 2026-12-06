@@ -6,7 +6,7 @@ import pytest
 from django.db import IntegrityError, transaction
 
 from billing.models import Credit
-from membership.models import Equipment, Member
+from membership.models import Equipment, EquipmentReservation, Member
 from tests.membership.factories import EquipmentFactory, EquipmentReservationFactory, MemberFactory
 
 pytestmark = pytest.mark.django_db
@@ -64,7 +64,10 @@ def describe_balances_never_mix_units():
         booking = EquipmentReservationFactory(equipment=router, member=member)
         _dollars(member, 3000, kind=Credit.Kind.UNUSED, reservation=booking)
         _hours(router, member, 30, kind=Credit.Kind.UNUSED, reservation=booking)
+        _dollars(member, 3000, kind=Credit.Kind.ENDED_EARLY, reservation=booking)
         assert Credit.objects.credited_on(booking) == 30
+        row = EquipmentReservation.objects.with_credited_unused().get(pk=booking.pk)
+        assert (row.credited_unused_minutes, row.has_ended_early) == (30, False)
 
     def it_leaves_a_member_with_only_dollars_off_who_has_credit():
         router = EquipmentFactory()

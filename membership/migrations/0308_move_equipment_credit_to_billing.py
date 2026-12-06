@@ -5,12 +5,14 @@ hours line (production held none on 2026-12-06, so it is a safety net) and only 
 old table. The reverse recreates the table and copies the hours lines back.
 """
 
+from django.apps.registry import Apps
 from django.db import migrations
+from django.db.backends.base.schema import BaseDatabaseSchemaEditor
 
 _SHARED_FIELDS = ("equipment_id", "member_id", "kind", "reservation_id", "granted_by_id", "note")
 
 
-def copy_to_credit(apps, schema_editor):
+def copy_to_credit(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
     """Write one hours ``billing.Credit`` line per EquipmentCredit row, keeping its time."""
     EquipmentCredit = apps.get_model("membership", "EquipmentCredit")
     Credit = apps.get_model("billing", "Credit")
@@ -22,7 +24,7 @@ def copy_to_credit(apps, schema_editor):
         Credit.objects.filter(pk=new.pk).update(created_at=old.created_at)
 
 
-def copy_back(apps, schema_editor):
+def copy_back(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
     """Move each hours ``billing.Credit`` line back to an EquipmentCredit row; dollar lines have no old home.
 
     The moved lines leave the ledger, so applying this migration again copies them once, not twice.

@@ -1044,7 +1044,7 @@ def _ensure_creditable_reservation(reservation: EquipmentReservation, equipment:
     if reservation.starts_at > timezone.now():
         raise EquipmentError("This reservation hasn't started yet.")
     # The member already ended it early (#787): its unused time is credited, and its length is now what they used.
-    if Credit.objects.filter(reservation=reservation, kind=Credit.Kind.ENDED_EARLY).exists():
+    if Credit.objects.hours().filter(reservation=reservation, kind=Credit.Kind.ENDED_EARLY).exists():
         raise EquipmentError("The member ended this reservation early, so its unused time is already credited.")
     left = reservation.duration_minutes - Credit.objects.credited_on(reservation)
     if minutes > left:
