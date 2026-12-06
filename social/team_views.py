@@ -685,3 +685,97 @@ def decline_change(request: HttpRequest, pk: int) -> HttpResponse:
     else:
         messages.success(request, "Change declined. The post stays as it was.")
     return _back(request, here)
+
+
+# -- The Newsletter tab ---------------------------------------------------------------------------------
+
+
+def _newsletter_month(request: HttpRequest) -> datetime.date:
+    """``?month=2027-01``, else the month the next newsletter is for: next month once this one's is sent."""
+    from social.models import Newsletter
+
+    raw = request.GET.get("month", "")
+    try:
+        year, month = (int(part) for part in raw.split("-"))
+        return datetime.date(year, month, 1)
+    except ValueError:
+        this = timezone.localdate().replace(day=1)
+        sent = Newsletter.objects.filter(month=this, status=Newsletter.Status.SENT).exists()
+        return (this + datetime.timedelta(days=32)).replace(day=1) if sent else this
+
+
+@social_manager_required
+def newsletter(request: HttpRequest) -> HttpResponse:
+    """The Newsletter tab (Morlock, 2026-12-05): the month's class newsletter as it will arrive, drawn from the
+    month's classes; Send Me a Test, then Send to the List once a test of this exact version went out."""
+    from social.models import Newsletter
+
+    month = _newsletter_month(request)
+    letter, _ = Newsletter.objects.get_or_create(month=month)
+    months = [
+        (month - datetime.timedelta(days=1)).replace(day=1),
+        month,
+        (month + datetime.timedelta(days=32)).replace(day=1),
+    ]
+    return render(
+        request,
+        "social/newsletter.html",
+        {**social_tabs(request, "newsletter"), "letter": letter, "months": months},
+    )
+
+
+def _to_newsletter(letter: Any) -> HttpResponse:
+    return redirect(f"{reverse('social:newsletter')}?month={letter.month:%Y-%m}")
+
+
+@require_POST
+@social_manager_required
+def newsletter_rebuild(request: HttpRequest, pk: int) -> HttpResponse:
+    """Redraw the month's newsletter from its classes now, rather than at the next class change."""
+    from social.models import Newsletter
+    from social.newsletter import build
+
+    letter = get_object_or_404(Newsletter, pk=pk)
+    outcome = build(letter.month.year, letter.month.month)
+    messages.success(
+        request, "Rebuilt from this month's classes." if outcome == "built" else f"Nothing rebuilt: {outcome}."
+    )
+    return _to_newsletter(letter)
+
+
+@require_POST
+@social_manager_required
+def newsletter_test(request: HttpRequest, pk: int) -> HttpResponse:
+    """Send this version to the person asking, through Mailchimp, so they read it on their own phone."""
+    from social.models import Newsletter
+    from social.newsletter import NewsletterError, send_test
+
+    letter = get_object_or_404(Newsletter, pk=pk)
+    member = _member(request)
+    try:
+        send_test(letter, member)
+    except NewsletterError as exc:
+        messages.error(request, str(exc))
+    else:
+        address = member.user.email if member.user is not None else "you"
+        messages.success(
+            request, f"Test sent to {address}. Read it on your phone, in dark mode too, before you send it."
+        )
+    return _to_newsletter(letter)
+
+
+@require_POST
+@social_manager_required
+def newsletter_send(request: HttpRequest, pk: int) -> HttpResponse:
+    """Send the tested version to the whole Mailchimp list. Refused unless a test of exactly it went out."""
+    from social.models import Newsletter
+    from social.newsletter import NewsletterError, send
+
+    letter = get_object_or_404(Newsletter, pk=pk)
+    try:
+        send(letter, _member(request))
+    except NewsletterError as exc:
+        messages.error(request, str(exc))
+    else:
+        messages.success(request, f"The {letter.month:%B} newsletter is on its way to the list.")
+    return _to_newsletter(letter)

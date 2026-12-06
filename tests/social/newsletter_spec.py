@@ -1,0 +1,409 @@
+"""social.newsletter: the month's class newsletter, built as pictures from its classes, tested, then sent.
+
+Morlock, 2026-12-05: "When someone posts a class, I want it to automatically end up ... ready for the monthly
+newsletter." The December send went out as text over a linen picture and Gmail's dark mode made it unreadable,
+so it is drawn as pictures, laid out for a phone; and nothing reaches the list until a test of exactly what
+would be sent has gone out. Mailchimp is faked: no request leaves these specs.
+"""
+
+from __future__ import annotations
+
+import datetime
+from typing import Any
+
+import pytest
+from django.contrib.messages import get_messages
+from django.urls import reverse
+from django.utils import timezone
+from PIL import Image
+
+from classes.factories import ClassOfferingFactory, ClassSessionFactory
+from classes.models import ClassOffering
+from core.integrations import mailchimp
+from membership.models import AdminCapability, Member
+from membership.services.provisioning import provision_user_for_member
+from social import newsletter
+from social.models import Newsletter
+from social.render import newsletter as render
+from tests.membership.factories import MemberFactory
+from tests.social.conftest import signed_in
+
+Cap = AdminCapability.Capability
+TZ = timezone.get_current_timezone()
+
+
+def _at(day: datetime.date, hour: int) -> datetime.datetime:
+    return datetime.datetime.combine(day, datetime.time(hour), tzinfo=TZ)
+
+
+def _month() -> datetime.date:
+    return (timezone.localdate().replace(day=1) + datetime.timedelta(days=70)).replace(day=1)
+
+
+def _publish(day: datetime.date, title: str, **fields: Any) -> ClassOffering:
+    offering = ClassOfferingFactory(title=title, price_cents=6000, **fields)
+    ClassSessionFactory(class_offering=offering, starts_at=_at(day, 18), ends_at=_at(day, 20))
+    ClassOffering.objects.filter(pk=offering.pk).update(status=ClassOffering.Status.PUBLISHED)
+    offering.refresh_from_db()
+    return offering
+
+
+def _klass(title: str, link: str = "https://example.com/c", photo: bool = True) -> render.NewsletterClass:
+    return render.NewsletterClass(
+        title=title, guild="Ceramics Guild", first_date="Dec 16",
+        photo=Image.new("RGB", (600, 600), (120, 90, 60)) if photo else None,
+        when="Wed Dec 16 · 6 – 7:30 PM", who="Anjali", price="$60", about="Hand-build a cup.", link=link,
+    )  # fmt: skip
+
+
+class _Mailchimp:
+    """Stands in for the three campaign calls; records what was asked."""
+
+    def __init__(self) -> None:
+        self.drafts: list[str] = []
+        self.tests: list[list[str]] = []
+        self.sent: list[str] = []
+        self.ok = True
+
+    def install(self, monkeypatch: Any) -> _Mailchimp:
+        monkeypatch.setattr(
+            mailchimp.MailchimpClient,
+            "from_site_config",
+            classmethod(lambda cls: cls(mailchimp.MailchimpConfig("key-us17", "list"))),
+        )
+        monkeypatch.setattr(mailchimp, "save_campaign_draft", self.save)
+        monkeypatch.setattr(
+            mailchimp, "send_campaign_test", lambda c, cid, emails: self.tests.append(emails) or self.ok
+        )
+        monkeypatch.setattr(mailchimp, "send_campaign", lambda c, cid: self.sent.append(cid) or self.ok)
+        return self
+
+    def save(self, client: Any, draft: Any, campaign_id: str = "") -> str:
+        self.drafts.append(draft.html)
+        return campaign_id or "c1"
+
+
+@pytest.fixture
+def chimp(monkeypatch: Any) -> _Mailchimp:
+    return _Mailchimp().install(monkeypatch)
+
+
+@pytest.fixture
+def media(settings: Any, tmp_path: Any) -> None:
+    settings.STORAGES = {**settings.STORAGES, "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"}}
+    settings.MEDIA_ROOT = str(tmp_path)
+
+
+def _manager() -> Member:
+    member: Member = MemberFactory(full_legal_name="Fenwick Sallowmere")
+    member.admin_capabilities.create(capability=Cap.SOCIAL_MEDIA_MANAGER)
+    provision_user_for_member(member)
+    member.refresh_from_db()
+    return member
+
+
+def describe_the_drawing():
+    def it_cuts_the_page_into_pictures_where_only_the_buttons_link():
+        rows = render.sections(
+            "December",
+            [("Ceramics Guild", [_klass("Make a Cup!", "https://example.com/cup")])],
+            "https://example.com/all",
+        )
+
+        pieces = [p for row in rows for p in row]
+        assert [p.link for p in pieces if p.link] == ["https://example.com/cup", "https://example.com/all"]
+        assert all(p.image.width in (render.PX,) for row in rows if len(row) == 1 for p in row)
+        assert all(sum(p.image.width for p in row) == render.PX for row in rows)
+        assert any("Make a Cup!" in p.alt and "$60" in p.alt for p in pieces)  # words for readers with images off
+
+    def it_draws_a_class_without_a_photo_shorter_instead_of_failing():
+        with_photo = render.sections("December", [("Ceramics Guild", [_klass("Cup")])], "x")
+        without = render.sections("December", [("Ceramics Guild", [_klass("Cup", photo=False)])], "x")
+
+        assert sum(r[0].image.height for r in without) < sum(r[0].image.height for r in with_photo)
+
+    def it_puts_each_guild_on_the_cover_and_falls_back_for_a_full_month():
+        cover = render.chapter_cover("December", [("Ceramics Guild", [_klass("Cup")])])
+        crowded = render.chapter_cover(
+            "December", [(f"Guild {n}", [_klass(f"Class {n}-{m}") for m in range(4)]) for n in range(9)]
+        )
+
+        assert cover.size == crowded.size == (render.PX, round(render.H * render.PX / render.W))
+
+
+@pytest.mark.django_db
+def describe_building():
+    def it_builds_the_month_from_its_published_classes(media):
+        month = _month()
+        _publish(month.replace(day=5), "Make a Cup!")
+
+        assert newsletter.build(month.year, month.month) == "built"
+
+        letter = Newsletter.objects.get(month=month)
+        assert letter.class_count == 1 and "Make a Cup!" in letter.html and "*|UNSUB|*" in letter.html
+        assert 'content="light only"' in letter.html  # Apple Mail keeps it as drawn
+        assert "utm_source=newsletter" in letter.html
+
+    def it_leaves_a_sent_newsletter_alone_and_empties_a_month_with_no_classes(media):
+        month = _month()
+        offering = _publish(month.replace(day=5), "Make a Cup!")
+        newsletter.build(month.year, month.month)
+        ClassOffering.objects.filter(pk=offering.pk).update(status=ClassOffering.Status.CANCELLED)
+
+        assert newsletter.build(month.year, month.month) == "emptied"
+        assert newsletter.build(month.year, month.month) == "nothing to do"
+        Newsletter.objects.filter(month=month).update(status=Newsletter.Status.SENT)
+        assert newsletter.build(month.year, month.month) == "sent already"
+
+    def it_rebuilds_when_a_class_run_is_saved(media, r2, monkeypatch, django_capture_on_commit_callbacks):
+        from social import class_posts
+
+        monkeypatch.setattr(class_posts, "file_class_post", lambda *a: "skipped")
+        monkeypatch.setattr(class_posts, "file_catalog", lambda *a: "skipped")
+        month = _month()
+        offering = _publish(month.replace(day=5), "Make a Cup!")
+        with django_capture_on_commit_callbacks(execute=True):
+            offering.save()
+
+        assert Newsletter.objects.get(month=month).class_count == 1
+
+
+@pytest.mark.django_db
+def describe_testing_then_sending():
+    def _built() -> Newsletter:
+        return Newsletter.objects.create(month=_month(), html="<html>v1</html>", class_count=1)
+
+    def it_sends_a_test_to_the_person_asking_and_remembers_the_version(chimp):
+        letter, member = _built(), _manager()
+
+        newsletter.send_test(letter, member)
+
+        letter.refresh_from_db()
+        assert (
+            chimp.tests == [[member.user.email]]
+            and member.user.email
+            and letter.tested_as_built
+            and letter.tested_by == member
+        )
+
+    def it_refuses_to_send_to_the_list_before_a_test_of_this_exact_version(chimp):
+        letter, member = _built(), _manager()
+
+        with pytest.raises(newsletter.NewsletterError):
+            newsletter.send(letter, member)
+        newsletter.send_test(letter, member)
+        letter.html = "<html>v2: a class changed</html>"
+        with pytest.raises(newsletter.NewsletterError):
+            newsletter.send(letter, member)
+        assert chimp.sent == []
+
+    def it_sends_the_tested_version_once(chimp):
+        letter, member = _built(), _manager()
+        newsletter.send_test(letter, member)
+
+        newsletter.send(letter, member)
+
+        letter.refresh_from_db()
+        assert chimp.sent == ["c1"] and chimp.drafts[-1] == "<html>v1</html>"
+        assert letter.status == Newsletter.Status.SENT and letter.sent_by == member
+        with pytest.raises(newsletter.NewsletterError):
+            newsletter.send(letter, member)
+
+    def it_says_so_when_mailchimp_fails_and_marks_nothing_sent(chimp):
+        letter, member = _built(), _manager()
+        newsletter.send_test(letter, member)
+        chimp.ok = False
+
+        with pytest.raises(newsletter.NewsletterError):
+            newsletter.send(letter, member)
+        letter.refresh_from_db()
+        assert letter.status == Newsletter.Status.DRAFT
+
+
+@pytest.mark.django_db
+def describe_the_tab():
+    def it_is_the_managers_alone(client):
+        assert signed_in(MemberFactory()).get(reverse("social:newsletter")).status_code in (302, 403, 404)
+        page = signed_in(_manager()).get(reverse("social:newsletter"))
+        assert (
+            page.status_code == 200 and b'data-social-tab="newsletter"' in page.content or b"Newsletter" in page.content
+        )
+
+    def it_keeps_send_to_the_list_off_until_a_test_and_sends_through_the_buttons(chimp):
+        manager = _manager()
+        letter = Newsletter.objects.create(month=_month(), html="<html>v1</html>", class_count=1)
+        client = signed_in(manager)
+        url = f"{reverse('social:newsletter')}?month={letter.month:%Y-%m}"
+
+        assert (
+            b'data-social-newsletter-send data-guidance-target="social.newsletter-send" disabled'
+            in client.get(url).content
+        )
+        client.post(reverse("social:newsletter_test", args=[letter.pk]))
+        assert (
+            b'data-social-newsletter-send data-guidance-target="social.newsletter-send" disabled'
+            not in client.get(url).content
+        )
+        response = client.post(reverse("social:newsletter_send", args=[letter.pk]))
+
+        assert chimp.sent == ["c1"]
+        assert any("on its way" in str(m) for m in get_messages(response.wsgi_request))
+
+
+class _Response:
+    def __init__(self, status: int = 200, body: dict[str, Any] | None = None) -> None:
+        self.status_code, self.ok = status, 200 <= status < 300
+        self._body = body
+        self.content = b"x" if body is not None else b""
+        self.text = str(body)
+
+    def json(self) -> dict[str, Any]:
+        return self._body or {}
+
+
+def describe_mailchimp_campaigns():
+    def _client() -> mailchimp.MailchimpClient:
+        return mailchimp.MailchimpClient(mailchimp.MailchimpConfig("key-us17", "list-1"))
+
+    def _draft() -> mailchimp.CampaignDraft:
+        return mailchimp.CampaignDraft(
+            subject="S", preview_text="P", title="T", from_name="F", reply_to="r@x", html="<h>"
+        )
+
+    def _wire(monkeypatch: Any, replies: dict[tuple[str, str], _Response]) -> list[tuple[str, str]]:
+        calls: list[tuple[str, str]] = []
+
+        def request(method: str, url: str, **kwargs: Any) -> _Response:
+            path = url.split("/3.0", 1)[1].split("?", 1)[0]
+            calls.append((method, path))
+            return replies.get((method, path), _Response(200, {}))
+
+        monkeypatch.setattr(mailchimp.requests, "request", request)
+        return calls
+
+    def it_makes_a_new_draft_to_the_list_and_sets_its_html(monkeypatch):
+        calls = _wire(monkeypatch, {("POST", "/campaigns"): _Response(200, {"id": "new1"})})
+
+        assert mailchimp.save_campaign_draft(_client(), _draft()) == "new1"
+        assert calls == [("POST", "/campaigns"), ("PUT", "/campaigns/new1/content")]
+
+    def it_updates_a_draft_it_still_holds_and_replaces_one_it_does_not(monkeypatch):
+        calls = _wire(monkeypatch, {("GET", "/campaigns/c1"): _Response(200, {"status": "save"})})
+        assert mailchimp.save_campaign_draft(_client(), _draft(), "c1") == "c1"
+        assert ("PATCH", "/campaigns/c1") in calls
+
+        _wire(
+            monkeypatch,
+            {
+                ("GET", "/campaigns/c2"): _Response(200, {"status": "sent"}),
+                ("POST", "/campaigns"): _Response(200, {"id": "fresh"}),
+            },
+        )
+        assert mailchimp.save_campaign_draft(_client(), _draft(), "c2") == "fresh"
+
+    def it_answers_blank_or_false_when_mailchimp_refuses_or_is_not_set_up(monkeypatch):
+        _wire(monkeypatch, {("POST", "/campaigns"): _Response(400, {"detail": "no"})})
+        assert mailchimp.save_campaign_draft(_client(), _draft()) == ""
+        assert mailchimp.save_campaign_draft(mailchimp.MailchimpClient(None), _draft()) == ""
+        _wire(monkeypatch, {("POST", "/campaigns/c1/actions/send"): _Response(500, {"detail": "down"})})
+        assert mailchimp.send_campaign(_client(), "c1") is False
+        assert mailchimp.send_campaign_test(_client(), "c1", ["a@x"]) is True
+
+    def it_answers_blank_when_the_update_or_the_html_is_refused(monkeypatch):
+        _wire(
+            monkeypatch,
+            {
+                ("GET", "/campaigns/c1"): _Response(200, {"status": "save"}),
+                ("PATCH", "/campaigns/c1"): _Response(400, {}),
+            },
+        )
+        assert mailchimp.save_campaign_draft(_client(), _draft(), "c1") == ""
+        _wire(
+            monkeypatch,
+            {("POST", "/campaigns"): _Response(200, {"id": "n"}), ("PUT", "/campaigns/n/content"): _Response(400, {})},
+        )
+        assert mailchimp.save_campaign_draft(_client(), _draft()) == ""
+        assert mailchimp.send_campaign(mailchimp.MailchimpClient(None), "c1") is False
+
+    def it_reports_a_network_failure_as_a_refusal(monkeypatch):
+        def broken(*args: Any, **kwargs: Any) -> _Response:
+            raise mailchimp.requests.ConnectionError("offline")
+
+        monkeypatch.setattr(mailchimp.requests, "request", broken)
+        assert mailchimp.send_campaign(_client(), "c1") is False
+
+
+def describe_the_details():
+    def it_shows_a_scarce_seat_count_and_a_class_with_no_words():
+        item = render.NewsletterClass(
+            title="Sushi", guild="Ceramics Guild", first_date="Dec 30", photo=None, when="Wed Dec 30",
+            who="Anjali", price="$65", about="", link="https://example.com/s", seats_note="Only 1 seat left",
+        )  # fmt: skip
+        rows = render.sections("December", [("Ceramics Guild", [item])], "x")
+
+        assert any("Only 1 seat left" in p.alt for row in rows for p in row)
+
+    def it_gives_a_class_saved_without_a_photo_none():
+        class Broken:
+            def slides(self) -> Any:
+                raise ValueError("The 'image' attribute has no file associated with it.")
+
+        assert newsletter._photo(Broken()) is None
+
+    @pytest.mark.django_db
+    def it_reuses_a_saved_picture_and_the_saved_paisley(media):
+        piece = render.Piece(Image.new("RGB", (10, 10)))
+        month = _month()
+
+        assert newsletter._save_piece(piece, month, 1) == newsletter._save_piece(piece, month, 1)
+        assert newsletter._backdrop_url() == newsletter._backdrop_url()
+
+
+@pytest.mark.django_db
+def describe_refusals():
+    def _letter(**fields: Any) -> Newsletter:
+        return Newsletter.objects.create(month=_month(), **{"html": "<html>v1</html>", **fields})
+
+    def it_refuses_a_test_of_a_sent_or_empty_newsletter_or_for_someone_with_no_email(chimp):
+        member = _manager()
+        with pytest.raises(newsletter.NewsletterError, match="already gone out"):
+            newsletter.send_test(_letter(status=Newsletter.Status.SENT), member)
+        Newsletter.objects.all().delete()
+        with pytest.raises(newsletter.NewsletterError, match="no classes"):
+            newsletter.send_test(_letter(html=""), member)
+        Newsletter.objects.all().delete()
+        with pytest.raises(newsletter.NewsletterError, match="no email"):
+            newsletter.send_test(_letter(), MemberFactory())
+        assert chimp.tests == []
+
+    def it_says_so_when_the_test_does_not_send(chimp):
+        chimp.ok = False
+        with pytest.raises(newsletter.NewsletterError, match="didn't send the test"):
+            newsletter.send_test(_letter(), _manager())
+
+    def it_says_so_when_mailchimp_is_not_set_up_or_refuses_the_draft(monkeypatch):
+        monkeypatch.setattr(mailchimp.MailchimpClient, "from_site_config", classmethod(lambda cls: cls(None)))
+        with pytest.raises(newsletter.NewsletterError, match="isn't set up"):
+            newsletter.send_test(_letter(), _manager())
+        monkeypatch.setattr(
+            mailchimp.MailchimpClient,
+            "from_site_config",
+            classmethod(lambda cls: cls(mailchimp.MailchimpConfig("k-us1", "l"))),
+        )
+        monkeypatch.setattr(mailchimp, "save_campaign_draft", lambda *a, **k: "")
+        with pytest.raises(newsletter.NewsletterError, match="didn't take the draft"):
+            newsletter.send_test(Newsletter.objects.get(), _manager())
+
+    def it_shows_why_on_the_tab_when_a_button_is_refused(chimp):
+        manager = _manager()
+        letter = _letter()
+        response = signed_in(manager).post(reverse("social:newsletter_send", args=[letter.pk]))
+
+        assert any("test of this version first" in str(m) for m in get_messages(response.wsgi_request))
+        assert chimp.sent == []
+
+    def it_rebuilds_from_the_tab(media):
+        letter = Newsletter.objects.create(month=_month())
+        response = signed_in(_manager()).post(reverse("social:newsletter_rebuild", args=[letter.pk]))
+
+        assert any("Nothing rebuilt" in str(m) for m in get_messages(response.wsgi_request))
