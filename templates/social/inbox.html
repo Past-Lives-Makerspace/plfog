@@ -17,7 +17,7 @@ declined ones, each with Move to Inbox.
 Change Requests above the list are scheduled posts whose submitter asked for a change, each opening
 the post page to approve or decline it.
 
-Context: change_requests (PostCards), cards (each {card, caption_form}), boost_form (blank, for the fields beside Schedule), declined, declined_count, today, tab, tabs, instagram_handle.
+Context: change_requests (PostCards), cards (each {card, caption_form, boost_form, suggested_day}: an automatic post arrives with its planned day and boost filled in, anything else blank), declined, declined_count, today, tab, tabs, instagram_handle.
 {% endcomment %}
 <div class="hub-card">
     {% include "social/partials/_top.html" with description="What members sent in, newest first. Schedule a post for a day and it moves to the Content Calendar." new_key="social.team" %}
@@ -75,12 +75,13 @@ Context: change_requests (PostCards), cards (each {card, caption_form}), boost_f
                 {% csrf_token %}
                 <label for="pl-social-day-{{ submission.pk }}" class="pl-form-label">Post On</label>
                 <div class="pl-social-schedule__row">
-                    <input class="pl-input" type="date" id="pl-social-day-{{ submission.pk }}" name="day" min="{{ today|date:'Y-m-d' }}" required>
+                    <input class="pl-input" type="date" id="pl-social-day-{{ submission.pk }}" name="day" min="{{ today|date:'Y-m-d' }}"{% if item.suggested_day %} value="{{ item.suggested_day|date:'Y-m-d' }}"{% endif %} required>
                     <button type="submit" class="pl-btn pl-btn--primary pl-btn--sm">Schedule</button>
                 </div>
-                <details class="pl-social-edit pl-social-boost-fields" data-social-boost-fields>
+                {% if item.suggested_day %}<p class="pl-social-item__meta" data-social-suggested>Filed automatically: its planned day{% if submission.boost_budget_cents %} and boost are{% else %} is{% endif %} filled in. Check the layout, then Schedule.</p>{% endif %}
+                <details class="pl-social-edit pl-social-boost-fields" data-social-boost-fields{% if submission.boost_budget_cents %} open{% endif %}>
                     <summary>Boost (optional)</summary>
-                    {% include "social/partials/_boost_fields.html" with form=boost_form id_prefix=submission.pk %}
+                    {% include "social/partials/_boost_fields.html" with form=item.boost_form id_prefix=submission.pk %}
                 </details>
             </form>
 

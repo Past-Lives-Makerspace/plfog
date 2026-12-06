@@ -125,4 +125,6 @@ can_manage, budget (team_views.Budget, the team's only), tab, tabs, instagram_ha
     {% endif %}
 </div>
 <dialog class="pl-social-dialog" data-social-dialog aria-label="Post"><div data-social-dialog-body></div></dialog>
+{# Edit Layout's square cropper, ready for when the editor opens in the popup (social_calendar.js boots it there). #}
+<script src="{% static 'js/square_cropper.js' %}" defer></script>
 {% endblock %}

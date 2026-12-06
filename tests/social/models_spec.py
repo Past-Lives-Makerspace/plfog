@@ -196,7 +196,7 @@ def describe_Submission_post_time():
         import datetime
 
         submission = _scheduled_on(datetime.date(2027, 1, 7))  # a Thursday
-        assert submission.post_time == datetime.time(9, 0) and submission.post_time_is_recommended
+        assert submission.post_time == datetime.time(12, 0) and submission.post_time_is_recommended
         submission.set_post_time(datetime.time(18, 30))
         assert submission.post_time == datetime.time(18, 30) and not submission.post_time_is_recommended
 
@@ -204,7 +204,7 @@ def describe_Submission_post_time():
         import datetime
 
         submission = _scheduled_on(datetime.date(2027, 1, 7))
-        submission.set_post_time(datetime.time(9, 0))
+        submission.set_post_time(datetime.time(12, 0))
         assert submission.post_at is None and submission.post_time_is_recommended
 
     def it_takes_the_new_days_recommended_time_when_moved():
