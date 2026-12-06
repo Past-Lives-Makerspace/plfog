@@ -174,7 +174,8 @@ def describe_the_composer_forms():
     def it_ties_each_subcategory_option_to_its_parent_in_the_browser():
         html = str(TeachClassOfferingForm()["eventbrite_subcategory"])
 
-        assert '<option value="" selected>' in html
+        # A new class starts on Craft (Morlock, 2026-12-05: Eventbrite on by default, tests/classes/eventbrite_default_spec.py)
+        assert re.search(r'<option value="5007"[^>]*\bselected\b', html)
         jewelry = re.search(r'<option value="5014"[^>]*>', html)
         assert jewelry
         # Django escapes the quotes; the browser reads them back as ebCategory !== '105'.
