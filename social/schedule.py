@@ -163,22 +163,15 @@ def replan(post_on: datetime.date, ideal: PostPlan) -> PostPlan:
     )
 
 
-#: The hour to post on each weekday (Monday is 0), Pacific time, from two large studies of Instagram
-#: engagement, both in the account's local time (checked 2026-12-04): Buffer, 9.6M posts, 2024-2025
-#: (buffer.com/resources/when-is-the-best-time-to-post-on-instagram), and Sprout Social, ~2B
-#: engagements, Nov 2025-Feb 2026 (sproutsocial.com/insights/best-times-to-post-on-instagram).
-#: Where they agree, their shared slot; where they differ, Buffer's larger sample. Wednesday and
-#: Thursday are the strongest days, Friday and Saturday the weakest. Replace these with Past Lives'
-#: own Instagram Insights once a few months of posts show when its followers are on.
-BEST_POST_TIMES: dict[int, datetime.time] = {
-    0: datetime.time(19, 0),  # Monday: Buffer's top Monday slot
-    1: datetime.time(17, 0),  # Tuesday: inside both studies' windows (Buffer 3-7 PM, Sprout 1-7 PM)
-    2: datetime.time(12, 0),  # Wednesday: both agree, noon
-    3: datetime.time(9, 0),  # Thursday: Buffer's best slot of the week
-    4: datetime.time(21, 0),  # Friday: weak day; evening is least bad
-    5: datetime.time(21, 0),  # Saturday: weak day; late evening
-    6: datetime.time(21, 0),  # Sunday: Buffer's Sunday peak
-}
+#: The hour to post on each weekday (Monday is 0), Pacific time: noon every day, from @pastlivesmakerspace's
+#: own Instagram Insights (Morlock, 2026-12-05). Followers online, last 30 days (Nov 5 – Dec 4, 2026,
+#: 14,252 followers), peak in the 12 PM block on six days and tie it on Saturday (9 AM 4,755, 12 PM 4,751);
+#: 9 AM – 9 PM is a plateau and the 9 PM block drops ~25%. Days differ by only ~3% (Monday highest,
+#: Saturday lowest), so the hour matters and the weekday barely does. The full table, read from the
+#: Professional dashboard's Most active times, is plm's org/marketing/instagram-active-times-2026-12-05.md.
+#: Replaced the general studies (Buffer 2024-2025, Sprout Social 2025-2026), whose evening picks sat on
+#: our drop-off. Re-read it every few months; it is presence, not results.
+BEST_POST_TIMES: dict[int, datetime.time] = {day: datetime.time(12, 0) for day in range(7)}
 
 
 def best_post_time(day: datetime.date) -> datetime.time:

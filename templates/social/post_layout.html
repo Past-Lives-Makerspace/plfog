@@ -1,0 +1,26 @@
+{% extends "hub/base.html" %}
+{% load static %}
+{% block title %}Social Media: Edit Layout{% endblock %}
+{% block extra_head %}
+<link rel="stylesheet" href="{% static 'css/social.css' %}">
+{% endblock %}
+
+{% block content %}
+{% comment %}
+Edit Layout (social.team_views.layout, Morlock 2026-12-05): the class's best square photo. Pick one of
+the class's photos along the top, then drag and resize the square on it; the preview beside it is the
+slide's window. Save stores the choice on the class (ClassRecord.set_square_photo), so the post, its
+monthly catalog page and its flier all follow, and redraws this post at once.
+
+static/js/square_cropper.js mounts Cropper.js on the chosen photo, locked to a square, and writes the
+square to the hidden x/y/size inputs in the photo's own pixels. Clicking another photo swaps the
+image and starts the square over, centred and as large as fits.
+{% endcomment %}
+<div class="hub-card">
+    {% include "social/partials/_top.html" with description="Choose the photo and drag the square. The post, its catalog page and its flier all use it." %}
+    <p class="pl-social-back"><a href="{% url 'social:post' submission.pk %}">&#8249; Back to the post</a></p>
+
+    {% include "social/_layout_form.html" %}
+</div>
+<script src="{% static 'js/square_cropper.js' %}" defer></script>
+{% endblock %}

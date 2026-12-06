@@ -77,6 +77,9 @@ class _Bucket:
     def head_object(self, **kwargs: Any) -> dict[str, int]:
         return {"ContentLength": self.sizes[kwargs["Key"]]}
 
+    def generate_presigned_url(self, *args: Any, **kwargs: Any) -> str:
+        return "https://r2.invalid/signed"
+
 
 @pytest.fixture
 def bucket(r2, monkeypatch) -> _Bucket:
@@ -100,16 +103,20 @@ def describe_filing():
     def _future_month() -> datetime.date:
         return (timezone.localdate().replace(day=1) + datetime.timedelta(days=70)).replace(day=10)
 
-    def it_files_a_two_slide_post_on_the_calendar_and_updates_it_in_place(bucket):
+    def it_files_a_two_slide_post_in_the_inbox_and_updates_it_in_place(bucket):
         day = _future_month()
         offering = _published(day)
         assert class_posts.file_class_post(offering.class_record_id, day.year, day.month) == "filed"
         post = Submission.objects.get()
-        assert (post.status, post.plan_kind, post.class_offering_id) == (
-            Submission.Status.SCHEDULED,
+        assert (post.status, post.plan_kind, post.class_offering_id, post.scheduled_for) == (
+            Submission.Status.INBOX,
             Submission.PlanKind.SINGLE,
             offering.pk,
+            None,
         )
+        # It waits for review with its planned day and boost ready for Schedule.
+        assert post.suggested_day is not None and post.suggested_day >= timezone.localdate()
+        assert post.boost_budget_cents and post.boost_starts_on == post.suggested_day
         assert [a.original_name for a in post.assets.order_by("position")] == ["make-a-cup.png", "make-a-cup-2.png"]
         assert len(bucket.sizes) == 2 and "Class with" in post.caption and "$60" in post.caption
         ClassOffering.objects.filter(pk=offering.pk).update(price_cents=6500)
@@ -196,3 +203,51 @@ def describe_the_catalog():
             also_listed_under = _Others()
 
         assert class_posts.guild_label(_Offering()) == "Woodworkers & Art Framers Guilds"
+
+
+@pytest.mark.django_db
+def describe_review_in_the_inbox():
+    """Automatic posts wait in the Inbox for a look (Edit Layout) and one press of Schedule (Morlock, 2026-12-05)."""
+
+    def _month() -> datetime.date:
+        return (timezone.localdate().replace(day=1) + datetime.timedelta(days=70)).replace(day=1)
+
+    def it_files_the_catalog_in_the_inbox_with_its_boost(bucket):
+        month = _month()
+        offering = ClassOfferingFactory(title="Quillmere Saddlework", price_cents=6000)
+        ClassSessionFactory(
+            class_offering=offering, starts_at=_at(month.replace(day=8), 18), ends_at=_at(month.replace(day=8), 20)
+        )
+        ClassOffering.objects.filter(pk=offering.pk).update(status=ClassOffering.Status.PUBLISHED)
+        assert class_posts.file_catalog(month.year, month.month) == "filed"
+        catalog = Submission.objects.get(plan_kind=Submission.PlanKind.CATALOG)
+        assert catalog.status == Submission.Status.INBOX and catalog.scheduled_for is None
+        assert catalog.boost_budget_cents and catalog.boost_starts_on == catalog.suggested_day
+
+    def it_suggests_no_day_for_a_post_no_rule_covers():
+        from tests.social.factories import SubmissionFactory
+
+        assert SubmissionFactory(status=Submission.Status.INBOX).suggested_day is None
+
+    def it_fills_in_the_planned_day_and_boost_on_the_inbox_card_and_leaves_others_blank(bucket):
+        from django.urls import reverse
+
+        from membership.models import AdminCapability
+        from tests.membership.factories import MemberFactory
+        from tests.social.conftest import signed_in
+        from tests.social.factories import make_post
+
+        day = (timezone.localdate().replace(day=1) + datetime.timedelta(days=70)).replace(day=10)
+        offering = _published(day)
+        class_posts.file_class_post(offering.class_record_id, day.year, day.month)
+        auto = Submission.objects.get(plan_kind=Submission.PlanKind.SINGLE)
+        other = make_post(status=Submission.Status.INBOX)
+        manager = MemberFactory(full_legal_name="Tobin Ashgrove")
+        manager.admin_capabilities.create(capability=AdminCapability.Capability.SOCIAL_MEDIA_MANAGER)
+        response = signed_in(manager).get(reverse("social:inbox"))
+        items = {item["card"].submission.pk: item for item in response.context["cards"]}
+        assert items[auto.pk]["suggested_day"] == auto.suggested_day
+        assert items[auto.pk]["boost_form"].initial["boost_starts_on"] == auto.suggested_day
+        assert items[other.pk]["suggested_day"] is None
+        page = response.content.decode()
+        assert f'value="{auto.suggested_day:%Y-%m-%d}"' in page and "data-social-suggested" in page

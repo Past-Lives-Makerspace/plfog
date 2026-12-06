@@ -17,10 +17,16 @@ import re
 from dataclasses import dataclass
 
 from django.utils import timezone
-from PIL import Image
+from PIL import Image, ImageOps
+
+from typing import TYPE_CHECKING
 
 from social import schedule
 from social.render.slides import ClassSlides
+
+if TYPE_CHECKING:
+    from classes.models import ClassRecord
+    from social.models import Submission
 
 #: Characters of description that still sit at a readable size on the note; past this, whole sentences are kept.
 NOTE_LIMIT = 420
@@ -207,6 +213,8 @@ class ClassPost:
     about: str
     open_seats: int | None
     registration_closes_at: datetime.datetime | None
+    #: The class's best square, (left, top, side) in the photo's own pixels; None crops by ``focus``.
+    square: tuple[int, int, int] | None = None
 
     @property
     def first_starts_on(self) -> datetime.date:
@@ -216,10 +224,20 @@ class ClassPost:
     def last_starts_on(self) -> datetime.date:
         return self.runs[-1].days[0]
 
-    def slides(self) -> ClassSlides:
+    def photo(self) -> Image.Image:
+        """The photo as it displays, cut to the class's best square when one is set and still fits."""
         with self.photo_field.open("rb") as handle:  # type: ignore[attr-defined]
             photo = Image.open(io.BytesIO(handle.read()))
             photo.load()
+        shown: Image.Image = ImageOps.exif_transpose(photo)
+        if self.square is not None:
+            x, y, side = self.square
+            if x + side <= shown.width and y + side <= shown.height:
+                return shown.crop((x, y, x + side, y + side))
+        return shown
+
+    def slides(self) -> ClassSlides:
+        photo = self.photo()
         label, lines = note_dates(self.runs)
         return ClassSlides(
             title=self.title,
@@ -245,7 +263,20 @@ def _focus(position: str) -> tuple[float, float]:
     return (float(numbers[0]), float(numbers[1])) if len(numbers) == 2 else (50.0, 50.0)
 
 
-def class_post(record: object, year: int, month: int) -> ClassPost | None:
+def _square_source(record: ClassRecord, lead: object) -> tuple[object, tuple[int, int, int] | None]:
+    """The photo the post uses and the square cut from it: the class's best square photo when one is
+    chosen (a gallery photo, or the banner of its newest run), else this month's lead run's banner."""
+    box = record.square_box  # type: ignore[attr-defined]
+    if box is None:
+        return lead.image, None  # type: ignore[attr-defined]
+    chosen = record.square_photo  # type: ignore[attr-defined]
+    if chosen is not None:
+        return chosen.image, box
+    banner_run = record.square_banner_run()  # type: ignore[attr-defined]
+    return (banner_run.image, box) if banner_run is not None else (lead.image, None)  # type: ignore[attr-defined]
+
+
+def class_post(record: ClassRecord, year: int, month: int) -> ClassPost | None:
     """The post for ``record``'s public runs that start in ``year``/``month``; ``None`` when it has none."""
     from classes.models import ClassOffering
 
@@ -274,11 +305,13 @@ def class_post(record: object, year: int, month: int) -> ClassPost | None:
     seats = [offering.spots_remaining for _first, offering, _sessions in offerings]
     open_seats = None if any(s is None for s in seats) else sum(s or 0 for s in seats)
     closes = [offering.registration_closes_at for _first, offering, _sessions in offerings]
+    photo_field, square = _square_source(record, lead)
     return ClassPost(
         title=lead.title,
         runs=runs,
-        photo_field=lead.image,
+        photo_field=photo_field,
         focus=_focus(lead.card_object_position),
+        square=square,
         who=person(lead.public_instructor_names).replace(" and ", " & "),
         cost=price(lead.price_cents),
         about=plain_text(lead.description),
@@ -296,7 +329,7 @@ def _png(image: Image.Image) -> bytes:
     return buffer.getvalue()
 
 
-def _write_assets(submission: object, names: list[str], images: list[bytes]) -> None:
+def _write_assets(submission: Submission, names: list[str], images: list[bytes]) -> None:
     """Make the post's files exactly these PNGs, in order: overwrite each existing slide's bytes in place,
     add slides past the old count, and remove slides the new render no longer has."""
     from social import uploads
@@ -320,7 +353,7 @@ def _write_assets(submission: object, names: list[str], images: list[bytes]) -> 
         extra.delete()
 
 
-def _existing(record: object, month_start: datetime.date) -> object | None:
+def _existing(record: ClassRecord, month_start: datetime.date) -> Submission | None:
     from social.models import Submission
 
     return (
@@ -377,9 +410,10 @@ def file_class_post(record_id: int, year: int, month: int) -> str:
         submission.plan_first_starts_on, submission.plan_last_starts_on = post.first_starts_on, post.last_starts_on
         submission.plan_registration_closes_at = post.registration_closes_at
         submission.save()
-        day = Submission.best_day(max(ideal.post_on, timezone.localdate()))
-        plan = schedule.replan(day, ideal)
-        submission.schedule(day, by=member)
+        # It waits in the Inbox for the team to look it over (Edit Layout) and press Schedule (Morlock,
+        # 2026-12-05); its suggested day and planned boost are already filled in there.
+        day = submission.suggested_day
+        plan = schedule.replan(day, ideal)  # type: ignore[arg-type]
         if schedule.worth_boosting(post.open_seats):
             submission.set_boost(plan.boost_budget_cents, plan.boost_starts_on, plan.boost_ends_on)
         return "filed"
@@ -413,6 +447,7 @@ def months_for(record_id: int) -> set[tuple[int, int]]:
         for d in Submission.objects.filter(
             plan_kind=Submission.PlanKind.SINGLE, class_offering__class_record_id=record_id, plan_month__isnull=False
         ).values_list("plan_month", flat=True)
+        if d is not None  # the filter already excludes them; this tells the type checker
     }
     today = timezone.localdate()
     return {(y, m) for y, m in months if (y, m) >= (today.year, today.month)}
@@ -525,8 +560,21 @@ def file_catalog(year: int, month: int, member: object | None = None) -> str:
     submission.plan_month = month_start
     submission.plan_registration_closes_at = last_close
     submission.save()
-    day = Submission.best_day(max(ideal.post_on, timezone.localdate()))
-    plan = schedule.replan(day, ideal)
-    submission.schedule(day, by=filer)  # type: ignore[arg-type]
+    # Like a class post, it waits in the Inbox with its suggested day and planned boost filled in.
+    plan = schedule.replan(submission.suggested_day, ideal)  # type: ignore[arg-type]
     submission.set_boost(plan.boost_budget_cents, plan.boost_starts_on, plan.boost_ends_on)
     return "filed"
+
+
+# -- After the team edits a class's best square photo ------------------------------------------------
+
+
+def redraw_for_square(record_id: int, month: datetime.date) -> str:
+    """Redraw the class's post for ``month`` now, so the team sees it, and queue the rest: its other
+    months and every catalog it appears in (``social.tasks.refresh_class_posts``, safe to run twice)."""
+    from core.tasks import enqueue_on_commit
+    from social.tasks import refresh_class_posts
+
+    outcome = file_class_post(record_id, month.year, month.month)
+    enqueue_on_commit(refresh_class_posts, record_id)
+    return outcome

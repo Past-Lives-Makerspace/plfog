@@ -141,7 +141,12 @@ def _shifted(mask: Image.Image, dx: float, dy: float) -> Image.Image:
 
 
 def _press(
-    canvas: Image.Image, mask: Image.Image, fill: Image.Image, pit=PIT, lip=LIP, depth=(0.8, 1.0, 0.8, 1.2)
+    canvas: Image.Image,
+    mask: Image.Image,
+    fill: Image.Image,
+    pit: tuple[int, int, int, int] = PIT,
+    lip: tuple[int, int, int, int] = LIP,
+    depth: tuple[float, float, float, float] = (0.8, 1.0, 0.8, 1.2),
 ) -> None:
     """Letterpress ``fill`` through ``mask`` onto ``canvas``: a lit lip down-right, a shaded wall up-left (SS scale)."""
     pit_dx, pit_dy, lip_dx, lip_dy = depth
@@ -229,7 +234,8 @@ def front(slides: ClassSlides) -> Image.Image:
         if line
     ]
     font, leading, track = _text_font(FACTS_SIZE), FACTS_SIZE * FACTS_LEADING * SS, FACTS_TRACK * FACTS_SIZE * SS
-    mask, y = Image.new("L", (W * SS, H * SS), 0), FACTS_TOP * SS
+    mask = Image.new("L", (W * SS, H * SS), 0)
+    y: float = FACTS_TOP * SS
     for fact in facts:
         for line in _balanced(fact, font, track, MEASURE * SS):
             _draw_line(mask, line, font, W * SS / 2, y, leading, track)
@@ -320,7 +326,8 @@ def _note_sheet(note_h: int) -> Image.Image:
 def _note_masks(blocks: list[_Block], size: tuple[int, int]) -> tuple[Image.Image, Image.Image]:
     """The note's words and its short rule as alpha masks, at SS scale."""
     mask_ink, mask_rule = Image.new("L", size, 0), Image.new("L", size, 0)
-    centre, y = (NOTE_MARGIN + NOTE_W / 2) * SS, (NOTE_MARGIN + NOTE_PAD[0]) * SS
+    centre = (NOTE_MARGIN + NOTE_W / 2) * SS
+    y: float = (NOTE_MARGIN + NOTE_PAD[0]) * SS
     for i, block in enumerate(blocks):
         y += block.gap_before
         if i == 1:  # the short rule between the title and the description

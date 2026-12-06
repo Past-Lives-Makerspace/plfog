@@ -7,6 +7,12 @@
  * and Share parts as they land. A modified click (new tab) is left alone; the dialog closes on its
  * Close button, Escape, or a click on the dimmed backdrop.
  *
+ * Edit Layout (Morlock, 2026-12-05) stays in the popup too: its button is one of these links, so the
+ * editor (social.team_views.layout ?popup=1) loads into the same <dialog>. The first time an editor lands
+ * this loads static/js/square_cropper.js and boots it on the popup; Save (a form marked
+ * data-social-popup-form) is sent in the background and whatever comes back, the redrawn post or the
+ * editor with its mistake, replaces the popup's contents. The calendar never leaves the screen.
+ *
  * Loaded once, deferred, from hub/base.html's <head> (FRONTEND.md, Scripts under hx-boost).
  */
 (function () {
@@ -15,6 +21,25 @@
   function dialogParts() {
     var dialog = document.querySelector("[data-social-dialog]");
     return dialog ? { dialog: dialog, body: dialog.querySelector("[data-social-dialog-body]") } : null;
+  }
+
+  /* Wire up whatever just landed in the popup: today only Edit Layout's square cropper. */
+  function arrived(parts) {
+    var editor = parts.body.querySelector("[data-square-layout]");
+    // The editor needs room for the photo and the framed slide side by side: the popup widens for it
+    // (pl-social-dialog--editor) and goes back to post size for everything else.
+    parts.dialog.classList.toggle("pl-social-dialog--editor", !!editor);
+    if (!editor) return;
+    if (window.plSquareCropper) { window.plSquareCropper.boot(parts.body); return; }
+    var script = document.createElement("script");
+    script.src = editor.getAttribute("data-square-script");
+    script.onload = function () { window.plSquareCropper.boot(parts.body); };
+    document.head.appendChild(script);
+  }
+
+  function show(html, parts) {
+    parts.body.innerHTML = html;
+    arrived(parts);
   }
 
   function open(href, parts) {
@@ -28,7 +53,7 @@
         if (!response.ok) throw new Error(String(response.status));
         return response.text();
       })
-      .then(function (html) { parts.body.innerHTML = html; })
+      .then(function (html) { show(html, parts); })
       .catch(function () {
         parts.body.innerHTML = '<p class="pl-social-dialog__loading">That post didn’t load. <a href="' + href + '">Open it on its own page</a>.</p>';
       });
@@ -45,5 +70,28 @@
     if (!link || event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
     event.preventDefault();
     open(link.href, parts);
+  });
+
+  document.addEventListener("submit", function (event) {
+    var parts = dialogParts();
+    var form = event.target.closest("form[data-social-popup-form]");
+    if (!parts || !form || !parts.dialog.contains(form)) return;
+    event.preventDefault();
+    var button = form.querySelector('[type="submit"]');
+    if (button) { button.disabled = true; button.textContent = "Saving…"; }
+    fetch(form.action, { method: "POST", body: new FormData(form), credentials: "same-origin" })
+      .then(function (response) {
+        if (!response.ok) throw new Error(String(response.status));
+        return response.text();
+      })
+      .then(function (html) { show(html, parts); })
+      .catch(function () {
+        if (button) { button.disabled = false; button.textContent = "Save Layout"; }
+        var note = document.createElement("p");
+        note.className = "pl-social-crop__error";
+        note.setAttribute("role", "alert");
+        note.textContent = "That didn’t save. Try again.";
+        form.prepend(note);
+      });
   });
 })();
