@@ -238,3 +238,79 @@ class MailchimpClient:
             return TagWrite.NOT_IN_AUDIENCE
         logger.warning("Mailchimp tags write failed for %s: %s %s", email, response.status_code, response.text[:300])
         return TagWrite.FAILED
+
+
+class CampaignDraft:
+    """What a regular campaign needs; ``save_campaign_draft`` writes it, never sends it."""
+
+    def __init__(
+        self, *, subject: str, preview_text: str, title: str, from_name: str, reply_to: str, html: str
+    ) -> None:
+        self.subject, self.preview_text, self.title = subject, preview_text, title
+        self.from_name, self.reply_to, self.html = from_name, reply_to, html
+
+
+def _campaign_call(
+    client: MailchimpClient, method: str, path: str, payload: dict[str, object] | None = None
+) -> dict[str, object] | None:
+    """One campaign API call; the parsed body (``{}`` for an empty one), or None on any failure, logged."""
+    if client.config is None:
+        return None
+    try:
+        url = f"{client.config.base_url}{path}"
+        response = requests.request(method, url, json=payload, auth=("anystring", client.config.api_key), timeout=30)
+    except (requests.RequestException, ValueError) as exc:
+        logger.warning("Mailchimp %s %s failed: %s", method, path, exc)
+        return None
+    if not response.ok:
+        logger.warning("Mailchimp %s %s failed: %s %s", method, path, response.status_code, response.text[:300])
+        return None
+    return response.json() if response.content else {}
+
+
+def save_campaign_draft(client: MailchimpClient, draft: CampaignDraft, campaign_id: str = "") -> str:
+    """Create (no ``campaign_id``) or update a regular campaign to the configured audience, and set its HTML.
+
+    Returns the campaign id, or ``""`` when Mailchimp is not set up or refused. A campaign Mailchimp no
+    longer holds as a draft (sent, or deleted there) is not touched: a new one is made instead.
+    """
+    if client.config is None:
+        return ""
+    settings = {
+        "subject_line": draft.subject,
+        "preview_text": draft.preview_text,
+        "title": draft.title,
+        "from_name": draft.from_name,
+        "reply_to": draft.reply_to,
+    }
+    if campaign_id:
+        current = _campaign_call(client, "GET", f"/campaigns/{campaign_id}?fields=status")
+        if not current or current.get("status") != "save":
+            campaign_id = ""
+    if campaign_id:
+        if _campaign_call(client, "PATCH", f"/campaigns/{campaign_id}", {"settings": settings}) is None:
+            return ""
+    else:
+        made = _campaign_call(
+            client,
+            "POST",
+            "/campaigns",
+            {"type": "regular", "recipients": {"list_id": client.config.list_id}, "settings": settings},
+        )
+        campaign_id = str((made or {}).get("id", ""))
+        if not campaign_id:
+            return ""
+    if _campaign_call(client, "PUT", f"/campaigns/{campaign_id}/content", {"html": draft.html}) is None:
+        return ""
+    return campaign_id
+
+
+def send_campaign_test(client: MailchimpClient, campaign_id: str, emails: list[str]) -> bool:
+    """Send the draft as a test to ``emails`` only. Mailchimp marks the subject "[Test]"."""
+    path = f"/campaigns/{campaign_id}/actions/test"
+    return _campaign_call(client, "POST", path, {"test_emails": emails, "send_type": "html"}) is not None
+
+
+def send_campaign(client: MailchimpClient, campaign_id: str) -> bool:
+    """Send the campaign to its whole audience. There is no undo."""
+    return _campaign_call(client, "POST", f"/campaigns/{campaign_id}/actions/send") is not None

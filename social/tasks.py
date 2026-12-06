@@ -17,6 +17,7 @@ def refresh_class_posts(record_id: int) -> None:
     """
     from social import uploads
     from social.class_posts import file_catalog, file_class_post, months_for
+    from social.newsletter import build as build_newsletter
 
     if not uploads.is_configured():
         return
@@ -24,3 +25,4 @@ def refresh_class_posts(record_id: int) -> None:
         outcome = file_class_post(record_id, year, month)
         logger.info("class post %s %d-%02d: %s", record_id, year, month, outcome)
         logger.info("catalog %d-%02d: %s", year, month, file_catalog(year, month))
+        logger.info("newsletter %d-%02d: %s", year, month, build_newsletter(year, month))

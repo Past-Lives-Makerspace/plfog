@@ -35,6 +35,7 @@ SUBMIT = Tab("submit", "Submit a Post", "social:submit")
 INBOX = Tab("inbox", "Inbox", "social:inbox")
 CALENDAR = Tab("calendar", "Content Calendar", "social:calendar")
 ARCHIVE = Tab("archive", "Archive", "social:archive")
+NEWSLETTER = Tab("newsletter", "Newsletter", "social:newsletter")
 SETTINGS = Tab("settings", "Settings", "social:settings")
 
 
@@ -49,7 +50,8 @@ def social_tabs(request: HttpRequest, current: str) -> dict[str, Any]:
 
     Submit a Post is every active member's and admins' (``has_social_submit_access``); Inbox is the Social
     Media Managers' and admins'; Content Calendar is every member's, read only, and the team's;
-    Archive is the team's and the Archive Viewers'; Settings, all about boosting, is the Social Media
+    Archive is the team's and the Archive Viewers'; Newsletter (the month's class newsletter, tested
+    then sent) and Settings, all about boosting, is the Social Media
     Managers' and admins' alone. A viewer with one tab gets no row at all.
     """
     tabs = [SUBMIT] if has_social_submit_access(request) else []
@@ -60,5 +62,5 @@ def social_tabs(request: HttpRequest, current: str) -> dict[str, Any]:
     if has_social_archive_access(request):
         tabs.append(ARCHIVE)
     if has_social_manager_access(request):
-        tabs.append(SETTINGS)
+        tabs.extend([NEWSLETTER, SETTINGS])
     return {"tab": current, "tabs": tabs if len(tabs) > 1 else [], "instagram_handle": INSTAGRAM_HANDLE}
