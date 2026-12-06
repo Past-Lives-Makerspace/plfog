@@ -1,0 +1,448 @@
+"""social.class_posts: a class's post built from its own records, and kept in step (Morlock, 2026-12-05).
+
+The wording cases are December 2026's real ones, so the automatic posts read like the approved hand-made set.
+"""
+
+from __future__ import annotations
+
+import datetime
+from typing import Any
+
+import pytest
+from django.utils import timezone
+
+from classes.factories import ClassOfferingFactory, ClassSessionFactory
+from classes.models import ClassOffering
+from social import class_posts
+from social.class_posts import Run, caption, note_dates, note_text, plain_text, time_range, when_line
+from social.models import Submission
+
+D = datetime.date
+TZ = timezone.get_current_timezone()
+
+
+def _at(day: datetime.date, hour: int, minute: int = 0) -> datetime.datetime:
+    return datetime.datetime.combine(day, datetime.time(hour, minute), tzinfo=TZ)
+
+
+def describe_wording():
+    def it_writes_times_with_one_meridiem_when_both_ends_share_it():
+        day = D(2030, 1, 16)
+        assert time_range(_at(day, 15), _at(day, 17)) == "3 – 5 PM"
+        assert time_range(_at(day, 18), _at(day, 19, 30)) == "6 – 7:30 PM"
+        assert time_range(_at(day, 10), _at(day, 13)) == "10 AM – 1 PM"
+
+    def it_words_a_single_session_and_its_choices():
+        assert when_line([Run((D(2026, 12, 16),), "6 – 7:30 PM")]) == "Wed Dec 16 · 6 – 7:30 PM"
+        runs = [Run((D(2026, 12, 12),), "10 AM – 1 PM"), Run((D(2026, 12, 19),), "10 AM – 1 PM")]
+        assert when_line(runs) == "Dec 12 or 19 · 10 AM – 1 PM"
+        assert note_dates(runs) == ("Choose one", ["Sat Dec 12 · 10 AM – 1 PM", "Sat Dec 19 · 10 AM – 1 PM"])
+
+    def it_words_a_two_day_class_and_a_weekly_series():
+        days = [Run((D(2026, 12, 5), D(2026, 12, 6)), ""), Run((D(2026, 12, 19), D(2026, 12, 20)), "")]
+        assert when_line(days) == "2-day class · Dec 5–6 or 19–20"
+        series = [Run((D(2026, 12, 13), D(2026, 12, 20)), "3 – 5 PM")]
+        assert when_line(series) == "2-week series · starts Sun Dec 13 · 3 – 5 PM"
+        assert note_dates(series) == ("Two-week series", ["Sundays Dec 13 & 20 · 3 – 5 PM"])
+
+    def it_keeps_the_no_experience_line_when_it_trims_a_long_description():
+        text = " ".join(f"Sentence {i} about the class goes here." for i in range(30)) + " No experience needed."
+        kept = note_text(text)
+        assert (
+            len(kept) <= class_posts.NOTE_LIMIT
+            and kept.startswith("Sentence 0")
+            and kept.endswith("No experience needed.")
+        )
+
+    def it_reads_the_editors_html_as_plain_sentences():
+        assert plain_text("<p>Make a <b>cup</b>!</p><p>Glaze &amp; fire.</p>") == "Make a cup ! Glaze & fire."
+
+    def it_puts_the_full_description_in_the_caption():
+        text = caption("Make a Cup!", "Hand-build a cup.", "Wed Dec 16 · 6 – 7:30 PM", "Erin", "$60")
+        assert text == (
+            "Make a Cup!\n\nHand-build a cup.\n\nWed Dec 16 · 6 – 7:30 PM\nClass with Erin · $60\n\n"
+            "Sign up at the link in bio. Class sizes are small."
+        )
+
+
+class _Bucket:
+    """Stands in for R2: remembers what was put, sends nothing."""
+
+    def __init__(self) -> None:
+        self.sizes: dict[str, int] = {}
+
+    def put_object(self, **kwargs: Any) -> None:
+        self.sizes[kwargs["Key"]] = len(kwargs["Body"])
+
+    def head_object(self, **kwargs: Any) -> dict[str, int]:
+        return {"ContentLength": self.sizes[kwargs["Key"]]}
+
+    def generate_presigned_url(self, *args: Any, **kwargs: Any) -> str:
+        return "https://r2.invalid/signed"
+
+
+@pytest.fixture
+def bucket(r2, monkeypatch) -> _Bucket:
+    from social import uploads
+
+    fake = _Bucket()
+    monkeypatch.setattr(uploads, "client", lambda: fake)
+    return fake
+
+
+def _published(day: datetime.date, **fields: Any) -> ClassOffering:
+    offering = ClassOfferingFactory(title="Make a Cup!", price_cents=6000, **fields)
+    ClassSessionFactory(class_offering=offering, starts_at=_at(day, 18), ends_at=_at(day, 19, 30))
+    ClassOffering.objects.filter(pk=offering.pk).update(status=ClassOffering.Status.PUBLISHED)
+    offering.refresh_from_db()
+    return offering
+
+
+@pytest.mark.django_db
+def describe_filing():
+    def _future_month() -> datetime.date:
+        return (timezone.localdate().replace(day=1) + datetime.timedelta(days=70)).replace(day=10)
+
+    def it_files_a_two_slide_post_in_the_inbox_and_updates_it_in_place(bucket):
+        day = _future_month()
+        offering = _published(day)
+        assert class_posts.file_class_post(offering.class_record_id, day.year, day.month) == "filed"
+        post = Submission.objects.get()
+        assert (post.status, post.plan_kind, post.class_offering_id, post.scheduled_for) == (
+            Submission.Status.INBOX,
+            Submission.PlanKind.SINGLE,
+            offering.pk,
+            None,
+        )
+        # It waits for review with its planned day and boost ready for Schedule.
+        assert post.suggested_day is not None and post.suggested_day >= timezone.localdate()
+        assert post.boost_budget_cents and post.boost_starts_on == post.suggested_day
+        assert [a.original_name for a in post.assets.order_by("position")] == ["make-a-cup.png", "make-a-cup-2.png"]
+        assert len(bucket.sizes) == 2 and "Class with" in post.caption and "$60" in post.caption
+        ClassOffering.objects.filter(pk=offering.pk).update(price_cents=6500)
+        assert class_posts.file_class_post(offering.class_record_id, day.year, day.month) == "updated"
+        post.refresh_from_db()
+        assert "$65" in post.caption and Submission.objects.count() == 1
+
+    def it_takes_the_post_down_when_the_class_is_cancelled_and_leaves_a_posted_one_alone(bucket):
+        day = _future_month()
+        offering = _published(day)
+        class_posts.file_class_post(offering.class_record_id, day.year, day.month)
+        ClassOffering.objects.filter(pk=offering.pk).update(status=ClassOffering.Status.CANCELLED)
+        assert class_posts.file_class_post(offering.class_record_id, day.year, day.month) == "taken down"
+        assert not Submission.objects.exists()
+        assert Submission.all_objects.get().deleted_at is not None
+
+    def it_does_not_touch_a_post_already_on_instagram(bucket):
+        day = _future_month()
+        offering = _published(day)
+        class_posts.file_class_post(offering.class_record_id, day.year, day.month)
+        Submission.objects.update(status=Submission.Status.POSTED)
+        assert class_posts.file_class_post(offering.class_record_id, day.year, day.month) == "posted already"
+
+    def it_queues_a_refresh_when_a_class_run_is_saved(bucket, django_capture_on_commit_callbacks):
+        day = _future_month()
+        offering = _published(day)
+        with django_capture_on_commit_callbacks(execute=True):
+            offering.save()
+        assert Submission.objects.filter(class_offering__class_record=offering.class_record).count() == 1
+
+
+@pytest.mark.django_db
+def describe_the_catalog():
+    def _month() -> datetime.date:
+        return (timezone.localdate().replace(day=1) + datetime.timedelta(days=70)).replace(day=1)
+
+    def _publish(day: datetime.date, title: str) -> ClassOffering:
+        offering = ClassOfferingFactory(title=title, price_cents=6000)
+        ClassSessionFactory(class_offering=offering, starts_at=_at(day, 18), ends_at=_at(day, 20))
+        ClassOffering.objects.filter(pk=offering.pk).update(status=ClassOffering.Status.PUBLISHED)
+        return offering
+
+    def it_files_a_cover_and_two_classes_a_page_then_grows_a_page_in_place(bucket):
+        month = _month()
+        _publish(month.replace(day=5), "Make a Cup!")
+        assert class_posts.file_catalog(month.year, month.month) == "filed"
+        catalog = Submission.objects.get(plan_kind=Submission.PlanKind.CATALOG)
+        assert [a.original_name for a in catalog.assets.order_by("position")] == ["book.png", "page-1.png"]
+        assert catalog.caption.startswith(f"{month:%B} classes at Past Lives Makerspace.")
+        _publish(month.replace(day=9), "Sushi Set")
+        _publish(month.replace(day=12), "Welding 101")
+        assert class_posts.file_catalog(month.year, month.month) == "updated"
+        names = [a.original_name for a in catalog.assets.order_by("position")]
+        assert names == ["book.png", "page-1.png", "page-2.png"]
+        assert Submission.objects.filter(plan_kind=Submission.PlanKind.CATALOG).count() == 1
+
+    def it_leaves_a_posted_catalog_alone_and_takes_down_an_empty_month(bucket):
+        month = _month()
+        offering = _publish(month.replace(day=5), "Make a Cup!")
+        class_posts.file_catalog(month.year, month.month)
+        ClassOffering.objects.filter(pk=offering.pk).update(status=ClassOffering.Status.CANCELLED)
+        assert class_posts.file_catalog(month.year, month.month) == "taken down"
+        other = _publish(month.replace(day=6), "Sushi Set")
+        class_posts.file_catalog(month.year, month.month)
+        Submission.objects.filter(plan_kind=Submission.PlanKind.CATALOG).update(status=Submission.Status.POSTED)
+        ClassOffering.objects.filter(pk=other.pk).update(status=ClassOffering.Status.CANCELLED)
+        assert class_posts.file_catalog(month.year, month.month) == "posted already"
+
+    def it_names_a_class_in_two_guilds_once_for_both():
+        class _Guild:
+            def __init__(self, name: str) -> None:
+                self.name = name
+
+        class _Category:
+            def __init__(self, name: str) -> None:
+                self.guild = _Guild(name)
+
+        class _Others:
+            def all(self) -> list[_Category]:
+                return [_Category("Art Framers Guild")]
+
+        class _Offering:
+            category = _Category("Woodworkers Guild")
+            also_listed_under = _Others()
+
+        assert class_posts.guild_label(_Offering()) == "Woodworkers & Art Framers Guilds"
+
+
+@pytest.mark.django_db
+def describe_review_in_the_inbox():
+    """Automatic posts wait in the Inbox for a look (Edit Layout) and one press of Schedule (Morlock, 2026-12-05)."""
+
+    def _month() -> datetime.date:
+        return (timezone.localdate().replace(day=1) + datetime.timedelta(days=70)).replace(day=1)
+
+    def it_files_the_catalog_in_the_inbox_with_its_boost(bucket):
+        month = _month()
+        offering = ClassOfferingFactory(title="Quillmere Saddlework", price_cents=6000)
+        ClassSessionFactory(
+            class_offering=offering, starts_at=_at(month.replace(day=8), 18), ends_at=_at(month.replace(day=8), 20)
+        )
+        ClassOffering.objects.filter(pk=offering.pk).update(status=ClassOffering.Status.PUBLISHED)
+        assert class_posts.file_catalog(month.year, month.month) == "filed"
+        catalog = Submission.objects.get(plan_kind=Submission.PlanKind.CATALOG)
+        assert catalog.status == Submission.Status.INBOX and catalog.scheduled_for is None
+        assert catalog.boost_budget_cents and catalog.boost_starts_on == catalog.suggested_day
+
+    def it_suggests_no_day_for_a_post_no_rule_covers():
+        from tests.social.factories import SubmissionFactory
+
+        assert SubmissionFactory(status=Submission.Status.INBOX).suggested_day is None
+
+    def it_fills_in_the_planned_day_and_boost_on_the_inbox_card_and_leaves_others_blank(bucket):
+        from django.urls import reverse
+
+        from membership.models import AdminCapability
+        from tests.membership.factories import MemberFactory
+        from tests.social.conftest import signed_in
+        from tests.social.factories import make_post
+
+        day = (timezone.localdate().replace(day=1) + datetime.timedelta(days=70)).replace(day=10)
+        offering = _published(day)
+        class_posts.file_class_post(offering.class_record_id, day.year, day.month)
+        auto = Submission.objects.get(plan_kind=Submission.PlanKind.SINGLE)
+        other = make_post(status=Submission.Status.INBOX)
+        manager = MemberFactory(full_legal_name="Tobin Ashgrove")
+        manager.admin_capabilities.create(capability=AdminCapability.Capability.SOCIAL_MEDIA_MANAGER)
+        response = signed_in(manager).get(reverse("social:inbox"))
+        items = {item["card"].submission.pk: item for item in response.context["cards"]}
+        assert items[auto.pk]["suggested_day"] == auto.suggested_day
+        assert items[auto.pk]["boost_form"].initial["boost_starts_on"] == auto.suggested_day
+        assert items[other.pk]["suggested_day"] is None
+        page = response.content.decode()
+        assert f'value="{auto.suggested_day:%Y-%m-%d}"' in page and "data-social-suggested" in page
+
+
+def describe_wording_of_other_shapes():
+    """The class shapes December's set did not have: sessions on uneven days, and a description that runs long."""
+
+    def it_words_sessions_on_uneven_days_as_a_session_class():
+        assert (
+            when_line([Run((D(2026, 12, 3), D(2026, 12, 5)), "6 – 8 PM")]) == "2-session class · Dec 3 & 5 · 6 – 8 PM"
+        )
+        two = [
+            Run((D(2026, 12, 3), D(2026, 12, 5), D(2026, 12, 8)), ""),
+            Run((D(2026, 12, 10), D(2026, 12, 12), D(2026, 12, 15)), ""),
+        ]
+        assert when_line(two) == "3-session class · Dec 3–8 or 10–15"
+        three = [*two, Run((D(2026, 12, 17), D(2026, 12, 19), D(2026, 12, 22)), "")]
+        assert when_line(three) == "3-session class · offered 3 times in December"
+
+    def it_spells_out_every_day_on_the_back_for_day_and_session_classes():
+        days = [Run((D(2026, 12, 5), D(2026, 12, 6)), "10 AM – 1 PM")]
+        assert note_dates(days) == ("Two-day class", ["Sat Dec 5 & Sun Dec 6 · 10 AM – 1 PM"])
+        sessions = [Run((D(2026, 12, 3), D(2026, 12, 5)), ""), Run((D(2026, 12, 10), D(2026, 12, 12)), "")]
+        assert note_dates(sessions) == (
+            "Two-session class · choose one",
+            ["Thu Dec 3 & Sat Dec 5", "Thu Dec 10 & Sat Dec 12"],
+        )
+
+    def it_keeps_the_no_experience_line_from_wherever_it_sits():
+        text = "No experience needed. " + " ".join(f"Sentence {i} about the class goes here." for i in range(30))
+        kept = note_text(text)
+        assert kept.startswith("Sentence 0") and kept.endswith("No experience needed.")
+        assert kept.count("No experience needed.") == 1
+
+    def it_leaves_the_description_out_of_the_caption_when_there_is_none():
+        assert caption("Make a Cup!", "", "Wed Dec 16", "Erin", "") == (
+            "Make a Cup!\n\nWed Dec 16\nClass with Erin\n\nSign up at the link in bio. Class sizes are small."
+        )
+
+    def it_cuts_a_long_description_at_a_sentence_to_fit_instagram():
+        about = " ".join(f"Sentence {i} says one more thing about the class." for i in range(80))
+        text = caption("Make a Cup!", about, "Wed Dec 16", "Erin", "$60")
+        assert len(text) <= class_posts.CAPTION_LIMIT
+        body = text.split("\n\n")[1]
+        assert body.startswith("Sentence 0") and body.endswith("class.") and len(body) < len(about)
+
+    def it_keeps_a_description_whole_when_only_its_spacing_runs_over():
+        tail_len = len(caption("T", "x", "W", "E", "").split("\n\n", 2)[2])
+        room = class_posts.CAPTION_LIMIT - 1 - tail_len - 4
+        words = "A short sentence."
+        about = "   ".join([words] * (room // (len(words) + 1)))
+        assert len(about) > room and len(" ".join([words] * (room // (len(words) + 1)))) <= room
+        assert caption("T", about, "W", "E", "").split("\n\n")[1] == " ".join([words] * (room // (len(words) + 1)))
+
+
+@pytest.mark.django_db
+def describe_filing_edge_cases():
+    def _future_month() -> datetime.date:
+        return (timezone.localdate().replace(day=1) + datetime.timedelta(days=70)).replace(day=10)
+
+    def it_has_nothing_to_do_for_a_class_with_no_runs_that_month(bucket):
+        day = _future_month()
+        offering = _published(day)
+        later = (day.replace(day=1) + datetime.timedelta(days=40)).replace(day=10)
+        assert class_posts.file_class_post(offering.class_record_id, later.year, later.month) == "nothing to do"
+        assert not Submission.objects.exists()
+
+    def it_skips_a_run_with_no_sessions_and_a_run_in_another_month(bucket):
+        day = _future_month()
+        offering = _published(day)
+        empty = ClassOfferingFactory(class_record=offering.class_record, title="Make a Cup!", slug="make-a-cup-empty")
+        later = ClassOfferingFactory(class_record=offering.class_record, title="Make a Cup!", slug="make-a-cup-later")
+        next_month = (day.replace(day=1) + datetime.timedelta(days=40)).replace(day=10)
+        ClassSessionFactory(class_offering=later, starts_at=_at(next_month, 18), ends_at=_at(next_month, 20))
+        ClassOffering.objects.filter(pk__in=[empty.pk, later.pk]).update(status=ClassOffering.Status.PUBLISHED)
+        post = class_posts.class_post(offering.class_record, day.year, day.month)
+        assert post is not None and [run.days for run in post.runs] == [(day,)]
+
+    def it_files_nothing_when_the_class_has_no_instructor(bucket):
+        day = _future_month()
+        offering = _published(day)
+        offering.instructor_rows.all().delete()
+        ClassOffering.objects.filter(pk=offering.pk).update(instructor=None)
+        outcome = class_posts.file_class_post(offering.class_record_id, day.year, day.month)
+        assert outcome == "no instructor to file it under" and not Submission.objects.exists()
+
+    def it_does_not_boost_a_full_class_and_clears_the_boost_when_one_fills(bucket):
+        day = _future_month()
+        offering = _published(day)
+        assert class_posts.file_class_post(offering.class_record_id, day.year, day.month) == "filed"
+        assert Submission.objects.get().boost_budget_cents
+        ClassOffering.objects.filter(pk=offering.pk).update(capacity=0)
+        outcome = class_posts.file_class_post(offering.class_record_id, day.year, day.month)
+        assert outcome == "updated, boost cleared (full)" and not Submission.objects.get().boost_budget_cents
+        Submission.objects.all().delete()
+        assert class_posts.file_class_post(offering.class_record_id, day.year, day.month) == "filed"
+        assert not Submission.objects.get().boost_budget_cents
+
+
+@pytest.mark.django_db
+def describe_the_catalog_edge_cases():
+    def _month() -> datetime.date:
+        return (timezone.localdate().replace(day=1) + datetime.timedelta(days=70)).replace(day=1)
+
+    def _publish(day: datetime.date, title: str) -> ClassOffering:
+        offering = ClassOfferingFactory(title=title, price_cents=6000)
+        ClassSessionFactory(class_offering=offering, starts_at=_at(day, 18), ends_at=_at(day, 20))
+        ClassOffering.objects.filter(pk=offering.pk).update(status=ClassOffering.Status.PUBLISHED)
+        return offering
+
+    def it_has_nothing_to_do_for_an_empty_month_and_leaves_out_next_months_classes(bucket):
+        month = _month()
+        _publish((month + datetime.timedelta(days=40)).replace(day=3), "Sushi Set")
+        assert class_posts.catalog_entries(month.year, month.month) == []
+        assert class_posts.file_catalog(month.year, month.month) == "nothing to do"
+
+    def it_drops_a_page_when_a_class_leaves(bucket):
+        month = _month()
+        _publish(month.replace(day=5), "Make a Cup!")
+        _publish(month.replace(day=9), "Sushi Set")
+        third = _publish(month.replace(day=12), "Welding 101")
+        class_posts.file_catalog(month.year, month.month)
+        ClassOffering.objects.filter(pk=third.pk).update(status=ClassOffering.Status.CANCELLED)
+        assert class_posts.file_catalog(month.year, month.month) == "updated"
+        catalog = Submission.objects.get(plan_kind=Submission.PlanKind.CATALOG)
+        assert [a.original_name for a in catalog.assets.order_by("position")] == ["book.png", "page-1.png"]
+
+    def it_files_no_catalog_when_no_class_has_an_instructor(bucket):
+        month = _month()
+        offering = _publish(month.replace(day=5), "Make a Cup!")
+        offering.instructor_rows.all().delete()
+        ClassOffering.objects.filter(pk=offering.pk).update(instructor=None)
+        assert class_posts.file_catalog(month.year, month.month) == "no member to file it under"
+
+
+@pytest.mark.django_db
+def describe_which_run_leads():
+    """The post and the catalog are filed under a public run: a private run of the same class is someone's
+    booked lesson and never stands for the class (review on #1486)."""
+
+    def _month_day() -> datetime.date:
+        return (timezone.localdate().replace(day=1) + datetime.timedelta(days=70)).replace(day=10)
+
+    def it_files_the_class_post_under_the_public_run_not_a_private_one(bucket):
+        day = _month_day()
+        public = _published(day, slug="make-a-cup-public")
+        # Runs list newest first, so the private run, added later, is the one a bare .first() picks.
+        private = ClassOfferingFactory(class_record=public.class_record, title="Make a Cup!", slug="make-a-cup-private")
+        ClassSessionFactory(class_offering=private, starts_at=_at(day, 18), ends_at=_at(day, 20))
+        ClassOffering.objects.filter(pk=private.pk).update(status=ClassOffering.Status.PUBLISHED, is_private=True)
+        assert class_posts.file_class_post(public.class_record_id, day.year, day.month) == "filed"
+        assert Submission.objects.get().class_offering_id == public.pk
+        [(_post, _guild, lead)] = class_posts.catalog_entries(day.year, day.month)
+        assert lead.pk == public.pk
+
+
+@pytest.mark.django_db
+def describe_catalog_queries():
+    """Building the catalog costs the same few queries per class however its guilds and photo are set up
+    (review on #1486: square photo, category, guild and other listings were each fetched per class)."""
+
+    def _month() -> datetime.date:
+        return (timezone.localdate().replace(day=1) + datetime.timedelta(days=70)).replace(day=1)
+
+    def _class(day: datetime.date, n: int) -> None:
+        from classes.factories import CategoryFactory, ClassImageFactory
+        from tests.membership.factories import GuildFactory
+
+        offering = ClassOfferingFactory(
+            title=f"Quillmere {n}", slug=f"quillmere-{n}", category=CategoryFactory(guild=GuildFactory())
+        )
+        offering.also_listed_under.add(CategoryFactory(guild=GuildFactory()), CategoryFactory(guild=GuildFactory()))
+        ClassSessionFactory(class_offering=offering, starts_at=_at(day, 18), ends_at=_at(day, 20))
+        ClassOffering.objects.filter(pk=offering.pk).update(status=ClassOffering.Status.PUBLISHED)
+        record = offering.class_record
+        record.square_photo = ClassImageFactory(class_offering=offering)
+        record.square_crop_x = record.square_crop_y = 0
+        record.square_crop_size = 2
+        record.save()
+
+    def it_costs_a_fixed_number_of_queries_per_class():
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        month = _month()
+        for n in range(2):
+            _class(month.replace(day=5 + n), n)
+        with CaptureQueriesContext(connection) as two:
+            assert len(class_posts.catalog_entries(month.year, month.month)) == 2
+        for n in range(2, 6):
+            _class(month.replace(day=5 + n), n)
+        with CaptureQueriesContext(connection) as six:
+            assert len(class_posts.catalog_entries(month.year, month.month)) == 6
+        per_class = (len(six) - len(two)) / 4
+        # Its runs, their sessions, instructors, other listings and those listings' guilds, the seat count and
+        # the registration cutoff: seven, however many guilds a class is listed under. It was twelve.
+        assert per_class <= 7, f"{per_class} queries per class"

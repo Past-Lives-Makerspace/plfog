@@ -1,0 +1,13 @@
+{% comment %}
+Edit Layout in the Content Calendar's popup (social.team_views.layout with ?popup=1): the editor without the
+page around it, so the calendar stays behind it. static/js/social_calendar.js loads this into the popup,
+mounts the square cropper on it, sends Save in the background and shows the redrawn post that comes back.
+{% endcomment %}
+<div class="pl-social-popup" data-social-popup="{{ submission.pk }}">
+    <div class="pl-social-popup__head">
+        <a class="pl-social-popup__full" href="{{ post_url }}" data-social-cal-open>&#8249; Back to the post</a>
+        <button type="button" class="pl-social-popup__close" data-social-popup-close aria-label="Close">&times;</button>
+    </div>
+    <p class="pl-social-crop__lead">Choose the photo and drag the square. The post, its catalog page and its flier all use it.</p>
+    {% include "social/_layout_form.html" %}
+</div>

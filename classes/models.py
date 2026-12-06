@@ -369,6 +369,25 @@ class ClassRecord(models.Model):
         default="",
         help_text="What search results and link previews show under the title. Blank uses the generated one.",
     )
+    # The class's best square photo (Morlock, 2026-12-05): which photo and the square cut from it, used by
+    # its Instagram post, its page in the monthly catalog and its flier. The photo itself is never changed.
+    square_photo = models.ForeignKey(
+        "ClassImage",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+        help_text="The gallery photo the square is cut from. Blank uses the newest run's banner photo.",
+    )
+    square_crop_x = models.PositiveIntegerField(
+        null=True, blank=True, help_text="Left edge of the square, in the photo's own pixels. Blank: no square chosen."
+    )
+    square_crop_y = models.PositiveIntegerField(
+        null=True, blank=True, help_text="Top edge of the square, in the photo's own pixels. Blank: no square chosen."
+    )
+    square_crop_size = models.PositiveIntegerField(
+        null=True, blank=True, help_text="Side of the square, in the photo's own pixels. Blank: no square chosen."
+    )
     created_at = models.DateTimeField(auto_now_add=True, help_text="When this class record was created.")
     updated_at = models.DateTimeField(auto_now=True, help_text="When this class record last changed.")
 
@@ -394,6 +413,49 @@ class ClassRecord(models.Model):
         type(self).objects.filter(pk=self.pk).update(**cleaned, updated_at=timezone.now())
         for field, value in cleaned.items():
             setattr(self, field, value)
+
+    # -- The best square photo (Morlock, 2026-12-05) ----------------------------------------------------
+
+    def square_banner_run(self) -> "ClassOffering | None":
+        """The run whose banner photo stands in when no gallery photo is chosen: the newest run with one."""
+        return self.runs.exclude(image="").order_by("-pk").first()
+
+    def square_photo_choices(self) -> "list[ClassImage]":
+        """Every gallery photo of every run of this class, the order the class page shows them in."""
+        return list(
+            ClassImage.objects.filter(class_offering__class_record=self).order_by(
+                "class_offering_id", "sort_order", "created_at"
+            )
+        )
+
+    @property
+    def square_box(self) -> tuple[int, int, int] | None:
+        """The chosen square as (left, top, side) in the photo's own pixels, or None when none is set."""
+        if self.square_crop_x is None or self.square_crop_y is None or not self.square_crop_size:
+            return None
+        return self.square_crop_x, self.square_crop_y, self.square_crop_size
+
+    def set_square_photo(self, image: "ClassImage | None", x: int, y: int, size: int) -> None:
+        """Choose the photo (``None`` for the banner) and the square cut from it, then save.
+
+        The square is held to the photo as it displays (its EXIF turn applied), which is how the
+        browser showed it to whoever drew the box.
+
+        Raises:
+            ValueError: The photo belongs to another class, there is no banner to cut from, or the
+                square does not fit inside the photo.
+        """
+        if image is not None and image.class_offering.class_record_id != self.pk:
+            raise ValueError("That photo belongs to another class.")
+        source = image.image if image is not None else getattr(self.square_banner_run(), "image", None)
+        if not source:
+            raise ValueError("This class has no photo to cut a square from.")
+        width, height = oriented_size(source)
+        if size < 1 or x < 0 or y < 0 or x + size > width or y + size > height:
+            raise ValueError(f"The square has to sit inside the photo ({width} × {height}).")
+        self.square_photo = image
+        self.square_crop_x, self.square_crop_y, self.square_crop_size = x, y, size
+        self.save(update_fields=["square_photo", "square_crop_x", "square_crop_y", "square_crop_size", "updated_at"])
 
     @property
     def public_path(self) -> str:
@@ -1270,6 +1332,22 @@ AUTO_CLOSED_NOTE_PREFIX = "Approved automatically when "
 # count) is built from this constant, so none of them can drift from the rule.
 READINESS_MIN_DESCRIPTION_CHARS = 40
 READINESS_DESCRIPTION_HINT = f"Write at least {READINESS_MIN_DESCRIPTION_CHARS} characters about the class."
+
+
+def oriented_size(photo: ImageFieldFile) -> tuple[int, int]:
+    """(width, height) of a stored photo as it displays: its EXIF turn applied, as a browser shows it.
+
+    Raises:
+        ValueError: The file cannot be read as an image.
+    """
+    from PIL import Image, ImageOps
+
+    try:
+        with photo.open("rb") as handle, Image.open(handle) as image:
+            shown = ImageOps.exif_transpose(image)
+            return shown.width, shown.height
+    except (OSError, UnidentifiedImageError) as error:
+        raise ValueError("The photo could not be read.") from error
 
 
 def description_length(text: str) -> int:

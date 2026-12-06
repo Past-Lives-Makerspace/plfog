@@ -365,6 +365,17 @@ class Submission(models.Model):
         return None
 
     @property
+    def suggested_day(self) -> datetime.date | None:
+        """The day a post a rule covers should go out: its rule's day, or the first day after it with room,
+        never before today. ``None`` for a post no rule covers. The Inbox fills Schedule's day with it, so an
+        automatic post (Morlock, 2026-12-05: they wait in the Inbox for review) is one press from the calendar.
+        """
+        ideal = self.ideal_plan()
+        if ideal is None:
+            return None
+        return Submission.best_day(max(ideal.post_on, timezone.localdate()))
+
+    @property
     def boost_cents_per_day(self) -> int | None:
         """The daily boost spend, rounded to the cent; ``None`` when the post has no full boost."""
         if not (self.boost_budget_cents and self.boost_starts_on and self.boost_ends_on):
