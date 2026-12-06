@@ -225,9 +225,7 @@ def describe_the_tab():
     def it_is_the_managers_alone(client):
         assert signed_in(MemberFactory()).get(reverse("social:newsletter")).status_code in (302, 403, 404)
         page = signed_in(_manager()).get(reverse("social:newsletter"))
-        assert (
-            page.status_code == 200 and b'data-social-tab="newsletter"' in page.content or b"Newsletter" in page.content
-        )
+        assert page.status_code == 200 and b'data-social-tab="newsletter"' in page.content
 
     def it_keeps_send_to_the_list_off_until_a_test_and_sends_through_the_buttons(chimp):
         manager = _manager()

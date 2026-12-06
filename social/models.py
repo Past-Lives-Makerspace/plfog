@@ -1034,7 +1034,13 @@ class Newsletter(models.Model):
         SENT = "sent", "Sent"
 
     month = models.DateField(unique=True, help_text="The first day of the month the newsletter is for.")
-    status = models.CharField(max_length=8, choices=Status.choices, default=Status.DRAFT, db_default=Status.DRAFT)
+    status = models.CharField(
+        max_length=8,
+        choices=Status.choices,
+        default=Status.DRAFT,
+        db_default=Status.DRAFT,
+        help_text="Draft until it goes to the Mailchimp list; Sent after, and it is no longer redrawn.",
+    )
     html = models.TextField(blank=True, default="", db_default="", help_text="The email as built, its pictures by URL.")
     built_at = models.DateTimeField(null=True, blank=True, help_text="When it was last drawn from the month's classes.")
     class_count = models.PositiveIntegerField(default=0, db_default=0, help_text="How many classes it shows.")
@@ -1048,12 +1054,24 @@ class Newsletter(models.Model):
     tested_hash = models.CharField(
         max_length=64, blank=True, default="", db_default="", help_text="A fingerprint of the html last sent as a test."
     )
-    tested_at = models.DateTimeField(null=True, blank=True)
+    tested_at = models.DateTimeField(null=True, blank=True, help_text="When the last test was sent.")
     tested_by = models.ForeignKey(
-        "membership.Member", null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+        "membership.Member",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+        help_text="Who sent the last test, to their own inbox.",
     )
-    sent_at = models.DateTimeField(null=True, blank=True)
-    sent_by = models.ForeignKey("membership.Member", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    sent_at = models.DateTimeField(null=True, blank=True, help_text="When it was sent to the Mailchimp list.")
+    sent_by = models.ForeignKey(
+        "membership.Member",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+        help_text="Who sent it to the Mailchimp list.",
+    )
 
     class Meta:
         ordering = ["-month"]
