@@ -1,6 +1,7 @@
 bump = "minor"
 date = "2026-12-05"
 audience = ["instructors", "admins"]
+feature = "classes.teach"
 title = "New classes are listed on Eventbrite too, unless you untick it"
 changes = [
   "A new class starts with Submit to Eventbrite ticked, so it also sells on Eventbrite once it goes live. Untick it to keep the class off Eventbrite.",
