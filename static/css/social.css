@@ -1641,3 +1641,8 @@ a.pl-social-list__open:hover .pl-social-list__caption { text-decoration: underli
 .pl-social-dialog--editor .pl-social-crop__stage {
     height: max(320px, calc(100vh - 3rem - 330px));
 }
+
+/* The Newsletter tab: its buttons in a row, and the email at phone width as it will arrive. */
+.pl-social-newsletter__actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.75rem 0; }
+.pl-social-newsletter__preview { display: block; width: 100%; max-width: 480px; height: 80vh; margin: 1rem auto 0; border: 0; border-radius: 6px; background: var(--pl-surface, #16223a); }
+.pl-social-newsletter__actions .pl-btn:disabled { opacity: 0.4; cursor: not-allowed; }

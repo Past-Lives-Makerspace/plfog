@@ -1018,3 +1018,56 @@ class SocialSettings(models.Model):
         self.monthly_boost_budget_cents = cents
         self.updated_by = by
         self.save(update_fields=["monthly_boost_budget_cents", "updated_by", "updated_at"])
+
+
+class Newsletter(models.Model):
+    """A month's class newsletter: built from the month's classes as pictures, tested, then sent (Morlock, 2026-12-05).
+
+    ``social.newsletter.build`` redraws it whenever a class in the month changes, until it is sent. It
+    reaches Mailchimp only when someone on the team asks: a test first, to their own inbox, and Send to
+    the list only once a test has gone out of exactly what would be sent (``html`` is compared by
+    ``tested_hash``). The December 2026 send that went out unread in Gmail's dark mode is why.
+    """
+
+    class Status(models.TextChoices):
+        DRAFT = "draft", "Draft"
+        SENT = "sent", "Sent"
+
+    month = models.DateField(unique=True, help_text="The first day of the month the newsletter is for.")
+    status = models.CharField(max_length=8, choices=Status.choices, default=Status.DRAFT, db_default=Status.DRAFT)
+    html = models.TextField(blank=True, default="", db_default="", help_text="The email as built, its pictures by URL.")
+    built_at = models.DateTimeField(null=True, blank=True, help_text="When it was last drawn from the month's classes.")
+    class_count = models.PositiveIntegerField(default=0, db_default=0, help_text="How many classes it shows.")
+    mailchimp_campaign_id = models.CharField(
+        max_length=32,
+        blank=True,
+        default="",
+        db_default="",
+        help_text="The Mailchimp draft holding it, once one exists.",
+    )
+    tested_hash = models.CharField(
+        max_length=64, blank=True, default="", db_default="", help_text="A fingerprint of the html last sent as a test."
+    )
+    tested_at = models.DateTimeField(null=True, blank=True)
+    tested_by = models.ForeignKey(
+        "membership.Member", null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    sent_at = models.DateTimeField(null=True, blank=True)
+    sent_by = models.ForeignKey("membership.Member", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+
+    class Meta:
+        ordering = ["-month"]
+
+    def __str__(self) -> str:
+        return f"{self.month:%B %Y} class newsletter ({self.get_status_display()})"
+
+    @property
+    def html_hash(self) -> str:
+        import hashlib
+
+        return hashlib.sha256(self.html.encode()).hexdigest()
+
+    @property
+    def tested_as_built(self) -> bool:
+        """A test went out of exactly this html: the one condition for Send to the list."""
+        return bool(self.html) and self.tested_hash == self.html_hash
