@@ -382,3 +382,67 @@ def describe_the_catalog_edge_cases():
         offering.instructor_rows.all().delete()
         ClassOffering.objects.filter(pk=offering.pk).update(instructor=None)
         assert class_posts.file_catalog(month.year, month.month) == "no member to file it under"
+
+
+@pytest.mark.django_db
+def describe_which_run_leads():
+    """The post and the catalog are filed under a public run: a private run of the same class is someone's
+    booked lesson and never stands for the class (review on #1486)."""
+
+    def _month_day() -> datetime.date:
+        return (timezone.localdate().replace(day=1) + datetime.timedelta(days=70)).replace(day=10)
+
+    def it_files_the_class_post_under_the_public_run_not_a_private_one(bucket):
+        day = _month_day()
+        public = _published(day, slug="make-a-cup-public")
+        # Runs list newest first, so the private run, added later, is the one a bare .first() picks.
+        private = ClassOfferingFactory(class_record=public.class_record, title="Make a Cup!", slug="make-a-cup-private")
+        ClassSessionFactory(class_offering=private, starts_at=_at(day, 18), ends_at=_at(day, 20))
+        ClassOffering.objects.filter(pk=private.pk).update(status=ClassOffering.Status.PUBLISHED, is_private=True)
+        assert class_posts.file_class_post(public.class_record_id, day.year, day.month) == "filed"
+        assert Submission.objects.get().class_offering_id == public.pk
+        [(_post, _guild, lead)] = class_posts.catalog_entries(day.year, day.month)
+        assert lead.pk == public.pk
+
+
+@pytest.mark.django_db
+def describe_catalog_queries():
+    """Building the catalog costs the same few queries per class however its guilds and photo are set up
+    (review on #1486: square photo, category, guild and other listings were each fetched per class)."""
+
+    def _month() -> datetime.date:
+        return (timezone.localdate().replace(day=1) + datetime.timedelta(days=70)).replace(day=1)
+
+    def _class(day: datetime.date, n: int) -> None:
+        from classes.factories import CategoryFactory, ClassImageFactory
+        from tests.membership.factories import GuildFactory
+
+        offering = ClassOfferingFactory(
+            title=f"Quillmere {n}", slug=f"quillmere-{n}", category=CategoryFactory(guild=GuildFactory())
+        )
+        offering.also_listed_under.add(CategoryFactory(guild=GuildFactory()), CategoryFactory(guild=GuildFactory()))
+        ClassSessionFactory(class_offering=offering, starts_at=_at(day, 18), ends_at=_at(day, 20))
+        ClassOffering.objects.filter(pk=offering.pk).update(status=ClassOffering.Status.PUBLISHED)
+        record = offering.class_record
+        record.square_photo = ClassImageFactory(class_offering=offering)
+        record.square_crop_x = record.square_crop_y = 0
+        record.square_crop_size = 2
+        record.save()
+
+    def it_costs_a_fixed_number_of_queries_per_class():
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        month = _month()
+        for n in range(2):
+            _class(month.replace(day=5 + n), n)
+        with CaptureQueriesContext(connection) as two:
+            assert len(class_posts.catalog_entries(month.year, month.month)) == 2
+        for n in range(2, 6):
+            _class(month.replace(day=5 + n), n)
+        with CaptureQueriesContext(connection) as six:
+            assert len(class_posts.catalog_entries(month.year, month.month)) == 6
+        per_class = (len(six) - len(two)) / 4
+        # Its runs, their sessions, instructors, other listings and those listings' guilds, the seat count and
+        # the registration cutoff: seven, however many guilds a class is listed under. It was twelve.
+        assert per_class <= 7, f"{per_class} queries per class"

@@ -25,7 +25,7 @@ from social import schedule
 from social.render.slides import ClassSlides
 
 if TYPE_CHECKING:
-    from classes.models import ClassRecord
+    from classes.models import ClassOffering, ClassRecord
     from social.models import Submission
 
 #: Characters of description that still sit at a readable size on the note; past this, whole sentences are kept.
@@ -215,6 +215,9 @@ class ClassPost:
     registration_closes_at: datetime.datetime | None
     #: The class's best square, (left, top, side) in the photo's own pixels; None crops by ``focus``.
     square: tuple[int, int, int] | None = None
+    #: The month's first public run, the one the post is filed under. Never a private run: a private run is
+    #: someone's booked lesson and does not stand for the class (review on #1486).
+    lead: ClassOffering | None = None
 
     @property
     def first_starts_on(self) -> datetime.date:
@@ -282,7 +285,9 @@ def class_post(record: ClassRecord, year: int, month: int) -> ClassPost | None:
 
     runs_qs = (
         ClassOffering.objects.filter(class_record=record, status=ClassOffering.Status.PUBLISHED, is_private=False)
-        .prefetch_related("sessions")
+        # Everything the post and the catalog read from a run, fetched with it rather than once per class.
+        .select_related("category__guild")
+        .prefetch_related("sessions", "instructor_rows", "also_listed_under__guild")
         .order_by("pk")
     )
     offerings = []
@@ -317,6 +322,7 @@ def class_post(record: ClassRecord, year: int, month: int) -> ClassPost | None:
         about=plain_text(lead.description),
         open_seats=open_seats,
         registration_closes_at=None if any(c is None for c in closes) else max(closes),  # type: ignore[type-var]
+        lead=lead,
     )
 
 
@@ -371,7 +377,7 @@ def file_class_post(record_id: int, year: int, month: int) -> str:
     A posted post is left alone: it is already on Instagram. A post with no public runs left that month
     (cancelled, unpublished, moved to another month) comes off the calendar, softly, so it can be restored.
     """
-    from classes.models import ClassOffering, ClassRecord
+    from classes.models import ClassRecord
     from social.models import FileSpec, Submission
     from social.render.slides import back, front
 
@@ -391,7 +397,7 @@ def file_class_post(record_id: int, year: int, month: int) -> str:
     slug = re.sub(r"[^a-z0-9]+", "-", post.title.lower()).strip("-") or "class"
     names = [f"{slug}.png", f"{slug}-2.png"]
     ideal = post.plan()
-    lead = ClassOffering.objects.filter(class_record=record, status=ClassOffering.Status.PUBLISHED).first()
+    lead = post.lead
 
     if existing is None:
         member = lead.instructor or next(iter(lead.instructor_list), None)  # type: ignore[union-attr]
@@ -484,12 +490,11 @@ def catalog_entries(year: int, month: int) -> list[tuple[ClassPost, str, object]
         .distinct()
     )
     entries = []
-    for record in ClassRecord.objects.filter(pk__in=record_ids):
+    for record in ClassRecord.objects.filter(pk__in=record_ids).select_related("square_photo"):
         post = class_post(record, year, month)
         if post is None:
             continue
-        lead = ClassOffering.objects.filter(class_record=record, status=ClassOffering.Status.PUBLISHED).first()
-        entries.append((post, guild_label(lead), lead))
+        entries.append((post, guild_label(post.lead), post.lead))
     return sorted(entries, key=lambda entry: (entry[0].first_starts_on, entry[0].title))
 
 
