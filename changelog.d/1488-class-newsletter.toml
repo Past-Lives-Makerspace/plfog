@@ -1,0 +1,20 @@
+bump = "minor"
+date = "2026-12-06"
+audience = ["admins"]
+title = "The monthly class newsletter builds itself"
+changes = [
+  "Each month's class newsletter is drawn from that month's classes and redrawn whenever one of them changes: a cover listing every class under its guild, then each class with its photo, dates, price, a short description and a Sign up button.",
+  "It is drawn as pictures laid out for a phone, so it reads the same in every mail app, dark mode included.",
+  "Send Me a Test mails it to you. Send to the List opens only once a test of that exact version has gone out.",
+]
+feature = "social.newsletter"
+guidance = "shots"
+
+[[shots]]
+caption = "Open Social Media, then Newsletter. Press Send Me a Test and read it on your phone, in dark mode too."
+
+[[shots]]
+caption = "Once a test of this version has gone out, Send to the List opens. It asks you to confirm, and can't be unsent."
+
+[[shots]]
+caption = "The newsletter shows below as it will arrive. It rebuilds itself when a class changes, and Rebuild Now does it at once."

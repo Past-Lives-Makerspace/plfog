@@ -124,6 +124,7 @@ PAGE_NAMES = {
     "social:submit": "Social Media › Submit Content",
     "social:inbox": "Social Media › Inbox",
     "social:settings": "Social Media › Settings",
+    "social:newsletter": "Social Media › Newsletter",
     "tours:calendar": "Tours › Calendar",
     "tours:give": "Give Tours",
     "tours:past": "Tours › Past",
@@ -1056,6 +1057,20 @@ _GUIDANCE_LIST = (
             "Press Social Media in the sidebar, then Inbox, to see what members sent in. Schedule a post for a day, set an optional boost, or decline it.",
             "Content Calendar shows every scheduled post by day. Drag one to another day, or open it to download its files and copy the caption.",
             "After sharing a post on Instagram, press Mark as Posted with its link. It moves to the Archive.",
+        ),
+    ),
+    Guidance(
+        key="social.newsletter",
+        audiences=("members", "admins"),
+        requires="social-manager",
+        keywords=("newsletter", "mailchimp", "class catalog email", "monthly email", "send test"),
+        summary="The month's class newsletter, built from its classes: test it on your phone, then send it to the list.",
+        title="Monthly Class Newsletter",
+        url_name="social:newsletter",
+        steps=(
+            "Press Social Media in the sidebar, then Newsletter. The month's newsletter shows as it will arrive, rebuilt whenever a class changes.",
+            "Press Send Me a Test and read it on your phone, in dark mode too.",
+            "Press Send to the List. It opens only once a test of that exact version has gone out.",
         ),
     ),
     Guidance(
