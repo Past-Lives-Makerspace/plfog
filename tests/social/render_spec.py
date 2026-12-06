@@ -9,6 +9,7 @@ from __future__ import annotations
 from PIL import Image
 
 from social.render import slides
+from social.render.catalog import CatalogClass, carousel, cover
 from social.render.slides import MEASURE, SS, ClassSlides, back, front
 
 WIDE = Image.new("RGB", (1600, 900), (40, 120, 200))
@@ -77,4 +78,24 @@ def describe_back():
         blocks = slides._note_blocks(_class(about=long), 20)
         assert blocks[1].font.size == 20 * SS
         image = back(_class(about=long))
+        assert image.size == (1080, 1350)
+
+
+def describe_back_extras():
+    def it_labels_the_dates_and_leaves_the_price_line_blank_when_there_is_none():
+        blocks = slides._note_blocks(_class(date_label="Choose one", price=""), 25)
+        assert ["CHOOSE ONE"] in [block.lines for block in blocks]
+        assert back(_class(date_label="Choose one", price="")).size == (1080, 1350)
+
+
+def describe_catalog():
+    def _item(n: int, guild: str = "Glass Guild") -> CatalogClass:
+        return CatalogClass(f"Class {n}", guild, f"Dec {n}", WIDE, (50.0, 50.0), "Wed Dec 16", "Quillon", "($60)")
+
+    def it_draws_a_page_per_two_classes_with_their_guilds_and_the_booking_line_last():
+        images = carousel("December", [_item(n) for n in range(1, 5)])
+        assert [image.size for image in images] == [(1080, 1350)] * 3
+
+    def it_shrinks_a_long_month_title_and_lists_many_classes_in_two_columns():
+        image = cover("Septemberish Extraordinary Month", [_item(n, "") for n in range(1, 15)])
         assert image.size == (1080, 1350)
