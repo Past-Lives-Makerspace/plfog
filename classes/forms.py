@@ -983,6 +983,16 @@ class _EventbriteMixin(_EventbriteRulesMixin, _EventbriteCategoryMixin):
             return
         self.setup_eventbrite_category_fields()
         self.setup_eventbrite_rules()
+        if not self.is_bound and not self.instance.pk:
+            # A new class starts on Eventbrite, the buyer paying its fee so the class takes home its full
+            # price, filed under Craft (Morlock, 2026-12-05). Ticking is still the instructor's agreement
+            # to the rules shown with it, and they can untick it; a saved class keeps what it has.
+            from core.integrations.eventbrite_choices import EventbriteCategory, EventbriteSubcategory
+
+            self.initial.setdefault("eventbrite_enabled", True)
+            self.initial.setdefault("eventbrite_fee_payer", ClassOffering.EventbriteFeePayer.BUYER)
+            self.initial.setdefault("eventbrite_category", EventbriteCategory.PERFORMING_VISUAL_ARTS)
+            self.initial.setdefault("eventbrite_subcategory", EventbriteSubcategory.CRAFT_5007)
         # Optional so a post without it (an older client, the opt-in left off) keeps the default.
         self.fields["eventbrite_fee_payer"].required = False
         self.fields["eventbrite_fee_payer"].help_text = eventbrite_fee_help(self.instance.price_cents or 5000)

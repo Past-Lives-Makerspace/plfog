@@ -1,0 +1,10 @@
+bump = "minor"
+date = "2026-12-05"
+audience = ["instructors", "admins"]
+title = "New classes are listed on Eventbrite too, unless you untick it"
+changes = [
+  "A new class starts with Submit to Eventbrite ticked, so it also sells on Eventbrite once it goes live. Untick it to keep the class off Eventbrite.",
+  "Eventbrite's fee is added on top for the buyer, so the class still takes home its full price.",
+  "It is filed under Performing & Visual Arts, Craft, where people browse for classes like ours. You can pick another.",
+  "Classes already saved keep whatever they had.",
+]
