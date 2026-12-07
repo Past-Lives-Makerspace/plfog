@@ -14,6 +14,8 @@ import pytest
 from django.utils import timezone
 from googleapiclient.errors import HttpError
 
+from classes.factories import ClassOfferingFactory, ClassSessionFactory
+from classes.models import ClassOffering, ClassSession
 from core.integrations import google_calendar as gc
 from core.models import SiteConfiguration
 from membership.models import CommunityEvent
@@ -493,3 +495,293 @@ def describe__build_event_body_with_editor_html():
         body = gc._build_event_body(event, actor=None)
         assert body["description"].startswith("Bring paper.\n\nSecond line\n\nAdded by")
         assert "<p>" not in body["description"]
+
+
+# ---------------------------------------------------------------------------
+# Class dates (#1512)
+# ---------------------------------------------------------------------------
+
+
+def _class_date(**offering_kwargs):
+    """A published class with one date four days out."""
+    offering = ClassOfferingFactory(status=ClassOffering.Status.PUBLISHED, **offering_kwargs)
+    start = timezone.now() + timedelta(days=4)
+    return ClassSessionFactory(class_offering=offering, starts_at=start, ends_at=start + timedelta(hours=2))
+
+
+def _pushed_date(**fields):
+    """A date already on Google, as a successful push leaves it."""
+    session = _class_date()
+    values = {
+        "google_event_id": "e1",
+        "google_calendar_id": PUBLIC_CALENDAR_ID,
+        "google_ical_uid": "u1",
+        "sync_state": ClassSession.SyncState.SYNCED,
+        **fields,
+    }
+    ClassSession.objects.filter(pk=session.pk).update(**values)
+    session.refresh_from_db()
+    return session
+
+
+def _wrapped(status: int) -> gc.GoogleCalendarError:
+    """A wrapped failure carrying an HTTP status, as ``GoogleCalendarClient._execute`` raises it."""
+    error = gc.GoogleCalendarError(f"HTTP {status}")
+    error.__cause__ = _http_error(status)
+    return error
+
+
+def _pushing(client):
+    return patch.object(gc.GoogleCalendarClient, "from_settings", return_value=client)
+
+
+@pytest.mark.django_db
+def describe_build_session_body():
+    def it_carries_the_stripped_title_the_description_cut_the_link_the_place_and_portland_times():
+        session = _class_date(title="Intro to Welding - 6/5/26", description="A" * 600)
+
+        body = gc.build_session_body(session)
+
+        assert body["summary"] == "Intro to Welding"
+        assert body["description"] == "A" * 500 + "\n\n" + session.class_offering.public_url
+        assert body["location"] == "Past Lives Makerspace"
+        assert body["start"] == {"dateTime": session.starts_at.isoformat(), "timeZone": "America/Los_Angeles"}
+        assert body["end"] == {"dateTime": session.ends_at.isoformat(), "timeZone": "America/Los_Angeles"}
+        assert "recurrence" not in body
+        assert "iCalUID" not in body  # the insert adds it; an update never resends it
+
+    def it_is_the_link_alone_when_the_class_has_no_description():
+        session = _class_date(description="")
+        assert gc.build_session_body(session)["description"] == session.class_offering.public_url
+
+
+def describe_google_body_fingerprint():
+    def it_is_the_same_whatever_the_key_order():
+        assert gc.google_body_fingerprint({"a": 1, "b": [2]}) == gc.google_body_fingerprint({"b": [2], "a": 1})
+
+    def it_changes_with_the_body():
+        first = gc.google_body_fingerprint({"a": 1})
+        assert first != gc.google_body_fingerprint({"a": 2})
+        assert len(first) == 64
+
+
+def describe_find_event():
+    def it_returns_the_live_event_carrying_the_uid():
+        service = MagicMock()
+        service.events.return_value.list.return_value.execute.return_value = {"items": [{"id": "e1"}]}
+
+        assert gc.GoogleCalendarClient(service).find_event("cal", "uid") == {"id": "e1"}
+
+        service.events.return_value.list.assert_called_once_with(calendarId="cal", iCalUID="uid", maxResults=1)
+
+    def it_returns_none_when_nothing_matches():
+        service = MagicMock()
+        service.events.return_value.list.return_value.execute.return_value = {}
+        assert gc.GoogleCalendarClient(service).find_event("cal", "uid") is None
+
+
+@pytest.mark.django_db
+def describe_push_class_session():
+    def describe_the_gates():
+        def it_is_pending_sync_off_while_the_admin_switch_is_off():
+            session = _class_date()
+            client = _fake_client()
+            with _pushing(client):
+                gc.push_class_session(session)
+            assert (session.sync_state, session.sync_error) == ("pending", gc.GoogleCalendarConfig.SYNC_OFF)
+            client.insert_event.assert_not_called()
+
+        def it_is_pending_sync_off_when_the_client_is_disabled():
+            _enable_config()
+            session = _class_date()
+            with _pushing(_fake_client(enabled=False)):
+                gc.push_class_session(session)
+            assert (session.sync_state, session.sync_error) == ("pending", gc.GoogleCalendarConfig.SYNC_OFF)
+
+        def it_is_pending_no_calendar_without_a_public_calendar_id():
+            config = _enable_config()
+            config.public_google_calendar_id = ""
+            config.save(update_fields=["public_google_calendar_id"])
+            session = _class_date()
+            client = _fake_client()
+            with _pushing(client):
+                gc.push_class_session(session)
+            assert (session.sync_state, session.sync_error) == ("pending", gc.GoogleCalendarConfig.NO_CALENDAR)
+            client.insert_event.assert_not_called()
+
+    def describe_insert():
+        def it_writes_plfogs_uid_to_the_row_before_the_call_and_stores_what_google_answered():
+            _enable_config()
+            session = _class_date()
+            seen: dict[str, str] = {}
+
+            def insert(calendar_id, body):
+                seen["calendar"] = calendar_id
+                seen["uid_on_row"] = ClassSession.objects.get(pk=session.pk).google_ical_uid
+                seen["uid_sent"] = body["iCalUID"]
+                return {"id": "new1", "iCalUID": body["iCalUID"]}
+
+            with _pushing(_fake_client(insert_event=MagicMock(side_effect=insert))):
+                gc.push_class_session(session)
+
+            uid = f"plfog-session-{session.pk}@pastlives.space"
+            assert seen == {"calendar": PUBLIC_CALENDAR_ID, "uid_on_row": uid, "uid_sent": uid}
+            assert (session.google_event_id, session.google_ical_uid, session.google_calendar_id) == (
+                "new1",
+                uid,
+                PUBLIC_CALENDAR_ID,
+            )
+            assert (session.sync_state, session.sync_error) == ("synced", "")
+            assert session.synced_at is not None
+            assert session.google_payload_hash == gc.google_body_fingerprint(gc.build_session_body(session))
+
+        def it_uses_the_client_it_is_handed_without_building_one():
+            _enable_config()
+            session = _class_date()
+            client = _fake_client()
+            with patch.object(gc.GoogleCalendarClient, "from_settings", side_effect=AssertionError("built one")):
+                gc.push_class_session(session, client=client)
+            client.insert_event.assert_called_once()
+
+        def it_adopts_the_live_copy_when_google_refuses_a_repeat_of_the_uid():
+            _enable_config()
+            session = _class_date()
+            client = _fake_client(
+                insert_event=MagicMock(side_effect=_wrapped(409)),
+                update_event=MagicMock(return_value={"id": "live9"}),
+            )
+            client.find_event = MagicMock(return_value={"id": "live9"})
+
+            with _pushing(client):
+                gc.push_class_session(session)
+
+            client.find_event.assert_called_once_with(PUBLIC_CALENDAR_ID, f"plfog-session-{session.pk}@pastlives.space")
+            assert client.update_event.call_args.args[:2] == (PUBLIC_CALENDAR_ID, "live9")
+            assert (session.google_event_id, session.sync_state) == ("live9", "synced")
+            assert session.google_ical_uid == f"plfog-session-{session.pk}@pastlives.space"
+
+        def it_inserts_under_a_minted_uid_when_no_live_copy_holds_plfogs():
+            _enable_config()
+            session = _class_date()
+            insert = MagicMock(side_effect=[_wrapped(409), {"id": "fresh", "iCalUID": "fresh@google.com"}])
+            client = _fake_client(insert_event=insert)
+            client.find_event = MagicMock(return_value=None)
+
+            with _pushing(client):
+                gc.push_class_session(session)
+
+            assert "iCalUID" not in insert.call_args_list[1].args[1]
+            assert (session.google_event_id, session.google_ical_uid) == ("fresh", "fresh@google.com")
+            assert session.sync_state == "synced"
+
+        def it_fails_on_any_other_refusal_of_the_insert():
+            _enable_config()
+            session = _class_date()
+            with _pushing(_fake_client(insert_event=MagicMock(side_effect=gc.GoogleCalendarError("quota")))):
+                gc.push_class_session(session)
+            assert (session.sync_state, session.sync_error, session.google_event_id) == ("failed", "quota", "")
+
+    def describe_update():
+        def it_updates_the_stored_copy_on_the_public_calendar():
+            _enable_config()
+            session = _pushed_date(google_payload_hash="old")
+            client = _fake_client(update_event=MagicMock(return_value={"id": "e1"}))
+
+            with _pushing(client):
+                gc.push_class_session(session)
+
+            calendar_id, event_id, body = client.update_event.call_args.args
+            assert (calendar_id, event_id) == (PUBLIC_CALENDAR_ID, "e1")
+            assert body == gc.build_session_body(session)
+            client.insert_event.assert_not_called()
+            assert (session.google_event_id, session.google_ical_uid, session.sync_state) == ("e1", "u1", "synced")
+            assert session.google_payload_hash == gc.google_body_fingerprint(body)
+
+        def it_inserts_again_when_the_copy_was_deleted_on_google():
+            _enable_config()
+            session = _pushed_date()
+            client = _fake_client(
+                update_event=MagicMock(side_effect=_wrapped(404)),
+                insert_event=MagicMock(return_value={"id": "again"}),
+            )
+
+            with _pushing(client):
+                gc.push_class_session(session)
+
+            assert (session.google_event_id, session.sync_state) == ("again", "synced")
+            assert session.google_ical_uid == f"plfog-session-{session.pk}@pastlives.space"
+
+        def it_fails_and_keeps_the_ids_when_the_update_is_refused():
+            _enable_config()
+            session = _pushed_date()
+            with _pushing(_fake_client(update_event=MagicMock(side_effect=_wrapped(500)))):
+                gc.push_class_session(session)
+            assert (session.google_event_id, session.sync_state, session.sync_error) == ("e1", "failed", "HTTP 500")
+
+        def it_treats_a_transport_failure_as_a_failure_not_as_gone():
+            _enable_config()
+            session = _pushed_date()
+            client = _fake_client(update_event=MagicMock(side_effect=gc.GoogleCalendarError("socket closed")))
+            with _pushing(client):
+                gc.push_class_session(session)
+            client.insert_event.assert_not_called()
+            assert (session.sync_state, session.sync_error) == ("failed", "socket closed")
+
+        def it_moves_the_copy_when_the_public_calendar_id_changed():
+            _enable_config()
+            session = _pushed_date(google_calendar_id="old@group.calendar.google.com")
+            client = _fake_client(insert_event=MagicMock(return_value={"id": "moved", "iCalUID": "moved@google.com"}))
+
+            with _pushing(client):
+                gc.push_class_session(session)
+
+            client.delete_event.assert_called_once_with("old@group.calendar.google.com", "e1")
+            client.update_event.assert_not_called()
+            assert (session.google_event_id, session.google_calendar_id) == ("moved", PUBLIC_CALENDAR_ID)
+
+        def it_fails_the_move_when_the_old_copy_cannot_be_deleted():
+            _enable_config()
+            session = _pushed_date(google_calendar_id="old@group.calendar.google.com")
+            client = _fake_client(delete_event=MagicMock(side_effect=_wrapped(500)))
+
+            with _pushing(client):
+                gc.push_class_session(session)
+
+            client.insert_event.assert_not_called()
+            assert (session.google_event_id, session.google_calendar_id, session.sync_state) == (
+                "e1",
+                "old@group.calendar.google.com",
+                "failed",
+            )
+
+
+@pytest.mark.django_db
+def describe_remove_class_session_copy():
+    def it_is_true_for_a_date_never_pushed():
+        with patch.object(gc.GoogleCalendarClient, "from_settings", side_effect=AssertionError("built one")):
+            assert gc.remove_class_session_copy(_class_date()) is True
+
+    def it_is_false_and_records_nothing_while_sync_is_off():
+        session = _pushed_date()
+        with _pushing(_fake_client(enabled=False)):
+            assert gc.remove_class_session_copy(session) is False
+        assert (session.sync_state, session.google_event_id) == ("synced", "e1")
+
+    def it_deletes_the_copy():
+        session = _pushed_date()
+        client = _fake_client()
+        with _pushing(client):
+            assert gc.remove_class_session_copy(session) is True
+        client.delete_event.assert_called_once_with(PUBLIC_CALENDAR_ID, "e1")
+
+    def it_counts_a_copy_already_gone_as_removed():
+        session = _pushed_date()
+        with _pushing(_fake_client(delete_event=MagicMock(side_effect=_wrapped(410)))):
+            assert gc.remove_class_session_copy(session) is True
+
+    def it_records_failed_when_google_refuses():
+        session = _pushed_date()
+        with _pushing(_fake_client(delete_event=MagicMock(side_effect=_wrapped(500)))):
+            assert gc.remove_class_session_copy(session) is False
+        assert session.sync_state == "failed"
+        assert session.sync_error == "Could not remove it from Google Calendar: HTTP 500"

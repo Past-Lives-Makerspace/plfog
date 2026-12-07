@@ -65,6 +65,7 @@ if TYPE_CHECKING:
 
     from billing.models import PaymentRefund
     from core.integrations.eventbrite import ListingCheck, ListingInsight, ListingSchedule
+    from core.integrations.google_calendar import GoogleCalendarClient
     from core.models import SiteActivity
     from membership.models import Guild, Member
 
@@ -304,6 +305,9 @@ TITLE_TAKEN_MESSAGE = "Another class in this Class Type is already called {title
 _CLASS_SLUG_BASE_LENGTH = 180
 #: A class with no public session in this long, and none to come, is Retired (#1260; Felix, 2026-11-18).
 RETIRE_AFTER = timedelta(days=365)
+
+#: How far ahead a listed class's dates go to the Public Google Calendar (#1512): the calendar's own horizon.
+GOOGLE_CALENDAR_HORIZON = timedelta(days=180)
 
 #: The longest Search title and Search description an editor may set (#1261): what search results show.
 SEARCH_TITLE_LIMIT = TITLE_LIMIT
@@ -2469,7 +2473,13 @@ class ClassOffering(HeroCropMixin, models.Model):
                 old = (
                     type(self)
                     ._default_manager.only(
-                        "image", "grouping_key", "category_id", "title", *HERO_CROP_FIELDS, *_CLASS_STATE_INPUTS
+                        "image",
+                        "grouping_key",
+                        "category_id",
+                        "title",
+                        "description",
+                        *HERO_CROP_FIELDS,
+                        *_CLASS_STATE_INPUTS,
                     )
                     .get(pk=self.pk)
                 )
@@ -2524,6 +2534,7 @@ class ClassOffering(HeroCropMixin, models.Model):
             self._repoint_open_guild_lead_gate()
         if old is not None:
             self._carry_to_class(old, update_fields)
+            self._queue_google_calendar_sync(old, update_fields)
         self._refresh_class_state(old)
 
         if creating:
@@ -2532,6 +2543,28 @@ class ClassOffering(HeroCropMixin, models.Model):
             activity.log(CmsActivity.Kind.CLASS_CREATED, class_offering=self)
 
         self._sync_payee()
+
+    def _queue_google_calendar_sync(self, old: "ClassOffering", update_fields: Iterable[str] | None) -> None:
+        """Queue the Google Calendar reconcile of this class's dates when this save changed what the Public calendar
+        shows (#1512).
+
+        A change of ``status`` or ``is_private`` (every publish, the split runs included, unpublish, cancel, archive,
+        restore and the private flip), and on a live public class a change of title or description. Only what this
+        save wrote counts, as :meth:`_refresh_class_state` reads it: a narrow save that leaves a column out never
+        wrote it, however the instance reads. The task decides insert, update or delete per date, so a save that
+        changes nothing Google shows costs one task row and no API call.
+        """
+        written = None if update_fields is None else set(update_fields)
+
+        def changed(field: str) -> bool:
+            return (written is None or field in written) and getattr(old, field) != getattr(self, field)
+
+        live = self.status == self.Status.PUBLISHED and not self.is_private
+        if changed("status") or changed("is_private") or (live and (changed("title") or changed("description"))):
+            from classes.tasks import sync_class_google_events
+            from core.tasks import enqueue_on_commit
+
+            enqueue_on_commit(sync_class_google_events, self.pk)
 
     def _refresh_class_state(self, old: "ClassOffering | None") -> None:
         """Recompute the class's state when this save published, cancelled, archived or moved the run (#1260)."""
@@ -6077,8 +6110,58 @@ class ClassSessionQuerySet(models.QuerySet["ClassSession"]):
         """
         return self.public().filter(starts_at__gte=start, starts_at__lte=end)
 
+    def pushed(self) -> "ClassSessionQuerySet":
+        """Sessions plfog has pushed to Google Calendar (#1512): their iCal echo must be skipped, as an event's is."""
+        return self.exclude(google_ical_uid="")
+
+    def for_google_calendar(self) -> "ClassSessionQuerySet":
+        """Sessions whose class belongs on the Public Google Calendar at all (#1512).
+
+        :meth:`public`, with demo classes always out, the way Eventbrite keeps them out
+        (:attr:`ClassOffering.wants_eventbrite_listing`): a copy on the real public calendar
+        members subscribe to is hard to take back.
+        """
+        return self.public().exclude(class_offering__slug__startswith=DEMO_SLUG_PREFIX)
+
+    def on_google_calendar(self, now: datetime) -> "ClassSessionQuerySet":
+        """The sessions that are one Google event each right now (#1512).
+
+        Listed (:meth:`for_google_calendar`), not yet over, and starting within
+        :data:`GOOGLE_CALENDAR_HORIZON`. Sold out classes stay: capacity is no part of it.
+        """
+        return self.for_google_calendar().filter(ends_at__gte=now, starts_at__lte=now + GOOGLE_CALENDAR_HORIZON)
+
+    def keeps_google_copy(self, now: datetime) -> "ClassSessionQuerySet":
+        """The sessions whose Google copy stays (#1512).
+
+        :meth:`on_google_calendar` plus the ended sessions of a class still listed, which keep
+        their copy as history the way events do. A pushed session outside this set (its class
+        unpublished, cancelled, archived or private, or its date moved past the horizon) loses
+        its copy on the next reconcile.
+        """
+        return self.for_google_calendar().filter(starts_at__lte=now + GOOGLE_CALENDAR_HORIZON)
+
 
 class ClassSession(models.Model):
+    class SyncState(models.TextChoices):
+        """Where this session's Google Calendar copy stands (#1512); the values ``CommunityEvent.SyncState`` uses."""
+
+        IDLE = "idle", "Not synced"  # nothing pushed yet, or the copy was removed
+        PENDING = "pending", "Pending"  # waiting for sync to be on and a Public calendar linked
+        SYNCED = "synced", "Synced"  # pushed to Google successfully
+        FAILED = "failed", "Failed"  # the last push or delete errored; the daily reconcile tries again
+
+    #: The columns :meth:`push_to_google` and :meth:`remove_from_google` write, through a queryset update.
+    GOOGLE_SYNC_FIELDS: ClassVar[tuple[str, ...]] = (
+        "google_event_id",
+        "google_calendar_id",
+        "google_ical_uid",
+        "google_payload_hash",
+        "sync_state",
+        "sync_error",
+        "synced_at",
+    )
+
     class_offering = models.ForeignKey(
         ClassOffering,
         on_delete=models.CASCADE,
@@ -6089,25 +6172,144 @@ class ClassSession(models.Model):
     ends_at = models.DateTimeField(help_text="End (timezone-aware).")
     sort_order = models.PositiveIntegerField(default=0, help_text="Display order within a class.")
 
+    # --- Google Calendar sync (#1512) ------------------------------------------
+    google_event_id = models.CharField(
+        max_length=1024,
+        blank=True,
+        default="",
+        help_text="The Google Calendar event id returned when plfog pushed this date to the Public calendar. Blank until pushed.",
+    )
+    google_calendar_id = models.CharField(
+        max_length=255,
+        blank=True,
+        default="",
+        help_text="Which Google calendar this date was pushed to, so a later update or delete targets the right one.",
+    )
+    google_ical_uid = models.CharField(
+        max_length=500,
+        blank=True,
+        default="",
+        help_text=(
+            "The pushed event's iCal UID, written just before the insert so the daily feed read skips the "
+            "echoed copy even when the insert's answer was lost."
+        ),
+    )
+    google_payload_hash = models.CharField(
+        max_length=64,
+        blank=True,
+        default="",
+        help_text="SHA-256 of the Google event body last sent successfully, so the daily reconcile skips an unchanged date.",
+    )
+    sync_state = models.CharField(
+        max_length=12,
+        choices=SyncState.choices,
+        default=SyncState.IDLE,
+        help_text="Google Calendar sync status for this date.",
+    )
+    sync_error = models.TextField(
+        blank=True,
+        default="",
+        help_text="Why the last Google push failed, or why it is still pending (sync off, no Public calendar linked). Blank when synced.",
+    )
+    synced_at = models.DateTimeField(null=True, blank=True, help_text="When this date last synced to Google.")
+
     objects = ClassSessionQuerySet.as_manager()
 
     class Meta:
         ordering = ["starts_at"]
         constraints = [CheckConstraint(condition=Q(ends_at__gt=F("starts_at")), name="session_ends_after_starts")]
+        indexes = [
+            models.Index(
+                fields=["google_ical_uid"], name="classsession_gcal_uid_idx", condition=~Q(google_ical_uid="")
+            ),
+        ]
 
     def __str__(self) -> str:
         return f"{self.class_offering.title} — {self.starts_at:%Y-%m-%d}"
 
     def save(self, *args: Any, **kwargs: Any) -> None:
-        """Save, then recompute the class's state: a run dated or re-dated can move it (#1260)."""
+        """Save, then recompute the class's state (#1260) and queue its Google Calendar reconcile (#1512)."""
         super().save(*args, **kwargs)
         self.refresh_class_state()
+        self.queue_google_calendar_sync()
 
     def refresh_class_state(self) -> None:
         """Recompute the state of the class this session's run belongs to, when it has one."""
         record = ClassRecord.objects.filter(runs__pk=self.class_offering_id).first()
         if record is not None:
             record.refresh_state()
+
+    # --- Google Calendar sync (delegates to core.integrations, #1512) ----------
+
+    def queue_google_calendar_sync(self) -> None:
+        """Queue the class's Google Calendar reconcile once this save commits (#1512).
+
+        For a published class only: a draft's dates go nowhere, so the composer's autosaves
+        queue nothing. The task reads the class fresh and decides per date.
+        """
+        if self.class_offering.status != ClassOffering.Status.PUBLISHED:
+            return
+        from classes.tasks import sync_class_google_events
+        from core.tasks import enqueue_on_commit
+
+        enqueue_on_commit(sync_class_google_events, self.class_offering_id)
+
+    @property
+    def own_google_uid(self) -> str:
+        """The iCal UID plfog gives this date's Google copy (#1512), known before the insert is made."""
+        return f"plfog-session-{self.pk}@pastlives.space"
+
+    def claim_google_uid(self) -> str:
+        """Write :attr:`own_google_uid` to the row before the insert call and return it (#1512).
+
+        The UID is on the row before Google answers, so a crash between the call and the save
+        leaves an echo the feed read still skips, instead of a copy nothing recognizes.
+        """
+        uid = self.own_google_uid
+        self.google_ical_uid = uid
+        type(self).objects.filter(pk=self.pk).update(google_ical_uid=uid)
+        return uid
+
+    def push_to_google(self, *, client: "GoogleCalendarClient | None" = None) -> None:
+        """Push this date to the Public Google Calendar and persist the sync fields (#1512).
+
+        Best-effort, like :meth:`CommunityEvent.push_to_google`: the service records PENDING or
+        FAILED instead of raising. The fields are written through a queryset update, never
+        :meth:`save`, so the save hook does not queue the reconcile that is running.
+        """
+        from core.integrations.google_calendar import push_class_session
+
+        push_class_session(self, client=client)
+        self._write_google_sync()
+
+    def remove_from_google(self, *, client: "GoogleCalendarClient | None" = None) -> bool:
+        """Delete this date's Google copy and clear its ids (#1512).
+
+        Returns:
+            True when nothing of it is left on Google (deleted, already gone, or never pushed);
+            False when the delete failed (FAILED and the reason recorded) or sync is off (the
+            ids stay, so the next reconcile removes the copy once sync is back).
+        """
+        from core.integrations.google_calendar import remove_class_session_copy
+
+        if remove_class_session_copy(self, client=client):
+            self.google_event_id = ""
+            self.google_calendar_id = ""
+            self.google_ical_uid = ""
+            self.google_payload_hash = ""
+            self.sync_state = self.SyncState.IDLE
+            self.sync_error = ""
+            self.synced_at = None
+            self._write_google_sync()
+            return True
+        self._write_google_sync()
+        return False
+
+    def _write_google_sync(self) -> None:
+        """Persist the Google sync columns as they stand in memory, without :meth:`save`."""
+        type(self).objects.filter(pk=self.pk).update(
+            **{field: getattr(self, field) for field in self.GOOGLE_SYNC_FIELDS}
+        )
 
 
 #: What an admin reads in a personal code's description (#1065). The backfill migration writes

@@ -369,7 +369,7 @@ def announce_new_events() -> int:
     """
     from membership.models import CalendarEvent, CommunityEvent
 
-    from hub.calendar_service import _pushed_event_uids
+    from hub.calendar_service import pushed_google_uids
 
     channel_id = _posting_channel_id()
     if not channel_id:
@@ -386,7 +386,7 @@ def announce_new_events() -> int:
         .exclude(source=CalendarEvent.Source.CLASSES)
         # Feed-based "open studio hours" blocks carry no event type; drop them by title.
         .exclude(title__icontains=_STUDIO_HOURS_TITLE)
-        .exclude(uid__in=_pushed_event_uids())
+        .exclude(uid__in=pushed_google_uids())
         .order_by("start_dt")
     )
     # Collapse per-occurrence rows of one series/class into a single announcement:

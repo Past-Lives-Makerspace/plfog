@@ -14,12 +14,15 @@ target Calendar ID, before any event is pushed.
 The model (:class:`membership.models.CommunityEvent`) delegates here via a lazy import
 (``push_to_google`` / ``remove_from_google``), keeping the ``membership → core`` layering
 clean — exactly as ``CommunityEvent.announce`` lazily imports ``emit``.
+:class:`classes.models.ClassSession` does the same for a class's dates (#1512):
+:func:`push_class_session` and :func:`remove_class_session_copy`, Public calendar only.
 """
 
 from __future__ import annotations
 
 import base64
 import binascii
+import hashlib
 import json
 import logging
 from typing import TYPE_CHECKING, Any
@@ -30,6 +33,7 @@ from googleapiclient.discovery import build
 if TYPE_CHECKING:
     from django.contrib.auth.models import User
 
+    from classes.models import ClassSession
     from membership.models import CommunityEvent
 
 logger = logging.getLogger(__name__)
@@ -37,6 +41,11 @@ logger = logging.getLogger(__name__)
 _SCOPES = ["https://www.googleapis.com/auth/calendar"]
 _EVENT_TIMEZONE = "America/Los_Angeles"
 _SYNC_ERROR_MAX = 500
+
+#: What a class date's Google event says for its place (#1512): classes have no location field.
+CLASS_LOCATION = "Past Lives Makerspace"
+#: How much of a class's description its Google event carries (#1512): the cut the calendar row already carries.
+CLASS_DESCRIPTION_CUT = 500
 
 
 class GoogleCalendarError(Exception):
@@ -98,6 +107,12 @@ class GoogleCalendarClient:
     def delete_event(self, calendar_id: str, event_id: str) -> None:
         """Delete an event. No-op-safe from the caller's view (wraps API errors)."""
         self._execute(self._service.events().delete(calendarId=calendar_id, eventId=event_id))
+
+    def find_event(self, calendar_id: str, ical_uid: str) -> dict[str, Any] | None:
+        """The live event on ``calendar_id`` carrying ``ical_uid``, or None (a deleted copy does not count)."""
+        found = self._execute(self._service.events().list(calendarId=calendar_id, iCalUID=ical_uid, maxResults=1))
+        items = found.get("items") or []  # Google leaves the key out when nothing matches
+        return items[0] if items else None
 
     @staticmethod
     def _execute(request: Any) -> Any:
@@ -186,7 +201,7 @@ def _build_event_body(event: CommunityEvent, *, actor: User | None) -> dict[str,
     return body
 
 
-def _mark(event: CommunityEvent, state: str, error: str) -> None:
+def _mark(event: CommunityEvent | ClassSession, state: str, error: str) -> None:
     """Set the in-memory sync bookkeeping fields; the caller (the model method) saves."""
     from django.utils import timezone
 
@@ -249,20 +264,35 @@ def _delete_moved_copy(client: GoogleCalendarClient, event: CommunityEvent) -> N
     so :func:`push_community_event` records ``FAILED`` and keeps the stored ids — the
     event stays where it is and the next push retries the move.
     """
-    try:
-        client.delete_event(event.google_calendar_id, event.google_event_id)
-    except GoogleCalendarError as exc:
-        if not _is_gone(exc):
-            raise
+    delete_google_copy(client, event.google_calendar_id, event.google_event_id)
     event.google_event_id = ""
     event.google_ical_uid = ""
     event.google_calendar_id = ""
 
 
+def delete_google_copy(client: GoogleCalendarClient, calendar_id: str, event_id: str) -> None:
+    """Delete one Google copy; a 404 or 410 (already gone) counts as deleted, anything else raises."""
+    try:
+        client.delete_event(calendar_id, event_id)
+    except GoogleCalendarError as exc:
+        if not _is_gone(exc):
+            raise
+
+
 def _is_gone(exc: GoogleCalendarError) -> bool:
     """True when the wrapped API error says the remote event no longer exists (404/410)."""
+    return _status_of(exc) in (404, 410)
+
+
+def _is_conflict(exc: GoogleCalendarError) -> bool:
+    """True when the wrapped API error says the identifier is already taken (409)."""
+    return _status_of(exc) == 409
+
+
+def _status_of(exc: GoogleCalendarError) -> int | None:
+    """The HTTP status behind a wrapped ``HttpError``, or None for a transport or auth failure."""
     status = getattr(getattr(exc.__cause__, "resp", None), "status", None)
-    return status in (404, 410)
+    return status if isinstance(status, int) else None
 
 
 def remove_community_event(event: CommunityEvent) -> None:
@@ -277,3 +307,130 @@ def remove_community_event(event: CommunityEvent) -> None:
             client.delete_event(event.google_calendar_id, event.google_event_id)
         except GoogleCalendarError:
             logger.warning("Google Calendar delete failed for event %s; leaving a stale remote event.", event.pk)
+
+
+# --- Class dates (#1512) -------------------------------------------------------
+
+
+def build_session_body(session: ClassSession) -> dict[str, Any]:
+    """The Google event body for one class date (#1512).
+
+    The class title with its date suffix stripped (as the calendar shows it), the description's
+    plain text cut to :data:`CLASS_DESCRIPTION_CUT` followed by the class page on the public
+    class site, :data:`CLASS_LOCATION`, and Portland times. Never a recurrence: every date is
+    its own event.
+    """
+    from classes.templatetags.classes_tags import strip_date_suffix
+
+    offering = session.class_offering
+    details = offering.description_text[:CLASS_DESCRIPTION_CUT]
+    description = f"{details}\n\n{offering.public_url}" if details else offering.public_url
+    return {
+        "summary": strip_date_suffix(offering.title),
+        "location": CLASS_LOCATION,
+        "description": description,
+        "start": {"dateTime": session.starts_at.isoformat(), "timeZone": _EVENT_TIMEZONE},
+        "end": {"dateTime": session.ends_at.isoformat(), "timeZone": _EVENT_TIMEZONE},
+    }
+
+
+def google_body_fingerprint(body: dict[str, Any]) -> str:
+    """SHA-256 of an event body, so the daily reconcile can tell an unchanged date from a changed one without a call."""
+    return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
+
+
+def push_class_session(session: ClassSession, *, client: GoogleCalendarClient | None = None) -> None:
+    """Insert or update one class date on the Public Google Calendar; set its sync fields (#1512).
+
+    The twin of :func:`push_community_event` for a :class:`classes.models.ClassSession`: the
+    same two gates, the Public calendar only, and it NEVER raises: PENDING with the reason when
+    sync is off or no Public calendar is linked, FAILED with the error when Google refuses. Does
+    not itself save; ``ClassSession.push_to_google`` persists the fields. ``client`` lets the
+    daily reconcile build one client for every date.
+
+    A copy whose update answers 404 or 410 was deleted on Google by hand: the date is inserted
+    again. A stored calendar id other than the Public one (the admin changed the setting) has
+    its old copy deleted first, as an event's target change does. The body's fingerprint is
+    stored with a successful push.
+    """
+    from classes.models import ClassSession as CS
+    from core.models import SiteConfiguration
+
+    if client is None:
+        client = GoogleCalendarClient.from_settings()
+    config = SiteConfiguration.load()
+    if not (client.enabled and config.google_calendar_sync_enabled):
+        _mark(session, CS.SyncState.PENDING, GoogleCalendarConfig.SYNC_OFF)
+        return
+    target = config.public_google_calendar_id
+    if not target:
+        _mark(session, CS.SyncState.PENDING, GoogleCalendarConfig.NO_CALENDAR)
+        return
+
+    body = build_session_body(session)
+    try:
+        if session.google_event_id and session.google_calendar_id != target:
+            delete_google_copy(client, session.google_calendar_id, session.google_event_id)
+            session.google_event_id = ""
+        if session.google_event_id:
+            try:
+                g = client.update_event(target, session.google_event_id, body)
+            except GoogleCalendarError as exc:
+                if not _is_gone(exc):
+                    raise
+                g = _insert_session(client, target, session, body)
+        else:
+            g = _insert_session(client, target, session, body)
+        session.google_event_id = g["id"]
+        session.google_ical_uid = g.get("iCalUID") or session.google_ical_uid
+        session.google_calendar_id = target
+        session.google_payload_hash = google_body_fingerprint(body)
+        _mark(session, CS.SyncState.SYNCED, "")
+    except GoogleCalendarError as exc:
+        _mark(session, CS.SyncState.FAILED, str(exc)[:_SYNC_ERROR_MAX])
+
+
+def _insert_session(
+    client: GoogleCalendarClient, target: str, session: ClassSession, body: dict[str, Any]
+) -> dict[str, Any]:
+    """Insert the date under plfog's own iCal UID, written to the row first (#1512).
+
+    The UID is on the row before Google answers, so a crash between the call and the save
+    leaves an echo the feed read still skips. The next pass then inserts again under the same
+    UID, which Google refuses (409): the live copy carrying it is adopted and brought current,
+    or, when none is live (a copy deleted by hand still holds the UID), the date is inserted
+    again under a UID Google mints.
+    """
+    uid = session.claim_google_uid()
+    try:
+        return client.insert_event(target, {**body, "iCalUID": uid})
+    except GoogleCalendarError as exc:
+        if not _is_conflict(exc):
+            raise
+    existing = client.find_event(target, uid)
+    if existing is None:
+        return client.insert_event(target, body)
+    return client.update_event(target, existing["id"], body)
+
+
+def remove_class_session_copy(session: ClassSession, *, client: GoogleCalendarClient | None = None) -> bool:
+    """Delete one class date's Google copy (#1512); True when nothing of it is left on Google.
+
+    Never pushed is True. A disabled client (sync off) is False with nothing recorded: the ids
+    stay, so the reconcile removes the copy once sync is back. A refused delete records FAILED
+    with the reason and is False; a copy already gone counts as removed.
+    """
+    from classes.models import ClassSession as CS
+
+    if not (session.google_event_id and session.google_calendar_id):
+        return True
+    if client is None:
+        client = GoogleCalendarClient.from_settings()
+    if not client.enabled:
+        return False
+    try:
+        delete_google_copy(client, session.google_calendar_id, session.google_event_id)
+    except GoogleCalendarError as exc:
+        _mark(session, CS.SyncState.FAILED, f"Could not remove it from Google Calendar: {exc}"[:_SYNC_ERROR_MAX])
+        return False
+    return True

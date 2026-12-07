@@ -197,20 +197,23 @@ class CalendarChip:
 
 
 def class_session_entries(fetch_from: date, fetch_to: date, guild: Guild | None = None) -> list[CalendarEntry]:
-    """Every bookable class session starting in ``[fetch_from, fetch_to]``, or only ``guild``'s.
+    """Every still-to-end date of a listed class starting in ``[fetch_from, fetch_to]``, or only ``guild``'s.
 
-    Gated on the catalog's bookable() rule (published, not private, not yet started), so a
-    calendar drops a started series exactly as the catalog does. ``guild=None`` files each
-    session under its Class Type's guild; a guild takes its joint classes too (#1375), and
-    ``listed_under`` never repeats a run, so no session repeats. One query.
+    Listed is the catalog's public() rule (published, not private, demo classes behind their
+    switch), and a date stays until it ends (#1512): a started series keeps its remaining dates
+    on the calendar while the catalog's bookable() has already closed sign-up at the first
+    start. ``guild=None`` files each session under its Class Type's guild; a guild takes its
+    joint classes too (#1375), and ``listed_under`` never repeats a run, so no session repeats.
+    One query.
     """
     from classes.models import ClassOffering, ClassSession
 
-    offerings = ClassOffering.objects.bookable()
+    offerings = ClassOffering.objects.public()
     if guild is not None:
         offerings = offerings.listed_under(guild=guild)
     sessions = ClassSession.objects.filter(
         class_offering_id__in=offerings.values_list("pk", flat=True),
+        ends_at__gte=timezone.now(),
         starts_at__date__gte=fetch_from,
         starts_at__date__lte=fetch_to,
     ).select_related("class_offering__class_record", "class_offering__category__guild")
@@ -664,12 +667,13 @@ def upcoming_calendar_events() -> list[Any]:
     today = timezone.localdate(now)
     horizon = today + timedelta(days=_EVENTS_TAB_HORIZON_DAYS)
 
-    # Feed / general / class iCal rows still upcoming, minus the iCal echo of any event
-    # FOG itself pushed to Google (matched by the stored google_ical_uid) — the same
-    # de-dup the grid applies, so a FOG event is never listed twice.
-    pushed_uids = CommunityEvent.objects.pushed().values_list("google_ical_uid", flat=True)
+    # Feed / general / class iCal rows still upcoming, minus the iCal echo of any event or
+    # class date FOG itself pushed to Google (matched by the stored google_ical_uid) — the
+    # same de-dup the grid applies, so nothing of ours is listed twice.
+    from hub.calendar_service import pushed_google_uids
+
     entries: list[Any] = list(
-        CalendarEvent.objects.upcoming().exclude(uid__in=pushed_uids).select_related("guild", "feed")
+        CalendarEvent.objects.upcoming().exclude(uid__in=pushed_google_uids()).select_related("guild", "feed")
     )
 
     # One entry per published CommunityEvent, anchored on its next (or in-progress) occurrence.

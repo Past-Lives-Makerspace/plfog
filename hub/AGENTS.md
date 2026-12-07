@@ -151,3 +151,7 @@ All views call `_get_hub_context(request)` for sidebar data (guild list, user in
 ## Template Tags
 
 `hub/templatetags/hub_tags.py` — filters/tags used in hub templates.
+
+## Calendar sync and the Google echo
+
+`hub/calendar_service.py` is the nightly `sync_all_sources`: the guild feeds, the general `CalendarFeed`s, the Discord Scheduled Events mirror, then `sync_local_class_events`. The Public and Member Google calendars FOG pushes to are the ones the general feeds re-import, so `pushed_google_uids()`, every `CommunityEvent.objects.pushed()` and `ClassSession.objects.pushed()` iCal UID (#1512), is what the feed import skips, `_purge_echoed_feed_events` deletes, the Discord mirror and the #calendar announcer (`hub/discord_calendar_posts.py`) exclude, and the Calendar page and `calendar_export_ics` leave out. The mirror reads only `source=general` rows, so a pushed class date, which lands only as a `source=classes` row or a skipped echo, never becomes a Discord scheduled event. `sync_local_class_events` writes one `source=classes` row per date of a listed class until that date ends (`ClassSessionQuerySet.public()`, `ends_at >= now`, 180 days ahead; `class_session_entries` in `hub/calendar_entries.py` reads the same rule for the page), so a started series keeps its remaining dates while the catalog's `bookable()` has closed sign-up at the first start; it then runs `classes.tasks.reconcile_class_google_events` for the Google copies (`classes/AGENTS.md`, Google Calendar).

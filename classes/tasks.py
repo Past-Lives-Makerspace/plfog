@@ -6,6 +6,7 @@ import logging
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
+from django.db.models import Q
 from django.tasks import task
 from django.urls import reverse
 from django.utils import timezone
@@ -17,6 +18,7 @@ from classes.models import (
     MINIMUM_SIGNUPS_WARNING_LEAD,
     ClassOffering,
     ClassSession,
+    ClassSessionQuerySet,
     ClassSettings,
     Registration,
 )
@@ -208,3 +210,107 @@ def enforce_class_minimums() -> int:
     The warning a day before goes out with the daily reminders (:func:`minimum_warning_occurrences`).
     """
     return cancel_classes_under_minimum(timezone.now())
+
+
+# --- Google Calendar (#1512) ----------------------------------------------------
+
+#: How long a refused delete of a gone date's Google copy waits before the next try, and how many tries it gets.
+GOOGLE_REMOVE_RETRY_AFTER = timedelta(minutes=15)
+GOOGLE_REMOVE_ATTEMPTS = 4
+
+
+@task
+def sync_class_google_events(offering_id: int) -> None:
+    """Bring one class's Google Calendar copies in line with its dates (#1512).
+
+    Queued on commit by every save that changes what the Public calendar shows
+    (:meth:`ClassOffering._queue_google_calendar_sync`) and by every save of a published class's
+    date (:meth:`ClassSession.queue_google_calendar_sync`). Safe to run twice:
+    :func:`reconcile_class_sessions` makes a call only where a copy is missing, stale or no longer
+    wanted. A class deleted since has no dates left to read; their copies went with
+    :func:`remove_class_google_copies`.
+    """
+    if not ClassOffering.objects.filter(pk=offering_id).exists():
+        return
+    reconcile_class_sessions(ClassSession.objects.filter(class_offering_id=offering_id), timezone.now())
+
+
+@task
+def remove_class_google_copies(copies: list[list[str]], attempt: int = 1) -> None:
+    """Delete the Google copies of dates whose rows are gone (#1512): ``[[calendar id, event id], ...]``.
+
+    Queued on commit by ``classes.signals.google_copy_follows_deleted_session`` with the ids read
+    off the deleted row, since nothing holds them afterwards: a copy left behind would come back
+    through the feed read as a general event, double list, and become a Discord scheduled event. A
+    copy already gone counts as deleted. When Google refuses, the copies left are queued again
+    after :data:`GOOGLE_REMOVE_RETRY_AFTER`, up to :data:`GOOGLE_REMOVE_ATTEMPTS` tries in all, then
+    the task fails and the Webmasters are alerted with the ids. With sync off there is no client to
+    delete with, so nothing is done.
+    """
+    from core.integrations.google_calendar import GoogleCalendarClient, GoogleCalendarError, delete_google_copy
+    from core.tasks import enqueue_at_on_commit
+
+    client = GoogleCalendarClient.from_settings()
+    if not client.enabled:
+        return
+    left: list[list[str]] = []
+    last_error = ""
+    for calendar_id, event_id in copies:
+        try:
+            delete_google_copy(client, calendar_id, event_id)
+        except GoogleCalendarError as exc:
+            left.append([calendar_id, event_id])
+            last_error = str(exc)
+    if not left:
+        return
+    if attempt < GOOGLE_REMOVE_ATTEMPTS:
+        enqueue_at_on_commit(remove_class_google_copies, timezone.now() + GOOGLE_REMOVE_RETRY_AFTER, left, attempt + 1)
+        return
+    raise GoogleCalendarError(
+        f"Could not remove {len(left)} class date copies from Google Calendar after {attempt} tries: {left}. "
+        f"Last error: {last_error}"
+    )
+
+
+def reconcile_class_google_events(now: datetime) -> tuple[int, int, int]:
+    """The daily pass (#1512): every date against Google; return how many were pushed, left as they were, removed."""
+    return reconcile_class_sessions(ClassSession.objects.all(), now)
+
+
+def reconcile_class_sessions(sessions: ClassSessionQuerySet, now: datetime) -> tuple[int, int, int]:
+    """Make Google agree with these dates (#1512); return how many were pushed, left as they were, and removed.
+
+    A date in :meth:`ClassSessionQuerySet.on_google_calendar` is pushed unless its copy is current:
+    synced, on the Public calendar the settings name, with the fingerprint of the body it would send
+    now. A pushed date outside :meth:`ClassSessionQuerySet.keeps_google_copy` (its class unpublished,
+    cancelled, archived or private, or its date moved past the horizon) has its copy removed; an
+    ended date of a class still listed keeps its copy as history. One client for the whole pass;
+    with sync off every wanted date reads pending with the reason and no call is made. Never raises
+    for one date: each records its own state.
+    """
+    from core.integrations.google_calendar import GoogleCalendarClient, build_session_body, google_body_fingerprint
+    from core.models import SiteConfiguration
+
+    client = GoogleCalendarClient.from_settings()
+    target = SiteConfiguration.load().public_google_calendar_id
+    wanted = set(sessions.on_google_calendar(now).values_list("pk", flat=True))
+    kept = set(sessions.keeps_google_copy(now).values_list("pk", flat=True))
+    pushed = unchanged = removed = 0
+    rows = sessions.filter(Q(pk__in=wanted) | ~Q(google_event_id="")).select_related(
+        "class_offering__category", "class_offering__class_record"
+    )
+    for session in rows:
+        if session.pk in wanted:
+            current = (
+                session.sync_state == ClassSession.SyncState.SYNCED
+                and session.google_calendar_id == target
+                and session.google_payload_hash == google_body_fingerprint(build_session_body(session))
+            )
+            if current:
+                unchanged += 1
+                continue
+            session.push_to_google(client=client)
+            pushed += 1
+        elif session.pk not in kept and session.remove_from_google(client=client):
+            removed += 1
+    return pushed, unchanged, removed

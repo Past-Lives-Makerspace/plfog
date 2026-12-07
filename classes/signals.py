@@ -46,3 +46,21 @@ def class_state_follows_deleted_session(sender: type[ClassSession], instance: Cl
     if isinstance(origin, ClassOffering) or getattr(origin, "model", None) is ClassOffering:
         return
     instance.refresh_class_state()
+
+
+@receiver(post_delete, sender=ClassSession, dispatch_uid="classes.google_copy_follows_deleted_session")
+def google_copy_follows_deleted_session(sender: type[ClassSession], instance: ClassSession, **kwargs: Any) -> None:
+    """Queue the delete of a gone date's Google Calendar copy, with the ids read off the row (#1512).
+
+    A signal rather than a ``delete`` override, because a date goes three ways: one row, a queryset
+    (the composer replacing a run's dates, a flexible class shedding them) and the cascade from
+    deleting the class; ``post_delete`` fires for all three, and the row is the last thing that
+    knows its Google ids. Unlike :func:`class_state_follows_deleted_session` the cascade is not
+    skipped: the copies must go whichever way the row went.
+    """
+    if not instance.google_event_id:
+        return
+    from classes.tasks import remove_class_google_copies
+    from core.tasks import enqueue_on_commit
+
+    enqueue_on_commit(remove_class_google_copies, [[instance.google_calendar_id, instance.google_event_id]])

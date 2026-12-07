@@ -8376,7 +8376,7 @@ def _get_calendar_context(
         event_page: 1-based page number for the event list (PAGE_SIZE events per page).
     """
     from core.models import CalendarFeed
-    from membership.models import CalendarEvent, CommunityEvent, Guild
+    from membership.models import CalendarEvent, Guild
 
     # Fetch only events covering the navigated week and 4-week window
     window = calendar_window(week_offset, month_offset)
@@ -8390,10 +8390,12 @@ def _get_calendar_context(
     )
     if guild is not None:
         events_qs = events_qs.filter(guild=guild)
-    # Echo de-dup: hide the iCal copy of any event FOG itself pushed to Google (the daily
-    # read re-imports it as a CalendarEvent whose UID matches our stored google_ical_uid),
-    # so a FOG event never shows twice on the calendar.
-    events_qs = events_qs.exclude(uid__in=CommunityEvent.objects.pushed().values_list("google_ical_uid", flat=True))
+    # Echo de-dup: hide the iCal copy of any event or class date FOG itself pushed to Google
+    # (the daily read re-imports it as a CalendarEvent whose UID matches a stored
+    # google_ical_uid), so nothing of ours shows twice on the calendar.
+    from hub.calendar_service import pushed_google_uids
+
+    events_qs = events_qs.exclude(uid__in=pushed_google_uids())
     # CalendarEvent rows, optionally merged with synthetic guild entries (classes/orientations)
     # that duck-type CalendarEvent — hence the Any element type.
     all_events: list[Any] = list(events_qs.select_related("guild", "feed").order_by("start_dt"))
@@ -8670,13 +8672,15 @@ def calendar_export_ics(request: HttpRequest) -> HttpResponse:
     """Download a combined iCal file of all upcoming events."""
     from membership.models import CalendarEvent, CommunityEvent
 
+    from hub.calendar_service import pushed_google_uids
+
     now = dj_timezone.now()
     horizon = now + timedelta(days=90)
-    # Echo de-dup: exclude the iCal re-import of any event FOG pushed to Google (matched by
-    # the stored google_ical_uid), so the export never carries a FOG event twice.
+    # Echo de-dup: exclude the iCal re-import of any event or class date FOG pushed to Google
+    # (matched by the stored google_ical_uid), so the export never carries one of ours twice.
     events = (
         CalendarEvent.objects.filter(start_dt__gte=now, start_dt__lte=horizon)
-        .exclude(uid__in=CommunityEvent.objects.pushed().values_list("google_ical_uid", flat=True))
+        .exclude(uid__in=pushed_google_uids())
         .select_related("guild")
         .order_by("start_dt")
     )
