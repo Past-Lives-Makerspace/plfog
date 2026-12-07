@@ -48,6 +48,7 @@ A spec runs the task through `django_capture_on_commit_callbacks(execute=True)`;
 - Avoid N+1 queries: `select_related` / `prefetch_related` wherever a loop touches a relation.
 - Soft delete, where a model has it, is a `deleted_at` field with an `objects` manager that filters it out and an `all_objects` manager that does not.
 - **Migrations:** one per logical change; hand-edit one only with its dependency graph in view. A data migration must include a real reverse function; `RunPython.noop` as the reverse needs explicit approval.
+- **Migration specs:** a data migration's spec ships in the PR that adds the migration, and is deleted once the migration has run in production. After that it only proves history again on every run.
 
 ## 4. Errors
 

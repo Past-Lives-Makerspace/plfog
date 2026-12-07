@@ -1,7 +1,6 @@
 """The root conftest's rule for which spec files rewind the schema (#1192).
 
-A migration spec gets the ``migration`` marker, which sends it to CI's migration shards and lets
-``affected`` skip it, and the restore fixture runs after it. The rule reads the path inside the
+A migration spec gets the ``migration`` marker, and the restore fixture runs after it. The rule reads the path inside the
 repository: read from the absolute path, a checkout under a folder such as ``migrations-work``
 would mark every spec in the suite.
 """
