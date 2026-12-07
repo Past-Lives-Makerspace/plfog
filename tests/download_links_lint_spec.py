@@ -40,6 +40,7 @@ ATTACHMENT_SOURCES: dict[tuple[str, str], frozenset[str]] = {
     ("hub/equipment_session_views.py", "hub_equipment_session_qr"): frozenset({"hub_equipment_session_qr"}),
     ("hub/orientations_views.py", "hub_orientation_type_qr"): frozenset({"hub_orientation_type_qr"}),
     ("hub/views.py", "calendar_export_ics"): frozenset({"hub_calendar_export_ics"}),
+    ("hub/views.py", "calendar_entry_ics"): frozenset({"hub_calendar_entry_ics"}),
     ("hub/views.py", "event_ics"): frozenset({"hub_event_ics"}),
     ("hub/views.py", "event_qr"): frozenset({"hub_event_qr"}),
     ("hub/event_exports.py", "stream_event_guests_csv"): frozenset({"hub_admin_event_guests_csv"}),
