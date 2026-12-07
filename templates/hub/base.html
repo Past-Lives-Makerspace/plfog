@@ -432,7 +432,8 @@
                         <div class="pl-profile__dropdown-name">{{ user.get_full_name|default:user.email }}</div>
                         <div class="pl-profile__dropdown-email">{{ user.email }}</div>
                     </div>
-                    {% if not kiln_nav.guest_only %}<a href="{% url 'hub_user_settings' %}" class="pl-profile__dropdown-item" role="menuitem">Settings</a>{% endif %}
+                    {% if not kiln_nav.guest_only %}<a href="{% url 'hub_tab_detail' %}" class="pl-profile__dropdown-item" role="menuitem">My Tab</a>
+                    <a href="{% url 'hub_user_settings' %}" class="pl-profile__dropdown-item" role="menuitem">Settings</a>{% endif %}
                     <button type="button" class="pl-profile__dropdown-item pl-profile__dropdown-mobile-item" @click="$store.theme.light = !$store.theme.light; window.__plSetTheme($store.theme.light)" role="menuitem"><span x-text="$store.theme.light ? 'Switch to Dark Mode' : 'Switch to Light Mode'"></span></button>
                     <div class="pl-profile__dropdown-divider"></div>
                     <a href="{% url 'account_logout' %}" class="pl-profile__dropdown-item pl-profile__dropdown-item--danger" role="menuitem" hx-boost="false">Log Out</a>

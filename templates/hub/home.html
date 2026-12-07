@@ -11,6 +11,7 @@
 <link rel="stylesheet" href="{% static 'css/home-announcements.css' %}">
 <link rel="stylesheet" href="{% static 'css/polls.css' %}">
 <link rel="stylesheet" href="{% static 'css/home-guilds.css' %}">
+<link rel="stylesheet" href="{% static 'css/credit.css' %}">
 {% if home_has_tabs %}<link rel="stylesheet" href="{% static 'css/admin-home.css' %}">{% endif %}
 {% if home_tab == "admin" %}<link rel="stylesheet" href="{% static 'css/reports.css' %}">{% endif %}
 {% if home_tab == "officers" %}<link rel="stylesheet" href="{% static 'css/officer-home.css' %}">{% endif %}
@@ -57,14 +58,12 @@
         <span class="pl-quicklink__label">Guild Voting{% new_badge "guild.voting" %}</span>
     </a>
     {% endif %}
-    {% if features.my_tab.is_on %}
     <a href="{% url 'hub_tab_detail' %}" class="pl-quicklink">
         <span class="pl-quicklink__icon" aria-hidden="true">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8h1a4 4 0 0 1 0 8h-1"/><path d="M2 8h16v9a4 4 0 0 1-4 4H6a4 4 0 0 1-4-4z"/><line x1="6" y1="1" x2="6" y2="4"/><line x1="10" y1="1" x2="10" y2="4"/><line x1="14" y1="1" x2="14" y2="4"/></svg>
         </span>
         <span class="pl-quicklink__label">My Tab</span>
     </a>
-    {% endif %}
     {% if features.directory.is_on %}
     <a href="{% url 'hub_member_directory' %}" class="pl-quicklink">
         <span class="pl-quicklink__icon" aria-hidden="true">
@@ -89,6 +88,9 @@
     </a>
     {% endif %}
 </div>
+
+{# Credit (#1490 part 3): a card while the member holds dollar credit or machine hours. #}
+{% include "hub/partials/_home_credit.html" %}
 
 {# Door Code (#813): below 1200px a full width card here; from 1200px the utility row's chip shows it instead. #}
 {% include "hub/partials/_door_code.html" with variant="card" %}

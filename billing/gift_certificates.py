@@ -16,6 +16,7 @@ is issued whatever the switch says: the money is in hand.
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
 from django.conf import settings
@@ -27,7 +28,7 @@ from django.urls import reverse
 from core.tasks import enqueue_on_commit
 
 if TYPE_CHECKING:
-    from billing.models import GiftCertificate
+    from billing.models import Credit, GiftCertificate
     from membership.models import Member
 
 logger = logging.getLogger(__name__)
@@ -252,3 +253,110 @@ def send_gift_certificate_emails(certificate_id: int) -> None:
         recipient_user_ids=set(),
         log_activity=False,
     )
+
+
+# ---------------------------------------------------------------------------
+# Redeem a Code (#1490 part 3)
+# ---------------------------------------------------------------------------
+
+#: The rate limit scope for codes that match nothing, counted per member.
+_MISS_SCOPE = "gift_code_miss"
+#: Codes that match nothing a member may type in an hour and in a day before being refused.
+MISS_HOURLY_LIMIT = 10
+MISS_DAILY_LIMIT = 30
+
+
+def normalize_code(typed: str) -> str:
+    """The code as stored, from however it was typed: capitals, spaces and dashes do not matter.
+
+    "pl 7kq4 m2xd", "7KQ4M2XD" and "PL-7KQ4-M2XD" all read "PL-7KQ4-M2XD". Anything that is
+    not eight letters and digits after an optional "PL" comes back as typed, upper cased, and
+    matches no certificate.
+    """
+    body = "".join(ch for ch in typed.upper() if ch.isalnum())
+    if len(body) == 10 and body.startswith("PL"):
+        body = body[2:]
+    if len(body) != 8:
+        return body
+    return f"PL-{body[:4]}-{body[4:]}"
+
+
+def find_code(member: Member, typed: str) -> GiftCertificate:
+    """The issued certificate a member's typed code names, counting a miss against their cap.
+
+    Every miss raises the same error, whatever was typed, so it reveals nothing about codes
+    near it; only misses count, so a member redeeming real codes is never slowed.
+
+    Raises:
+        GiftCodeTriesExceededError: If the member typed too many codes that matched nothing.
+        GiftCodeNotFoundError: If no issued certificate holds the code.
+    """
+    from billing.exceptions import GiftCodeNotFoundError, GiftCodeTriesExceededError
+    from billing.models import GiftCertificate
+    from core.abuse_limits import keyed_within_limits, record_keyed_attempt
+
+    key = str(member.pk)
+    limits = {"hourly_limit": MISS_HOURLY_LIMIT, "daily_limit": MISS_DAILY_LIMIT}
+    if not keyed_within_limits(_MISS_SCOPE, key, **limits):
+        raise GiftCodeTriesExceededError
+    certificate = GiftCertificate.objects.filter(code=normalize_code(typed), issued_at__isnull=False).first()
+    if certificate is None:
+        record_keyed_attempt(_MISS_SCOPE, key, **limits)
+        logger.info("Gift code miss for member %s", member.pk)
+        raise GiftCodeNotFoundError
+    return certificate
+
+
+@dataclass(frozen=True)
+class RedeemPreview:
+    """What a typed code holds, shown before the member adds it: the code, who it is from and the amount."""
+
+    code: str
+    from_name: str
+    cents: int
+
+    @property
+    def amount(self) -> str:
+        """The amount as the modal's button reads it: "$50.00"."""
+        from billing.models import dollars_label
+
+        return dollars_label(self.cents)
+
+
+def preview_code(member: Member, typed: str) -> RedeemPreview:
+    """What a typed code would add, without moving anything: the modal's first press.
+
+    Raises:
+        GiftCodeTriesExceededError: If the member typed too many codes that matched nothing.
+        GiftCodeNotFoundError: If no issued certificate holds the code.
+        GiftCodeUsedError: If the code was already redeemed.
+    """
+    from billing.exceptions import GiftCodeUsedError
+    from billing.models import Credit
+
+    certificate = find_code(member, typed)
+    cents = Credit.objects.code_balance(certificate)
+    if cents <= 0:
+        raise GiftCodeUsedError
+    return RedeemPreview(code=certificate.code, from_name=certificate.from_name, cents=cents)
+
+
+def redeem(member: Member, typed: str) -> Credit:
+    """Move a typed code's whole balance into ``member``'s dollar credit, exactly once.
+
+    The certificate row is locked before its balance is read, so two redeems of one code at
+    once, by one member or two, cannot both move it: the second finds nothing and is refused.
+
+    Raises:
+        GiftCodeTriesExceededError: If the member typed too many codes that matched nothing.
+        GiftCodeNotFoundError: If no issued certificate holds the code.
+        GiftCodeUsedError: If the code was already redeemed.
+    """
+    from billing.models import GiftCertificate
+
+    certificate = find_code(member, typed)
+    with transaction.atomic():
+        locked = GiftCertificate.objects.select_for_update().get(pk=certificate.pk)
+        line = locked.redeem_to(member)
+    logger.info("Gift certificate %s redeemed by member %s for %s cents", locked.pk, member.pk, line.amount)
+    return line

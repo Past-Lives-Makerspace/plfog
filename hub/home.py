@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any
 from django.urls import reverse
 from django.utils import timezone
 
+from billing.models import Credit
 from hub.guild_membership import build_my_guilds_rows
 from membership.models import AdminCapability, CalendarEvent, CommunityEvent, DiscordReconnectNudge, GuildAnnouncement
 from membership.orientations import home_orientation_requests
@@ -162,6 +163,7 @@ def build_home_context(member: Member) -> dict[str, Any]:
     ``needs_tour_hours`` (#1392) is whether they hold Tour Guide and have no tour hours yet, in at most two more.
     ``orientation_requests`` (#1299) are the waiting orientation requests sent to them (Needs
     Attention) and those in the guilds and equipment they staff (Guild Activity), in three more.
+    ``home_credit`` (#1490 part 3) is their dollar credit and machine hours, for the credit card, in at most three more.
     All business logic lives on
     ``membership`` and ``polls`` managers/props; this only fetches, normalizes, sorts, and caps.
     """
@@ -181,6 +183,7 @@ def build_home_context(member: Member) -> dict[str, Any]:
         "discord_reconnect": DiscordReconnectNudge.objects.open_for(member).exists(),
         "needs_tour_hours": _needs_tour_hours(member),
         "orientation_requests": home_orientation_requests(member, timezone.now()),
+        "home_credit": Credit.objects.summary_for(member),
     }
 
 

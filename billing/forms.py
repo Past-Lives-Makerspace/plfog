@@ -851,3 +851,34 @@ class GiftCertificateForm(forms.Form):
         elif choice:
             cleaned["amount_cents"] = int(choice) * 100
         return cleaned
+
+
+class RedeemCodeForm(forms.Form):
+    """Redeem a Code on My Tab (#1490 part 3).
+
+    The first press checks the code and shows what it holds; the page then posts the code it
+    showed as ``shown``, so the second press redeems only the code the member saw.
+    """
+
+    code = forms.CharField(
+        label="Gift certificate code",
+        max_length=40,
+        help_text="It is in the email they sent you. Capitals and dashes do not matter.",
+        widget=forms.TextInput(
+            attrs={
+                "class": "pl-credit-code",
+                "autocomplete": "off",
+                "spellcheck": "false",
+                "autocapitalize": "characters",
+            }
+        ),
+    )
+    shown = forms.CharField(required=False, max_length=40, widget=forms.HiddenInput)
+
+    @property
+    def confirms_shown_code(self) -> bool:
+        """Whether this press adds the code the modal just showed, rather than checking a new one."""
+        from billing.gift_certificates import normalize_code
+
+        shown = self.cleaned_data["shown"]
+        return bool(shown) and normalize_code(shown) == normalize_code(self.cleaned_data["code"])

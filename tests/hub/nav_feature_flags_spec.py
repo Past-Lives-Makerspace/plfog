@@ -50,13 +50,13 @@ def describe_hub_nav_feature_flags():
         assert reverse("billing_admin_dashboard").encode() not in body
         assert reverse("billing_admin_reports").encode() not in body
 
-    def it_hides_the_my_tab_link_when_hidden_and_still_no_billing_nav(client: Client):
-        # The switch scopes the My Tab surfaces; the Payments/Reports sidebar links are simply
-        # gone (relocated to Admin Tools), independent of it.
+    def it_keeps_the_my_tab_link_when_hidden_and_still_no_billing_nav(client: Client):
+        # My Tab stays for everyone whatever its switch says (#1490 part 3); the Payments/Reports
+        # sidebar links are simply gone (relocated to Admin Tools), independent of it.
         hide("my_tab")
         _login_admin(client)
         body = client.get(reverse("hub_member_directory")).content
-        assert b'href="/tab/"' not in body
+        assert b'href="/tab/"' in body
         assert reverse("billing_admin_dashboard").encode() not in body
         assert reverse("billing_admin_reports").encode() not in body
 
@@ -167,7 +167,10 @@ def describe_a_feature_that_is_on():
 def describe_a_hidden_feature():
     def it_removes_the_nav_entry_entirely_for_a_member(client: Client):
         _login_member(client)
+        # My Tab is the exception: its entry stays whatever the switch says (#1490 part 3, describe_the_my_tab_entry).
         for key, (href, _label) in _MEMBER_NAV_MARKERS.items():
+            if key == "my_tab":
+                continue
             turn_on(key)
             assert href in _nav(client), f"{key} should start visible"
             hide(key)
@@ -324,11 +327,11 @@ def describe_the_registry():
 
 
 def describe_the_my_tab_entry():
-    """My Tab (#416): the registry's one functional switch, shown for everyone like the rest.
+    """My Tab (#416, #1490 part 3): a live entry for every viewer, whatever the my_tab switch says.
 
-    It used to render only for ``request.view_as.is_member``, so these drive every viewer the
-    two sidebar blocks serve: a member (member block), an admin (admin block) and an admin
-    previewing as a guest (member block, the one viewer the old branch excluded).
+    Felix, 2026-12-06: a gift code must always have somewhere to go, so the switch now decides only
+    whether My Tab shows a bill. These drive every viewer the two sidebar blocks serve: a member,
+    an admin, and an admin previewing as a guest.
     """
 
     def _preview_as_guest(client: Client) -> None:
@@ -349,34 +352,27 @@ def describe_the_my_tab_entry():
         turn_on("my_tab")
         assert b'href="/tab/" class="hub-sidebar__link' in _sidebar(client)
 
-    def it_renders_the_inert_entry_with_the_admins_message_for_a_member_while_coming_soon(client: Client):
+    def it_keeps_the_live_link_for_a_member_while_coming_soon(client: Client):
         _login_member(client, "mytab_soon_member")
         coming_soon("my_tab", "Tabs open in October")
         body = _sidebar(client)
-        assert b'href="/tab/"' not in body
-        assert b"hub-sidebar__link--soon" in body
-        assert b"My Tab" in body
-        assert b"Tabs open in October" in body
+        assert b'href="/tab/" class="hub-sidebar__link' in body
+        assert b"Tabs open in October" not in body
 
-    def it_renders_the_inert_entry_with_the_admins_message_for_an_admin_while_coming_soon(client: Client):
-        _login_admin(client)
-        coming_soon("my_tab", "Tabs open in October")
-        body = _sidebar(client)
-        assert b'href="/tab/"' not in body
-        assert b"hub-sidebar__link--soon" in body
-        assert b"Tabs open in October" in body
-
-    def it_renders_no_entry_at_all_while_hidden(client: Client):
+    def it_keeps_the_live_link_for_an_admin_while_hidden(client: Client):
         _login_admin(client)
         hide("my_tab")
-        body = _sidebar(client)
-        assert b'href="/tab/"' not in body
-        assert b"My Tab" not in body
-        assert b"hub-sidebar__link--soon" not in body
+        assert b'href="/tab/" class="hub-sidebar__link' in _sidebar(client)
 
-    def it_leaves_the_home_quicklink_to_the_on_state_alone(client: Client):
+    def it_lights_on_tab_history(client: Client):
+        _login_member(client, "mytab_history")
+        turn_on("my_tab")
+        body = client.get(reverse("hub_tab_history")).content
+        assert b'href="/tab/" class="hub-sidebar__link active"' in body
+
+    def it_keeps_the_home_quicklink_in_every_state(client: Client):
         _login_member(client, "mytab_home")
         turn_on("my_tab")
         assert b'<a href="/tab/" class="pl-quicklink">' in _nav(client)
-        coming_soon("my_tab", "Soon")
-        assert b'<a href="/tab/" class="pl-quicklink">' not in _nav(client)
+        hide("my_tab")
+        assert b'<a href="/tab/" class="pl-quicklink">' in _nav(client)

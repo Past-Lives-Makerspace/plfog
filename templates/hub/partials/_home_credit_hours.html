@@ -1,0 +1,2 @@
+{# The hours phrase of Home's credit card: "<b>2 hrs</b> on the ShopBot CNC and <b>1.5 hrs</b> on the Laser Engraver". #}
+{% for balance in home_credit.hours %}<strong>{{ balance.label }}</strong> on the {{ balance.equipment.name }}{% if forloop.revcounter == 2 %} and {% elif not forloop.last %}, {% endif %}{% endfor %}
