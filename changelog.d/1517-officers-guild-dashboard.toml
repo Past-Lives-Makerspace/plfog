@@ -1,0 +1,4 @@
+# #1514 part 1 of 3: the dashboard's frame on Home's Guild Officers tab. Members hear about the finished
+# dashboard once, from part 3's fragment, so this one is internal.
+bump = "minor"
+audience = "internal"
