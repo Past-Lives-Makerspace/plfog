@@ -121,6 +121,17 @@ def describe_the_results_draft():
         draft = AnnouncementDraft.objects.get()
         assert (draft.funding_snapshot, draft.author) == (snapshot, None)
 
+    def it_saves_no_snapshot_by_hand_when_making_the_draft_raises(monkeypatch):
+        _voter("voter@x.com")
+
+        def broken(self: FundingSnapshot) -> None:
+            raise RuntimeError("draft builder broke")
+
+        monkeypatch.setattr(FundingSnapshot, "make_results_draft", broken)
+        with pytest.raises(RuntimeError, match="draft builder broke"):
+            FundingSnapshot.take(title="June 2026")
+        assert not FundingSnapshot.objects.exists()
+
     def it_makes_one_draft_however_many_runs(monkeypatch):
         _freeze(monkeypatch, _july())
         _voter("voter@x.com")

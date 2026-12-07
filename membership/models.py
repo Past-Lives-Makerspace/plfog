@@ -13848,22 +13848,24 @@ class FundingSnapshot(models.Model):
 
         cycle_label = title.strip() if title.strip() else timezone.localtime().strftime("%B %Y")
 
-        snapshot = cls.objects.create(
-            cycle_label=cycle_label,
-            contributor_count=paying_count,
-            funding_pool=calc["total_pool"],
-            minimum_pool=minimum_pool_value,
-            raw_votes=raw_votes,
-            results=calc,
-            is_auto=is_auto,
-        )
+        # One unit with its results draft, made now whoever took it (#1503): a draft that fails
+        # leaves no snapshot behind, so taking it again (or the monthly job's retry) makes both.
+        with transaction.atomic():
+            snapshot = cls.objects.create(
+                cycle_label=cycle_label,
+                contributor_count=paying_count,
+                funding_pool=calc["total_pool"],
+                minimum_pool=minimum_pool_value,
+                raw_votes=raw_votes,
+                results=calc,
+                is_auto=is_auto,
+            )
 
-        # Log the snapshot-taken activity exactly once here (it no longer rides on the
-        # per-member results emails, which would otherwise write N rows).
-        SiteActivity.log(SiteActivity.Kind.FUNDING_SNAPSHOT_TAKEN, actor=actor, target=snapshot)
+            # Log the snapshot-taken activity exactly once here (it no longer rides on the
+            # per-member results emails, which would otherwise write N rows).
+            SiteActivity.log(SiteActivity.Kind.FUNDING_SNAPSHOT_TAKEN, actor=actor, target=snapshot)
 
-        # Its results draft, made now whoever took it: the monthly job no longer checks each tick (#1503).
-        snapshot.make_results_draft()
+            snapshot.make_results_draft()
 
         # Ping admins to review & send — taking a snapshot never emails members.
         # The spine never absolutizes URLs, so the email/Discord link must already
