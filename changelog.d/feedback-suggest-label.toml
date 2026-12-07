@@ -1,0 +1,6 @@
+bump = "patch"
+date = "2026-12-07"
+title = "Feedback is also where you suggest a feature"
+changes = [
+  "The Feedback link at the bottom of the sidebar now reads Feedback / Suggest a Feature, with a new icon, so it is clear ideas are welcome there too.",
+]
