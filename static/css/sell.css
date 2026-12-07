@@ -95,6 +95,12 @@
     color: var(--hub-text-muted);
 }
 
+/* Co-artists and Shares together; the wrapper keeps the field after it clear of the total (rule 26),
+   since the last group inside it loses its bottom margin. */
+.pl-sell-artists {
+    margin-bottom: 1.5rem;
+}
+
 /* Shares on New Piece and Edit: one row per artist, the name then a percent a few characters wide. */
 .pl-sell-shares {
     list-style: none;

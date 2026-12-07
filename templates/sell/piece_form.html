@@ -57,7 +57,7 @@ Context: form (sell.forms.PieceForm), piece (None on New Piece).
         (the remainder to the creator, as Piece.even_split does), and the total turns to an error state when
         the shares do not add up to 100. Each share posts as share_<member pk>.
         {% endcomment %}
-        <div x-data="{ rows: JSON.parse(document.getElementById('sell-share-rows').textContent), get total() { return this.rows.reduce((sum, row) => sum + (parseInt(row.share, 10) || 0), 0) }, resplit(select) { const picked = Array.from(select.selectedOptions).map((option) => ({ pk: Number(option.value), name: option.text.trim(), share: 0 })); this.rows = [this.rows[0], ...picked]; const base = Math.floor(100 / this.rows.length); this.rows.forEach((row, index) => { row.share = index === 0 ? 100 - base * (this.rows.length - 1) : base }) } }" @change="if ($event.target.name === 'co_artists') resplit($event.target)" data-sell-artists>
+        <div x-data="{ rows: JSON.parse(document.getElementById('sell-share-rows').textContent), get total() { return this.rows.reduce((sum, row) => sum + (parseInt(row.share, 10) || 0), 0) }, resplit(select) { const picked = Array.from(select.selectedOptions).map((option) => ({ pk: Number(option.value), name: option.text.trim(), share: 0 })); this.rows = [this.rows[0], ...picked]; const base = Math.floor(100 / this.rows.length); this.rows.forEach((row, index) => { row.share = index === 0 ? 100 - base * (this.rows.length - 1) : base }) } }" @change="if ($event.target.name === 'co_artists') resplit($event.target)" class="pl-sell-artists" data-sell-artists>
             {% include "components/form_field.html" with field=form.co_artists %}
             <div class="pl-form-group" data-sell-shares>
                 <p class="pl-form-label">Shares
