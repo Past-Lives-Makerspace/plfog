@@ -121,23 +121,32 @@ def describe_open_all():
         assert (rule.is_active, rule.seats) == (True, 7)
         assert OrientationAvailability.objects.count() == 1
 
-    def it_skips_a_set_on_any_time_in_the_window_and_names_it():
+    def it_opens_beside_any_time_in_the_window():
+        # #1489: a window no longer keeps its set to itself.
         person = make_guide()
         ceramics = _guild(person, "Ceramics Guild")
         printing = _guild(person, "Printmaking Guild")
         day = _ahead(1)
         _hours(person, _key(day), tours=False, offers=[_offer(ceramics, booking_style=OPEN, orientation_type=None)])
-        _hours(person, _key(_ahead(2)))
         result = _run(person, printing.key)
-        assert result.opened == 1
+        assert (result.opened, result.skipped) == (1, [])
+        assert OrientationAvailability.objects.get(guild=printing.guild, date=day).is_active
+
+    def it_skips_a_set_the_kind_cannot_go_in_and_names_it():
+        person = make_guide()
+        ceramics = _guild(person, "Ceramics Guild")
+        _hours(person, _key())
+        day = _ahead(1, weekday=0)
+        _hours(person, _key(day, start=12, end=16), tours=False, offers=[_offer(ceramics)])
+        result = _run(person, TOURS)
+        assert result.opened == 0
         assert result.skipped == [
             (
-                f"{day:%a, %b} {day.day}, 10:00 AM to 2:00 PM",
-                "Any time in the window needs these hours to itself. "
-                "Untick Printmaking Guild orientations here, or pick Fixed start times.",
+                f"{day:%a, %b} {day.day}, 12:00 PM to 4:00 PM",
+                "These hours overlap your tours on Mondays, 10:00 AM to 2:00 PM. You give one tour at a time.",
             )
         ]
-        assert not OrientationAvailability.objects.filter(guild=printing.guild, date=day).exists()
+        assert TourHours.objects.filter(guide=person).count() == 1
 
     def it_opens_tours_with_the_usual_length_and_seats():
         person = make_guide()
@@ -193,18 +202,18 @@ def describe_saving():
     def it_names_every_set_it_skipped_in_one_message():
         person = make_guide()
         ceramics = _guild(person, "Ceramics Guild")
-        printing = _guild(person, "Printmaking Guild")
-        for weeks in (1, 2):
-            _hours(person, _key(_ahead(weeks)), offers=[_offer(ceramics, booking_style=OPEN, orientation_type=None)])
-        response = signed_in(person).post(OPEN_ALL, {"member": person.pk, "kind": printing.key})
+        _hours(person, _key())
+        first, second = (_ahead(weeks, weekday=0) for weeks in (1, 2))
+        for day in (first, second):
+            _hours(person, _key(day, start=12, end=16), tours=False, offers=[_offer(ceramics)])
+        response = signed_in(person).post(OPEN_ALL, {"member": person.pk, "kind": TOURS})
         [message] = _messages(response)
-        first, second = (_ahead(weeks) for weeks in (1, 2))
         assert message == (
-            f"Printmaking Guild orientations not opened on 2 sets. {first:%a, %b} {first.day}, 10:00 AM to 2:00 PM"
-            f" and {second:%a, %b} {second.day}, 10:00 AM to 2:00 PM: Any time in the window needs these hours"
-            " to itself. Untick Printmaking Guild orientations here, or pick Fixed start times."
+            f"Tours not opened on 2 sets. {first:%a, %b} {first.day}, 12:00 PM to 4:00 PM"
+            f" and {second:%a, %b} {second.day}, 12:00 PM to 4:00 PM: These hours overlap your tours"
+            " on Mondays, 10:00 AM to 2:00 PM. You give one tour at a time."
         )
-        assert not OrientationAvailability.objects.filter(guild=printing.guild).exists()
+        assert TourHours.objects.filter(guide=person).count() == 1
 
     def it_says_when_every_set_offers_it_already():
         person = make_guide()

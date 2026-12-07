@@ -16058,13 +16058,6 @@ class OrientationAvailability(FollowsHours, models.Model):
                 if value is not None and (value.minute % 30 != 0 or value.second or value.microsecond):
                     errors[field] = "Orientation hours line up on half hour marks, e.g. 9:00 or 9:30."
         errors.update(self._style_errors())
-        clash = self.overlapping_rule()
-        if clash is not None:
-            errors["start_time"] = (
-                f"These hours overlap your {clash.get_weekday_display()} "
-                f"{clash.start_time:%-I:%M %p}–{clash.end_time:%-I:%M %p} hours. "
-                "One person can be booked one way at a time."
-            )
         if errors:
             raise ValidationError(errors)
 
@@ -16132,40 +16125,6 @@ class OrientationAvailability(FollowsHours, models.Model):
         elif self.orientation_type_id is None:
             errors["orientation_type"] = "Pick an orientation."
         return errors
-
-    #: Rows the same Edit Hours save is resubmitting (set by the form, never stored). Their
-    #: stored hours are about to be replaced, so the overlap check skips them and the
-    #: formset compares the submitted versions instead.
-    overlap_skip_pks: frozenset[int] = frozenset()
-
-    def overlapping_rule(self) -> OrientationAvailability | None:
-        """The orientor's other active row this one may not overlap, or None.
-
-        One person, one calendar (issue #532): an open window promises the whole span,
-        so it may not share a weekday and hours with any other row of the same person,
-        in any guild, and no other row may overlap an open one. Two fixed rows may
-        overlap: the Events Guild publishes two orientations over the same hours on
-        purpose. The check is by weekday alone, so two cadences that never fall on the
-        same date still clash; that is the conservative reading. Shared rows (no
-        orientor), paused rows, a row with no times yet and hours on a date already gone take no part.
-        """
-        if self.orienter_id is None or not self.is_active or self.start_time is None or self.end_time is None:
-            return None
-        others = OrientationAvailability.objects.filter(
-            orienter_id=self.orienter_id,
-            weekday=self.weekday,
-            is_active=True,
-            start_time__lt=self.end_time,
-            end_time__gt=self.start_time,
-        ).exclude(pk__in={self.pk, *self.overlap_skip_pks} - {None})
-        # Hours on a date already gone never clash: My Hours hides them, so they could not be deleted (#1418).
-        others = others.filter(Q(date__isnull=True) | Q(date__gte=timezone.localdate()))
-        if self.date is not None:
-            # Hours on one date meet a repeating row of its weekday, and other hours on that date only.
-            others = others.filter(Q(date__isnull=True) | Q(date=self.date))
-        if not self.is_open:
-            others = others.filter(booking_style=self.BookingStyle.OPEN)
-        return others.order_by("start_time").first()
 
     def carve_spans(self, day: date_type) -> list[tuple[datetime_type, datetime_type]]:
         """Aware local ``(start, end)`` spans this window yields on ``day`` (already known to be its weekday).

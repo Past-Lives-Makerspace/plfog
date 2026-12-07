@@ -154,8 +154,10 @@ def describe_open_row_shape():
             _open_row(guild, amber).clean()
 
 
-def describe_overlap_refusal():
-    def it_refuses_an_open_row_over_the_persons_fixed_hours():
+def describe_overlap():
+    """An open window shares a person's hours with any other row (#1489); the busy rule holds booked time."""
+
+    def it_lets_an_open_row_sit_over_the_persons_fixed_hours():
         guild, amber, orientation_type = _guild_with_orienter()
         OrientationAvailabilityFactory(
             guild=guild,
@@ -165,118 +167,26 @@ def describe_overlap_refusal():
             start_time=time(11, 0),
             end_time=time(18, 0),
         )
-        clash = _open_row(guild, amber, weekday=MONDAY, start_time=time(12, 0), end_time=time(15, 0))
-        with pytest.raises(ValidationError) as excinfo:
-            clash.clean()
-        assert excinfo.value.message_dict["start_time"] == [
-            "These hours overlap your Monday 11:00 AM–6:00 PM hours. One person can be booked one way at a time."
-        ]
+        _open_row(guild, amber, weekday=MONDAY, start_time=time(12, 0), end_time=time(15, 0)).clean()
 
-    def it_refuses_a_fixed_row_over_the_persons_open_hours():
+    def it_lets_a_fixed_row_sit_over_the_persons_open_hours():
         guild, amber, orientation_type = _guild_with_orienter()
         _open_row(guild, amber, weekday=MONDAY)
-        clash = OrientationAvailabilityFactory(
+        OrientationAvailabilityFactory(
             guild=guild,
             orienter=amber,
             orientation_type=orientation_type,
             weekday=MONDAY,
             start_time=time(12, 0),
             end_time=time(13, 0),
-        )
-        with pytest.raises(ValidationError):
-            clash.clean()
+        ).clean()
 
-    def it_lets_two_fixed_rows_overlap():
-        guild, amber, orientation_type = _guild_with_orienter()
-        other_type = OrientationTypeFactory(guild=guild, name="Sound System Orientation", duration_minutes=30)
-        OrientationAvailabilityFactory(
-            guild=guild, orienter=amber, orientation_type=orientation_type, weekday=MONDAY, slot_minutes=60
-        )
-        second = OrientationAvailabilityFactory(
-            guild=guild, orienter=amber, orientation_type=other_type, weekday=MONDAY, slot_minutes=30
-        )
-        second.clean()
-        assert second.overlapping_rule() is None
-
-    def it_lets_open_rows_on_different_days_stand():
+    def it_lets_two_open_rows_of_different_guilds_overlap():
         guild, amber, _type = _guild_with_orienter()
-        _open_row(guild, amber, weekday=MONDAY)
-        _open_row(guild, amber, weekday=TUESDAY).clean()
-
-    def it_lets_open_rows_that_touch_stand():
-        guild, amber, _type = _guild_with_orienter()
-        _open_row(guild, amber, weekday=MONDAY, start_time=time(11, 0), end_time=time(14, 0))
-        _open_row(guild, amber, weekday=MONDAY, start_time=time(14, 0), end_time=time(18, 0)).clean()
-
-    def it_looks_across_the_persons_guilds():
-        guild, amber, orientation_type = _guild_with_orienter()
         other_guild = GuildFactory()
         GuildStaffMembershipFactory(guild=other_guild, member=amber, role=GuildStaffMembership.Role.ORIENTER)
-        OrientationAvailabilityFactory(
-            guild=other_guild,
-            orienter=amber,
-            orientation_type=OrientationTypeFactory(guild=other_guild),
-            weekday=MONDAY,
-            start_time=time(11, 0),
-            end_time=time(18, 0),
-        )
-        with pytest.raises(ValidationError):
-            _open_row(guild, amber, weekday=MONDAY).clean()
-
-    def it_ignores_a_paused_row():
-        guild, amber, _type = _guild_with_orienter()
-        _open_row(guild, amber, weekday=MONDAY, is_active=False)
+        _open_row(other_guild, amber, weekday=MONDAY)
         _open_row(guild, amber, weekday=MONDAY).clean()
-
-    def it_ignores_another_persons_hours():
-        guild, amber, _type = _guild_with_orienter()
-        lane = MemberFactory(full_legal_name="Lane Kidd")
-        GuildStaffMembershipFactory(guild=guild, member=lane, role=GuildStaffMembership.Role.ORIENTER)
-        _open_row(guild, lane, weekday=MONDAY)
-        _open_row(guild, amber, weekday=MONDAY).clean()
-
-    def it_does_not_clash_with_itself_on_edit():
-        guild, amber, _type = _guild_with_orienter()
-        rule = _open_row(guild, amber, weekday=MONDAY)
-        rule.end_time = time(17, 0)
-        rule.clean()
-
-    def it_takes_no_part_when_the_row_is_paused_or_shared_or_has_no_times():
-        guild, amber, orientation_type = _guild_with_orienter()
-        _open_row(guild, amber, weekday=MONDAY)
-        paused = _open_row(guild, amber, weekday=MONDAY, start_time=time(12, 0), end_time=time(13, 0), is_active=False)
-        assert paused.overlapping_rule() is None
-        shared = OrientationAvailability(
-            guild=guild, orientation_type=orientation_type, weekday=MONDAY, start_time=time(12, 0), end_time=time(13, 0)
-        )
-        assert shared.overlapping_rule() is None
-        blank = OrientationAvailability(guild=guild, orienter=amber, booking_style=OPEN, weekday=MONDAY)
-        assert blank.overlapping_rule() is None
-
-    def it_ignores_hours_on_a_date_already_gone():
-        # Feedback #51 (#1418): My Hours hides past dated hours, so they must not block weekly ones.
-        guild, amber, _type = _guild_with_orienter()
-        gone = timezone.localdate() - timedelta(days=14)
-        _open_row(guild, amber, date=gone, weekday=gone.weekday())
-        _open_row(guild, amber, weekday=gone.weekday()).clean()
-
-    def it_still_refuses_hours_dated_today_or_later():
-        guild, amber, _type = _guild_with_orienter()
-        today = timezone.localdate()
-        dated = _open_row(guild, amber, date=today, weekday=today.weekday())
-        assert _open_row(guild, amber, weekday=today.weekday()).overlapping_rule() == dated
-        ahead = today + timedelta(days=7)
-        later = _open_row(guild, amber, date=ahead, weekday=ahead.weekday(), start_time=time(19), end_time=time(20))
-        weekly = _open_row(guild, amber, weekday=ahead.weekday(), start_time=time(18, 30), end_time=time(21))
-        assert weekly.overlapping_rule() == later
-
-    def it_names_the_clashing_row():
-        guild, amber, _type = _guild_with_orienter()
-        first = _open_row(guild, amber, weekday=MONDAY)
-        assert (
-            _open_row(guild, amber, weekday=MONDAY, start_time=time(9, 0), end_time=time(12, 0)).overlapping_rule()
-            == first
-        )
 
 
 def describe_window_generation():
