@@ -566,13 +566,15 @@ def describe_google_body_fingerprint():
 
 
 def describe_find_event():
-    def it_returns_the_live_event_carrying_the_uid():
+    def it_returns_the_event_carrying_the_uid_cancelled_ones_included():
         service = MagicMock()
         service.events.return_value.list.return_value.execute.return_value = {"items": [{"id": "e1"}]}
 
         assert gc.GoogleCalendarClient(service).find_event("cal", "uid") == {"id": "e1"}
 
-        service.events.return_value.list.assert_called_once_with(calendarId="cal", iCalUID="uid", maxResults=1)
+        service.events.return_value.list.assert_called_once_with(
+            calendarId="cal", iCalUID="uid", maxResults=1, showDeleted=True
+        )
 
     def it_returns_none_when_nothing_matches():
         service = MagicMock()
@@ -656,23 +658,46 @@ def describe_push_class_session():
                 gc.push_class_session(session)
 
             client.find_event.assert_called_once_with(PUBLIC_CALENDAR_ID, f"plfog-session-{session.pk}@pastlives.space")
-            assert client.update_event.call_args.args[:2] == (PUBLIC_CALENDAR_ID, "live9")
+            calendar_id, event_id, body = client.update_event.call_args.args
+            assert (calendar_id, event_id) == (PUBLIC_CALENDAR_ID, "live9")
+            assert body == {**gc.build_session_body(session), "status": "confirmed"}
             assert (session.google_event_id, session.sync_state) == ("live9", "synced")
             assert session.google_ical_uid == f"plfog-session-{session.pk}@pastlives.space"
 
-        def it_inserts_under_a_minted_uid_when_no_live_copy_holds_plfogs():
+        def it_revives_a_cancelled_copy_that_still_holds_plfogs_uid():
+            # A copy deleted by hand on Google keeps its UID, so the repeat insert 409s: the copy
+            # itself is brought back under its own id, never a second one made.
             _enable_config()
             session = _class_date()
-            insert = MagicMock(side_effect=[_wrapped(409), {"id": "fresh", "iCalUID": "fresh@google.com"}])
+            insert = MagicMock(side_effect=_wrapped(409))
+            client = _fake_client(insert_event=insert, update_event=MagicMock(return_value={"id": "gone1"}))
+            client.find_event = MagicMock(return_value={"id": "gone1", "status": "cancelled"})
+
+            with _pushing(client):
+                gc.push_class_session(session)
+
+            insert.assert_called_once()
+            calendar_id, event_id, body = client.update_event.call_args.args
+            assert (calendar_id, event_id, body["status"]) == (PUBLIC_CALENDAR_ID, "gone1", "confirmed")
+            assert (session.google_event_id, session.sync_state) == ("gone1", "synced")
+            assert session.google_ical_uid == f"plfog-session-{session.pk}@pastlives.space"
+
+        def it_fails_with_the_409_when_nothing_holds_plfogs_uid():
+            # Never an insert under a UID the row does not hold: a crash before the save would
+            # leave a copy nothing names. The date reads FAILED with Google's answer instead.
+            _enable_config()
+            session = _class_date()
+            insert = MagicMock(side_effect=_wrapped(409))
             client = _fake_client(insert_event=insert)
             client.find_event = MagicMock(return_value=None)
 
             with _pushing(client):
                 gc.push_class_session(session)
 
-            assert "iCalUID" not in insert.call_args_list[1].args[1]
-            assert (session.google_event_id, session.google_ical_uid) == ("fresh", "fresh@google.com")
-            assert session.sync_state == "synced"
+            insert.assert_called_once()
+            client.update_event.assert_not_called()
+            assert (session.sync_state, session.sync_error, session.google_event_id) == ("failed", "HTTP 409", "")
+            assert session.google_ical_uid == f"plfog-session-{session.pk}@pastlives.space"
 
         def it_fails_on_any_other_refusal_of_the_insert():
             _enable_config()

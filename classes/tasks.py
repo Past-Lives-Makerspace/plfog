@@ -242,25 +242,33 @@ def remove_class_google_copies(copies: list[list[str]], attempt: int = 1) -> Non
     Queued on commit by ``classes.signals.google_copy_follows_deleted_session`` with the ids read
     off the deleted row, since nothing holds them afterwards: a copy left behind would come back
     through the feed read as a general event, double list, and become a Discord scheduled event. A
-    copy already gone counts as deleted. When Google refuses, the copies left are queued again
+    copy already gone counts as deleted. When Google refuses, or there is no client to delete with
+    (sync off, or the credentials unreadable at that moment), the copies left are queued again
     after :data:`GOOGLE_REMOVE_RETRY_AFTER`, up to :data:`GOOGLE_REMOVE_ATTEMPTS` tries in all, then
-    the task fails and the Webmasters are alerted with the ids. With sync off there is no client to
-    delete with, so nothing is done.
+    the task fails and the Webmasters are alerted with the ids: these ids are the last thing that
+    names the copies, so they are never dropped before Google has confirmed each copy gone.
     """
-    from core.integrations.google_calendar import GoogleCalendarClient, GoogleCalendarError, delete_google_copy
+    from core.integrations.google_calendar import (
+        GoogleCalendarClient,
+        GoogleCalendarConfig,
+        GoogleCalendarError,
+        delete_google_copy,
+    )
     from core.tasks import enqueue_at_on_commit
 
     client = GoogleCalendarClient.from_settings()
-    if not client.enabled:
-        return
     left: list[list[str]] = []
     last_error = ""
-    for calendar_id, event_id in copies:
-        try:
-            delete_google_copy(client, calendar_id, event_id)
-        except GoogleCalendarError as exc:
-            left.append([calendar_id, event_id])
-            last_error = str(exc)
+    if not client.enabled:
+        left = [list(copy) for copy in copies]
+        last_error = GoogleCalendarConfig.SYNC_OFF
+    else:
+        for calendar_id, event_id in copies:
+            try:
+                delete_google_copy(client, calendar_id, event_id)
+            except GoogleCalendarError as exc:
+                left.append([calendar_id, event_id])
+                last_error = str(exc)
     if not left:
         return
     if attempt < GOOGLE_REMOVE_ATTEMPTS:

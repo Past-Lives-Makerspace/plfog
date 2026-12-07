@@ -471,12 +471,31 @@ def describe_remove_class_google_copies():
             remove_class_google_copies.call([[PUBLIC, "a"]], GOOGLE_REMOVE_ATTEMPTS)
         later.assert_not_called()
 
-    def it_does_nothing_while_sync_is_off() -> None:
+    def it_queues_every_copy_again_while_there_is_no_client_to_delete_with() -> None:
+        # Sync off, or credentials unreadable at that moment: the ids are the last thing that names
+        # the copies, so they are kept for the next try instead of dropped.
         client = _google()
         client.enabled = False
-        with _with(client):
-            remove_class_google_copies.call([[PUBLIC, "a"]])
+        with _with(client), patch("core.tasks.enqueue_at_on_commit") as later:
+            remove_class_google_copies.call([[PUBLIC, "a"], [PUBLIC, "b"]])
         client.delete_event.assert_not_called()
+        later.assert_called_once()
+        task, _run_after, left, attempt = later.call_args.args
+        assert (task, left, attempt) == (remove_class_google_copies, [[PUBLIC, "a"], [PUBLIC, "b"]], 2)
+
+    def it_fails_and_names_the_copies_on_the_last_try_while_there_is_no_client() -> None:
+        client = _google()
+        client.enabled = False
+        with (
+            _with(client),
+            patch("core.tasks.enqueue_at_on_commit") as later,
+            pytest.raises(
+                GoogleCalendarError,
+                match=r"after 4 tries: \[\['public@.*', 'a'\]\]\. Last error: Google Calendar sync is turned off\.",
+            ),
+        ):
+            remove_class_google_copies.call([[PUBLIC, "a"]], GOOGLE_REMOVE_ATTEMPTS)
+        later.assert_not_called()
 
 
 def describe_the_google_calendar_querysets():

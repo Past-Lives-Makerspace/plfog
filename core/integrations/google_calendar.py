@@ -109,8 +109,14 @@ class GoogleCalendarClient:
         self._execute(self._service.events().delete(calendarId=calendar_id, eventId=event_id))
 
     def find_event(self, calendar_id: str, ical_uid: str) -> dict[str, Any] | None:
-        """The live event on ``calendar_id`` carrying ``ical_uid``, or None (a deleted copy does not count)."""
-        found = self._execute(self._service.events().list(calendarId=calendar_id, iCalUID=ical_uid, maxResults=1))
+        """The event on ``calendar_id`` carrying ``ical_uid``, a cancelled one (deleted by hand) included, or None.
+
+        ``showDeleted`` is on because a cancelled copy still holds its UID: an insert under that
+        UID answers 409, and the copy is what has to be revived, never a second one made.
+        """
+        found = self._execute(
+            self._service.events().list(calendarId=calendar_id, iCalUID=ical_uid, maxResults=1, showDeleted=True)
+        )
         items = found.get("items") or []  # Google leaves the key out when nothing matches
         return items[0] if items else None
 
@@ -397,9 +403,11 @@ def _insert_session(
 
     The UID is on the row before Google answers, so a crash between the call and the save
     leaves an echo the feed read still skips. The next pass then inserts again under the same
-    UID, which Google refuses (409): the live copy carrying it is adopted and brought current,
-    or, when none is live (a copy deleted by hand still holds the UID), the date is inserted
-    again under a UID Google mints.
+    UID, which Google refuses (409): the copy carrying it, live or cancelled (deleted by hand),
+    is updated back to ``confirmed`` with the body under its own id, so the row's UID is always
+    the UID of whatever copy exists. When nothing at all holds the UID the 409 propagates and the
+    date reads FAILED with it: a copy is never made under a UID the row does not hold, because a
+    crash before the row learned that UID would leave a copy nothing names.
     """
     uid = session.claim_google_uid()
     try:
@@ -407,10 +415,10 @@ def _insert_session(
     except GoogleCalendarError as exc:
         if not _is_conflict(exc):
             raise
-    existing = client.find_event(target, uid)
-    if existing is None:
-        return client.insert_event(target, body)
-    return client.update_event(target, existing["id"], body)
+        existing = client.find_event(target, uid)
+        if existing is None:
+            raise
+        return client.update_event(target, existing["id"], {**body, "status": "confirmed"})
 
 
 def remove_class_session_copy(session: ClassSession, *, client: GoogleCalendarClient | None = None) -> bool:
