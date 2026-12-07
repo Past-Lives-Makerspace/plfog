@@ -1,4 +1,6 @@
-{# Home's Guild Officers tab (#1359, mockup 3A): Next Council Meeting, the Council Meeting Notes disclosure (open on load) and Officer Shortcuts. Built in hub/officer_home.py, for guild officers and admins only. #}
+{# Home's Guild Officers tab (#1359, #1514): the council band (Next Council Meeting, the Council Meeting Notes disclosure, closed on load) and under it a dashboard for one of your guilds on the report standard (FRONTEND.md, Report Pages). Built in hub/officer_home.py and hub/officer_dashboard.py, for guild officers and admins only. #}
+{% load static %}
+{% include "hub/partials/_admin_home_icons.html" %}
 {% include "hub/partials/_home_utility_row.html" %}
 {% include "components/page_header.html" with title=officer_greeting description="Everything for guild leads and staff in one place." %}
 {% include "hub/partials/_home_tabs.html" %}
@@ -21,11 +23,11 @@
         {% endif %}
     </section>
 
-    <details class="pl-disclosure pl-officer-notes" id="council-notes" open data-council-notes>
+    <details class="pl-disclosure pl-officer-notes" id="council-notes" data-council-notes>
         <summary class="pl-disclosure__summary">
             <span class="pl-disclosure__text">
                 <span class="pl-disclosure__title pl-officer-notes__title">Council Meeting Notes</span>
-                <span class="pl-disclosure__hint pl-officer-lock">{% include "hub/partials/_lock_icon.html" %}Guild officers and admins only</span>
+                <span class="pl-disclosure__hint pl-officer-notes__hint" data-council-notes-summary>{{ council_notes_total }} note{{ council_notes_total|pluralize }}{% if council_notes_newest %} · newest from the {{ council_notes_newest|date:"M j" }} meeting{% endif %} · <span class="pl-officer-lock">{% include "hub/partials/_lock_icon.html" %}Guild officers and admins only</span></span>
             </span>
             <span class="pl-disclosure__chevron" aria-hidden="true"></span>
         </summary>
@@ -43,13 +45,74 @@
             {% endif %}
         </div>
     </details>
+</div>
 
-    <section class="hub-card pl-officer-home__card" data-officer-shortcuts aria-labelledby="officer-shortcuts-label">
-        <h2 class="pl-officer-home__h2" id="officer-shortcuts-label">Officer Shortcuts</h2>
+{% if officer_dash %}
+{% with dash=officer_dash selection=officer_dash.selection %}
+<div class="pl-report pl-officer-dash" data-officer-dash="{{ dash.guild.slug }}">
+    <div class="hub-card pl-report-period" data-officer-period x-data="{ custom: {% if selection.preset == 'custom' %}true{% else %}false{% endif %} }">
+        <div class="pl-report-period__pick">
+            {# The switcher is a filter row of plain links, never a tab row: hx-boost carries them and the period rides along. #}
+            <div class="pl-officer-guilds" role="group" aria-label="Guild" data-officer-guilds>
+                <span class="pl-officer-guilds__eyebrow">Guild</span>
+                {% for choice, query in dash.chips %}
+                <a href="{% url 'hub_home' %}?{{ query }}" class="pl-guild-pick{% if choice.guild.pk == dash.guild.pk %} pl-guild-pick--active{% endif %}"{% if choice.guild.pk == dash.guild.pk %} aria-current="true"{% endif %} data-officer-guild="{{ choice.guild.slug }}">
+                    {% if choice.guild.logo_prefix %}<img src="{% static 'img/guild_logos/'|add:choice.guild.logo_prefix|add:'_color.svg' %}" width="16" height="16" alt="" class="pl-guild-pick__logo">{% else %}<svg width="16" height="16" viewBox="0 0 14 14" fill="currentColor" class="pl-guild-pick__logo" aria-hidden="true"><circle cx="7" cy="7" r="5"/></svg>{% endif %}
+                    <span class="pl-guild-pick__name">{{ choice.guild.name }}</span>
+                    {% if choice.role %}<span class="pl-guild-pick__role" data-officer-guild-role="{{ choice.role }}">{{ choice.role_label }}</span>{% endif %}
+                </a>
+                {% endfor %}
+            </div>
+            <div class="pl-report-period__modes pl-officer-dash__presets" role="group" aria-label="Period">
+                {% for key, label, query in dash.presets %}
+                <a href="{% url 'hub_home' %}?{{ query }}" class="pl-equip-chip{% if selection.preset == key %} pl-equip-chip--active{% endif %}"{% if selection.preset == key %} aria-current="true"{% endif %} data-officer-period-chip="{{ key }}">{{ label }}</a>
+                {% endfor %}
+                <button type="button" class="pl-equip-chip{% if selection.preset == 'custom' %} pl-equip-chip--active{% endif %}" :class="{ 'pl-equip-chip--active': custom }" aria-expanded="{% if selection.preset == 'custom' %}true{% else %}false{% endif %}" :aria-expanded="custom.toString()" aria-controls="officers-home-dates" @click="custom = !custom" data-officer-period-chip="custom">Custom</button>
+            </div>
+            <form method="get" action="{% url 'hub_home' %}" id="officers-home-dates" class="pl-report-period__dates" data-officer-period-form{% if selection.preset != 'custom' %} hidden{% endif %} :hidden="!custom">
+                <input type="hidden" name="tab" value="officers">
+                <input type="hidden" name="guild" value="{{ dash.guild.slug }}">
+                <input type="hidden" name="range" value="custom">
+                {% include "components/form_field.html" with field=officer_form.date_from field_hint_off=True %}
+                {% include "components/form_field.html" with field=officer_form.date_to field_hint_off=True %}
+                <button type="submit" class="pl-btn pl-btn--primary" data-officer-period-show>Show</button>
+            </form>
+        </div>
+    </div>
+
+    <div class="pl-report-head">
+        <h2 class="pl-report-head__title" data-officer-period-name>{{ dash.title }}</h2>
+        <span class="pl-report-head__dates" data-officer-period-dates>{{ dash.dates_label }}{% if dash.compared_with %} · {{ dash.compared_with }}{% endif %}</span>
+    </div>
+
+    <div class="pl-report-tiles pl-report-tiles--up-good" data-officer-tiles>
+        {% for tile in dash.tiles %}
+        <div class="hub-card pl-report-tile pl-report-tile--{{ tile.slot }}" data-tile="{{ tile.key }}">
+            <span class="pl-report-tile__icon"><svg class="pl-report-ico" aria-hidden="true"><use href="#ah-i-{{ tile.icon }}"/></svg></span>
+            <span class="pl-report-tile__label">{{ tile.label }}</span>
+            <span class="pl-report-tile__value" data-total="{{ tile.key }}">{{ tile.value_label }}</span>
+            {% if tile.delta %}
+            <span class="pl-report-tile__delta pl-report-delta pl-report-delta--{{ tile.delta.direction }}" data-delta="{{ tile.key }}">{% if tile.delta.direction == "none" %}Nothing in {{ tile.delta.versus }} to compare{% elif tile.delta.direction == "same" %}Same as {{ tile.delta.versus }}{% else %}<strong>{{ tile.delta.change }}</strong> vs {{ tile.delta.versus }}{% endif %}</span>
+            {% else %}
+            <span class="pl-report-tile__delta pl-report-delta pl-report-delta--none" data-delta="{{ tile.key }}">Nothing before launch to compare</span>
+            {% endif %}
+            <span class="pl-report-tile__note" data-tile-note="{{ tile.key }}">{{ tile.note }}</span>
+        </div>
+        {% endfor %}
+    </div>
+
+    <section class="hub-card pl-report-card pl-report-card--accent" data-officer-shortcuts aria-labelledby="officer-shortcuts-label">
+        <h2 class="pl-report-card__title" id="officer-shortcuts-label">Shortcuts</h2>
         <div class="pl-officer-shortcuts">
-            {% for shortcut in officer_shortcuts %}
+            {% for shortcut in dash.shortcuts %}
             <a href="{{ shortcut.url }}" class="pl-officer-shortcuts__tile" data-officer-shortcut="{{ shortcut.key }}">{{ shortcut.label }}<small>{{ shortcut.hint }}</small></a>
             {% endfor %}
         </div>
     </section>
 </div>
+{% endwith %}
+{% else %}
+<section class="hub-card pl-officer-home__card pl-officer-no-guild" data-officer-no-guild>
+    <p class="hub-text-muted">You have not joined a guild yet. Join one from <a href="{% url 'hub_home' %}?tab=mine">Your Guilds on My Home</a>.</p>
+</section>
+{% endif %}
