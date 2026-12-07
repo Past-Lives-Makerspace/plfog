@@ -293,7 +293,7 @@ def describe_tab_email():
 def describe_lease_expiring_email():
     @pytest.fixture(autouse=True)
     def _mid_morning() -> Iterator[None]:
-        # The reminder goes out from 9 AM Portland time.
+        # The daily reminders run sends it the morning 30 days out.
         noon = timezone.make_aware(datetime.combine(timezone.localdate(), time(12)))
         with patch("django.utils.timezone.now", return_value=noon):
             yield
@@ -303,7 +303,7 @@ def describe_lease_expiring_email():
         LeaseFactory(tenant_obj=member, end_date=timezone.localdate() + timedelta(days=30))
         mail.outbox.clear()
 
-        call_command("send_lease_expiry_reminders")
+        call_command("send_daily_reminders")
 
         sent = _emails_to("tenant@example.com")
         assert len(sent) == 1
@@ -315,7 +315,7 @@ def describe_lease_expiring_email():
         LeaseFactory(tenant_obj=member, end_date=timezone.localdate() + timedelta(days=30))
         mail.outbox.clear()
 
-        call_command("send_lease_expiry_reminders")
-        call_command("send_lease_expiry_reminders")
+        call_command("send_daily_reminders")
+        call_command("send_daily_reminders")
 
         assert len(_emails_to("oncetenant@example.com")) == 1

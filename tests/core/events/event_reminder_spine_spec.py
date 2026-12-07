@@ -172,10 +172,11 @@ def describe_publish_due_events_command():
 
 
 def describe_send_event_reminders_command():
-    def it_reports_a_fired_count():
+    def it_reports_a_fired_count(capsys):
         with patch("core.management.commands.send_event_reminders.run_sources", return_value=2) as mock_run:
             call_command("send_event_reminders")
         mock_run.assert_called_once()
+        assert "Fired 2 happening now ping(s)." in capsys.readouterr().out
 
     def it_reports_when_nothing_is_due():
         call_command("send_event_reminders")  # no events → the else branch, no error

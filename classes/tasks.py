@@ -21,7 +21,7 @@ from classes.models import (
     Registration,
 )
 from core.events.registry import CLASS_UNDER_MINIMUM
-from core.events.scheduler import ScheduledOccurrence, run_due
+from core.events.scheduler import ScheduledOccurrence
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -29,28 +29,18 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-def class_reminder_occurrences(now: datetime) -> Iterable[ScheduledOccurrence]:
-    """Yield the class-reminder occurrences to consider this tick (a scheduler source).
-
-    Windows the query the proven way: select sessions starting in the band that
-    makes ``starts_at − reminder_hours_before`` land near ``now`` (the scheduler
-    then due-checks each against the 15-minute tick window), and pair each with its
-    CONFIRMED registrations. The scheduler fires the due ones via ``emit`` and
-    dedupes on :class:`core.models.EventDelivery` — so there is no longer a separate
-    ``RegistrationReminder`` guard (the per-(registration, session) ``period`` bucket
-    is the single dedupe authority now, design §2.5/§2.6).
+def class_reminder_occurrences(start: datetime, end: datetime) -> Iterable[ScheduledOccurrence]:
+    """The class reminders due by ``end`` (a daily reminder source): one per confirmed signup on a
+    session from ``start`` on whose reminder falls before ``end``, a missed one included.
     """
     hours_before = ClassSettings.load().reminder_hours_before or 24
-    # Prefilter sessions to a generous band around the fire time; the scheduler's
-    # is_due() applies the exact half-open tick window. The band is [fire, fire+1h)
-    # in anchor space, comfortably covering any reasonable tick width.
-    target_start = now + timedelta(hours=hours_before)
+    lead = timedelta(hours=hours_before)
     # Live classes only: a class an admin took back to draft (or that was cancelled or
     # archived) keeps its registrations on record, but its page is gone until it is
     # live again, so a reminder would point people at a dead link.
     sessions = ClassSession.objects.filter(
-        starts_at__gte=target_start,
-        starts_at__lt=target_start + timedelta(hours=1),
+        starts_at__gte=start,
+        starts_at__lt=end + lead,
         class_offering__status=ClassOffering.Status.PUBLISHED,
     ).select_related("class_offering")
     for session in sessions:
@@ -60,27 +50,6 @@ def class_reminder_occurrences(now: datetime) -> Iterable[ScheduledOccurrence]:
         )
         for registration in registrations:
             yield build_class_reminder_occurrence(registration, session, hours_before=hours_before)
-
-
-def send_due_class_reminders(window_minutes: int = 15) -> int:
-    """Fire reminders for sessions whose ``starts_at − reminder_hours_before`` is due.
-
-    Now a thin driver over the generalized scheduler: it builds this tick's
-    occurrences (:func:`class_reminder_occurrences`) and hands them to
-    :func:`core.events.scheduler.run_due`, which due-checks each against the
-    ``window_minutes`` tick window and fires the due ones through ``emit`` (deduped
-    on :class:`core.models.EventDelivery`).
-
-    Returns the number of reminders actually delivered (a re-run within the same
-    window returns 0 — the EventDelivery rows dedupe it), preserving the old return
-    contract.
-    """
-    now = timezone.now()
-    return run_due(
-        class_reminder_occurrences(now),
-        now=now,
-        window=timedelta(minutes=window_minutes),
-    )
 
 
 # --- Minimum signups (#1182) ----------------------------------------------------
@@ -118,17 +87,13 @@ def build_minimum_warning_occurrence(offering: ClassOffering) -> ScheduledOccurr
     )
 
 
-def minimum_warning_occurrences(now: datetime) -> Iterable[ScheduledOccurrence]:
-    """Yield the under-minimum warnings to consider this tick (a scheduler source, #1182).
-
-    The class reminder's proven band: classes whose registration closes one lead (24 hours)
-    from ``now``, within the next hour, and still short of their minimum. The scheduler then
-    due-checks each against the tick window and dedupes on the period.
+def minimum_warning_occurrences(start: datetime, end: datetime) -> Iterable[ScheduledOccurrence]:
+    """The under-minimum warnings due by ``end`` (a daily reminder source, #1182): classes still
+    short of their minimum whose registration closes from ``start`` on, within a day of ``end``.
     """
-    target = now + MINIMUM_SIGNUPS_WARNING_LEAD
     offerings = ClassOffering.objects.under_minimum().filter(  # type: ignore[misc]  # django-stubs can't see annotate() aliases
-        minimum_decided_at__gte=target,
-        minimum_decided_at__lt=target + timedelta(hours=1),
+        minimum_decided_at__gte=start,
+        minimum_decided_at__lt=end + MINIMUM_SIGNUPS_WARNING_LEAD,
     )
     for offering in offerings:
         yield build_minimum_warning_occurrence(offering)
@@ -237,13 +202,9 @@ def send_new_dates_notices(
     send_new_dates_lead_notice(offering, before=before, after=after, actor_id=actor_id, token=token)
 
 
-def enforce_class_minimums(window_minutes: int = 15) -> tuple[int, int]:
-    """The job: send this tick's under-minimum warnings, then cancel the classes that closed short.
+def enforce_class_minimums() -> int:
+    """The job: cancel the classes that closed short of their minimum; return how many.
 
-    Returns:
-        ``(warned, cancelled)``: warnings delivered this tick and classes cancelled.
+    The warning a day before goes out with the daily reminders (:func:`minimum_warning_occurrences`).
     """
-    now = timezone.now()
-    warned = run_due(minimum_warning_occurrences(now), now=now, window=timedelta(minutes=window_minutes))
-    cancelled = cancel_classes_under_minimum(now)
-    return warned, cancelled
+    return cancel_classes_under_minimum(timezone.now())

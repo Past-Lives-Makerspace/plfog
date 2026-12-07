@@ -26,8 +26,8 @@ A staff cancel (#949) passes ``actor`` (the User who acted) and ``staff_message`
 visitor's email carries the message, and the guide is told unless they are ``actor``, with copy
 naming who acted. Every guide link opens the Tours page's Upcoming tab.
 
-The reminder goes 24 hours before through the scheduled occurrences walker
-(:func:`tour_reminder_occurrences`, the ``send_tour_reminders`` job), once per start.
+The reminder goes on the morning run before the tour's 24 hour mark
+(:func:`tour_reminder_occurrences`, the ``send_daily_reminders`` job), once per start.
 
 The Tour Follow Up email (#1345, Morlock's words) is one message with the guest and Tour Settings'
 Also send to address both on the To line, so the guest's Reply All reaches Sushuma. ``emit``'s
@@ -56,7 +56,6 @@ from core.events.channels import Message
 from core.events.emit import emit
 from core.events.registry import Channel
 from core.events.scheduler import ScheduledOccurrence
-from core.events.scheduling import DEFAULT_WINDOW
 from core.events.senders import email_shell_message, emit_with_email_shell
 from tours import signals
 from tours.models import (
@@ -819,17 +818,13 @@ def build_reminder_occurrence(booking: TourBooking) -> ScheduledOccurrence:
     )
 
 
-def tour_reminder_occurrences(now: datetime) -> Iterator[ScheduledOccurrence]:
-    """This tick's reminder candidates: booked tours starting 24 hours from now, give or take a tick.
-
-    Cancelled tours are never candidates. The walker (:func:`core.events.scheduler.run_due`)
-    fires only the ones whose fire time falls in this tick's window.
-    """
-    first = now + REMINDER_BEFORE
+def tour_reminder_occurrences(start: datetime, end: datetime) -> Iterator[ScheduledOccurrence]:
+    """The tour reminders due by ``end`` (a daily reminder source): booked tours from ``start`` on
+    starting within 24 hours of ``end``, a missed one included. Cancelled tours are never candidates."""
     bookings = TourBooking.objects.filter(
         status=TourBooking.Status.BOOKED,
-        starts_at__gte=first,
-        starts_at__lt=first + DEFAULT_WINDOW,
+        starts_at__gte=start,
+        starts_at__lt=end + REMINDER_BEFORE,
     ).select_related("guide")
     for booking in bookings:
         yield build_reminder_occurrence(booking)

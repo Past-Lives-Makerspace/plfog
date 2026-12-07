@@ -70,6 +70,6 @@ def describe_space_agreements():
         member = UserFactory().member  # type: ignore[attr-defined]
         LeaseFactory(tenant_obj=member, end_date=DAY + timedelta(days=30))
 
-        call_command("send_lease_expiry_reminders")
+        call_command("send_daily_reminders")
 
         assert Notification.objects.filter(trigger="lease_expiring").count() == 1

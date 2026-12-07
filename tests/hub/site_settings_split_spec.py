@@ -136,8 +136,8 @@ def describe_a_post_from_a_page_loaded_before_the_split():
 
         def it_runs_the_job_on_the_automations_page(admin: Client):
             with patch("django.core.management.call_command") as cc:
-                response = admin.post(SITE_SETTINGS, {"run_job": "send_class_reminders"}, follow=True)
-            cc.assert_called_once_with("send_class_reminders")
+                response = admin.post(SITE_SETTINGS, {"run_job": "publish_due_events"}, follow=True)
+            cc.assert_called_once_with("publish_due_events")
             assert response.redirect_chain[-1] == (reverse("hub_admin_automations"), 302)
 
 
@@ -238,7 +238,7 @@ def describe_saving_one_page():
         FeatureSwitch.objects.sync_registry()
         FeatureSwitch.objects.filter(feature_key="wiki").update(state=FeatureState.HIDDEN)
         ScheduledJobState.objects.sync_registry()
-        ScheduledJobState.objects.filter(task_key="send_voting_reminders").update(enabled=False)
+        ScheduledJobState.objects.filter(task_key="auto_complete_orientations").update(enabled=False)
 
     @pytest.mark.parametrize("url_name", _OWN)
     def it_leaves_every_other_pages_fields_alone(admin: Client, distinct: None, url_name: str):

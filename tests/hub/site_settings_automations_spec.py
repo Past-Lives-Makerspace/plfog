@@ -75,9 +75,9 @@ def describe_run_now():
     def it_dispatches_the_job_without_force_and_records_a_manual_run(client: Client):
         user = _superuser(client)
         with patch("django.core.management.call_command") as cc:
-            response = client.post(URL, data={"run_job": "send_class_reminders"})
-        cc.assert_called_once_with("send_class_reminders")
-        run = ScheduledTaskRun.objects.get(task_key="send_class_reminders")
+            response = client.post(URL, data={"run_job": "publish_due_events"})
+        cc.assert_called_once_with("publish_due_events")
+        run = ScheduledTaskRun.objects.get(task_key="publish_due_events")
         assert run.trigger == Trigger.MANUAL
         assert run.actor == user
         assert run.succeeded
@@ -87,8 +87,8 @@ def describe_run_now():
     def it_reports_success_in_a_message(client: Client):
         _superuser(client)
         with patch("django.core.management.call_command"):
-            response = client.post(URL, data={"run_job": "send_class_reminders"}, follow=True)
-        assert any("Ran Class reminder emails" in m.message for m in response.context["messages"])
+            response = client.post(URL, data={"run_job": "publish_due_events"}, follow=True)
+        assert any("Ran Publish scheduled events" in m.message for m in response.context["messages"])
 
     def describe_with_an_unknown_key():
         def it_errors_without_dispatching(client: Client):
@@ -103,9 +103,9 @@ def describe_run_now():
         def it_records_a_failed_run_and_does_not_500(client: Client):
             _superuser(client)
             with patch("django.core.management.call_command", side_effect=RuntimeError("kaboom")):
-                response = client.post(URL, data={"run_job": "send_class_reminders"}, follow=True)
+                response = client.post(URL, data={"run_job": "publish_due_events"}, follow=True)
             assert response.status_code == 200  # redirect followed, not a 500
-            run = ScheduledTaskRun.objects.get(task_key="send_class_reminders")
+            run = ScheduledTaskRun.objects.get(task_key="publish_due_events")
             assert run.failed
             assert run.error == "kaboom"
             assert any("failed: kaboom" in m.message for m in response.context["messages"])
@@ -129,7 +129,7 @@ def describe_money_job_guard():
     def it_renders_a_plain_primary_run_button_for_a_normal_job(client: Client):
         _superuser(client)
         html = client.get(URL).content.decode()
-        assert 'name="run_job" value="send_class_reminders"' in html
+        assert 'name="run_job" value="publish_due_events"' in html
         assert "Always on" in html  # bill_tabs shows the non-toggleable chip
 
 
@@ -166,23 +166,23 @@ def describe_confirm_before_run_guard():
 def describe_toggle_persistence():
     def it_saves_a_job_toggled_off(client: Client):
         _superuser(client)
-        client.post(URL, data=_settings_post(_disabled_keys=("send_class_reminders",)))
-        assert ScheduledJobState.objects.get(task_key="send_class_reminders").enabled is False
+        client.post(URL, data=_settings_post(_disabled_keys=("publish_due_events",)))
+        assert ScheduledJobState.objects.get(task_key="publish_due_events").enabled is False
 
     def it_leaves_other_jobs_enabled(client: Client):
         _superuser(client)
-        client.post(URL, data=_settings_post(_disabled_keys=("send_class_reminders",)))
-        assert ScheduledJobState.objects.get(task_key="send_voting_reminders").enabled is True
+        client.post(URL, data=_settings_post(_disabled_keys=("publish_due_events",)))
+        assert ScheduledJobState.objects.get(task_key="auto_complete_orientations").enabled is True
 
 
 def describe_run_now_preserves_toggle_edits():
     def it_saves_the_toggle_that_rode_along_the_run_now_post(client: Client):
         _superuser(client)
-        data = _settings_post(_disabled_keys=("send_voting_reminders",))
-        data["run_job"] = "send_class_reminders"
+        data = _settings_post(_disabled_keys=("auto_complete_orientations",))
+        data["run_job"] = "publish_due_events"
         with patch("django.core.management.call_command"):
             client.post(URL, data=data)
-        assert ScheduledJobState.objects.get(task_key="send_voting_reminders").enabled is False
+        assert ScheduledJobState.objects.get(task_key="auto_complete_orientations").enabled is False
 
 
 def describe_run_now_never_writes_the_settings_singleton():
@@ -208,7 +208,7 @@ def describe_render_states():
     def it_shows_a_failed_pill_and_the_error_title(client: Client):
         _superuser(client)
         ScheduledTaskRunFactory(
-            task_key="send_class_reminders",
+            task_key="publish_due_events",
             status=ScheduledTaskRun.Status.FAILED,
             error="connection refused",
         )
@@ -219,7 +219,7 @@ def describe_render_states():
     def it_shows_the_paused_note_for_a_disabled_job(client: Client):
         _superuser(client)
         ScheduledJobState.objects.sync_registry()
-        ScheduledJobState.objects.set_enabled("send_class_reminders", False)
+        ScheduledJobState.objects.set_enabled("publish_due_events", False)
         html = client.get(URL).content.decode()
         assert "Paused. Won't run on schedule." in html
 
@@ -255,9 +255,9 @@ def describe_a_retired_job_key():
     def it_saves_the_toggles_with_the_retired_state_row_present(client: Client):
         _superuser(client)
         _leave_retired_rows()
-        response = client.post(URL, data=_settings_post(_disabled_keys=("send_class_reminders",)))
+        response = client.post(URL, data=_settings_post(_disabled_keys=("publish_due_events",)))
         assert response.status_code == 302
-        assert ScheduledJobState.objects.get(task_key="send_class_reminders").enabled is False
+        assert ScheduledJobState.objects.get(task_key="publish_due_events").enabled is False
         assert ScheduledJobState.objects.get(task_key=_RETIRED).enabled is True
 
     def it_will_not_run_the_retired_job_by_hand(client: Client):
@@ -306,14 +306,14 @@ def describe_saving_the_page():
 def describe_a_row_that_no_longer_exists():
     def it_saves_nothing_and_says_so_above_the_cards(client: Client):
         _superuser(client)
-        data = _settings_post(_disabled_keys=("send_class_reminders",))
+        data = _settings_post(_disabled_keys=("publish_due_events",))
         data["jobstates-0-id"] = "999999"
         response = client.post(URL, data)
         assert response.status_code == 200
         html = response.content.decode()
         assert "data-unmatched-row-errors" in html
         assert "Select a valid choice" in html
-        assert ScheduledJobState.objects.get(task_key="send_class_reminders").enabled is True
+        assert ScheduledJobState.objects.get(task_key="publish_due_events").enabled is True
 
     def it_shows_no_row_error_on_a_clean_load(client: Client):
         _superuser(client)
@@ -420,10 +420,10 @@ def describe_frequency_picker():
 
     def it_refuses_a_frequency_the_job_excludes(client: Client):
         _superuser(client)
-        key = f"jobstates-{_index_of('send_class_reminders')}-cadence"
+        key = f"jobstates-{_index_of('send_event_reminders')}-cadence"
         response = client.post(URL, data=_settings_post(**{key: "hourly"}))
         assert response.status_code == 200
-        assert ScheduledJobState.objects.get(task_key="send_class_reminders").cadence == ""
+        assert ScheduledJobState.objects.get(task_key="send_event_reminders").cadence == ""
 
     def it_refuses_a_non_admin_pick(client: Client):
         from django.contrib.auth.models import User

@@ -161,23 +161,23 @@ def _voter(email):
 
 def describe_voting_closing_soon():
     def it_fires_once_per_cycle_per_voter_via_the_scheduler():
-        from core.events.scheduler import run_sources
+        from core.events.scheduler import run_daily
         from membership.voting import closing_soon_occurrences
 
         g1, g2, g3 = GuildFactory(name="A1"), GuildFactory(name="B1"), GuildFactory(name="C1")
         member = _voter("v1@example.com")
         VotePreferenceFactory(member=member, guild_1st=g1, guild_2nd=g2, guild_3rd=g3, signed_up=False)
-        # Default lead is 3 days → June close July 1, fire June 28 00:00.
-        now = timezone.make_aware(datetime(2026, 6, 28, 0, 0))
+        # Default lead is 3 days before the last day (June 30): the June 27 morning run.
+        now = timezone.make_aware(datetime(2026, 6, 27, 6, 0))
 
-        first = run_sources([closing_soon_occurrences], now=now)
-        second = run_sources([closing_soon_occurrences], now=now)
+        first = run_daily([closing_soon_occurrences], now=now)
+        second = run_daily([closing_soon_occurrences], now=now)
         assert first == 1
         assert second == 0  # deduped on EventDelivery period voting:2026-06
         assert Notification.objects.filter(trigger="voting.closing_soon").count() == 1
 
     def it_only_targets_members_who_voted():
-        from core.events.scheduler import run_sources
+        from core.events.scheduler import run_daily
         from membership.voting import closing_soon_occurrences
 
         g1, g2, g3 = GuildFactory(name="A2"), GuildFactory(name="B2"), GuildFactory(name="C2")
@@ -185,21 +185,21 @@ def describe_voting_closing_soon():
         VotePreferenceFactory(member=voter, guild_1st=g1, guild_2nd=g2, guild_3rd=g3, signed_up=False)
         novote = _voter("novote@example.com")  # paying + signed in but no vote
 
-        now = timezone.make_aware(datetime(2026, 6, 28, 0, 0))
-        run_sources([closing_soon_occurrences], now=now)
+        now = timezone.make_aware(datetime(2026, 6, 27, 6, 0))
+        run_daily([closing_soon_occurrences], now=now)
         notified = set(Notification.objects.filter(trigger="voting.closing_soon").values_list("user_id", flat=True))
         assert voter.user_id in notified
         assert novote.user_id not in notified
 
     def it_does_not_fire_outside_the_window():
-        from core.events.scheduler import run_sources
+        from core.events.scheduler import run_daily
         from membership.voting import closing_soon_occurrences
 
         g1, g2, g3 = GuildFactory(name="A3"), GuildFactory(name="B3"), GuildFactory(name="C3")
         member = _voter("early@example.com")
         VotePreferenceFactory(member=member, guild_1st=g1, guild_2nd=g2, guild_3rd=g3, signed_up=False)
         now = timezone.make_aware(datetime(2026, 6, 10, 9, 0))
-        assert run_sources([closing_soon_occurrences], now=now) == 0
+        assert run_daily([closing_soon_occurrences], now=now) == 0
 
 
 # --- 5. voting.results_published (admin-confirmed send) ----------------------

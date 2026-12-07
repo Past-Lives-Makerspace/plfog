@@ -29,9 +29,17 @@ from classes.factories import (
 from classes.models import ClassApproval, ClassOffering, ClassSession, Registration
 from core.events.email_catalogue import build_email_catalogue
 from core.events.scheduler import ScheduledOccurrence, flush_digests
-from core.events.scheduling import send_tick
+from core.events.scheduling import daily_batch, send_tick
 from core.models import EventDelivery, NotificationPreference
-from core.services.email_queue import DigestQueue, _subject_key, next_digest_at, sent_digests, upcoming_timed_emails
+from core.events.registry import EVENT_HAPPENING_NOW
+from core.services.email_queue import (
+    DigestQueue,
+    _due_emails,
+    _subject_key,
+    next_digest_at,
+    sent_digests,
+    upcoming_timed_emails,
+)
 from membership.models import GuildStaffMembership, Member
 from tests.core.events.digest_support import PACIFIC, next_8am
 from tests.membership.factories import (
@@ -106,11 +114,18 @@ def _opted_in_guild_member(guild: object, slug: str, first: str, last: str) -> M
     return member
 
 
-def _class_reminder(*, title: str, hours_from_now: float) -> Registration:
-    """A confirmed registrant on a live class whose 24 hour reminder is due ``hours_from_now``."""
+def _next_run(now: datetime | None = None) -> datetime:
+    """The next morning run at or after ``now``: when it sends its batch of reminders."""
+    current = now or timezone.now()
+    start, _end = daily_batch(current)
+    return start if start >= current else start + timedelta(days=1)
+
+
+def _class_reminder(*, title: str, hours_after_next_run: float) -> Registration:
+    """A confirmed registrant on a live class whose 24 hour reminder falls ``hours_after_next_run``."""
     offering = ClassOfferingFactory(title=title, status=ClassOffering.Status.PUBLISHED)
     session = ClassSessionFactory(
-        class_offering=offering, starts_at=timezone.now() + timedelta(hours=24 + hours_from_now)
+        class_offering=offering, starts_at=_next_run() + timedelta(hours=24 + hours_after_next_run)
     )
     registration = RegistrationFactory(class_offering=offering, status=Registration.Status.CONFIRMED)
     registration.session = session  # type: ignore[attr-defined]
@@ -311,22 +326,22 @@ def describe_coming_up_in_the_next_24_hours():
         assert "No timed emails in the next 24 hours." in response.content.decode()
 
     def it_lists_a_class_reminder_with_its_time_label_class_and_reach(staff_client: Client):
-        registration = _class_reminder(title="Cutting Board Basics", hours_from_now=2)
+        _class_reminder(title="Cutting Board Basics", hours_after_next_run=2)
         html = staff_client.get(UPCOMING_URL).content.decode()
-        send_at = timezone.localtime(registration.session.starts_at - timedelta(hours=24))  # type: ignore[attr-defined]
+        send_at = timezone.localtime(_next_run())
         assert "Cutting Board Basics" in html
         assert f"{send_at:%a, %b} {send_at.day}, " in html
         assert "Class reminder" in html
         assert "1 person" in html
 
     def it_groups_everyone_on_one_session_into_one_row():
-        registration = _class_reminder(title="Cutting Board Basics", hours_from_now=2)
+        registration = _class_reminder(title="Cutting Board Basics", hours_after_next_run=2)
         RegistrationFactory(class_offering=registration.class_offering, status=Registration.Status.CONFIRMED)
         (row,) = upcoming_timed_emails(timezone.now())
         assert row.reach == 2
 
     def it_leaves_out_a_reminder_the_ledger_already_holds():
-        registration = _class_reminder(title="Cutting Board Basics", hours_from_now=2)
+        registration = _class_reminder(title="Cutting Board Basics", hours_after_next_run=2)
         EventDelivery.objects.create(
             event_key="class_reminder",
             target_ref=f"email:{registration.email.lower()}",
@@ -341,31 +356,58 @@ def describe_coming_up_in_the_next_24_hours():
         # Event reminder email is off by default, so a member who never switched it on is not reached.
         GuildMembershipFactory(guild=guild, member=_person("quinn", "Quinn", "Quiet"))
         CommunityEventFactory(
-            guild=guild, title="Open Shop Night", starts_at=timezone.now() + timedelta(days=1, hours=3), remind_1d=True
+            guild=guild, title="Open Shop Night", starts_at=_next_run() + timedelta(days=1, hours=3), remind_1d=True
         )
         (row,) = [row for row in upcoming_timed_emails(timezone.now()) if row.about == "Open Shop Night"]
         assert row.reach == 1
 
-    def it_shows_the_quarter_hour_tick_the_cron_sends_on_and_skips_one_already_past():
-        now = send_tick(timezone.now()) + timedelta(minutes=5)
-        sent_soon = now + timedelta(hours=2)
-        fire = send_tick(sent_soon) + timedelta(minutes=7)
-        registration = _class_reminder(title="Lathe", hours_from_now=0)
-        _move_session(registration, fire + timedelta(hours=24))
-        late = _class_reminder(title="Already Going", hours_from_now=0)
-        _move_session(late, now + timedelta(minutes=2, hours=24))
+    def it_shows_the_morning_run_that_sends_it_and_skips_one_this_mornings_run_sent():
+        now = _next_run() - timedelta(hours=3)
+        _class_reminder(title="Lathe", hours_after_next_run=5)
+        sent_this_morning = _class_reminder(title="Already Going", hours_after_next_run=0)
+        _move_session(sent_this_morning, now + timedelta(hours=26))
+        EventDelivery.objects.create(
+            event_key="class_reminder",
+            target_ref=f"email:{sent_this_morning.email.lower()}",
+            channel="email",
+            period=f"reg:{sent_this_morning.pk}:reminder:{sent_this_morning.session.pk}",  # type: ignore[attr-defined]
+        )
         rows = upcoming_timed_emails(now)
-        assert [(row.about, row.send_at) for row in rows] == [("Lathe", send_tick(sent_soon))]
+        assert [(row.about, row.send_at) for row in rows] == [("Lathe", _next_run(now))]
+
+    def it_lists_one_this_mornings_run_could_not_send_at_the_next_run():
+        now = _next_run() - timedelta(hours=3)
+        late = _class_reminder(title="Booked Late", hours_after_next_run=0)
+        _move_session(late, now + timedelta(hours=26))
+        rows = upcoming_timed_emails(now)
+        assert [(row.about, row.send_at) for row in rows] == [("Booked Late", _next_run(now))]
+
+    def it_lists_the_batch_of_a_run_starting_right_now():
+        now = _next_run()
+        _class_reminder(title="Lathe", hours_after_next_run=2)
+        assert [(row.about, row.send_at) for row in upcoming_timed_emails(now)] == [("Lathe", now)]
+
+    def it_walks_the_starting_now_pings_tick_by_tick_and_skips_one_whose_tick_is_past():
+        now = send_tick(timezone.now()) + timedelta(minutes=5)
+        later = CommunityEventFactory(starts_at=now + timedelta(hours=2), notify_happening_now=True)
+        CommunityEventFactory(starts_at=now + timedelta(minutes=2), notify_happening_now=True)
+        # Two ticks can see one ping; upcoming_timed_emails folds them into one row.
+        due = {
+            (occurrence.target, sent_at)
+            for occurrence, sent_at in _due_emails(now)
+            if occurrence.event_key == EVENT_HAPPENING_NOW
+        }
+        assert due == {(later, send_tick(later.starts_at))}
 
     def it_leaves_out_one_beyond_24_hours():
-        _class_reminder(title="Cutting Board Basics", hours_from_now=30)
+        _class_reminder(title="Cutting Board Basics", hours_after_next_run=30)
         assert upcoming_timed_emails(timezone.now()) == []
 
     def it_lists_an_event_reminder_by_the_event_title():
         guild = GuildFactory(name="Metal")
         _opted_in_guild_member(guild, "mo", "Mo", "Smith")
         CommunityEventFactory(
-            guild=guild, title="Open Shop Night", starts_at=timezone.now() + timedelta(days=1, hours=3), remind_1d=True
+            guild=guild, title="Open Shop Night", starts_at=_next_run() + timedelta(days=1, hours=3), remind_1d=True
         )
         assert "Open Shop Night" in [row.about for row in upcoming_timed_emails(timezone.now())]
 
@@ -381,9 +423,9 @@ def describe_coming_up_in_the_next_24_hours():
             _subject_key(odd)
 
     def it_runs_in_a_bounded_number_of_queries(staff_client: Client, django_assert_max_num_queries):
-        _class_reminder(title="Cutting Board Basics", hours_from_now=2)
+        _class_reminder(title="Cutting Board Basics", hours_after_next_run=2)
         CommunityEventFactory(
-            title="Open Shop Night", starts_at=timezone.now() + timedelta(days=1, hours=3), remind_1d=True
+            title="Open Shop Night", starts_at=_next_run() + timedelta(days=1, hours=3), remind_1d=True
         )
         # 344: the minimum signups warning (#1182) is one more hourly source, one query a call.
         with django_assert_max_num_queries(344):
@@ -393,7 +435,7 @@ def describe_coming_up_in_the_next_24_hours():
         staff_client: Client, shop: _Woodshop, django_assert_max_num_queries
     ):
         shop.submit("Board One")
-        _class_reminder(title="Cutting Board Basics", hours_from_now=2)
+        _class_reminder(title="Cutting Board Basics", hours_after_next_run=2)
         # 41: the New Members tab (#1115) builds its table on every Site Activity load, one query.
         # 43: the feed's GenericPrefetch (#1237) looks up the orientation booking and space request
         # content types, one query each on a cold cache; Django caches them for the process after.

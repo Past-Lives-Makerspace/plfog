@@ -47,17 +47,20 @@ from classes.tasks import (
     minimum_warning_occurrences,
     refund_cancelled_class_payment,
 )
-from core.events.scheduler import run_due
 from core.models import EventDelivery
 from core.scheduled_jobs import JOBS_BY_KEY, Cadence
-from core.services.email_queue import timed_email_sources
+from core.services.email_queue import daily_email_sources
 from membership.models import Member
 from tests.membership.factories import MembershipPlanFactory
 
 pytestmark = pytest.mark.django_db
 
 _serial = count(1)
-WINDOW = timedelta(minutes=15)
+
+
+def _send_warnings(now: datetime) -> int:
+    """Send the warnings due in the day from ``now``, as the morning run would; return how many went."""
+    return sum(1 for o in minimum_warning_occurrences(now, now + timedelta(days=1)) if o.fire().delivery_count)
 
 
 def _instructor() -> Member:
@@ -326,7 +329,7 @@ def describe_the_warning():
         offering = _warned_class(minimum=4, confirmed=1, instructors=[first, second])
         mail.outbox.clear()
         now = timezone.now()
-        assert run_due(minimum_warning_occurrences(now), now=now, window=WINDOW) == 1
+        assert _send_warnings(now) == 1
         warnings = [m for m in mail.outbox if offering.title in m.subject and "more signups" in m.subject]
         assert sorted(address for m in warnings for address in m.to) == sorted([first.user.email, second.user.email])
         body = warnings[0].body
@@ -336,19 +339,22 @@ def describe_the_warning():
         assert decided is not None
         assert timezone.localtime(decided).strftime("%B %-d at %-I:%M %p") in body
 
-    def it_sends_nothing_more_on_a_later_tick():
+    def it_sends_nothing_more_on_a_later_run():
         _warned_class(minimum=4, confirmed=1)
         now = timezone.now()
-        run_due(minimum_warning_occurrences(now), now=now, window=WINDOW)
-        assert run_due(minimum_warning_occurrences(now), now=now, window=WINDOW) == 0
+        _send_warnings(now)
+        assert _send_warnings(now) == 0
 
     def it_skips_a_class_at_its_minimum():
         _warned_class(minimum=2, confirmed=2)
-        assert list(minimum_warning_occurrences(timezone.now())) == []
+        now = timezone.now()
+        assert list(minimum_warning_occurrences(now, now + timedelta(days=1))) == []
 
-    def it_skips_a_class_closing_later_than_a_day_out():
-        _live_class(starts_in=timedelta(hours=80), minimum=4, confirmed=1)
-        assert list(minimum_warning_occurrences(timezone.now())) == []
+    def it_skips_a_class_whose_warning_falls_after_the_next_run():
+        # Closes 56 hours out (48h cutoff), so its warning is 32 hours out: tomorrow's batch.
+        _live_class(starts_in=timedelta(hours=104), minimum=4, confirmed=1)
+        now = timezone.now()
+        assert list(minimum_warning_occurrences(now, now + timedelta(days=1))) == []
 
     def it_refuses_to_build_a_warning_without_a_minimum():
         offering = ClassOfferingFactory(minimum_signups=None)
@@ -360,7 +366,7 @@ def describe_the_warning():
     def it_is_listed_with_the_timed_emails():
         from classes.tasks import minimum_warning_occurrences as source
 
-        assert source in [entry for entry, _ in timed_email_sources()]
+        assert source in daily_email_sources()
 
 
 def describe_cancelling_at_the_close():
@@ -541,19 +547,21 @@ def describe_the_class_page():
 
 
 def describe_the_job():
-    def it_runs_every_15_minutes_from_the_registry(mock_create):
+    def it_runs_hourly_from_the_registry(mock_create):
         job = JOBS_BY_KEY["enforce_class_minimums"]
-        assert (job.command, job.cadence) == ("enforce_class_minimums", Cadence.ALWAYS)
+        assert (job.command, job.cadence) == ("enforce_class_minimums", Cadence.HOURLY)
 
-    def it_warns_then_cancels(mock_create):
+    def it_cancels_and_leaves_the_warning_to_the_daily_reminders(mock_create):
         _live_class(starts_in=timedelta(hours=72, minutes=5), minimum=4, confirmed=1, instructor=_instructor())
         _closed_class(minimum=4, confirmed=1)
-        assert enforce_class_minimums() == (1, 1)
+        mail.outbox.clear()
+        assert enforce_class_minimums() == 1
+        assert not [m for m in mail.outbox if "more signups" in m.subject]
 
     def it_reports_what_it_did(mock_create, capsys: pytest.CaptureFixture[str]):
         _closed_class(minimum=4, confirmed=1)
         call_command("enforce_class_minimums")
-        assert "Sent 0 warning(s); cancelled 1 class(es)." in capsys.readouterr().out
+        assert "Cancelled 1 class(es)." in capsys.readouterr().out
 
 
 # --- Review fixes (#1182, round 1) ---------------------------------------------------------------

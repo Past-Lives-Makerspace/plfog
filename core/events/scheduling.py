@@ -1,6 +1,6 @@
 """Scheduled-event due-window computation (design §2.6).
 
-Generalizes the proven ``send_due_class_reminders`` window+dedupe pattern: a
+Generalizes the proven class reminder window+dedupe pattern: a
 scheduled event fires relative to an **anchor** datetime, offset by a fixed
 ``±offset`` (e.g. *orientation slot start − 48h*, *class session start − 24h*,
 *month-end − 48h*). A 15-minute cron tick only wants events whose fire time has
@@ -18,7 +18,7 @@ wired into ``run_scheduled_tasks`` here.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 
 from django.utils import timezone
 
@@ -88,7 +88,7 @@ def due_anchor_window(
 ) -> DueWindow:
     """Compute the fire time and the current tick window for one scheduled event.
 
-    The window is the proven ``send_due_class_reminders`` shape: ``[now, now +
+    The window is the proven class reminder shape: ``[now, now +
     window)``. An event is due when its fire time has crossed into this window
     since the previous tick — exactly once, regardless of how often the cron runs
     (the per-target dedupe in :class:`core.models.EventDelivery` is the backstop).
@@ -120,3 +120,26 @@ def is_due(
 ) -> bool:
     """Whether a scheduled event anchored at ``anchor + offset`` is due this tick."""
     return due_anchor_window(anchor, offset, now=now, window=window).is_due
+
+
+def daily_batch(now: datetime) -> tuple[datetime, datetime]:
+    """The day of sends the morning run owns at ``now``: ``[run hour, run hour tomorrow)``.
+
+    The run hour is the daily jobs' UTC hour (about 6 AM Pacific). ``send_daily_reminders`` sends
+    every reminder whose time falls in this batch, so each goes out on the morning run before it
+    is due: early, never late. A retry or Run now later the same day owns the same batch, and
+    the :class:`core.models.EventDelivery` ledger sends nothing twice.
+    """
+    from core.management.commands.run_scheduled_tasks import DAILY_UTC_HOUR
+
+    current = now.astimezone(UTC)
+    start = current.replace(hour=DAILY_UTC_HOUR, minute=0, second=0, microsecond=0)
+    if start > current:
+        start -= timedelta(days=1)
+    return start, start + timedelta(days=1)
+
+
+def local_noon(day: date) -> datetime:
+    """Noon on ``day`` in the site's timezone: the time of a reminder that belongs to a whole day,
+    so the morning run on that day sends it."""
+    return timezone.make_aware(datetime.combine(day, time(12)), timezone.get_current_timezone())

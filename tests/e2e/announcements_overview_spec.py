@@ -19,7 +19,7 @@ from django.utils import timezone
 from playwright.sync_api import expect
 
 from core.models import SiteConfiguration
-from membership.models import AnnouncementDraft, FundingSnapshot, Member
+from membership.models import AnnouncementDraft, Member
 from tests.membership.factories import (
     FundingSnapshotFactory,
     GuildFactory,
@@ -36,7 +36,7 @@ def _seed() -> tuple[AnnouncementDraft, object, object]:
     """September's results draft as the snapshot job makes it, and a guild with one reachable member."""
     # A plan must exist so the login signal auto-creates the admin's member.
     MembershipPlanFactory()
-    FundingSnapshotFactory(
+    snapshot = FundingSnapshotFactory(
         cycle_label="September 2026",
         funding_pool=Decimal("1000.00"),
         results={
@@ -47,7 +47,7 @@ def _seed() -> tuple[AnnouncementDraft, object, object]:
             ],
         },
     )
-    made = FundingSnapshot.make_newest_results_draft()
+    made = snapshot.make_results_draft()
     assert made is not None
     guild = GuildFactory(name=GUILD_NAME)
     reader = get_user_model().objects.create_user(

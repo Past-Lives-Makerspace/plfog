@@ -16,14 +16,16 @@ from django.db.models.signals import post_save
 from django.utils import timezone
 from factory.django import mute_signals
 
+from core.events.scheduling import daily_batch
 from membership.voting import closing_soon_occurrences, vote_soon_occurrences
 from tests.membership.factories import MemberFactory, VotePreferenceFactory
 
 pytestmark = pytest.mark.django_db
 
 
-def _aware(year: int, month: int, day: int):
-    return timezone.make_aware(datetime(year, month, day, 0, 0))
+def _reminder_batch():
+    """The batch of the June 27 morning run, the default reminder day for June."""
+    return daily_batch(timezone.make_aware(datetime(2026, 6, 27, 6, 0)))
 
 
 def _link(member, email: str):
@@ -48,7 +50,7 @@ def describe_closing_soon_occurrences_url():
         _link(member, "voted@example.com")
         VotePreferenceFactory(member=member, signed_up=False)
 
-        occurrences = list(closing_soon_occurrences(_aware(2026, 6, 1)))
+        occurrences = list(closing_soon_occurrences(*_reminder_batch()))
 
         assert len(occurrences) == 1
         _assert_absolute_voting_url(occurrences[0])
@@ -59,7 +61,7 @@ def describe_vote_soon_occurrences_url():
         member = MemberFactory()  # paying, no vote preference
         _link(member, "nonvoter@example.com")
 
-        occurrences = list(vote_soon_occurrences(_aware(2026, 6, 1)))
+        occurrences = list(vote_soon_occurrences(*_reminder_batch()))
 
         assert len(occurrences) == 1
         _assert_absolute_voting_url(occurrences[0])

@@ -13848,19 +13848,24 @@ class FundingSnapshot(models.Model):
 
         cycle_label = title.strip() if title.strip() else timezone.localtime().strftime("%B %Y")
 
-        snapshot = cls.objects.create(
-            cycle_label=cycle_label,
-            contributor_count=paying_count,
-            funding_pool=calc["total_pool"],
-            minimum_pool=minimum_pool_value,
-            raw_votes=raw_votes,
-            results=calc,
-            is_auto=is_auto,
-        )
+        # One unit with its results draft, made now whoever took it (#1503): a draft that fails
+        # leaves no snapshot behind, so taking it again (or the monthly job's retry) makes both.
+        with transaction.atomic():
+            snapshot = cls.objects.create(
+                cycle_label=cycle_label,
+                contributor_count=paying_count,
+                funding_pool=calc["total_pool"],
+                minimum_pool=minimum_pool_value,
+                raw_votes=raw_votes,
+                results=calc,
+                is_auto=is_auto,
+            )
 
-        # Log the snapshot-taken activity exactly once here (it no longer rides on the
-        # per-member results emails, which would otherwise write N rows).
-        SiteActivity.log(SiteActivity.Kind.FUNDING_SNAPSHOT_TAKEN, actor=actor, target=snapshot)
+            # Log the snapshot-taken activity exactly once here (it no longer rides on the
+            # per-member results emails, which would otherwise write N rows).
+            SiteActivity.log(SiteActivity.Kind.FUNDING_SNAPSHOT_TAKEN, actor=actor, target=snapshot)
+
+            snapshot.make_results_draft()
 
         # Ping admins to review & send — taking a snapshot never emails members.
         # The spine never absolutizes URLs, so the email/Discord link must already
@@ -14113,7 +14118,7 @@ class FundingSnapshot(models.Model):
     def make_results_draft(self) -> AnnouncementDraft | None:
         """Make this snapshot's results draft on its own, once, for an admin to check and send.
 
-        Called by the snapshot job on every tick (:meth:`make_newest_results_draft`). Inside one
+        Called by :meth:`take` for every new snapshot, the monthly job's and an admin's. Inside one
         transaction, with this snapshot's row locked (the lock :meth:`draft_results_announcement`
         takes too):
 
@@ -14144,20 +14149,6 @@ class FundingSnapshot(models.Model):
             FundingSnapshot.objects.filter(pk=self.pk).update(results_draft_created_at=stamped_at)
         self.results_draft_created_at = stamped_at
         return draft
-
-    @classmethod
-    def make_newest_results_draft(cls) -> AnnouncementDraft | None:
-        """Make the newest snapshot's results draft (:meth:`make_results_draft`), and only the newest.
-
-        A results announcement is news: an older month's numbers announced late with an @everyone
-        ping would be noise, and a second results draft beside the newest invites sending the
-        wrong one. An older snapshot can still be drafted by hand from its Voting page.
-
-        Returns:
-            The draft made, or ``None`` when none was (no snapshots, or nothing to make).
-        """
-        newest = cls.objects.order_by("-snapshot_at", "-pk").first()
-        return newest.make_results_draft() if newest is not None else None
 
     def mark_results_announced(self) -> None:
         """Stamp this snapshot's results as sent, once, after its results announcement went out.

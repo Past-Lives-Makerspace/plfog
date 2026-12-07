@@ -13,20 +13,32 @@ from classes.factories import (
     RegistrationFactory,
 )
 from classes.models import ClassOffering, ClassSettings, Registration
-from classes.tasks import send_due_class_reminders
+from classes.tasks import class_reminder_occurrences
+from core.events.scheduler import run_daily
+from core.events.scheduling import daily_batch
 
 
-def describe_send_due_class_reminders():
-    def it_emails_confirmed_registrants_in_the_window(db, settings):
+def _due_start():
+    """A session start whose 24 hour reminder falls an hour into this morning's batch."""
+    return daily_batch(timezone.now())[0] + timedelta(hours=25)
+
+
+def _send_reminders() -> int:
+    """What a daily reminders run now sends of the class reminders."""
+    return run_daily([class_reminder_occurrences], now=timezone.now())
+
+
+def describe_class_reminder_occurrences():
+    def it_emails_confirmed_registrants_on_the_morning_before(db, settings):
         settings.DEFAULT_FROM_EMAIL = "noreply@pastlives.space"
         cfg = ClassSettings.load()
         cfg.reminder_hours_before = 24
         cfg.save()
         offering = ClassOfferingFactory(status=ClassOffering.Status.PUBLISHED)
-        start = timezone.now() + timedelta(hours=24, minutes=1)
+        start = _due_start()
         session = ClassSessionFactory(class_offering=offering, starts_at=start, ends_at=start + timedelta(hours=2))
         registration = RegistrationFactory(class_offering=offering, status=Registration.Status.CONFIRMED)
-        sent = send_due_class_reminders(window_minutes=30)
+        sent = _send_reminders()
         assert sent == 1
         assert len(mail.outbox) == 1
         assert registration.email in mail.outbox[0].to
@@ -47,11 +59,11 @@ def describe_send_due_class_reminders():
         cfg.reminder_hours_before = 24
         cfg.save()
         offering = ClassOfferingFactory(status=ClassOffering.Status.PUBLISHED)
-        start = timezone.now() + timedelta(hours=24, minutes=1)
+        start = _due_start()
         ClassSessionFactory(class_offering=offering, starts_at=start, ends_at=start + timedelta(hours=2))
         RegistrationFactory(class_offering=offering, status=Registration.Status.PENDING)
         RegistrationFactory(class_offering=offering, status=Registration.Status.CANCELLED)
-        sent = send_due_class_reminders(window_minutes=30)
+        sent = _send_reminders()
         assert sent == 0
         assert mail.outbox == []
 
@@ -62,7 +74,7 @@ def describe_send_due_class_reminders():
         cfg = ClassSettings.load()
         cfg.reminder_hours_before = 24
         cfg.save()
-        start = timezone.now() + timedelta(hours=24, minutes=1)
+        start = _due_start()
         live = ClassOfferingFactory(status=ClassOffering.Status.PUBLISHED)
         ClassSessionFactory(class_offering=live, starts_at=start, ends_at=start + timedelta(hours=2))
         kept = RegistrationFactory(class_offering=live, status=Registration.Status.CONFIRMED)
@@ -70,7 +82,7 @@ def describe_send_due_class_reminders():
         ClassSessionFactory(class_offering=pulled, starts_at=start, ends_at=start + timedelta(hours=2))
         RegistrationFactory(class_offering=pulled, status=Registration.Status.CONFIRMED)
         pulled.unpublish()
-        sent = send_due_class_reminders(window_minutes=30)
+        sent = _send_reminders()
         assert sent == 1
         assert len(mail.outbox) == 1
         assert kept.email in mail.outbox[0].to
@@ -81,21 +93,21 @@ def describe_send_due_class_reminders():
         cfg.reminder_hours_before = 24
         cfg.save()
         offering = ClassOfferingFactory(status=ClassOffering.Status.PUBLISHED)
-        start = timezone.now() + timedelta(hours=24, minutes=1)
+        start = _due_start()
         ClassSessionFactory(class_offering=offering, starts_at=start, ends_at=start + timedelta(hours=2))
         RegistrationFactory(class_offering=offering, status=Registration.Status.CONFIRMED)
-        send_due_class_reminders(window_minutes=30)
+        _send_reminders()
         mail.outbox.clear()
-        again = send_due_class_reminders(window_minutes=30)
+        again = _send_reminders()
         assert again == 0
         assert mail.outbox == []
 
-    def it_ignores_sessions_outside_the_window(db):
+    def it_ignores_sessions_beyond_the_next_morning(db):
         offering = ClassOfferingFactory(status=ClassOffering.Status.PUBLISHED)
         start = timezone.now() + timedelta(days=7)
         ClassSessionFactory(class_offering=offering, starts_at=start, ends_at=start + timedelta(hours=2))
         RegistrationFactory(class_offering=offering, status=Registration.Status.CONFIRMED)
-        sent = send_due_class_reminders(window_minutes=15)
+        sent = _send_reminders()
         assert sent == 0
 
     def it_sends_a_single_email_even_when_the_member_opted_into_reminder_email(db, settings):
@@ -116,13 +128,13 @@ def describe_send_due_class_reminders():
         member = Member.objects.get(user=user)
         NotificationPreference.objects.create(user=user, event_key="class_reminder", channel="email", enabled=True)
         offering = ClassOfferingFactory(status=ClassOffering.Status.PUBLISHED)
-        start = timezone.now() + timedelta(hours=24, minutes=1)
+        start = _due_start()
         ClassSessionFactory(class_offering=offering, starts_at=start, ends_at=start + timedelta(hours=2))
         RegistrationFactory(
             class_offering=offering, status=Registration.Status.CONFIRMED, member=member, email=user.email
         )
         mail.outbox.clear()
-        sent = send_due_class_reminders(window_minutes=30)
+        sent = _send_reminders()
         assert sent == 1
         assert len(mail.outbox) == 1
 

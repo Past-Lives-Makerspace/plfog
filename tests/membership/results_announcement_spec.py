@@ -957,7 +957,7 @@ def describe_make_results_draft():
         """The click, delete, tick sequence: the click stamps, so the tick after the delete makes nothing."""
         snapshot = _snapshot()
         snapshot.draft_results_announcement(_author()).delete()
-        assert FundingSnapshot.make_newest_results_draft() is None
+        assert snapshot.make_results_draft() is None
         assert not AnnouncementDraft.objects.exists()
 
     def it_never_makes_it_again_after_it_is_deleted():
@@ -1030,28 +1030,3 @@ def describe_make_results_draft():
         assert "From Felix" in mailoutbox[0].body
         assert reader.email in mailoutbox[0].to
         assert SiteActivity.objects.filter(actor=sender).exists()
-
-
-def describe_make_newest_results_draft():
-    def _aged(snapshot: FundingSnapshot, days: int) -> FundingSnapshot:
-        FundingSnapshot.objects.filter(pk=snapshot.pk).update(snapshot_at=timezone.now() - timedelta(days=days))
-        snapshot.refresh_from_db()
-        return snapshot
-
-    def it_makes_the_newest_snapshots_draft_only():
-        august = _aged(_snapshot(label="August 2026"), 30)
-        september = _snapshot()
-        made = FundingSnapshot.make_newest_results_draft()
-        assert made.funding_snapshot == september
-        assert not AnnouncementDraft.objects.filter(funding_snapshot=august).exists()
-
-    def it_makes_none_for_an_older_snapshot_after_the_newest_is_sent():
-        august = _aged(_snapshot(label="August 2026"), 30)
-        september = _snapshot()
-        FundingSnapshot.make_newest_results_draft()
-        FundingSnapshot.objects.filter(pk=september.pk).update(results_sent_at=timezone.now())
-        assert FundingSnapshot.make_newest_results_draft() is None
-        assert not AnnouncementDraft.objects.filter(funding_snapshot=august).exists()
-
-    def it_makes_nothing_without_any_snapshot():
-        assert FundingSnapshot.make_newest_results_draft() is None
