@@ -1,4 +1,6 @@
 bump = "patch"
+audience = "members"
+feature = "feedback.requests"
 date = "2026-12-07"
 title = "Feedback is also where you suggest a feature"
 changes = [
