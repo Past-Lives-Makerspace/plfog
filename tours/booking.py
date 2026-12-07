@@ -109,6 +109,7 @@ STAFF_LOCKED_MESSAGES: dict[str, str] = {
     "lapsed": "The confirm by time has passed, so this request went to another guide or was cancelled.",
     "request": "Confirm or decline this request first.",
     "taken": "Another guide already took this request.",
+    "moved": "The visitor moved this tour to another time, so your answer was not applied.",
 }
 
 
@@ -658,7 +659,13 @@ def _other_pending(group: list[TourBooking], booking: TourBooking) -> list[TourB
 
 
 def _locked_request(booking: TourBooking, now: datetime) -> TourBooking:
-    """The request's row, locked, after checking it still waits for an answer and has not started (#1166)."""
+    """The request's row, locked, after checking it still waits for an answer and has not started (#1166).
+
+    The answer is to the request as the guide saw it (``booking``, read before the lock). Since a
+    visitor may move a waiting booking (#1510), a move that landed first (a new start, or for a row
+    still waiting another guide) refuses it as ``moved``: the guide's answer was to a time that is gone.
+    A hand off keeps the start, so it still reads as lapsed or answered below.
+    """
     locked = TourBooking.objects.select_for_update().get(pk=booking.pk)
     if locked.was_taken_by_another_guide():
         raise TourLockedError("taken")
@@ -666,6 +673,8 @@ def _locked_request(booking: TourBooking, now: datetime) -> TourBooking:
         raise TourLockedError("cancelled")
     if locked.starts_at <= now:
         raise TourLockedError("past")
+    if locked.starts_at != booking.starts_at or (locked.is_request and locked.guide_id != booking.guide_id):
+        raise TourLockedError("moved")
     if not locked.is_request:
         # The hand off (#1409) got there first: the guide reads that, not that it was answered.
         raise TourLockedError("lapsed" if _was_handed_off(booking, locked) else "answered")

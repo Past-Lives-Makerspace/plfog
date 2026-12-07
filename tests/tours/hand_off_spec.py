@@ -13,6 +13,7 @@ import threading
 import time as clock
 from datetime import UTC, date, time, timedelta
 from typing import Any
+from uuid import uuid4
 from unittest.mock import patch
 
 import pytest
@@ -789,3 +790,79 @@ def describe_the_lapse_keeps_its_rule():
         )
         handed = _hand_off(_request(first), django_capture_on_commit_callbacks)
         assert handed is not None and (handed.status, handed.guide) == (TourBooking.Status.BOOKED, alex)
+
+
+def describe_an_answer_the_visitors_move_overtook():
+    """Review of #1510: the guide answers the request as they saw it; a visitor's move that lands first wins."""
+
+    @pytest.fixture
+    def cora_first(cora: Member) -> Member:
+        """Cora confirms first with no notice and gives tours Thursday, a day Gina does not."""
+        TourGuideSettings.objects.create(
+            guide=cora, confirm_mode=TourGuideSettings.ConfirmMode.FIRST, min_notice_minutes=0
+        )
+        _hours(cora, date(2030, 1, 10))
+        return cora
+
+    def _moved_first(first: Member, guide: Member, starts_at: Any) -> tuple[TourBooking, TourBooking]:
+        """Gina's view of Sam's request, read before Sam's move, and the row after it."""
+        booking = _request(first)
+        seen = TourBooking.objects.get(pk=booking.pk)
+        moved = reschedule_tour(booking, guide=guide, starts_at=starts_at, now=NOW)
+        assert moved.is_request
+        return seen, moved
+
+    @pytest.mark.parametrize("answer", ["confirm", "decline"])
+    def it_refuses_a_stale_answer_after_a_move_to_another_guide(first: Member, cora_first: Member, answer: str):
+        seen, moved = _moved_first(first, cora_first, local(date(2030, 1, 10), 16))
+        assert moved.guide == cora_first
+        act = confirm_tour_request if answer == "confirm" else decline_tour_request
+        with pytest.raises(TourLockedError) as stale:
+            act(seen, actor=first.user, now=NOW)
+        assert stale.value.reason == "moved"
+        assert STAFF_LOCKED_MESSAGES["moved"] == (
+            "The visitor moved this tour to another time, so your answer was not applied."
+        )
+        moved.refresh_from_db()
+        assert (moved.status, moved.guide) == (TourBooking.Status.PENDING, cora_first)
+        assert not TourLapse.objects.exists()
+
+    @pytest.mark.parametrize("answer", ["confirm", "decline"])
+    def it_refuses_a_stale_answer_after_a_move_within_the_guides_own_times(first: Member, answer: str):
+        seen, moved = _moved_first(first, first, local(SATURDAY, 16))
+        assert (moved.guide, moved.starts_at) == (first, local(SATURDAY, 16))
+        act = confirm_tour_request if answer == "confirm" else decline_tour_request
+        with pytest.raises(TourLockedError) as stale:
+            act(seen, actor=first.user, now=NOW)
+        assert stale.value.reason == "moved"
+        moved.refresh_from_db()
+        assert moved.status == TourBooking.Status.PENDING
+        # Answered against the row as it is now, it goes through.
+        assert confirm_tour_request(moved, actor=first.user, now=NOW).status == TourBooking.Status.BOOKED
+
+    def it_tells_the_guide_on_the_tours_page(first: Member, cora_first: Member):
+        seen, _moved = _moved_first(first, cora_first, local(date(2030, 1, 10), 16))
+        with (
+            patch("tours.views._request_for_its_guide", return_value=seen),
+            patch("django.utils.timezone.now", return_value=NOW),
+        ):
+            response = signed_in(first).post(
+                reverse("tours:booking_decline", args=[seen.pk]), {"message": ""}, HTTP_HX_REQUEST="true"
+            )
+        assert [str(message) for message in get_messages(response.wsgi_request)] == [STAFF_LOCKED_MESSAGES["moved"]]
+
+
+def describe_a_no_preference_request_and_the_visitors_reschedule():
+    def it_still_waits_for_a_guide_before_it_moves(first: Member):
+        shared = TourBookingFactory(
+            guide=first,
+            starts_at=local(SATURDAY, 16),
+            status=TourBooking.Status.PENDING,
+            request_group=uuid4(),
+            visitor_email=SAM,
+        )
+        with pytest.raises(TourLockedError) as refused:
+            reschedule_tour(shared, guide=first, starts_at=local(SATURDAY, 17), now=NOW)
+        assert refused.value.reason == "request"
+        shared.refresh_from_db()
+        assert shared.starts_at == local(SATURDAY, 16)
