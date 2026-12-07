@@ -45,15 +45,18 @@
 
 /* Open To: one toggle per kind inside an open set of hours, each with its own settings under it. */
 .pl-hours-set__repeat { margin-top: 0.75rem; }
-.pl-hours-open-to { margin-top: 1.25rem; padding-top: 1rem; border-top: 1px solid var(--hub-border); }
+.pl-hours-open-to { margin-top: 1.25rem; padding-top: 1rem; border-top: 1px solid var(--hub-border-strong); }
 .pl-hours-open-to__title { margin: 0 0 0.25rem; font-size: 0.8125rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--hub-text-muted); }
 .pl-hours-open-to__hint { margin: 0 0 0.75rem; font-size: 0.8125rem; color: var(--hub-text-muted); }
-.pl-hours-kind { margin-top: 0.75rem; padding: 0.75rem 1rem; border: 1px solid var(--hub-border); border-left: 4px solid var(--kind); border-radius: 8px; background: var(--hub-surface); }
-.pl-hours-kind--off { border-left-color: var(--hub-border); }
-.pl-hours-kind .pl-toggle-row { margin: 0; }
-.pl-hours-kind__settings { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-top: 0.75rem; }
+/* Each kind is its own card (#1493): the row around it is --hub-surface, so the card takes the card fill and a full strong edge. */
+.pl-hours-kind { margin-top: 0.75rem; padding: 0 1.25rem; border: 1px solid var(--hub-border-strong); border-left: 4px solid var(--kind); border-radius: 10px; background: var(--hub-card-bg); box-shadow: 0 1px 2px rgba(9, 46, 75, 0.06); }
+.pl-hours-kind--off { border-left-color: var(--hub-border-strong); background: transparent; box-shadow: none; }
+[data-theme="light"] .pl-hours-kind--off .pl-toggle-label { color: var(--hub-text-muted); }
+.pl-hours-kind .pl-toggle-row { margin: 0; padding: 0.875rem 0; border-bottom: 0; }
+.pl-hours-kind__settings { display: flex; flex-wrap: wrap; gap: 1rem; align-items: flex-end; margin: 0; padding: 1rem 0 1.25rem; border-top: 1px solid var(--hub-border); }
 .pl-hours-kind__settings > .pl-form-group, .pl-hours-kind__fixed { flex: 0 1 auto; min-width: 7rem; margin: 0; }
 .pl-hours-kind__settings .pl-form-group { margin: 0; }
+.pl-hours-kind__fixed input[type="number"] { max-width: 7rem; }  /* a count is a few characters wide (FRONTEND rule 28) */
 .pl-hours-kind__type { flex: 1 1 16rem; max-width: 520px; }
 .pl-hours-kind__style { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
 .pl-hours-kind__note { margin: 0.5rem 0 0; font-size: 0.8125rem; color: var(--hub-text-muted); }
@@ -72,7 +75,7 @@
 /* Open All Hours To (#1354): each list's add button with it, and the modal's one row per kind. */
 .pl-hours-list-actions { display: flex; flex-wrap: wrap; gap: 0.75rem; }
 .pl-hours-open-all { display: grid; gap: 0.75rem; margin: 1rem 0 0; padding: 0; list-style: none; }
-.pl-hours-open-all__row { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 0.25rem 1rem; padding: 0.75rem 1rem; border: 1px solid var(--hub-border); border-left: 4px solid var(--kind); border-radius: 8px; background: var(--hub-surface); }
+.pl-hours-open-all__row { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 0.25rem 1rem; padding: 0.75rem 1rem; border: 1px solid var(--hub-border-strong); border-left: 4px solid var(--kind); border-radius: 10px; background: var(--hub-card-bg); box-shadow: 0 1px 2px rgba(9, 46, 75, 0.06); }
 .pl-hours-open-all__name { display: inline-flex; align-items: center; gap: 0.5rem; font-weight: 600; }
 .pl-hours-open-all__count { grid-column: 1; font-size: 0.875rem; }
 .pl-hours-open-all__form, .pl-hours-open-all__done { grid-column: 2; grid-row: 1 / span 2; }

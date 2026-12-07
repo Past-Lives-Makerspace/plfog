@@ -198,7 +198,7 @@ img {
     --hub-dropdown-bg: #ffffff;
     --hub-dropdown-border: #e2e6ec;
     --hub-input-bg: #f4f6f8;
-    --hub-input-border: #d3d9e1;
+    --hub-input-border: #8a94a3;  /* 3.07:1 on white: WCAG 1.4.11 asks 3:1 for a control's edge (#1493) */
 
     /* Sidebar follows the theme (the fix) — light rail in light mode. */
     --hub-sidebar-bg: #ffffff;

@@ -1,0 +1,8 @@
+bump = "patch"
+date = "2026-12-06"
+audience = ["members"]
+title = "Clearer edges on the light theme"
+changes = [
+  "On the light theme, every form field now has an edge you can see, and a field you are typing in gets a stronger gold outline.",
+  "On My Hours, each kind under Open To is its own card, with a line between its switch and its settings. A kind that is off goes flat and grey.",
+]
