@@ -1,0 +1,11 @@
+Hi {{ certificate.buyer_name }},
+
+Thanks. Your gift certificate for {{ certificate.recipient_name }} is on its way. We emailed the code to {{ certificate.recipient_email }}.
+
+Gift certificate for {{ certificate.recipient_name }}: {{ certificate.amount_display }}
+Code: {{ certificate.code }}
+Date: {{ certificate.issued_at|date:"F j, Y" }}
+Paid by card: {{ certificate.amount_display }}
+
+Keep this email: if the code goes astray, or you would rather hand it over in person, it is here. It never expires and no fees come off it.
+{% include "membership/emails/_footer.txt" %}

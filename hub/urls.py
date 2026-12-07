@@ -1,6 +1,8 @@
 from django.urls import path
 from django.views.generic import RedirectView
 
+from billing import gift_certificate_views
+
 from . import (
     admin_home_views,
     council_notes_views,
@@ -853,6 +855,8 @@ urlpatterns = [
     path("threads/<str:kind>/<int:pk>/delete/", thread_views.thread_message_delete, name="hub_thread_message_delete"),
     path("tab/", views.tab_detail, name="hub_tab_detail"),
     path("tab/history/", views.tab_history, name="hub_tab_history"),
+    # Buy a Gift Certificate from My Tab (#1490 part 2); 404 while selling is off.
+    path("tab/gift-certificate/", gift_certificate_views.member_buy, name="hub_gift_certificate"),
     path("tab/void/<int:entry_pk>/", views.void_tab_entry, name="hub_void_tab_entry"),
     path("home/", views.home, name="hub_home"),
     path("home/admin/csv/", admin_home_views.home_admin_csv, name="hub_home_admin_csv"),

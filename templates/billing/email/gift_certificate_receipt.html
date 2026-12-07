@@ -1,0 +1,17 @@
+{% extends "membership/emails/_base.html" %}
+{% block content %}
+<p style="margin: 0 0 8px; font-size: 14px; color: #55697a;">Hi {{ certificate.buyer_name }},</p>
+<p style="margin: 0 0 16px; font-size: 18px; font-weight: 700; color: #092E4C;">Thanks. Your gift certificate for {{ certificate.recipient_name }} is on its way.</p>
+<p style="margin: 0 0 24px; font-size: 14px; color: #33424f;">We emailed the code to {{ certificate.recipient_email }}.</p>
+<div style="margin: 0 0 16px; padding: 16px 20px; background-color: #FFFFFF; border-radius: 8px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+  <tr><td style="padding: 6px 0; font-size: 14px; color: #55697a;">Gift certificate for {{ certificate.recipient_name }}</td><td style="padding: 6px 0; font-size: 14px; color: #33424f; text-align: right; white-space: nowrap;">{{ certificate.amount_display }}</td></tr>
+  <tr><td style="padding: 6px 0; font-size: 14px; color: #55697a; border-top: 1px solid rgba(13, 72, 118, 0.12);">Code</td><td style="padding: 6px 0; font-family: Menlo, Consolas, monospace; font-size: 14px; color: #33424f; text-align: right; white-space: nowrap; border-top: 1px solid rgba(13, 72, 118, 0.12);">{{ certificate.code }}</td></tr>
+  <tr><td style="padding: 6px 0; font-size: 14px; color: #55697a; border-top: 1px solid rgba(13, 72, 118, 0.12);">Date</td><td style="padding: 6px 0; font-size: 14px; color: #33424f; text-align: right; white-space: nowrap; border-top: 1px solid rgba(13, 72, 118, 0.12);">{{ certificate.issued_at|date:"F j, Y" }}</td></tr>
+</table>
+</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-top: 2px solid rgba(13, 72, 118, 0.3); margin: 0 0 24px;">
+  <tr><td style="padding: 12px 0; font-size: 16px; font-weight: 700; color: #33424f;">Paid by card</td><td style="padding: 12px 0; font-size: 16px; font-weight: 700; color: #0d4876; text-align: right;">{{ certificate.amount_display }}</td></tr>
+</table>
+<p style="margin: 0; font-size: 13px; color: #55697a;">Keep this email: if the code goes astray, or you would rather hand it over in person, it is here. It never expires and no fees come off it.</p>
+{% endblock %}

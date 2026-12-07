@@ -1,5 +1,5 @@
 {% extends "hub/base.html" %}
-{% load static %}
+{% load static gift_certificates %}
 {% comment %}
 Base template for public /classes/* pages. The portal-specific styles
 live in static/css/cms-public.css (lifted out of this template in
@@ -12,7 +12,7 @@ matches the chrome. The topbar toggle still wins either way.
 {% block default_theme %}{% if is_public_surface %}light{% else %}dark{% endif %}{% endblock %}
 
 {% block public_topbar %}
-{% static 'img/favicon.png' as fallback_logo %}
+{% static 'img/favicon.png' as fallback_logo %}{% gift_certificates_on as gifts_on %}
 <header class="cp-topbar" role="banner" x-data="{ drawerOpen: false }" @click.outside="drawerOpen = false">
   <div class="cp-topbar__inner">
     <a href="{% url 'classes:public_list' %}" class="cp-topbar__brand">
@@ -23,7 +23,8 @@ matches the chrome. The topbar toggle still wins either way.
       <a href="{{ brand_website_url }}" class="cp-topbar__link" hx-boost="false">Home</a>
       <a href="{{ brand_website_url }}/guilds" class="cp-topbar__link" hx-boost="false">Guilds</a>
       <a href="{{ brand_website_url }}/membership" class="cp-topbar__link" hx-boost="false">Membership</a>
-      <a href="{% url 'classes:public_list' %}" class="cp-topbar__link cp-topbar__link--current" aria-current="page">Classes</a>
+      <a href="{% url 'classes:public_list' %}" class="cp-topbar__link{% if public_nav != 'gift' %} cp-topbar__link--current{% endif %}"{% if public_nav != 'gift' %} aria-current="page"{% endif %}>Classes</a>
+      {% if gifts_on %}<a href="{% url 'classes:gift_certificates' %}" class="cp-topbar__link{% if public_nav == 'gift' %} cp-topbar__link--current{% endif %}"{% if public_nav == 'gift' %} aria-current="page"{% endif %}>Gift Certificates</a>{% endif %}
       <a href="{{ brand_website_url }}/contact" class="cp-topbar__link" hx-boost="false">Contact</a>
     </nav>
     <div class="cp-topbar__right">
@@ -84,7 +85,8 @@ matches the chrome. The topbar toggle still wins either way.
     <a href="{{ brand_website_url }}" class="cp-topbar__drawer-link" hx-boost="false">Home</a>
     <a href="{{ brand_website_url }}/guilds" class="cp-topbar__drawer-link" hx-boost="false">Guilds</a>
     <a href="{{ brand_website_url }}/membership" class="cp-topbar__drawer-link" hx-boost="false">Membership</a>
-    <a href="{% url 'classes:public_list' %}" class="cp-topbar__drawer-link cp-topbar__drawer-link--current">Classes</a>
+    <a href="{% url 'classes:public_list' %}" class="cp-topbar__drawer-link{% if public_nav != 'gift' %} cp-topbar__drawer-link--current{% endif %}">Classes</a>
+    {% if gifts_on %}<a href="{% url 'classes:gift_certificates' %}" class="cp-topbar__drawer-link{% if public_nav == 'gift' %} cp-topbar__drawer-link--current{% endif %}">Gift Certificates</a>{% endif %}
     <a href="{{ brand_website_url }}/contact" class="cp-topbar__drawer-link" hx-boost="false">Contact</a>
     <div class="cp-topbar__drawer-divider"></div>
     {% if user.is_authenticated %}

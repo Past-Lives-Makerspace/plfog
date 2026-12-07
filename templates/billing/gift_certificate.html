@@ -1,0 +1,10 @@
+{% extends "hub/base.html" %}
+{% load static %}
+{% block title %}Buy a Gift Certificate{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'css/credit.css' %}">{% endblock %}
+{% block content %}
+<div class="pl-credit">
+  <div class="pl-btn-row pl-gift-back"><a href="{% url 'hub_tab_detail' %}" class="hub-btn hub-btn--sm hub-btn--ghost">&larr; My Tab</a></div>
+  {% include "billing/partials/_gift_certificate_form.html" %}
+</div>
+{% endblock %}

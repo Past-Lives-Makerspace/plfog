@@ -1139,6 +1139,7 @@ def _notify_credit_granted(credit: Credit, equipment: Equipment) -> None:
     from membership.models import duration_label
 
     member = credit.member
+    assert member is not None  # a manager's grant always names a member; only a gift certificate's code owns a line
     manager = credit.granted_by
     note = credit.note
     emit(

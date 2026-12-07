@@ -1224,6 +1224,35 @@ STRUCTURAL_EMAILS: list[GalleryEmail] = [
         context_builder="receipt_context",
     ),
     GalleryEmail(
+        key="gift_certificate",
+        name="Gift certificate (to the recipient)",
+        section="Billing",
+        renderer=Renderer.SHELL_TEMPLATE,
+        trigger_note=(
+            "Sent once when a gift certificate's payment lands (#1490): the amount, the buyer's message, "
+            "the code and how to redeem it on My Tab."
+        ),
+        edit_pointer=_tpl("billing/email", "gift_certificate"),
+        audience="Whoever the buyer named; they may have no account.",
+        event_keys=frozenset({"billing.gift_certificate"}),
+        text_template="billing/email/gift_certificate.txt",
+        html_template="billing/email/gift_certificate.html",
+        context_builder="gift_certificate_context",
+    ),
+    GalleryEmail(
+        key="gift_certificate_receipt",
+        name="Gift certificate receipt (to the buyer)",
+        section="Billing",
+        renderer=Renderer.SHELL_TEMPLATE,
+        trigger_note="Sent once with the recipient's email: what was paid, who it is for and the code.",
+        edit_pointer=_tpl("billing/email", "gift_certificate_receipt"),
+        audience="The buyer, signed in or not.",
+        event_keys=frozenset({"billing.gift_certificate_receipt"}),
+        text_template="billing/email/gift_certificate_receipt.txt",
+        html_template="billing/email/gift_certificate_receipt.html",
+        context_builder="gift_certificate_receipt_context",
+    ),
+    GalleryEmail(
         key="charge_failed_admin",
         name="Tab charge failed (admin notice)",
         section="Billing",

@@ -1,0 +1,254 @@
+"""Buy a gift certificate: the buy page's Checkout, the paid transition and the two emails (#1490 part 2).
+
+Anyone can buy one, a signed in member from My Tab or anyone at all on the public classes
+site. Pay makes a pending :class:`~billing.models.GiftCertificate` and opens a Stripe Checkout
+tagged ``kind=gift_certificate``. The webhook and the return page both funnel the paid
+session through :func:`mark_issued`, which issues the certificate once under its row lock
+(a code, and the code's BOUGHT dollar line in the credit ledger) and enqueues
+:func:`send_gift_certificate_emails` on the durable task queue: the recipient's certificate
+and the buyer's receipt, each sent once.
+
+Selling waits behind ``BillingSettings.gift_certificates_enabled`` (off by default), so no
+code exists before redeeming and spending do (#1490 parts 3 to 5). A Checkout already paid
+is issued whatever the switch says: the money is in hand.
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import TYPE_CHECKING, Literal
+
+from django.conf import settings
+from django.core import signing
+from django.db import transaction
+from django.tasks import task
+from django.urls import reverse
+
+from core.tasks import enqueue_on_commit
+
+if TYPE_CHECKING:
+    from billing.models import GiftCertificate
+    from membership.models import Member
+
+logger = logging.getLogger(__name__)
+
+#: The ``metadata["kind"]`` every certificate Checkout carries; the webhook handler self-filters on it.
+CHECKOUT_KIND = "gift_certificate"
+#: The two pages a certificate is bought from; the return lands back on the one it came from.
+Source = Literal["member", "public"]
+_TOKEN_SALT = "gift-certificate-checkout"
+_TOKEN_MAX_AGE = 30 * 24 * 3600  # outlives any Checkout Session by a wide margin
+#: The emails' event keys (core/events/registry.py).
+RECIPIENT_EVENT = "billing.gift_certificate"
+RECEIPT_EVENT = "billing.gift_certificate_receipt"
+
+
+def is_selling() -> bool:
+    """Whether the buy pages are open: the Billing Settings switch.
+
+    One read, never a write: the public topbar asks on every catalog page, and the singleton
+    not existing yet means the switch was never turned on.
+    """
+    from billing.models import BillingSettings
+
+    return BillingSettings.objects.filter(pk=1, gift_certificates_enabled=True).exists()
+
+
+def _base_url(source: Source) -> str:
+    """The host a source's pages live on: the members host for My Tab, the classes site otherwise."""
+    if source == "member":
+        return str(settings.MEMBER_BASE_URL).rstrip("/")
+    return str(settings.BOOK_BASE_URL).rstrip("/")
+
+
+def buy_path(source: Source) -> str:
+    """The buy page a source's buyer started on."""
+    return reverse("hub_gift_certificate" if source == "member" else "classes:gift_certificates")
+
+
+def make_return_token(certificate: GiftCertificate, source: Source) -> str:
+    """Sign the Checkout return and cancel links for one certificate and the page it was bought on."""
+    return signing.dumps({"gift": certificate.pk, "from": source}, salt=_TOKEN_SALT)
+
+
+def read_return_token(token: str) -> tuple[GiftCertificate, Source]:
+    """Decode a return token to its certificate and the page it was bought on.
+
+    Raises:
+        signing.BadSignature: If the token is invalid or expired.
+        GiftCertificate.DoesNotExist: If the certificate no longer exists.
+    """
+    from billing.models import GiftCertificate
+
+    data = signing.loads(token, salt=_TOKEN_SALT, max_age=_TOKEN_MAX_AGE)
+    source: Source = "member" if data["from"] == "member" else "public"
+    return GiftCertificate.objects.get(pk=data["gift"]), source
+
+
+def start_checkout(
+    *,
+    amount_cents: int,
+    recipient_name: str,
+    recipient_email: str,
+    message: str,
+    from_name: str,
+    buyer_name: str,
+    buyer_email: str,
+    buyer: Member | None,
+    source: Source,
+) -> str:
+    """Make a pending certificate, open its Stripe Checkout, and return the hosted page's URL.
+
+    One certificate per Pay press, so the certificate's pk is the idempotency key: a retry of
+    the same press reuses the session, and a second press is a second certificate.
+    """
+    from billing import stripe_utils
+    from billing.models import GiftCertificate
+
+    certificate = GiftCertificate.objects.create(
+        amount_cents=amount_cents,
+        recipient_name=recipient_name,
+        recipient_email=recipient_email,
+        message=message,
+        from_name=from_name,
+        buyer_name=buyer_name,
+        buyer_email=buyer_email,
+        buyer=buyer,
+    )
+    token = make_return_token(certificate, source)
+    base = _base_url(source)
+    session = stripe_utils.create_checkout_session(
+        amount_cents=amount_cents,
+        product_name=f"Past Lives gift certificate for {recipient_name}",
+        customer_email=buyer_email,
+        success_url=f"{base}{reverse('classes:gift_certificate_paid', args=[token])}",
+        cancel_url=f"{base}{reverse('classes:gift_certificate_cancelled', args=[token])}",
+        metadata={"kind": CHECKOUT_KIND, "certificate_id": str(certificate.pk)},
+        idempotency_key=f"gift-certificate-{certificate.pk}",
+    )
+    certificate.stripe_session_id = session["id"]
+    certificate.save(update_fields=["stripe_session_id"])
+    return session["url"]
+
+
+def mark_issued(
+    certificate_pk: int, *, payment_intent: str, session_id: str, amount_total: int | None
+) -> Literal["issued", "already", "gone"]:
+    """Issue a paid certificate once: THE single "money is in hand" transition for a certificate.
+
+    The webhook and the return page both funnel through here. The row is re-read under
+    ``select_for_update`` and only a pending one is issued, so a re-delivered webhook racing
+    the return page makes one code, one ledger line and one pair of emails. A difference
+    between what Stripe collected and the certificate is logged, never absorbed silently.
+
+    Returns:
+        ``"issued"`` when this call issued it; ``"already"`` when it was issued before;
+        ``"gone"`` when no such certificate exists.
+    """
+    from billing.models import GiftCertificate
+
+    with transaction.atomic():
+        locked = GiftCertificate.objects.select_for_update().filter(pk=certificate_pk).first()
+        if locked is None:
+            return "gone"
+        if locked.is_issued:
+            if locked.stripe_payment_id != payment_intent:
+                logger.error(
+                    "Gift certificate %s was paid by %s and again by %s. Refund the second from the Stripe dashboard.",
+                    locked.pk,
+                    locked.stripe_payment_id,
+                    payment_intent,
+                )
+            return "already"
+        if amount_total is not None and amount_total != locked.amount_cents:
+            logger.warning(
+                "Gift certificate %s: Stripe collected %s cents against a %s cent certificate.",
+                locked.pk,
+                amount_total,
+                locked.amount_cents,
+            )
+        locked.issue(payment_intent=payment_intent, session_id=session_id)
+        enqueue_on_commit(send_gift_certificate_emails, locked.pk)
+    return "issued"
+
+
+def reconcile_landed_checkout(certificate: GiftCertificate) -> str:
+    """Ask Stripe and issue the certificate when the buyer lands on the return page.
+
+    The webhook is the primary path, but it can lag; the landing asks Stripe directly so the
+    buyer hears "sent" at once.
+
+    Returns:
+        :func:`mark_issued`'s outcome when Stripe says paid; ``"pending"`` when it is not paid
+        yet or there is no session; ``"unknown"`` when Stripe cannot be asked.
+    """
+    from billing import stripe_utils
+
+    if certificate.is_issued:
+        return "already"
+    if not certificate.stripe_session_id:
+        return "pending"
+    try:
+        session = stripe_utils.retrieve_checkout_session(session_id=certificate.stripe_session_id)
+    except Exception:
+        logger.exception("Landing reconcile: could not read the session for gift certificate %s.", certificate.pk)
+        return "unknown"
+    if session["payment_status"] != "paid":
+        return "pending"
+    return mark_issued(
+        certificate.pk,
+        payment_intent=session["payment_intent"],
+        session_id=session["id"],
+        amount_total=session["amount_total"],
+    )
+
+
+def email_context(certificate: GiftCertificate) -> dict[str, object]:
+    """What both emails say: the certificate, and where the code is used."""
+    return {
+        "certificate": certificate,
+        "tab_url": f"{_base_url('member')}{reverse('hub_tab_detail')}",
+        "classes_url": f"{_base_url('public')}{reverse('classes:public_list')}",
+    }
+
+
+@task
+def send_gift_certificate_emails(certificate_id: int) -> None:
+    """Email the recipient their certificate and the buyer a receipt, each once.
+
+    Safe to run twice: each email's emit period is the certificate's own, so the spine's
+    delivery ledger drops a repeat. Both go by ``email_to`` with no bell, since either person
+    may have no account. A certificate not issued sends nothing.
+    """
+    from billing.models import GiftCertificate
+    from core.events.senders import emit_with_email_shell
+
+    certificate = GiftCertificate.objects.get(pk=certificate_id)
+    if not certificate.is_issued:
+        return
+    context = email_context(certificate)
+    emit_with_email_shell(
+        RECIPIENT_EVENT,
+        target=certificate,
+        context={"member": None},
+        subject=f"{certificate.from_name} sent you a {certificate.amount_display} Past Lives gift certificate",
+        text_template="billing/email/gift_certificate.txt",
+        html_template="billing/email/gift_certificate.html",
+        template_context=context,
+        email_to=certificate.recipient_email,
+        period=f"gift_certificate:{certificate.pk}:recipient",
+        recipient_user_ids=set(),
+    )
+    emit_with_email_shell(
+        RECEIPT_EVENT,
+        target=certificate,
+        context={"member": None},
+        subject=f"Your receipt: {certificate.amount_display} gift certificate for {certificate.recipient_name}",
+        text_template="billing/email/gift_certificate_receipt.txt",
+        html_template="billing/email/gift_certificate_receipt.html",
+        template_context=context,
+        email_to=certificate.buyer_email,
+        period=f"gift_certificate:{certificate.pk}:receipt",
+        recipient_user_ids=set(),
+        log_activity=False,
+    )
