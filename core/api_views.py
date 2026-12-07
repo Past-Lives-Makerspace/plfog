@@ -1,10 +1,11 @@
-"""The FOG API's ``/api/v1/feedback/``: the Feedback inbox for a script or an agent (#1220)."""
+"""The FOG API's ``/api/v1/feedback/`` (the Feedback inbox, #1220) and ``/api/v1/spotlight/`` (#1509), for a script or an agent."""
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, ClassVar, cast
 
-from django.forms import Form
+from django.forms import BaseForm
+from django.utils import timezone
 
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
@@ -14,8 +15,15 @@ from rest_framework.response import Response
 
 from api.permissions import IsFogAdmin
 from core.forms import FeedbackApiCommentForm, FeedbackApiUpdateForm
-from core.models import FeedbackRequest, FeedbackRequestError, FeedbackRequestQuerySet
-from core.serializers import FeedbackRequestSerializer
+from core.models import (
+    Announcement,
+    AnnouncementQuerySet,
+    FeedbackRequest,
+    FeedbackRequestError,
+    FeedbackRequestQuerySet,
+)
+from core.serializers import FeedbackRequestSerializer, SpotlightSerializer
+from hub.spotlight_forms import SpotlightApiForm
 
 if TYPE_CHECKING:
     from django.contrib.auth.models import User
@@ -24,7 +32,7 @@ if TYPE_CHECKING:
 OPEN_FILTER = "open"
 
 
-def _cleaned(form: Form) -> dict[str, Any]:
+def _cleaned(form: BaseForm) -> dict[str, Any]:
     """The form's cleaned data, or a 400 carrying its errors by field."""
     if not form.is_valid():
         raise ValidationError({field: list(errors) for field, errors in form.errors.items()})
@@ -85,3 +93,38 @@ class FeedbackRequestViewSet(viewsets.ReadOnlyModelViewSet):
         data = _cleaned(FeedbackApiCommentForm(request.data))
         feedback_request.add_comment(author=cast("User", request.user), body=data["body"], photos=[])
         return Response(self._fresh(feedback_request), status=status.HTTP_201_CREATED)
+
+
+class SpotlightViewSet(viewsets.ModelViewSet):
+    """``/api/v1/spotlight/``: list, add, edit and delete Spotlight messages, for fog admins only (#1509).
+
+    Listed in the admin's order (:meth:`AnnouncementQuerySet.in_order`), each with its status now.
+    ``POST`` and ``PATCH`` go through :class:`hub.spotlight_forms.SpotlightApiForm`, the admin
+    page's rules, and a refusal is a 400 naming the field. Nothing is sent: a Spotlight is shown.
+    """
+
+    permission_classes: ClassVar = [IsFogAdmin]
+    serializer_class = SpotlightSerializer
+    http_method_names: ClassVar = ["get", "post", "patch", "delete", "head", "options"]
+
+    def get_queryset(self) -> AnnouncementQuerySet:
+        return Announcement.objects.in_order()
+
+    def get_serializer_context(self) -> dict[str, Any]:
+        """Every row's status is read at one moment."""
+        return {**super().get_serializer_context(), "now": timezone.now()}
+
+    def _saved(self, form: SpotlightApiForm, request: Request, code: int) -> Response:
+        """Save a valid form as the caller and answer with the row in the read shape."""
+        _cleaned(form)
+        announcement = form.save_by(cast("User", request.user))
+        return Response(self.get_serializer(announcement).data, status=code)
+
+    def create(self, request: Request) -> Response:
+        """Add one: ``body`` (required), ``is_active``, ``show_from``, ``show_until``, ``position``."""
+        return self._saved(SpotlightApiForm(request.data), request, status.HTTP_201_CREATED)
+
+    def partial_update(self, request: Request, pk: str | None = None) -> Response:
+        """Change any of the fields ``create`` takes; the ones left out keep their saved value."""
+        form = SpotlightApiForm(request.data, instance=self.get_object())
+        return self._saved(form, request, status.HTTP_200_OK)

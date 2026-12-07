@@ -21,6 +21,8 @@ from hub.forms import _meeting_time_label, _SiteConfigurationSliceForm, half_hou
 
 if TYPE_CHECKING:
     from django.contrib.auth.models import User
+    from collections.abc import Mapping
+
     from django.http import QueryDict
 
 ANNOUNCEMENT_EMPTY = "Write the Spotlight message first."
@@ -32,6 +34,8 @@ CRAWL_SPEED_REFUSED = (
     f"in steps of {SPOTLIGHT_CRAWL_SPEED_STEP}."
 )
 # A blank time is the start of the day for Show from and its end for Show until.
+#: What ``/api/v1/spotlight/`` writes (#1509); anything else in a body is ignored.
+SPOTLIGHT_API_FIELDS = ("body", "is_active", "show_from", "show_until", "position")
 _FROM_TIME_CHOICES = [("", "Start of day"), *half_hour_time_choices(required=True)]
 _UNTIL_TIME_CHOICES = [("", "End of day"), *half_hour_time_choices(required=True)]
 
@@ -77,22 +81,64 @@ class QueuedLineForm(forms.Form):
         return clean_spotlight_body(self.cleaned_data["body"])
 
 
-class AnnouncementForm(forms.ModelForm):
-    """Add or edit a Spotlight message (#889): the text, optional Show from and Show until, and Active.
+class _SpotlightMessageForm(forms.ModelForm):
+    """The rules every Spotlight message is held to, from the admin page or the FOG API (#1509).
+
+    The text is sanitized to bold, italic and links, then held to :data:`ANNOUNCEMENT_MAX_CHARS`
+    visible characters, and Show until must come after Show from. A subclass says how its Show
+    from and Show until are read (:meth:`_window`) and which field a bad window is pinned to.
+    """
+
+    #: The field that carries :data:`ANNOUNCEMENT_ENDS_FIRST`.
+    window_error_field = "show_until"
+
+    class Meta:
+        model = Announcement
+        fields = ["body", "is_active"]
+
+    def clean_body(self) -> str:
+        return clean_spotlight_body(self.cleaned_data["body"])
+
+    def clean(self) -> dict[str, Any]:
+        cleaned = cast(dict[str, Any], super().clean())
+        show_from, show_until = self._window(cleaned)
+        if show_from is not None and show_until is not None and show_until <= show_from:
+            self.add_error(self.window_error_field, ANNOUNCEMENT_ENDS_FIRST)
+        cleaned["show_from"] = show_from
+        cleaned["show_until"] = show_until
+        return cleaned
+
+    def _window(self, cleaned: dict[str, Any]) -> tuple[datetime | None, datetime | None]:
+        """Show from and Show until as aware datetimes, each None when left empty."""
+        # ``get``: a datetime that failed to parse is absent from cleaned_data and already carries its error.
+        return cleaned.get("show_from"), cleaned.get("show_until")
+
+    def save_by(self, user: User) -> Announcement:
+        """Save, with the dates, naming ``user`` as the author of a new one."""
+        announcement: Announcement = self.save(commit=False)
+        announcement.show_from = self.cleaned_data["show_from"]
+        announcement.show_until = self.cleaned_data["show_until"]
+        if announcement.pk is None:
+            announcement.created_by = user
+        announcement.save()
+        return announcement
+
+
+class AnnouncementForm(_SpotlightMessageForm):
+    """Add or edit a Spotlight message in Admin Tools > Spotlight (#889): the text, optional Show from and Show until, and Active.
 
     Each date is a date box and a half hour select (FRONTEND rule 20). A blank time starts Show
-    from at the start of its day and ends Show until at the end of its day. The text is sanitized
-    to bold, italic and links, then held to :data:`ANNOUNCEMENT_MAX_CHARS` visible characters.
+    from at the start of its day and ends Show until at the end of its day.
     """
+
+    window_error_field = "show_until_date"
 
     show_from_date = forms.DateField(required=False, label="Show from", widget=_date_input())
     show_from_time = forms.ChoiceField(required=False, label="Time", choices=_FROM_TIME_CHOICES)
     show_until_date = forms.DateField(required=False, label="Show until", widget=_date_input())
     show_until_time = forms.ChoiceField(required=False, label="Time", choices=_UNTIL_TIME_CHOICES)
 
-    class Meta:
-        model = Announcement
-        fields = ["body", "is_active"]
+    class Meta(_SpotlightMessageForm.Meta):
         widgets = {"body": InlineRichTextWidget()}
         labels = {"body": "Spotlight message", "is_active": "Active"}
         help_texts = {
@@ -121,18 +167,8 @@ class AnnouncementForm(forms.ModelForm):
             field.choices = [*choices, (key, _meeting_time_label(moment.hour, moment.minute))]
         self.initial[f"{name}_time"] = key
 
-    def clean_body(self) -> str:
-        return clean_spotlight_body(self.cleaned_data["body"])
-
-    def clean(self) -> dict[str, Any]:
-        cleaned = cast(dict[str, Any], super().clean())
-        show_from = self._moment(cleaned, "show_from", time.min)
-        show_until = self._moment(cleaned, "show_until", time.max)
-        if show_from is not None and show_until is not None and show_until <= show_from:
-            self.add_error("show_until_date", ANNOUNCEMENT_ENDS_FIRST)
-        cleaned["show_from"] = show_from
-        cleaned["show_until"] = show_until
-        return cleaned
+    def _window(self, cleaned: dict[str, Any]) -> tuple[datetime | None, datetime | None]:
+        return self._moment(cleaned, "show_from", time.min), self._moment(cleaned, "show_until", time.max)
 
     def _moment(self, cleaned: dict[str, Any], name: str, blank_time: time) -> datetime | None:
         """One date and time as an aware Portland datetime, None with no date, or an error for a time alone."""
@@ -146,15 +182,22 @@ class AnnouncementForm(forms.ModelForm):
         moment = time.fromisoformat(picked) if picked else blank_time
         return timezone.make_aware(datetime.combine(day, moment))
 
-    def save_by(self, user: User) -> Announcement:
-        """Save, with the dates, naming ``user`` as the author of a new one."""
-        announcement: Announcement = self.save(commit=False)
-        announcement.show_from = self.cleaned_data["show_from"]
-        announcement.show_until = self.cleaned_data["show_until"]
-        if announcement.pk is None:
-            announcement.created_by = user
-        announcement.save()
-        return announcement
+
+class SpotlightApiForm(_SpotlightMessageForm):
+    """A ``POST`` or ``PATCH`` body for ``/api/v1/spotlight/`` (#1509), held to the admin page's rules.
+
+    Show from and Show until are ISO 8601 datetimes (a naive one is Portland time), and position
+    is its place in the ticker. A ``PATCH`` fills what it leaves out from the saved row, so only
+    the fields sent change.
+    """
+
+    class Meta(_SpotlightMessageForm.Meta):
+        fields = list(SPOTLIGHT_API_FIELDS)
+
+    def __init__(self, data: Mapping[str, Any], *, instance: Announcement | None = None) -> None:
+        saved = instance or Announcement()
+        defaults = {name: getattr(saved, name) for name in SPOTLIGHT_API_FIELDS}
+        super().__init__({name: data.get(name, default) for name, default in defaults.items()}, instance=instance)
 
 
 class AnnouncementActiveForm(forms.Form):
