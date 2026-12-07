@@ -1,0 +1,8 @@
+bump = "patch"
+audience = "members"
+feature = "feedback.requests"
+date = "2026-12-07"
+title = "Feedback is also where you suggest a feature"
+changes = [
+  "The Feedback link at the bottom of the sidebar now reads Suggest A Feature or Leave Feedback, with a new icon, so it is clear ideas are welcome there too.",
+]

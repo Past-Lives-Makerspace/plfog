@@ -907,7 +907,7 @@ _GUIDANCE_LIST = (
         title="Feedback",
         url_name="hub_beta_feedback",
         steps=(
-            "Open Feedback in the sidebar.",
+            "Open Suggest A Feature or Leave Feedback in the sidebar.",
             "Each of your requests has a conversation. When the team replies you get a notice, and you can reply back with photos.",
             "A closed request says what to do instead. You can still reply if you need more help.",
         ),
