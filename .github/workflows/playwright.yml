@@ -97,7 +97,7 @@ jobs:
           GROUP: ${{ matrix.group }}
         run: |
           split=(--splits 3 --group "$GROUP" --splitting-algorithm least_duration)
-          count=$(pytest -m e2e --no-cov --collect-only -q "${split[@]}" | grep -c '::' || true)
+          count=$(pytest -m e2e --no-cov --collect-only -q "${split[@]}" | grep -oE '[0-9]+/[0-9]+ tests? collected' | cut -d/ -f1)
           echo "Group $GROUP of 3 runs $count e2e specs."
           pytest -m e2e --no-cov --tb=short "${split[@]}"
 
