@@ -127,6 +127,17 @@ def describe_run_daily():
         assert EventDelivery.objects.filter(period="tonight").exists()
         assert not EventDelivery.objects.filter(period="later").exists()
 
+    def it_catches_a_reminder_whose_time_passed_while_its_event_is_still_ahead(db, linked_member):
+        member = linked_member()
+
+        def source(start, end):
+            # A signup after yesterday's run for a class at 10 AM today: due yesterday, class still ahead.
+            yield _occurrence(
+                anchor=MORNING + timedelta(hours=4), offset=timedelta(hours=-24), period="late", member=member
+            )
+
+        assert run_daily([source], now=MORNING) == 1
+
     def it_never_sends_once_the_thing_it_is_about_has_happened(db, linked_member):
         member = linked_member()
 

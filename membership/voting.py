@@ -83,10 +83,11 @@ def reminder_offset(close: datetime, lead_days: int) -> timedelta:
     return local_noon(last_day - timedelta(days=lead_days)) - close
 
 
-def reminder_due_in(start: datetime, end: datetime, lead_days: int) -> bool:
-    """Whether the reminders of the cycle containing ``start`` are due in ``[start, end)``."""
+def reminder_due_by(start: datetime, end: datetime, lead_days: int) -> bool:
+    """Whether the reminders of the cycle containing ``start`` are due by ``end``: from the reminder
+    day's run until the close, so a run that failed on the day is made up the next morning."""
     close = month_end_close(start)
-    return start <= close + reminder_offset(close, lead_days) < end
+    return close + reminder_offset(close, lead_days) < end
 
 
 def closes_on_display(moment: datetime) -> str:
@@ -200,7 +201,7 @@ def closing_soon_occurrences(start: datetime, end: datetime) -> Iterable[Schedul
     if not settings.reminders_enabled:
         return
     now = start
-    if not reminder_due_in(start, end, settings.reminder_lead_days):
+    if not reminder_due_by(start, end, settings.reminder_lead_days):
         return
 
     from django.urls import reverse
@@ -270,7 +271,7 @@ def vote_soon_occurrences(start: datetime, end: datetime) -> Iterable[ScheduledO
     if not (settings.reminders_enabled and settings.send_vote_soon_enabled):
         return
     now = start
-    if not reminder_due_in(start, end, settings.reminder_lead_days):
+    if not reminder_due_by(start, end, settings.reminder_lead_days):
         return
 
     from django.urls import reverse
@@ -321,7 +322,7 @@ def officers_closing_soon_occurrences(start: datetime, end: datetime) -> Iterabl
     if not (settings.reminders_enabled and settings.send_officer_reminder_enabled):
         return
     now = start
-    if not reminder_due_in(start, end, settings.reminder_lead_days):
+    if not reminder_due_by(start, end, settings.reminder_lead_days):
         return
 
     from django.urls import reverse
@@ -366,7 +367,7 @@ def voting_discord_reminder_occurrences(start: datetime, end: datetime) -> Itera
     if not settings.reminders_enabled:
         return
     now = start
-    if not reminder_due_in(start, end, settings.reminder_lead_days):
+    if not reminder_due_by(start, end, settings.reminder_lead_days):
         return
 
     from django.urls import reverse

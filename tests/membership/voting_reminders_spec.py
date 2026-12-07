@@ -32,7 +32,7 @@ from membership.voting import (
     month_end_close,
     officers_closing_soon_occurrences,
     previous_cycle_label,
-    reminder_due_in,
+    reminder_due_by,
     reminder_offset,
     vote_soon_occurrences,
     voting_discord_reminder_occurrences,
@@ -174,8 +174,8 @@ def describe_closing_soon_occurrences():
         settings.save()
         _voted("v@x.com")
 
-        # With a 5 day lead the default 3 day morning sends nothing...
-        assert run_daily([closing_soon_occurrences], now=_morning(*REMINDER_DAY)) == 0
+        # With a 5 day lead the morning before sends nothing...
+        assert run_daily([closing_soon_occurrences], now=_morning(2026, 6, 24)) == 0
         # ...but the morning 5 days before the last day does.
         assert run_daily([closing_soon_occurrences], now=_morning(2026, 6, 25)) == 1
 
@@ -380,18 +380,26 @@ def describe_both_sources_together():
 
 
 def describe_the_reminder_day():
-    def it_sends_on_the_morning_three_days_before_the_last_day_and_no_other():
+    def it_sends_on_the_morning_three_days_before_the_last_day_and_not_before():
         _voted("v@x.com")
         assert run_daily([closing_soon_occurrences], now=_morning(2026, 6, 26)) == 0
-        assert run_daily([closing_soon_occurrences], now=_morning(2026, 6, 28)) == 0
         assert run_daily([closing_soon_occurrences], now=_morning(*REMINDER_DAY)) == 1
+        assert run_daily([closing_soon_occurrences], now=_morning(2026, 6, 28)) == 0
+
+    def it_makes_up_a_failed_reminder_day_the_next_morning():
+        _voted("v@x.com")
+        assert run_daily([closing_soon_occurrences], now=_morning(2026, 6, 28)) == 1
+
+    def it_sends_nothing_once_the_month_has_closed():
+        _voted("v@x.com")
+        assert run_daily([closing_soon_occurrences], now=_morning(2026, 7, 1)) == 0
 
     def it_falls_on_december_28():
-        assert reminder_due_in(*_batch(2026, 12, 28), 3)
-        assert not reminder_due_in(*_batch(2026, 12, 29), 3)
+        assert not reminder_due_by(*_batch(2026, 12, 27), 3)
+        assert reminder_due_by(*_batch(2026, 12, 28), 3)
 
     def it_falls_three_days_before_the_last_day_of_february():
-        assert reminder_due_in(*_batch(2027, 2, 25), 3)
+        assert reminder_due_by(*_batch(2027, 2, 25), 3)
 
     def it_puts_the_reminder_at_local_noon_of_its_day():
         close = month_end_close(_aware(2026, 12, 15))

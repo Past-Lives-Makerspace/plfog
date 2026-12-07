@@ -41,9 +41,18 @@ def describe_space_agreement_expiry():
         call_command("send_daily_reminders", stdout=StringIO())
         assert Notification.objects.filter(trigger="lease_expiring").count() == 1
 
-    def it_tells_nobody_about_an_agreement_ending_on_another_day():
-        _lease_ending_in(29)
+    def it_waits_for_an_agreement_ending_later():
         _lease_ending_in(31)
+        call_command("send_daily_reminders", stdout=StringIO())
+        assert not Notification.objects.filter(trigger="lease_expiring").exists()
+
+    def it_tells_the_tenant_of_an_agreement_saved_inside_the_30_days():
+        _lease_ending_in(12)
+        call_command("send_daily_reminders", stdout=StringIO())
+        assert Notification.objects.filter(trigger="lease_expiring").count() == 1
+
+    def it_tells_nobody_about_an_agreement_that_has_ended():
+        _lease_ending_in(-1)
         call_command("send_daily_reminders", stdout=StringIO())
         assert not Notification.objects.filter(trigger="lease_expiring").exists()
 

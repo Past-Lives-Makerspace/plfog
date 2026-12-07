@@ -366,8 +366,21 @@ def describe_coming_up_in_the_next_24_hours():
         _class_reminder(title="Lathe", hours_after_next_run=5)
         sent_this_morning = _class_reminder(title="Already Going", hours_after_next_run=0)
         _move_session(sent_this_morning, now + timedelta(hours=26))
+        EventDelivery.objects.create(
+            event_key="class_reminder",
+            target_ref=f"email:{sent_this_morning.email.lower()}",
+            channel="email",
+            period=f"reg:{sent_this_morning.pk}:reminder:{sent_this_morning.session.pk}",  # type: ignore[attr-defined]
+        )
         rows = upcoming_timed_emails(now)
         assert [(row.about, row.send_at) for row in rows] == [("Lathe", _next_run(now))]
+
+    def it_lists_one_this_mornings_run_could_not_send_at_the_next_run():
+        now = _next_run() - timedelta(hours=3)
+        late = _class_reminder(title="Booked Late", hours_after_next_run=0)
+        _move_session(late, now + timedelta(hours=26))
+        rows = upcoming_timed_emails(now)
+        assert [(row.about, row.send_at) for row in rows] == [("Booked Late", _next_run(now))]
 
     def it_lists_the_batch_of_a_run_starting_right_now():
         now = _next_run()

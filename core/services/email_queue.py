@@ -296,7 +296,7 @@ def _due_emails(now: datetime) -> list[tuple[ScheduledOccurrence, datetime]]:
         (occurrence, run_at)
         for source in daily_email_sources()
         for occurrence in source(run_at, batch_end)
-        if run_at <= occurrence.fire_at < batch_end and occurrence.anchor > run_at and _sends_email(occurrence)
+        if occurrence.fire_at < batch_end and occurrence.anchor > run_at and _sends_email(occurrence)
     ]
     tick = now
     while tick < end:

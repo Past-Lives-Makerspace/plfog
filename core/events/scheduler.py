@@ -169,12 +169,14 @@ def run_daily(
     *,
     now: datetime | None = None,
 ) -> int:
-    """Send everything due in today's batch (:func:`core.events.scheduling.daily_batch`); return the count.
+    """Send everything due by the end of today's batch (:func:`core.events.scheduling.daily_batch`); return the count.
 
-    Each source is asked once for the occurrences due in ``[start, end)``. One is sent when its
-    time is in the batch and the thing it reminds about is still ahead, so a reminder goes out
-    early on the morning run and never after its event. A source that raises does not stop the
-    others; the first error is raised once they have all run, so the job's run shows it.
+    Each source is asked once for its occurrences up to ``end``. One is sent when its time falls
+    before ``end`` and the thing it reminds about is still ahead: early on the morning run before
+    it is due, or, when its time passed before anyone could send it (a signup after the morning
+    run, a failed run), on the next run, still before its event. Never after the event, and the
+    ledger never sends one twice. A source that raises does not stop the others; the first error
+    is raised once they have all run, so the job's run shows it.
     """
     from django.utils import timezone
 
@@ -185,11 +187,7 @@ def run_daily(
     for source in sources:
         try:
             for occurrence in source(start, end):
-                if (
-                    start <= occurrence.fire_at < end
-                    and occurrence.anchor > current
-                    and occurrence.fire().delivery_count
-                ):
+                if occurrence.fire_at < end and occurrence.anchor > current and occurrence.fire().delivery_count:
                     fired += 1
         except Exception as error:
             logger.exception("The daily reminder source %s failed", getattr(source, "__name__", source))

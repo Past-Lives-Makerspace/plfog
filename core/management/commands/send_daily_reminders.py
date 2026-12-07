@@ -2,9 +2,10 @@
 
 Each source answers one question, "what is due before tomorrow's run?" (the batch from
 :func:`core.events.scheduling.daily_batch`), and :func:`core.events.scheduler.run_daily` sends
-it all at once. A reminder therefore goes out on the morning before it is due: early, never
-late, and never after the thing it is about. The :class:`core.models.EventDelivery` ledger keeps
-a retry or Run now the same day from sending anything twice.
+it all at once. A reminder goes out on the morning before it is due; one whose time passed
+before a run could send it (a signup after the morning run, a failed run) goes on the next run.
+None goes after the thing it is about, and the :class:`core.models.EventDelivery` ledger keeps a
+retry or Run now from sending anything twice.
 
 The sources: class reminders, the warning on a class under its minimum signups, tour reminders,
 community event reminders, space agreement expiry, and the voting reminders (members who voted,
@@ -41,11 +42,11 @@ LEASE_EXPIRY_LEAD = timedelta(days=30)
 
 
 def lease_expiry_occurrences(start: datetime, end: datetime) -> Iterable[ScheduledOccurrence]:
-    """The space agreement expiry notices due in ``[start, end)``: one per agreement held by a member
-    with an account, due at noon 30 days before its end date."""
+    """The space agreement expiry notices due by ``end``: one per agreement held by a member with an
+    account, due at noon 30 days before its end date; one saved later than that is told on the next run."""
     from membership.models import Lease, Member
 
-    first = timezone.localdate(start) + LEASE_EXPIRY_LEAD
+    first = timezone.localdate(start)
     last = timezone.localdate(end) + LEASE_EXPIRY_LEAD
     leases = (
         Lease.objects.filter(end_date__gte=first, end_date__lte=last).select_related("space").prefetch_related("tenant")

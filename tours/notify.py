@@ -819,11 +819,11 @@ def build_reminder_occurrence(booking: TourBooking) -> ScheduledOccurrence:
 
 
 def tour_reminder_occurrences(start: datetime, end: datetime) -> Iterator[ScheduledOccurrence]:
-    """The tour reminders due in ``[start, end)`` (a daily reminder source): booked tours starting
-    24 hours after a moment in it. Cancelled tours are never candidates."""
+    """The tour reminders due by ``end`` (a daily reminder source): booked tours from ``start`` on
+    starting within 24 hours of ``end``, a missed one included. Cancelled tours are never candidates."""
     bookings = TourBooking.objects.filter(
         status=TourBooking.Status.BOOKED,
-        starts_at__gte=start + REMINDER_BEFORE,
+        starts_at__gte=start,
         starts_at__lt=end + REMINDER_BEFORE,
     ).select_related("guide")
     for booking in bookings:

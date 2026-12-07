@@ -30,8 +30,8 @@ logger = logging.getLogger(__name__)
 
 
 def class_reminder_occurrences(start: datetime, end: datetime) -> Iterable[ScheduledOccurrence]:
-    """The class reminders due in ``[start, end)``: one per confirmed signup on a session starting
-    ``reminder_hours_before`` after a moment in it (a daily reminder source).
+    """The class reminders due by ``end`` (a daily reminder source): one per confirmed signup on a
+    session from ``start`` on whose reminder falls before ``end``, a missed one included.
     """
     hours_before = ClassSettings.load().reminder_hours_before or 24
     lead = timedelta(hours=hours_before)
@@ -39,7 +39,7 @@ def class_reminder_occurrences(start: datetime, end: datetime) -> Iterable[Sched
     # archived) keeps its registrations on record, but its page is gone until it is
     # live again, so a reminder would point people at a dead link.
     sessions = ClassSession.objects.filter(
-        starts_at__gte=start + lead,
+        starts_at__gte=start,
         starts_at__lt=end + lead,
         class_offering__status=ClassOffering.Status.PUBLISHED,
     ).select_related("class_offering")
@@ -88,11 +88,11 @@ def build_minimum_warning_occurrence(offering: ClassOffering) -> ScheduledOccurr
 
 
 def minimum_warning_occurrences(start: datetime, end: datetime) -> Iterable[ScheduledOccurrence]:
-    """The under-minimum warnings due in ``[start, end)`` (a daily reminder source, #1182): classes
-    still short of their minimum whose registration closes one lead (24 hours) after a moment in it.
+    """The under-minimum warnings due by ``end`` (a daily reminder source, #1182): classes still
+    short of their minimum whose registration closes from ``start`` on, within a day of ``end``.
     """
     offerings = ClassOffering.objects.under_minimum().filter(  # type: ignore[misc]  # django-stubs can't see annotate() aliases
-        minimum_decided_at__gte=start + MINIMUM_SIGNUPS_WARNING_LEAD,
+        minimum_decided_at__gte=start,
         minimum_decided_at__lt=end + MINIMUM_SIGNUPS_WARNING_LEAD,
     )
     for offering in offerings:
