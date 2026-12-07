@@ -17,7 +17,7 @@ from classes.factories import (
     UserFactory,
 )
 from classes.models import ClassApproval, ClassOffering, ClassSettings, Registration
-from classes.tasks import send_due_class_reminders
+from classes.tasks import class_reminder_occurrences
 from classes.webhook_handlers import handle_checkout_session_completed
 from core.models import Notification
 
@@ -383,7 +383,7 @@ def describe_instructor_new_registration_notification():
 
 
 # ---------------------------------------------------------------------------
-# class_reminder — dispatched by send_due_class_reminders task
+# class_reminder: sent by the daily reminders (class_reminder_occurrences)
 # ---------------------------------------------------------------------------
 
 
@@ -409,6 +409,8 @@ def describe_class_reminder_notification():
         )
         Notification.objects.all().delete()
 
-        send_due_class_reminders(window_minutes=30)
+        now = timezone.now()
+        for occurrence in class_reminder_occurrences(now, now + timedelta(hours=1)):
+            occurrence.fire()
 
         assert Notification.objects.filter(trigger="class_reminder", user=member_user).exists()

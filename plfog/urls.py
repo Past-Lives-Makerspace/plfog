@@ -1,4 +1,5 @@
 from allauth.account.views import EmailView, RequestLoginCodeView
+from django.conf import settings
 from django.contrib import admin
 from django.http import HttpRequest, HttpResponse
 from django.shortcuts import redirect
@@ -116,3 +117,12 @@ urlpatterns = admin_custom_urls + [
     path("", include("hub.urls")),
     path("", include("core.urls")),
 ]
+
+# Local dev only: serve uploaded files from MEDIA_ROOT when no R2 bucket is configured, so class photos
+# show on this machine (Edit Layout crops one in the browser). ``static()`` returns nothing unless DEBUG
+# is on, and production stores uploads on R2 with absolute URLs, so this adds no route there. First, so
+# the catch-all includes above never see /media/.
+if settings.DEBUG:
+    from django.conf.urls.static import static
+
+    urlpatterns = [*static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT), *urlpatterns]

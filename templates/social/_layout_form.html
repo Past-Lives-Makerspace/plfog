@@ -1,0 +1,47 @@
+{% load static %}
+{% comment %}
+Edit Layout's form (Morlock, 2026-12-05), shared by the full page (social/post_layout.html) and the Content
+Calendar popup (social/post_layout_popup.html). In the popup, static/js/social_calendar.js sends it in the
+background (data-social-popup-form) and shows what comes back, the redrawn post, in the same popup.
+{% endcomment %}
+<form method="post" action="{{ form_action }}" class="pl-social-crop" data-square-layout data-square-script="{% static 'js/square_cropper.js' %}"{% if popup %} data-social-popup-form{% endif %}>
+    {% csrf_token %}
+    {% if popup %}<input type="hidden" name="popup" value="1"><input type="hidden" name="return" value="{{ return_to }}">{% endif %}
+    {% if error %}<p class="pl-social-crop__error" role="alert" data-square-error>{{ error }}</p>{% endif %}
+    <h2 class="pl-social-crop__title">{{ record.title }}</h2>
+
+    {% if photos %}
+    <fieldset class="pl-social-crop__photos">
+        <legend class="pl-social-manage__label">Photo</legend>
+        {% for photo in photos %}
+        <label class="pl-social-crop__photo">
+            <input type="radio" name="photo" value="{{ photo.value }}" data-square-photo data-url="{{ photo.url }}"{% if photo.value == chosen %} checked{% endif %}>
+            <img src="{{ photo.url }}" alt="{{ photo.label }}" loading="lazy">
+        </label>
+        {% endfor %}
+    </fieldset>
+
+    <div class="pl-social-crop__work">
+        <div class="pl-social-crop__stage" data-square-stage data-guidance-target="social.layout-square">
+            <img src="{{ chosen_url }}" alt="The chosen photo, with the square to drag" data-square-image>
+        </div>
+        <div class="pl-social-crop__slide" aria-hidden="true">
+            <p class="pl-social-crop__slide-title">{{ record.title }}</p>
+            <div class="pl-social-crop__window"><div class="pl-social-crop__preview" data-square-preview></div></div>
+            {% for line in slide_facts %}<p class="pl-social-crop__slide-fact">{{ line }}</p>{% endfor %}
+            <p class="pl-social-crop__slide-note">How the slide will look</p>
+        </div>
+    </div>
+
+    <input type="hidden" name="x" value="{{ box.x|default_if_none:'' }}" data-square-x>
+    <input type="hidden" name="y" value="{{ box.y|default_if_none:'' }}" data-square-y>
+    <input type="hidden" name="size" value="{{ box.size|default_if_none:'' }}" data-square-size>
+    <p class="pl-social-crop__hint">Drag the square to move it. Drag a corner to make it bigger or smaller.</p>
+    <div class="pl-social-crop__actions">
+        <button type="submit" class="pl-btn pl-btn--primary" data-square-save data-guidance-target="social.layout-save">Save Layout</button>
+        {% if popup %}<a href="{{ post_url }}" class="pl-btn pl-btn--ghost" data-social-cal-open data-square-cancel>Cancel</a>{% endif %}
+    </div>
+    {% else %}
+    <p class="pl-social-crop__hint">This class has no photos yet. Add one on the class page first.</p>
+    {% endif %}
+</form>

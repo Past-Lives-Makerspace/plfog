@@ -16,7 +16,8 @@ from factory.django import mute_signals
 
 from decimal import Decimal
 
-from core.events.scheduler import run_sources
+from core.events.scheduler import run_daily
+from core.events.scheduling import daily_batch
 from core.models import EventDelivery, Notification
 from membership.models import Member, VotingSettings
 from membership.voting import (
@@ -31,6 +32,8 @@ from membership.voting import (
     month_end_close,
     officers_closing_soon_occurrences,
     previous_cycle_label,
+    reminder_due_by,
+    reminder_offset,
     vote_soon_occurrences,
     voting_discord_reminder_occurrences,
 )
@@ -66,6 +69,20 @@ def _logged_in_no_vote(email, *, member_type=Member.MemberType.STANDARD):
 
 def _aware(y, m, d, h=0):
     return timezone.make_aware(datetime(y, m, d, h, 0))
+
+
+def _morning(y, m, d):
+    """The morning run on that local day (6 AM Pacific)."""
+    return _aware(y, m, d, 6)
+
+
+def _batch(y, m, d):
+    """The batch the morning run on that local day sends."""
+    return daily_batch(_morning(y, m, d))
+
+
+# June 30 is the cycle's last day; the default 3 day lead puts the reminders on June 27.
+REMINDER_DAY = (2026, 6, 27)
 
 
 def describe_cycle_timing_helpers():
@@ -125,11 +142,11 @@ def describe_cycle_timing_helpers():
 
 def describe_closing_soon_occurrences():
     def it_yields_one_per_voted_member_with_their_vote_context():
-        now = _aware(2026, 6, 1)
+        now = _morning(*REMINDER_DAY)
         picks = (GuildFactory(name="Metal"), GuildFactory(name="Fiber"), GuildFactory(name="Wood"))
         member = _voted("v@x.com", picks=picks)
 
-        occ = list(closing_soon_occurrences(now))
+        occ = list(closing_soon_occurrences(*daily_batch(now)))
 
         assert len(occ) == 1
         o = occ[0]
@@ -138,14 +155,14 @@ def describe_closing_soon_occurrences():
         assert o.context["vote_1st"] == "Metal"
         assert o.context["cycle_label"] == "June 2026"
         assert o.anchor == month_end_close(now)
-        assert o.offset.days == -3  # the default lead
+        assert o.fire_at == _aware(2026, 6, 27, 12)  # noon, 3 days before the last day
 
     def it_fires_lead_days_before_close_and_dedupes_per_cycle():
         _voted("v@x.com")
-        fire = _aware(2026, 6, 28)  # July-1 close − 3 days
+        fire = _morning(*REMINDER_DAY)
 
-        first = run_sources([closing_soon_occurrences], now=fire)
-        second = run_sources([closing_soon_occurrences], now=fire)
+        first = run_daily([closing_soon_occurrences], now=fire)
+        second = run_daily([closing_soon_occurrences], now=fire)
 
         assert first == 1
         assert second == 0  # EventDelivery period voting:2026-06 dedupes
@@ -157,10 +174,10 @@ def describe_closing_soon_occurrences():
         settings.save()
         _voted("v@x.com")
 
-        # With a 5-day lead the default 3-day instant is NOT due...
-        assert run_sources([closing_soon_occurrences], now=_aware(2026, 6, 28)) == 0
-        # ...but the 5-day instant is.
-        assert run_sources([closing_soon_occurrences], now=_aware(2026, 6, 26)) == 1
+        # With a 5 day lead the morning before sends nothing...
+        assert run_daily([closing_soon_occurrences], now=_morning(2026, 6, 24)) == 0
+        # ...but the morning 5 days before the last day does.
+        assert run_daily([closing_soon_occurrences], now=_morning(2026, 6, 25)) == 1
 
     def it_yields_nothing_when_reminders_are_disabled():
         settings = VotingSettings.load()
@@ -168,7 +185,7 @@ def describe_closing_soon_occurrences():
         settings.save()
         _voted("v@x.com")
 
-        assert list(closing_soon_occurrences(_aware(2026, 6, 1))) == []
+        assert list(closing_soon_occurrences(*_batch(*REMINDER_DAY))) == []
 
 
 def describe_vote_soon_occurrences():
@@ -181,7 +198,7 @@ def describe_vote_soon_occurrences():
         voted = _voted("voted@x.com")
         unlinked = MemberFactory()  # no user at all — excluded
 
-        members = {o.context["member"].pk for o in vote_soon_occurrences(_aware(2026, 6, 1))}
+        members = {o.context["member"].pk for o in vote_soon_occurrences(*_batch(*REMINDER_DAY))}
 
         assert paying.pk in members
         assert nonpaying.pk in members  # non-paying now included
@@ -191,7 +208,7 @@ def describe_vote_soon_occurrences():
 
     def it_emits_the_vote_soon_event_key():
         _logged_in_no_vote("p@x.com")
-        occ = list(vote_soon_occurrences(_aware(2026, 6, 1)))
+        occ = list(vote_soon_occurrences(*_batch(*REMINDER_DAY)))
         assert occ and all(o.event_key == "voting.vote_soon" for o in occ)
 
     def it_yields_nothing_when_vote_soon_is_disabled():
@@ -200,7 +217,7 @@ def describe_vote_soon_occurrences():
         settings.save()
         _logged_in_no_vote("p@x.com")
 
-        assert list(vote_soon_occurrences(_aware(2026, 6, 1))) == []
+        assert list(vote_soon_occurrences(*_batch(*REMINDER_DAY))) == []
 
     def it_yields_nothing_when_the_reminders_master_switch_is_off():
         settings = VotingSettings.load()
@@ -208,7 +225,7 @@ def describe_vote_soon_occurrences():
         settings.save()
         _logged_in_no_vote("p@x.com")
 
-        assert list(vote_soon_occurrences(_aware(2026, 6, 1))) == []
+        assert list(vote_soon_occurrences(*_batch(*REMINDER_DAY))) == []
 
 
 def _lead(email):
@@ -288,11 +305,11 @@ def describe_cycle_turnout_stats():
 
 def describe_officers_closing_soon_occurrences():
     def it_yields_a_single_heads_up_carrying_turnout_context():
-        now = _aware(2026, 6, 1)
+        now = _morning(*REMINDER_DAY)
         _voted("v@x.com")
         _logged_in_no_vote("nv@x.com")
 
-        occ = list(officers_closing_soon_occurrences(now))
+        occ = list(officers_closing_soon_occurrences(*daily_batch(now)))
 
         assert len(occ) == 1
         o = occ[0]
@@ -302,14 +319,14 @@ def describe_officers_closing_soon_occurrences():
         assert o.context["turnout_count"] == "1"
         assert o.context["not_voted_count"] == "1"
         assert o.anchor == month_end_close(now)
-        assert o.offset.days == -3
+        assert o.fire_at == _aware(2026, 6, 27, 12)
 
     def it_fires_to_guild_leadership_and_dedupes_per_cycle():
         lead = _lead("lead@x.com")
-        fire = _aware(2026, 6, 28)  # default 3-day lead
+        fire = _morning(*REMINDER_DAY)
 
-        first = run_sources([officers_closing_soon_occurrences], now=fire)
-        second = run_sources([officers_closing_soon_occurrences], now=fire)
+        first = run_daily([officers_closing_soon_occurrences], now=fire)
+        second = run_daily([officers_closing_soon_occurrences], now=fire)
 
         assert first == 1
         assert second == 0  # EventDelivery period voting:2026-06 dedupes per officer
@@ -321,14 +338,14 @@ def describe_officers_closing_soon_occurrences():
         settings.send_officer_reminder_enabled = False
         settings.save()
 
-        assert list(officers_closing_soon_occurrences(_aware(2026, 6, 1))) == []
+        assert list(officers_closing_soon_occurrences(*_batch(*REMINDER_DAY))) == []
 
     def it_yields_nothing_when_the_reminders_master_switch_is_off():
         settings = VotingSettings.load()
         settings.reminders_enabled = False  # send_officer_reminder_enabled still True
         settings.save()
 
-        assert list(officers_closing_soon_occurrences(_aware(2026, 6, 1))) == []
+        assert list(officers_closing_soon_occurrences(*_batch(*REMINDER_DAY))) == []
 
 
 def describe_both_sources_together():
@@ -339,9 +356,9 @@ def describe_both_sources_together():
         never_logged_in = MemberFactory()
         never_user = _linked(never_logged_in, "never@x.com", last_login=None)
         unlinked = MemberFactory()  # no user at all — excluded from both
-        fire = _aware(2026, 6, 28)  # default 3-day lead
+        fire = _morning(*REMINDER_DAY)
 
-        run_sources([closing_soon_occurrences, vote_soon_occurrences], now=fire)
+        run_daily([closing_soon_occurrences, vote_soon_occurrences], now=fire)
 
         assert Notification.objects.filter(trigger="voting.closing_soon", user=voted.user).exists()
         assert Notification.objects.filter(trigger="voting.vote_soon", user=nonvoter.user).exists()
@@ -350,6 +367,43 @@ def describe_both_sources_together():
         # unlinked member has no user, so no notification for them
 
         assert not Notification.objects.filter(user__member=unlinked).exists()
+
+    def it_does_not_tell_a_member_nudged_this_morning_again_after_they_vote():
+        member = _logged_in_no_vote("nv@x.com")
+        fire = _morning(*REMINDER_DAY)
+        run_daily([closing_soon_occurrences, vote_soon_occurrences], now=fire)
+        VotePreferenceFactory(member=member, signed_up=False)
+
+        run_daily([closing_soon_occurrences, vote_soon_occurrences], now=fire + timedelta(hours=6))
+
+        assert not Notification.objects.filter(trigger="voting.closing_soon", user=member.user).exists()
+
+
+def describe_the_reminder_day():
+    def it_sends_on_the_morning_three_days_before_the_last_day_and_not_before():
+        _voted("v@x.com")
+        assert run_daily([closing_soon_occurrences], now=_morning(2026, 6, 26)) == 0
+        assert run_daily([closing_soon_occurrences], now=_morning(*REMINDER_DAY)) == 1
+        assert run_daily([closing_soon_occurrences], now=_morning(2026, 6, 28)) == 0
+
+    def it_makes_up_a_failed_reminder_day_the_next_morning():
+        _voted("v@x.com")
+        assert run_daily([closing_soon_occurrences], now=_morning(2026, 6, 28)) == 1
+
+    def it_sends_nothing_once_the_month_has_closed():
+        _voted("v@x.com")
+        assert run_daily([closing_soon_occurrences], now=_morning(2026, 7, 1)) == 0
+
+    def it_falls_on_december_28():
+        assert not reminder_due_by(*_batch(2026, 12, 27), 3)
+        assert reminder_due_by(*_batch(2026, 12, 28), 3)
+
+    def it_falls_three_days_before_the_last_day_of_february():
+        assert reminder_due_by(*_batch(2027, 2, 25), 3)
+
+    def it_puts_the_reminder_at_local_noon_of_its_day():
+        close = month_end_close(_aware(2026, 12, 15))
+        assert close + reminder_offset(close, 3) == _aware(2026, 12, 28, 12)
 
 
 def describe_voting_email_rendering():
@@ -367,25 +421,25 @@ def describe_voting_email_rendering():
 
     def it_renders_closing_soon_with_every_placeholder_supplied():
         _voted("v@x.com")
-        occ = next(iter(closing_soon_occurrences(_aware(2026, 6, 1))))
+        occ = next(iter(closing_soon_occurrences(*_batch(*REMINDER_DAY))))
         _assert_no_missing("voting.closing_soon", occ.context)
 
     def it_renders_vote_soon_with_every_placeholder_supplied():
         _logged_in_no_vote("nv@x.com")
-        occ = next(iter(vote_soon_occurrences(_aware(2026, 6, 1))))
+        occ = next(iter(vote_soon_occurrences(*_batch(*REMINDER_DAY))))
         _assert_no_missing("voting.vote_soon", occ.context)
 
     def it_renders_the_officer_email_with_every_placeholder_supplied():
-        occ = next(iter(officers_closing_soon_occurrences(_aware(2026, 6, 1))))
+        occ = next(iter(officers_closing_soon_occurrences(*_batch(*REMINDER_DAY))))
         _assert_no_missing("voting.officers_closing_soon", occ.context)
 
 
 def describe_voting_discord_reminder_occurrences():
     def it_yields_one_broadcast_occurrence_with_standings_and_everyone_mention():
-        now = _aware(2026, 6, 1)
+        now = _morning(*REMINDER_DAY)
         _voted("v@x.com")
 
-        occ = list(voting_discord_reminder_occurrences(now))
+        occ = list(voting_discord_reminder_occurrences(*daily_batch(now)))
 
         assert len(occ) == 1
         o = occ[0]
@@ -395,19 +449,19 @@ def describe_voting_discord_reminder_occurrences():
         assert o.context["cycle_label"] == "June 2026"
         assert "standings_text" in o.context
         assert o.anchor == month_end_close(now)
-        assert o.offset.days == -3
+        assert o.fire_at == _aware(2026, 6, 27, 12)
 
     def it_uses_a_distinct_period_from_the_per_member_reminders():
-        occ = list(voting_discord_reminder_occurrences(_aware(2026, 6, 1)))
+        occ = list(voting_discord_reminder_occurrences(*_batch(*REMINDER_DAY)))
         assert len(occ) == 1
         assert occ[0].period == "discord:voting:2026-06"
 
     def it_fires_once_per_cycle_and_dedupes():
         _voted("v@x.com")
-        fire = _aware(2026, 6, 28)  # default 3-day lead
+        fire = _morning(*REMINDER_DAY)
 
-        first = run_sources([voting_discord_reminder_occurrences], now=fire)
-        second = run_sources([voting_discord_reminder_occurrences], now=fire)
+        first = run_daily([voting_discord_reminder_occurrences], now=fire)
+        second = run_daily([voting_discord_reminder_occurrences], now=fire)
 
         assert first == 1
         assert second == 0
@@ -422,10 +476,10 @@ def describe_voting_discord_reminder_occurrences():
         settings.reminders_enabled = False
         settings.save()
 
-        assert list(voting_discord_reminder_occurrences(_aware(2026, 6, 1))) == []
+        assert list(voting_discord_reminder_occurrences(*_batch(*REMINDER_DAY))) == []
 
     def it_includes_a_no_votes_placeholder_when_nobody_has_voted():
-        occ = list(voting_discord_reminder_occurrences(_aware(2026, 6, 1)))
+        occ = list(voting_discord_reminder_occurrences(*_batch(*REMINDER_DAY)))
         assert len(occ) == 1
         assert "No votes yet" in occ[0].context["standings_text"]
 
@@ -434,7 +488,7 @@ def describe_voting_discord_reminder_occurrences():
         from core.events.registry import Channel
         from core.events.templates import rendered_message
 
-        occ = next(iter(voting_discord_reminder_occurrences(_aware(2026, 6, 1))))
+        occ = next(iter(voting_discord_reminder_occurrences(*_batch(*REMINDER_DAY))))
         message = rendered_message("voting.discord_reminder", Channel.DISCORD, occ.context)
         for part in (message.title, message.body, message.html_body or ""):
             assert "[missing:" not in part, "voting.discord_reminder Discord copy has a missing placeholder"

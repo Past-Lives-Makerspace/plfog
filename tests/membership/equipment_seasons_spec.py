@@ -20,9 +20,9 @@ from django.core import mail
 from django.utils import timezone
 
 from membership import equipment as equipment_service
+from billing.models import Credit
 from membership.models import (
     Equipment,
-    EquipmentCredit,
     EquipmentError,
     EquipmentReservation,
     Member,
@@ -405,7 +405,7 @@ def describe_no_credit_on_a_season():
         assert not reservation.can_end_early(holder, now=timezone.now(), credited_minutes=0)
         with pytest.raises(EquipmentError, match=EquipmentReservation.SEASON_NOT_CREDITABLE_MESSAGE):
             reservation.end_early(holder)
-        assert not EquipmentCredit.objects.exists()
+        assert not Credit.objects.exists()
 
     def it_refuses_a_managers_credit_unused_time():
         equipment, reservation, _holder = _hourly_after_a_season("nocreditunused")
@@ -413,7 +413,7 @@ def describe_no_credit_on_a_season():
         EquipmentStaffMembershipFactory(equipment=equipment, member=manager)
         with pytest.raises(EquipmentError, match=EquipmentReservation.SEASON_NOT_CREDITABLE_MESSAGE):
             equipment_service.grant_credit(equipment, reservation.member, manager, 60, reservation=reservation)
-        assert not EquipmentCredit.objects.exists()
+        assert not Credit.objects.exists()
 
 
 def describe_cancelling_a_paid_season():

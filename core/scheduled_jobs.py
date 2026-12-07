@@ -111,6 +111,10 @@ _NEXT_15_MINUTES = (
     "Sends only what falls due in the next 15 minutes (core.events.scheduling), so a wider gap skips "
     "the sends in between for good."
 )
+_ONE_DAY_AHEAD = (
+    "Sends what falls due before the next morning run (core.events.scheduling.daily_batch), so runs "
+    "a week or a month apart skip the reminders of the days between."
+)
 _MORNING_ONLY = "Sends only from {hour} AM Pacific, and the daily, weekly and monthly runs come at 5 or 6 AM."
 _TEN_A_RUN = (
     "Posts at most 10 new ones a run (ANNOUNCE_CAP) and marks the rest posted without posting them, and "
@@ -126,24 +130,28 @@ def _excluding(cadences: tuple[str, ...], reason: str) -> tuple[tuple[str, str],
 
 SCHEDULED_JOBS: list[ScheduledJob] = [
     ScheduledJob(
-        key="send_voting_reminders",
-        name="Guild voting reminders",
-        description="Nudges members to submit their guild votes before the window closes.",
-        command="send_voting_reminders",
-        schedule_label="Every 15 min",
-        cadence=Cadence.ALWAYS,
-        # Each reminder falls due exactly on the hour, which only the quarter hour tick before it catches.
-        excluded_cadences=_excluding(_HOURLY_AND_BELOW, _NEXT_15_MINUTES),
+        key="send_daily_reminders",
+        name="Daily reminders",
+        description=(
+            "Each morning, sends every reminder due before the next morning: class and tour reminders, "
+            "event reminders, the warning on a class under its minimum signups, space agreement expiry, "
+            "and the guild voting reminders on their day. Early, never late, and nobody gets one twice."
+        ),
+        command="send_daily_reminders",
+        schedule_label="Daily (~6 AM PT)",
+        cadence=Cadence.DAILY,
+        excluded_cadences=_excluding((Cadence.WEEKLY, Cadence.MONTHLY), _ONE_DAY_AHEAD),
     ),
     ScheduledJob(
         key="take_cycle_snapshot",
         name="Funding cycle snapshots",
         description=(
-            "Records each month's vote tallies so results are preserved, and makes that month's voting results draft."
+            "On the 1st, records the month that just closed so its results are preserved, and makes its "
+            "voting results draft."
         ),
         command="take_cycle_snapshot",
-        schedule_label="Every 15 min",
-        cadence=Cadence.ALWAYS,
+        schedule_label="Monthly (1st, ~6 AM PT)",
+        cadence=Cadence.MONTHLY,
         excluded_cadences=(
             (
                 Cadence.WEEKLY,
@@ -204,8 +212,8 @@ SCHEDULED_JOBS: list[ScheduledJob] = [
         name="Staff request digest",
         description=("Sends each reviewer one email at 8 AM listing the class review requests still waiting on them."),
         command="send_staff_digests",
-        schedule_label="Every 15 min (sends from 8 AM)",
-        cadence=Cadence.ALWAYS,
+        schedule_label="Hourly (sends from 8 AM)",
+        cadence=Cadence.HOURLY,
         # Not toggleable: review requests no longer email on their own (#894), so pausing
         # this would leave reviewers with the bell alone and nothing saying so.
         toggleable=False,
@@ -218,15 +226,6 @@ SCHEDULED_JOBS: list[ScheduledJob] = [
         command="take_reconciliation_snapshot",
         schedule_label="Every 15 min",
         cadence=Cadence.ALWAYS,
-    ),
-    ScheduledJob(
-        key="send_lease_expiry_reminders",
-        name="Space agreement expiry reminders",
-        description="Warns members whose space agreement is about to end.",
-        command="send_lease_expiry_reminders",
-        schedule_label="Every 15 min (sends from 9 AM)",
-        cadence=Cadence.ALWAYS,
-        excluded_cadences=_excluding((Cadence.DAILY, Cadence.WEEKLY, Cadence.MONTHLY), _MORNING_ONLY.format(hour=9)),
     ),
     ScheduledJob(
         key="auto_complete_orientations",
@@ -245,25 +244,20 @@ SCHEDULED_JOBS: list[ScheduledJob] = [
         cadence=Cadence.ALWAYS,
     ),
     ScheduledJob(
-        key="send_class_reminders",
-        name="Class reminder emails",
-        description="Reminds registrants about a class the day before it meets.",
-        command="send_class_reminders",
-        schedule_label="Every 15 min",
-        cadence=Cadence.ALWAYS,
-        excluded_cadences=_excluding(_HOURLY_AND_BELOW, _NEXT_15_MINUTES),
-    ),
-    ScheduledJob(
         key="enforce_class_minimums",
         name="Class minimum signups",
         description=(
-            "Warns instructors a day before registration closes on a class under its minimum signups, "
-            "then cancels and refunds a class still under it once registration closes."
+            "Cancels and refunds a class still under its minimum signups once its registration closes. "
+            "The warning to its instructors a day before goes out with the daily reminders."
         ),
         command="enforce_class_minimums",
-        schedule_label="Every 15 min",
-        cadence=Cadence.ALWAYS,
-        excluded_cadences=_excluding(_HOURLY_AND_BELOW, _NEXT_15_MINUTES),
+        schedule_label="Hourly",
+        cadence=Cadence.HOURLY,
+        excluded_cadences=_excluding(
+            (Cadence.DAILY, Cadence.WEEKLY, Cadence.MONTHLY),
+            "Cancels a class once its registration closes, so a day or more apart leaves a class that closed "
+            "short open to signups and its refunds waiting.",
+        ),
     ),
     ScheduledJob(
         key="publish_due_events",
@@ -289,18 +283,12 @@ SCHEDULED_JOBS: list[ScheduledJob] = [
     ),
     ScheduledJob(
         key="send_event_reminders",
-        name="Event reminders",
-        description="Reminds members about upcoming events they can attend.",
+        name="Event starting now pings",
+        description=(
+            "Tells members an event they can attend is starting, as it starts, for events that ask for it. "
+            "The reminders days before go out with the daily reminders."
+        ),
         command="send_event_reminders",
-        schedule_label="Every 15 min",
-        cadence=Cadence.ALWAYS,
-        excluded_cadences=_excluding(_HOURLY_AND_BELOW, _NEXT_15_MINUTES),
-    ),
-    ScheduledJob(
-        key="send_tour_reminders",
-        name="Tour reminder emails",
-        description="Reminds each visitor about their facility tour the day before it.",
-        command="send_tour_reminders",
         schedule_label="Every 15 min",
         cadence=Cadence.ALWAYS,
         excluded_cadences=_excluding(_HOURLY_AND_BELOW, _NEXT_15_MINUTES),
@@ -383,6 +371,18 @@ SCHEDULED_JOBS: list[ScheduledJob] = [
         command="retry_eventbrite_pushes",
         schedule_label="Every 15 min",
         cadence=Cadence.ALWAYS,
+    ),
+    ScheduledJob(
+        key="check_eventbrite_listings",
+        name="Eventbrite listing check",
+        description=(
+            "Reads each class listed on Eventbrite: its status there, placed orders, attendees and "
+            "refunded or cancelled orders, for the class's Eventbrite tab. Alerts the Webmasters once "
+            "when a listing plfog published turns back to a draft or is deleted. Never changes a listing."
+        ),
+        command="check_eventbrite_listings",
+        schedule_label="Daily ~6 AM",
+        cadence=Cadence.DAILY,
     ),
     ScheduledJob(
         key="sync_discord_guild_roles",

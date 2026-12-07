@@ -169,20 +169,6 @@ def describe_orientations_on_one_date():
         orientations.generate_slots(guild=owner.guild)
         assert [timezone.localtime(slot.starts_at).date() for slot in rule.slots.all()] == [day]
 
-    def it_clashes_with_its_weekdays_repeating_hours_but_not_with_another_date():
-        person = MemberFactory()
-        day = _next(5)
-        OrientationAvailabilityFactory(orienter=person, weekday=day.weekday(), open_window=True)
-        other_date = OrientationAvailabilityFactory(
-            orienter=person, date=day + timedelta(days=7), weekday=day.weekday(), open_window=True
-        )
-        rule = OrientationAvailabilityFactory.build(
-            orienter=person, date=day, weekday=day.weekday(), booking_style=OPEN, orientation_type=None
-        )
-        clash = rule.overlapping_rule()
-        assert clash is not None and clash.date is None
-        assert clash.pk != other_date.pk
-
 
 def describe_who_offers_what():
     def it_names_full_tour_guides_alone_as_giving_tours():
@@ -405,46 +391,53 @@ def describe_HoursEdit():
             assert problems[TOURS]["tour_minutes"] == ["These hours are shorter than one tour."]
             assert problems[owner.key]["orientation_type"] == ["Pick an orientation."]
 
-        def it_gives_an_open_window_its_hours_to_itself():
-            person, owner = _orientor()
-            other = OrientationTypeFactory(guild=owner.guild, name="Other")
-            offers = [
-                _offer(owner, booking_style=OPEN, orientation_type=None),
-                _offer(owner, orientation_type=other),
-            ]
-            problems = HoursEdit(person, None, _key(), None, offers).problems()
-            assert problems[owner.key]["booking_style"] == [
-                f"Any time in the window needs these hours to itself. Untick {owner.label} here, "
-                "or pick Fixed start times."
-            ]
+        def it_saves_any_orientation_beside_another_guilds_fixed_times():
+            # #1489, Feedback #53: Ceramics on Fixed start times and Printmaking on Any orientation, one set.
+            person, ceramics = _orientor()
+            printing = _second_owner(person, "Printmaking Guild")
+            offers = [_offer(ceramics), _offer(printing, booking_style=OPEN, orientation_type=None)]
+            edit = HoursEdit(person, None, _key(), TourOffer(60, 4), offers)
+            assert edit.problems() == {}
+            hours = _save(edit)
+            fixed = OrientationAvailability.objects.get(guild=ceramics.guild)
+            window = OrientationAvailability.objects.get(guild=printing.guild)
+            assert (fixed.hours, fixed.booking_style, fixed.orientation_type) == (
+                hours,
+                FIXED,
+                ceramics.types().first(),
+            )
+            assert (window.hours, window.is_open, window.orientation_type) == (hours, True, None)
+            assert fixed.slots.exists() and window.windows.exists()
+            assert TourHours.objects.get(guide=person).hours == hours
 
-        def it_names_the_other_orientations_once_when_two_windows_share_hours():
+        def it_saves_two_guilds_windows_on_one_set():
             person, ceramics = _orientor()
             printing = _second_owner(person, "Printmaking Guild")
             offers = [
                 _offer(ceramics, booking_style=OPEN, orientation_type=None),
                 _offer(printing, booking_style=OPEN, orientation_type=None),
             ]
-            problems = HoursEdit(person, None, _key(), None, offers).problems()
-            assert problems == {
-                ceramics.key: {
-                    "booking_style": [
-                        "Any time in the window needs these hours to itself. "
-                        "Untick Printmaking Guild orientations here, or pick Fixed start times."
-                    ]
-                }
-            }
+            edit = HoursEdit(person, None, _key(), None, offers)
+            assert edit.problems() == {}
+            _save(edit)
+            rows = OrientationAvailability.objects.filter(hours__isnull=False)
+            assert [row.is_open for row in rows] == [True, True]
 
-        def it_names_two_others_with_and():
+        def it_saves_a_window_over_another_sets_orientations():
             person, ceramics = _orientor()
             printing = _second_owner(person, "Printmaking Guild")
-            wood = _second_owner(person, "Wood Guild")
-            offers = [_offer(printing), _offer(ceramics, booking_style=OPEN, orientation_type=None), _offer(wood)]
-            problems = HoursEdit(person, None, _key(), None, offers).problems()
-            assert problems[ceramics.key]["booking_style"] == [
-                "Any time in the window needs these hours to itself. "
-                "Untick Printmaking Guild orientations and Wood Guild orientations here, or pick Fixed start times."
-            ]
+            _save(HoursEdit(person, None, _key(start=14, end=20), None, [_offer(ceramics)]))
+            _save(HoursEdit(person, None, _key(start=16, end=22), None, [_offer(ceramics, booking_style=OPEN)]))
+            edit = HoursEdit(
+                person,
+                None,
+                _key(start=15, end=18),
+                None,
+                [_offer(printing, booking_style=OPEN, orientation_type=None)],
+            )
+            assert edit.problems() == {}
+            _save(edit)
+            assert OrientationAvailability.objects.filter(is_active=True).count() == 3
 
         def it_opens_a_window_while_unticking_its_set_mate_in_one_save():
             # #1354: the row being unticked is still active in the database while the window is checked.

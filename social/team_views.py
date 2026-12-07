@@ -22,8 +22,9 @@ from __future__ import annotations
 import datetime
 import tempfile
 from collections import OrderedDict
+from urllib.parse import urlencode
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from django.contrib import messages
 from django.db import transaction
@@ -47,6 +48,7 @@ from social import instagram_limits, uploads
 from social.cards import cards_for
 from social.content_calendar import WEEKDAY_HEADERS, Month
 from social.forms import (
+    SquarePhotoForm,
     BoostForm,
     CaptionForm,
     DeclineChangeForm,
@@ -70,6 +72,7 @@ if TYPE_CHECKING:
     from django.forms import Form
     from django.http import HttpRequest, HttpResponse
 
+    from classes.models import ClassOffering
     from membership.models import Member
 
 
@@ -123,10 +126,11 @@ def inbox(request: HttpRequest) -> HttpResponse:
                 {
                     "card": card,
                     "caption_form": CaptionForm.for_submission(card.submission, prefix=f"caption-{card.submission.pk}"),
+                    "boost_form": BoostForm.for_submission(card.submission),
+                    "suggested_day": card.submission.suggested_day,
                 }
                 for card in cards
             ],
-            "boost_form": BoostForm(),
             "change_requests": [] if declined else cards_for(Submission.objects.with_pending_change().for_cards()),
             "declined": declined,
             "declined_count": 0 if declined else Submission.objects.declined().count(),
@@ -307,6 +311,14 @@ def post(request: HttpRequest, pk: int) -> HttpResponse:
                 else None
             ),
             "change": _change_view(submission, card) if manager else None,
+            "layout_url": (
+                reverse("social:layout", kwargs={"pk": submission.pk})
+                if manager
+                and submission.plan_kind == Submission.PlanKind.SINGLE
+                and submission.class_offering_id
+                and submission.status != Submission.Status.POSTED
+                else None
+            ),
             "decline_change_form": DeclineChangeForm() if manager else None,
             "today": timezone.localdate(),
         },
@@ -501,6 +513,100 @@ def edit_caption(request: HttpRequest, pk: int) -> HttpResponse:
     )
 
 
+@social_manager_required
+def layout(request: HttpRequest, pk: int) -> HttpResponse:
+    """Edit Layout (Morlock, 2026-12-05): pick the class's best square photo and drag its square.
+
+    The choice belongs to the class, so its post, its monthly catalog page and its flier all follow.
+    Saving redraws this post at once and queues the rest; a post already on Instagram is not offered.
+
+    From the Content Calendar it opens inside the post popup (``?popup=1``, and ``popup`` on the form,
+    with ``return`` naming the calendar page): a mistake shows in the popup, and a save answers with the
+    post's popup, redrawn, so the calendar never goes away. On its own page it works with toasts.
+    """
+    from classes.models import ClassImage
+    from social import class_posts
+
+    submission = get_object_or_404(
+        Submission.objects.complete().filter(
+            plan_kind=Submission.PlanKind.SINGLE, class_offering__isnull=False, plan_month__isnull=False
+        ),
+        pk=pk,
+    )
+    # The filter above rules out a missing run or month; the casts say so to the type checker.
+    offering = cast("ClassOffering", submission.class_offering)
+    month = cast(datetime.date, submission.plan_month)
+    popup = (request.POST if request.method == "POST" else request.GET).get("popup") == "1"
+    return_to = (request.POST if request.method == "POST" else request.GET).get("return", "")
+    if not (return_to and url_has_allowed_host_and_scheme(return_to, allowed_hosts={request.get_host()})):
+        return_to = ""
+    here = reverse("social:post", kwargs={"pk": pk})
+    post_url = f"{here}?{urlencode({'popup': '1', 'return': return_to})}" if popup else here
+    if submission.status == Submission.Status.POSTED:
+        if not popup:
+            messages.error(request, "This post is already on Instagram, so its layout can't change.")
+        return redirect(post_url)
+    record = offering.class_record
+    gallery = record.square_photo_choices()
+    form = SquarePhotoForm(request.POST or None, choices=[image.pk for image in gallery])
+    error = ""
+    if request.method == "POST":
+        if not form.is_valid():
+            error = _first_error(form)
+        else:
+            image = ClassImage.objects.get(pk=form.cleaned_data["photo"]) if form.cleaned_data["photo"] else None
+            try:
+                record.set_square_photo(
+                    image, form.cleaned_data["x"], form.cleaned_data["y"], form.cleaned_data["size"]
+                )
+            except ValueError as problem:
+                error = str(problem)
+            else:
+                class_posts.redraw_for_square(record.pk, month)
+                if not popup:
+                    messages.success(request, "Layout saved. The slides are redrawn.")
+                return redirect(post_url)
+        if error and not popup:
+            messages.error(request, error)
+            error = ""
+    banner_run = record.square_banner_run()
+    photos = (
+        [{"value": SquarePhotoForm.BANNER, "url": banner_run.image.url, "label": "Banner photo"}] if banner_run else []
+    ) + [
+        {"value": str(image.pk), "url": image.image.url, "label": image.alt_text or f"Gallery photo {n}"}
+        for n, image in enumerate(gallery, start=1)
+    ]
+    # The framed slide beside the cropper reads as the real one: its dates, instructor and price lines.
+    post = class_posts.class_post(record, month.year, month.month)
+    slide_facts = (
+        [class_posts.when_line(post.runs), f"Class with {post.who}", f"({post.cost})"] if post is not None else []
+    )
+    box = record.square_box
+    chosen = str(record.square_photo_id) if record.square_photo_id else SquarePhotoForm.BANNER
+    # The photo the cropper opens on is in the page itself, so it shows before the script runs; a choice
+    # whose photo is gone (no banner any more) opens on the first photo there is.
+    chosen_url = next((p["url"] for p in photos if p["value"] == chosen), photos[0]["url"] if photos else "")
+    return render(
+        request,
+        "social/post_layout_popup.html" if popup else "social/post_layout.html",
+        {
+            **social_tabs(request, "calendar"),
+            "submission": submission,
+            "record": record,
+            "photos": photos,
+            "chosen": chosen,
+            "chosen_url": chosen_url,
+            "slide_facts": slide_facts,
+            "box": {"x": box[0], "y": box[1], "size": box[2]} if box else None,
+            "popup": popup,
+            "return_to": return_to,
+            "post_url": post_url,
+            "form_action": reverse("social:layout", kwargs={"pk": pk}),
+            "error": error,
+        },
+    )
+
+
 @require_POST
 @social_manager_required
 def set_time(request: HttpRequest, pk: int) -> HttpResponse:
@@ -579,3 +685,97 @@ def decline_change(request: HttpRequest, pk: int) -> HttpResponse:
     else:
         messages.success(request, "Change declined. The post stays as it was.")
     return _back(request, here)
+
+
+# -- The Newsletter tab ---------------------------------------------------------------------------------
+
+
+def _newsletter_month(request: HttpRequest) -> datetime.date:
+    """``?month=2027-01``, else the month the next newsletter is for: next month once this one's is sent."""
+    from social.models import Newsletter
+
+    raw = request.GET.get("month", "")
+    try:
+        year, month = (int(part) for part in raw.split("-"))
+        return datetime.date(year, month, 1)
+    except ValueError:
+        this = timezone.localdate().replace(day=1)
+        sent = Newsletter.objects.filter(month=this, status=Newsletter.Status.SENT).exists()
+        return (this + datetime.timedelta(days=32)).replace(day=1) if sent else this
+
+
+@social_manager_required
+def newsletter(request: HttpRequest) -> HttpResponse:
+    """The Newsletter tab (Morlock, 2026-12-05): the month's class newsletter as it will arrive, drawn from the
+    month's classes; Send Me a Test, then Send to the List once a test of this exact version went out."""
+    from social.models import Newsletter
+
+    month = _newsletter_month(request)
+    letter, _ = Newsletter.objects.get_or_create(month=month)
+    months = [
+        (month - datetime.timedelta(days=1)).replace(day=1),
+        month,
+        (month + datetime.timedelta(days=32)).replace(day=1),
+    ]
+    return render(
+        request,
+        "social/newsletter.html",
+        {**social_tabs(request, "newsletter"), "letter": letter, "months": months},
+    )
+
+
+def _to_newsletter(letter: Any) -> HttpResponse:
+    return redirect(f"{reverse('social:newsletter')}?month={letter.month:%Y-%m}")
+
+
+@require_POST
+@social_manager_required
+def newsletter_rebuild(request: HttpRequest, pk: int) -> HttpResponse:
+    """Redraw the month's newsletter from its classes now, rather than at the next class change."""
+    from social.models import Newsletter
+    from social.newsletter import build
+
+    letter = get_object_or_404(Newsletter, pk=pk)
+    outcome = build(letter.month.year, letter.month.month)
+    messages.success(
+        request, "Rebuilt from this month's classes." if outcome == "built" else f"Nothing rebuilt: {outcome}."
+    )
+    return _to_newsletter(letter)
+
+
+@require_POST
+@social_manager_required
+def newsletter_test(request: HttpRequest, pk: int) -> HttpResponse:
+    """Send this version to the person asking, through Mailchimp, so they read it on their own phone."""
+    from social.models import Newsletter
+    from social.newsletter import NewsletterError, send_test
+
+    letter = get_object_or_404(Newsletter, pk=pk)
+    member = _member(request)
+    try:
+        send_test(letter, member)
+    except NewsletterError as exc:
+        messages.error(request, str(exc))
+    else:
+        address = member.user.email if member.user is not None else "you"
+        messages.success(
+            request, f"Test sent to {address}. Read it on your phone, in dark mode too, before you send it."
+        )
+    return _to_newsletter(letter)
+
+
+@require_POST
+@social_manager_required
+def newsletter_send(request: HttpRequest, pk: int) -> HttpResponse:
+    """Send the tested version to the whole Mailchimp list. Refused unless a test of exactly it went out."""
+    from social.models import Newsletter
+    from social.newsletter import NewsletterError, send
+
+    letter = get_object_or_404(Newsletter, pk=pk)
+    try:
+        send(letter, _member(request))
+    except NewsletterError as exc:
+        messages.error(request, str(exc))
+    else:
+        messages.success(request, f"The {letter.month:%B} newsletter is on its way to the list.")
+    return _to_newsletter(letter)

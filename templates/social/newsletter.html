@@ -1,0 +1,62 @@
+{% extends "hub/base.html" %}
+{% load static %}
+{% block title %}Social Media: Newsletter{% endblock %}
+{% block extra_head %}
+<link rel="stylesheet" href="{% static 'css/social.css' %}">
+{% endblock %}
+
+{% block content %}
+{% comment %}
+The Newsletter tab (social.team_views.newsletter, Morlock 2026-12-05), for Social Media Managers and admins:
+the month's class newsletter, drawn as pictures from the month's classes (social.newsletter.build) and
+redrawn whenever one of them changes. Send Me a Test mails this version to the person pressing it; Send to
+the List stays off until a test of exactly this version went out (Newsletter.tested_as_built).
+
+Context: letter (social.Newsletter), months ([date] previous, this, next), tab, tabs, instagram_handle.
+{% endcomment %}
+<div class="hub-card">
+    {% include "social/partials/_top.html" with description="The month's class newsletter, built from its classes. Test it on your phone, then send it to the list." new_key="social.newsletter" %}
+
+    <nav class="pl-social-toolbar" aria-label="Month" data-social-newsletter-months>
+        {% for m in months %}
+        <a href="?month={{ m|date:'Y-m' }}" class="pl-social-toolbar__link{% if m == letter.month %} is-current{% endif %}"{% if m == letter.month %} aria-current="page"{% endif %}>{{ m|date:"F Y" }}</a>
+        {% endfor %}
+    </nav>
+
+    <section class="pl-social-panel" data-social-newsletter>
+        <h2 class="pl-social-panel__title">{{ letter.month|date:"F" }} Class Catalog</h2>
+        {% if letter.status == "sent" %}
+        <p class="hub-text-muted" data-social-newsletter-sent>Sent to the list {{ letter.sent_at|date:"M j, g:i A" }}{% if letter.sent_by %} by {{ letter.sent_by.display_name }}{% endif %}.</p>
+        {% elif letter.html %}
+        <p class="hub-text-muted" data-social-newsletter-built>{{ letter.class_count }} class{{ letter.class_count|pluralize:"es" }}, last built {{ letter.built_at|date:"M j, g:i A" }}. It rebuilds itself when a class changes.</p>
+        {% else %}
+        <p class="hub-text-muted" data-social-newsletter-empty>No classes in {{ letter.month|date:"F" }} yet. It builds itself when one is published.</p>
+        {% endif %}
+
+        {% if letter.status != "sent" %}
+        <div class="pl-social-newsletter__actions">
+            <form method="post" action="{% url 'social:newsletter_rebuild' letter.pk %}">{% csrf_token %}
+                <button type="submit" class="pl-btn pl-btn--ghost pl-btn--sm" data-social-newsletter-rebuild>Rebuild Now</button>
+            </form>
+            {% if letter.html %}
+            <form method="post" action="{% url 'social:newsletter_test' letter.pk %}">{% csrf_token %}
+                <button type="submit" class="pl-btn pl-btn--secondary pl-btn--sm" data-social-newsletter-test data-guidance-target="social.newsletter-test">Send Me a Test</button>
+            </form>
+            <form method="post" action="{% url 'social:newsletter_send' letter.pk %}" onsubmit="return confirm('Send the {{ letter.month|date:'F' }} newsletter to everyone on the list? It can\'t be unsent.');">{% csrf_token %}
+                <button type="submit" class="pl-btn pl-btn--primary pl-btn--sm" data-social-newsletter-send data-guidance-target="social.newsletter-send"{% if not letter.tested_as_built %} disabled{% endif %}>Send to the List</button>
+            </form>
+            {% endif %}
+        </div>
+        {% if letter.html and not letter.tested_as_built %}
+        <p class="hub-text-muted" data-social-newsletter-untested>Send to the List opens once you've sent yourself a test of this version{% if letter.tested_at %} (it changed since the last test, {{ letter.tested_at|date:"M j, g:i A" }}){% endif %}.</p>
+        {% elif letter.tested_as_built and letter.status != "sent" %}
+        <p class="hub-text-muted" data-social-newsletter-tested>Test of this version sent {{ letter.tested_at|date:"M j, g:i A" }}{% if letter.tested_by %} to {{ letter.tested_by.display_name }}{% endif %}.</p>
+        {% endif %}
+        {% endif %}
+
+        {% if letter.html %}
+        <iframe class="pl-social-newsletter__preview" title="The {{ letter.month|date:'F' }} newsletter as it will arrive" srcdoc="{{ letter.html }}" loading="lazy" data-social-newsletter-preview data-guidance-target="social.newsletter-preview"></iframe>
+        {% endif %}
+    </section>
+</div>
+{% endblock %}

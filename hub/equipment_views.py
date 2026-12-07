@@ -62,11 +62,11 @@ from hub.views import (
 )
 from membership import equipment as equipment_service
 from core.htmx import wants_fragment
+from billing.models import Credit
 from membership.models import (
     AdminCapability,
     Equipment,
     EquipmentAgreementAcceptance,
-    EquipmentCredit,
     EquipmentError,
     EquipmentQuerySet,
     EquipmentReservation,
@@ -308,9 +308,7 @@ def _schedule_context(
     starts: list[Any] = []
     durations_data: dict[str, list[dict[str, Any]]] = {}
     # The member's hourly credit here (#787); free and donation items show none.
-    credit_minutes = (
-        EquipmentCredit.objects.balance_for(member, equipment) if member is not None and equipment.is_hourly else 0
-    )
+    credit_minutes = Credit.objects.balance_for(member, equipment) if member is not None and equipment.is_hourly else 0
     if selected_day is not None:
         timeline = _day_timeline(equipment, selected_day)
         starts = equipment.free_starts_for_day(selected_day)
@@ -1531,7 +1529,7 @@ def _render_manage(
             if equipment.is_hourly
             else None,
             "credit_form_open": credit_form is not None,
-            "credit_holders": EquipmentCredit.objects.holders(equipment) if equipment.is_hourly else [],
+            "credit_holders": Credit.objects.holders(equipment) if equipment.is_hourly else [],
             # The Reservations tab's late fee card (#456): the rows and where its Waive returns to.
             "manage_late_fees": _manage_late_fees(equipment),
             "manage_late_fees_next": f"{reverse('hub_equipment_manage', args=[equipment.slug])}?tab=reservations",
@@ -1633,7 +1631,7 @@ def hub_equipment_credit_add(request: HttpRequest, slug: str) -> HttpResponse:
         else:
             messages.success(
                 request,
-                f"Gave {credit.member.staff_label} {duration_label(credit.minutes)} of credit. They have been emailed.",
+                f"Gave {form.cleaned_data['member'].staff_label} {duration_label(credit.amount)} of credit. They have been emailed.",
             )
             return redirect(_manage_reservations_tab(equipment))
     return _render_manage(request, equipment, credit_form=form, active_tab="reservations")
@@ -1647,7 +1645,7 @@ def _credit_unused_time(request: HttpRequest, equipment: Equipment, manager: Mem
     reservation = get_object_or_404(
         EquipmentReservation.objects.select_related("member"), pk=int(raw_pk), equipment=equipment
     )
-    left = reservation.duration_minutes - EquipmentCredit.objects.credited_on(reservation)
+    left = reservation.duration_minutes - Credit.objects.credited_on(reservation)
     form = EquipmentCreditUnusedForm(request.POST, limit_minutes=max(left, 0))
     if not form.is_valid():
         messages.error(request, "Pick how many hours to credit, up to what is left on the reservation.")
@@ -1666,7 +1664,7 @@ def _credit_unused_time(request: HttpRequest, equipment: Equipment, manager: Mem
     else:
         messages.success(
             request,
-            f"Credited {_first_name(credit.member)} {duration_label(credit.minutes)}. They have been emailed.",
+            f"Credited {_first_name(reservation.member)} {duration_label(credit.amount)}. They have been emailed.",
         )
     return redirect(next_url)
 

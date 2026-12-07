@@ -54,8 +54,10 @@ def describe_site_settings_automations():
 
         # 2+3. Pause one job (unsaved edit), then Run-now a safe DB-only job: the POST
         # must persist the toggle AND run the job.
-        voting_card = page.locator(".pl-automation-card", has_text="Guild voting reminders")
-        voting_card.locator(".pl-toggle__slider").click()
+        reminders_card = page.locator(".pl-automation-card").filter(
+            has=page.locator(".pl-automation-name", has_text=re.compile(r"^\s*Daily reminders\s*$"))
+        )
+        reminders_card.locator(".pl-toggle__slider").click()
         publish_card = page.locator(".pl-automation-card", has_text="Publish scheduled events")
         publish_card.get_by_role("button", name="Run now").click()
 
@@ -65,11 +67,13 @@ def describe_site_settings_automations():
         expect(publish_card.locator(".hub-pill--ok")).to_be_visible()
 
         # The pause edit survived the Run-now POST — on screen and in the database.
-        voting_card = page.locator(".pl-automation-card", has_text="Guild voting reminders")
-        expect(voting_card).to_contain_text("Paused. Won't run on schedule.")
+        reminders_card = page.locator(".pl-automation-card").filter(
+            has=page.locator(".pl-automation-name", has_text=re.compile(r"^\s*Daily reminders\s*$"))
+        )
+        expect(reminders_card).to_contain_text("Paused. Won't run on schedule.")
         from core.models import ScheduledJobState, ScheduledTaskRun
 
-        assert ScheduledJobState.objects.is_enabled("send_voting_reminders") is False
+        assert ScheduledJobState.objects.is_enabled("send_daily_reminders") is False
         run = ScheduledTaskRun.objects.filter(task_key="publish_due_events").latest("started_at")
         assert run.succeeded
         assert not ScheduledTaskRun.objects.filter(task_key="bill_tabs").exists()

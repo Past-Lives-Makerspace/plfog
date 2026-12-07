@@ -1,0 +1,17 @@
+Hi {{ certificate.recipient_first_name }},
+
+{{ certificate.from_name }} sent you a {{ certificate.amount_display }} Past Lives gift certificate.
+{% if certificate.message %}
+"{{ certificate.message }}"
+{% endif %}
+Your code: {{ certificate.code }}
+
+How to use it:
+1. Sign in to the Past Lives Member Portal, or make a free account.
+2. Open My Tab and enter the code: {{ tab_url }}
+3. Spend it on classes, equipment time or your tab.
+
+It never expires and no fees come off it. Spend it in parts: what is left carries over.
+
+See the classes: {{ classes_url }}
+{% include "membership/emails/_footer.txt" %}

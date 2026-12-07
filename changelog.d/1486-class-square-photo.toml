@@ -1,0 +1,22 @@
+bump = "minor"
+date = "2026-12-05"
+audience = ["admins"]
+title = "Classes post themselves, and each class picks its best square photo"
+changes = [
+  "When a class is published, its Instagram post and its page in the month's catalog are drawn and filed to the Inbox for review, with a suggested day and boost already filled in.",
+  "A cancelled class's post comes down by itself. A post already marked Posted is never changed.",
+  "Edit Layout on a class post picks the class's best square photo and its crop. The post, its catalog page and its flier all use it.",
+  "Suggested posting time is noon every day.",
+]
+feature = "social.team"
+guidance = "shots"
+target = "social.edit-layout"
+
+[[shots]]
+caption = "Open a class post on the Content Calendar and press Edit Layout."
+
+[[shots]]
+caption = "Pick a photo, then drag the square to frame it. The slide beside it shows how the post will look."
+
+[[shots]]
+caption = "Press Save Layout. The post, the class's catalog page and its flier redraw with the new square."

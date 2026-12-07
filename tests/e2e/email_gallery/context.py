@@ -928,6 +928,45 @@ def receipt_context(data: SampleData) -> dict[str, Any]:
     }
 
 
+def _gift_certificate() -> Any:
+    """An issued certificate, unsaved: the two gift emails read only its fields."""
+    from billing.models import GiftCertificate
+
+    return GiftCertificate(
+        amount_cents=5000,
+        recipient_name="Sam Okafor",
+        recipient_email="sam@example.com",
+        message="Happy birthday! Go make something loud.",
+        from_name="Tamsin",
+        buyer_name="Tamsin Lee",
+        buyer_email="tamsin@example.com",
+        code="PL-7KQM-3VXA",
+        issued_at=timezone.now(),
+    )
+
+
+def gift_certificate_context(data: SampleData) -> dict[str, Any]:
+    """Mirrors ``billing.gift_certificates.send_gift_certificate_emails``, the recipient's email."""
+    from billing.gift_certificates import email_context
+
+    certificate = _gift_certificate()
+    return {
+        "subject": f"{certificate.from_name} sent you a {certificate.amount_display} Past Lives gift certificate",
+        "template_context": email_context(certificate),
+    }
+
+
+def gift_certificate_receipt_context(data: SampleData) -> dict[str, Any]:
+    """Mirrors ``billing.gift_certificates.send_gift_certificate_emails``, the buyer's receipt."""
+    from billing.gift_certificates import email_context
+
+    certificate = _gift_certificate()
+    return {
+        "subject": f"Your receipt: {certificate.amount_display} gift certificate for {certificate.recipient_name}",
+        "template_context": email_context(certificate),
+    }
+
+
 def charge_failed_admin_context(data: SampleData) -> dict[str, Any]:
     """Mirrors ``billing.notifications.notify_admin_charge_failed``."""
     from billing.notifications import _member_url

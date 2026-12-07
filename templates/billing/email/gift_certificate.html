@@ -1,0 +1,23 @@
+{% extends "membership/emails/_base.html" %}
+{% block content %}
+<p style="margin: 0 0 8px; font-size: 14px; color: #55697a;">Hi {{ certificate.recipient_first_name }},</p>
+<p style="margin: 0 0 24px; font-size: 18px; font-weight: 700; color: #092E4C;">{{ certificate.from_name }} sent you a Past Lives gift certificate.</p>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin: 0 0 24px; border-radius: 16px; background-color: #092E4C;">
+<tr><td style="padding: 24px; color: #F4EFDD;">
+  <p style="margin: 0; font-size: 11px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; color: #EEB44B;">Gift Certificate</p>
+  <p style="margin: 16px 0 0; font-size: 44px; font-weight: 900; line-height: 1; color: #EEB44B;">{{ certificate.amount_display }}</p>
+  <p style="margin: 8px 0 0; font-size: 15px;">For {{ certificate.recipient_first_name }}, from {{ certificate.from_name }}</p>
+  {% if certificate.message %}<p style="margin: 8px 0 0; font-size: 14px; font-style: italic; color: #d9d3bf;">&ldquo;{{ certificate.message }}&rdquo;</p>{% endif %}
+  <p style="margin: 20px 0 0; font-size: 12px; color: #d9d3bf;">Your code</p>
+  <p style="margin: 4px 0 0; font-family: Menlo, Consolas, monospace; font-size: 22px; font-weight: 700; letter-spacing: 0.14em; color: #F4EFDD;">{{ certificate.code }}</p>
+</td></tr>
+</table>
+<p style="margin: 0 0 8px; font-size: 14px; font-weight: 700; color: #33424f;">How to use it</p>
+<ol style="margin: 0 0 24px; padding-left: 20px; font-size: 14px; color: #33424f; line-height: 1.7;">
+  <li>Sign in to the Past Lives Member Portal, or make a free account.</li>
+  <li>Open My Tab and enter the code.</li>
+  <li>Spend it on classes, equipment time or your tab.</li>
+</ol>
+<p style="margin: 0 0 24px; text-align: center;"><a href="{{ tab_url }}" style="display: inline-block; padding: 12px 24px; border-radius: 8px; background-color: #0d4876; color: #ffffff; font-size: 14px; font-weight: 700; text-decoration: none;">Redeem on My Tab</a></p>
+<p style="margin: 0 0 8px; font-size: 14px; color: #33424f;">It never expires and no fees come off it. Spend it in parts: what is left carries over. <a href="{{ classes_url }}" style="color: #0d4876;">See the classes</a>.</p>
+{% endblock %}

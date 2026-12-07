@@ -1,0 +1,163 @@
+name: Migration merge
+
+# Two pull requests built from the same main can each add the next migration of one app. Both are
+# green alone, both merge, and Render's deploy stops at `migrate` with "Conflicting migrations
+# detected; multiple leaf nodes" while production keeps the old release (#1471, #1481, #1495).
+# The merge queue that caught this is off by Felix's choice (2026-11-26), so this is the net (#1496).
+#
+# On every push to main it loads the migration graph against a throwaway SQLite file. When an app
+# has more than one leaf it writes the merge migration under the house name, ruff formats it, adds
+# an internal fragment, proves `migrate` on an empty database and `makemigrations --check` pass,
+# and opens a pull request for it, unless one is already open for the same leaves. It never
+# merges: a merge deploys and announces, and that is Felix's. The logic and its specs live in
+# .github/scripts/migration_merge.py and tests/scripts/split_graph_merge_spec.py.
+#
+# The pull request is opened with BOT_PAT (PastLivesReviewBot), because a pull request opened with
+# the workflow's own GITHUB_TOKEN starts no other workflow, so its required checks would never
+# run. The bot cannot approve its own pull request, so it opens a draft, labels it no-bot-review
+# and marks it ready; Felix's approval is the one main requires.
+#
+# A conflict or a failed run opens, or comments on, the one `migration-conflict` issue, the way
+# nightly.yml handles `nightly-red`; a clean main closes it.
+#
+# Prove it on a clean main: `gh workflow run migration-merge.yml -f selftest=classes` plants a
+# second leaf in that app of the runner's checkout and runs every step except the push, the pull
+# request and the issue, then checks the merge it wrote and that BOT_PAT can push.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      selftest:
+        description: "App to plant a fake second leaf in; runs everything but the push, the PR and the issue"
+        type: string
+        default: ""
+
+# The newest main is the one that matters; an older run's conflict is still there for the new one.
+concurrency:
+  group: migration-merge
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  merge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      issues: write
+    env:
+      CI: true
+      DJANGO_SECRET_KEY: migration-merge-check
+      DATABASE_URL: sqlite:///migration-check.sqlite3
+      STATE: merge-state.json
+      SELFTEST: ${{ inputs.selftest }}
+      REPO: ${{ github.repository }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Find split migrations and write their merges
+        id: plan
+        run: |
+          python .github/scripts/migration_merge.py plan "$STATE" ${SELFTEST:+--selftest "$SELFTEST"}
+          echo "conflict=$(jq -r '.files | length > 0' "$STATE")" >> "$GITHUB_OUTPUT"
+          echo "branch=$(jq -r .branch "$STATE")" >> "$GITHUB_OUTPUT"
+          { echo "title<<EOF"; jq -r .title "$STATE"; echo "EOF"; } >> "$GITHUB_OUTPUT"
+
+      - name: Format the merges and prove the graph migrates
+        if: steps.plan.outputs.conflict == 'true'
+        env:
+          TITLE: ${{ steps.plan.outputs.title }}
+        run: |
+          jq -r '.files[] | select(contains("/migrations/"))' "$STATE" > merges.txt
+          xargs ruff format < merges.txt
+          xargs ruff format --check < merges.txt
+          python manage.py migrate --noinput > migrate.log 2>&1 || { tail -40 migrate.log; exit 1; }
+          python manage.py makemigrations --check --dry-run
+          MIGRATE_RESULT="exit 0" CHECK_RESULT="No changes detected" \
+            python .github/scripts/migration_merge.py body "$STATE" > pr-body.md
+          python -c 'import sys; sys.path.insert(0, ".github/scripts"); import check_pr_description as c; e = c.description_errors(open("pr-body.md").read()); sys.exit("\n".join(e) if e else 0)'
+          { echo "## $TITLE"; echo; cat pr-body.md; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Selftest checks the outcome and the credential
+        if: env.SELFTEST != ''
+        env:
+          GH_TOKEN: ${{ secrets.BOT_PAT }}
+        run: |
+          jq -e --arg app "$SELFTEST" '.files | map(select(startswith($app + "/migrations/") and endswith("_selftest_branch.py"))) | length == 1' "$STATE" \
+            || { echo "::error::No merge for the planted leaf in $SELFTEST"; exit 1; }
+          jq -e '.files | map(select(startswith("changelog.d/"))) | length == 1' "$STATE" \
+            || { echo "::error::No fragment written"; exit 1; }
+          echo "BOT_PAT classic scopes: $(curl -sI -H "Authorization: token $GH_TOKEN" "https://api.github.com/repos/$REPO" | grep -i '^x-oauth-scopes:' | cut -d' ' -f2- | tr -d '\r')"
+          push=$(gh api "repos/$REPO" --jq .permissions.push)
+          [ "$push" = true ] || { echo "::error::BOT_PAT cannot push to $REPO (permissions.push=$push), so no merge PR could be opened."; exit 1; }
+          echo "Selftest passed: the planted leaf was merged, migrated and checked, and BOT_PAT can push." | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Open the merge pull request
+        id: pr
+        if: steps.plan.outputs.conflict == 'true' && env.SELFTEST == ''
+        env:
+          GH_TOKEN: ${{ secrets.BOT_PAT }}
+          BRANCH: ${{ steps.plan.outputs.branch }}
+          TITLE: ${{ steps.plan.outputs.title }}
+        run: |
+          open=$(gh pr list --repo "$REPO" --head "$BRANCH" --state open --json url --jq '.[0].url // empty')
+          if [ -n "$open" ]; then
+            echo "Already open for these leaves: $open"
+            echo "url=$open" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git config user.name "PastLivesReviewBot"
+          git config user.email "PastLivesReviewBot@users.noreply.github.com"
+          git switch -c "$BRANCH"
+          jq -r '.files[]' "$STATE" | xargs git add --
+          git commit -m "$TITLE" -m "Opened by migration-merge.yml: $RUN_URL"
+          git push --force "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git" "HEAD:refs/heads/${BRANCH}"
+          url=$(gh pr create --repo "$REPO" --base main --head "$BRANCH" --draft --title "$TITLE" --body-file pr-body.md --label no-bot-review)
+          gh pr ready "$url" --repo "$REPO"
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+
+      - name: Open, update or close the migration-conflict issue
+        if: ${{ !cancelled() && env.SELFTEST == '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LABEL: migration-conflict
+          STATUS: ${{ job.status }}
+          CONFLICT: ${{ steps.plan.outputs.conflict }}
+          TITLE: ${{ steps.plan.outputs.title }}
+          PR_URL: ${{ steps.pr.outputs.url }}
+        run: |
+          gh label create "$LABEL" --repo "$REPO" --force --color B60205 \
+            --description "Main's migration graph has split and deploys fail (migration-merge.yml)"
+          open=$(gh issue list --repo "$REPO" --label "$LABEL" --state open --limit 1 --json number --jq '.[0].number // empty')
+          if [ "$STATUS" = success ] && [ "$CONFLICT" != true ]; then
+            if [ -n "$open" ]; then
+              gh issue close "$open" --repo "$REPO" --comment "Main's migration graph has one leaf per app again: $RUN_URL"
+            fi
+            exit 0
+          fi
+          if [ "$STATUS" = success ]; then
+            note="Main's migrations have split, so every Render deploy fails at migrate until the merge lands. Merge PR: $PR_URL ($TITLE). Run: $RUN_URL"
+          else
+            note="migration-merge.yml failed, so a split in main's migrations may have no merge PR. Run: $RUN_URL"
+          fi
+          if [ -n "$open" ]; then
+            gh issue comment "$open" --repo "$REPO" --body "$note"
+          else
+            gh issue create --repo "$REPO" --title "Main's migrations have split; deploys fail until the merge lands" --label "$LABEL" --body "$note"
+          fi

@@ -531,6 +531,8 @@ EQUIPMENT_RESERVATION_MESSAGE_TO_MANAGERS = (
 EQUIPMENT_CREDIT_GRANTED = "equipment.credit_granted"  # a manager gave you hourly credit on an item (#787)
 BILLING_LATE_FEE_PAID = "billing.late_fee_paid"  # the receipt for a paid late cancellation fee
 BILLING_LATE_FEE_WAIVED = "billing.late_fee_waived"  # an unpaid late cancellation fee was forgiven
+BILLING_GIFT_CERTIFICATE = "billing.gift_certificate"  # someone bought you a gift certificate: the code (#1490)
+BILLING_GIFT_CERTIFICATE_RECEIPT = "billing.gift_certificate_receipt"  # the buyer's receipt for one (#1490)
 BILLING_ORIENTATION_BILL = "billing.orientation_bill"  # an orientor billed you for an orientation you took (#1111)
 BILLING_ORIENTATION_BILL_REMINDER = "billing.orientation_bill_reminder"  # your orientation bill is still unpaid (#1120)
 BILLING_ORIENTATION_BILL_UNPAID = "billing.orientation_bill_unpaid"  # a bill you sent is unpaid at 30 days (#1120)
@@ -1227,6 +1229,27 @@ _NEW_EVENTS: list[EventType] = [
         category="Billing",
         recipient=Recipients.SINGLE_USER,
         channels=(_IN_APP_ON, _EMAIL_FORCED),
+        activity_kind=None,
+    ),
+    # The gift certificate (#1490 part 2): the recipient's code and the buyer's receipt. Both go
+    # only through ``email_to`` to an address that may have no account, so they declare no
+    # channel and stay off the settings matrix, like the Eventbrite finish link.
+    EventType(
+        key=BILLING_GIFT_CERTIFICATE,
+        label="Gift certificate",
+        description="Someone bought you a Past Lives gift certificate: its amount, their message and the code.",
+        category="Billing",
+        recipient=Recipients.REGISTRANT,
+        channels=(),
+        activity_kind=None,
+    ),
+    EventType(
+        key=BILLING_GIFT_CERTIFICATE_RECEIPT,
+        label="Gift certificate receipt",
+        description="The buyer's receipt for a gift certificate, with its code.",
+        category="Billing",
+        recipient=Recipients.REGISTRANT,
+        channels=(),
         activity_kind=None,
     ),
     # billing.orientation_bill — an orientor recorded an orientation the member already took and

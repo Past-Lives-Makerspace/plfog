@@ -280,3 +280,29 @@ class MonthlyBudgetForm(forms.Form):
     def cents(self) -> int:
         """The budget in cents; call after ``is_valid()``."""
         return int(self.cleaned_data["monthly_budget"] * 100)
+
+
+class SquarePhotoForm(forms.Form):
+    """A class's best square photo (Morlock, 2026-12-05): which photo, and the square the cropper drew on it.
+
+    ``photo`` is ``"banner"`` or a gallery photo's id; the square is in that photo's own pixels, as
+    ``static/js/square_cropper.js`` writes it. Whether it fits is :meth:`ClassRecord.set_square_photo`'s call.
+    """
+
+    BANNER = "banner"
+
+    photo = forms.CharField()
+    x = forms.IntegerField(min_value=0)
+    y = forms.IntegerField(min_value=0)
+    size = forms.IntegerField(min_value=1)
+
+    def __init__(self, *args: Any, choices: list[int], **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.allowed = {self.BANNER, *(str(pk) for pk in choices)}
+
+    def clean_photo(self) -> int | None:
+        """The chosen gallery photo's id, or None for the banner."""
+        value = self.cleaned_data["photo"]
+        if value not in self.allowed:
+            raise forms.ValidationError("Pick one of this class's photos.")
+        return None if value == self.BANNER else int(value)

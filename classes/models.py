@@ -64,11 +64,20 @@ if TYPE_CHECKING:
     from django.core.files.uploadedfile import UploadedFile
 
     from billing.models import PaymentRefund
-    from core.integrations.eventbrite import ListingCheck, ListingSchedule
+    from core.integrations.eventbrite import ListingCheck, ListingInsight, ListingSchedule
     from core.models import SiteActivity
     from membership.models import Guild, Member
 
 logger = logging.getLogger(__name__)
+
+# The daily Eventbrite listing check (#1438) stops reading a listing Eventbrite canceled or deleted,
+# and a class whose last session ended more than a week ago. Completed and ended are left to the
+# session cutoff: a class that gets new dates goes live on Eventbrite again and must be read again.
+EVENTBRITE_FINISHED_STATUSES = (
+    eventbrite_choices.EventbriteEventStatus.CANCELED,
+    eventbrite_choices.EventbriteEventStatus.DELETED,
+)
+EVENTBRITE_CHECK_AFTER_LAST_SESSION = timedelta(days=7)
 
 DEFAULT_LIABILITY_TEXT = """ASSUMPTION OF RISK AND WAIVER OF LIABILITY
 
@@ -369,6 +378,25 @@ class ClassRecord(models.Model):
         default="",
         help_text="What search results and link previews show under the title. Blank uses the generated one.",
     )
+    # The class's best square photo (Morlock, 2026-12-05): which photo and the square cut from it, used by
+    # its Instagram post, its page in the monthly catalog and its flier. The photo itself is never changed.
+    square_photo = models.ForeignKey(
+        "ClassImage",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+        help_text="The gallery photo the square is cut from. Blank uses the newest run's banner photo.",
+    )
+    square_crop_x = models.PositiveIntegerField(
+        null=True, blank=True, help_text="Left edge of the square, in the photo's own pixels. Blank: no square chosen."
+    )
+    square_crop_y = models.PositiveIntegerField(
+        null=True, blank=True, help_text="Top edge of the square, in the photo's own pixels. Blank: no square chosen."
+    )
+    square_crop_size = models.PositiveIntegerField(
+        null=True, blank=True, help_text="Side of the square, in the photo's own pixels. Blank: no square chosen."
+    )
     created_at = models.DateTimeField(auto_now_add=True, help_text="When this class record was created.")
     updated_at = models.DateTimeField(auto_now=True, help_text="When this class record last changed.")
 
@@ -394,6 +422,49 @@ class ClassRecord(models.Model):
         type(self).objects.filter(pk=self.pk).update(**cleaned, updated_at=timezone.now())
         for field, value in cleaned.items():
             setattr(self, field, value)
+
+    # -- The best square photo (Morlock, 2026-12-05) ----------------------------------------------------
+
+    def square_banner_run(self) -> "ClassOffering | None":
+        """The run whose banner photo stands in when no gallery photo is chosen: the newest run with one."""
+        return self.runs.exclude(image="").order_by("-pk").first()
+
+    def square_photo_choices(self) -> "list[ClassImage]":
+        """Every gallery photo of every run of this class, the order the class page shows them in."""
+        return list(
+            ClassImage.objects.filter(class_offering__class_record=self).order_by(
+                "class_offering_id", "sort_order", "created_at"
+            )
+        )
+
+    @property
+    def square_box(self) -> tuple[int, int, int] | None:
+        """The chosen square as (left, top, side) in the photo's own pixels, or None when none is set."""
+        if self.square_crop_x is None or self.square_crop_y is None or not self.square_crop_size:
+            return None
+        return self.square_crop_x, self.square_crop_y, self.square_crop_size
+
+    def set_square_photo(self, image: "ClassImage | None", x: int, y: int, size: int) -> None:
+        """Choose the photo (``None`` for the banner) and the square cut from it, then save.
+
+        The square is held to the photo as it displays (its EXIF turn applied), which is how the
+        browser showed it to whoever drew the box.
+
+        Raises:
+            ValueError: The photo belongs to another class, there is no banner to cut from, or the
+                square does not fit inside the photo.
+        """
+        if image is not None and image.class_offering.class_record_id != self.pk:
+            raise ValueError("That photo belongs to another class.")
+        source = image.image if image is not None else getattr(self.square_banner_run(), "image", None)
+        if not source:
+            raise ValueError("This class has no photo to cut a square from.")
+        width, height = oriented_size(source)
+        if size < 1 or x < 0 or y < 0 or x + size > width or y + size > height:
+            raise ValueError(f"The square has to sit inside the photo ({width} × {height}).")
+        self.square_photo = image
+        self.square_crop_x, self.square_crop_y, self.square_crop_size = x, y, size
+        self.save(update_fields=["square_photo", "square_crop_x", "square_crop_y", "square_crop_size", "updated_at"])
 
     @property
     def public_path(self) -> str:
@@ -724,6 +795,22 @@ class ClassOfferingQuerySet(models.QuerySet["ClassOffering"]):
                 ClassOffering.EventbriteSyncState.PENDING,
                 ClassOffering.EventbriteSyncState.FAILED,
             ]
+        )
+
+    def eventbrite_listings_to_check(self, now: datetime | None = None) -> "ClassOfferingQuerySet":
+        """Classes with an event on Eventbrite still worth reading: what the daily check covers (#1438).
+
+        Leaves out a listing plfog ended, one Eventbrite last read as canceled or deleted
+        (:data:`EVENTBRITE_FINISHED_STATUSES`), and a class whose last session
+        ended more than :data:`EVENTBRITE_CHECK_AFTER_LAST_SESSION` ago. A class with no session yet stays in.
+        """
+        cutoff = (now or timezone.now()) - EVENTBRITE_CHECK_AFTER_LAST_SESSION
+        return (
+            self.exclude(eventbrite_event_id="")
+            .exclude(eventbrite_sync_state=ClassOffering.EventbriteSyncState.ENDED)
+            .exclude(eventbrite_status__in=EVENTBRITE_FINISHED_STATUSES)
+            .annotate(eventbrite_last_session_ends_at=Max("sessions__ends_at"))
+            .filter(Q(eventbrite_last_session_ends_at__isnull=True) | Q(eventbrite_last_session_ends_at__gte=cutoff))
         )
 
     def mark_eventbrite_gallery_changed(self) -> int:
@@ -1272,6 +1359,22 @@ READINESS_MIN_DESCRIPTION_CHARS = 40
 READINESS_DESCRIPTION_HINT = f"Write at least {READINESS_MIN_DESCRIPTION_CHARS} characters about the class."
 
 
+def oriented_size(photo: ImageFieldFile) -> tuple[int, int]:
+    """(width, height) of a stored photo as it displays: its EXIF turn applied, as a browser shows it.
+
+    Raises:
+        ValueError: The file cannot be read as an image.
+    """
+    from PIL import Image, ImageOps
+
+    try:
+        with photo.open("rb") as handle, Image.open(handle) as image:
+            shown = ImageOps.exif_transpose(image)
+            return shown.width, shown.height
+    except (OSError, UnidentifiedImageError) as error:
+        raise ValueError("The photo could not be read.") from error
+
+
 def description_length(text: str) -> int:
     """How many characters a description counts for: what a member reads on the class page.
 
@@ -1466,6 +1569,9 @@ class ClassOffering(HeroCropMixin, models.Model):
     EventbriteFeePayer: ClassVar[type[eventbrite_choices.EventbriteFeePayer]] = eventbrite_choices.EventbriteFeePayer
     EventbriteSyncState: ClassVar[type[eventbrite_choices.EventbriteSyncState]] = eventbrite_choices.EventbriteSyncState
     EventbriteStage: ClassVar[type[eventbrite_choices.EventbriteStage]] = eventbrite_choices.EventbriteStage
+    EventbriteEventStatus: ClassVar[type[eventbrite_choices.EventbriteEventStatus]] = (
+        eventbrite_choices.EventbriteEventStatus
+    )
 
     title = models.CharField(max_length=255, help_text="Public class title.")
     # db_default as well as default: the migration applies while the previous release still
@@ -2051,6 +2157,52 @@ class ClassOffering(HeroCropMixin, models.Model):
         db_default=None,
         verbose_name="Agreed to Eventbrite's rules on",
         help_text="When Eventbrite's selling rules were agreed to for this class. Blank until they are.",
+    )
+
+    # What Eventbrite itself says of the listing (#1438), read once a day by check_eventbrite_listings.
+    # Counts only: no buyer's name or email. Each column has a db_default (STANDARDS.md section 10).
+    eventbrite_status = models.CharField(
+        max_length=20,
+        choices=eventbrite_choices.EventbriteEventStatus.choices,
+        blank=True,
+        default="",
+        db_default="",
+        verbose_name="Eventbrite status",
+        help_text="The listing's status on Eventbrite when last checked: live, draft, ended and so on. Blank until checked.",
+    )
+    eventbrite_checked_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        default=None,
+        db_default=None,
+        verbose_name="Last checked on Eventbrite",
+        help_text="When plfog last read this listing's status and orders from Eventbrite.",
+    )
+    eventbrite_placed_orders = models.PositiveIntegerField(
+        default=0,
+        db_default=0,
+        verbose_name="Placed orders",
+        help_text="Orders finished on Eventbrite (its active orders) when last checked.",
+    )
+    eventbrite_attendees = models.PositiveIntegerField(
+        default=0,
+        db_default=0,
+        verbose_name="Attendees",
+        help_text="Tickets in placed Eventbrite orders, less refunded and cancelled ones, when last checked.",
+    )
+    eventbrite_cancelled_orders = models.PositiveIntegerField(
+        default=0,
+        db_default=0,
+        verbose_name="Refunded or cancelled",
+        help_text="Eventbrite orders refunded or cancelled (its inactive orders) when last checked.",
+    )
+    eventbrite_newest_order_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        default=None,
+        db_default=None,
+        verbose_name="Newest order",
+        help_text="When the newest placed Eventbrite order was made. Blank when there is none.",
     )
 
     # A class leaves its space open unless the instructor says otherwise (#512 part 4).
@@ -3399,9 +3551,14 @@ class ClassOffering(HeroCropMixin, models.Model):
     @property
     def eventbrite_event_url(self) -> str:
         """The public Eventbrite page while the class is listed there, else ``""``."""
-        if self.eventbrite_sync_state != self.EventbriteSyncState.LISTED or not self.eventbrite_event_id:
+        if self.eventbrite_sync_state != self.EventbriteSyncState.LISTED:
             return ""
-        return f"https://www.eventbrite.com/e/{self.eventbrite_event_id}"
+        return self.eventbrite_listing_url
+
+    @property
+    def eventbrite_listing_url(self) -> str:
+        """The event's page on Eventbrite whatever plfog's sync says, else ``""`` with no event (#1438)."""
+        return f"https://www.eventbrite.com/e/{self.eventbrite_event_id}" if self.eventbrite_event_id else ""
 
     # --- Eventbrite listing source ----------------------------------------------------------
     # What core.integrations.eventbrite reads of a class (its ListingSource protocol), each a thin
@@ -3525,6 +3682,56 @@ class ClassOffering(HeroCropMixin, models.Model):
         if self.eventbrite_sync_state == state.FAILED:
             return stage.FAILED
         return stage.QUEUED
+
+    @property
+    def eventbrite_listing_down(self) -> bool:
+        """plfog published this listing and Eventbrite now reads it as a draft or deleted: unpublished, taken down or deleted outside plfog."""
+        return self.eventbrite_published and self.eventbrite_status in (
+            self.EventbriteEventStatus.DRAFT,
+            self.EventbriteEventStatus.DELETED,
+        )
+
+    @property
+    def eventbrite_status_label(self) -> str:
+        """Eventbrite's status in a word for the tab; a status Eventbrite adds later reads as sent."""
+        status = self.eventbrite_status
+        return str(self.EventbriteEventStatus(status).label) if status in self.EventbriteEventStatus.values else status
+
+    def record_eventbrite_insight(self, insight: "ListingInsight") -> bool:
+        """Store what Eventbrite says of the listing today (#1438), alerting the Webmasters on a new takedown or deletion.
+
+        The alert goes before the save: a listing plfog published that newly reads as a draft, or
+        as deleted, alerts once per change of status, and a failed alert leaves the old status, so
+        the next read tries again.
+        Writes only these columns through a queryset update, so no save hook, signal or
+        ``updated_at`` stamp runs for a read that changed nothing in the class itself.
+
+        Returns:
+            Whether this read found the listing newly down and alerted.
+        """
+        from classes.emails import send_eventbrite_listing_down_alert
+
+        previous = self.eventbrite_status
+        self.eventbrite_status = insight.status
+        if insight.status != self.EventbriteEventStatus.DELETED:
+            # A deleted event has no orders to read; the class keeps the counts it last read.
+            self.eventbrite_placed_orders = insight.placed_orders
+            self.eventbrite_attendees = insight.attendees
+            self.eventbrite_cancelled_orders = insight.cancelled_orders
+            self.eventbrite_newest_order_at = insight.newest_order_at
+        self.eventbrite_checked_at = timezone.now()
+        went_down = self.eventbrite_listing_down and insight.status != previous
+        if went_down:
+            send_eventbrite_listing_down_alert(self)
+        type(self).objects.filter(pk=self.pk).update(
+            eventbrite_status=self.eventbrite_status,
+            eventbrite_placed_orders=self.eventbrite_placed_orders,
+            eventbrite_attendees=self.eventbrite_attendees,
+            eventbrite_cancelled_orders=self.eventbrite_cancelled_orders,
+            eventbrite_newest_order_at=self.eventbrite_newest_order_at,
+            eventbrite_checked_at=self.eventbrite_checked_at,
+        )
+        return went_down
 
     @property
     def holds_eventbrite_orders(self) -> bool:

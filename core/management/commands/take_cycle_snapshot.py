@@ -1,22 +1,12 @@
-"""Auto-take the month-end funding snapshot once per cycle, then make its results draft.
+"""Auto-take the month-end funding snapshot once per cycle (monthly, on the 1st).
 
-Runs on the 15-minute cron (always-run list), in two phases.
+Once the calendar rolls into a new month it captures the cycle that just closed. It sends
+members nothing: taking the snapshot pings admins (``voting.results_ready``), and
+:meth:`membership.models.FundingSnapshot.take` makes its "<cycle> Voting Results" draft on the
+Announcements page, as it does for a snapshot an admin takes by hand. An admin checks the draft
+and sends it through the composer.
 
-**Phase 1, the snapshot.** Once the calendar rolls into a new month it captures the
-cycle that just closed. It sends members nothing: taking the snapshot pings admins
-(``voting.results_ready``).
-
-**Phase 2, the results draft.** On every tick, whether or not phase 1 ran, the newest
-snapshot gets its "<cycle> Voting Results" draft on the Announcements page, once
-(:meth:`membership.models.FundingSnapshot.make_newest_results_draft`). It runs even when
-the auto snapshot is switched off or the month's slot is already claimed, because a
-snapshot an admin took by hand deserves its draft too; the phase order means the first
-tick of a month takes the snapshot and makes its draft in the same run. An admin checks
-the draft and sends it through the composer. Sending here would give members the old
-results email first and the admin's announcement second. A failure making the draft is
-not caught, so the run fails red in Scheduled Jobs.
-
-Idempotency is layered, modeled on ``send_lease_expiry_reminders``:
+Idempotency is layered:
 
 1. A once-per-cycle :class:`core.models.EventDelivery` slot
    (``voting.auto_snapshot`` / ``cycle`` / ``system`` / ``voting_close:YYYY-MM``)
@@ -49,13 +39,11 @@ from membership.voting import close_period, closed_cycle_end, previous_cycle_lab
 
 class Command(BaseCommand):
     help = (
-        "Auto-take the month-end funding snapshot once per cycle, then make the newest snapshot's "
-        "results draft once. Safe to run every 15 minutes."
+        "Auto-take the month-end funding snapshot once per cycle, with its results draft. Safe to run more than once."
     )
 
     def handle(self, *args: Any, **options: Any) -> None:
         self._take_snapshot()
-        self._make_results_draft()
 
     def _take_snapshot(self) -> None:
         """Phase 1: take the just-closed cycle's snapshot, once, when the auto snapshot is on."""
@@ -91,9 +79,3 @@ class Command(BaseCommand):
             self.stdout.write("No votes — nothing to snapshot.")
         else:
             self.stdout.write(self.style.SUCCESS(f"Auto-took snapshot '{label}'."))
-
-    def _make_results_draft(self) -> None:
-        """Phase 2: make the newest snapshot's results draft, once; runs on every tick."""
-        draft = FundingSnapshot.make_newest_results_draft()
-        if draft is not None:
-            self.stdout.write(self.style.SUCCESS(f"Made the '{draft.title}' draft on the Announcements page."))

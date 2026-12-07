@@ -110,20 +110,10 @@ def describe_replan():
 
 
 def describe_best_post_time():
-    @pytest.mark.parametrize(
-        ("day", "hour"),
-        [
-            (D(2027, 1, 4), 19),
-            (D(2027, 1, 5), 17),
-            (D(2027, 1, 6), 12),
-            (D(2027, 1, 7), 9),
-            (D(2027, 1, 8), 21),
-            (D(2027, 1, 9), 21),
-            (D(2027, 1, 10), 21),
-        ],
-    )
-    def it_gives_each_weekday_its_researched_hour(day, hour):
-        assert schedule.best_post_time(day) == datetime.time(hour, 0)
+    @pytest.mark.parametrize("day", [D(2027, 1, 4) + datetime.timedelta(days=n) for n in range(7)])
+    def it_posts_at_noon_every_weekday_where_our_followers_peak(day):
+        """Our own Instagram Insights (Morlock, 2026-12-05): the 12 PM block leads on every weekday."""
+        assert schedule.best_post_time(day) == datetime.time(12, 0)
 
 
 def describe_boost_spend_in_month():

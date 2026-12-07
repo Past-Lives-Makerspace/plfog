@@ -1,6 +1,6 @@
 """Generalized scheduled-event walker (design §2.5 / §2.6).
 
-The proven ``send_due_class_reminders`` shape — *walk a set of candidates, fire the
+The proven class reminder shape — *walk a set of candidates, fire the
 ones whose anchor ± offset just crossed the tick window, dedupe so a re-run is
 safe* — is generalized here so EVERY scheduled event rides one path:
 
@@ -21,15 +21,16 @@ onto ``EventDelivery``'s ``period`` bucket (the class reminder uses
 ``reg:<pk>:reminder:<session_pk>``; a future orientation 48h reminder uses
 ``booking:<pk>:reminder_48h`` — both one-shot via a stable ``period``).
 
-The cron (``run_scheduled_tasks``) calls :func:`run_sources` with the registered
-sources; Phase 6 (voting 48h) adds its source(s) here with zero changes to the
-walker. :func:`flush_digests` is what the ``send_staff_digests`` job calls each tick —
+The reminders ride :func:`run_daily`: the ``send_daily_reminders`` job asks each source
+once a day for what falls due before the next morning run and sends it all then. Only the
+event "starting now" ping still uses the 15 minute :func:`run_sources` walk. :func:`flush_digests` is what the ``send_staff_digests`` job calls each tick —
 it sends the 8 AM Pacific staff digest of the buffered ``PENDING`` rows via
 :meth:`core.events.channels.DigestAdapter.flush_due`.
 """
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -47,6 +48,8 @@ if TYPE_CHECKING:
     from core.events.channels import Message
     from core.events.emit import EmitResult
     from core.events.registry import Channel
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -80,6 +83,11 @@ class ScheduledOccurrence:
     attachments: dict[Channel, list[Attachment]] | None = None
     email_to: str | list[str] | None = None
     discord_mention: str = ""
+
+    @property
+    def fire_at(self) -> datetime:
+        """When this occurrence is due: ``anchor + offset``."""
+        return self.anchor + self.offset
 
     def is_due(self, *, now: datetime | None = None, window: timedelta = DEFAULT_WINDOW) -> bool:
         """Whether this occurrence's fire time lands in the current tick window."""
@@ -120,7 +128,7 @@ def run_due(
 
     "Delivered" counts an occurrence whose ``emit`` produced at least one fresh
     delivery (not a deduped no-op) — so a re-run within the same window reports 0,
-    matching the old ``send_due_class_reminders`` return contract. Each occurrence
+    as the old class reminder driver returned. Each occurrence
     fires in isolation: one failing emit must not abort the rest of the tick.
     """
     fired = 0
@@ -153,6 +161,39 @@ def run_sources(
     fired = 0
     for source in sources:
         fired += run_due(source(current), now=current, window=window)
+    return fired
+
+
+def run_daily(
+    sources: Iterable[Callable[[datetime, datetime], Iterable[ScheduledOccurrence]]],
+    *,
+    now: datetime | None = None,
+) -> int:
+    """Send everything due by the end of today's batch (:func:`core.events.scheduling.daily_batch`); return the count.
+
+    Each source is asked once for its occurrences up to ``end``. One is sent when its time falls
+    before ``end`` and the thing it reminds about is still ahead: early on the morning run before
+    it is due, or, when its time passed before anyone could send it (a signup after the morning
+    run, a failed run), on the next run, still before its event. Never after the event, and the
+    ledger never sends one twice. A source that raises does not stop the others; the first error
+    is raised once they have all run, so the job's run shows it.
+    """
+    from django.utils import timezone
+
+    current = now or timezone.now()
+    start, end = scheduling.daily_batch(current)
+    fired = 0
+    errors: list[Exception] = []
+    for source in sources:
+        try:
+            for occurrence in source(start, end):
+                if occurrence.fire_at < end and occurrence.anchor > current and occurrence.fire().delivery_count:
+                    fired += 1
+        except Exception as error:
+            logger.exception("The daily reminder source %s failed", getattr(source, "__name__", source))
+            errors.append(error)
+    if errors:
+        raise errors[0]
     return fired
 
 

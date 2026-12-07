@@ -20,9 +20,9 @@ from django.db.models import QuerySet
 from django.utils import timezone
 
 from billing.models import TabEntry
+from billing.models import Credit
 from membership.models import (
     Equipment,
-    EquipmentCredit,
     EquipmentError,
     EquipmentReservation,
     Member,
@@ -65,7 +65,7 @@ def _booking(item: Equipment, member: Member, **kwargs: Any) -> EquipmentReserva
 
 
 def _credit_lines(member: Member, item: Equipment) -> list[tuple[str, int]]:
-    return list(EquipmentCredit.objects.filter(member=member, equipment=item).values_list("kind", "minutes"))
+    return list(Credit.objects.filter(member=member, equipment=item).values_list("kind", "amount"))
 
 
 def describe_start_session():
@@ -83,7 +83,7 @@ def describe_start_session():
         assert booking.session_started_at == _at(9, 5)
         # Starting never touches the booking's time or the ledger.
         assert (booking.starts_at, booking.ends_at) == (_at(9), _at(16))
-        assert not EquipmentCredit.objects.exists()
+        assert not Credit.objects.exists()
 
     def it_keeps_the_first_time_when_a_second_tap_loses_the_race(monkeypatch: pytest.MonkeyPatch):
         item = _kiln()
@@ -164,8 +164,8 @@ def describe_stop_session():
         booking.refresh_from_db()
         assert (booking.session_started_at, booking.session_stopped_at) == (_at(9, 5), _at(10, 20))
         assert booking.ends_at == _at(10)
-        assert _credit_lines(member, item) == [(EquipmentCredit.Kind.ENDED_EARLY, 360)]
-        assert EquipmentCredit.objects.get().reservation_id == booking.pk
+        assert _credit_lines(member, item) == [(Credit.Kind.ENDED_EARLY, 360)]
+        assert Credit.objects.get().reservation_id == booking.pk
         # No fee, no refund, no email, and nothing on My Tab.
         assert booking.status == EquipmentReservation.Status.CONFIRMED
         assert booking.amount_paid_cents == 17500
@@ -228,19 +228,24 @@ def describe_stop_session():
         booking.refresh_from_db()
         assert booking.session_stopped_at == _at(15, 40)
         assert booking.ends_at == _at(16)
-        assert not EquipmentCredit.objects.exists()
+        assert not Credit.objects.exists()
 
     def it_records_the_stop_and_credits_nothing_once_a_manager_credited_unused_time():
         item = _kiln()
         member = _member()
         booking = _booking(item, member)
         booking.start_session(member, now=_at(9))
-        EquipmentCredit.objects.create(
-            equipment=item, member=member, minutes=60, kind=EquipmentCredit.Kind.UNUSED, reservation=booking
+        Credit.objects.create(
+            unit=Credit.Unit.HOURS,
+            equipment=item,
+            member=member,
+            amount=60,
+            kind=Credit.Kind.UNUSED,
+            reservation=booking,
         )
         result = booking.stop_session(member, now=_at(11))
         assert (result.minutes, result.note) == (0, "Unused time on this reservation was already credited.")
-        assert _credit_lines(member, item) == [(EquipmentCredit.Kind.UNUSED, 60)]
+        assert _credit_lines(member, item) == [(Credit.Kind.UNUSED, 60)]
 
     def it_does_not_credit_twice_on_a_second_stop():
         item = _kiln()
@@ -254,7 +259,7 @@ def describe_stop_session():
 
         assert again == SessionStop(stopped_at=_at(10, 20), minutes=0, note="", already_stopped=True)
         assert stale.already_stopped
-        assert _credit_lines(member, item) == [(EquipmentCredit.Kind.ENDED_EARLY, 360)]
+        assert _credit_lines(member, item) == [(Credit.Kind.ENDED_EARLY, 360)]
 
     @pytest.mark.parametrize(
         ("setup", "message"),
@@ -290,7 +295,7 @@ def describe_stop_session():
         booking.refresh_from_db()
         assert booking.session_stopped_at is None
         assert booking.ends_at == _at(16)
-        assert not EquipmentCredit.objects.exists()
+        assert not Credit.objects.exists()
 
 
 def describe_the_shown_stop_time():
@@ -319,7 +324,7 @@ def describe_the_shown_stop_time():
         booking.refresh_from_db()
         assert booking.session_stopped_at is None
         assert not TabEntry.objects.exists()
-        assert not EquipmentCredit.objects.exists()
+        assert not Credit.objects.exists()
 
     def it_reads_the_stop_session_time_once_stopped():
         item = _kiln()
@@ -410,7 +415,7 @@ def describe_fix_round():
             booking.end_early(member, now=_at(10, 20))
         booking.refresh_from_db()
         assert booking.ends_at == _at(16)
-        assert not EquipmentCredit.objects.exists()
+        assert not Credit.objects.exists()
 
     def it_still_stops_a_started_session_after_the_switch_goes_off():
         item = _kiln()
@@ -421,7 +426,7 @@ def describe_fix_round():
         fresh = EquipmentReservation.objects.select_related("equipment").get(pk=booking.pk)
         assert fresh.can_stop_session(member, now=_at(10, 20))
         assert booking.stop_session(member, now=_at(10, 20)).minutes == 360
-        assert _credit_lines(member, item) == [(EquipmentCredit.Kind.ENDED_EARLY, 360)]
+        assert _credit_lines(member, item) == [(Credit.Kind.ENDED_EARLY, 360)]
 
     def it_still_refuses_a_start_or_a_stranger_once_the_switch_is_off():
         item = _kiln()

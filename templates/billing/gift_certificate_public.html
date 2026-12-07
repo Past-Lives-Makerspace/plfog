@@ -1,0 +1,10 @@
+{% extends "classes/base_public.html" %}
+{% load static %}
+{% block title %}Buy a Gift Certificate{% endblock %}
+{% block meta_description %}Give a Past Lives Makerspace gift certificate: good on classes, equipment time and a member's tab, and it never expires.{% endblock %}
+{% block classes_extra_head %}<link rel="stylesheet" href="{% static 'css/credit.css' %}">{% endblock %}
+{% block portal_content %}
+<div class="cp-container pl-credit pl-gift-public">
+  {% include "billing/partials/_gift_certificate_form.html" with public=True %}
+</div>
+{% endblock %}

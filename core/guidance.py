@@ -125,6 +125,7 @@ PAGE_NAMES = {
     "social:inbox": "Social Media › Inbox",
     "social:settings": "Social Media › Settings",
     "sell:pieces": "Sell Your Work",
+    "social:newsletter": "Social Media › Newsletter",
     "tours:calendar": "Tours › Calendar",
     "tours:give": "Give Tours",
     "tours:past": "Tours › Past",
@@ -1071,6 +1072,20 @@ _GUIDANCE_LIST = (
             "Press Sell Your Work in the sidebar, then New Piece.",
             "Add one or more photos (the first is the cover), a title, a short description, a price of at least $1 and how many you have. Add any members who made it with you.",
             "Press Save. Your piece is listed with its status. Use the ... menu to edit it, or hide it and relist it later.",
+        ),
+    ),
+    Guidance(
+        key="social.newsletter",
+        audiences=("members", "admins"),
+        requires="social-manager",
+        keywords=("newsletter", "mailchimp", "class catalog email", "monthly email", "send test"),
+        summary="The month's class newsletter, built from its classes: test it on your phone, then send it to the list.",
+        title="Monthly Class Newsletter",
+        url_name="social:newsletter",
+        steps=(
+            "Press Social Media in the sidebar, then Newsletter. The month's newsletter shows as it will arrive, rebuilt whenever a class changes.",
+            "Press Send Me a Test and read it on your phone, in dark mode too.",
+            "Press Send to the List. It opens only once a test of that exact version has gone out.",
         ),
     ),
     Guidance(

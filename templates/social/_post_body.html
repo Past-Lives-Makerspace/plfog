@@ -85,6 +85,7 @@ calendar page it was opened from. Context as social/post.html, plus popup, retur
                 {% if can_zip %}
                 <a href="{% url 'social:download_all' submission.pk %}" class="pl-btn pl-btn--secondary" hx-boost="false" data-pl-download data-social-download-all>Download All</a>
                 {% endif %}
+                {% if layout_url %}<a href="{{ layout_url }}" class="pl-btn pl-btn--secondary" data-social-edit-layout{% if popup %} data-social-cal-open{% endif %} data-guidance-target="social.edit-layout">Edit Layout</a>{% endif %}
                 <button type="button" class="pl-btn pl-btn--secondary" @click="$refs.text.select(); window.isSecureContext && navigator.clipboard ? navigator.clipboard.writeText($refs.text.value) : document.execCommand('copy'); copied = true" x-text="copied ? 'Copied!' : 'Copy Caption'" data-social-copy-button>Copy Caption</button>
                 {% if share %}
                 <button type="button" class="pl-btn pl-btn--primary" x-show="supported" x-cloak @click="share()" :disabled="busy" x-text="busy ? 'Getting the files…' : 'Share'" data-social-share data-social-share-button>Share</button>

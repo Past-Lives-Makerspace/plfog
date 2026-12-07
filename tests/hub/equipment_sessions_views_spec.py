@@ -26,7 +26,8 @@ from django.test import Client
 from django.urls import reverse
 from django.utils import timezone
 
-from membership.models import Equipment, EquipmentCredit, EquipmentReservation, Member
+from billing.models import Credit
+from membership.models import Equipment, EquipmentReservation, Member
 from tests.membership.factories import (
     EquipmentFactory,
     EquipmentReservationFactory,
@@ -112,7 +113,7 @@ def _messages(response: Any) -> list[str]:
 
 
 def _balance(member: Member, item: Equipment) -> int:
-    return EquipmentCredit.objects.balance_for(member, item)
+    return Credit.objects.balance_for(member, item)
 
 
 def describe_the_sessions_switch():
@@ -319,7 +320,7 @@ def describe_crafted_posts():
         assert _messages(response) == [message]
         booking.refresh_from_db()
         assert booking.session_stopped_at is None
-        assert not EquipmentCredit.objects.exists()
+        assert not Credit.objects.exists()
 
     def it_never_credits_a_second_stop(client: Client):
         item = _laser()
@@ -331,7 +332,7 @@ def describe_crafted_posts():
         # The first stop's message is still queued (the redirect was not followed); the second is last.
         assert _messages(response)[-1].startswith("Your session already stopped at ")
         assert _balance(member, item) == balance > 0
-        assert EquipmentCredit.objects.filter(reservation=booking).count() == 1
+        assert Credit.objects.filter(reservation=booking).count() == 1
 
     def it_404s_a_reservation_on_another_item(client: Client):
         item = _laser()
@@ -611,7 +612,7 @@ def describe_fix_round():
         url = reverse("hub_equipment_reservation_end_early", args=[item.slug, booking.pk])
         response = client.post(url, {"next": "/equipment/?view=bookings"})
         assert _messages(response) == ["Sessions are on for this equipment. Use Stop Session instead."]
-        assert not EquipmentCredit.objects.exists()
+        assert not Credit.objects.exists()
 
     def it_shows_stop_for_a_running_session_after_the_switch_goes_off(client: Client):
         item = _laser()

@@ -52,8 +52,8 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     """Mark the migration specs, and skip ``postgres_only`` specs on a database that is not PostgreSQL.
 
     A spec file with "migration" in its path rewinds the schema (the rule
-    ``_restore_latest_migrations`` uses), so it carries the ``migration`` marker and CI runs it
-    in a shard of its own (``.github/workflows/specs.yml``, #1006).
+    ``_restore_latest_migrations`` uses), so it carries the ``migration`` marker. CI runs it in the
+    ordinary shards with every other spec (``.github/workflows/specs.yml``, #1498).
 
     SQLite has no row locks (it never writes FOR UPDATE) and no ``pg_*`` functions, so a spec
     that asserts a lock or provokes a real race cannot run there. CI's spec shards run on SQLite

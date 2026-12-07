@@ -28,19 +28,11 @@ from core.scheduled_jobs import (
 # or a dispatcher job dropped from the registry.
 _DISPATCHER_ALWAYS = {
     "send_payouts",
-    # Every tick, self-gated on 8:00 Pacific (#894): DAILY's UTC 13:00 hour drifts with DST.
-    "send_staff_digests",
-    "send_voting_reminders",
-    "take_cycle_snapshot",
-    "send_lease_expiry_reminders",
     "auto_complete_orientations",
     "log_finished_reservations",
-    "send_class_reminders",
-    "enforce_class_minimums",
     "publish_due_events",
     "finish_event_announcements",
     "send_event_reminders",
-    "send_tour_reminders",
     "send_tour_follow_ups",
     "sync_tour_calendars",
     "bill_tabs",
@@ -70,6 +62,7 @@ _DISPATCHER_ALWAYS = {
     "check_task_queue",
 }
 _DISPATCHER_DAILY = {
+    "send_daily_reminders",
     "sync_discord_roles",
     "sync_all_sources",
     "retire_stale_orientor_hours",
@@ -85,14 +78,15 @@ _DISPATCHER_DAILY = {
     "send_kiln_use_report",
     "check_needs_attention",
     "prune_task_results",
+    "check_eventbrite_listings",
 }
 _DISPATCHER_WEEKLY = {"post_weekly_calendar_digest", "post_weekly_classes_digest"}
 
 # The frequencies each job cannot run at (#1427), with the reason in the registry.
 _D, _W, _M = Cadence.DAILY, Cadence.WEEKLY, Cadence.MONTHLY
 _EXCLUDED = {
-    "send_voting_reminders": (Cadence.HOURLY, _D, _W, _M),
     "take_cycle_snapshot": (_W,),
+    "send_daily_reminders": (_W, _M),
     "bill_tabs": (_W, _M),
     "check_task_queue": (_W, _M),
     "send_orientation_bill_reminders": (_M,),
@@ -100,11 +94,8 @@ _EXCLUDED = {
     "announce_new_classes": (_W, _M),
     "send_email_poll_reminders": (_W, _M),
     "send_staff_digests": (_D, _W, _M),
-    "send_lease_expiry_reminders": (_D, _W, _M),
-    "send_class_reminders": (Cadence.HOURLY, _D, _W, _M),
-    "enforce_class_minimums": (Cadence.HOURLY, _D, _W, _M),
+    "enforce_class_minimums": (_D, _W, _M),
     "send_event_reminders": (Cadence.HOURLY, _D, _W, _M),
-    "send_tour_reminders": (Cadence.HOURLY, _D, _W, _M),
     "send_payouts": (_W, _M),
     "release_orientation_card_holds": (_W, _M),
     "start_mailchimp_series": (_W, _M),
@@ -205,24 +196,24 @@ def describe_registry():
 
 def describe_is_enabled():
     def it_defaults_to_enabled_when_no_row_exists(db):
-        assert is_enabled("send_class_reminders") is True
+        assert is_enabled("publish_due_events") is True
 
     def it_defaults_to_disabled_for_a_default_off_job(db):
         # welcome_new_members declares default_enabled=False, so absence of a row means OFF.
         assert is_enabled("welcome_new_members") is False
 
     def it_reflects_a_disabled_state_row(db):
-        ScheduledJobStateFactory(task_key="send_class_reminders", enabled=False)
-        assert is_enabled("send_class_reminders") is False
+        ScheduledJobStateFactory(task_key="publish_due_events", enabled=False)
+        assert is_enabled("publish_due_events") is False
 
     def it_reflects_an_enabled_state_row(db):
-        ScheduledJobStateFactory(task_key="send_class_reminders", enabled=True)
-        assert is_enabled("send_class_reminders") is True
+        ScheduledJobStateFactory(task_key="publish_due_events", enabled=True)
+        assert is_enabled("publish_due_events") is True
 
 
 def describe_record_run():
     def it_records_a_clean_run_as_ok(db):
-        with record_run("send_class_reminders", trigger=Trigger.SCHEDULED) as run:
+        with record_run("publish_due_events", trigger=Trigger.SCHEDULED) as run:
             assert run.status == ScheduledTaskRun.Status.RUNNING
         run.refresh_from_db()
         assert run.succeeded
@@ -283,10 +274,10 @@ def describe_record_run():
 
             now = timezone.now()
             stale = ScheduledTaskRunFactory(
-                task_key="send_class_reminders", started_at=now - timedelta(days=RUN_HISTORY_RETENTION_DAYS + 1)
+                task_key="publish_due_events", started_at=now - timedelta(days=RUN_HISTORY_RETENTION_DAYS + 1)
             )
-            recent = ScheduledTaskRunFactory(task_key="send_class_reminders", started_at=now - timedelta(days=1))
-            with record_run("send_class_reminders", trigger=Trigger.SCHEDULED):
+            recent = ScheduledTaskRunFactory(task_key="publish_due_events", started_at=now - timedelta(days=1))
+            with record_run("publish_due_events", trigger=Trigger.SCHEDULED):
                 pass
             assert not ScheduledTaskRun.objects.filter(pk=stale.pk).exists()
             assert ScheduledTaskRun.objects.filter(pk=recent.pk).exists()
@@ -301,7 +292,7 @@ def describe_record_run():
 
             old = timezone.now() - timedelta(days=RUN_HISTORY_RETENTION_DAYS + 5)
             other = ScheduledTaskRunFactory(task_key="bill_tabs", started_at=old)
-            with record_run("send_class_reminders", trigger=Trigger.SCHEDULED):
+            with record_run("publish_due_events", trigger=Trigger.SCHEDULED):
                 pass
             assert ScheduledTaskRun.objects.filter(pk=other.pk).exists()
 

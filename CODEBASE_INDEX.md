@@ -5,7 +5,7 @@
 | App | Purpose |
 |-----|---------|
 | `membership/` | Core domain: Member, Guild (+ staff roles, orientations, FAQ/links/announcements), Space, Lease, voting, funding snapshots |
-| `classes/` | **Book CMS** — classes: offerings, sessions, registrations, approvals, discount codes, instructor emails, CSV export (served on the `book.` subdomain) |
+| `classes/` | **Book CMS** — classes: offerings, sessions, registrations, approvals, discount codes, instructor emails, CSV export (served on the `book.` subdomain); Eventbrite detail in `classes/AGENTS.md` |
 | `billing/` | Stripe tab system: Tab, TabEntry, TabCharge, StripeAccount, Product |
 | `core/` | Auth + platform infra: Invite, SiteConfiguration, PushSubscription, notifications/triggers, transactional email (`core.email.send`), SiteActivity, scheduled tasks |
 | `hub/` | Member-facing views (guild voting, directory, tab, profile, guild pages) |

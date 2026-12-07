@@ -17,9 +17,9 @@ from core.models import ScheduledTaskRun
 pytestmark = pytest.mark.django_db
 
 
-def _boom_on_voting(cmd, *args, **kwargs):
-    """A ``call_command`` side effect that raises for ``send_voting_reminders`` only."""
-    if cmd == "send_voting_reminders":
+def _boom_on_orientations(cmd, *args, **kwargs):
+    """A ``call_command`` side effect that raises for ``auto_complete_orientations`` only."""
+    if cmd == "auto_complete_orientations":
         raise RuntimeError("kaboom")
 
 
@@ -50,9 +50,14 @@ def describe_run_scheduled_tasks():
         assert "generate_orientation_slots" in called
         assert "sync_all_sources" in called
 
-    def it_auto_takes_the_cycle_snapshot_every_tick():
-        called = _tasks_called(hour=9)
-        assert "take_cycle_snapshot" in called
+    def it_takes_the_cycle_snapshot_on_the_1st_at_1300_utc_only():
+        assert "take_cycle_snapshot" in _tasks_called(hour=13, day=1)
+        assert "take_cycle_snapshot" not in _tasks_called(hour=9, day=1)
+        assert "take_cycle_snapshot" not in _tasks_called(hour=13, day=2)
+
+    def it_sends_the_daily_reminders_at_1300_utc_only():
+        assert "send_daily_reminders" in _tasks_called(hour=13, day=2)
+        assert "send_daily_reminders" not in _tasks_called(hour=9, day=2)
 
     def it_retries_calendar_pushes_every_tick():
         # Self-gating (no-op when Google sync is off), so it slots into the always-run tuple.
@@ -64,8 +69,8 @@ def describe_run_scheduled_tasks():
         called = _tasks_called(hour=9)
         assert "publish_due_events" in called
 
-    def it_sends_event_reminders_every_tick():
-        # Idempotent (per-(event, offset) period dedupe), so reminders run every tick.
+    def it_sends_event_happening_now_pings_every_tick():
+        # Idempotent (per-(event, date) period dedupe), and a ping cannot go early, so it runs every tick.
         called = _tasks_called(hour=9)
         assert "send_event_reminders" in called
 
@@ -133,33 +138,33 @@ def describe_run_scheduled_tasks():
 
     def describe_when_a_job_is_paused():
         def it_skips_the_disabled_job_but_runs_the_rest():
-            ScheduledJobStateFactory(task_key="send_class_reminders", enabled=False)
+            ScheduledJobStateFactory(task_key="publish_due_events", enabled=False)
             called = _tasks_called(hour=9)
-            assert "send_class_reminders" not in called
-            assert "send_voting_reminders" in called
+            assert "publish_due_events" not in called
+            assert "auto_complete_orientations" in called
 
         def it_records_no_run_for_the_disabled_job():
-            ScheduledJobStateFactory(task_key="send_class_reminders", enabled=False)
+            ScheduledJobStateFactory(task_key="publish_due_events", enabled=False)
             _tasks_called(hour=9)
-            assert not ScheduledTaskRun.objects.filter(task_key="send_class_reminders").exists()
+            assert not ScheduledTaskRun.objects.filter(task_key="publish_due_events").exists()
 
     def describe_run_recording():
         def it_records_a_scheduled_ok_run_per_dispatched_job():
             _tasks_called(hour=9)
-            run = ScheduledTaskRun.objects.filter(task_key="send_voting_reminders").latest("started_at")
+            run = ScheduledTaskRun.objects.filter(task_key="auto_complete_orientations").latest("started_at")
             assert run.succeeded
             assert run.trigger == "scheduled"
             assert run.actor is None
 
     def describe_when_a_command_raises():
         def it_continues_to_later_jobs():
-            called = _tasks_called(hour=9, side_effect=_boom_on_voting)
-            assert "send_lease_expiry_reminders" in called
+            called = _tasks_called(hour=9, side_effect=_boom_on_orientations)
+            assert "log_finished_reservations" in called
 
         def it_records_the_failed_job_and_marks_the_rest_ok():
-            _tasks_called(hour=9, side_effect=_boom_on_voting)
-            failed = ScheduledTaskRun.objects.filter(task_key="send_voting_reminders").latest("started_at")
-            ok = ScheduledTaskRun.objects.filter(task_key="send_lease_expiry_reminders").latest("started_at")
+            _tasks_called(hour=9, side_effect=_boom_on_orientations)
+            failed = ScheduledTaskRun.objects.filter(task_key="auto_complete_orientations").latest("started_at")
+            ok = ScheduledTaskRun.objects.filter(task_key="log_finished_reservations").latest("started_at")
             assert failed.failed
             assert failed.error == "kaboom"
             assert ok.succeeded
@@ -421,13 +426,13 @@ def describe_healthchecks_reporting():
         _tasks_called(hour=9)
         url, body = _last_ping(hc)
         assert url == ping_url
-        assert "ok send_voting_reminders" in body.splitlines()
+        assert "ok auto_complete_orientations" in body.splitlines()
         assert str(hc.calls[0].request.url) == f"{ping_url}/start"
 
     def it_pings_fail_when_a_job_raised_although_the_command_returns(hc):
-        _tasks_called(hour=9, side_effect=_boom_on_voting)
+        _tasks_called(hour=9, side_effect=_boom_on_orientations)
         url, body = _last_ping(hc)
         assert url == f"{ping_url}/fail"
-        assert "FAILED: send_voting_reminders" in body
+        assert "FAILED: auto_complete_orientations" in body
         assert "RuntimeError: kaboom" in body
-        assert "ok send_lease_expiry_reminders" in body.splitlines()
+        assert "ok log_finished_reservations" in body.splitlines()

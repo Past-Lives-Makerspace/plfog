@@ -1,17 +1,17 @@
 """Scheduled-send sources for community-event reminders + the "happening now" ping.
 
-Both mirror :func:`classes.tasks.class_reminder_occurrences` and the voting sources
-(:mod:`membership.voting`): window the query, yield one :class:`ScheduledOccurrence`
-per (event × offset), and let :func:`core.events.scheduler.run_due` due-check each
-against the 15-minute tick window and :func:`core.events.emit.emit` dedupe on
-:class:`core.models.EventDelivery`.
+Both yield one :class:`ScheduledOccurrence` per (event × offset) and let
+:func:`core.events.emit.emit` dedupe on :class:`core.models.EventDelivery`. The reminders are a
+daily source (:func:`core.events.scheduler.run_daily`): each goes out on the morning run before
+it is due. The "starting now" ping cannot go early, so it keeps the 15 minute walk
+(:func:`core.events.scheduler.run_sources`).
 
 * :func:`event_reminder_occurrences` — one occurrence per enabled 7/3/1-day offset on
   each date of a published event, period ``event:{pk}:reminder:{days}d:{date}``.
 * :func:`event_happening_now_occurrences` — one "starting now" occurrence per date of an
   opted-in published event, period ``event:{pk}:happening_now:{date}``.
 
-Both ask :meth:`CommunityEvent.reminder_sends` for the sends inside this tick, the same
+Both ask :meth:`CommunityEvent.reminder_sends` for the sends inside their window, the same
 method the event editor reads to show when each reminder goes out. A repeating series
 reminds before every date, not only its first (v1 did only the first, while the editor let
 a lead turn reminders on for a series anyway); the date in the period keeps each date's
@@ -123,18 +123,19 @@ def _sending_events(now: datetime, *, days_before: int) -> QuerySet[CommunityEve
     )
 
 
-def event_reminder_occurrences(now: datetime) -> Iterable[ScheduledOccurrence]:
-    """One occurrence per enabled offset on each date whose send lands in this tick (a scheduler source)."""
+def event_reminder_occurrences(start: datetime, end: datetime) -> Iterable[ScheduledOccurrence]:
+    """One occurrence per enabled offset on each date whose send lands in ``[start, end)`` (a daily reminder source)."""
     from membership.models import CommunityEvent
 
     furthest = max(days for _attr, days in CommunityEvent.REMINDER_OFFSETS)
     any_on = Q()
     for attr, _days in CommunityEvent.REMINDER_OFFSETS:
         any_on |= Q(**{attr: True})
-    reminding = _sending_events(now, days_before=furthest).filter(any_on)
+    # One day more reach than the furthest offset covers the whole day the batch spans.
+    reminding = _sending_events(start, days_before=furthest + 1).filter(any_on)
     for event in reminding:
         for days in event.enabled_reminder_offsets():
-            for _send, date_start in event.reminder_sends(days, now, now + DEFAULT_WINDOW):
+            for _send, date_start in event.reminder_sends(days, start, end):
                 yield ScheduledOccurrence(
                     event_key=EVENT_REMINDER,
                     anchor=date_start,

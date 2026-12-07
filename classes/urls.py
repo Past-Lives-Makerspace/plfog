@@ -5,6 +5,7 @@ from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
 from django.urls import path, reverse
 from django.views.generic.base import RedirectView
 
+from billing import gift_certificate_views
 from classes import views
 
 app_name = "classes"
@@ -41,6 +42,15 @@ urlpatterns = [
     path("", views.public_list, name="public_list"),
     path("category/<slug:slug>/", views.public_category, name="public_category"),
     path("instructors/<slug:slug>/", views.public_instructor, name="public_instructor"),
+    # Buy a Gift Certificate, anyone, no account (#1490 part 2); 404 while selling is off. The two
+    # Checkout landings serve both buy pages and stay open, so a paid Checkout is always issued.
+    path("gift-certificates/", gift_certificate_views.public_buy, name="gift_certificates"),
+    path("gift-certificates/paid/<str:token>/", gift_certificate_views.checkout_paid, name="gift_certificate_paid"),
+    path(
+        "gift-certificates/cancelled/<str:token>/",
+        gift_certificate_views.checkout_cancelled,
+        name="gift_certificate_cancelled",
+    ),
     # Self-serve registration management (token-based, no auth)
     path("my/<str:token>/", views.my_registration, name="my_registration"),
     path("my/<str:token>/finish/", views.my_registration_finish, name="my_registration_finish"),

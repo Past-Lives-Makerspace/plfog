@@ -1611,8 +1611,17 @@ select[multiple] option:checked {
 [data-theme="light"] .pl-form-group select,
 [data-theme="light"] .pl-form-group textarea {
     background-color: #fff;
-    border-color: #d1d5db;
+    border-color: var(--hub-input-border);
     color: #1f2937;
+}
+
+/* The dark theme's pale gold ring barely shows on white: a darker gold edge and a stronger ring (#1493). */
+[data-theme="light"] .pl-form-group input:focus,
+[data-theme="light"] .pl-form-group select:focus,
+[data-theme="light"] .pl-form-group textarea:focus {
+    border-color: var(--hub-link);
+    box-shadow: 0 0 0 3px rgba(238, 180, 75, 0.45);
+    outline: none;
 }
 
 /* The grey above outranks the plain invalid rule, so the light theme names the red again. */

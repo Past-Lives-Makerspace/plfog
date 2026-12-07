@@ -59,7 +59,7 @@ def _webmaster(linked_member, **member_kwargs):
     return member
 
 
-def _fail(key: str = "send_class_reminders", *, trigger: str = Trigger.SCHEDULED, error: Exception | None = None):
+def _fail(key: str = "publish_due_events", *, trigger: str = Trigger.SCHEDULED, error: Exception | None = None):
     """Run a job that raises inside ``record_run``; the job's own exception must come back out."""
     error = error if error is not None else ValueError(INCIDENT)
     with pytest.raises(type(error)) as caught:
@@ -90,12 +90,12 @@ def pushed():
 def describe_the_alert():
     def it_puts_the_job_name_time_error_and_automations_link_on_the_bell(linked_member, pushed):
         holder = _webmaster(linked_member)
-        run = _failed_run("send_class_reminders", datetime(2026, 10, 3, 6, 15, tzinfo=PACIFIC))
+        run = _failed_run("publish_due_events", datetime(2026, 10, 3, 6, 15, tzinfo=PACIFIC))
 
         alert_webmasters(run, ValueError(INCIDENT))
 
         [bell] = _bells(holder)
-        assert bell.title == "Class reminder emails failed"
+        assert bell.title == "Publish scheduled events failed"
         assert bell.body == (
             "It failed on Saturday, October 3 at 6:15 AM Pacific time.\n"
             f"Error: {INCIDENT}\n"
@@ -105,13 +105,11 @@ def describe_the_alert():
 
     def it_emails_plain_text_with_the_full_automations_link(linked_member, pushed):
         holder = _webmaster(linked_member)
-        alert_webmasters(
-            _failed_run("send_class_reminders", datetime(2026, 10, 3, 6, 15, tzinfo=PACIFIC)), ValueError()
-        )
+        alert_webmasters(_failed_run("publish_due_events", datetime(2026, 10, 3, 6, 15, tzinfo=PACIFIC)), ValueError())
 
         [message] = mail.outbox
         assert message.to == [holder.user.email]
-        assert message.subject == "Class reminder emails failed"
+        assert message.subject == "Publish scheduled events failed"
         assert message.body.startswith("It failed on Saturday, October 3 at 6:15 AM Pacific time.\n")
         assert message.body.endswith(
             f"See the run history on the Automations page: {settings.MEMBER_BASE_URL}{reverse('hub_admin_automations')}"
@@ -121,12 +119,10 @@ def describe_the_alert():
 
     def it_pushes_to_the_webmasters_device(linked_member, pushed):
         _webmaster(linked_member)
-        alert_webmasters(
-            _failed_run("send_class_reminders", datetime(2026, 10, 3, 6, 15, tzinfo=PACIFIC)), ValueError()
-        )
+        alert_webmasters(_failed_run("publish_due_events", datetime(2026, 10, 3, 6, 15, tzinfo=PACIFIC)), ValueError())
 
         pushed.assert_called_once()
-        assert pushed.call_args.kwargs["title"] == "Class reminder emails failed"
+        assert pushed.call_args.kwargs["title"] == "Publish scheduled events failed"
         assert pushed.call_args.kwargs["url"] == reverse("hub_admin_automations")
 
     def it_names_an_unknown_job_by_its_key(linked_member, pushed):
@@ -192,7 +188,7 @@ def describe_the_hook_in_record_run():
         holder = _webmaster(linked_member)
         run = _fail(trigger=trigger)
         assert run.failed
-        assert [bell.title for bell in _bells(holder)] == ["Class reminder emails failed"]
+        assert [bell.title for bell in _bells(holder)] == ["Publish scheduled events failed"]
         assert len(mail.outbox) == 1
         pushed.assert_called_once()
 
@@ -203,7 +199,7 @@ def describe_the_hook_in_record_run():
 
     def it_sends_nothing_for_an_ok_run(linked_member, pushed):
         holder = _webmaster(linked_member)
-        with record_run("send_class_reminders", trigger=Trigger.SCHEDULED):
+        with record_run("publish_due_events", trigger=Trigger.SCHEDULED):
             pass
         assert _bells(holder) == []
         assert mail.outbox == []
@@ -226,7 +222,7 @@ def describe_the_hook_in_record_run():
         User.objects.create_superuser(username="runner", email="runner@example.com", password="p")
         client.login(username="runner", password="p")
         with patch("django.core.management.call_command", side_effect=RuntimeError("kaboom")):
-            client.post(reverse("hub_admin_automations"), data={"run_job": "send_class_reminders"})
+            client.post(reverse("hub_admin_automations"), data={"run_job": "publish_due_events"})
         [bell] = _bells(holder)
         assert "\nError: kaboom\n" in bell.body
 
@@ -310,9 +306,9 @@ def describe_the_daily_and_weekly_window():
 
     def it_still_alerts_an_always_job_on_the_failure_itself(linked_member, pushed):
         holder = _webmaster(linked_member)
-        _tick(1, 9, 0, {"send_class_reminders": "kaboom"})
+        _tick(1, 9, 0, {"publish_due_events": "kaboom"})
         [bell] = _bells(holder)
-        assert bell.title == "Class reminder emails failed"
+        assert bell.title == "Publish scheduled events failed"
 
 
 def describe_once_a_day_per_job():
@@ -326,11 +322,11 @@ def describe_once_a_day_per_job():
 
     def it_alerts_again_for_a_different_job_the_same_day(linked_member, pushed):
         holder = _webmaster(linked_member)
-        _fail("send_class_reminders")
-        _fail("send_voting_reminders")
+        _fail("publish_due_events")
+        _fail("auto_complete_orientations")
         assert sorted(bell.title for bell in _bells(holder)) == [
-            "Class reminder emails failed",
-            "Guild voting reminders failed",
+            "Auto-complete orientations failed",
+            "Publish scheduled events failed",
         ]
         assert len(mail.outbox) == 2
 
@@ -338,8 +334,8 @@ def describe_once_a_day_per_job():
         holder = _webmaster(linked_member)
         late = datetime(2026, 10, 3, 23, 30, tzinfo=PACIFIC)
         after_midnight = datetime(2026, 10, 4, 0, 30, tzinfo=PACIFIC)
-        alert_webmasters(_failed_run("send_class_reminders", late), ValueError())
-        alert_webmasters(_failed_run("send_class_reminders", after_midnight), ValueError())
+        alert_webmasters(_failed_run("publish_due_events", late), ValueError())
+        alert_webmasters(_failed_run("publish_due_events", after_midnight), ValueError())
         assert len(_bells(holder)) == 2
 
     def it_counts_the_day_in_pacific_time_not_utc(linked_member, pushed):
@@ -360,8 +356,8 @@ def describe_when_the_alert_itself_fails():
         assert run.error == INCIDENT
         failures = [r for r in caplog.records if r.name == "core.scheduled_jobs"]
         assert [r.getMessage() for r in failures] == [
-            "Could not send the Webmasters the bell and push alert that the send_class_reminders automation failed",
-            "Could not send the Webmasters the email alert that the send_class_reminders automation failed",
+            "Could not send the Webmasters the bell and push alert that the publish_due_events automation failed",
+            "Could not send the Webmasters the email alert that the publish_due_events automation failed",
         ]
         assert all(r.exc_info is not None and str(r.exc_info[1]) == "spine down" for r in failures)
 
@@ -378,7 +374,7 @@ def describe_when_the_email_channel_fails():
         assert mail.outbox == []
         [logged] = [r for r in caplog.records if r.name == "core.scheduled_jobs"]
         assert logged.getMessage() == (
-            "Could not send the Webmasters the email alert that the send_class_reminders automation failed"
+            "Could not send the Webmasters the email alert that the publish_due_events automation failed"
         )
         assert str(logged.exc_info[1]) == INCIDENT
 
@@ -406,4 +402,4 @@ def describe_when_the_email_channel_fails():
         holder = _webmaster(linked_member)
         _fail()
         assert len(_bells(holder)) == 1
-        assert [message.subject for message in mail.outbox] == ["Class reminder emails failed"]
+        assert [message.subject for message in mail.outbox] == ["Publish scheduled events failed"]
