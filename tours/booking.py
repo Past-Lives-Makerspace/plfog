@@ -873,6 +873,8 @@ def decline_tour_request(
                 and row.is_request
                 and row.guide_id == locked.guide_id
                 and row.starts_at == locked.starts_at
+                # A party past its confirm by time is its lapse's to hand on, never this decline's.
+                and moment < row.confirm_by
             ]
             tour = hand_off_tour(locked, now=moment, automatic_only=True, guide_notice=True, together=together)
             if tour is not None:

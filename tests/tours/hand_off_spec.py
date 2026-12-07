@@ -926,6 +926,18 @@ def describe_declining_one_of_several_parties_on_a_tour():
         assert (pat.status, pat.guide) == (TourBooking.Status.PENDING, first)
         assert _to(alex.user.email) == []
 
+    def it_leaves_a_party_past_its_confirm_by_to_its_lapse(
+        first: Member, alex: Member, django_capture_on_commit_callbacks: Any
+    ):
+        _hours(alex, TUESDAY)
+        sam, pat = _two_parties(first)
+        TourBooking.objects.filter(pk=pat.pk).update(requested_at=NOW - timedelta(days=3))
+        declined = _decline(sam, first, django_capture_on_commit_callbacks)
+        assert (declined.status, declined.guide) == (TourBooking.Status.CANCELLED, first)
+        pat.refresh_from_db()
+        assert (pat.status, pat.guide) == (TourBooking.Status.PENDING, first)
+        assert _to(alex.user.email) == []
+
     def it_hands_nothing_off_while_a_party_is_already_booked_on_that_tour(
         first: Member, alex: Member, django_capture_on_commit_callbacks: Any
     ):
