@@ -1,2 +1,21 @@
 bump = "minor"
-audience = "internal"
+audience = ["members"]
+feature = "account.credit"
+guidance = "shots"
+target = "account.redeem-code"
+date = "2026-12-07"
+title = "Your credit on My Tab, and Redeem a Code"
+changes = [
+  "My Tab is now in the sidebar and in your profile menu for every member. Your credit sits at the top: gift certificate dollars, and machine hours a guild gave you.",
+  "Got a gift certificate? Press Redeem a Code and type the code from the email. Check Code shows the amount and who it is from; Add to Your Credit adds it.",
+  "Recent Credit says where each part came from, and Home shows a card while you hold any credit.",
+]
+
+[[shots]]
+caption = "Open My Tab. Your credit is at the top. Press Redeem a Code."
+
+[[shots]]
+caption = "Type the code from the gift email and press Check Code. It shows the amount and who it is from."
+
+[[shots]]
+caption = "Press Add to Your Credit. The amount joins your credit and shows under Recent Credit."
