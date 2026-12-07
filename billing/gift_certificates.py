@@ -44,10 +44,14 @@ RECEIPT_EVENT = "billing.gift_certificate_receipt"
 
 
 def is_selling() -> bool:
-    """Whether the buy pages are open: the Billing Settings switch."""
+    """Whether the buy pages are open: the Billing Settings switch.
+
+    One read, never a write: the public topbar asks on every catalog page, and the singleton
+    not existing yet means the switch was never turned on.
+    """
     from billing.models import BillingSettings
 
-    return BillingSettings.load().gift_certificates_enabled
+    return BillingSettings.objects.filter(pk=1, gift_certificates_enabled=True).exists()
 
 
 def _base_url(source: Source) -> str:
