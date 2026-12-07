@@ -10,7 +10,7 @@ name: Migration merge
 # an internal fragment, proves `migrate` on an empty database and `makemigrations --check` pass,
 # and opens a pull request for it, unless one is already open for the same leaves. It never
 # merges: a merge deploys and announces, and that is Felix's. The logic and its specs live in
-# .github/scripts/migration_merge.py and tests/scripts/migration_merge_spec.py.
+# .github/scripts/migration_merge.py and tests/scripts/split_graph_merge_spec.py.
 #
 # The pull request is opened with BOT_PAT (PastLivesReviewBot), because a pull request opened with
 # the workflow's own GITHUB_TOKEN starts no other workflow, so its required checks would never

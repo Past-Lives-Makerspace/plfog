@@ -1,5 +1,7 @@
 """BDD specs for ``.github/scripts/migration_merge.py`` (#1496).
 
+Named without the word that would mark it a schema-rewinding spec (root conftest.py), which it is not.
+
 The script writes the merge migration when two merged pull requests leave one app with two leaf
 migrations, and the pull request that carries it. What matters: the merge gets the house name,
 a later push finds the same branch (so no second pull request opens), the description passes the
