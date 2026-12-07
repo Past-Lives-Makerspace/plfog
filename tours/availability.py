@@ -505,8 +505,10 @@ def tour_at(
         locked.add(tour.guide.pk)
 
 
-def hand_off_tour(request: TourBooking, *, now: datetime) -> OpenTour | None:
-    """The tour of another guide free at ``request``'s start, to hand the unanswered request to (#1409); else None.
+def hand_off_tour(
+    request: TourBooking, *, now: datetime, automatic_only: bool = False, guide_notice: bool = False
+) -> OpenTour | None:
+    """The tour of another guide free at ``request``'s start, to hand the request to (#1409, #1510); else None.
 
     The guide a fresh booking would get (:func:`tour_at`, so Priority Hours, then the fewest upcoming
     tours, ``request`` counting nowhere), among every guide but the request's own whose hours yield
@@ -518,14 +520,23 @@ def hand_off_tour(request: TourBooking, *, now: datetime) -> OpenTour | None:
     skipped too, so a hand off never places them with one. Takes :func:`lock_bookings` and the
     picked guide's person lock.
 
+    A declined request (#1510) asks for more: ``automatic_only`` leaves out every guide on Confirm
+    First (no settings row is Confirm Automatically), and ``guide_notice`` keeps only a guide whose
+    own minimum notice (else Tour Settings' default) still fits before the start. A lapse passes neither.
+
     Raises:
         RuntimeError: outside a transaction, where the lock would end at once.
     """
     skip = set(TourLapse.objects.guides_to_skip(request.visitor_email, now))
     if request.guide_id is not None:
         skip.add(request.guide_id)
+    if automatic_only:
+        first = TourGuideSettings.objects.filter(confirm_mode=TourGuideSettings.ConfirmMode.FIRST)
+        skip.update(first.values_list("guide_id", flat=True))
     while True:
-        tour = tour_at(request.starts_at, lock=True, now=now, guide_notice=False, moving=request, skip_guides=skip)
+        tour = tour_at(
+            request.starts_at, lock=True, now=now, guide_notice=guide_notice, moving=request, skip_guides=skip
+        )
         if tour is None or tour.seats_taken:
             return None
         if tour.seats >= request.party_size:

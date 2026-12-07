@@ -979,25 +979,26 @@ def tour_booking_cancel(request: HttpRequest, pk: int) -> HttpResponse:
 @tour_guide_access_required
 @require_POST
 def tour_booking_confirm(request: HttpRequest, pk: int) -> HttpResponse:
-    """Confirm a visitor's request from the Upcoming tab (#1166): it becomes a booked tour, and the
-    visitor gets the booked email with the calendar invite."""
+    """Confirm a visitor's request from the Upcoming tab (#1166): it becomes a booked tour, which the
+    visitor already held as booked with its calendar invite (#1510)."""
     booking = _request_for_its_guide(request, pk)
     try:
         confirmed = confirm_tour_request(booking, actor=cast("User", request.user))
     except TourLockedError as exc:
         messages.error(request, STAFF_LOCKED_MESSAGES[exc.reason])
         return _done(request)
-    messages.success(
-        request, f"{confirmed.visitor_name}'s tour on {short_when(confirmed.starts_at)} is confirmed. We emailed them."
-    )
+    # The visitor already holds it as booked (#1510): confirming emails them nothing.
+    messages.success(request, f"{confirmed.visitor_name}'s tour on {short_when(confirmed.starts_at)} is confirmed.")
     return _done(request)
 
 
 @tour_guide_access_required
 @require_POST
 def tour_booking_decline(request: HttpRequest, pk: int) -> HttpResponse:
-    """Decline a visitor's request from the Upcoming tab's confirm (#1166), with an optional message;
-    its seats are free again."""
+    """Decline a visitor's request from the Upcoming tab's confirm (#1166), with an optional message.
+
+    It goes to another free guide when one can take it (#1510), else it is cancelled and its seats freed.
+    """
     booking = _request_for_its_guide(request, pk)
     form = StaffTourMessageForm(request.POST)
     if not form.is_valid():
@@ -1008,9 +1009,11 @@ def tour_booking_decline(request: HttpRequest, pk: int) -> HttpResponse:
     except TourLockedError as exc:
         messages.error(request, STAFF_LOCKED_MESSAGES[exc.reason])
         return _done(request)
-    messages.success(
-        request, f"{declined.visitor_name}'s request for {short_when(declined.starts_at)} is declined. We emailed them."
-    )
+    when = short_when(declined.starts_at)
+    if declined.status == TourBooking.Status.BOOKED:
+        messages.success(request, f"{declined.visitor_name}'s tour on {when} went to {declined.guide_first_name}.")
+    else:
+        messages.success(request, f"{declined.visitor_name}'s request for {when} is declined. We emailed them.")
     return _done(request)
 
 
