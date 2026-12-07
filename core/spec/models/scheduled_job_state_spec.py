@@ -30,11 +30,11 @@ def _read_to_50() -> None:
 def describe_ScheduledJobStateManager():
     def describe_is_enabled():
         def it_defaults_to_true_when_no_row_exists():
-            assert ScheduledJobState.objects.is_enabled("send_class_reminders") is True
+            assert ScheduledJobState.objects.is_enabled("publish_due_events") is True
 
         def it_returns_the_stored_value_when_a_row_exists():
-            ScheduledJobStateFactory(task_key="send_class_reminders", enabled=False)
-            assert ScheduledJobState.objects.is_enabled("send_class_reminders") is False
+            ScheduledJobStateFactory(task_key="publish_due_events", enabled=False)
+            assert ScheduledJobState.objects.is_enabled("publish_due_events") is False
 
         def it_falls_back_to_the_registry_default_when_no_row_exists_for_a_default_off_job():
             # welcome_new_members declares default_enabled=False, so absence of a row means OFF.
@@ -74,9 +74,9 @@ def describe_ScheduledJobStateManager():
             assert ScheduledJobState.objects.count() == len(SCHEDULED_JOBS)
 
         def it_preserves_an_existing_disabled_state():
-            ScheduledJobStateFactory(task_key="send_class_reminders", enabled=False)
+            ScheduledJobStateFactory(task_key="publish_due_events", enabled=False)
             ScheduledJobState.objects.sync_registry()
-            assert ScheduledJobState.objects.get(task_key="send_class_reminders").enabled is False
+            assert ScheduledJobState.objects.get(task_key="publish_due_events").enabled is False
 
         def it_keeps_rows_for_unknown_keys():
             ScheduledJobStateFactory(task_key="retired_job", enabled=False)
@@ -89,7 +89,7 @@ def describe_ScheduledJobStateManager():
 
         def it_seeds_a_default_on_job_enabled():
             ScheduledJobState.objects.sync_registry()
-            assert ScheduledJobState.objects.get(task_key="send_class_reminders").enabled is True
+            assert ScheduledJobState.objects.get(task_key="publish_due_events").enabled is True
 
 
 def describe_ScheduledJobState():

@@ -1,4 +1,4 @@
-"""BDD specs for the take_cycle_snapshot auto-snapshot command and its results-draft phase.
+"""BDD specs for the take_cycle_snapshot auto-snapshot command and the results draft every snapshot makes.
 
 Time is frozen so the "just-closed cycle" is deterministic across the year boundary:
 with ``now`` in July 2026 the closed cycle is June 2026 (period voting_close:2026-06).
@@ -18,7 +18,7 @@ from factory.django import mute_signals
 from core.models import EventDelivery, Notification, ScheduledTaskRun, TransactionalEmailLog
 from core.scheduled_jobs import Trigger, record_run
 from membership.models import AnnouncementDraft, FundingSnapshot, Member, VotingSettings
-from tests.membership.factories import FundingSnapshotFactory, GuildFactory, MemberFactory, VotePreferenceFactory
+from tests.membership.factories import GuildFactory, MemberFactory, VotePreferenceFactory
 
 pytestmark = pytest.mark.django_db
 
@@ -50,20 +50,6 @@ def _admin(email):
 
 def _july():
     return timezone.make_aware(datetime(2026, 7, 5, 9, 0))
-
-
-def _manual_snapshot(label: str = "June 2026") -> FundingSnapshot:
-    """A snapshot an admin took by hand, with per-guild results to announce."""
-    return FundingSnapshotFactory(
-        cycle_label=label,
-        results={"votes_cast": 4, "results": [{"guild_name": "Metal", "funding": "100.00", "share_pct": 100.0}]},
-    )
-
-
-def _claim_the_cycle_slot() -> None:
-    EventDelivery.objects.create(
-        event_key="voting.auto_snapshot", target_ref="cycle", channel="system", period="voting_close:2026-06"
-    )
 
 
 def describe_take_cycle_snapshot():
@@ -127,67 +113,36 @@ def describe_take_cycle_snapshot():
         assert FundingSnapshot.objects.count() == 1
 
 
-def describe_the_results_draft_phase():
-    def it_makes_the_draft_on_a_tick_after_the_months_slot_is_claimed(monkeypatch):
-        _freeze(monkeypatch, _july())
-        snapshot = _manual_snapshot()
-        _claim_the_cycle_slot()
-
-        call_command("take_cycle_snapshot")
-
+def describe_the_results_draft():
+    def it_makes_the_draft_for_a_snapshot_an_admin_takes_by_hand():
+        _voter("voter@x.com")
+        snapshot = FundingSnapshot.take(title="June 2026")
+        assert snapshot is not None
         draft = AnnouncementDraft.objects.get()
         assert (draft.funding_snapshot, draft.author) == (snapshot, None)
-        snapshot.refresh_from_db()
-        assert snapshot.results_draft_created_at is not None
 
-    def it_makes_the_draft_with_the_auto_snapshot_switched_off(monkeypatch):
-        settings = VotingSettings.load()
-        settings.auto_snapshot_enabled = False
-        settings.save()
+    def it_makes_one_draft_however_many_runs(monkeypatch):
         _freeze(monkeypatch, _july())
-        snapshot = _manual_snapshot()
-
-        call_command("take_cycle_snapshot")
-
-        assert AnnouncementDraft.objects.get().funding_snapshot == snapshot
-        assert not FundingSnapshot.objects.filter(is_auto=True).exists()
-
-    def it_makes_nothing_after_an_admin_opened_the_draft_and_deleted_it(monkeypatch):
-        """Click, delete, tick: a draft thrown away never comes back on its own."""
-        _freeze(monkeypatch, _july())
-        snapshot = _manual_snapshot()
-        admin = _admin("admin@x.com")
-        snapshot.draft_results_announcement(admin).delete()
-
-        call_command("take_cycle_snapshot")
-
-        assert not AnnouncementDraft.objects.exists()
-
-    def it_makes_it_once_however_many_ticks_run(monkeypatch):
-        _freeze(monkeypatch, _july())
-        _manual_snapshot()
+        _voter("voter@x.com")
         call_command("take_cycle_snapshot")
         call_command("take_cycle_snapshot")
         assert AnnouncementDraft.objects.count() == 1
 
-    def it_says_which_draft_it_made(monkeypatch, capsys):
+    def it_fails_the_run_and_keeps_the_month_open_when_making_the_draft_raises(monkeypatch):
         _freeze(monkeypatch, _july())
-        _manual_snapshot()
-        call_command("take_cycle_snapshot")
-        assert "Made the 'June 2026 Voting Results' draft on the Announcements page." in capsys.readouterr().out
+        _voter("voter@x.com")
 
-    def it_fails_the_run_when_making_the_draft_raises(monkeypatch):
-        _freeze(monkeypatch, _july())
-        _manual_snapshot()
-
-        def broken() -> None:
+        def broken(self: FundingSnapshot) -> None:
             raise RuntimeError("draft builder broke")
 
-        monkeypatch.setattr(FundingSnapshot, "make_newest_results_draft", broken)
+        monkeypatch.setattr(FundingSnapshot, "make_results_draft", broken)
         with pytest.raises(RuntimeError, match="draft builder broke"):
             with record_run("take_cycle_snapshot", trigger=Trigger.SCHEDULED):
                 call_command("take_cycle_snapshot")
         assert ScheduledTaskRun.objects.get(task_key="take_cycle_snapshot").status == ScheduledTaskRun.Status.FAILED
+        # The claim and the take roll back together, so the next run tries the month again.
+        assert not FundingSnapshot.objects.exists()
+        assert not EventDelivery.objects.filter(event_key="voting.auto_snapshot").exists()
 
 
 def _pacific(y, m, d, h=0, minute=0):

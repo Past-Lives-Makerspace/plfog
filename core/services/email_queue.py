@@ -6,9 +6,9 @@ drift from what goes out:
 * :meth:`DigestQueue.load` — what waits for the next 8 AM staff email, one person at a time,
   with each request's state from the event's still-open check and the newest line per link
   (:func:`core.events.channels.digest_context`'s rule).
-* :func:`upcoming_timed_emails` — the timed emails in the next 24 hours, found by walking the
-  scheduler sources tick by tick exactly as the cron would, minus what the
-  :class:`core.models.EventDelivery` ledger already holds.
+* :func:`upcoming_timed_emails` — the timed emails in the next 24 hours: the next morning run's
+  batch of reminders and the "starting now" pings, found by asking the same sources the jobs
+  ask, minus what the :class:`core.models.EventDelivery` ledger already holds.
 * :func:`sent_digests` — the staff emails sent in the last 7 days, with the counts each one
   recorded when it went out.
 """
@@ -18,7 +18,7 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
-from typing import TYPE_CHECKING, Any, TypeAlias
+from typing import TYPE_CHECKING, Any
 
 from core.events.channels import DIGEST_HOUR, DIGEST_TRIGGER_KIND, PACIFIC
 from core.events.registry import Channel, get_event, registered_rows
@@ -253,64 +253,59 @@ class UpcomingEmail:
     reach: int
 
 
-#: A scheduler source and how far ahead one call of it reveals sends, so the walk calls it
-#: once per stride rather than every tick and still sees every send in the window.
-Source: TypeAlias = "tuple[Callable[[datetime], Iterable[ScheduledOccurrence]], timedelta]"
+def daily_email_sources() -> list[Callable[[datetime, datetime], Iterable[ScheduledOccurrence]]]:
+    """The daily reminder sources that send email, as ``send_daily_reminders`` runs them.
 
-
-def timed_email_sources() -> list[Source]:
-    """The scheduler sources the cron's email jobs run, each with its reach per call.
-
-    * Class reminders, and the warning on a class under its minimum (#1182), select a one hour
-      band, so one call shows an hour of sends.
-    * Event reminders and "starting now" look one tick ahead, so they are called every tick.
-    * The voting reminders fire at one instant per cycle (the close less the lead days), so
-      two calls a day apart see it, across a month change too.
-
-    The Discord-only voting reminder is not listed: it sends no email.
+    The Discord only voting reminder is not listed: it sends no email.
     """
     from classes.tasks import class_reminder_occurrences, minimum_warning_occurrences
-    from membership.events import event_happening_now_occurrences, event_reminder_occurrences
+    from membership.events import event_reminder_occurrences
     from membership.voting import closing_soon_occurrences, officers_closing_soon_occurrences, vote_soon_occurrences
 
-    whole_window = timedelta(hours=UPCOMING_HOURS) - DEFAULT_WINDOW
     return [
-        (class_reminder_occurrences, timedelta(hours=1)),
-        (minimum_warning_occurrences, timedelta(hours=1)),
-        (event_reminder_occurrences, DEFAULT_WINDOW),
-        (event_happening_now_occurrences, DEFAULT_WINDOW),
-        (closing_soon_occurrences, whole_window),
-        (vote_soon_occurrences, whole_window),
-        (officers_closing_soon_occurrences, whole_window),
+        class_reminder_occurrences,
+        minimum_warning_occurrences,
+        event_reminder_occurrences,
+        closing_soon_occurrences,
+        vote_soon_occurrences,
+        officers_closing_soon_occurrences,
     ]
 
 
-def _due_emails(now: datetime, sources: list[Source]) -> list[ScheduledOccurrence]:
-    """Every email occurrence whose send lands in ``[now, now + 24h)``, the cron's ticks walked.
+def _sends_email(occurrence: ScheduledOccurrence) -> bool:
+    """Whether ``occurrence`` sends an email: its event's email channel, or an explicit address."""
+    return get_event(occurrence.event_key).has_channel(Channel.EMAIL) or bool(occurrence.email_to)
 
-    Each source is called at ``now`` and then once per its stride, as the cron would call it
-    at those ticks, and keeps what it would fire in the window: the same half open rule as
-    :meth:`ScheduledOccurrence.is_due`, applied to the whole day at once.
+
+def _due_emails(now: datetime) -> list[tuple[ScheduledOccurrence, datetime]]:
+    """Every email occurrence sent in ``[now, now + 24h)``, each with when it goes out.
+
+    The next morning run's batch (:func:`core.events.scheduling.daily_batch`) goes out at that run,
+    under the same rule as :func:`core.events.scheduler.run_daily`. The event "starting now" ping
+    still rides the 15 minute ticks, so its source is walked tick by tick.
     """
+    from core.events.scheduling import daily_batch, send_tick
+    from membership.events import event_happening_now_occurrences
+
     end = now + timedelta(hours=UPCOMING_HOURS)
-    due = []
-    for source, stride in sources:
-        tick = now
-        while tick < end:
-            for occurrence in source(tick):
-                event = get_event(occurrence.event_key)
-                sends_email = event.has_channel(Channel.EMAIL) or bool(occurrence.email_to)
-                if sends_email and now <= _sent_on_tick(occurrence) < end:
-                    due.append(occurrence)
-            tick += stride
+    run_at, _ = daily_batch(now)
+    if run_at < now:
+        run_at += timedelta(days=1)
+    batch_end = run_at + timedelta(days=1)
+    due = [
+        (occurrence, run_at)
+        for source in daily_email_sources()
+        for occurrence in source(run_at, batch_end)
+        if run_at <= occurrence.fire_at < batch_end and occurrence.anchor > run_at and _sends_email(occurrence)
+    ]
+    tick = now
+    while tick < end:
+        for occurrence in event_happening_now_occurrences(tick):
+            sent_at = send_tick(occurrence.fire_at)
+            if _sends_email(occurrence) and now <= sent_at < end:
+                due.append((occurrence, sent_at))
+        tick += DEFAULT_WINDOW
     return due
-
-
-def _sent_on_tick(occurrence: ScheduledOccurrence) -> datetime:
-    """The quarter hour tick the cron sends ``occurrence`` on (:func:`core.events.scheduling.send_tick`)."""
-    from core.events.scheduling import send_tick
-
-    return send_tick(occurrence.anchor + occurrence.offset)
 
 
 def _target_refs(occurrence: ScheduledOccurrence) -> list[str]:
@@ -363,12 +358,13 @@ def upcoming_timed_emails(now: datetime) -> list[UpcomingEmail]:
     """
     from classes.models import ClassOffering
 
-    unique: dict[tuple[str, str, tuple[str, ...]], ScheduledOccurrence] = {}
-    for occurrence in _due_emails(now, timed_email_sources()):
-        # Two calls a day apart see a voting reminder twice; one row per person and request.
-        unique[(occurrence.event_key, occurrence.period, tuple(_target_refs(occurrence)))] = occurrence
-    due = list(unique.values())
-    refs = {id(occurrence): list(key[2]) for key, occurrence in unique.items()}
+    unique: dict[tuple[str, str, tuple[str, ...]], tuple[ScheduledOccurrence, datetime]] = {}
+    for occurrence, sent_at in _due_emails(now):
+        # Two ticks can see one "starting now" ping; one row per person and request.
+        unique[(occurrence.event_key, occurrence.period, tuple(_target_refs(occurrence)))] = (occurrence, sent_at)
+    due = [occurrence for occurrence, _sent_at in unique.values()]
+    sent_at_of = {id(occurrence): sent_at for occurrence, sent_at in unique.values()}
+    refs = {id(occurrence): list(key[2]) for key, (occurrence, _sent_at) in unique.items()}
     delivered = set(
         EventDelivery.objects.filter(
             channel=Channel.EMAIL.value,
@@ -380,7 +376,7 @@ def upcoming_timed_emails(now: datetime) -> list[UpcomingEmail]:
     for occurrence in due:
         owed = [ref for ref in refs[id(occurrence)] if (occurrence.event_key, ref, occurrence.period) not in delivered]
         if owed:
-            key = (occurrence.event_key, _subject_key(occurrence), _sent_on_tick(occurrence))
+            key = (occurrence.event_key, _subject_key(occurrence), sent_at_of[id(occurrence)])
             reach[key] += len(owed)
     class_titles = dict(
         ClassOffering.objects.filter(

@@ -119,7 +119,7 @@ def describe_history_page():
 
     def it_leaves_the_queue_off_other_jobs(client: Client):
         _admin(client)
-        html = client.get(_history("send_class_reminders")).content.decode()
+        html = client.get(_history("publish_due_events")).content.decode()
         assert "data-open-removals" not in html
         assert "This automation has not run yet." in html
 
@@ -127,7 +127,7 @@ def describe_history_page():
         _admin(client)
         html = client.get(reverse("hub_admin_automations")).content.decode()
         assert f'href="{_history()}"' in html
-        assert f'href="{_history("send_class_reminders")}"' in html
+        assert f'href="{_history("publish_due_events")}"' in html
 
 
 def describe_cancel():

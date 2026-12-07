@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import UTC, date, datetime, timedelta
 
 from django.utils import timezone
 
 from core.events.registry import Channel
-from core.events.scheduler import ScheduledOccurrence, flush_digests, run_due, run_sources
+import pytest
+
+from core.events.scheduler import ScheduledOccurrence, flush_digests, run_daily, run_due, run_sources
+from core.events.scheduling import daily_batch, local_noon
 from core.models import EventDelivery
 
 
@@ -100,6 +103,90 @@ def describe_run_sources():
         assert run_sources([]) == 0
 
 
+def describe_run_daily():
+    """The morning run (#1503): everything due before the next run goes out at once, early, never late."""
+
+    # 6 AM Pacific on a summer day: the daily run hour (13:00 UTC).
+    MORNING = datetime(2026, 7, 14, 13, 0, tzinfo=UTC)
+
+    def it_sends_what_falls_due_before_tomorrows_run_and_nothing_after(db, linked_member):
+        member = linked_member()
+
+        def source(start, end):
+            assert (start, end) == daily_batch(MORNING)
+            # Due tonight: sent this morning, early.
+            yield _occurrence(
+                anchor=MORNING + timedelta(hours=38), offset=timedelta(hours=-24), period="tonight", member=member
+            )
+            # Due after tomorrow's run: left for tomorrow.
+            yield _occurrence(
+                anchor=MORNING + timedelta(hours=49), offset=timedelta(hours=-24), period="later", member=member
+            )
+
+        assert run_daily([source], now=MORNING) == 1
+        assert EventDelivery.objects.filter(period="tonight").exists()
+        assert not EventDelivery.objects.filter(period="later").exists()
+
+    def it_never_sends_once_the_thing_it_is_about_has_happened(db, linked_member):
+        member = linked_member()
+
+        def source(start, end):
+            yield _occurrence(
+                anchor=MORNING - timedelta(minutes=5), offset=timedelta(hours=-1), period="gone", member=member
+            )
+
+        assert run_daily([source], now=MORNING) == 0
+
+    def it_sends_nothing_twice_on_a_second_run_the_same_day(db, linked_member):
+        member = linked_member()
+
+        def source(start, end):
+            yield _occurrence(
+                anchor=MORNING + timedelta(hours=30), offset=timedelta(hours=-24), period="once", member=member
+            )
+
+        assert run_daily([source], now=MORNING) == 1
+        assert run_daily([source], now=MORNING + timedelta(hours=5)) == 0
+
+    def it_runs_every_source_then_raises_the_first_failure(db, linked_member):
+        member = linked_member()
+
+        def broken(start, end):
+            raise RuntimeError("source broke")
+
+        def working(start, end):
+            yield _occurrence(
+                anchor=MORNING + timedelta(hours=30), offset=timedelta(hours=-24), period="kept", member=member
+            )
+
+        with pytest.raises(RuntimeError, match="source broke"):
+            run_daily([broken, working], now=MORNING)
+        assert EventDelivery.objects.filter(period="kept").exists()
+
+    def it_defaults_now_to_current_time(db):
+        assert run_daily([]) == 0
+
+
+def describe_daily_batch():
+    def it_runs_from_this_mornings_run_hour_to_tomorrows():
+        afternoon = datetime(2026, 7, 14, 22, 0, tzinfo=UTC)
+        assert daily_batch(afternoon) == (
+            datetime(2026, 7, 14, 13, 0, tzinfo=UTC),
+            datetime(2026, 7, 15, 13, 0, tzinfo=UTC),
+        )
+
+    def it_belongs_to_yesterdays_run_before_the_run_hour():
+        early = datetime(2026, 7, 14, 9, 0, tzinfo=UTC)
+        assert daily_batch(early)[0] == datetime(2026, 7, 13, 13, 0, tzinfo=UTC)
+
+
+def describe_local_noon():
+    def it_is_noon_on_the_day_in_the_sites_timezone():
+        noon = local_noon(date(2026, 12, 28))
+        assert timezone.localtime(noon).hour == 12
+        assert noon.astimezone(UTC) == datetime(2026, 12, 28, 20, 0, tzinfo=UTC)
+
+
 def describe_ScheduledOccurrence():
     def it_reports_due_via_the_window_math():
         now = timezone.now()
@@ -111,6 +198,11 @@ def describe_ScheduledOccurrence():
             event_key="event.approved", anchor=now + timedelta(hours=72), offset=timedelta(hours=-48)
         )
         assert not_yet.is_due(now=now) is False
+
+    def it_is_due_at_its_anchor_plus_offset():
+        now = timezone.now()
+        occ = ScheduledOccurrence(event_key="event.approved", anchor=now, offset=timedelta(hours=-3))
+        assert occ.fire_at == now - timedelta(hours=3)
 
 
 def describe_flush_digests():

@@ -16,7 +16,7 @@ Both are *per-member* sources: the spine renders one message per ``emit`` (the
 context is shared across recipients), so personalization is done by emitting once
 per member — each occurrence carries that member's context and resolves via the
 per-member ``registrant`` resolver. They share the same close anchor/offset, so
-they are all due in the same 15-minute tick and each member's
+they all go out on the same morning run and each member's
 :class:`core.models.EventDelivery` (``user:<pk>`` × ``voting:YYYY-MM``) dedupes to
 once per cycle.
 
@@ -32,6 +32,8 @@ from decimal import Decimal
 from typing import TYPE_CHECKING
 
 from django.utils import timezone
+
+from core.events.scheduling import local_noon
 
 from core.events.registry import (
     VOTING_CLOSING_SOON,
@@ -71,6 +73,20 @@ def month_end_close(moment: datetime) -> datetime:
         next_year, next_month = local.year, local.month + 1
     naive_close = datetime(next_year, next_month, 1, 0, 0, 0)
     return timezone.make_aware(naive_close, timezone.get_current_timezone())
+
+
+def reminder_offset(close: datetime, lead_days: int) -> timedelta:
+    """How far before ``close`` the cycle's reminders are due: noon on the day ``lead_days`` before
+    the cycle's last day (December 28 for a December cycle with a lead of 3), so the morning run
+    that day sends them."""
+    last_day = timezone.localdate(close) - timedelta(days=1)
+    return local_noon(last_day - timedelta(days=lead_days)) - close
+
+
+def reminder_due_in(start: datetime, end: datetime, lead_days: int) -> bool:
+    """Whether the reminders of the cycle containing ``start`` are due in ``[start, end)``."""
+    close = month_end_close(start)
+    return start <= close + reminder_offset(close, lead_days) < end
 
 
 def closes_on_display(moment: datetime) -> str:
@@ -168,7 +184,7 @@ def cycle_turnout_stats() -> dict[str, str]:
     }
 
 
-def closing_soon_occurrences(now: datetime) -> Iterable[ScheduledOccurrence]:
+def closing_soon_occurrences(start: datetime, end: datetime) -> Iterable[ScheduledOccurrence]:
     """Yield one ``voting.closing_soon`` occurrence per voted member (a scheduler source).
 
     Gated on ``VotingSettings.reminders_enabled``. Fires
@@ -183,19 +199,27 @@ def closing_soon_occurrences(now: datetime) -> Iterable[ScheduledOccurrence]:
     settings = VotingSettings.load()
     if not settings.reminders_enabled:
         return
+    now = start
+    if not reminder_due_in(start, end, settings.reminder_lead_days):
+        return
 
     from django.urls import reverse
 
     from core.events.scheduler import ScheduledOccurrence
+    from core.models import EventDelivery
     from membership.orientations import _absolute_url
 
     close = month_end_close(now)
-    offset = timedelta(days=-settings.reminder_lead_days)
+    offset = reminder_offset(close, settings.reminder_lead_days)
     label = cycle_label(now)
     closes_on = closes_on_display(now)
     period = cycle_period(now)
     voting_url = _absolute_url(reverse("hub_guild_voting"))
     stats = cycle_turnout_stats()
+    # A member nudged to vote earlier the same day who has voted since already heard this cycle.
+    nudged = set(
+        EventDelivery.objects.filter(event_key=VOTING_VOTE_SOON, period=period).values_list("target_ref", flat=True)
+    )
     voted = (
         Member.objects.active()
         .filter(vote_preference__isnull=False)
@@ -207,6 +231,8 @@ def closing_soon_occurrences(now: datetime) -> Iterable[ScheduledOccurrence]:
         )
     )
     for member in voted:
+        if f"user:{member.user_id}" in nudged:
+            continue
         pref = member.vote_preference
         yield ScheduledOccurrence(
             event_key=VOTING_CLOSING_SOON,
@@ -229,7 +255,7 @@ def closing_soon_occurrences(now: datetime) -> Iterable[ScheduledOccurrence]:
         )
 
 
-def vote_soon_occurrences(now: datetime) -> Iterable[ScheduledOccurrence]:
+def vote_soon_occurrences(start: datetime, end: datetime) -> Iterable[ScheduledOccurrence]:
     """Yield one ``voting.vote_soon`` occurrence per active member with an account who hasn't voted.
 
     Gated on ``VotingSettings.reminders_enabled`` *and* ``send_vote_soon_enabled``.
@@ -243,6 +269,9 @@ def vote_soon_occurrences(now: datetime) -> Iterable[ScheduledOccurrence]:
     settings = VotingSettings.load()
     if not (settings.reminders_enabled and settings.send_vote_soon_enabled):
         return
+    now = start
+    if not reminder_due_in(start, end, settings.reminder_lead_days):
+        return
 
     from django.urls import reverse
 
@@ -250,7 +279,7 @@ def vote_soon_occurrences(now: datetime) -> Iterable[ScheduledOccurrence]:
     from membership.orientations import _absolute_url
 
     close = month_end_close(now)
-    offset = timedelta(days=-settings.reminder_lead_days)
+    offset = reminder_offset(close, settings.reminder_lead_days)
     label = cycle_label(now)
     closes_on = closes_on_display(now)
     period = cycle_period(now)
@@ -276,7 +305,7 @@ def vote_soon_occurrences(now: datetime) -> Iterable[ScheduledOccurrence]:
         )
 
 
-def officers_closing_soon_occurrences(now: datetime) -> Iterable[ScheduledOccurrence]:
+def officers_closing_soon_occurrences(start: datetime, end: datetime) -> Iterable[ScheduledOccurrence]:
     """Yield the single ``voting.officers_closing_soon`` heads-up to guild leadership.
 
     Gated on ``VotingSettings.reminders_enabled`` *and* ``send_officer_reminder_enabled``.
@@ -291,6 +320,9 @@ def officers_closing_soon_occurrences(now: datetime) -> Iterable[ScheduledOccurr
     settings = VotingSettings.load()
     if not (settings.reminders_enabled and settings.send_officer_reminder_enabled):
         return
+    now = start
+    if not reminder_due_in(start, end, settings.reminder_lead_days):
+        return
 
     from django.urls import reverse
 
@@ -302,7 +334,7 @@ def officers_closing_soon_occurrences(now: datetime) -> Iterable[ScheduledOccurr
     yield ScheduledOccurrence(
         event_key=VOTING_OFFICERS_CLOSING_SOON,
         anchor=month_end_close(now),
-        offset=timedelta(days=-settings.reminder_lead_days),
+        offset=reminder_offset(month_end_close(now), settings.reminder_lead_days),
         context={
             "cycle_label": cycle_label(now),
             "closes_on": closes_on_display(now),
@@ -316,7 +348,7 @@ def officers_closing_soon_occurrences(now: datetime) -> Iterable[ScheduledOccurr
     )
 
 
-def voting_discord_reminder_occurrences(now: datetime) -> Iterable[ScheduledOccurrence]:
+def voting_discord_reminder_occurrences(start: datetime, end: datetime) -> Iterable[ScheduledOccurrence]:
     """Yield one ``voting.discord_reminder`` broadcast occurrence (Discord @everyone only).
 
     Fires in the same tick as the per-member reminders — same anchor/offset — but yields
@@ -332,6 +364,9 @@ def voting_discord_reminder_occurrences(now: datetime) -> Iterable[ScheduledOccu
 
     settings = VotingSettings.load()
     if not settings.reminders_enabled:
+        return
+    now = start
+    if not reminder_due_in(start, end, settings.reminder_lead_days):
         return
 
     from django.urls import reverse
@@ -367,7 +402,7 @@ def voting_discord_reminder_occurrences(now: datetime) -> Iterable[ScheduledOccu
     yield ScheduledOccurrence(
         event_key=VOTING_DISCORD_REMINDER,
         anchor=month_end_close(now),
-        offset=timedelta(days=-settings.reminder_lead_days),
+        offset=reminder_offset(month_end_close(now), settings.reminder_lead_days),
         context={
             "cycle_label": cycle_label(now),
             "closes_on": closes_on_display(now),

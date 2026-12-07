@@ -12,7 +12,8 @@ from django.db.models.signals import post_save
 from django.utils import timezone
 from factory.django import mute_signals
 
-from core.events.scheduler import run_due, run_sources
+from core.events.scheduler import run_daily, run_sources
+from core.events.scheduling import daily_batch
 from core.models import Notification
 from membership.events import event_happening_now_occurrences, event_reminder_occurrences
 from membership.models import CommunityEvent
@@ -45,37 +46,36 @@ def describe_event_reminder_occurrences():
     def it_yields_each_enabled_offset_at_its_own_send_time_with_a_dated_period():
         now = timezone.make_aware(datetime(2026, 7, 12, 9, 0))
         event = CommunityEventFactory(starts_at=now + timedelta(days=7), remind_7d=True, remind_1d=True)
-        week_out = {o.period for o in event_reminder_occurrences(now)}
-        day_out = {o.period for o in event_reminder_occurrences(now + timedelta(days=6))}
+        week_out = {o.period for o in event_reminder_occurrences(*daily_batch(now))}
+        day_out = {o.period for o in event_reminder_occurrences(*daily_batch(now + timedelta(days=6)))}
         assert week_out == {f"event:{event.pk}:reminder:7d:{_date(event)}"}
         assert day_out == {f"event:{event.pk}:reminder:1d:{_date(event)}"}
 
-    def it_marks_due_only_the_offset_whose_fire_time_lands_in_the_tick():
+    def it_yields_only_the_offset_whose_send_falls_in_the_mornings_batch():
         now = timezone.make_aware(datetime(2026, 7, 12, 9, 0))
         event = CommunityEventFactory(starts_at=now + timedelta(days=7), remind_7d=True, remind_3d=True, remind_1d=True)
-        due = [o for o in event_reminder_occurrences(now) if o.is_due(now=now)]
+        due = list(event_reminder_occurrences(*daily_batch(now)))
         assert [o.period for o in due] == [f"event:{event.pk}:reminder:7d:{_date(event)}"]
 
     def it_never_yields_an_offset_whose_time_has_passed():
         now = timezone.make_aware(datetime(2026, 7, 12, 9, 0))
         CommunityEventFactory(starts_at=now + timedelta(hours=12), remind_7d=True, remind_3d=True)
-        occurrences = list(event_reminder_occurrences(now))
-        assert occurrences == []
-        assert run_due(occurrences, now=now) == 0
+        assert list(event_reminder_occurrences(*daily_batch(now))) == []
+        assert run_daily([event_reminder_occurrences], now=now) == 0
 
     def it_excludes_unpublished_events():
         now = timezone.make_aware(datetime(2026, 7, 12, 9, 0))
         CommunityEventFactory(pending=True, starts_at=now + timedelta(days=7), remind_7d=True)
-        assert list(event_reminder_occurrences(now)) == []
+        assert list(event_reminder_occurrences(*daily_batch(now))) == []
 
-    def it_delivers_once_then_dedupes_a_second_tick_in_the_same_window():
+    def it_delivers_once_then_dedupes_a_second_run_the_same_morning():
         now = timezone.make_aware(datetime(2026, 7, 12, 9, 0))
         guild = GuildFactory()
         member = _guild_member(guild)
         CommunityEventFactory(guild=guild, starts_at=now + timedelta(days=7), remind_7d=True)
 
-        first = run_sources([event_reminder_occurrences], now=now)
-        second = run_sources([event_reminder_occurrences], now=now)
+        first = run_daily([event_reminder_occurrences], now=now)
+        second = run_daily([event_reminder_occurrences], now=now)
         assert first == 1
         assert second == 0  # deduped on EventDelivery period event:{pk}:reminder:7d:{date}
         assert Notification.objects.filter(trigger="event.reminder", user=member).count() == 1
@@ -93,8 +93,9 @@ def describe_event_reminder_occurrences():
         july, august = event.occurrences_in(datetime(2026, 7, 1).date(), datetime(2026, 8, 31).date())
         for date_start in (july, august):
             send = date_start - timedelta(days=7)
-            (occurrence,) = list(event_reminder_occurrences(send))
-            assert occurrence.is_due(now=send)
+            start, end = daily_batch(send)
+            (occurrence,) = list(event_reminder_occurrences(start, end))
+            assert start <= occurrence.fire_at < end
             assert occurrence.period == f"event:{event.pk}:reminder:7d:{date_start.date().isoformat()}"
             assert occurrence.context["when"].startswith(date_start.strftime("%a, %b %-d"))
 
@@ -113,18 +114,19 @@ def describe_event_reminder_occurrences():
         assert len(dates) == 3
         for date_start in dates:
             send = date_start - timedelta(days=1)
-            assert run_sources([event_reminder_occurrences], now=send) == 1
-            assert run_sources([event_reminder_occurrences], now=send) == 0
+            assert run_daily([event_reminder_occurrences], now=send) == 1
+            assert run_daily([event_reminder_occurrences], now=send) == 0
         assert Notification.objects.filter(trigger="event.reminder", user=member).count() == 3
 
-    def it_reminds_a_week_out_across_the_fall_clock_change_on_a_utc_tick():
+    def it_reminds_a_week_out_across_the_fall_clock_change_on_a_utc_run():
         # The cron's now is UTC. Nov 1 2026 falls back, so 6 PM a week before a Nov 5 6 PM
         # start is 7 days and an hour earlier in real time.
         start = timezone.make_aware(datetime(2026, 11, 5, 18, 0))
         event = CommunityEventFactory(starts_at=start, ends_at=start + timedelta(hours=2), remind_7d=True)
         tick = timezone.make_aware(datetime(2026, 10, 29, 17, 50)).astimezone(UTC)
-        (occurrence,) = list(event_reminder_occurrences(tick))
-        assert occurrence.is_due(now=tick)
+        start, end = daily_batch(tick)
+        (occurrence,) = list(event_reminder_occurrences(start, end))
+        assert start <= occurrence.fire_at < end
         assert occurrence.period == f"event:{event.pk}:reminder:7d:2026-11-05"
 
     def it_sends_nothing_for_studio_hours_even_with_a_toggle_on():
@@ -134,7 +136,7 @@ def describe_event_reminder_occurrences():
             studio_hours=True, starts_at=first, ends_at=first + timedelta(hours=3), remind_1d=True
         )
         (date_start,) = event.occurrences_in(datetime(2026, 7, 2).date(), datetime(2026, 7, 2).date())
-        assert list(event_reminder_occurrences(date_start - timedelta(days=1))) == []
+        assert list(event_reminder_occurrences(*daily_batch(date_start - timedelta(days=1)))) == []
 
     def it_fires_for_a_future_first_start_of_a_recurring_series():
         now = timezone.make_aware(datetime(2026, 7, 12, 9, 0))
@@ -143,7 +145,7 @@ def describe_event_reminder_occurrences():
             recurrence=CommunityEvent.Recurrence.MONTHLY,
             remind_7d=True,
         )
-        due = [o for o in event_reminder_occurrences(now) if o.is_due(now=now)]
+        due = list(event_reminder_occurrences(*daily_batch(now)))
         assert [o.period for o in due] == [f"event:{event.pk}:reminder:7d:{_date(event)}"]
 
 
@@ -209,7 +211,7 @@ def describe_reminder_join_url():
         # CommunityEvent.reminder_sends computes it, so a daylight saving change in between
         # (the factory's start is a week out) does not move it an hour off the tick.
         now = timezone.localtime(event.starts_at) - timedelta(days=3)
-        occurrence = next(iter(event_reminder_occurrences(now)))
+        occurrence = next(iter(event_reminder_occurrences(*daily_batch(now))))
         return occurrence.context
 
     def it_carries_the_linked_meetings_video_call_url():

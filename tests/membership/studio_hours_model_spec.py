@@ -15,6 +15,7 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from classes.factories import daytime
+from core.events.scheduling import daily_batch
 from membership.events import event_happening_now_occurrences, event_reminder_occurrences
 from membership.models import CommunityEvent
 from tests.membership.factories import CommunityEventFactory, GuildFactory
@@ -95,7 +96,7 @@ def describe_reminder_suppression():
             starts_at=now + timedelta(days=2),
             ends_at=now + timedelta(days=2, hours=3),
         )
-        assert list(event_reminder_occurrences(now)) == []
+        assert list(event_reminder_occurrences(*daily_batch(now))) == []
         assert list(event_happening_now_occurrences(now)) == []
 
 

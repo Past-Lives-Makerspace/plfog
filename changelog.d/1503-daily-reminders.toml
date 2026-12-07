@@ -1,0 +1,9 @@
+bump = "minor"
+audience = ["members", "admins"]
+date = "2026-12-07"
+title = "Reminders go out each morning"
+changes = [
+  "Class, tour and event reminders, space agreement notices and the guild voting reminders now go out together each morning, ahead of when they are due, so none is missed.",
+  "The guild voting reminders go out on the morning three days before the month's last day, such as December 28.",
+  "Admins: Automations shows one Daily reminders job in place of the reminder jobs that ran every 15 minutes, and Funding cycle snapshots run once a month on the 1st.",
+]

@@ -41,6 +41,7 @@ from tours.booking import (
     propose_tour_time,
 )
 from tours.models import FacilityTourSettings, TourBooking, TourGuideSettings
+from core.events.scheduling import daily_batch
 from tours.notify import request_url, tour_reminder_occurrences
 from tours.tasks import lapse_tour_request
 
@@ -218,7 +219,7 @@ def describe_a_request_meanwhile():
         booking = book_tour(guide=first, starts_at=FOUR, visitor=_visitor(), now=NOW)
         assert list(TourBooking.objects.upcoming(NOW)) == [booking]
         assert list(TourBooking.objects.past(FIVE)) == []
-        assert list(tour_reminder_occurrences(FOUR - timedelta(hours=24))) == []
+        assert list(tour_reminder_occurrences(*daily_batch(FOUR - timedelta(hours=24)))) == []
 
 
 def describe_the_tours_page():
