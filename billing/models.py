@@ -22,6 +22,7 @@ if TYPE_CHECKING:
     from django.contrib.auth.models import User
 
     from billing.stripe_utils import ChargeSettlement
+    from core.models import ActivityLine, SiteActivity
     from membership.models import Equipment, EquipmentReservation, Guild, Member, OrientationBooking  # noqa: F401
 
 
@@ -3579,6 +3580,43 @@ class Credit(models.Model):
         text = _HOURS_WORDS[self.kind].format(giver=giver, hours=hours_label(abs(self.amount)), item=equipment.name)
         return CreditWords(text=f"{text}: {self.note}" if self.note else text)
 
+    @property
+    def size_label(self) -> str:
+        """The unsigned amount in words: "$50.00" or "2 hrs"."""
+        return hours_label(abs(self.amount)) if self.is_hours else dollars_label(abs(self.amount))
+
+    def describe_activity(self, activity: SiteActivity) -> ActivityLine:
+        """The Activity Feed's line for a credit row (#1490 part 3): how much, to whom and, for hours, on what.
+
+        "Credit given: 2 hrs on the ShopBot CNC to Robin Vale" with the manager's note, and "Gift
+        certificate redeemed: $50.00 added to Robin Vale's credit". Never the code.
+        """
+        return self._activity_line(activity, cast("Member", self.member).staff_label)
+
+    def describe_activity_log(self, activity: SiteActivity) -> ActivityLine:
+        """:meth:`describe_activity` for the Discord activity log: the member by preferred name only (#1330)."""
+        return self._activity_line(activity, cast("Member", self.member).activity_log_name)
+
+    def _activity_line(self, activity: SiteActivity, member_name: str) -> ActivityLine:
+        """The line for a credit row, naming the member as ``member_name``."""
+        from core.models import ActivityLine, SiteActivity
+
+        if activity.kind == SiteActivity.Kind.GIFT_CERTIFICATE_REDEEMED:
+            subject = f"{self.size_label} added to {member_name}'s credit"
+        else:
+            subject = f"{self.size_label} on the {cast('Equipment', self.equipment).name} to {member_name}"
+        return ActivityLine(headline=f"{activity.get_kind_display()}: {subject}", note=self.note)
+
+    @property
+    def activity_url(self) -> str:
+        """Where a credit row's activity log link goes: the item's Manage, Reservations tab (Give Credit and
+        Who Has Credit) for hours, the member's admin page for dollars."""
+        from django.urls import reverse
+
+        if self.is_hours:
+            return f"{reverse('hub_equipment_manage', args=[cast('Equipment', self.equipment).slug])}?tab=reservations"
+        return reverse("hub_admin_member_edit", args=[self.member_id])
+
 
 #: Each hours kind in plain words; a manager's note follows after a colon.
 _HOURS_WORDS: dict[str, str] = {
@@ -3685,6 +3723,53 @@ class GiftCertificate(models.Model):
     def is_issued(self) -> bool:
         """Whether the payment landed and the code exists."""
         return self.issued_at is not None
+
+    @property
+    def buyer_first_name(self) -> str:
+        """The buyer's first name, for a line that names who bought it without their full name."""
+        return self.buyer_name.split()[0] if self.buyer_name.split() else self.buyer_name
+
+    @property
+    def activity_log_name(self) -> str:
+        """Who the Discord activity log names for a purchase with no signed in buyer: their first name (#1330)."""
+        return self.buyer_first_name
+
+    def describe_activity(self, activity: SiteActivity) -> ActivityLine:
+        """The Activity Feed's line for a purchase (#1490 part 3): "Gift certificate bought: $50 for Sam Okafor".
+
+        The buyer is named beside it: the member when signed in, else the name they typed. Never the code.
+        """
+        from core.models import ActivityLine
+
+        return ActivityLine(
+            headline=f"{activity.get_kind_display()}: {self.amount_display} for {self.recipient_name}",
+            actor_name=self.buyer_name,
+        )
+
+    def describe_activity_log(self, activity: SiteActivity) -> ActivityLine:
+        """:meth:`describe_activity` for the Discord activity log: first names only (#1330)."""
+        from core.models import ActivityLine
+
+        return ActivityLine(
+            headline=f"{activity.get_kind_display()}: {self.amount_display} for {self.recipient_first_name}"
+        )
+
+    @property
+    def activity_url(self) -> str:
+        """The Payments dashboard, where the money lives, for the activity log's link."""
+        from django.urls import reverse
+
+        return reverse("billing_admin_dashboard")
+
+    def log_bought(self) -> None:
+        """Write the purchase's Activity Feed row, which also posts it to the activity log (#1490 part 3).
+
+        Called once, by the paid transition, so a repeated webhook writes nothing more.
+        """
+        from core.models import SiteActivity
+
+        actor = self.buyer.user if self.buyer is not None else None
+        SiteActivity.log(SiteActivity.Kind.GIFT_CERTIFICATE_BOUGHT, actor=actor, target=self)
 
     @classmethod
     def new_code(cls) -> str:

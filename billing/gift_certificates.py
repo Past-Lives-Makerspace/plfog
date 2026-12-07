@@ -169,6 +169,7 @@ def mark_issued(
                 locked.amount_cents,
             )
         locked.issue(payment_intent=payment_intent, session_id=session_id)
+        locked.log_bought()
         enqueue_on_commit(send_gift_certificate_emails, locked.pk)
     return "issued"
 
@@ -356,7 +357,10 @@ def redeem(member: Member, typed: str) -> Credit:
 
     certificate = find_code(member, typed)
     with transaction.atomic():
+        from core.models import SiteActivity
+
         locked = GiftCertificate.objects.select_for_update().get(pk=certificate.pk)
         line = locked.redeem_to(member)
+        SiteActivity.log(SiteActivity.Kind.GIFT_CERTIFICATE_REDEEMED, actor=member.user, target=line)
     logger.info("Gift certificate %s redeemed by member %s for %s cents", locked.pk, member.pk, line.amount)
     return line
