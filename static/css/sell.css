@@ -58,6 +58,11 @@
     color: var(--hub-text-muted);
 }
 
+/* A price or a count never breaks across lines ("6 / left"). */
+.pl-sell-row__meta span {
+    white-space: nowrap;
+}
+
 /* The status reads in words; the colour only backs it up. */
 .pl-sell-status {
     flex: 0 0 auto;
@@ -93,5 +98,17 @@
 @media (max-width: 640px) {
     .pl-form-group input.pl-sell-input--narrow {
         width: 100%;
+    }
+
+    /* A phone gives the title the room: a smaller cover and tighter gaps. */
+    .pl-sell-row {
+        gap: 0.625rem;
+        padding: 0.625rem;
+    }
+
+    .pl-sell-row__cover {
+        flex-basis: 48px;
+        width: 48px;
+        height: 48px;
     }
 }
