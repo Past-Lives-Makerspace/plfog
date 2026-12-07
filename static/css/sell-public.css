@@ -1,0 +1,231 @@
+/* A piece's public page and the wrong-piece help (#1484, part 3), on the classes host.
+   Mobile first: a Shopper opens it from a phone scan. Colours come from the .cp-page tokens
+   in cms-public.css, so the light default and the dark toggle both follow. */
+
+.pl-piece {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 1rem 1rem 3rem;
+  display: grid;
+  gap: 1.5rem;
+}
+
+/* ── Photos ─────────────────────────────────────────────── */
+.pl-piece__photos {
+  display: grid;
+  gap: 0.75rem;
+  align-content: start;
+}
+
+.pl-piece__cover {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--r2);
+  background: var(--bg3);
+  overflow: hidden;
+  cursor: zoom-in;
+}
+
+.pl-piece__cover-img {
+  display: block;
+  width: 100%;
+  max-height: 60vh;
+  object-fit: contain;
+}
+
+.pl-piece__thumbs {
+  display: flex;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-x: auto;
+}
+
+.pl-piece__thumb {
+  display: block;
+  width: 64px;
+  height: 64px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  background: var(--bg3);
+  overflow: hidden;
+  cursor: zoom-in;
+}
+
+.pl-piece__thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* ── Title, price, description ─────────────────────────── */
+.pl-piece__body {
+  display: grid;
+  gap: 1rem;
+  align-content: start;
+}
+
+.pl-piece__title {
+  font-family: var(--heading);
+  font-size: 1.75rem;
+  font-weight: 800;
+  line-height: 1.2;
+  color: var(--text);
+}
+
+.pl-piece__price-row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.pl-piece__price {
+  font-size: 1.5rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.pl-piece__sold-pill {
+  padding: 0.25rem 0.75rem;
+  border-radius: 999px;
+  background: var(--red);
+  color: #fff;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.pl-piece__description {
+  color: var(--text);
+  font-size: 1rem;
+  line-height: 1.6;
+}
+
+/* ── Cards: the check, Sold, the support panel ─────────── */
+.pl-piece__card {
+  margin-top: 0.5rem;
+  padding: 1.25rem;
+  border: 1px solid var(--border);
+  border-radius: var(--r2);
+  background: var(--bg2);
+}
+
+.pl-piece__lead {
+  color: var(--text);
+  font-size: 1.125rem;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.pl-piece__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-top: 1rem;
+}
+
+/* A thumb-sized target on a phone. */
+.pl-piece__actions .pl-btn {
+  min-height: 48px;
+  justify-content: center;
+  flex: 1 1 100%;
+}
+
+.pl-piece__final {
+  margin-top: 0.75rem;
+  color: var(--steel);
+  font-size: 0.875rem;
+}
+
+.pl-piece__support-lead {
+  color: var(--steel);
+  font-size: 0.875rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.pl-piece__artists {
+  display: grid;
+  gap: 0.75rem;
+  margin: 0.75rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pl-piece__artist {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.pl-piece__avatar {
+  flex: none;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+.pl-piece__avatar--initial {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--navy);
+  color: var(--cream);
+  font-family: var(--heading);
+  font-size: 1.25rem;
+  font-weight: 700;
+}
+
+.pl-piece__artist-name {
+  color: var(--text);
+  font-size: 1.0625rem;
+  font-weight: 700;
+}
+
+.pl-piece__thanks {
+  margin-top: 1rem;
+  padding-left: 0.75rem;
+  border-left: 3px solid var(--gold);
+  color: var(--text);
+  font-style: italic;
+  line-height: 1.5;
+}
+
+/* ── The wrong-piece help ───────────────────────────────── */
+.pl-piece--wrong {
+  max-width: 560px;
+  padding-top: 2rem;
+}
+
+.pl-piece--wrong .pl-piece__lead {
+  margin-top: 0.75rem;
+  font-weight: 400;
+}
+
+/* ── Wider screens: photos beside the details ──────────── */
+@media (min-width: 800px) {
+  .pl-piece {
+    grid-template-columns: 1fr 1fr;
+    gap: 2.5rem;
+    padding-top: 2rem;
+  }
+
+  .pl-piece--wrong {
+    grid-template-columns: 1fr;
+  }
+
+  .pl-piece__title {
+    font-size: 2.25rem;
+  }
+
+  .pl-piece__actions .pl-btn {
+    flex: 0 1 auto;
+  }
+}

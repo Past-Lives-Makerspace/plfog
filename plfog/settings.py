@@ -176,6 +176,8 @@ LOCKED_OUT_BOOK_PATH_PREFIXES: tuple[str, ...] = (
     "/health/",
     # The changelog's entries (#1436), which the lockout page's version badge loads.
     "/changelog/",
+    # A piece's public page (#1484), which anyone signed out may open from its QR label.
+    "/p/",
 )
 # Carved back out of the allowlist above: registration management (mark paid, remove, move,
 # promote, payment links) lives under bare /classes/registrations/ and is driven from the
@@ -186,7 +188,8 @@ LOCKED_OUT_BOOK_BLOCKED_PREFIXES: tuple[str, ...] = ("/classes/registrations/",)
 # Paths that only exist on the public/book surface. Requests to these on the
 # members host get 302-redirected to the book host so members visiting
 # /account/ end up on the public class site (where /account/ actually lives).
-PUBLIC_ONLY_PATH_PREFIXES: tuple[str, ...] = ("/account/",)
+# /p/ is a piece's public page (#1484): its QR label may be scanned with either host in mind.
+PUBLIC_ONLY_PATH_PREFIXES: tuple[str, ...] = ("/account/", "/p/")
 
 # Guilds surface. GUILDS_HOSTS is the set of hostnames that serve the public
 # guild directory + guest guild pages (guilds.pastlives.space). Root redirects to

@@ -36,6 +36,18 @@ class PieceQuerySet(models.QuerySet["Piece"]):
         """The pieces ``member`` is an artist on: the ones they made and the ones they were added to."""
         return self.filter(Q(created_by=member) | Q(artist_shares__member=member)).distinct()
 
+    def on_public_page(self, token: str) -> Piece | None:
+        """The piece a label's address ``/p/<token>/`` names, ready for its public page (#1484, part 3).
+
+        ``None`` when a Shopper must see the wrong-piece help instead: ``token`` is not a uuid, no
+        piece has it, or the piece is hidden. Its photos and its artists come in two more queries.
+        """
+        try:
+            key = uuid.UUID(token)
+        except ValueError:
+            return None
+        return self.filter(uuid=key, is_hidden=False).prefetch_related("photos", "artist_shares__member").first()
+
 
 class Piece(models.Model):
     """One item a member sells from a shelf by its QR code.
@@ -141,6 +153,16 @@ class Piece(models.Model):
     def shares(self) -> list[PieceArtist]:
         """The artist rows with their members, the creator first. Reads through any prefetch."""
         return list(self.artist_shares.all())
+
+    @property
+    def public_artist_names(self) -> str:
+        """Every artist's :attr:`Member.public_name`, creator first, as one line ("A, B and C").
+
+        For signed out pages, so never a legal name behind a preferred one. Reads through any prefetch.
+        """
+        from membership.models import join_names
+
+        return join_names([row.member.public_name for row in self.shares])
 
     @staticmethod
     def even_split(count: int) -> list[int]:
