@@ -170,11 +170,11 @@ def describe_the_buy_form():
         assert form.is_valid(), form.errors
         assert form.cleaned_data["amount_cents"] == 10000
 
-    def it_offers_twenty_five_fifty_and_a_hundred_then_other():
+    def it_offers_twenty_five_fifty_a_hundred_and_a_hundred_fifty_then_other():
         form = GiftCertificateForm(public=True)
-        assert [value for value, _label in form.fields["amount"].choices] == ["25", "50", "100", "other"]
+        assert [value for value, _label in form.fields["amount"].choices] == ["25", "50", "100", "150", "other"]
 
-    @pytest.mark.parametrize("dollars", ["10", "500", "150"])
+    @pytest.mark.parametrize("dollars", ["10", "500", "275"])
     def it_takes_an_other_amount_from_ten_to_five_hundred(dollars: str):
         form = GiftCertificateForm(_post_data(amount="other", other_amount=dollars), public=True)
         assert form.is_valid(), form.errors

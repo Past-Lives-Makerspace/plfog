@@ -3456,7 +3456,7 @@ class GiftCertificate(models.Model):
     """
 
     #: The preset amounts on the buy page, in whole dollars (Felix, 2026-12-06).
-    PRESET_DOLLARS: ClassVar[tuple[int, ...]] = (25, 50, 100)
+    PRESET_DOLLARS: ClassVar[tuple[int, ...]] = (25, 50, 100, 150)
     #: The amount the page selects first.
     DEFAULT_DOLLARS: ClassVar[int] = 50
     #: The custom amount's range, in whole dollars.
