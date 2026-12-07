@@ -1631,7 +1631,7 @@ def hub_equipment_credit_add(request: HttpRequest, slug: str) -> HttpResponse:
         else:
             messages.success(
                 request,
-                f"Gave {credit.member.staff_label} {duration_label(credit.amount)} of credit. They have been emailed.",
+                f"Gave {form.cleaned_data['member'].staff_label} {duration_label(credit.amount)} of credit. They have been emailed.",
             )
             return redirect(_manage_reservations_tab(equipment))
     return _render_manage(request, equipment, credit_form=form, active_tab="reservations")
@@ -1664,7 +1664,7 @@ def _credit_unused_time(request: HttpRequest, equipment: Equipment, manager: Mem
     else:
         messages.success(
             request,
-            f"Credited {_first_name(credit.member)} {duration_label(credit.amount)}. They have been emailed.",
+            f"Credited {_first_name(reservation.member)} {duration_label(credit.amount)}. They have been emailed.",
         )
     return redirect(next_url)
 
