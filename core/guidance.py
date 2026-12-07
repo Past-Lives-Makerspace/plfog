@@ -118,7 +118,6 @@ PAGE_NAMES = {
     "hub_member_directory": "Member Directory",
     "hub_orientations": "Orientations",
     "hub_user_settings": "Settings",
-    "hub_tab_detail": "My Tab",
     "hub_wiki_home": "Member Wiki",
     "manage_activity": "Admin Tools › Activity Log",
     "polls:mine": "Polls",
@@ -1166,21 +1165,6 @@ _GUIDANCE_LIST = (
             "Open Settings from your profile menu and press Notifications.",
             "Press Connect Discord and approve on Discord. You are put on the Past Lives Discord server with a role for each of your guilds.",
             "Connected but not on the server? Press Reconnect Discord.",
-        ),
-    ),
-    # Member credit on My Tab (#1490 part 3): the balance, machine hours and Redeem a Code.
-    Guidance(
-        key="account.credit",
-        audiences=("members",),
-        keywords=("gift certificate", "gift card", "redeem", "code", "credit", "machine hours"),
-        summary="See your credit and machine hours, and add a gift certificate code.",
-        title="Your Credit",
-        url_name="hub_tab_detail",
-        target="account.redeem-code",
-        steps=(
-            "Open My Tab from the sidebar or from your profile menu.",
-            "Your credit is at the top: gift certificate dollars, and machine hours a guild gave you.",
-            "Press Redeem a Code, type the code from the gift email and press Check Code, then Add to Your Credit.",
         ),
     ),
 )
