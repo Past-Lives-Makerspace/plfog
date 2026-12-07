@@ -7,7 +7,7 @@ title = "Confirm First bookings look booked to visitors, and a decline finds ano
 changes = [
   "A visitor whose time lands with a Confirm First guide now gets the same booked email and calendar invite as anyone else, and can reschedule or cancel it the same way. Their emails name no guide until the booking is confirmed.",
   "Confirming a booking no longer emails the visitor, since they already have it.",
-  "Declining hands the tour to another guide on Confirm Automatically who is free then and whose booking notice still fits. That guide is told about a new tour, and the visitor is not emailed.",
+  "Declining hands the tour to another guide on Confirm Automatically who is free then and whose booking notice still fits. Everyone waiting on that tour moves together. That guide is told about each new booking, and the visitors are not emailed.",
   "When no guide can take it, the tour is cancelled and the visitor is told their tour guide had to cancel and to book another time. For 30 days their bookings skip the guide who declined.",
   "When a request is never answered, the visitor's email now says their tour is cancelled or that their guide changed, never that it was a request.",
 ]

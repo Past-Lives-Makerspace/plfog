@@ -653,6 +653,23 @@ def _lock_group(booking: TourBooking) -> list[TourBooking]:
     return list(TourBooking.objects.select_for_update().filter(request_group=booking.request_group).order_by("pk"))
 
 
+def _lock_waiting_party(booking: TourBooking) -> list[TourBooking]:
+    """Every request waiting on ``booking``'s guide's tour at its start, itself included, locked in pk order.
+
+    A decline hands them on together (#1510, Felix). Taken before the booking's own row lock and
+    :func:`tours.availability.lock_bookings`, in pk order as :func:`_lock_group` takes a group, so two
+    declines, or a decline and a cancel, lapse or move of another party, never deadlock. Read as the
+    guide saw the booking; :func:`_locked_request` then refuses one a visitor moved meanwhile.
+    """
+    waiting = Q(
+        guide_id=booking.guide_id,
+        starts_at=booking.starts_at,
+        status=TourBooking.Status.PENDING,
+        request_group__isnull=True,
+    )
+    return list(TourBooking.objects.select_for_update().filter(waiting | Q(pk=booking.pk)).order_by("pk"))
+
+
 def _other_pending(group: list[TourBooking], booking: TourBooking) -> list[TourBooking]:
     """The rows of a locked group still waiting for their guide, other than ``booking``."""
     return [row for row in group if row.is_request and row.pk != booking.pk]
@@ -834,16 +851,33 @@ def decline_tour_request(
     calendar cancel, and the declining guide is skipped for that visitor's email for 30 days
     (:class:`TourLapse`, as a lapse skips). A No preference request (#1255) is never handed on.
 
+    Every other party waiting on the same guide's tour at that start moves with it, as one hand off
+    (Felix): the new guide needs room for them all and must pass every visitor's skips, and hears
+    "New tour booked" for each; none of the visitors hears anything. When no guide fits them all,
+    only the declined party is cancelled and the rest keep waiting on their guide. A party already
+    booked on that tour means the guide is giving it, so nothing is handed off.
+
     Raises:
         TourLockedError: the request was cancelled, already answered, or its tour has started.
     """
     moment = now or timezone.now()
     with transaction.atomic():
         group = _lock_group(booking)
+        party = _lock_waiting_party(booking) if not group else []
         locked = _locked_request(booking, moment)
         if not group:
-            tour = hand_off_tour(locked, now=moment, automatic_only=True, guide_notice=True)
+            together = [
+                row
+                for row in party
+                if row.pk != locked.pk
+                and row.is_request
+                and row.guide_id == locked.guide_id
+                and row.starts_at == locked.starts_at
+            ]
+            tour = hand_off_tour(locked, now=moment, automatic_only=True, guide_notice=True, together=together)
             if tour is not None:
+                for row in together:
+                    _hand_off(row, tour.guide, tour.ends_at, declined_by=actor)
                 return _hand_off(locked, tour.guide, tour.ends_at, declined_by=actor)
             TourLapse.record(locked, moment)
         others = _other_pending(group, locked)
