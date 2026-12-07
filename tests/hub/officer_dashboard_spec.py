@@ -369,7 +369,14 @@ def describe_shortcuts():
         client: Client, jordan: Member, wood: Guild
     ):
         html = _home(client)
-        assert _shortcuts(html) == ["guild", "settings", "orientations", "notes", "running-a-guild"]
+        assert _shortcuts(html) == [
+            "guild",
+            "settings",
+            "orientations",
+            "notes",
+            "orientation-requests",
+            "running-a-guild",
+        ]
         page = reverse("hub_guild_detail", args=[wood.slug])
         assert (
             f'href="{page}" class="pl-officer-shortcuts__tile" data-officer-shortcut="guild">Woodworking Guild<small>guild page</small>'
@@ -411,7 +418,15 @@ def describe_shortcuts():
         CubbyWaitlistEntry.objects.create(guild=wood, member=_user("waiter").member)
         CubbyWaitlistEntry.objects.create(guild=wood, member=_user("gone").member, left_at=timezone.now())
         html = _home(client)
-        assert _shortcuts(html) == ["guild", "settings", "orientations", "cubbies", "notes", "running-a-guild"]
+        assert _shortcuts(html) == [
+            "guild",
+            "settings",
+            "orientations",
+            "cubbies",
+            "notes",
+            "orientation-requests",
+            "running-a-guild",
+        ]
         page = reverse("hub_guild_detail", args=[wood.slug])
         assert (
             f'href="{page}?tab=cubbies" class="pl-officer-shortcuts__tile" data-officer-shortcut="cubbies">Cubbies<small>2 open · 1 waiting</small>'
@@ -421,12 +436,40 @@ def describe_shortcuts():
         unit.save(update_fields=["archived_at"])
         assert "cubbies" not in _shortcuts(_home(client))
 
+    def it_keeps_the_orientation_requests_tile_to_every_request_waiting_on_the_viewer(
+        client: Client, jordan: Member, wood: Guild
+    ):
+        tile = 'data-officer-shortcut="orientation-requests">Orientation requests<small>'
+        html = _home(client)
+        assert (
+            f'href="{reverse("hub_orientations")}?view=bookings&amp;show=reply" class="pl-officer-shortcuts__tile" {tile}none waiting</small>'
+            in html
+        )
+        starts = timezone.now() + timedelta(days=2)
+        ceramics, glass = Guild.objects.get(name="Ceramics Guild"), Guild.objects.get(name="Glass Guild")
+        for guild in (wood, wood, ceramics, glass):
+            slot = OrientationSlotFactory(guild=guild, starts_at=starts, ends_at=starts + timedelta(hours=1))
+            OrientationBookingFactory(slot=slot, status=OrientationBooking.Status.REQUESTED)
+        # Jordan runs Woodworking and Ceramics, so three wait on them; Glass's waits on its own officers.
+        html = _home(client)
+        assert f"{tile}3 waiting</small>" in html and _note(html, "orientations") == "2 requests waiting"
+        html = _home(client, "?tab=officers&guild=glass-guild")
+        assert f"{tile}3 waiting</small>" in html and _note(html, "orientations") == "1 request waiting"
+
     def it_links_the_hq_only_while_one_is_open(client: Client, jordan: Member):
         EventHubFactory(title="Closed HQ zq")
         assert "hq" not in _shortcuts(_home(client))
         hub = EventHubFactory(title="Holiday Bizarre HQ", is_open=True)
         html = _home(client)
-        assert _shortcuts(html) == ["guild", "settings", "orientations", "notes", "hq", "running-a-guild"]
+        assert _shortcuts(html) == [
+            "guild",
+            "settings",
+            "orientations",
+            "notes",
+            "hq",
+            "orientation-requests",
+            "running-a-guild",
+        ]
         assert (
             f'href="{reverse("hq:page", args=[hub.slug])}" class="pl-officer-shortcuts__tile" data-officer-shortcut="hq">Holiday Bizarre HQ<small>the event HQ</small>'
             in html

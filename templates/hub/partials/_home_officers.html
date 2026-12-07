@@ -50,7 +50,7 @@
 {% if officer_dash %}
 {% with dash=officer_dash selection=officer_dash.selection %}
 <div class="pl-report pl-officer-dash" data-officer-dash="{{ dash.guild.slug }}">
-    <div class="hub-card pl-report-period" data-officer-period x-data="{ custom: {% if selection.preset == 'custom' %}true{% else %}false{% endif %} }">
+    <div class="hub-card pl-report-period" data-officer-period data-guidance-target="home.guild-switcher" x-data="{ custom: {% if selection.preset == 'custom' %}true{% else %}false{% endif %} }">
         <div class="pl-report-period__pick">
             {# The switcher is a filter row of plain links, never a tab row: hx-boost carries them and the period rides along. #}
             <div class="pl-officer-guilds" role="group" aria-label="Guild" data-officer-guilds>

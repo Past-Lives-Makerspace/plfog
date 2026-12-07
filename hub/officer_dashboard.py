@@ -12,9 +12,10 @@ tab uses (FRONTEND.md, Report Pages) and on that tab's own pieces (``hub.admin_h
 - **The tiles** count the guild's own rows in the period and in the same number of days before: memberships by
   ``joined_at``, distinct members with a ``SiteActivity`` LOGIN, the portal signups for the classes listed under the
   guild, and orientations completed (completed bookings by their slot's day, recorded orientations by ``completed_on``).
-- **Shortcuts** are the guild's page and its tabs, Guild Settings for whoever may edit the guild, the open HQ while one
-  is open, and the Running a Guild guides. Every card shows for every guild on the switcher; Guild Settings is the one
-  gate (Felix, 2026-12-07).
+- **Shortcuts** are the guild's page and its tabs, Guild Settings for whoever may edit the guild, then the tiles that
+  follow the viewer rather than the guild: the open HQ while one is open, the orientation requests waiting on them
+  (``orientation_bookings.needs_reply_count``, the #1359 tile) and the Running a Guild guides. Every card shows for
+  every guild on the switcher; Guild Settings is the one gate (Felix, 2026-12-07).
 
 Every count is an aggregate and the dashboard a fixed number of queries, whatever the rows.
 """
@@ -255,8 +256,9 @@ def guild_tiles(guild: Guild, rng: DateRange, waiting: int) -> list[Tile]:
 
 
 def guild_shortcuts(request: HttpRequest, guild: Guild, waiting: int) -> list[Shortcut]:
-    """The guild's page, Guild Settings for whoever may edit it, its Orientations, Cubbies and Meetings tabs, the HQ, the guides."""
+    """The guild's page, Guild Settings for whoever may edit it, its Orientations, Cubbies and Meetings tabs, then the HQ, the requests waiting on the viewer (Needs a Reply) and the guides."""
     from hq.models import EventHub
+    from hub.orientation_bookings import needs_reply_count
     from membership import cubby_waitlist
     from membership.cubbies import CubbyTab
     from membership.permissions import can_edit_guild
@@ -277,6 +279,14 @@ def guild_shortcuts(request: HttpRequest, guild: Guild, waiting: int) -> list[Sh
     hub = EventHub.objects.open()
     if hub is not None:
         shortcuts.append(Shortcut("hq", hub.title, "the event HQ", reverse("hq:page", args=[hub.slug])))
+    # The #1359 tile, kept: every request waiting on the viewer across the guilds and equipment they run.
+    mine = needs_reply_count(request)
+    reply_url = f"{reverse('hub_orientations')}?view=bookings&show=reply"
+    shortcuts.append(
+        Shortcut(
+            "orientation-requests", "Orientation requests", f"{mine} waiting" if mine else "none waiting", reply_url
+        )
+    )
     guides = reverse("hub_help_category", args=[RUNNING_A_GUILD])
     shortcuts.append(Shortcut("running-a-guild", "Running a Guild", "help guides", guides))
     return shortcuts
