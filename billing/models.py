@@ -180,6 +180,14 @@ class BillingSettings(models.Model):
         help_text="Percent of each cubby payment that Past Lives keeps (0-100).",
     )
 
+    gift_certificates_enabled = models.BooleanField(
+        default=False,
+        help_text=(
+            "Sell gift certificates (#1490). Off by default; while off the buy pages and their Checkout answer 404. "
+            "A Checkout already paid is still issued."
+        ),
+    )
+
     # ---- Stripe platform configuration ----
     # Credentials for the single Past Lives platform Stripe account. All charges
     # and SetupIntents run through these keys.
@@ -3330,6 +3338,7 @@ class Credit(models.Model):
         SPENT = "spent", "Spent on a booking"
         RESTORED = "restored", "Given back by a cancel"
         ENDED_EARLY = "ended_early", "Ended early"
+        BOUGHT = "bought", "Gift certificate bought"
 
     #: The kinds that add hours credit on purpose; Who Has Credit shows the newest one's note and date.
     GRANT_KINDS: ClassVar[tuple[str, ...]] = (Kind.GRANTED, Kind.UNUSED, Kind.ENDED_EARLY)
@@ -3360,7 +3369,20 @@ class Credit(models.Model):
         help_text="The item an hours line is good on; blank on a dollar line, which is good anywhere.",
     )
     member = models.ForeignKey(
-        "membership.Member", on_delete=models.CASCADE, related_name="credits", help_text="Whose credit this is."
+        "membership.Member",
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="credits",
+        help_text="Whose credit this is; blank on a line a gift certificate's code holds.",
+    )
+    certificate = models.ForeignKey(
+        "billing.GiftCertificate",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="credits",
+        help_text="The gift certificate whose code holds this dollar line until someone redeems it; blank on a member's line.",
     )
     kind = models.CharField(max_length=20, choices=Kind.choices, help_text="What this line records.")
     reservation = models.ForeignKey(
@@ -3395,6 +3417,14 @@ class Credit(models.Model):
                 condition=(Q(unit="dollars", equipment__isnull=True) | Q(unit="hours", equipment__isnull=False)),
                 name="ck_credit_unit_item",
             ),
+            # One owner: a member, or a certificate's code, which only ever holds dollars.
+            models.CheckConstraint(
+                condition=(
+                    Q(member__isnull=False, certificate__isnull=True)
+                    | Q(member__isnull=True, certificate__isnull=False, unit="dollars")
+                ),
+                name="ck_credit_one_owner",
+            ),
         ]
         indexes = [
             models.Index(fields=["equipment", "member"], name="idx_credit_item_member"),
@@ -3406,4 +3436,131 @@ class Credit(models.Model):
             where, amount = "Dollars", f"{sign}${abs(self.amount) / 100:.2f}"
         else:
             where, amount = self.equipment.name, f"{sign}{abs(self.amount)} min"
-        return f"{where}: {self.member.display_name} {amount} ({self.get_kind_display()})"
+        owner = self.member.display_name if self.member is not None else f"code of certificate {self.certificate_id}"
+        return f"{where}: {owner} {amount} ({self.get_kind_display()})"
+
+
+# ---------------------------------------------------------------------------
+# Gift certificates: dollar credit anyone can buy for someone (#1490 part 2)
+# ---------------------------------------------------------------------------
+
+
+class GiftCertificate(models.Model):
+    """A gift certificate: an amount someone paid for, a recipient, and once paid, a code (#1490).
+
+    Made pending (no code, no ``issued_at``) when the buyer presses Pay, one row per Checkout.
+    The paid Checkout issues it once (:func:`billing.gift_certificates.mark_issued`): a unique,
+    unguessable code and a BOUGHT dollar line in the credit ledger owned by the certificate, so
+    the code holds its balance before anyone redeems it. A pending row whose Checkout was
+    abandoned stays pending and holds nothing. Certificates never expire and carry no fees.
+    """
+
+    #: The preset amounts on the buy page, in whole dollars (Felix, 2026-12-06).
+    PRESET_DOLLARS: ClassVar[tuple[int, ...]] = (25, 50, 100)
+    #: The amount the page selects first.
+    DEFAULT_DOLLARS: ClassVar[int] = 50
+    #: The custom amount's range, in whole dollars.
+    MIN_DOLLARS: ClassVar[int] = 10
+    MAX_DOLLARS: ClassVar[int] = 500
+    #: The longest message the buyer may write.
+    MESSAGE_MAX_LENGTH: ClassVar[int] = 300
+    #: The letters a code is drawn from: no 0, O, 1, I or L, so it reads aloud and types without doubt.
+    CODE_ALPHABET: ClassVar[str] = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+
+    amount_cents = models.PositiveIntegerField(help_text="What the buyer paid and the code is worth, in cents.")
+    recipient_name = models.CharField(max_length=100, help_text="Who the certificate is for.")
+    recipient_email = models.EmailField(help_text="Where the code is sent once the payment lands.")
+    message = models.CharField(
+        max_length=300, blank=True, default="", help_text="The buyer's optional note, shown on the certificate."
+    )
+    from_name = models.CharField(max_length=60, help_text="How the buyer's name shows on the certificate.")
+    buyer_name = models.CharField(max_length=100, help_text="The buyer's name, for the receipt.")
+    buyer_email = models.EmailField(help_text="Where the receipt is sent.")
+    buyer = models.ForeignKey(
+        "membership.Member",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="gift_certificates_bought",
+        help_text="The member who bought it while signed in; blank for a buyer with no account.",
+    )
+    code = models.CharField(
+        max_length=12,
+        blank=True,
+        default="",
+        help_text="The code the recipient redeems, like PL-7KQM-3VXA; blank until the payment lands.",
+    )
+    stripe_session_id = models.CharField(
+        max_length=255, blank=True, default="", help_text="The Stripe Checkout Session that pays for it."
+    )
+    stripe_payment_id = models.CharField(
+        max_length=255, blank=True, default="", help_text="The PaymentIntent that paid for it; blank until paid."
+    )
+    issued_at = models.DateTimeField(
+        null=True, blank=True, help_text="When the payment landed and the code was made; blank while pending."
+    )
+    created_at = models.DateTimeField(auto_now_add=True, help_text="When the buyer pressed Pay.")
+
+    class Meta:
+        ordering = ["-created_at", "-pk"]
+        constraints = [
+            models.UniqueConstraint(fields=["code"], condition=~Q(code=""), name="uq_giftcert_code"),
+            models.CheckConstraint(
+                condition=Q(amount_cents__gte=1000, amount_cents__lte=50000), name="ck_giftcert_amount"
+            ),
+            # A code exactly when issued: a pending certificate holds nothing anyone could type.
+            models.CheckConstraint(
+                condition=Q(issued_at__isnull=True, code="") | (Q(issued_at__isnull=False) & ~Q(code="")),
+                name="ck_giftcert_code_issued",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        state = self.code or "pending"
+        return f"{self.amount_display} gift certificate for {self.recipient_name} ({state})"
+
+    @property
+    def amount_display(self) -> str:
+        """The amount as the page and emails write it: "$50", or "$50.25" with cents."""
+        dollars, cents = divmod(self.amount_cents, 100)
+        return f"${dollars}" if not cents else f"${dollars}.{cents:02d}"
+
+    @property
+    def recipient_first_name(self) -> str:
+        """The recipient's first name, as the certificate addresses them: "For Sam"."""
+        return self.recipient_name.split()[0] if self.recipient_name.split() else self.recipient_name
+
+    @property
+    def is_issued(self) -> bool:
+        """Whether the payment landed and the code exists."""
+        return self.issued_at is not None
+
+    @classmethod
+    def new_code(cls) -> str:
+        """A fresh random code no certificate holds yet: ``PL-`` and two groups of four (31^8 choices)."""
+        import secrets
+
+        while True:
+            body = "".join(secrets.choice(cls.CODE_ALPHABET) for _ in range(8))
+            code = f"PL-{body[:4]}-{body[4:]}"
+            if not cls.objects.filter(code=code).exists():
+                return code
+
+    def issue(self, *, payment_intent: str, session_id: str) -> None:
+        """Make the code and the code's BOUGHT dollar line: the one "paid" transition.
+
+        Called under the row lock by :func:`billing.gift_certificates.mark_issued`, only on a
+        pending certificate, so it runs once.
+        """
+        self.code = self.new_code()
+        self.issued_at = timezone.now()
+        self.stripe_payment_id = payment_intent
+        if session_id:
+            self.stripe_session_id = session_id
+        self.save(update_fields=["code", "issued_at", "stripe_payment_id", "stripe_session_id"])
+        Credit.objects.create(
+            unit=Credit.Unit.DOLLARS,
+            amount=self.amount_cents,
+            certificate=self,
+            kind=Credit.Kind.BOUGHT,
+        )

@@ -10,7 +10,7 @@ from django.utils import timezone
 from django.utils.text import get_text_list
 from django.forms import BaseInlineFormSet, inlineformset_factory
 
-from billing.models import BillingSettings, PaymentRefund, Product, ProductRevenueSplit
+from billing.models import BillingSettings, GiftCertificate, PaymentRefund, Product, ProductRevenueSplit
 from membership.models import Guild, Member
 
 if TYPE_CHECKING:
@@ -317,6 +317,7 @@ class BillingSettingsForm(forms.ModelForm):
             "default_admin_percent",
             "max_retry_attempts",
             "retry_interval_hours",
+            "gift_certificates_enabled",
         ]
         widgets = {
             "charge_frequency": forms.Select(),
@@ -798,3 +799,55 @@ class LateFeeWaiveForm(forms.Form):
         self.fields[
             "reason"
         ].help_text = "Kept with the fee for the record. The member is told the fee was waived, not why."
+
+
+class GiftCertificateForm(forms.Form):
+    """Buy a Gift Certificate (#1490 part 2): how much, who it is for, and, on the public site, who is buying.
+
+    ``amount`` is a preset in whole dollars or ``other``, which reads ``other_amount`` (whole
+    dollars, from ``GiftCertificate.MIN_DOLLARS`` to ``MAX_DOLLARS``). A signed in member's
+    page passes ``public=False`` and the buyer's name and email come from their membership.
+    """
+
+    OTHER = "other"
+
+    amount = forms.ChoiceField(
+        choices=[(str(d), f"${d}") for d in GiftCertificate.PRESET_DOLLARS] + [(OTHER, "Other")],
+        initial=str(GiftCertificate.DEFAULT_DOLLARS),
+        widget=forms.RadioSelect,
+    )
+    other_amount = forms.IntegerField(required=False, label="Amount in dollars")
+    recipient_name = forms.CharField(max_length=100, label="Their name")
+    recipient_email = forms.EmailField(label="Their email", help_text="We send the code here as soon as you pay.")
+    message = forms.CharField(
+        max_length=GiftCertificate.MESSAGE_MAX_LENGTH,
+        required=False,
+        label="A message (optional)",
+        widget=forms.Textarea(attrs={"rows": 3}),
+    )
+    from_name = forms.CharField(max_length=60, label="From", help_text="How your name shows on the certificate.")
+    buyer_name = forms.CharField(max_length=100, label="Your name")
+    buyer_email = forms.EmailField(label="Your email")
+
+    def __init__(self, *args: Any, public: bool, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        # The certificate beside the form follows these as they are typed (Alpine, the page's x-data).
+        for name, model in (("recipient_name", "name"), ("from_name", "from"), ("message", "message")):
+            self.fields[name].widget.attrs["x-model"] = model
+        if not public:
+            del self.fields["buyer_name"]
+            del self.fields["buyer_email"]
+
+    def clean(self) -> dict[str, Any]:
+        cleaned = super().clean() or {}
+        choice = cleaned.get("amount")
+        if choice == self.OTHER:
+            dollars = cleaned.get("other_amount")
+            low, high = GiftCertificate.MIN_DOLLARS, GiftCertificate.MAX_DOLLARS
+            if dollars is None or not low <= dollars <= high:
+                self.add_error("other_amount", f"Pick an amount from ${low} to ${high}.")
+            else:
+                cleaned["amount_cents"] = dollars * 100
+        elif choice:
+            cleaned["amount_cents"] = int(choice) * 100
+        return cleaned

@@ -58,6 +58,8 @@ _BRAND_NEW_KEYS = {
     "equipment.credit_granted",
     "billing.late_fee_paid",
     "billing.late_fee_waived",
+    "billing.gift_certificate",
+    "billing.gift_certificate_receipt",
     "billing.orientation_bill",
     "billing.orientation_bill_reminder",
     "billing.orientation_bill_unpaid",
@@ -191,6 +193,9 @@ def describe_event_registry():
                 "guild_welcome",
                 # The Eventbrite buyer's finish link goes by email_to to an address that may have no account (#652).
                 "classes.eventbrite_finish_registration",
+                # A gift certificate's code and receipt go by email_to; either person may have no account (#1490).
+                "billing.gift_certificate",
+                "billing.gift_certificate_receipt",
                 # A facility tour visitor's emails go by email_to; most visitors have no account (#948).
                 "tour.visitor_update",
                 "voting.discord_reminder",

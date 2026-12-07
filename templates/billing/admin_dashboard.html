@@ -404,6 +404,8 @@
         {% if settings_form.retry_interval_hours.errors %}<div class="pl-form-errors">{{ settings_form.retry_interval_hours.errors }}</div>{% endif %}
       </div>
 
+      {% include "components/form_field.html" with field=settings_form.gift_certificates_enabled field_label="Sell gift certificates" field_hint="Off by default. When on, anyone can buy one from My Tab or the public classes site. Leave it off until gift codes can be spent at class checkout and payees are paid for credit." %}
+
       <button type="submit" class="pl-btn pl-btn--primary">Save Settings</button>
     </form>
   </div>

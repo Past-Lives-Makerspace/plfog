@@ -391,6 +391,51 @@ def handle_orientation_bill_checkout_completed(event: dict[str, Any]) -> None:
     _send_orphan_payment_alert(session, reason=reason, item="orientation bill")
 
 
+def handle_gift_certificate_checkout_completed(event: dict[str, Any]) -> None:
+    """Issue a paid gift certificate via the one shared :func:`billing.gift_certificates.mark_issued` (#1490).
+
+    Only acts on sessions tagged ``kind=gift_certificate``. Idempotent: ``mark_issued`` re-reads
+    the row under a lock, so a re-delivery or the return page racing the webhook issues one
+    code and sends each email once. A paid session with no certificate behind it is money
+    with no in-app home, logged at ERROR for a Stripe dashboard refund.
+    """
+    from billing import gift_certificates
+
+    session = event["data"]["object"]
+    metadata = session.get("metadata") or {}
+    if metadata.get("kind") != gift_certificates.CHECKOUT_KIND:
+        return
+    certificate_id = str(metadata.get("certificate_id") or "")
+    if not certificate_id.isdigit():
+        logger.warning(
+            "checkout.session.completed: missing or non-numeric certificate_id %r in gift certificate metadata",
+            metadata.get("certificate_id"),
+        )
+        return
+    if session.get("payment_status") != "paid":
+        logger.info(
+            "checkout.session.completed: ignoring gift certificate session %s with payment_status=%s",
+            session.get("id"),
+            session.get("payment_status"),
+        )
+        return
+    amount_total = session.get("amount_total")
+    outcome = gift_certificates.mark_issued(
+        int(certificate_id),
+        payment_intent=session.get("payment_intent", "") or "",
+        session_id=session.get("id", "") or "",
+        amount_total=amount_total if isinstance(amount_total, int) else None,
+    )
+    if outcome == "gone":
+        logger.error(
+            "checkout.session.completed: PAID gift certificate session %s (payment intent %s) has no certificate %s. "
+            "Refund from the Stripe dashboard.",
+            session.get("id"),
+            session.get("payment_intent"),
+            certificate_id,
+        )
+
+
 def handle_account_updated(event: dict[str, Any]) -> None:
     """``account.updated`` (#662): re-read the matching payout account from Stripe and apply it.
 

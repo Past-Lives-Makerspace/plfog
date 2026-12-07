@@ -1,0 +1,70 @@
+{% load static %}
+{# Buy a Gift Certificate (#1490 part 2): the form and the live certificate beside it. Shared by the member page and the public page; public adds Your Details. #}
+<div class="pl-credit-head"><div>
+  <h1 class="hub-page-title">Buy a Gift Certificate</h1>
+  <p class="pl-credit-head__lead">They get a code by email. It works on classes, equipment time and their tab, and it never expires.</p>
+</div></div>
+<div class="pl-gift"
+     x-data="{ amount: '{{ form.amount.value|default_if_none:''|escapejs }}', other: '{{ form.other_amount.value|default_if_none:''|escapejs }}', name: '{{ form.recipient_name.value|default_if_none:''|escapejs }}', from: '{{ form.from_name.value|default_if_none:''|escapejs }}', message: '{{ form.message.value|default_if_none:''|escapejs }}',
+       get dollars() { const n = parseInt(this.amount === 'other' ? this.other : this.amount, 10); return n > 0 ? n : 0; },
+       get first() { return this.name.trim().split(/\s+/)[0] || ''; },
+       get gets() { return this.first ? this.first + ' gets' : 'they get'; } }">
+  <form method="post" class="hub-card" hx-boost="false" data-pl-busy-submit data-pl-busy-label="Opening payment..." novalidate>
+    {% csrf_token %}
+    <div class="pl-gift__section">
+      <h2 class="pl-gift__label">How Much</h2>
+      <div class="pl-gift-amounts" role="radiogroup" aria-label="Amount">
+        {% for choice in form.amount %}
+        <label class="pl-gift-amount{% if choice.data.value == 'other' %} pl-gift-amount--other{% endif %}"><input type="radio" name="{{ form.amount.html_name }}" value="{{ choice.data.value }}" x-model="amount"{% if choice.data.selected %} checked{% endif %}><span>{{ choice.choice_label }}</span></label>
+        {% endfor %}
+      </div>
+      <div class="pl-gift-other" x-show="amount === 'other'"{% if form.amount.value != 'other' %} style="display:none"{% endif %}>
+        <span aria-hidden="true">$</span>
+        <input type="number" name="{{ form.other_amount.html_name }}" id="{{ form.other_amount.id_for_label }}" x-model="other" min="{{ min_dollars }}" max="{{ max_dollars }}" step="1" inputmode="numeric" aria-label="Amount in dollars"{% if form.other_amount.errors %} aria-invalid="true" aria-describedby="{{ form.other_amount.auto_id }}_error"{% endif %}>
+        <span class="pl-field-hint">${{ min_dollars }} to ${{ max_dollars }}</span>
+      </div>
+      {% if form.other_amount.errors %}<ul class="pl-field-errors" id="{{ form.other_amount.auto_id }}_error">{% for error in form.other_amount.errors %}<li class="pl-field-error">{{ error }}</li>{% endfor %}</ul>{% endif %}
+      {% if form.amount.errors %}<ul class="pl-field-errors">{% for error in form.amount.errors %}<li class="pl-field-error">{{ error }}</li>{% endfor %}</ul>{% endif %}
+    </div>
+    <div class="pl-gift__section">
+      <h2 class="pl-gift__label">Who It Is For</h2>
+      <div class="pl-gift-fields hub-form-group">
+        {% include "components/form_field.html" with field=form.recipient_name %}
+        {% include "components/form_field.html" with field=form.recipient_email %}
+        <div class="pl-form-group--wide">{% include "components/form_field.html" with field=form.message %}</div>
+        {% include "components/form_field.html" with field=form.from_name %}
+      </div>
+    </div>
+    {% if public %}
+    <div class="pl-gift__section">
+      <h2 class="pl-gift__label">Your Details</h2>
+      <p class="pl-gift__hint">For your receipt. No account needed.</p>
+      <div class="pl-gift-fields hub-form-group">
+        {% include "components/form_field.html" with field=form.buyer_name %}
+        {% include "components/form_field.html" with field=form.buyer_email %}
+      </div>
+    </div>
+    {% endif %}
+    <div class="pl-gift__section">
+      <div class="pl-gift-total"><span class="pl-gift-total__label">You pay, and <span x-text="gets">they get</span></span><span class="pl-gift-total__value" x-text="'$' + dollars + '.00'">${{ default_dollars }}.00</span></div>
+      <div class="pl-gift-pay"><button type="submit" class="pl-btn pl-btn--primary" data-pl-busy x-text="'Pay $' + dollars + '.00'">Pay ${{ default_dollars }}.00</button></div>
+      <p class="pl-gift-fine">{% if public %}Paid by card through Stripe. <span x-text="first ? first + ' redeems' : 'They redeem'">They redeem</span> the code on My Tab after a free sign up.{% else %}Paid by card through Stripe. Your receipt comes to you.{% endif %}</p>
+    </div>
+  </form>
+  <aside class="pl-gift-aside">
+    <div class="pl-gift-aside__label">What <span x-text="gets">they get</span></div>
+    <div class="pl-gift-card">
+      <div class="pl-gift-card__top"><span class="pl-gift-card__brand"><img src="{% static 'img/favicon.png' %}" alt="">Past Lives Makerspace</span><span class="pl-gift-card__kind">Gift Certificate</span></div>
+      <div class="pl-gift-card__amount" x-text="'$' + dollars">${{ default_dollars }}</div>
+      <div class="pl-gift-card__to" x-text="'For ' + (first || 'someone special') + (from.trim() ? ', from ' + from.trim() : '')">For someone special</div>
+      <div class="pl-gift-card__msg" x-show="message.trim()" x-text="'“' + message.trim() + '”'"></div>
+      <div class="pl-gift-card__code"><span>Code</span><b>PL-····-····</b></div>
+    </div>
+    <ul class="pl-gift-promise">
+      <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>Never expires, and no fees come off it.</li>
+      <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>Spend it in parts: what is left carries over.</li>
+      <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>Good for classes, equipment time and their tab.</li>
+    </ul>
+  </aside>
+</div>
+{% include "components/busy_submit.html" %}
