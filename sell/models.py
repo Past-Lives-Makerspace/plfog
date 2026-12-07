@@ -8,7 +8,7 @@ from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
 from django.core.exceptions import ValidationError
-from django.core.validators import MinValueValidator
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models, transaction
 from django.db.models import Q
 
@@ -26,18 +26,24 @@ MIN_PRICE = Decimal("1.00")
 #: The most photos one piece may carry, the gallery cap the class and event galleries use.
 MAX_PHOTOS = 10
 
+#: The bounds of one artist's share of a piece, in whole percent of the artists' portion of a sale.
+MIN_SHARE = 1
+MAX_SHARE = 100
+
 
 class PieceQuerySet(models.QuerySet["Piece"]):
     def for_artist(self, member: Member) -> PieceQuerySet:
         """The pieces ``member`` is an artist on: the ones they made and the ones they were added to."""
-        return self.filter(Q(created_by=member) | Q(co_artists=member)).distinct()
+        return self.filter(Q(created_by=member) | Q(artist_shares__member=member)).distinct()
 
 
 class Piece(models.Model):
     """One item a member sells from a shelf by its QR code.
 
-    Its artists are ``created_by`` and every ``co_artists`` member; each of them may edit, hide and
-    relist it. The creator is not a co-artist row, so no edit can take them off. Photos are added
+    Its artists are its :class:`PieceArtist` rows, the creator's always first among them, each with a
+    whole percent share of the artists' portion of a sale; the shares total 100. Every artist may edit,
+    hide, relist and delete it; only the creator changes who the artists are and their shares, so no
+    co-artist can raise their own share or take the creator off. Photos are added
     once, when the piece is made, and are fixed from then on. Hide takes it off sale and Relist puts
     it back; Delete removes it and its photos for good.
     """
@@ -59,11 +65,11 @@ class Piece(models.Model):
         related_name="pieces_created",
         help_text="The member who listed the piece. Always one of its artists.",
     )
-    co_artists = models.ManyToManyField(
+    artists = models.ManyToManyField(
         "membership.Member",
-        blank=True,
-        related_name="pieces_co_created",
-        help_text="Other members who made the piece. They may edit, hide and relist it too.",
+        through="PieceArtist",
+        related_name="pieces",
+        help_text="Every member who made the piece, the creator included, each with a share of the artists' money.",
     )
     title = models.CharField(max_length=120, help_text="What the piece is called on its label and page.")
     description = models.TextField(max_length=500, help_text="A short description of the piece.")
@@ -119,6 +125,65 @@ class Piece(models.Model):
         self.is_hidden = False
         self.save(update_fields=["is_hidden", "updated_at"])
 
+    def clean(self) -> None:
+        """A saved piece's artists' shares total 100.
+
+        Raises:
+            ValidationError: As :meth:`check_shares`.
+        """
+        super().clean()
+        if self.pk:
+            shares = [row.share_percent for row in self.artist_shares.all()]
+            if shares:
+                self.check_shares(shares)
+
+    @property
+    def shares(self) -> list[PieceArtist]:
+        """The artist rows with their members, the creator first. Reads through any prefetch."""
+        return list(self.artist_shares.all())
+
+    @staticmethod
+    def even_split(count: int) -> list[int]:
+        """``count`` whole percent shares totalling 100, the remainder to the first (the creator)."""
+        base = 100 // count
+        return [base + 100 - base * count] + [base] * (count - 1)
+
+    @staticmethod
+    def check_shares(shares: Sequence[int]) -> None:
+        """Refuse shares that are not each 1 to 100 percent and together exactly 100.
+
+        Raises:
+            ValidationError: A share out of bounds, or a total other than 100.
+        """
+        if any(not MIN_SHARE <= share <= MAX_SHARE for share in shares):
+            raise ValidationError(f"Each artist's share must be from {MIN_SHARE}% to {MAX_SHARE}%.")
+        total = sum(shares)
+        if total != 100:
+            raise ValidationError(f"The artists' shares must add up to 100%. They add up to {total}%.")
+
+    def set_artists(self, co_artists: Sequence[Member], shares: Sequence[int] | None = None) -> None:
+        """Make the creator and ``co_artists`` the piece's artists, with ``shares`` in that order.
+
+        With no shares, an unchanged set of artists keeps the shares it has, and a changed one is split
+        evenly (:meth:`even_split`).
+
+        Raises:
+            ValidationError: As :meth:`check_shares`, or a share count that does not match the artists.
+        """
+        members = [self.created_by, *[member for member in co_artists if member.pk != self.created_by_id]]
+        if shares is None:
+            current = {row.member_id for row in self.artist_shares.all()}
+            if current == {member.pk for member in members}:
+                return
+            shares = self.even_split(len(members))
+        if len(shares) != len(members):
+            raise ValidationError("Give every artist a share.")
+        self.check_shares(shares)
+        with transaction.atomic():
+            self.artist_shares.exclude(member__in=members).delete()
+            for member, share in zip(members, shares, strict=True):
+                PieceArtist.objects.update_or_create(piece=self, member=member, defaults={"share_percent": share})
+
     @staticmethod
     def check_photo_files(files: Sequence[UploadedFile]) -> None:
         """Refuse a New Piece photo set that cannot be stored, whole, before anything is saved.
@@ -138,20 +203,63 @@ class Piece(models.Model):
 
     @classmethod
     def list_new(
-        cls, *, created_by: Member, co_artists: Sequence[Member], photos: Sequence[UploadedFile], **fields: Any
+        cls,
+        *,
+        created_by: Member,
+        co_artists: Sequence[Member],
+        photos: Sequence[UploadedFile],
+        shares: Sequence[int] | None = None,
+        **fields: Any,
     ) -> Piece:
-        """List a new piece with its photos in the order given (the first is the cover).
+        """List a new piece with its artists and its photos in the order given (the first is the cover).
+
+        ``shares`` follow the creator then ``co_artists``; without them the split is even.
 
         Raises:
-            ValidationError: As :meth:`check_photo_files`; nothing is saved.
+            ValidationError: As :meth:`check_photo_files` or :meth:`set_artists`; nothing is saved.
         """
         cls.check_photo_files(photos)
         with transaction.atomic():
             piece = cls.objects.create(created_by=created_by, **fields)
-            piece.co_artists.set([member for member in co_artists if member.pk != created_by.pk])
+            piece.set_artists(co_artists, shares)
             for position, file in enumerate(photos):
                 PiecePhoto.objects.create(piece=piece, image=file, sort_order=position)
         return piece
+
+
+class PieceArtist(models.Model):
+    """One artist on a piece and their share of the artists' portion of a sale, in whole percent.
+
+    What Past Lives or a guild takes from a sale is not modelled here; a share splits only what is
+    left for the artists. The rows of one piece total 100 (:meth:`Piece.check_shares`).
+    """
+
+    piece = models.ForeignKey(
+        Piece, on_delete=models.CASCADE, related_name="artist_shares", help_text="The piece this artist made."
+    )
+    member = models.ForeignKey(
+        "membership.Member",
+        on_delete=models.PROTECT,
+        related_name="piece_shares",
+        help_text="The member who made it, or helped make it.",
+    )
+    share_percent = models.PositiveSmallIntegerField(
+        validators=[MinValueValidator(MIN_SHARE), MaxValueValidator(MAX_SHARE)],
+        help_text="This artist's share of the artists' money from a sale, 1 to 100. A piece's shares total 100.",
+    )
+
+    class Meta:
+        ordering = ["pk"]
+        constraints = [
+            models.UniqueConstraint(fields=["piece", "member"], name="sell_artist_piece_member_uniq"),
+            models.CheckConstraint(
+                condition=Q(share_percent__gte=MIN_SHARE) & Q(share_percent__lte=MAX_SHARE),
+                name="sell_artist_share_1_to_100",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.member} {self.share_percent}% of {self.piece.title}"
 
 
 class PiecePhoto(models.Model):

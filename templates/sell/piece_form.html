@@ -9,7 +9,8 @@
 {% comment %}
 New Piece and Edit (#1484, sell.views.new_piece / edit_piece). New Piece takes the photos through
 gallery_manager's create mode: pick several, remove any before Save, and the first one left is the cover.
-Once saved the photos are fixed, so Edit shows them read only and changes every other field.
+Once saved the photos are fixed, so Edit shows them read only and changes every other field. The piece's
+creator also sets each artist's share; other artists see the shares read only.
 Context: form (sell.forms.PieceForm), piece (None on New Piece).
 {% endcomment %}
 <p class="pl-sell-back"><a href="{% url 'sell:pieces' %}">&#8249; Sell Your Work</a></p>
@@ -49,7 +50,49 @@ Context: form (sell.forms.PieceForm), piece (None on New Piece).
         {% include "components/form_field.html" with field=form.description %}
         {% include "components/form_field.html" with field=form.price %}
         {% include "components/form_field.html" with field=form.quantity %}
-        {% include "components/form_field.html" with field=form.co_artists %}
+        {% if form.can_change_artists %}
+        {{ form.share_rows|json_script:"sell-share-rows" }}
+        {% comment %}
+        Co-artists and Shares share one Alpine scope: picking or dropping a co-artist splits 100% evenly again
+        (the remainder to the creator, as Piece.even_split does), and the total turns to an error state when
+        the shares do not add up to 100. Each share posts as share_<member pk>.
+        {% endcomment %}
+        <div x-data="{ rows: JSON.parse(document.getElementById('sell-share-rows').textContent), get total() { return this.rows.reduce((sum, row) => sum + (parseInt(row.share, 10) || 0), 0) }, resplit(select) { const picked = Array.from(select.selectedOptions).map((option) => ({ pk: Number(option.value), name: option.text.trim(), share: 0 })); this.rows = [this.rows[0], ...picked]; const base = Math.floor(100 / this.rows.length); this.rows.forEach((row, index) => { row.share = index === 0 ? 100 - base * (this.rows.length - 1) : base }) } }" @change="if ($event.target.name === 'co_artists') resplit($event.target)" data-sell-artists>
+            {% include "components/form_field.html" with field=form.co_artists %}
+            <div class="pl-form-group" data-sell-shares>
+                <p class="pl-form-label">Shares
+                    <span class="pl-help">
+                        <span class="pl-help__icon" tabindex="0" role="img" aria-label="Shares: how the artists' money from a sale is split, in whole percent. They must add up to 100%. Only you can change them.">?</span>
+                        <span class="pl-help__bubble">How the artists' money from a sale is split, in whole percent. They must add up to 100%. Only you can change them.</span>
+                    </span>
+                </p>
+                <ul class="pl-sell-shares">
+                    <template x-for="row in rows" :key="row.pk">
+                        <li class="pl-sell-share">
+                            <label class="pl-sell-share__name" :for="'id_share_' + row.pk" x-text="row.name"></label>
+                            <span class="pl-sell-share__field"><input type="number" min="1" max="100" step="1" inputmode="numeric" class="pl-sell-share__input" :id="'id_share_' + row.pk" :name="'share_' + row.pk" x-model="row.share"><span aria-hidden="true">%</span></span>
+                        </li>
+                    </template>
+                </ul>
+                <p class="pl-sell-share-total" :class="{ 'pl-sell-share-total--error': total !== 100 }" aria-live="polite" data-sell-share-total>Total <span x-text="total"></span>%<span x-show="total !== 100"> · must be 100%</span></p>
+            </div>
+        </div>
+        {% else %}
+        <div class="pl-form-group" data-sell-shares-readonly>
+            <p class="pl-form-label">Artists and Shares</p>
+            <ul class="pl-sell-shares">
+                {% for row in form.share_rows %}
+                <li class="pl-sell-share"><span class="pl-sell-share__name">{{ row.name }}</span><span class="pl-sell-share__value">{{ row.share }}%</span></li>
+                {% endfor %}
+            </ul>
+            <p class="pl-form-note">Only {{ piece.created_by.display_name }}, who listed this piece, can change its artists and their shares.</p>
+            {% if form.non_field_errors %}
+            <ul class="pl-field-errors" data-sell-share-errors>
+                {% for error in form.non_field_errors %}<li class="pl-field-error">{{ error }}</li>{% endfor %}
+            </ul>
+            {% endif %}
+        </div>
+        {% endif %}
         {% include "components/form_field.html" with field=form.thank_you_line %}
         <button type="submit" class="pl-btn pl-btn--primary pl-btn--spaced" data-pl-busy data-sell-save>Save</button>
     </form>

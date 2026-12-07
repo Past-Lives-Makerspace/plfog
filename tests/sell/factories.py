@@ -6,18 +6,25 @@ from decimal import Decimal
 
 import factory
 
-from sell.models import Piece, PiecePhoto
+from sell.models import Piece, PieceArtist, PiecePhoto
 from tests.membership.factories import MemberFactory
 
 
 class PieceFactory(factory.django.DjangoModelFactory):
     class Meta:
         model = Piece
+        skip_postgeneration_save = True
 
     created_by = factory.SubFactory(MemberFactory)
     title = "Speckled Moon Mug"
     description = "A stoneware mug with a speckled white glaze."
     price = Decimal("28.00")
+
+    @factory.post_generation
+    def creator_share(self, create: bool, extracted: object, **kwargs: object) -> None:
+        """The creator is the piece's one artist at 100%, as listing it makes them."""
+        if create:
+            PieceArtist.objects.get_or_create(piece=self, member=self.created_by, defaults={"share_percent": 100})
 
 
 class PiecePhotoFactory(factory.django.DjangoModelFactory):

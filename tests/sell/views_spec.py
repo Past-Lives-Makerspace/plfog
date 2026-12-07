@@ -11,6 +11,7 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
 from membership.models import Member
+from sell.forms import ONLY_THE_CREATOR
 from sell.models import Piece, PiecePhoto
 from tests.membership.factories import MemberFactory
 from tests.sell.conftest import no_member_client, photo, signed_in
@@ -89,7 +90,7 @@ def describe_the_list():
     def it_lists_pieces_the_member_co_made_but_never_another_members(piece_sales_on):
         member, partner = MemberFactory(), MemberFactory()
         shared = PieceFactory(created_by=partner, title="Quillfeather Bowl")
-        shared.co_artists.add(member)
+        shared.set_artists([member])
         PieceFactory(created_by=partner, title="Snorvent Plate")
         html = signed_in(member).get(LIST).content.decode()
         assert "Quillfeather Bowl" in html
@@ -124,7 +125,7 @@ def describe_new_piece():
         assert response["Location"] == LIST
         piece = Piece.objects.get()
         assert piece.created_by == member
-        assert list(piece.co_artists.all()) == [partner]
+        assert [(row.member, row.share_percent) for row in piece.shares] == [(member, 50), (partner, 50)]
         assert piece.quantity == 1
         assert piece.thank_you_line == "Thanks for taking it home!"
         assert piece.photos.count() == 2
@@ -205,7 +206,7 @@ def describe_edit_piece():
     def it_lets_a_co_artist_edit(piece_sales_on):
         partner = MemberFactory()
         piece = PieceFactory()
-        piece.co_artists.add(partner)
+        piece.set_artists([partner])
         assert signed_in(partner).post(_url("edit", piece), _fields(title="Shared")).status_code == 302
         piece.refresh_from_db()
         assert piece.title == "Shared"
@@ -213,11 +214,11 @@ def describe_edit_piece():
     def it_cannot_remove_the_creator(piece_sales_on):
         creator, partner = MemberFactory(), MemberFactory()
         piece = PieceFactory(created_by=creator)
-        piece.co_artists.add(partner)
+        piece.set_artists([partner])
         client = signed_in(partner)
         response = client.post(_url("edit", piece), _fields(co_artists=[creator.pk]))
         assert response.status_code == 200
-        assert "co_artists" in response.context["form"].errors
+        assert response.context["form"].non_field_errors() == [ONLY_THE_CREATOR]
         client.post(_url("edit", piece), _fields())
         piece.refresh_from_db()
         assert piece.created_by == creator
@@ -226,9 +227,9 @@ def describe_edit_piece():
     def it_keeps_a_co_artist_who_is_no_longer_active(piece_sales_on):
         creator, lapsed = MemberFactory(), MemberFactory(status=Member.Status.FORMER)
         piece = PieceFactory(created_by=creator)
-        piece.co_artists.add(lapsed)
+        piece.set_artists([lapsed])
         assert signed_in(creator).post(_url("edit", piece), _fields(co_artists=[lapsed.pk])).status_code == 302
-        assert list(piece.co_artists.all()) == [lapsed]
+        assert [row.member for row in piece.shares] == [creator, lapsed]
 
     def it_refuses_another_member(piece_sales_on):
         piece = PieceFactory()
@@ -254,7 +255,7 @@ def describe_hide_and_relist():
     def it_lets_a_co_artist_relist_a_piece_an_admin_hid(piece_sales_on):
         partner = MemberFactory()
         piece = PieceFactory(is_hidden=True)
-        piece.co_artists.add(partner)
+        piece.set_artists([partner])
         signed_in(partner).post(_url("relist", piece))
         piece.refresh_from_db()
         assert piece.status == Piece.Status.LISTED
@@ -301,7 +302,7 @@ def describe_delete():
     def it_lets_a_co_artist_delete(piece_sales_on):
         partner = MemberFactory()
         piece = PieceFactory()
-        piece.co_artists.add(partner)
+        piece.set_artists([partner])
         signed_in(partner).post(_url("delete", piece))
         assert not Piece.objects.filter(pk=piece.pk).exists()
 
@@ -326,3 +327,121 @@ def describe_delete():
         assert f"open-confirm', 'sell-delete-{hidden.pk}'" in html
         assert _url("delete", listed) in html
         assert _url("delete", hidden) in html
+
+
+def describe_shares():
+    def it_lists_a_new_piece_with_the_shares_the_creator_typed(piece_sales_on):
+        member, partner = MemberFactory(), MemberFactory()
+        data = _fields(co_artists=[partner.pk], **{f"share_{member.pk}": "70", f"share_{partner.pk}": "30"})
+        data["gallery_images"] = [photo()]
+        assert signed_in(member).post(NEW, data).status_code == 302
+        piece = Piece.objects.get()
+        assert [(row.member, row.share_percent) for row in piece.shares] == [(member, 70), (partner, 30)]
+
+    def it_splits_evenly_with_the_remainder_to_the_creator_when_no_shares_are_posted(piece_sales_on):
+        member, first, second = MemberFactory(), MemberFactory(), MemberFactory()
+        data = _fields(co_artists=[first.pk, second.pk])
+        data["gallery_images"] = [photo()]
+        signed_in(member).post(NEW, data)
+        piece = Piece.objects.get()
+        shares = [(row.member, row.share_percent) for row in piece.shares]
+        assert shares[0] == (member, 34)
+        assert set(shares[1:]) == {(first, 33), (second, 33)}
+
+    def it_refuses_a_total_other_than_100_and_shows_what_was_typed(piece_sales_on):
+        member, partner = MemberFactory(), MemberFactory()
+        data = _fields(co_artists=[partner.pk], **{f"share_{member.pk}": "60", f"share_{partner.pk}": "30"})
+        data["gallery_images"] = [photo()]
+        response = signed_in(member).post(NEW, data)
+        assert response.status_code == 200
+        assert response.context["form"].errors["co_artists"] == [
+            "The artists' shares must add up to 100%. They add up to 90%."
+        ]
+        assert response.context["form"].share_rows()[0]["share"] == "60"
+        assert not Piece.objects.exists()
+
+    def it_refuses_a_crafted_edit_whose_shares_do_not_total_100(piece_sales_on):
+        creator, partner = MemberFactory(), MemberFactory()
+        piece = PieceFactory(created_by=creator)
+        piece.set_artists([partner])
+        data = _fields(co_artists=[partner.pk], **{f"share_{creator.pk}": "100", f"share_{partner.pk}": "100"})
+        response = signed_in(creator).post(_url("edit", piece), data)
+        assert response.status_code == 200
+        assert "They add up to 200%." in response.context["form"].errors["co_artists"][0]
+        assert [row.share_percent for row in piece.shares] == [50, 50]
+
+    def it_refuses_a_share_missing_or_not_a_whole_number(piece_sales_on):
+        creator, partner = MemberFactory(), MemberFactory()
+        piece = PieceFactory(created_by=creator)
+        data = _fields(co_artists=[partner.pk], **{f"share_{creator.pk}": "50.5"})
+        response = signed_in(creator).post(_url("edit", piece), data)
+        assert response.context["form"].errors["co_artists"] == ["Give every artist a share in whole percent."]
+        assert [row.member for row in piece.shares] == [creator]
+
+    def it_lets_the_creator_change_the_shares(piece_sales_on):
+        creator, partner = MemberFactory(), MemberFactory()
+        piece = PieceFactory(created_by=creator)
+        piece.set_artists([partner])
+        data = _fields(co_artists=[partner.pk], **{f"share_{creator.pk}": "25", f"share_{partner.pk}": "75"})
+        assert signed_in(creator).post(_url("edit", piece), data).status_code == 302
+        assert [row.share_percent for row in piece.shares] == [25, 75]
+
+    def it_refuses_a_co_artist_raising_their_own_share(piece_sales_on):
+        creator, partner = MemberFactory(), MemberFactory()
+        piece = PieceFactory(created_by=creator)
+        piece.set_artists([partner])
+        data = _fields(title="Taken Over", **{f"share_{creator.pk}": "10", f"share_{partner.pk}": "90"})
+        response = signed_in(partner).post(_url("edit", piece), data)
+        assert response.status_code == 200
+        assert ONLY_THE_CREATOR in response.content.decode()
+        piece.refresh_from_db()
+        assert piece.title != "Taken Over"
+        assert [row.share_percent for row in piece.shares] == [50, 50]
+
+    def it_lets_a_co_artist_save_other_fields_with_the_shares_unchanged(piece_sales_on):
+        creator, partner = MemberFactory(), MemberFactory()
+        piece = PieceFactory(created_by=creator)
+        piece.set_artists([partner])
+        data = _fields(title="Glazed Again", **{f"share_{creator.pk}": "50", f"share_{partner.pk}": "50"})
+        assert signed_in(partner).post(_url("edit", piece), data).status_code == 302
+        piece.refresh_from_db()
+        assert piece.title == "Glazed Again"
+
+    def it_shows_a_co_artist_the_shares_read_only(piece_sales_on):
+        creator = MemberFactory(preferred_name="Bramblewick")
+        partner = MemberFactory(preferred_name="Corvella")
+        piece = PieceFactory(created_by=creator)
+        piece.set_artists([partner], [60, 40])
+        html = signed_in(partner).get(_url("edit", piece)).content.decode()
+        assert "data-sell-shares-readonly" in html
+        assert 'Bramblewick</span><span class="pl-sell-share__value">60%' in html
+        assert 'Corvella</span><span class="pl-sell-share__value">40%' in html
+        assert 'name="co_artists"' not in html
+        assert "data-sell-share-total" not in html
+
+    def it_offers_the_creator_a_share_row_per_artist_and_a_live_total(piece_sales_on):
+        creator = MemberFactory(preferred_name="Bramblewick")
+        partner = MemberFactory(preferred_name="Corvella")
+        piece = PieceFactory(created_by=creator)
+        piece.set_artists([partner], [60, 40])
+        response = signed_in(creator).get(_url("edit", piece))
+        html = response.content.decode()
+        assert "data-sell-share-total" in html
+        assert 'id="sell-share-rows"' in html
+        assert response.context["form"].share_rows() == [
+            {"pk": creator.pk, "name": "Bramblewick", "share": 60},
+            {"pk": partner.pk, "name": "Corvella", "share": 40},
+        ]
+
+    def it_starts_new_piece_with_the_creator_at_100(piece_sales_on):
+        member = MemberFactory(preferred_name="Bramblewick")
+        response = signed_in(member).get(NEW)
+        assert response.context["form"].share_rows() == [{"pk": member.pk, "name": "Bramblewick", "share": 100}]
+
+    def it_shows_each_artists_share_on_the_list(piece_sales_on):
+        creator = MemberFactory(preferred_name="Bramblewick")
+        partner = MemberFactory(preferred_name="Corvella")
+        piece = PieceFactory(created_by=creator)
+        piece.set_artists([partner], [70, 30])
+        html = signed_in(creator).get(LIST).content.decode()
+        assert "<span>Bramblewick 70%</span> · <span>Corvella 30%</span>" in html

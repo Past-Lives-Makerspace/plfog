@@ -36,8 +36,8 @@ def _artist_piece(request: HttpRequest, pk: int) -> Piece:
 
 @piece_sales_access_required
 def pieces(request: HttpRequest) -> HttpResponse:
-    """The viewer's pieces, newest first, each with its cover, price, quantity left and status."""
-    mine = Piece.objects.for_artist(_member(request)).prefetch_related("photos")
+    """The viewer's pieces, newest first, each with its cover, price, quantity left, status and artists' shares."""
+    mine = Piece.objects.for_artist(_member(request)).prefetch_related("photos", "artist_shares__member")
     return render(request, "sell/pieces.html", {"pieces": mine})
 
 
