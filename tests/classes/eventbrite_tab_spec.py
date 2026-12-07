@@ -744,3 +744,122 @@ def describe_the_tabs_refusal_wording():
         html = client.post(_url("_submit", offering), {}).content.decode()
 
         assert f"<p>{EventbriteSync.TAB_REFUSAL}</p>" in html
+
+
+def describe_sales_on_eventbrite():
+    """#1438: what the daily check read of the listing, on the tab."""
+
+    def it_leaves_the_section_out_for_a_class_with_no_event(client: Client):
+        client.force_login(_admin())
+
+        assert "data-eventbrite-insight" not in _tab(client, _live())
+
+    def it_says_a_listing_not_checked_yet_is_read_once_a_day(client: Client):
+        client.force_login(_admin())
+
+        html = _tab(client, _listed(eventbrite_published=True))
+
+        assert "data-eventbrite-insight" in html
+        assert (
+            "data-eventbrite-unchecked>Not checked yet. plfog reads this listing from Eventbrite once a day.</p>"
+            in html
+        )
+        assert 'data-tile="placed"' not in html
+        assert "data-eventbrite-listing-link" not in html  # the status line already links a listed class
+
+    def it_shows_the_status_the_counts_the_newest_order_and_the_last_check(client: Client):
+        from datetime import UTC, datetime
+
+        offering = _listed(
+            eventbrite_published=True,
+            eventbrite_status=ClassOffering.EventbriteEventStatus.LIVE,
+            eventbrite_placed_orders=4,
+            eventbrite_attendees=6,
+            eventbrite_cancelled_orders=9,
+            eventbrite_newest_order_at=datetime(2026, 12, 3, 20, 15, tzinfo=UTC),
+            eventbrite_checked_at=datetime(2026, 12, 4, 14, 0, tzinfo=UTC),
+        )
+        client.force_login(_admin())
+
+        html = _tab(client, offering)
+
+        assert 'data-eventbrite-status="live">Live</span>' in html
+        assert 'data-total="placed">4</span>' in html
+        assert 'data-total="attendees">6</span>' in html
+        assert 'data-total="cancelled">9</span>' in html
+        assert "data-eventbrite-newest>Dec 3, 2026, 12:15 PM</dd>" in html
+        assert "data-eventbrite-checked>Dec 4, 2026, 6:00 AM</dd>" in html
+        assert "data-eventbrite-down" not in html
+
+    def it_says_none_yet_with_no_order(client: Client):
+        from django.utils import timezone
+
+        offering = _listed(eventbrite_status="live", eventbrite_checked_at=timezone.now())
+        client.force_login(_admin())
+
+        assert "data-eventbrite-newest>None yet</dd>" in _tab(client, offering)
+
+    def it_flags_a_published_listing_eventbrite_reads_as_a_draft_and_links_it(client: Client):
+        from django.utils import timezone
+
+        offering = _listed(
+            eventbrite_published=True,
+            eventbrite_sync_state=State.FAILED,
+            eventbrite_status="draft",
+            eventbrite_checked_at=timezone.now(),
+        )
+        client.force_login(_admin())
+
+        html = _tab(client, offering)
+
+        assert "data-eventbrite-down>Eventbrite shows this listing as a draft" in html
+        assert 'pl-lifecycle-badge--cancelled" data-eventbrite-status="draft">Draft</span>' in html
+        assert (
+            'href="https://www.eventbrite.com/e/ev-9" target="_blank" rel="noopener" data-eventbrite-listing-link'
+            in html
+        )
+
+    def it_flags_a_published_listing_deleted_on_eventbrite(client: Client):
+        from django.utils import timezone
+
+        offering = _listed(eventbrite_published=True, eventbrite_status="deleted", eventbrite_checked_at=timezone.now())
+        client.force_login(_admin())
+
+        html = _tab(client, offering)
+
+        assert "data-eventbrite-down>Eventbrite no longer has this listing" in html
+        assert 'pl-lifecycle-badge--cancelled" data-eventbrite-status="deleted">Deleted on Eventbrite</span>' in html
+
+    def it_leaves_the_flag_to_the_taken_down_callout_once_the_sync_has_seen_it(client: Client):
+        from django.utils import timezone
+
+        offering = _taken_down(eventbrite_status="draft", eventbrite_checked_at=timezone.now())
+        client.force_login(_admin())
+
+        html = _tab(client, offering)
+
+        assert "data-eventbrite-taken-down" in html
+        assert "data-eventbrite-down" not in html
+
+    @pytest.mark.parametrize(
+        ("status", "badge", "label"),
+        [
+            ("started", "upcoming", "Started"),
+            ("draft", "awaiting_admin", "Draft"),
+            ("completed", "completed", "Completed"),
+            ("canceled", "cancelled", "Canceled"),
+            ("postponed", "completed", "postponed"),
+        ],
+    )
+    def it_reads_each_status_eventbrite_sends(client: Client, status: str, badge: str, label: str):
+        from django.utils import timezone
+
+        offering = _listed(eventbrite_status=status, eventbrite_checked_at=timezone.now())
+        client.force_login(_admin())
+
+        html = _tab(client, offering)
+
+        assert f'pl-lifecycle-badge--{badge}" data-eventbrite-status="{status}">{label}</span>' in html
+
+    def it_has_no_listing_address_without_an_event():
+        assert _live().eventbrite_listing_url == ""
