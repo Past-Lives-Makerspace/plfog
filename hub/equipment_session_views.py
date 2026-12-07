@@ -31,9 +31,9 @@ from hub.equipment_views import (
 )
 from hub.toast import trigger_toast
 from hub.views import _get_hub_context, _get_member, _safe_next
+from billing.models import Credit
 from membership.models import (
     Equipment,
-    EquipmentCredit,
     EquipmentError,
     EquipmentReservation,
     Member,
@@ -155,14 +155,14 @@ def session_page(equipment: Equipment, member: Member, now: datetime) -> Session
     running = current is not None and current.session_started_at is not None and current.session_stopped_at is None
     if not equipment.has_sessions and not running:
         return SessionPage(state="off")
-    credit = EquipmentCredit.objects.balance_for(member, equipment)
+    credit = Credit.objects.balance_for(member, equipment)
     upcoming = rows.holding().filter(starts_at__gt=now).order_by("starts_at").first()
     if current is not None and current.status != EquipmentReservation.Status.CONFIRMED:
         return SessionPage(state="waiting", reservation=current, upcoming=upcoming, credit_minutes=credit)
     if current is not None and current.session_started_at is None:
         return SessionPage(state="start", reservation=current, upcoming=upcoming, credit_minutes=credit)
     if current is not None and running:
-        stop_minutes = current.session_stop_minutes(now, credited_minutes=EquipmentCredit.objects.credited_on(current))
+        stop_minutes = current.session_stop_minutes(now, credited_minutes=Credit.objects.credited_on(current))
         return SessionPage(state="running", reservation=current, stop_minutes=stop_minutes, credit_minutes=credit)
     # A session that ended today, by its stop (or the booked end it ran to) in local time, so one
     # started before midnight and stopped after still shows what happened.

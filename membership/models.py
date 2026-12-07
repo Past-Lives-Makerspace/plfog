@@ -20985,14 +20985,17 @@ class EquipmentReservationQuerySet(models.QuerySet["EquipmentReservation"]):
         extra query per row; ``has_ended_early`` rides along, since a booking the member ended
         early offers no Credit Unused Time.
         """
+        from billing.models import Credit
+
         credited = (
-            EquipmentCredit.objects.filter(reservation=OuterRef("pk"), kind__in=EquipmentCredit.UNUSED_KINDS)
+            Credit.objects.hours()
+            .filter(reservation=OuterRef("pk"), kind__in=Credit.UNUSED_KINDS)
             .order_by()
             .values("reservation")
-            .annotate(total=Sum("minutes"))
+            .annotate(total=Sum("amount"))
             .values("total")
         )
-        ended_early = EquipmentCredit.objects.filter(reservation=OuterRef("pk"), kind=EquipmentCredit.Kind.ENDED_EARLY)
+        ended_early = Credit.objects.hours().filter(reservation=OuterRef("pk"), kind=Credit.Kind.ENDED_EARLY)
         return self.annotate(
             credited_minutes_total=Coalesce(Subquery(credited), 0), has_ended_early=Exists(ended_early)
         )
@@ -21628,7 +21631,9 @@ class EquipmentReservation(models.Model):
             if not flipped:
                 raise EquipmentError(self.NOT_WAITING_MESSAGE)
             # The credit this request spent goes back, in the same transaction as the decline (#787).
-            EquipmentCredit.objects.restore_for(self)
+            from billing.models import Credit
+
+            Credit.objects.restore_for(self)
             # The reason is also the manager's message on the thread; the decline notice carries it.
             self.write_message(author=actor.user, body=cleaned_reason)
         self.status = self.Status.DECLINED
@@ -21652,7 +21657,9 @@ class EquipmentReservation(models.Model):
         Raises:
             EquipmentError: With :attr:`CREDITED_NOT_CANCELLABLE_MESSAGE`.
         """
-        if EquipmentCredit.objects.credited_on(self):
+        from billing.models import Credit
+
+        if Credit.objects.credited_on(self):
             raise EquipmentError(self.CREDITED_NOT_CANCELLABLE_MESSAGE)
 
     #: The friendly refusal for deciding a row that is no longer a waiting request.
@@ -21769,7 +21776,9 @@ class EquipmentReservation(models.Model):
             if not flipped:
                 raise EquipmentError(self._lost_cancel_race_message())
             # The credit this booking spent goes back with the cancel, never with the refund (#787).
-            EquipmentCredit.objects.restore_for(self)
+            from billing.models import Credit
+
+            Credit.objects.restore_for(self)
             self.status = self.Status.CANCELLED
             self.cancelled_by = actor
             self.cancelled_reason = cleaned_reason
@@ -21920,7 +21929,9 @@ class EquipmentReservation(models.Model):
         The once per reservation guard and the half hour rule End Early and Stop Session share.
         Read on a fresh row under :meth:`_locked_fresh_row`.
         """
-        if EquipmentCredit.objects.credited_on(self):
+        from billing.models import Credit
+
+        if Credit.objects.credited_on(self):
             return "Unused time on this reservation was already credited."
         if not self._end_early_has_time_left(moment):
             return "Less than half an hour is left, so there is nothing to credit."
@@ -21932,14 +21943,17 @@ class EquipmentReservation(models.Model):
         The one writer of an ENDED_EARLY line, for End Early and Stop Session alike. Runs on a
         fresh row under :meth:`_locked_fresh_row` once :meth:`_rest_credit_refusal` said "".
         """
+        from billing.models import Credit
+
         minutes = self.end_early_minutes(moment)
         new_end = self.end_early_end(moment)
         EquipmentReservation.objects.filter(pk=self.pk).update(ends_at=new_end)
-        EquipmentCredit.objects.create(
+        Credit.objects.create(
+            unit=Credit.Unit.HOURS,
             equipment=self.equipment,
             member=actor,
-            minutes=minutes,
-            kind=EquipmentCredit.Kind.ENDED_EARLY,
+            amount=minutes,
+            kind=Credit.Kind.ENDED_EARLY,
             reservation=self,
         )
         self.ends_at = new_end
@@ -22340,166 +22354,6 @@ class EquipmentReservationMessageRead(models.Model):
 
     def __str__(self) -> str:
         return f"User {self.user_id} read reservation {self.reservation_id} at {self.read_at:%Y-%m-%d %H:%M}"
-
-
-@dataclass(frozen=True)
-class CreditHolder:
-    """One line of the Who Has Credit list (#787): a member, their balance here, and the latest grant."""
-
-    member: Member
-    minutes: int
-    note: str
-    granted_at: datetime_type
-
-    @property
-    def hours_label(self) -> str:
-        """The balance as a pill reads it: "2h"."""
-        return credit_hours_short(self.minutes)
-
-
-class EquipmentCreditQuerySet(models.QuerySet["EquipmentCredit"]):
-    """The credit ledger's reads and its one automatic write, the restore (#787)."""
-
-    def balance_for(self, member: Member, equipment: Equipment) -> int:
-        """A member's credit minutes on one item: the sum of their ledger rows there, 0 when none."""
-        total = self.filter(member=member, equipment=equipment).aggregate(total=Coalesce(Sum("minutes"), 0))["total"]
-        return int(total)
-
-    def holders(self, equipment: Equipment) -> list[CreditHolder]:
-        """Everyone with a balance above zero on ``equipment``, by name, with their latest grant's note and date.
-
-        Two queries for any number of holders: the grouped balances with the latest grant as
-        subqueries, then the members in bulk.
-        """
-        latest_grant = self.filter(
-            equipment=equipment, member=OuterRef("member"), kind__in=EquipmentCredit.GRANT_KINDS
-        ).order_by("-created_at", "-pk")
-        rows = list(
-            self.filter(equipment=equipment)
-            .order_by()
-            .values("member")
-            .annotate(
-                balance=Sum("minutes"),
-                latest_note=Subquery(latest_grant.values("note")[:1]),
-                latest_at=Subquery(latest_grant.values("created_at")[:1]),
-            )
-            .filter(balance__gt=0)
-        )
-        members = Member.objects.in_bulk([row["member"] for row in rows])
-        holders = [
-            CreditHolder(
-                member=members[row["member"]],
-                minutes=row["balance"],
-                note=row["latest_note"] or "",
-                granted_at=row["latest_at"],
-            )
-            for row in rows
-        ]
-        return sorted(holders, key=lambda holder: holder.member.greeting_name.casefold())
-
-    def credited_on(self, reservation: EquipmentReservation) -> int:
-        """Minutes of a reservation's unused time already credited back (#787), 0 when none.
-
-        A manager's Credit Unused Time and the member's End Early both count, so together they
-        never pass the booking's length and either one stops a later cancel.
-        """
-        total = self.filter(reservation=reservation, kind__in=EquipmentCredit.UNUSED_KINDS).aggregate(
-            total=Coalesce(Sum("minutes"), 0)
-        )["total"]
-        return int(total)
-
-    def restore_for(self, reservation: EquipmentReservation) -> EquipmentCredit | None:
-        """Give back the credit a cancelled or declined booking spent (#787); None when it spent none.
-
-        Called inside the cancel's or decline's transaction, after its conditional update won,
-        so a booking restores exactly once.
-        """
-        if not reservation.credit_minutes:
-            return None
-        return self.create(
-            equipment_id=reservation.equipment_id,
-            member_id=reservation.member_id,
-            minutes=reservation.credit_minutes,
-            kind=EquipmentCredit.Kind.RESTORED,
-            reservation=reservation,
-        )
-
-
-class EquipmentCredit(models.Model):
-    """One line of a member's hourly credit ledger on one piece of equipment (#787).
-
-    Append only: the balance is the sum of a member's rows on an item, in minutes on the half
-    hour grid. A manager gives it (GRANTED, or UNUSED from a reservation that ran short), takes
-    it back to zero (TAKEN_BACK), a booking spends it (SPENT, negative, linked to the booking)
-    and a cancel or decline of that booking gives it back (RESTORED). It is never money: it
-    never touches ``amount_paid_cents``, a refund, a reconciliation line or a payout. The one
-    deletion is an unpaid hold's: its SPENT row cascades with the hold, since the hold never
-    happened.
-    """
-
-    class Kind(models.TextChoices):
-        GRANTED = "granted", "Given by a manager"
-        UNUSED = "unused", "Unused time credited"
-        TAKEN_BACK = "taken_back", "Taken back"
-        SPENT = "spent", "Spent on a booking"
-        RESTORED = "restored", "Given back by a cancel"
-        ENDED_EARLY = "ended_early", "Ended early"
-
-    #: The kinds that add credit to a balance on purpose; Who Has Credit shows the newest one's note and date.
-    GRANT_KINDS: ClassVar[tuple[str, ...]] = (Kind.GRANTED, Kind.UNUSED, Kind.ENDED_EARLY)
-    #: A booking's unused time given back as credit: by a manager, or by the member ending early.
-    UNUSED_KINDS: ClassVar[tuple[str, ...]] = (Kind.UNUSED, Kind.ENDED_EARLY)
-    #: The most one grant may give: 100 hours.
-    MAX_GRANT_MINUTES: ClassVar[int] = 6000
-    #: The longest note a grant carries.
-    NOTE_MAX_LENGTH: ClassVar[int] = 140
-
-    equipment = models.ForeignKey(
-        Equipment, on_delete=models.CASCADE, related_name="credits", help_text="The item this credit is good on."
-    )
-    member = models.ForeignKey(
-        Member, on_delete=models.CASCADE, related_name="equipment_credits", help_text="Whose credit this is."
-    )
-    minutes = models.IntegerField(
-        help_text="Signed minutes on the half hour grid: positive adds to the balance, negative takes from it."
-    )
-    kind = models.CharField(max_length=20, choices=Kind.choices, help_text="What this line records.")
-    reservation = models.ForeignKey(
-        "EquipmentReservation",
-        null=True,
-        blank=True,
-        # CASCADE on purpose: _delete_hold's delete of an unpaid hold (the only reservation delete) takes its SPENT row, restoring the credit.
-        on_delete=models.CASCADE,
-        related_name="credits",
-        help_text="The booking that spent or gave back this credit, or whose unused time it is; blank for a plain grant.",
-    )
-    granted_by = models.ForeignKey(
-        Member,
-        null=True,
-        blank=True,
-        on_delete=models.SET_NULL,
-        related_name="+",
-        help_text="The manager who gave or took back this credit; blank for a spend or a restore.",
-    )
-    note = models.CharField(
-        max_length=140, blank=True, default="", help_text="The manager's optional note, shown on Who Has Credit."
-    )
-    created_at = models.DateTimeField(auto_now_add=True, help_text="When this line was written.")
-
-    objects = EquipmentCreditQuerySet.as_manager()
-
-    class Meta:
-        ordering = ["-created_at", "-pk"]
-        constraints = [
-            models.CheckConstraint(condition=~Q(minutes=0), name="ck_equipcredit_nonzero"),
-        ]
-        indexes = [
-            models.Index(fields=["equipment", "member"], name="idx_equipcredit_member"),
-        ]
-
-    def __str__(self) -> str:
-        sign = "+" if self.minutes > 0 else ""
-        return f"{self.equipment.name}: {self.member.display_name} {sign}{self.minutes} min ({self.get_kind_display()})"
 
 
 # ---------------------------------------------------------------------------------------

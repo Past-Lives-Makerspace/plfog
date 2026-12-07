@@ -24,7 +24,8 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
-from membership.models import Equipment, EquipmentCredit, EquipmentError, EquipmentReservation, Member
+from billing.models import Credit
+from membership.models import Equipment, EquipmentError, EquipmentReservation, Member
 from tests.membership.factories import (
     EquipmentFactory,
     EquipmentHoursFactory,
@@ -85,9 +86,9 @@ def _manager_of(client: Client, equipment: Equipment, username: str = "credkeepe
     return manager
 
 
-def _give(equipment: Equipment, member: Member, minutes: int, note: str = "") -> EquipmentCredit:
-    return EquipmentCredit.objects.create(
-        equipment=equipment, member=member, minutes=minutes, kind=EquipmentCredit.Kind.GRANTED, note=note
+def _give(equipment: Equipment, member: Member, minutes: int, note: str = "") -> Credit:
+    return Credit.objects.create(
+        unit=Credit.Unit.HOURS, equipment=equipment, member=member, amount=minutes, kind=Credit.Kind.GRANTED, note=note
     )
 
 
@@ -186,7 +187,7 @@ def describe_giving_credit():
         assert response.status_code == 302
         assert response.url.endswith("?tab=reservations")
         assert _messages(response) == ["Gave Wrenmarrow Copperfen 2 hours of credit. They have been emailed."]
-        assert EquipmentCredit.objects.balance_for(holder, router) == 120
+        assert Credit.objects.balance_for(holder, router) == 120
         assert [m.to for m in mail.outbox] == [["wrenmarrow@example.com"]]
         assert "data-credit-hours>2h</span>" in _manage(client, router)
 
@@ -195,7 +196,7 @@ def describe_giving_credit():
         _manager_of(client, router)
         holder = _member("halfmoss")
         client.post(_credit_url(router), {"member": "Halfmoss Copperfen", "hours": "1.5"})
-        assert EquipmentCredit.objects.balance_for(holder, router) == 90
+        assert Credit.objects.balance_for(holder, router) == 90
 
     @pytest.mark.parametrize(
         ("data", "error"),
@@ -214,7 +215,7 @@ def describe_giving_credit():
         content = response.content.decode()
         assert error in content
         assert "creditOpen: true" in content
-        assert not EquipmentCredit.objects.exists()
+        assert not Credit.objects.exists()
 
     def it_shows_a_refused_grant_inline(client: Client):
         router = _hourly()
@@ -234,7 +235,7 @@ def describe_giving_credit():
         _member("target")
         response = client.post(_credit_url(router), {"member": "Target Copperfen", "hours": "2"})
         assert response.status_code == 403
-        assert not EquipmentCredit.objects.exists()
+        assert not Credit.objects.exists()
 
 
 def describe_taking_credit_back():
@@ -248,7 +249,7 @@ def describe_taking_credit_back():
         response = client.post(url)
 
         assert _messages(response) == ["Took back Burrowfinch Copperfen's 2 hours of credit."]
-        assert EquipmentCredit.objects.balance_for(holder, router) == 0
+        assert Credit.objects.balance_for(holder, router) == 0
         assert "No one has credit here yet." in _manage(client, router)
 
     def it_says_so_when_there_is_nothing_to_take_back(client: Client):
@@ -265,7 +266,7 @@ def describe_taking_credit_back():
         _give(router, holder, 60)
         response = client.post(reverse("hub_equipment_credit_take_back", args=[router.slug, holder.pk]))
         assert response.status_code == 403
-        assert EquipmentCredit.objects.balance_for(holder, router) == 60
+        assert Credit.objects.balance_for(holder, router) == 60
 
 
 def describe_credit_unused_time():
@@ -298,8 +299,13 @@ def describe_credit_unused_time():
         router = _hourly()
         _manager_of(client, router)
         booking = _started(router, _member("stepsone"), hours=2)
-        EquipmentCredit.objects.create(
-            equipment=router, member=booking.member, minutes=60, kind=EquipmentCredit.Kind.UNUSED, reservation=booking
+        Credit.objects.create(
+            unit=Credit.Unit.HOURS,
+            equipment=router,
+            member=booking.member,
+            amount=60,
+            kind=Credit.Kind.UNUSED,
+            reservation=booking,
         )
         content = _tab(client, show="all")
         form = content.split(f'data-credit-unused-form="{booking.pk}"', 1)[1].split("</form>", 1)[0]
@@ -323,12 +329,12 @@ def describe_credit_unused_time():
         assert response.status_code == 302
         assert response.url == next_url
         assert _messages(response) == ["Credited Eighthour 2 hours. They have been emailed."]
-        credit = EquipmentCredit.objects.get()
-        assert (credit.reservation, credit.member, credit.minutes, credit.kind) == (
+        credit = Credit.objects.get()
+        assert (credit.reservation, credit.member, credit.amount, credit.kind) == (
             booking,
             booking.member,
             120,
-            EquipmentCredit.Kind.UNUSED,
+            Credit.Kind.UNUSED,
         )
         assert len(mail.outbox) == 1
         assert "data-booking-credited>Credited 2h</span>" in _row(_tab(client, show="all"), booking)
@@ -342,7 +348,7 @@ def describe_credit_unused_time():
         upcoming = EquipmentReservationFactory(equipment=router, member=booking.member)
         response = client.post(_credit_url(router), {"reservation": str(upcoming.pk), "minutes": "30"})
         assert _messages(response)[-1] == "This reservation hasn't started yet."
-        assert not EquipmentCredit.objects.exists()
+        assert not Credit.objects.exists()
 
     def it_404s_a_booking_on_another_item_or_a_bad_id(client: Client):
         router = _hourly()
@@ -404,7 +410,7 @@ def describe_book_a_time_with_credit():
         mock_create.assert_not_called()
         booking = EquipmentReservation.objects.get(member=member)
         assert (booking.status, booking.credit_minutes) == (EquipmentReservation.Status.CONFIRMED, 240)
-        assert EquipmentCredit.objects.balance_for(member, router) == 0
+        assert Credit.objects.balance_for(member, router) == 0
         assert "data-credit-used>4h credit used</span>" in _schedule(client, router)
 
     @patch("billing.stripe_utils.create_checkout_session", return_value=_SESSION)
@@ -415,7 +421,7 @@ def describe_book_a_time_with_credit():
         response = _reserve(client, router, shown=120)
         assert response["HX-Redirect"] == _SESSION["url"]
         assert mock_create.call_args.kwargs["amount_cents"] == 15000
-        assert EquipmentCredit.objects.balance_for(member, router) == 0
+        assert Credit.objects.balance_for(member, router) == 0
 
 
 def describe_member_pills():
@@ -445,11 +451,12 @@ def describe_query_counts():
 
         def _credited_row() -> None:
             booking = _started(router, MemberFactory(), credit_minutes=60)
-            EquipmentCredit.objects.create(
+            Credit.objects.create(
+                unit=Credit.Unit.HOURS,
                 equipment=router,
                 member=booking.member,
-                minutes=60,
-                kind=EquipmentCredit.Kind.UNUSED,
+                amount=60,
+                kind=Credit.Kind.UNUSED,
                 reservation=booking,
             )
 
@@ -479,8 +486,13 @@ def describe_an_account_with_no_member():
 def describe_review_round_one():
     def _credited(router: Equipment, member: Member) -> EquipmentReservation:
         booking = _started(router, member, amount_paid_cents=20000)
-        EquipmentCredit.objects.create(
-            equipment=router, member=member, minutes=120, kind=EquipmentCredit.Kind.UNUSED, reservation=booking
+        Credit.objects.create(
+            unit=Credit.Unit.HOURS,
+            equipment=router,
+            member=member,
+            amount=120,
+            kind=Credit.Kind.UNUSED,
+            reservation=booking,
         )
         return booking
 
@@ -553,7 +565,7 @@ def describe_review_round_two():
         response = _reserve(client, router, shown=120)
         assert _toast(response) == _CHANGED
         mock_create.assert_not_called()
-        assert EquipmentCredit.objects.balance_for(member, router) == 240
+        assert Credit.objects.balance_for(member, router) == 240
 
     @patch("billing.stripe_utils.create_checkout_session", return_value=_SESSION)
     def it_treats_an_older_page_with_no_field_as_showing_no_credit(mock_create, client: Client):

@@ -36,10 +36,9 @@ if TYPE_CHECKING:
     from django.contrib.auth.models import User
     from django.db.models import QuerySet
 
-    from billing.models import LateCancellationFee
+    from billing.models import Credit, LateCancellationFee
     from membership.models import (
         Equipment,
-        EquipmentCredit,
         EquipmentReservation,
         EquipmentReservationMessage,
         Member,
@@ -147,11 +146,11 @@ CREDIT_CHANGED_MESSAGE = "Your credit here just changed. Please pick your time a
 
 def _locked_credit_balance(locked: Equipment, member: Member) -> int:
     """The member's credit minutes on ``locked``, read under its row lock; 0 on anything not hourly (#787)."""
-    from membership.models import EquipmentCredit
+    from billing.models import Credit
 
     if not locked.is_hourly:
         return 0
-    return EquipmentCredit.objects.balance_for(member, locked)
+    return Credit.objects.balance_for(member, locked)
 
 
 def _ensure_credit_unchanged(locked: Equipment, duration_minutes: int, balance: int, shown: int) -> None:
@@ -170,15 +169,16 @@ def _ensure_credit_unchanged(locked: Equipment, duration_minutes: int, balance: 
 
 def _spend_credit(reservation: EquipmentReservation) -> None:
     """Write the negative SPENT line for the credit ``reservation`` used, inside the caller's lock (#787)."""
-    from membership.models import EquipmentCredit
+    from billing.models import Credit
 
     if not reservation.credit_minutes:
         return
-    EquipmentCredit.objects.create(
+    Credit.objects.create(
+        unit=Credit.Unit.HOURS,
         equipment_id=reservation.equipment_id,
         member_id=reservation.member_id,
-        minutes=-reservation.credit_minutes,
-        kind=EquipmentCredit.Kind.SPENT,
+        amount=-reservation.credit_minutes,
+        kind=Credit.Kind.SPENT,
         reservation=reservation,
     )
 
@@ -1030,7 +1030,8 @@ def _ensure_creditable_reservation(reservation: EquipmentReservation, equipment:
     Raises:
         EquipmentError: With the reason when the booking cannot take this credit.
     """
-    from membership.models import duration_label, EquipmentCredit, EquipmentError, EquipmentReservation
+    from billing.models import Credit
+    from membership.models import duration_label, EquipmentError, EquipmentReservation
 
     if (
         reservation.equipment_id != equipment.pk
@@ -1043,9 +1044,9 @@ def _ensure_creditable_reservation(reservation: EquipmentReservation, equipment:
     if reservation.starts_at > timezone.now():
         raise EquipmentError("This reservation hasn't started yet.")
     # The member already ended it early (#787): its unused time is credited, and its length is now what they used.
-    if EquipmentCredit.objects.filter(reservation=reservation, kind=EquipmentCredit.Kind.ENDED_EARLY).exists():
+    if Credit.objects.hours().filter(reservation=reservation, kind=Credit.Kind.ENDED_EARLY).exists():
         raise EquipmentError("The member ended this reservation early, so its unused time is already credited.")
-    left = reservation.duration_minutes - EquipmentCredit.objects.credited_on(reservation)
+    left = reservation.duration_minutes - Credit.objects.credited_on(reservation)
     if minutes > left:
         if left <= 0:
             raise EquipmentError("All of this reservation's time is already credited.")
@@ -1060,7 +1061,7 @@ def grant_credit(
     *,
     note: str = "",
     reservation: EquipmentReservation | None = None,
-) -> EquipmentCredit:
+) -> Credit:
     """Give ``member`` ``minutes`` of credit on ``equipment`` as ``actor``, a manager of it; the member is emailed.
 
     With ``reservation`` it is that booking's unused time (Credit Unused Time): the booking must
@@ -1072,13 +1073,14 @@ def grant_credit(
             are off the half hour grid or outside half an hour to 100 hours, the note is too
             long, or the booking cannot take this credit.
     """
-    from membership.models import Equipment, EquipmentCredit, EquipmentError, EquipmentReservation
+    from billing.models import Credit
+    from membership.models import Equipment, EquipmentError, EquipmentReservation
 
     cleaned_note = note.strip()
-    if minutes % Equipment.RESERVATION_SNAP_MINUTES or not 0 < minutes <= EquipmentCredit.MAX_GRANT_MINUTES:
+    if minutes % Equipment.RESERVATION_SNAP_MINUTES or not 0 < minutes <= Credit.MAX_GRANT_MINUTES:
         raise EquipmentError(CREDIT_STEP_MESSAGE)
-    if len(cleaned_note) > EquipmentCredit.NOTE_MAX_LENGTH:
-        raise EquipmentError(f"Keep the note to {EquipmentCredit.NOTE_MAX_LENGTH} characters.")
+    if len(cleaned_note) > Credit.NOTE_MAX_LENGTH:
+        raise EquipmentError(f"Keep the note to {Credit.NOTE_MAX_LENGTH} characters.")
     with transaction.atomic():
         locked = Equipment.objects.select_for_update().get(pk=equipment.pk)
         _ensure_can_credit(locked, actor)
@@ -1088,16 +1090,17 @@ def grant_credit(
             reservation = EquipmentReservation.objects.select_related("member").get(pk=reservation.pk)
             _ensure_creditable_reservation(reservation, locked, minutes)
             member = reservation.member
-        credit = EquipmentCredit.objects.create(
+        credit = Credit.objects.create(
+            unit=Credit.Unit.HOURS,
             equipment=locked,
             member=member,
-            minutes=minutes,
-            kind=EquipmentCredit.Kind.UNUSED if reservation is not None else EquipmentCredit.Kind.GRANTED,
+            amount=minutes,
+            kind=Credit.Kind.UNUSED if reservation is not None else Credit.Kind.GRANTED,
             reservation=reservation,
             granted_by=actor,
             note=cleaned_note,
         )
-    _notify_credit_granted(credit)
+    _notify_credit_granted(credit, locked)
     return credit
 
 
@@ -1110,31 +1113,32 @@ def take_back_credit(equipment: Equipment, member: Member, actor: Member) -> int
     Raises:
         EquipmentError: From the shared gates, or when the member has no credit here.
     """
-    from membership.models import Equipment, EquipmentCredit, EquipmentError
+    from billing.models import Credit
+    from membership.models import Equipment, EquipmentError
 
     with transaction.atomic():
         locked = Equipment.objects.select_for_update().get(pk=equipment.pk)
         _ensure_can_credit(locked, actor)
-        balance = EquipmentCredit.objects.balance_for(member, locked)
+        balance = Credit.objects.balance_for(member, locked)
         if balance <= 0:
             raise EquipmentError(f"{member.staff_label} has no credit here.")
-        EquipmentCredit.objects.create(
+        Credit.objects.create(
+            unit=Credit.Unit.HOURS,
             equipment=locked,
             member=member,
-            minutes=-balance,
-            kind=EquipmentCredit.Kind.TAKEN_BACK,
+            amount=-balance,
+            kind=Credit.Kind.TAKEN_BACK,
             granted_by=actor,
         )
     return balance
 
 
-def _notify_credit_granted(credit: EquipmentCredit) -> None:
-    """Tell the member a manager gave them credit (#787): bell on, email on, with a Book a Time button."""
+def _notify_credit_granted(credit: Credit, equipment: Equipment) -> None:
+    """Tell the member a manager gave them hours credit on ``equipment`` (#787): bell on, email on, with a Book a Time button."""
     from core.events.emit import emit
     from membership.models import duration_label
 
     member = credit.member
-    equipment = credit.equipment
     manager = credit.granted_by
     note = credit.note
     emit(
@@ -1145,7 +1149,7 @@ def _notify_credit_granted(credit: EquipmentCredit) -> None:
             "user": member.user,
             "member_name": member.display_name,
             "manager_name": manager.display_name if manager is not None else "A manager",
-            "credit_hours": duration_label(credit.minutes),
+            "credit_hours": duration_label(credit.amount),
             "equipment_name": equipment.name,
             "equipment_url": _absolute_url(reverse("hub_equipment_detail", args=[equipment.slug])),
             # The manager's own words, guarded: "" when they left the note blank.

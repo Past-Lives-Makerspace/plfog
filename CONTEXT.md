@@ -147,3 +147,7 @@ _Avoid_: read (that is a notification), dismissed, acknowledged.
 **Kiln ticket**:
 One piece, or a set of identical pieces, a maker puts on the Ceramics Guild's shelf to be fired (`kiln.KilnTicket`, #691): photos with one cover, the guild's questions, and its status (Draft, In the queue, In the kiln, Ready for pickup). The **kiln crew** is the Ceramics Guild's lead and staff; a **flag** asks the crew to double check a ticket and never blocks it.
 _Avoid_: slip (the paper form it replaces), order, job.
+
+**Credit**:
+Spendable value a member holds, one line at a time in one ledger (`billing.Credit`, #1490): **dollars** (good anywhere money is taken; bought and spent from #1490's later parts) or **hours** on one piece of equipment (#787: given by a manager, unused time, ended early). Every line has a unit and a balance never mixes them. Not the $50 tour and referral **credits** of #1311, which are payouts owed to a member, never a balance to spend.
+_Avoid_: store credit, gift balance, points; EquipmentCredit (the old hours only model, dropped in #1490 part 1).

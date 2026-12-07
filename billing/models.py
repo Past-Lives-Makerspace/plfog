@@ -1,16 +1,17 @@
-"""Billing models — BillingSettings, Product, Tab, TabEntry, TabCharge."""
+"""Billing models — BillingSettings, Product, Tab, TabEntry, TabCharge, Credit."""
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models, transaction
-from django.db.models import DecimalField, F, Q, Sum, Value
+from django.db.models import DecimalField, F, OuterRef, Q, Subquery, Sum, Value
 from django.db.models.functions import Coalesce, Now
 from django.utils import timezone
 
@@ -21,7 +22,7 @@ if TYPE_CHECKING:
     from django.contrib.auth.models import User
 
     from billing.stripe_utils import ChargeSettlement
-    from membership.models import EquipmentReservation, Guild, Member, OrientationBooking  # noqa: F401
+    from membership.models import Equipment, EquipmentReservation, Guild, Member, OrientationBooking  # noqa: F401
 
 
 _CENTS = Decimal("0.01")
@@ -3194,3 +3195,215 @@ class StripeFeeRefund(models.Model):
 
     def __str__(self) -> str:
         return f"Stripe refund settlement {self.stripe_refund_id}"
+
+
+# ---------------------------------------------------------------------------
+# Credit: one ledger for dollar credit and hours credit on one item (#1490, #787)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class CreditHolder:
+    """One line of the Who Has Credit list (#787): a member, their hours balance on the item, and the latest grant."""
+
+    member: Member
+    minutes: int
+    note: str
+    granted_at: datetime
+
+    @property
+    def hours_label(self) -> str:
+        """The balance as a pill reads it: "2h"."""
+        from membership.models import credit_hours_short
+
+        return credit_hours_short(self.minutes)
+
+
+class CreditQuerySet(models.QuerySet["Credit"]):
+    """The credit ledger's reads and its one automatic write, the restore (#787, #1490).
+
+    Every read here is of one unit: an hours balance sums only hours lines on one item, so a
+    balance never mixes dollars and minutes.
+    """
+
+    def hours(self) -> CreditQuerySet:
+        """Only the hours lines."""
+        return self.filter(unit=Credit.Unit.HOURS)
+
+    def balance_for(self, member: Member, equipment: Equipment) -> int:
+        """A member's hours credit on one item, in minutes: the sum of their hours lines there, 0 when none."""
+        total = (
+            self.hours().filter(member=member, equipment=equipment).aggregate(total=Coalesce(Sum("amount"), 0))["total"]
+        )
+        return int(total)
+
+    def holders(self, equipment: Equipment) -> list[CreditHolder]:
+        """Everyone with an hours balance above zero on ``equipment``, by name, with their latest grant's note and date.
+
+        Two queries for any number of holders: the grouped balances with the latest grant as
+        subqueries, then the members in bulk.
+        """
+        from membership.models import Member
+
+        lines = self.hours().filter(equipment=equipment)
+        latest_grant = lines.filter(member=OuterRef("member"), kind__in=Credit.GRANT_KINDS).order_by(
+            "-created_at", "-pk"
+        )
+        rows = list(
+            lines.order_by()
+            .values("member")
+            .annotate(
+                balance=Sum("amount"),
+                latest_note=Subquery(latest_grant.values("note")[:1]),
+                latest_at=Subquery(latest_grant.values("created_at")[:1]),
+            )
+            .filter(balance__gt=0)
+        )
+        members = Member.objects.in_bulk([row["member"] for row in rows])
+        holders = [
+            CreditHolder(
+                member=members[row["member"]],
+                minutes=row["balance"],
+                note=row["latest_note"] or "",
+                granted_at=row["latest_at"],
+            )
+            for row in rows
+        ]
+        return sorted(holders, key=lambda holder: holder.member.greeting_name.casefold())
+
+    def credited_on(self, reservation: EquipmentReservation) -> int:
+        """Minutes of a reservation's unused time already credited back (#787), 0 when none.
+
+        A manager's Credit Unused Time and the member's End Early both count, so together they
+        never pass the booking's length and either one stops a later cancel.
+        """
+        total = (
+            self.hours()
+            .filter(reservation=reservation, kind__in=Credit.UNUSED_KINDS)
+            .aggregate(total=Coalesce(Sum("amount"), 0))["total"]
+        )
+        return int(total)
+
+    def restore_for(self, reservation: EquipmentReservation) -> Credit | None:
+        """Give back the hours credit a cancelled or declined booking spent (#787); None when it spent none.
+
+        Called inside the cancel's or decline's transaction, after its conditional update won,
+        so a booking restores exactly once.
+        """
+        if not reservation.credit_minutes:
+            return None
+        return self.create(
+            unit=Credit.Unit.HOURS,
+            equipment_id=reservation.equipment_id,
+            member_id=reservation.member_id,
+            amount=reservation.credit_minutes,
+            kind=Credit.Kind.RESTORED,
+            reservation=reservation,
+        )
+
+
+class Credit(models.Model):
+    """One line of a member's credit ledger: dollars, or hours on one piece of equipment (#1490, #787).
+
+    Append only. Every line has a unit: DOLLARS (``amount`` in cents, good anywhere money is
+    taken, no item) or HOURS (``amount`` in minutes on the half hour grid, good on its one
+    ``equipment``). A balance is the sum of one member's lines of one unit (and, for hours,
+    one item); the database refuses a line that breaks the unit's shape or records nothing.
+
+    Hours lines are #787's: a manager gives them (GRANTED, or UNUSED from a reservation that
+    ran short), takes them back to zero (TAKEN_BACK), a booking spends them (SPENT, negative,
+    linked to the booking), a cancel or decline of that booking gives them back (RESTORED),
+    and End Early or Stop Session credits the time left (ENDED_EARLY). Hours credit is never
+    money: it never touches ``amount_paid_cents``, a refund, a reconciliation line or a
+    payout. The one deletion is an unpaid hold's: its SPENT line cascades with the hold, since
+    the hold never happened.
+    """
+
+    class Unit(models.TextChoices):
+        DOLLARS = "dollars", "Dollars"
+        HOURS = "hours", "Hours"
+
+    class Kind(models.TextChoices):
+        GRANTED = "granted", "Given by a manager"
+        UNUSED = "unused", "Unused time credited"
+        TAKEN_BACK = "taken_back", "Taken back"
+        SPENT = "spent", "Spent on a booking"
+        RESTORED = "restored", "Given back by a cancel"
+        ENDED_EARLY = "ended_early", "Ended early"
+
+    #: The kinds that add hours credit on purpose; Who Has Credit shows the newest one's note and date.
+    GRANT_KINDS: ClassVar[tuple[str, ...]] = (Kind.GRANTED, Kind.UNUSED, Kind.ENDED_EARLY)
+    #: A booking's unused time given back as credit: by a manager, or by the member ending early.
+    UNUSED_KINDS: ClassVar[tuple[str, ...]] = (Kind.UNUSED, Kind.ENDED_EARLY)
+    #: The most one hours grant may give: 100 hours.
+    MAX_GRANT_MINUTES: ClassVar[int] = 6000
+    #: The longest note a grant carries.
+    NOTE_MAX_LENGTH: ClassVar[int] = 140
+
+    unit = models.CharField(
+        max_length=10,
+        choices=Unit.choices,
+        help_text="What the amount counts: dollars (in cents) or hours on one item (in minutes).",
+    )
+    amount = models.IntegerField(
+        help_text=(
+            "Signed cents for a dollar line, signed minutes on the half hour grid for an hours line: "
+            "positive adds to the balance, negative takes from it."
+        )
+    )
+    equipment = models.ForeignKey(
+        "membership.Equipment",
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="credits",
+        help_text="The item an hours line is good on; blank on a dollar line, which is good anywhere.",
+    )
+    member = models.ForeignKey(
+        "membership.Member", on_delete=models.CASCADE, related_name="credits", help_text="Whose credit this is."
+    )
+    kind = models.CharField(max_length=20, choices=Kind.choices, help_text="What this line records.")
+    reservation = models.ForeignKey(
+        "membership.EquipmentReservation",
+        null=True,
+        blank=True,
+        # CASCADE on purpose: _delete_hold's delete of an unpaid hold (the only reservation delete) takes its SPENT row, restoring the credit.
+        on_delete=models.CASCADE,
+        related_name="credits",
+        help_text="The booking that spent or gave back this credit, or whose unused time it is; blank for a plain grant.",
+    )
+    granted_by = models.ForeignKey(
+        "membership.Member",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+        help_text="The manager who gave or took back this credit; blank for a spend or a restore.",
+    )
+    note = models.CharField(
+        max_length=140, blank=True, default="", help_text="The manager's optional note, shown on Who Has Credit."
+    )
+    created_at = models.DateTimeField(auto_now_add=True, help_text="When this line was written.")
+
+    objects = CreditQuerySet.as_manager()
+
+    class Meta:
+        ordering = ["-created_at", "-pk"]
+        constraints = [
+            models.CheckConstraint(condition=~Q(amount=0), name="ck_credit_nonzero"),
+            models.CheckConstraint(
+                condition=(Q(unit="dollars", equipment__isnull=True) | Q(unit="hours", equipment__isnull=False)),
+                name="ck_credit_unit_item",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["equipment", "member"], name="idx_credit_item_member"),
+        ]
+
+    def __str__(self) -> str:
+        sign = "+" if self.amount > 0 else "-"
+        if self.equipment is None:
+            where, amount = "Dollars", f"{sign}${abs(self.amount) / 100:.2f}"
+        else:
+            where, amount = self.equipment.name, f"{sign}{abs(self.amount)} min"
+        return f"{where}: {self.member.display_name} {amount} ({self.get_kind_display()})"
