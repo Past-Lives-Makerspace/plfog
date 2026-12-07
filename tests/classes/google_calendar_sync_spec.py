@@ -175,6 +175,16 @@ def describe_what_queues_the_google_reconcile():
         session.save()
         assert _syncs_queued(queued, offering.pk) == 2
 
+    def it_queues_nothing_when_a_date_is_saved_with_its_dates_unchanged(queued: MagicMock) -> None:
+        # The live edit page saves every date row it was handed; only a new or moved one changes Google.
+        offering = _live_class()
+        session = _date(offering, 5)
+        session.save()
+        ClassSession.objects.get(pk=session.pk).save()
+        session.starts_at += timedelta(hours=1)  # in memory only: the save below leaves the dates out
+        session.save(update_fields=["sort_order"])
+        assert _syncs_queued(queued, offering.pk) == 1
+
     def it_queues_nothing_for_a_drafts_date(queued: MagicMock) -> None:
         draft = ClassOfferingFactory()
         _date(draft, 5)

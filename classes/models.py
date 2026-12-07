@@ -9,13 +9,14 @@ import re
 import secrets
 import string
 import unicodedata
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from datetime import date as date_type
 from functools import partial
-from datetime import UTC, date as date_type, datetime, timedelta
 from html import unescape
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar, NamedTuple, cast
+from typing import TYPE_CHECKING, Any, ClassVar, NamedTuple, Self, cast
 
 from django.conf import settings
 from django.core.cache import cache
@@ -48,10 +49,10 @@ from django.utils.timezone import localtime
 from PIL import UnidentifiedImageError
 
 from core.files import delete_orphan_on_replace
-from core.integrations import eventbrite_choices
-from core.integrations.eventbrite_choices import EventbriteCategory, EventbriteSubcategory
 from core.html_sanitize import is_editor_html, rich_body_to_text, rich_html_to_text
 from core.images import cut_hero_crop, normalize_field_if_uploaded
+from core.integrations import eventbrite_choices
+from core.integrations.eventbrite_choices import EventbriteCategory, EventbriteSubcategory
 from core.models import HERO_CROP_FIELDS, ActivityLine, HeroCropMixin
 from core.seo import DESCRIPTION_LIMIT, TITLE_LIMIT
 from core.threads import ThreadMessage, ThreadPhoto
@@ -492,8 +493,9 @@ class ClassRecord(models.Model):
         ``register_links`` is off (sign up switched off site wide); ``dates`` carry ``spots_left``
         already counted for the page. A class Between runs has none.
         """
-        from django.urls import reverse
         from urllib.parse import urlsplit
+
+        from django.urls import reverse
 
         from classes.templatetags.classes_tags import strip_date_suffix
         from core.urls_util import book_absolute_url
@@ -6227,11 +6229,28 @@ class ClassSession(models.Model):
     def __str__(self) -> str:
         return f"{self.class_offering.title} — {self.starts_at:%Y-%m-%d}"
 
+    #: The dates as they were loaded from the database, so :meth:`save` can tell a moved date from a
+    #: save that left the dates alone (#1512). Set by :meth:`from_db` and after every save.
+    _loaded_dates: tuple[datetime | None, datetime | None]
+
+    @classmethod
+    def from_db(cls, db: str | None, field_names: Collection[str], values: Collection[Any], **kwargs: Any) -> Self:
+        """Load, remembering the dates as loaded (#1512); a deferred date reads None and is read back on save.
+
+        ``kwargs`` carries whatever keyword a newer Django adds (``fetch_mode``) straight through.
+        """
+        instance = super().from_db(db, field_names, values, **kwargs)
+        instance._loaded_dates = (instance.__dict__.get("starts_at"), instance.__dict__.get("ends_at"))
+        return instance
+
     def save(self, *args: Any, **kwargs: Any) -> None:
-        """Save, then recompute the class's state (#1260) and queue its Google Calendar reconcile (#1512)."""
+        """Save, recompute the class's state (#1260) and, for a new or moved date, queue its Google reconcile (#1512)."""
+        dates_changed = self._dates_changed(kwargs.get("update_fields"))
         super().save(*args, **kwargs)
+        self._loaded_dates = (self.starts_at, self.ends_at)
         self.refresh_class_state()
-        self.queue_google_calendar_sync()
+        if dates_changed:
+            self.queue_google_calendar_sync()
 
     def refresh_class_state(self) -> None:
         """Recompute the state of the class this session's run belongs to, when it has one."""
@@ -6241,11 +6260,29 @@ class ClassSession(models.Model):
 
     # --- Google Calendar sync (delegates to core.integrations, #1512) ----------
 
+    def _dates_changed(self, update_fields: Iterable[str] | None) -> bool:
+        """Whether this save puts the date somewhere else on Google (#1512).
+
+        True for a new row, and for ``starts_at`` or ``ends_at`` written and different from what
+        was loaded. A save with ``update_fields`` that leaves both out writes neither, however
+        the instance reads. A row whose dates were deferred when loaded reads them back here.
+        """
+        if self._state.adding:
+            return True
+        if update_fields is not None and not {"starts_at", "ends_at"} & set(update_fields):
+            return False
+        loaded = getattr(self, "_loaded_dates", (None, None))
+        if None in loaded:
+            loaded = type(self).objects.filter(pk=self.pk).values_list("starts_at", "ends_at").first() or (None, None)
+        return loaded != (self.starts_at, self.ends_at)
+
     def queue_google_calendar_sync(self) -> None:
         """Queue the class's Google Calendar reconcile once this save commits (#1512).
 
         For a published class only: a draft's dates go nowhere, so the composer's autosaves
-        queue nothing. The task reads the class fresh and decides per date.
+        queue nothing. :meth:`save` calls this for a new or moved date alone; a save that leaves
+        the dates as they were changes nothing on Google and queues nothing. The task reads the
+        class fresh and decides per date.
         """
         if self.class_offering.status != ClassOffering.Status.PUBLISHED:
             return
