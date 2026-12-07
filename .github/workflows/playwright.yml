@@ -19,11 +19,24 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
+# The e2e specs run on three runners at once, split with pytest-split as specs.yml splits the
+# spec shards (#1499): one runner took 31 minutes, of which setup was under one. `least_duration`
+# with no stored timings deals the specs out in turn, so the slow ones spread over the groups.
+# Three runners, not more: the free plan runs 20 jobs at once across the repo. fail-fast is off so
+# one red shard does not cancel the others and hide their failures.
+#
+# `e2e` is the required check, and a matrix job reports as `e2e-shard (1)` and so on, so the gate
+# job below carries the name. It runs whatever the shards did and passes only when all three
+# passed: GitHub counts a skipped required check as passed, so it must never skip on a real run.
 jobs:
-  e2e:
+  e2e-shard:
     if: github.event.action != 'closed'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [1, 2, 3]
     env:
       DJANGO_SECRET_KEY: test-secret-key-for-ci
       DATABASE_URL: postgres://plfog:plfog@localhost:5432/plfog
@@ -77,5 +90,26 @@ jobs:
           echo "playwright install failed three times"
           exit 1
 
-      - name: Run end-to-end tests
-        run: pytest -m e2e --no-cov --tb=short
+      # Prints this shard's spec count first, so the three counts in the log can be added up
+      # against the full `pytest -m e2e --collect-only` count.
+      - name: Run end-to-end tests (group ${{ matrix.group }} of 3)
+        env:
+          GROUP: ${{ matrix.group }}
+        run: |
+          split=(--splits 3 --group "$GROUP" --splitting-algorithm least_duration)
+          count=$(pytest -m e2e --no-cov --collect-only -q "${split[@]}" | grep -oE '[0-9]+/[0-9]+ tests? collected' | cut -d/ -f1)
+          echo "Group $GROUP of 3 runs $count e2e specs."
+          pytest -m e2e --no-cov --tb=short "${split[@]}"
+
+  e2e:
+    needs: e2e-shard
+    if: github.event.action != 'closed' && !cancelled()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every shard passed
+        env:
+          SHARDS: ${{ needs.e2e-shard.result }}
+        run: |
+          [ "$SHARDS" = success ] || { echo "An e2e shard ended as $SHARDS; see the e2e-shard jobs."; exit 1; }
+          echo "All three e2e shards passed."
