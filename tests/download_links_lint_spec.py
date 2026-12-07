@@ -46,6 +46,7 @@ ATTACHMENT_SOURCES: dict[tuple[str, str], frozenset[str]] = {
     ("hub/wiki_views.py", "hub_wiki_qr_download"): frozenset({"hub_wiki_qr_download"}),
     ("classes/views.py", "class_qr_download"): frozenset({"classes:class_qr"}),
     ("classes/views.py", "class_instagram_download"): frozenset({"classes:class_instagram"}),
+    ("sell/views.py", "piece_qr_download"): frozenset({"sell:qr"}),
     ("classes/exports.py", "stream_registrations_query_csv"): frozenset({"classes:admin_registrations_export"}),
     ("membership/orientation_exports.py", "stream_orientations_csv"): frozenset({"hub_orientations_export"}),
     ("membership/cubby_exports.py", "stream_rentals_csv"): frozenset({"hub_guild_cubbies_rentals_csv"}),

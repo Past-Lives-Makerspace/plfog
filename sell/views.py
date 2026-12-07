@@ -1,8 +1,9 @@
-"""Sell Your Work (#1484, part 1): a member's pieces, New Piece, Edit, Hide, Relist and Delete.
+"""Sell Your Work (#1484): a member's pieces, New Piece, Edit, Hide, Relist, Delete and Print Label.
 
 Every view is behind :func:`hub.view_as.piece_sales_access_required` (an active member, while the
 Piece sales switch is on). A piece is always looked up through ``Piece.objects.for_artist``, so a
-member who is not one of its artists gets a 404.
+member who is not one of its artists gets a 404. Print Label and its QR downloads also open for an
+admin (by the actual role), on any piece.
 """
 
 from __future__ import annotations
@@ -10,7 +11,9 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from django.contrib import messages
+from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.utils.text import slugify
 from django.views.decorators.http import require_POST
 
 from hub.view_as import piece_sales_access_required
@@ -18,7 +21,7 @@ from sell.forms import PieceForm
 from sell.models import Piece
 
 if TYPE_CHECKING:
-    from django.http import HttpRequest, HttpResponse
+    from django.http import HttpRequest
 
     from membership.models import Member
 
@@ -32,6 +35,13 @@ def _member(request: HttpRequest) -> Member:
 def _artist_piece(request: HttpRequest, pk: int) -> Piece:
     """One of the viewer's pieces, else a 404."""
     return get_object_or_404(Piece.objects.for_artist(_member(request)), pk=pk)
+
+
+def _label_piece(request: HttpRequest, pk: int) -> Piece:
+    """A piece whose label the viewer may open (theirs, or any for an admin), else a 404."""
+    is_admin = request.view_as.actual_is_admin  # type: ignore[attr-defined]
+    pieces = Piece.objects.labels_for(_member(request), is_admin=is_admin).prefetch_related("artist_shares__member")
+    return get_object_or_404(pieces, pk=pk)
 
 
 @piece_sales_access_required
@@ -95,3 +105,24 @@ def delete_piece(request: HttpRequest, pk: int) -> HttpResponse:
     _artist_piece(request, pk).delete()
     messages.success(request, "Piece deleted.")
     return redirect("sell:pieces")
+
+
+@piece_sales_access_required
+def piece_label(request: HttpRequest, pk: int) -> HttpResponse:
+    """Print Label: the shelf tag (QR, title, price, every artist, the wrong-piece line), Print and the downloads."""
+    piece = _label_piece(request, pk)
+    return render(request, "sell/piece_label.html", {"piece": piece, "qr_svg": piece.qr_svg()})
+
+
+@piece_sales_access_required
+def piece_qr_download(request: HttpRequest, pk: int, fmt: str) -> HttpResponse:
+    """Download a piece's QR as SVG or PNG, as a class's QR downloads."""
+    if fmt not in ("svg", "png"):
+        raise Http404
+    piece = _label_piece(request, pk)
+    if fmt == "svg":
+        resp = HttpResponse(piece.qr_svg(), content_type="image/svg+xml")
+    else:
+        resp = HttpResponse(piece.qr_png_bytes(), content_type="image/png")
+    resp["Content-Disposition"] = f'attachment; filename="{slugify(piece.title) or "piece"}-qr.{fmt}"'
+    return resp
