@@ -154,6 +154,7 @@ MEMBER_ONLY_PATH_PREFIXES: tuple[str, ...] = (
     "/polls/",
     "/push/",
     "/restart-login/",
+    "/sell/",
     "/settings/",
     "/site-migration/",
     "/social-media/",
@@ -324,6 +325,8 @@ INSTALLED_APPS = [
     "hq",
     "tours",
     "social",
+    # Pieces members sell from a shelf by their QR code (#1484).
+    "sell",
     # One set of hours per person for every kind they give (#1300).
     "hours",
     # REST API

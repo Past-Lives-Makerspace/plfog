@@ -318,6 +318,7 @@ class BillingSettingsForm(forms.ModelForm):
             "max_retry_attempts",
             "retry_interval_hours",
             "gift_certificates_enabled",
+            "piece_sales_enabled",
         ]
         widgets = {
             "charge_frequency": forms.Select(),

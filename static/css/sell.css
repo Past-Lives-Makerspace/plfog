@@ -1,0 +1,181 @@
+/* Sell Your Work (#1484), templates/sell/. Theme tokens only, so both themes come from hub.css. */
+
+.pl-sell-back {
+    margin-bottom: 1rem;
+}
+
+.pl-sell-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+}
+
+/* One piece: cover, title and price, status, then the "..." menu. */
+.pl-sell-row {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    padding: 0.75rem;
+    border-radius: 8px;
+    background: var(--hub-surface);
+}
+
+.pl-sell-row__cover {
+    flex: 0 0 64px;
+    width: 64px;
+    height: 64px;
+    border-radius: 6px;
+    overflow: hidden;
+    background: var(--hub-elevated);
+}
+
+.pl-sell-row__cover img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+
+.pl-sell-row__text {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+}
+
+.pl-sell-row__title {
+    font-weight: 600;
+    color: var(--hub-text);
+    overflow-wrap: anywhere;
+}
+
+.pl-sell-row__meta {
+    font-size: 0.875rem;
+    color: var(--hub-text-muted);
+}
+
+/* Each artist and their share, under the price. A name and its share stay together. */
+.pl-sell-row__artists {
+    font-size: 0.8125rem;
+    color: var(--hub-text-muted);
+}
+
+.pl-sell-row__artists span {
+    white-space: nowrap;
+}
+
+/* A price or a count never breaks across lines ("6 / left"). */
+.pl-sell-row__meta span {
+    white-space: nowrap;
+}
+
+/* The status reads in words; the colour only backs it up. */
+.pl-sell-status {
+    flex: 0 0 auto;
+    font-size: 0.75rem;
+    font-weight: 700;
+    padding: 0.125rem 0.5rem;
+    border-radius: 10px;
+    border: 1px solid currentColor;
+}
+
+.pl-sell-status--listed {
+    color: var(--pl-lifecycle-live);
+}
+
+.pl-sell-status--sold {
+    color: var(--pl-lifecycle-review);
+}
+
+.pl-sell-status--hidden {
+    color: var(--hub-text-muted);
+}
+
+/* Co-artists and Shares together; the wrapper keeps the field after it clear of the total (rule 26),
+   since the last group inside it loses its bottom margin. */
+.pl-sell-artists {
+    margin-bottom: 1.5rem;
+}
+
+/* Shares on New Piece and Edit: one row per artist, the name then a percent a few characters wide. */
+.pl-sell-shares {
+    list-style: none;
+    margin: 0.75rem 0 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    max-width: 520px;
+}
+
+.pl-sell-share {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+}
+
+.pl-sell-share__name {
+    color: var(--hub-text);
+    overflow-wrap: anywhere;
+}
+
+.pl-sell-share__field {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    color: var(--hub-text-muted);
+}
+
+.pl-form-group input.pl-sell-share__input {
+    width: 5rem;
+    text-align: right;
+}
+
+.pl-sell-share__value {
+    font-weight: 600;
+    color: var(--hub-text);
+}
+
+/* The live total; it turns to the error colour, and says so in words, when it is not 100. */
+.pl-sell-share-total {
+    margin-top: 0.75rem;
+    font-weight: 600;
+    color: var(--hub-text);
+}
+
+.pl-sell-share-total--error {
+    color: var(--pl-lifecycle-cancelled);
+}
+
+/* Inputs sized to what they hold (FRONTEND rule 28): price and quantity a few characters wide, the
+   title and thank-you line at a readable width. On a phone both are simply full width. */
+.pl-form-group input.pl-sell-input--narrow {
+    width: 6rem;
+}
+
+.pl-form-group input.pl-sell-input--text {
+    max-width: 520px;
+}
+
+@media (max-width: 640px) {
+    .pl-form-group input.pl-sell-input--narrow {
+        width: 100%;
+    }
+
+    /* A phone gives the title the room: a smaller cover and tighter gaps. */
+    .pl-sell-row {
+        gap: 0.625rem;
+        padding: 0.625rem;
+    }
+
+    .pl-sell-row__cover {
+        flex-basis: 48px;
+        width: 48px;
+        height: 48px;
+    }
+}
