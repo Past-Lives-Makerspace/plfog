@@ -157,7 +157,7 @@ Dollar credit anyone can buy for someone, signed in or not (`billing.GiftCertifi
 _Avoid_: gift card, voucher, coupon (a discount code is something else).
 
 **Piece**:
-One item a Member sells from a shelf by its QR code (`sell.Piece`, #1484): photos with one cover, a title, a short description, a price of at least $1, how many are left, and its artists (the Member who listed it and any co-artists). Its status is Listed, Hidden or Sold (none left). It is never deleted; Hide takes it off sale.
+One item a Member sells from a shelf by its QR code (`sell.Piece`, #1484): photos with one cover, a title, a short description, a price of at least $1, how many are left, and its artists (the Member who listed it and any co-artists). Its status is Listed, Hidden or Sold (none left). Hide takes it off sale until it is relisted; Delete removes it for good.
 _Avoid_: item, product, listing, artwork.
 
 **Shopper**:

@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from django.contrib import admin
+from django.utils import timezone
 from unfold.admin import ModelAdmin
 
 from sell.models import Piece
@@ -28,5 +29,5 @@ class PieceAdmin(ModelAdmin):
 
     @admin.action(description="Hide selected pieces")
     def hide_pieces(self, request: HttpRequest, queryset: QuerySet[Piece]) -> None:
-        hidden = queryset.update(is_hidden=True)
+        hidden = queryset.update(is_hidden=True, updated_at=timezone.now())
         self.message_user(request, f"Hid {hidden} piece{'' if hidden == 1 else 's'}.")

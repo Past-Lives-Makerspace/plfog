@@ -79,3 +79,19 @@
 .pl-sell-status--hidden {
     color: var(--hub-text-muted);
 }
+
+/* Inputs sized to what they hold (FRONTEND rule 28): price and quantity a few characters wide, the
+   title and thank-you line at a readable width. On a phone both are simply full width. */
+.pl-form-group input.pl-sell-input--narrow {
+    width: 6rem;
+}
+
+.pl-form-group input.pl-sell-input--text {
+    max-width: 520px;
+}
+
+@media (max-width: 640px) {
+    .pl-form-group input.pl-sell-input--narrow {
+        width: 100%;
+    }
+}

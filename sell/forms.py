@@ -17,6 +17,10 @@ if TYPE_CHECKING:
 #: The name gallery_manager's create mode posts its photos under.
 PHOTOS_FIELD = "gallery_images"
 
+#: Inputs sized to what they hold (FRONTEND rule 28): a price or a count, and a line of text.
+_NARROW = "pl-sell-input--narrow"
+_TEXT = "pl-sell-input--text"
+
 
 class CoArtistsField(forms.ModelMultipleChoiceField):
     """Members picked by the name other members see."""
@@ -51,9 +55,11 @@ class PieceForm(forms.ModelForm):
             "thank_you_line": "Optional. A note for the person who buys it.",
         }
         widgets = {
+            "title": forms.TextInput(attrs={"class": _TEXT}),
             "description": forms.Textarea(attrs={"rows": 3}),
-            "price": forms.NumberInput(attrs={"step": "0.01", "min": str(MIN_PRICE)}),
-            "quantity": forms.NumberInput(attrs={"min": "0"}),
+            "price": forms.NumberInput(attrs={"step": "0.01", "min": str(MIN_PRICE), "class": _NARROW}),
+            "quantity": forms.NumberInput(attrs={"min": "0", "class": _NARROW}),
+            "thank_you_line": forms.TextInput(attrs={"class": _TEXT}),
         }
 
     def __init__(self, *args: Any, artist: Member, **kwargs: Any) -> None:

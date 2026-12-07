@@ -21,7 +21,7 @@ it. The issue (#1484) is the full design; it ships in seven parts. Words: **Piec
   `Piece.status` is read, not stored: Hidden, else Sold at quantity 0, else Listed.
 - **Pages** (`views.py`, `/sell/`): the list; New Piece (photos through `components/gallery_manager.html`'s
   create mode, so a photo can be removed before Save); Edit (every field but the photos); Hide (behind a
-  confirm) and Relist. A piece is looked up through `Piece.objects.for_artist`, so anyone else gets a 404.
+  confirm), Relist and Delete (behind a confirm; photos go with it). A piece is looked up through `Piece.objects.for_artist`, so anyone else gets a 404.
 - **Admin:** `PieceAdmin` with a Hide action. An artist may relist a piece an admin hid (part 1 only).
 
 ## Traps
@@ -29,6 +29,7 @@ it. The issue (#1484) is the full design; it ships in seven parts. Words: **Piec
 - **Photos are fixed once listed.** Edit never reads uploads (the form is not multipart and the view
   passes no files), so a crafted POST cannot add, remove or reorder photos. To change them, hide the
   piece and list a new one.
-- **No delete, on purpose.** Pieces will carry sales (part 4); Hide is the off switch.
+- **Delete is plain in part 1**, because nothing is sold yet (FRONTEND: anything a person makes, they can
+  delete). Part 4 adds sales; a piece with a sale must not be deleted then.
 - **The creator is not a co-artist row.** That is what keeps them from being removed; never add them to
   `co_artists`.

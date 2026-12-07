@@ -9,11 +9,11 @@
 {% comment %}
 Sell Your Work (#1484, sell.views.pieces): the viewer's pieces, the ones they listed and the ones they were
 added to as a co-artist, newest first. Each row shows its cover, title, price, how many are left and its
-status, and a "..." menu with Edit, Hide (behind a confirm) or Relist. There is no delete: Hide is the off
-switch. Context: pieces (Piece rows with photos prefetched).
+status, and a "..." menu with Edit, Hide (behind a confirm) or Relist, and Delete (behind a confirm).
+Context: pieces (Piece rows with photos prefetched).
 {% endcomment %}
 {% url 'sell:new' as new_url %}
-{% include "components/page_header.html" with title="Sell Your Work" description="List pieces you made to sell from the shelf. Each one will get its own QR label." new_key="sell.your-work" action_url=new_url action_label="+ New Piece" action_class="pl-btn pl-btn--primary" %}
+{% include "components/page_header.html" with title="Sell Your Work" description="List pieces you made to sell from the shelf." new_key="sell.your-work" action_url=new_url action_label="+ New Piece" action_class="pl-btn pl-btn--primary" %}
 
 <div class="hub-card">
     {% if pieces %}
@@ -31,12 +31,14 @@ switch. Context: pieces (Piece rows with photos prefetched).
         {% endfor %}
     </ul>
     {% else %}
-    <p class="pl-table-empty" data-sell-empty>You have no pieces yet. Add your first one to get its QR label.</p>
+    <p class="pl-table-empty" data-sell-empty>You have no pieces yet. Press New Piece to list your first one.</p>
     {% endif %}
 </div>
 
-{% for piece in pieces %}{% if piece.status != "hidden" %}
-{% url 'sell:hide' piece.pk as hide_url %}{% with pks=piece.pk|stringformat:"s" %}
-{% include "components/confirm_modal.html" with confirm_id="sell-hide-"|add:pks confirm_title="Hide this piece?" confirm_message="Shoppers who scan its label will be told to look for another QR code." confirm_action_url=hide_url confirm_button_text="Hide Piece" %}
-{% endwith %}{% endif %}{% endfor %}
+{% for piece in pieces %}{% with pks=piece.pk|stringformat:"s" %}
+{% if piece.status != "hidden" %}{% url 'sell:hide' piece.pk as hide_url %}
+{% include "components/confirm_modal.html" with confirm_id="sell-hide-"|add:pks confirm_title="Hide this piece?" confirm_message="It comes off sale until you relist it." confirm_action_url=hide_url confirm_button_text="Hide Piece" %}
+{% endif %}{% url 'sell:delete' piece.pk as delete_url %}
+{% include "components/confirm_modal.html" with confirm_id="sell-delete-"|add:pks confirm_title="Delete this piece?" confirm_message="It and its photos are removed for good. Hide it instead to take it off sale for now." confirm_action_url=delete_url confirm_button_text="Delete Piece" %}
+{% endwith %}{% endfor %}
 {% endblock %}

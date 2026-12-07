@@ -31,6 +31,15 @@ def describe_PieceAdmin():
         assert "Hid 2 pieces." in response.content.decode()
         assert all(p.status == Piece.Status.HIDDEN for p in Piece.objects.all())
 
+    def it_marks_a_hidden_piece_changed(client: Client):
+        User.objects.create_superuser(username="admin", password="pass", email="admin@example.com")
+        client.login(username="admin", password="pass")
+        piece = PieceFactory()
+        before = piece.updated_at
+        client.post(CHANGELIST, {"action": "hide_pieces", "_selected_action": [piece.pk]})
+        piece.refresh_from_db()
+        assert piece.updated_at > before
+
     def it_says_one_piece_in_the_singular(client: Client):
         User.objects.create_superuser(username="admin", password="pass", email="admin@example.com")
         client.login(username="admin", password="pass")

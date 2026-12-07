@@ -1,4 +1,4 @@
-"""Sell Your Work (#1484, part 1): a member's pieces, New Piece, Edit, Hide and Relist.
+"""Sell Your Work (#1484, part 1): a member's pieces, New Piece, Edit, Hide, Relist and Delete.
 
 Every view is behind :func:`hub.view_as.piece_sales_access_required` (an active member, while the
 Piece sales switch is on). A piece is always looked up through ``Piece.objects.for_artist``, so a
@@ -73,6 +73,7 @@ def edit_piece(request: HttpRequest, pk: int) -> HttpResponse:
 @piece_sales_access_required
 @require_POST
 def hide_piece(request: HttpRequest, pk: int) -> HttpResponse:
+    """Hide one of the viewer's pieces."""
     _artist_piece(request, pk).hide()
     messages.success(request, "Piece hidden.")
     return redirect("sell:pieces")
@@ -81,6 +82,16 @@ def hide_piece(request: HttpRequest, pk: int) -> HttpResponse:
 @piece_sales_access_required
 @require_POST
 def relist_piece(request: HttpRequest, pk: int) -> HttpResponse:
+    """Relist one of the viewer's hidden pieces."""
     _artist_piece(request, pk).relist()
     messages.success(request, "Piece listed again.")
+    return redirect("sell:pieces")
+
+
+@piece_sales_access_required
+@require_POST
+def delete_piece(request: HttpRequest, pk: int) -> HttpResponse:
+    """Delete one of the viewer's pieces and its photos for good, after the list's confirm."""
+    _artist_piece(request, pk).delete()
+    messages.success(request, "Piece deleted.")
     return redirect("sell:pieces")

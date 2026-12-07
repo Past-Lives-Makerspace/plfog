@@ -14,4 +14,5 @@ urlpatterns = [
     path("<int:pk>/edit/", views.edit_piece, name="edit"),
     path("<int:pk>/hide/", views.hide_piece, name="hide"),
     path("<int:pk>/relist/", views.relist_piece, name="relist"),
+    path("<int:pk>/delete/", views.delete_piece, name="delete"),
 ]

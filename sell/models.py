@@ -38,8 +38,8 @@ class Piece(models.Model):
 
     Its artists are ``created_by`` and every ``co_artists`` member; each of them may edit, hide and
     relist it. The creator is not a co-artist row, so no edit can take them off. Photos are added
-    once, when the piece is made, and are fixed from then on. There is no delete: Hide is the off
-    switch, because pieces will carry sales.
+    once, when the piece is made, and are fixed from then on. Hide takes it off sale and Relist puts
+    it back; Delete removes it and its photos for good.
     """
 
     class Status(models.TextChoices):
@@ -110,10 +110,12 @@ class Piece(models.Model):
         return photos[0] if photos else None
 
     def hide(self) -> None:
+        """Take the piece off sale until an artist relists it."""
         self.is_hidden = True
         self.save(update_fields=["is_hidden", "updated_at"])
 
     def relist(self) -> None:
+        """Put a hidden piece back on sale."""
         self.is_hidden = False
         self.save(update_fields=["is_hidden", "updated_at"])
 

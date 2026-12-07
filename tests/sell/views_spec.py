@@ -11,7 +11,7 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
 from membership.models import Member
-from sell.models import Piece
+from sell.models import Piece, PiecePhoto
 from tests.membership.factories import MemberFactory
 from tests.sell.conftest import no_member_client, photo, signed_in
 from tests.sell.factories import PieceFactory, PiecePhotoFactory
@@ -97,7 +97,7 @@ def describe_the_list():
 
     def it_says_what_to_do_when_there_are_none(piece_sales_on):
         html = signed_in(MemberFactory()).get(LIST).content.decode()
-        assert "You have no pieces yet. Add your first one to get its QR label." in html
+        assert "You have no pieces yet. Press New Piece to list your first one." in html
         assert f'href="{NEW}"' in html
 
     def it_costs_the_same_queries_for_one_piece_or_many(piece_sales_on):
@@ -283,5 +283,46 @@ def describe_hide_and_relist():
         piece = PieceFactory(created_by=member)
         html = signed_in(member).get(LIST).content.decode()
         assert "Hide this piece?" in html
-        assert "Shoppers who scan its label will be told to look for another QR code." in html
+        assert "It comes off sale until you relist it." in html
         assert _url("hide", piece) in html
+
+
+def describe_delete():
+    def it_deletes_the_piece_and_its_photos_for_the_creator(piece_sales_on):
+        member = MemberFactory()
+        piece = PieceFactory(created_by=member)
+        PiecePhotoFactory(piece=piece)
+        response = signed_in(member).post(_url("delete", piece), follow=True)
+        assert response.redirect_chain[-1][0] == LIST
+        assert "Piece deleted." in response.content.decode()
+        assert not Piece.objects.filter(pk=piece.pk).exists()
+        assert not PiecePhoto.objects.filter(piece_id=piece.pk).exists()
+
+    def it_lets_a_co_artist_delete(piece_sales_on):
+        partner = MemberFactory()
+        piece = PieceFactory()
+        piece.co_artists.add(partner)
+        signed_in(partner).post(_url("delete", piece))
+        assert not Piece.objects.filter(pk=piece.pk).exists()
+
+    def it_refuses_another_member(piece_sales_on):
+        piece = PieceFactory()
+        assert signed_in(MemberFactory()).post(_url("delete", piece)).status_code == 404
+        assert Piece.objects.filter(pk=piece.pk).exists()
+
+    def it_takes_a_post_only(piece_sales_on):
+        member = MemberFactory()
+        piece = PieceFactory(created_by=member)
+        assert signed_in(member).get(_url("delete", piece)).status_code == 405
+        assert Piece.objects.filter(pk=piece.pk).exists()
+
+    def it_confirms_before_deleting_from_the_menu_of_every_piece(piece_sales_on):
+        member = MemberFactory()
+        listed = PieceFactory(created_by=member)
+        hidden = PieceFactory(created_by=member, is_hidden=True)
+        html = signed_in(member).get(LIST).content.decode()
+        assert html.count("Delete this piece?") == 2
+        assert f"open-confirm', 'sell-delete-{listed.pk}'" in html
+        assert f"open-confirm', 'sell-delete-{hidden.pk}'" in html
+        assert _url("delete", listed) in html
+        assert _url("delete", hidden) in html
