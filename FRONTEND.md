@@ -31,6 +31,9 @@ Dark mode is **"Obsidian"** (near-black charcoal); light mode is **"Slate"** (co
 | `--hub-sidebar-bg` | `#0d0f15` | `#ffffff` | Sidebar background (**theme-aware** — follows light/dark) |
 | `--hub-sidebar-text` | `#F4EFDD` | `#1D1E1E` | Sidebar text / brand |
 | `--color-tuscan-yellow` | `#EEB44B` | `#EEB44B` | Primary accent — buttons, active nav, links |
+| `--hub-border` | `rgba(255,255,255,0.08)` | `#e2e6ec` | Hairlines and dividers inside a card. Decorative only: on the light theme it is about 1:1 against `--hub-surface`, so it never carries an edge that must be seen |
+| `--hub-border-strong` | `rgba(255,255,255,0.14)` | `#cfd5de` | The edge of a card or panel that sits on `--hub-surface` |
+| `--hub-input-border` | `rgba(255,255,255,0.14)` | `#8a94a3` | A form field's edge (`.pl-form-group`, `.hub-form-group` and every input rule). The light value is 3.07:1 on white, the 3:1 WCAG 1.4.11 asks of a control's edge; never hard code a lighter grey for a field (#1493). Light focus is a `--hub-link` edge with a `rgba(238,180,75,0.45)` ring |
 | `--hub-blue` | `#3d8bd4` | `#2f6fb0` | Secondary/structural accent — info, focus rings |
 | `--color-navy` | `#092E4C` | `#092E4C` | Brand structural blue — hero gradient, button text |
 
