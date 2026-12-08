@@ -29,6 +29,14 @@ def _on_signup(sender: Any, request: Any, user: Any, **kwargs: Any) -> None:
     # its own email setup.
     MemberEmail.objects.migrate_to_user(user)
 
+    from membership.models import Member
+
+    # A guest account (a class site signup with no roster record or invite) is not a new
+    # member, so the admins are not told one joined.
+    member = getattr(user, "member", None)
+    if member is not None and member.status == Member.Status.GUEST:
+        return
+
     from core.events.emit import emit
 
     # emit logs the MEMBER_SIGNUP SiteActivity (registry activity_kind="member_signup")

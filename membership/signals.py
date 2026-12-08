@@ -110,8 +110,15 @@ def _auto_create_member_for_user(instance: Any) -> None:
     Extracted from :func:`ensure_user_has_member` so the receiver stays under the
     complexity limit. Early-returns (logging) when no MembershipPlan exists; warns
     but proceeds when the user has no email (the emailless-account case).
+
+    A Member minted by a sign-up form starts as a guest unless the account adapter said that
+    sign-up makes a member (``signup_makes_member``: the members site, with registration open
+    or a pending invite). The class site lets anyone sign up and shares its session cookie
+    with the members site, so its active default made strangers members; a guest is kept off
+    the members site by the lockout. A User created by code (provisioning a roster member, a
+    management command, a spec) keeps the active default: those paths are the roster's.
     """
-    from core.allauth_state import is_in_allauth_signup
+    from core.allauth_state import is_in_allauth_signup, signup_makes_member
 
     from .models import MemberEmail, MembershipPlan
 
@@ -143,7 +150,7 @@ def _auto_create_member_for_user(instance: Any) -> None:
         full_legal_name=name,
         _pre_signup_email=member_email,
         membership_plan=plan,
-        status=Member.Status.ACTIVE,
+        status=Member.Status.GUEST if is_in_allauth_signup() and not signup_makes_member() else Member.Status.ACTIVE,
     )
     if not is_in_allauth_signup():
         MemberEmail.objects.migrate_to_user(instance)
