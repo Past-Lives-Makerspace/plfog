@@ -53,6 +53,7 @@ ATTACHMENT_SOURCES: dict[tuple[str, str], frozenset[str]] = {
     ("membership/cubby_exports.py", "stream_rentals_csv"): frozenset({"hub_guild_cubbies_rentals_csv"}),
     ("kiln/exports.py", "kiln_use_csv"): frozenset({"kiln:reports_csv"}),
     ("hub/admin_home_views.py", "home_admin_csv"): frozenset({"hub_home_admin_csv"}),
+    ("hub/admin_home_views.py", "home_officers_csv"): frozenset({"hub_home_officers_csv"}),
     ("social/team_views.py", "download_all"): frozenset({"social:download_all"}),
     ("hq/exports.py", "stream_roster_csv"): frozenset({"hq:volunteer_roster_csv"}),
     ("hq/exports.py", "stream_vendor_tables_csv"): frozenset({"hq:vendors_csv"}),

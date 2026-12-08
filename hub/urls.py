@@ -861,6 +861,8 @@ urlpatterns = [
     path("tab/void/<int:entry_pk>/", views.void_tab_entry, name="hub_void_tab_entry"),
     path("home/", views.home, name="hub_home"),
     path("home/admin/csv/", admin_home_views.home_admin_csv, name="hub_home_admin_csv"),
+    # The Guild Officers tab's dashboard as a CSV (#1514): guild officers and admins, a 404 for anyone else.
+    path("home/officers/csv/", admin_home_views.home_officers_csv, name="hub_home_officers_csv"),
     # The Council Meeting's notes on Home's Guild Officers tab (#1359): guild officers and admins, a 404 for anyone else.
     path("home/council-notes/", council_notes_views.council_notes_list, name="hub_council_notes"),
     path("home/council-notes/add/", council_notes_views.council_note_edit, name="hub_council_note_add"),

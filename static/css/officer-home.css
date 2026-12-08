@@ -71,6 +71,12 @@
 .pl-officer-attention .pl-teaching__title { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; overflow-wrap: anywhere; }
 .pl-officer-attention .pl-teaching__note { overflow-wrap: anywhere; }
 
+/* Download CSV (part 3) takes its own row under the switcher, the period chips and the dates, as the mockup draws it;
+   Latest in the guild is the Admin tab's feed (admin-home.css) with the thing's page linked. */
+.pl-officer-dash .pl-report-period__actions { flex: 1 1 100%; }
+.pl-officer-latest a { color: var(--hub-link); text-decoration: none; }
+.pl-officer-latest a:hover, .pl-officer-latest a:focus-visible { text-decoration: underline; }
+
 /* Shortcuts: a grid of bordered tiles, the line under each muted. */
 .pl-officer-shortcuts { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: 0.6rem; margin-top: 0.9rem; }
 .pl-officer-shortcuts__tile { display: block; padding: 0.8rem 0.9rem; border: 1px solid var(--hub-border); border-radius: 8px; font-size: 0.9rem; font-weight: 500; color: var(--hub-text); text-decoration: none; overflow-wrap: anywhere; }
