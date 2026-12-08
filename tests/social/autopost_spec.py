@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import datetime
 import io
+import logging
 import itertools
 import threading
 from collections import defaultdict
@@ -52,8 +53,11 @@ class FakeMeta:
         self.refuse: dict[str, meta.MetaError] = {}
         self.recent: list[dict[str, Any]] = []
         self.on_status: Any = None
+        self.on_call: Any = None
 
     def _check(self, name: str) -> None:
+        if self.on_call:
+            self.on_call(name)
         if name in self.refuse:
             raise self.refuse[name]
 
@@ -406,9 +410,16 @@ def describe_idempotency():
             post.mark_published_by_portal(LINK, "m1")
 
     def it_says_so_when_a_post_moved_between_reading_and_marking_missed(fake):
-        post = _post()
-        with patch.object(Submission, "mark_missed", return_value=False):
-            assert _run(_at(DAY, 14)) == [f"post {post.pk}: moved since"]
+        due = _post()
+        late = _post(post_at=datetime.time(8, 0))
+
+        def moved(name: str) -> None:
+            # Someone unschedules the late post while the run is busy with the one before it.
+            Submission.objects.filter(pk=late.pk).update(status=S.INBOX, scheduled_for=None)
+
+        fake.on_call = moved
+        assert _run(_at(DAY, 11)) == [f"post {due.pk}: published: {LINK}", f"post {late.pk}: moved since"]
+        assert _fresh(late).publish_status == P.NONE
 
     @pytest.mark.postgres_only
     @pytest.mark.django_db(transaction=True)
@@ -492,27 +503,134 @@ def describe_when_meta_refuses():
         _run(_at(DAY + datetime.timedelta(days=1), 11, 1))
         assert _fresh(post).publish_status == P.FAILED
 
-    def it_reports_a_failure_another_run_overtook(fake, monkeypatch):
+    def it_reports_a_failure_another_run_overtook(fake):
         post = _post()
         fake.refuse["single"] = meta.MetaError("Bad image.", transient=False)
-        monkeypatch.setattr(Submission, "mark_publish_failed", _lost)
+
+        def taken_over(name: str) -> None:
+            # Another run takes the post over just as Meta refuses it.
+            Submission.objects.filter(pk=post.pk).update(publish_claimed_at=_at(DAY, 11, 30))
+
+        fake.on_call = taken_over
+        assert _run(_at(DAY, 11)) == [f"post {post.pk}: another run took it over"]
+        assert _fresh(post).publish_status == P.PUBLISHING
+
+
+def describe_letting_go():
+    def it_says_so_when_another_run_took_over_before_it_could_let_go(fake):
+        post = _post()
+        fake.refuse["single"] = meta.MetaError("Please retry your request later.", transient=True)
+
+        def taken_over(name: str) -> None:
+            Submission.objects.filter(pk=post.pk).update(publish_claimed_at=_at(DAY, 11, 30))
+
+        fake.on_call = taken_over
         assert _run(_at(DAY, 11)) == [f"post {post.pk}: another run took it over"]
 
-    def it_lets_the_next_run_resume_after_an_unexpected_error_and_fails_the_job(fake, monkeypatch):
-        post = _post()
 
-        def broken(asset: Asset) -> str:
-            raise uploads.SocialStorageNotConfigured("no bucket")
+def _breaks_on(monkeypatch, broken: Submission, error: Exception) -> None:
+    """``uploads.publish_url`` raises ``error`` for ``broken``'s files and signs everyone else's."""
 
-        monkeypatch.setattr(uploads, "publish_url", broken)
-        with pytest.raises(uploads.SocialStorageNotConfigured):
-            _run(_at(DAY, 11))
+    def sign(asset: Asset) -> str:
+        if asset.submission_id == broken.pk:
+            raise error
+        return f"https://r2.test/{asset.key}?signed"
+
+    monkeypatch.setattr(uploads, "publish_url", sign)
+
+
+def describe_when_something_else_breaks():
+    """Not Meta's answer: a missing bucket file, blank R2 keys, a bug. One post never stops the rest."""
+
+    def it_still_publishes_every_other_post(fake, monkeypatch):
+        broken, fine = _post(), _post()
+        _breaks_on(monkeypatch, broken, uploads.SocialStorageNotConfigured("no bucket"))
+        lines = _run(_at(DAY, 11))
+        assert (
+            lines[0].startswith(f"post {broken.pk}: will retry: ") and lines[1] == f"post {fine.pk}: published: {LINK}"
+        )
+        assert _fresh(fine).status == S.POSTED
+        assert _fresh(broken).publish_status == P.PUBLISHING
+
+    def it_lets_staff_unschedule_a_post_the_run_let_go(fake, monkeypatch):
+        broken = _post()
+        _breaks_on(monkeypatch, broken, uploads.SocialStorageNotConfigured("no bucket"))
+        _run(_at(DAY, 11))
+        with patch("django.utils.timezone.now", return_value=_at(DAY, 11, 1)):
+            _fresh(broken).unschedule()
+        assert _fresh(broken).status == S.INBOX
+
+    def it_fails_a_post_that_keeps_breaking_an_hour_after_its_time(fake, monkeypatch):
+        broken = _post()
+        _breaks_on(monkeypatch, broken, KeyError("inbox/gone.jpg"))
+        _run(_at(DAY, 11))
+        assert _fresh(broken).publish_status == P.PUBLISHING
+        _run(_at(DAY, 12, 1))
+        broken = _fresh(broken)
+        assert broken.publish_status == P.FAILED
+        assert broken.publish_error == (
+            "The portal couldn't get this post ready (KeyError: 'inbox/gone.jpg'). Move it to try again."
+        )
+
+    def it_never_logs_or_stores_the_token(fake, monkeypatch, caplog):
+        broken = _post()
+        _breaks_on(monkeypatch, broken, RuntimeError("leaked tok-Sennowhatch-secret here"))
+        caplog.set_level(logging.DEBUG)
+        _run(_at(DAY, 11))
+        _run(_at(DAY, 12, 1))
+        assert "tok-Sennowhatch-secret" not in caplog.text and "RuntimeError" in caplog.text
+        assert "tok-Sennowhatch-secret" not in _fresh(broken).publish_error
+
+
+def describe_a_post_moved_after_a_failure():
+    """A failed post keeps its old container when it is moved: the next run checks it on Instagram
+    first, so a container Meta did publish is recorded, never published a second time."""
+
+    def _failed(**fields: object) -> Submission:
+        post = _post(publish_status=P.PUBLISHING, publish_claimed_at=_at(DAY, 11), ig_container_id="single5", **fields)
+        post.mark_publish_failed("Please retry your request later.")
+        with patch("django.utils.timezone.now", return_value=_at(DAY, 12)):
+            _fresh(post).reschedule(DAY + datetime.timedelta(days=1))
+        return _fresh(post)
+
+    def _due(post: Submission) -> datetime.datetime:
+        return timezone.make_aware(datetime.datetime.combine(post.scheduled_for, post.post_time))
+
+    def it_records_a_container_meta_published_after_all(fake):
+        post = _failed()
+        assert (post.publish_status, post.ig_container_id) == (P.NONE, "single5")
+        fake.statuses["single5"] = ["PUBLISHED"]
+        fake.recent = [{"id": "m3", "caption": CAPTION, "permalink": LINK}]
+        _run(_due(post))
+        assert "publish" not in fake.names() and "single" not in fake.names()
         post = _fresh(post)
-        assert post.publish_status == P.PUBLISHING and post.publish_claimed_at == _at(DAY, 11) - PUBLISH_LEASE
+        assert (post.status, post.instagram_url, post.ig_media_id) == (S.POSTED, LINK, "m3")
 
+    def it_starts_again_when_the_old_container_never_went_up(fake):
+        post = _failed()
+        fake.statuses["single5"] = ["FINISHED"]
+        _run(_due(post))
+        assert ("publish", "single5") not in fake.calls
+        assert fake.names().count("single") == 1 and ("publish", "single1") in fake.calls
+        assert _fresh(post).status == S.POSTED
 
-def _lost(self: Submission, reason: str) -> None:
-    raise LostPublishClaim("taken")
+    def it_records_a_live_post_whose_media_id_was_saved(fake):
+        post = _post(
+            publish_status=P.PUBLISHING, publish_claimed_at=_at(DAY, 11), ig_container_id="c", ig_media_id="m8"
+        )
+        post.mark_publish_failed("Unsupported get request.")
+        with patch("django.utils.timezone.now", return_value=_at(DAY, 12)):
+            _fresh(post).set_post_time(datetime.time(15, 0))
+        _run(_at(DAY, 15))
+        assert fake.names() == ["permalink"] and _fresh(post).ig_media_id == "m8"
+
+    def it_keeps_the_old_container_through_unschedule_and_schedule(fake):
+        from tests.membership.factories import MemberFactory
+
+        post = _failed()
+        post.unschedule()
+        _fresh(post).schedule(DAY + datetime.timedelta(days=2), by=MemberFactory())
+        assert _fresh(post).ig_container_id == "single5"
 
 
 def describe_when_unconfigured():

@@ -717,14 +717,18 @@ class Submission(models.Model):
             SubmissionStatusError: The saved status is not ``allowed``.
         """
         statuses = (allowed,) if isinstance(allowed, str) else allowed
-        current, publishing = (
-            Submission.objects.select_for_update().values_list("status", "publish_status").get(pk=self.pk)
+        current, publishing, claimed_at = (
+            Submission.objects.select_for_update()
+            .values_list("status", "publish_status", "publish_claimed_at")
+            .get(pk=self.pk)
         )
         if current not in statuses:
             label = Submission.Status(current).label.lower()
             raise SubmissionStatusError(f"This post is {label} now, so it can't be {verb}. Reload to see it.")
-        if publishing == Submission.PublishStatus.PUBLISHING:
-            # Its files and caption are with Instagram now: a change could not reach the live post.
+        held = claimed_at is not None and claimed_at > timezone.now() - PUBLISH_LEASE
+        if publishing == Submission.PublishStatus.PUBLISHING and held:
+            # A run is sending it to Instagram this minute: a change could not reach the live post. Once
+            # the run lets go (Meta busy, a file it couldn't send) the post can be moved or unscheduled.
             raise SubmissionStatusError(
                 f"This post is going up on Instagram right now, so it can't be {verb}. Reload in a minute."
             )
@@ -732,22 +736,18 @@ class Submission(models.Model):
         self.publish_status = publishing
 
     def _clear_publish_attempt(self) -> list[str]:
-        """Forget a failed or missed publish, so the job tries again at the post's new day and time
-        (moving a post is the retry, #1545). Returns the fields it set, for ``update_fields``."""
+        """Forget a failed, missed or abandoned publish, so the job tries again at the post's new day and
+        time (moving a post is the retry, #1545). Returns the fields it set, for ``update_fields``.
+
+        The old ``ig_container_id`` and ``ig_media_id`` are kept: Meta may have published that container
+        before the failure was recorded, so the next run checks it on Instagram before making a new one
+        (``social.autopost``), and a post that is live already is recorded, never posted twice.
+        """
         self.publish_status = Submission.PublishStatus.NONE
         self.publish_error = ""
         self.publish_claimed_at = None
         self.ig_child_ids = []
-        self.ig_container_id = ""
-        self.ig_media_id = ""
-        return [
-            "publish_status",
-            "publish_error",
-            "publish_claimed_at",
-            "ig_child_ids",
-            "ig_container_id",
-            "ig_media_id",
-        ]
+        return ["publish_status", "publish_error", "publish_claimed_at", "ig_child_ids"]
 
     # -- The portal's own publishing (#1545). ``social.autopost`` drives these; none of them calls Meta.
     # Each is a conditional update, so two runs of the job that overlap cannot both act on one post.

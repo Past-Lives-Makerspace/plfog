@@ -76,12 +76,17 @@ The issue (#1457) is the full design; it ships in parts.
   Unscheduling stops it. A post more than 2 hours past its time when a run first sees it is `missed`.
 - **`publish_status`** (`Submission.PublishStatus`): blank, `publishing`, `published`, `failed` (Meta's reason
   in `publish_error`) or `missed`. `publish_note` is what the calendar and post page say. Moving a post
-  (`reschedule`, `set_post_time`, `unschedule`) clears a failed or missed attempt; that is the retry.
+  (`reschedule`, `set_post_time`, `unschedule`) clears a failed or missed attempt; that is the retry. It
+  keeps the old `ig_container_id`, which the next run checks on Instagram first: one Meta published after
+  all is recorded, never posted again.
 - **Never twice.** A run claims a post with a conditional update before any Meta call
   (`claim_for_publishing`, a 10 minute hold in `publish_claimed_at`), saves each Instagram id as it is made
-  (`ig_child_ids`, `ig_container_id`, `ig_media_id`) and resumes from them; every move refuses while a post is
-  `publishing`, and a container already `PUBLISHED` is recorded, never published again. A portal-published
+  (`ig_child_ids`, `ig_container_id`, `ig_media_id`) and resumes from them; every move refuses while a run
+  holds the post, and a container already `PUBLISHED` is recorded, never published again. A portal-published
   post can't be unmarked. The Archive says "the portal": `posted_by` stays null, no stand-in member.
+- **One post never stops the rest.** Any error that is not Meta's (a missing file, blank R2 keys, a bug)
+  is logged with the token scrubbed and the post let go; still breaking an hour after its time, it fails
+  with a readable reason (`autopost.BROKEN_GIVE_UP_AFTER`). A let-go post can be moved or unscheduled.
 - **`meta.py`** is the only code that talks to Meta (Graph v23.0), and the specs fake it. The token
   (`META_SYSTEM_USER_TOKEN`, with `META_IG_USER_ID`) goes only in the Authorization header; never log it.
   Either blank turns auto posting off, and the Content Calendar says so.

@@ -14,6 +14,14 @@ is the approval; taking it off the calendar stops it. For each scheduled post wh
   it is not tried again until someone moves it. Meta briefly unavailable is retried by the next run,
   for up to :data:`GIVE_UP_AFTER` after the post's time.
 
+- **One post never stops the rest.** Anything else going wrong with a post (a file missing from the
+  bucket, blank R2 keys, a bug) is logged without the token and the post let go, so the next run
+  tries it again and staff can move or unschedule it meanwhile. One still breaking
+  :data:`BROKEN_GIVE_UP_AFTER` after its time is failed with a reason staff can read.
+- **A moved post's old container is checked first.** Moving a failed post keeps its old container id;
+  the next run asks Instagram about it before making a new one, and one ``PUBLISHED`` after all is
+  recorded rather than posted again.
+
 A video's container can take minutes to process. A run waits up to :data:`WAIT_BUDGET_SECONDS` in all,
 then leaves the rest to the next run, so a video can go up a run or two late.
 """
@@ -21,10 +29,12 @@ then leaves the rest to the next run, so a video can go up a run or two late.
 from __future__ import annotations
 
 import datetime
+import logging
 import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
+from django.conf import settings
 from django.utils import timezone
 
 from social import meta, uploads
@@ -38,6 +48,12 @@ LATE_LIMIT = datetime.timedelta(hours=2)
 
 #: How long after a post's time a run keeps retrying while Meta is unavailable, before failing it.
 GIVE_UP_AFTER = datetime.timedelta(hours=24)
+
+#: How long after a post's time a run keeps retrying a post that breaks for a reason other than Meta's,
+#: before failing it so staff can see why and move it: about four runs.
+BROKEN_GIVE_UP_AFTER = datetime.timedelta(hours=1)
+
+logger = logging.getLogger(__name__)
 
 #: The most one run spends waiting for Instagram to process containers, across every post.
 WAIT_BUDGET_SECONDS = 240.0
@@ -87,23 +103,40 @@ def _attend(submission: Submission, now: datetime.datetime, clock: _Clock) -> st
         return "not due yet"
     if submission.publish_status == Submission.PublishStatus.NONE and now - due > LATE_LIMIT:
         return "missed, post by hand" if submission.mark_missed() else "moved since"
+    fresh = submission.publish_status == Submission.PublishStatus.NONE
     if not submission.claim_for_publishing(now):
         return "another run has it"
     try:
-        return _publish(submission, clock)
+        return _publish(submission, clock, fresh=fresh)
     except LostPublishClaim:
         return "another run took it over"
     except uploads.PhotoUnreadable as error:
         return _fail(submission, str(error))
     except meta.MetaError as error:
         if error.transient and timezone.now() - due < GIVE_UP_AFTER:
-            submission.release_publishing()
-            return f"will retry: {error.reason}"
+            return _let_go(submission, f"will retry: {error.reason}")
         return _fail(submission, error.reason)
-    except Exception:
-        # Not Meta's answer (the bucket, a bug): let the next run resume it, and fail the job loudly.
+    except Exception as error:  # noqa: BLE001  # one post's trouble must never stop the posts after it
+        reason = _without_token(f"{type(error).__name__}: {error}")
+        logger.warning("Instagram post %s couldn't be published: %s", submission.pk, reason)
+        if timezone.now() - due < BROKEN_GIVE_UP_AFTER:
+            return _let_go(submission, f"will retry: {reason}")
+        return _fail(submission, f"The portal couldn't get this post ready ({reason}). Move it to try again.")
+
+
+def _without_token(text: str) -> str:
+    """``text`` with the Meta token blanked out, should an error ever have carried it. Only called while
+    auto posting is on, so the token is never blank here."""
+    return text.replace(str(settings.META_SYSTEM_USER_TOKEN), "[token]")
+
+
+def _let_go(submission: Submission, line: str) -> str:
+    """Release the post for the next run (and for staff to move), and say ``line``."""
+    try:
         submission.release_publishing()
-        raise
+    except LostPublishClaim:
+        return "another run took it over"
+    return line
 
 
 def _fail(submission: Submission, reason: str) -> str:
@@ -115,14 +148,23 @@ def _fail(submission: Submission, reason: str) -> str:
     return f"failed: {reason}"
 
 
-def _publish(submission: Submission, clock: _Clock) -> str:
+def _publish(submission: Submission, clock: _Clock, *, fresh: bool) -> str:
     """Take a claimed post as far as it will go this run, from the last id saved.
+
+    A ``fresh`` claim (the post was moved since an earlier attempt) still carrying that attempt's
+    container checks it on Instagram first: published after all, it is recorded; otherwise it is
+    dropped and the post starts again.
 
     Raises:
         meta.MetaError: Meta refused or could not be reached.
         LostPublishClaim: Another run took the post over.
         uploads.PhotoUnreadable: A photo can't be opened.
     """
+    if fresh and submission.ig_container_id and not submission.ig_media_id:
+        code, _detail = meta.status(submission.ig_container_id)
+        if code == "PUBLISHED":
+            return _recover(submission)
+        submission.hold_publishing(timezone.now(), ig_container_id="", ig_child_ids=[])
     if submission.ig_media_id:
         return _finish(submission, submission.ig_media_id)
     if not submission.ig_container_id:
