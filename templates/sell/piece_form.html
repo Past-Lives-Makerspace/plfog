@@ -50,6 +50,14 @@ Context: form (sell.forms.PieceForm), piece (None on New Piece).
         {% include "components/form_field.html" with field=form.title %}
         {% include "components/form_field.html" with field=form.description %}
         {% include "components/form_field.html" with field=form.price %}
+        {{ form.estimate|json_script:"sell-estimate" }}
+        {# The viewer's take-home from one sale, live as they type the price or change their share (#1484 part 7): the price, less Stripe's card fee at the standard rate, less Past Lives' percent, times their share. #}
+        <p class="pl-sell-estimate" aria-live="polite" data-sell-estimate data-guidance-target="sell.take-home"
+           x-data="{ cfg: JSON.parse(document.getElementById('sell-estimate').textContent), cents: null, fee: 0, share: 100, money(c) { return '$' + (c / 100).toFixed(2) }, read() { const price = Math.round(parseFloat(document.getElementById('id_price').value) * 100); const input = document.getElementById('id_share_' + this.cfg.member); this.share = input ? parseInt(input.value, 10) : this.cfg.share; if (!(price >= 100) || !(this.share > 0)) { this.cents = null; return } this.fee = Math.round(price * this.cfg.fee_percent / 100) + this.cfg.fee_fixed_cents; this.cents = Math.round((price - this.fee) * (100 - this.cfg.pl_percent) / 100 * this.share / 100) } }"
+           x-init="read()" @input.window="read()" @change.window="$nextTick(() => read())">
+            <span x-show="cents === null">Enter a price to see about what you'd get from each sale.</span>
+            <span x-show="cents !== null" x-cloak>You'd get about <strong x-text="money(cents)" data-sell-estimate-amount></strong> from each sale: the price, less about <span x-text="money(fee)"></span> for Stripe's card fee<span x-show="cfg.pl_percent > 0">, less Past Lives' <span x-text="cfg.pl_percent"></span>%</span><span x-show="share < 100">, then your <span x-text="share"></span>% share</span>.</span>
+        </p>
         {% include "components/form_field.html" with field=form.quantity %}
         {% if form.can_change_artists %}
         {{ form.share_rows|json_script:"sell-share-rows" }}

@@ -1256,7 +1256,7 @@ def reconciliation_clear(request: HttpRequest, source_kind: str, source_pk: int)
     return response
 
 
-_PAID_BY_HAND_LINE_KINDS = {"class", "orientation", "reservation", "cubby"}
+_PAID_BY_HAND_LINE_KINDS = {"class", "orientation", "reservation", "cubby", "piece"}
 
 
 def _reconciliation_refresh(message: str, toast_type: str) -> HttpResponse:

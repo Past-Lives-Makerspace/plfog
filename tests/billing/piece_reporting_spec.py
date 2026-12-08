@@ -1,0 +1,263 @@
+"""#1484 part 7: piece sales on Payments and Reconciliation, for admins and Billing Administrators only.
+
+Each sale is a Piece line split net of Stripe's fee (Past Lives' frozen percent, the artists the rest,
+summing to the net) under a new Artists producer group; until the fee is read the split is pending
+and each artist's share is Not yet due. Payments lists each sale with no refund action. Guild leads,
+staff and instructors see none. The Set up payouts invite reads right for an artist. Names are
+factory strings no changelog could contain.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from unittest.mock import patch
+
+import pytest
+from django.contrib.auth.models import User
+from django.test import Client
+from django.utils import timezone
+
+from billing.models import BillingSettings, Payout, PayoutAccount, StripeFeeRecord
+from billing.notifications import _invite_timing, send_payouts_invite
+from billing.payments_panel import PanelWindow, build_payments_ledger
+from billing.payouts import LineState
+from billing.reconciliation import RecipientKind, build_reconciliation
+from billing.scope import PaymentsScope
+from core.models import Notification
+from membership.models import AdminCapability, Member
+from membership.services.provisioning import provision_user_for_member
+from sell.models import Sale
+from tests.membership.factories import GuildFactory, GuildStaffMembershipFactory, MemberFactory
+from tests.sell.factories import PieceFactory
+
+pytestmark = pytest.mark.django_db
+
+_DASHBOARD = "/billing/admin/dashboard/"
+_PAYMENTS = f"{_DASHBOARD}?tab=payments"
+_REPORTS = f"{_DASHBOARD}?tab=reconciliation"
+_REPORTS_TABLE = "/billing/admin/reconciliation/table/"
+
+
+def _now() -> datetime:
+    return timezone.now()
+
+
+def _window() -> PanelWindow:
+    today = timezone.localdate()
+    return PanelWindow(start=today - timedelta(days=10), end=today)
+
+
+def _artist(name: str, *, connected: bool = False) -> Member:
+    member = MemberFactory(full_legal_name=name, preferred_name="")
+    if connected:
+        PayoutAccount.objects.create(
+            member=member,
+            stripe_account_id=f"acct_{member.pk}",
+            livemode=False,
+            status=PayoutAccount.Status.ACTIVE,
+            active_since=_now() - timedelta(days=20),
+        )
+    return member
+
+
+def _sale(artists: list[tuple[Member, int]], *, sold_at: datetime | None = None, pi: str = "pi_report") -> Sale:
+    """A $28.00 sale of a piece by ``artists`` (member, share), the first its creator, as settle records it."""
+    creator, _share = artists[0]
+    piece = PieceFactory(created_by=creator, title="Thistledown Teapot")
+    piece.set_artists([member for member, _ in artists[1:]], [share for _, share in artists])
+    sale = Sale.record(piece, payment_intent=pi, session_id="cs_report", amount_cents=2800)
+    Sale.objects.filter(pk=sale.pk).update(sold_at=sold_at or _now() - timedelta(days=3))
+    sale.refresh_from_db()
+    return sale
+
+
+def _fee(sale: Sale, fee_cents: int = 111) -> None:
+    StripeFeeRecord.objects.create(
+        stripe_payment_intent_id=sale.stripe_payment_intent_id,
+        status=StripeFeeRecord.Status.RECORDED,
+        amount_cents=sale.price_cents,
+        fee_cents=fee_cents,
+        net_cents=sale.price_cents - fee_cents,
+    )
+
+
+def _percent(past_lives: int) -> None:
+    BillingSettings.load()
+    BillingSettings.objects.filter(pk=1).update(piece_artist_percent=100 - past_lives, piece_pl_percent=past_lives)
+
+
+def _piece_line(result, sale: Sale):
+    return next(line for line in result.lines if (line.source_kind, line.source_pk) == ("piece", sale.pk))
+
+
+def _admin(client: Client) -> None:
+    User.objects.create_superuser(username="piece-boss", password="pass", email="piece-boss@example.com")
+    client.login(username="piece-boss", password="pass")
+
+
+def _billing_admin(client: Client) -> Member:
+    user = User.objects.create_user(username="piece-biller", password="pass", email="piece-biller@example.com")
+    member: Member = user.member  # type: ignore[attr-defined]
+    member.admin_capabilities.create(capability=AdminCapability.Capability.BILLING_APPROVER)
+    client.login(username="piece-biller", password="pass")
+    return member
+
+
+def describe_reconciliation():
+    def it_gives_past_lives_nothing_and_the_artists_the_whole_net_at_zero_percent():
+        _percent(0)
+        first, second = _artist("Ottoline Brackwater"), _artist("Peregrine Saltmarsh")
+        sale = _sale([(first, 50), (second, 50)])
+        _fee(sale, 111)
+        line = _piece_line(build_reconciliation(window=_window()), sale)
+        assert (line.gross_cents, line.refunded_cents, line.net_cents) == (2800, 0, 2689)
+        assert line.shares == {("pl", None): 0, ("artist", first.pk): 1345, ("artist", second.pk): 1344}
+        assert line.note == (
+            "Stripe's fee $1.11 first: Past Lives 0% $0.00, Ottoline Brackwater $13.45, Peregrine Saltmarsh $13.44"
+        )
+
+    def it_gives_past_lives_its_frozen_percent_of_the_net():
+        _percent(20)
+        artist = _artist("Quenby Hartwell")
+        sale = _sale([(artist, 100)])
+        _fee(sale, 111)
+        _percent(50)  # a later change moves no sale already made
+        result = build_reconciliation(window=_window())
+        line = _piece_line(result, sale)
+        assert line.shares == {("pl", None): 538, ("artist", artist.pk): 2151}
+        assert sum(line.shares.values()) == line.net_cents
+        [row] = result.groups[RecipientKind.ARTIST]
+        assert (row.label, row.total_cents, row.transaction_count) == ("Quenby Hartwell", 2151, 1)
+        assert result.groups[RecipientKind.PL][0].total_cents == 538
+        assert result.grand_total_cents == 2689
+
+    def it_shows_the_split_as_pending_and_not_yet_due_until_the_fee_is_read():
+        _percent(20)
+        artist = _artist("Rosalind Featherby", connected=True)
+        sale = _sale([(artist, 100)])
+        result = build_reconciliation(window=_window())
+        line = _piece_line(result, sale)
+        # The standard card rate's estimate, 2.9% plus 30 cents of $28.00, is $1.11 too.
+        assert line.note.startswith("Split pending until Stripe's fee is recorded; estimated fee $1.11: ")
+        assert line.payout is not None and line.payout.state == LineState.FEE_PENDING
+        [row] = result.groups[RecipientKind.ARTIST]
+        assert (row.not_due_cents, row.owed_now_cents, row.stripe_cents) == (2151, 0, 0)
+        assert row.next_due_at == sale.sold_at + timedelta(hours=48)
+
+    def it_counts_an_unconnected_artist_owed_now_once_due_and_marks_it_paid(client: Client):
+        artist = _artist("Saffron Inchbold")
+        sale = _sale([(artist, 100)])
+        _fee(sale)
+        [row] = build_reconciliation(window=_window()).groups[RecipientKind.ARTIST]
+        assert (row.owed_now_cents, row.owed_keys) == (2151, [("piece", sale.pk)])
+        _admin(client)
+        with patch("billing.notifications.send_payouts_invite"):
+            response = client.post(f"/billing/admin/reconciliation/paid-by-hand/piece/{sale.pk}/", {"payee": artist.pk})
+        assert response.status_code == 204
+        assert Payout.objects.get(sale=sale).is_paid_by_hand
+
+    def it_pulls_in_an_earlier_sale_whose_share_fell_due_in_these_dates():
+        artist = _artist("Tamsin Wolstenholme")
+        today = timezone.localdate()
+        sold = timezone.make_aware(datetime.combine(today - timedelta(days=11), datetime.min.time())) + timedelta(
+            hours=22
+        )
+        sale = _sale([(artist, 100)], sold_at=sold)
+        _fee(sale)
+        result = build_reconciliation(window=_window())
+        assert [(line.source_kind, line.source_pk) for line in result.due_earlier_lines] == [("piece", sale.pk)]
+        assert result.groups[RecipientKind.ARTIST][0].owed_now_cents == 2151
+
+    def it_shows_the_line_with_no_adjust_and_the_artists_group(client: Client):
+        artist = _artist("Umberto Quillfeather")
+        sale = _sale([(artist, 100)])
+        _fee(sale)
+        _admin(client)
+        content = client.get(_REPORTS_TABLE).content.decode()
+        assert "Thistledown Teapot" in content and ">Artists<" in content
+        assert f"/billing/admin/reconciliation/adjust/piece/{sale.pk}/form/" not in content
+
+
+def describe_payments():
+    def it_lists_each_sale_as_paid_with_no_refund_action(client: Client):
+        sale = _sale([(_artist("Verity Moorcroft"), 100)])
+        [row] = build_payments_ledger(window=_window()).rows
+        assert (row.source_kind, row.source_pk, row.payer_name, row.item, row.amount_cents) == (
+            "piece",
+            sale.pk,
+            "Shopper",
+            "Thistledown Teapot",
+            2800,
+        )
+        assert (row.status, row.can_refund, row.source_label) == ("paid", False, "Piece sale")
+        assert row.item_url.endswith(f"/p/{sale.piece.uuid}/")
+        _admin(client)
+        content = client.get(f"{_PAYMENTS}&source=piece").content.decode()
+        assert "All sales are final" in content and 'data-payments-source="piece"' in content
+        assert ">Refund<" not in content
+
+    def it_filters_to_piece_sales_only():
+        _sale([(_artist("Wilhelmina Tarrant"), 100)])
+        assert build_payments_ledger(window=_window(), source="class").rows == ()
+
+
+def describe_who_sees_piece_sales():
+    def it_shows_them_to_a_billing_administrator_on_payments_and_reports(client: Client):
+        artist = _artist("Xanthe Copperfield")
+        sale = _sale([(artist, 100)])
+        _fee(sale)
+        _billing_admin(client)
+        payments = client.get(_PAYMENTS).context["ledger"].rows
+        assert [(row.source_kind, row.source_pk) for row in payments] == [("piece", sale.pk)]
+        response = client.get(_REPORTS)
+        assert response.status_code == 200
+        result = response.context["reconciliation"]
+        assert [(line.source_kind, line.source_pk) for line in result.lines] == [("piece", sale.pk)]
+        assert [row.label for row in result.groups[RecipientKind.ARTIST]] == ["Xanthe Copperfield"]
+        assert result.groups[RecipientKind.PL] == []
+        assert result.lines[0].viewer_share_cents == 0
+
+    def it_keeps_reports_closed_to_a_billing_administrator_until_a_piece_sells(client: Client):
+        _billing_admin(client)
+        assert client.get(_REPORTS).status_code == 403
+
+    def it_shows_none_to_a_guild_lead_or_an_instructor(client: Client):
+        sale = _sale([(_artist("Yseult Ravensworth"), 100)])
+        _fee(sale)
+        lead = User.objects.create_user(username="piece-lead", password="pass", email="piece-lead@example.com")
+        GuildStaffMembershipFactory(guild=GuildFactory(name="Piece Lead Guild"), member=lead.member)  # type: ignore[attr-defined]
+        client.login(username="piece-lead", password="pass")
+        assert [row.source_kind for row in client.get(_PAYMENTS).context["ledger"].rows] == []
+        result = client.get(_REPORTS).context["reconciliation"]
+        assert [line.source_kind for line in result.lines] == []
+        assert result.groups[RecipientKind.ARTIST] == []
+        instructor = PaymentsScope(everything=False, instructor_id=lead.member.pk)  # type: ignore[attr-defined]
+        assert not instructor.restrict("piece", Sale.objects.all()).exists()
+
+    def it_lets_an_admin_and_a_billing_administrator_restrict_to_every_sale():
+        sale = _sale([(_artist("Zephyrine Ashcombe"), 100)])
+        assert list(PaymentsScope(everything=True).restrict("piece", Sale.objects.all())) == [sale]
+        assert list(PaymentsScope(everything=False, piece_sales=True).restrict("piece", Sale.objects.all())) == [sale]
+
+
+def describe_the_set_up_payouts_invite():
+    def _invite_for(payout: Payout) -> Notification:
+        send_payouts_invite(payout)
+        return Notification.objects.get(user=payout.payee.user, trigger="billing.payouts_invite")
+
+    def it_tells_an_artist_they_are_paid_after_a_piece_sells():
+        artist = _artist("Aurelio Thistlewood")
+        provision_user_for_member(artist)
+        artist.refresh_from_db()
+        payout = Payout.objects.create(
+            sale=_sale([(artist, 100)]), payee=artist, amount_cents=2151, due_at=_now(), status=Payout.Status.PENDING
+        )
+        bell = _invite_for(payout)
+        assert bell.title == "Get paid a few days after a piece sells"
+        assert "48 hours after a piece sells" in bell.body and "teach" not in bell.body
+
+    def it_keeps_the_teaching_words_for_anyone_else():
+        class _NoSale:
+            sale_id = None
+
+        assert _invite_timing(_NoSale())["earned_when"] == "you teach"  # type: ignore[arg-type]

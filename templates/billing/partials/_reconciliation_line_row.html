@@ -39,7 +39,9 @@
                       hx-swap="none">{% if line.is_split %}Undo {{ part.label }} paid{% else %}Undo paid{% endif %}</button>
               {% endif %}
               {% endfor %}
-              {% if line.omitted %}
+              {% if line.source_kind == "piece" %}
+              {# A piece sale is final and split by rule (#1484): nothing to adjust or omit. #}
+              {% elif line.omitted %}
               <button type="button" class="pl-btn pl-btn--secondary pl-btn--sm"
                       hx-post="{% url 'billing_reconciliation_clear' line.source_kind line.source_pk %}"
                       hx-swap="none">Undo</button>

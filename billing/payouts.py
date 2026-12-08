@@ -27,9 +27,11 @@ share Stripe later sends.
 from __future__ import annotations
 
 import contextlib
+from collections import defaultdict
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
+from operator import attrgetter
 from typing import TYPE_CHECKING, Any, cast
 
 import stripe
@@ -1102,6 +1104,55 @@ def payee_earnings(member: Member, now: datetime | None = None) -> EarningsList:
                 sent_this_month += payout.amount_cents - payout.reversed_cents  # what the payee keeps
     ordered = sorted(rows.values(), key=lambda row: (row.taught_on, row.item), reverse=True)
     return EarningsList(ordered, upcoming, sent_this_month, owed)
+
+
+@dataclass(frozen=True)
+class ArtistSale:
+    """One sale of a piece as one of its artists sees it on Sell Your Work (#1484, part 7)."""
+
+    piece_pk: int
+    sold_at: datetime
+    price_cents: int
+    share_cents: int
+    estimated: bool  # Stripe's fee is not read yet, so the share is estimated at the standard card rate
+    label: str
+    badge: str  # the pl-status-badge modifier
+
+
+#: What a sale whose Stripe fee is not read yet says about its payout on Sell Your Work.
+WAITING_ON_FEE = "Waiting on Stripe's fee"
+
+
+def artist_sales(member: Member) -> defaultdict[int, list[ArtistSale]]:
+    """``member``'s share of each sale of their pieces, newest first, by piece pk (#1484, part 7); a piece with no
+    sale reads an empty list.
+
+    Once the sale's Stripe fee is read, the share and its payout status are the Payouts tab's own
+    (``_earning_lines``): Sends <day>, Sending, Sent <day>, or Paid at month end. Before that the
+    share is estimated at the standard card rate and the status is :data:`WAITING_ON_FEE`. A fixed
+    number of queries for any number of sales.
+    """
+    from sell.models import Sale
+    from sell.sales import estimated_fee_cents
+
+    account = PayoutAccount.for_member(member)
+    since = _payouts_since()
+    rows: list[ArtistSale] = []
+    for earning in _earnings((), (), (), (), _sales().filter(artist_shares__member=member)):
+        if earning.payee.pk != member.pk:
+            continue  # a co-artist's part of the same sale
+        _state, label, badge, cents = _earning_lines(earning, earning.payout, account, since)[0]
+        sale = earning.source
+        rows.append(ArtistSale(sale.piece_id, sale.sold_at, sale.price_cents, cents, False, label, badge))
+    pending = Sale.objects.fee_pending().filter(artist_shares__member=member).prefetch_related("artist_shares")
+    for sale in pending:
+        split = sale.split(estimated_fee_cents(sale.price_cents))
+        cents = next(cents for row, cents in split.artists if row.member_id == member.pk)
+        rows.append(ArtistSale(sale.piece_id, sale.sold_at, sale.price_cents, cents, True, WAITING_ON_FEE, "warn"))
+    by_piece: defaultdict[int, list[ArtistSale]] = defaultdict(list)
+    for row in sorted(rows, key=attrgetter("sold_at"), reverse=True):
+        by_piece[row.piece_pk].append(row)
+    return by_piece
 
 
 @dataclass(frozen=True)

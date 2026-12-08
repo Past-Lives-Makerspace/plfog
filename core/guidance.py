@@ -1070,8 +1070,9 @@ _GUIDANCE_LIST = (
         url_name="sell:pieces",
         steps=(
             "Press Sell Your Work in the sidebar, then New Piece.",
-            "Add one or more photos (the first is the cover), a title, a short description, a price of at least $1 and how many you have. Add any members who made it with you.",
-            "Press Save. Your piece is listed with its status. Use the ... menu to edit it, or hide it and relist it later.",
+            "Add one or more photos (the first is the cover), a title, a short description, a price of at least $1 and how many you have. Add any members who made it with you. Under the price you see about what you get from each sale.",
+            "Press Save, then Print Label from the ... menu and put the label beside the piece on the shelf.",
+            "A shopper scans the QR code and pays by card. Each sale shows under the piece with your share and when it is paid.",
         ),
     ),
     Guidance(

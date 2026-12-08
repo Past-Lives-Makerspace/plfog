@@ -129,6 +129,8 @@ initial render and the post-refund HTMX refresh (refund-done).
               Refund
             </button>
             {% endif %}
+          {% elif row.source_kind == "piece" %}
+          <span class="pl-text-muted" data-payments-final>All sales are final</span>
           {% elif row.source_kind == "tab" and row.stripe_url %}
           <a href="{{ row.stripe_url }}" target="_blank" rel="noopener" class="pl-text-muted" style="text-decoration:none;">Stripe ↗</a>
           {% endif %}

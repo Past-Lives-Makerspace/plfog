@@ -95,6 +95,44 @@
     color: var(--hub-text-muted);
 }
 
+/* A piece's sales under its artists (part 7): one line each, the date and price, the viewer's share and
+   its payout status; on a phone the parts wrap but each stays whole. */
+.pl-sell-sales {
+    list-style: none;
+    margin: 0.25rem 0 0;
+    padding: 0.5rem 0 0;
+    border-top: 1px solid var(--hub-border);
+    display: flex;
+    flex-direction: column;
+    gap: 0.375rem;
+}
+
+.pl-sell-sale {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: 0.75rem;
+    row-gap: 0.25rem;
+    font-size: 0.8125rem;
+    color: var(--hub-text-muted);
+}
+
+.pl-sell-sale > span {
+    white-space: nowrap;
+}
+
+/* The take-home estimate under Price on New Piece and Edit (part 7). */
+.pl-sell-estimate {
+    margin: -0.5rem 0 1.5rem;
+    max-width: 520px;
+    font-size: 0.875rem;
+    color: var(--hub-text-muted);
+}
+
+.pl-sell-estimate strong {
+    color: var(--hub-text);
+}
+
 /* Co-artists and Shares together; the wrapper keeps the field after it clear of the total (rule 26),
    since the last group inside it loses its bottom margin. */
 .pl-sell-artists {
