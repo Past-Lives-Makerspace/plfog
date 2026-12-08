@@ -42,6 +42,22 @@ it. The issue (#1484) is the full design; it ships in seven parts. Words: **Piec
 - **Access:** the Sell Your Work gate, then `Piece.objects.labels_for`: the piece's artists, or an admin (the
   actual role) on any piece. Anyone else gets a 404. A label is read only, so this is the one admin path.
 
+## Part 3: the public piece page
+
+- **`/p/<uuid>/`** (`public_views.piece_page`, `sell.public_urls`), on the classes host for anyone, no
+  account. `/p/` is in `PUBLIC_ONLY_PATH_PREFIXES`, so the members host 302s there with the same path and
+  query, and in `LOCKED_OUT_BOOK_PATH_PREFIXES`, so a guest account signed in on the classes host still
+  opens it. A printed label carries this address for years: never change it.
+- **What it shows:** the photos (the shared photo viewer), title, price, description; "Is this the piece in
+  front of you?" with **No, this isn't it** and "All sales are final."; the support panel naming every
+  artist by `public_name` with their profile photo when set, and the thank-you line. Nothing else about an
+  artist. No buy control: part 4 adds **Yes, buy it** behind the switch. Quantity 0 shows **Sold** in place
+  of the question.
+- **Wrong-piece help** (`sell/public/wrong_piece.html`, the Support email from Site Settings): **No, this
+  isn't it** (`?wrong=1`, 200), a hidden piece and an address no piece has (404) read the same, so a hidden
+  piece gives nothing away. `Piece.objects.on_public_page(token)` decides, and takes a malformed id too.
+- `noindex`, and no sitemap lists it.
+
 ## Traps
 
 - **Photos are fixed once listed.** Edit never reads uploads (the form is not multipart and the view

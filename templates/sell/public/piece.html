@@ -1,0 +1,70 @@
+{% extends "classes/base_public.html" %}
+{% load photo_viewer static %}
+
+{% block title %}{{ piece.title }}{% endblock %}
+{% block meta_description %}{{ piece.description|truncatechars:155 }}{% endblock %}
+{# Reached by its QR label or its link, never by search (#1484): noindex, and in no sitemap. #}
+{% block robots %}<meta name="robots" content="noindex">{% endblock %}
+{% block classes_extra_head %}<link rel="stylesheet" href="{% static 'css/sell-public.css' %}">{% endblock %}
+
+{% block portal_content %}
+{% with photos=piece.photos.all cover=piece.cover %}
+<article class="pl-piece" data-piece-page>
+  <div class="pl-piece__photos">
+    {% if cover %}
+    <button type="button" class="pl-piece__cover" {% photo_viewer photos 0 %} aria-label="Open the photos full screen">
+      <img src="{{ cover.image.url }}" alt="{{ piece.title }}" class="pl-piece__cover-img">
+    </button>
+    {% endif %}
+    {% if photos|length > 1 %}
+    <ul class="pl-piece__thumbs" aria-label="More photos">
+      {% for photo in photos %}
+      <li><button type="button" class="pl-piece__thumb" {% photo_viewer photos forloop.counter0 %} aria-label="Photo {{ forloop.counter }} of {{ photos|length }}"><img src="{{ photo.image.url }}" alt="" loading="lazy"></button></li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+  </div>
+
+  <div class="pl-piece__body">
+    <h1 class="pl-piece__title">{{ piece.title }}</h1>
+    <div class="pl-piece__price-row">
+      <span class="pl-piece__price">${{ piece.price }}</span>
+      {% if piece.quantity == 0 %}<span class="pl-piece__sold-pill" data-piece-sold>Sold</span>{% endif %}
+    </div>
+    <p class="pl-piece__description">{{ piece.description|linebreaksbr }}</p>
+
+    {% if piece.quantity == 0 %}
+    <section class="pl-piece__card pl-piece__card--sold" data-piece-sold-note>
+      <p class="pl-piece__lead">This piece has sold.</p>
+    </section>
+    {% else %}
+    {# Part 3 has no buy control: Yes, buy it arrives with Checkout in part 4, behind the Piece sales switch. #}
+    <section class="pl-piece__card" data-piece-check>
+      <p class="pl-piece__lead">Is this the piece in front of you?</p>
+      <div class="pl-piece__actions">
+        <a href="?wrong=1" class="pl-btn pl-btn--secondary" data-piece-not-it>No, this isn't it</a>
+      </div>
+      <p class="pl-piece__final">All sales are final.</p>
+    </section>
+    {% endif %}
+
+    <section class="pl-piece__card pl-piece__support" data-piece-support>
+      <p class="pl-piece__support-lead">Your purchase goes to {{ piece.public_artist_names }}</p>
+      <ul class="pl-piece__artists">
+        {% for row in piece.shares %}
+        <li class="pl-piece__artist" data-piece-artist>
+          {% if row.member.profile_photo %}
+          <img src="{{ row.member.profile_photo.url }}" alt="" class="pl-piece__avatar">
+          {% else %}
+          <span class="pl-piece__avatar pl-piece__avatar--initial" aria-hidden="true">{{ row.member.public_name|slice:":1" }}</span>
+          {% endif %}
+          <span class="pl-piece__artist-name">{{ row.member.public_name }}</span>
+        </li>
+        {% endfor %}
+      </ul>
+      {% if piece.thank_you_line %}<p class="pl-piece__thanks" data-piece-thanks>{{ piece.thank_you_line }}</p>{% endif %}
+    </section>
+  </div>
+</article>
+{% endwith %}
+{% endblock %}

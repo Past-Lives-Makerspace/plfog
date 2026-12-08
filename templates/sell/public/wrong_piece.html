@@ -1,0 +1,16 @@
+{% extends "classes/base_public.html" %}
+{% load static %}
+
+{% block title %}Wrong Piece?{% endblock %}
+{% block robots %}<meta name="robots" content="noindex">{% endblock %}
+{% block classes_extra_head %}<link rel="stylesheet" href="{% static 'css/sell-public.css' %}">{% endblock %}
+
+{% block portal_content %}
+{# One page for No, this isn't it, a hidden piece and an address no piece has (#1484), so a hidden piece gives nothing away. #}
+<article class="pl-piece pl-piece--wrong" data-wrong-piece>
+  <section class="pl-piece__card">
+    <h1 class="pl-piece__title">Wrong Piece?</h1>
+    <p class="pl-piece__lead">Look for the QR code right next to the item{% if brand_support_email %}, or email <a href="mailto:{{ brand_support_email }}" hx-boost="false">{{ brand_support_email }}</a>{% endif %}.</p>
+  </section>
+</article>
+{% endblock %}
