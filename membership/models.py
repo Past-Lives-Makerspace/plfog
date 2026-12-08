@@ -3733,18 +3733,13 @@ class Guild(HeroCropMixin, models.Model):
     def staff_layout(self) -> list[GuildStaffMembership | GuildStaffHeading]:
         """The Guild Staff card's list as the guild arranged it (#1535): rows and the section headings between them.
 
-        <<<<<<< HEAD
-                One row per staff title and the headings the guild added, in one ``position`` order that
-                Guild Settings > Staff sets by drag or arrow (:meth:`reorder_staff`). Rows on the same
-                position (a guild whose staff never moved since migration 0309) fall back to
-        =======
-                Ordered by ``position``, which Guild Settings > Staff sets by drag or arrow
-                (:meth:`reorder_staff`); rows on the same position (a guild whose staff never moved since
-                migration 0310, or rows written outside :meth:`GuildStaffMembership.save`) fall back to
-        >>>>>>> 1535-guild-staff-arrange
-                :meth:`_staff_default_order`. A member holding two titles is two rows, each where it was
-                placed; rows above the first heading have none. The guild lead is pinned first by whoever
-                reads this, not here. Two queries, rows with their members and headings, however long.
+        One row per staff title and the headings the guild added, in one ``position`` order that
+        Guild Settings > Staff sets by drag or arrow (:meth:`reorder_staff`). Rows on the same
+        position (a guild whose staff never moved since migration 0310, or rows written outside
+        :meth:`GuildStaffMembership.save`) fall back to :meth:`_staff_default_order`. A member
+        holding two titles is two rows, each where it was placed; rows above the first heading have
+        none. The guild lead is pinned first by whoever reads this, not here. Two queries, rows with
+        their members and headings, however long.
         """
         rows = list(self.staff_memberships.select_related("member"))
         default = {row.pk: index for index, row in enumerate(self._staff_default_order(rows))}
