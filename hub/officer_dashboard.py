@@ -12,6 +12,8 @@ tab uses (FRONTEND.md, Report Pages) and on that tab's own pieces (``hub.admin_h
 - **The tiles** count the guild's own rows in the period and in the same number of days before: memberships by
   ``joined_at``, distinct members with a ``SiteActivity`` LOGIN, the portal signups for the classes listed under the
   guild, and orientations completed (completed bookings by their slot's day, recorded orientations by ``completed_on``).
+- **The three cards** under the tiles, Upcoming, Needs Attention and New Guild Members, are ``hub.officer_cards``
+  (part 2), built here into the same object.
 - **Shortcuts** are the guild's page and its tabs, Guild Settings for whoever may edit the guild, then the tiles that
   follow the viewer rather than the guild: the open HQ while one is open, the orientation requests waiting on them
   (``orientation_bookings.needs_reply_count``, the #1359 tile) and the Running a Guild guides. Every card shows for
@@ -45,6 +47,7 @@ from hub.admin_home import (
     versus_label,
 )
 from hub.growth import DateRange, Metric, portal_signups, totals
+from hub.officer_cards import GuildCards, guild_cards
 from membership.models import Guild, OrientationBooking, OrientationRecord
 
 if TYPE_CHECKING:
@@ -92,6 +95,7 @@ class OfficerDashboard:
     chosen: GuildChoice
     selection: Selection
     tiles: list[Tile]
+    cards: GuildCards
     shortcuts: list[Shortcut]
 
     @property
@@ -244,10 +248,16 @@ def requests_waiting(guild: Guild, now: datetime) -> int:
     return OrientationBooking.objects.pending(now).for_guild(guild).count()
 
 
-def guild_tiles(guild: Guild, rng: DateRange, waiting: int) -> list[Tile]:
-    """The four tiles, each compared with the same number of days before. Five queries."""
+def guild_tiles(guild: Guild, rng: DateRange, waiting: int) -> tuple[list[Tile], int]:
+    """The four tiles, each compared with the same number of days before, and the guild's members in all. Five queries."""
     members, total = _membership_tile(guild, rng)
-    return [members, _sign_in_tile(guild, rng, total), _signup_tile(guild, rng), _orientation_tile(guild, rng, waiting)]
+    tiles = [
+        members,
+        _sign_in_tile(guild, rng, total),
+        _signup_tile(guild, rng),
+        _orientation_tile(guild, rng, waiting),
+    ]
+    return tiles, total
 
 
 # ---------------------------------------------------------------------------
@@ -303,11 +313,13 @@ def officer_dashboard(
     """Build the dashboard for one guild and one period."""
     guild = chosen.guild
     waiting = requests_waiting(guild, now)
+    tiles, member_total = guild_tiles(guild, selection.rng, waiting)
     return OfficerDashboard(
         choices=choices,
         chosen=chosen,
         selection=selection,
-        tiles=guild_tiles(guild, selection.rng, waiting),
+        tiles=tiles,
+        cards=guild_cards(request, guild, selection.rng, now, joined_total=tiles[0].value, member_total=member_total),
         shortcuts=guild_shortcuts(request, guild, waiting),
     )
 
