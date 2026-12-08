@@ -14,6 +14,11 @@ tab uses (FRONTEND.md, Report Pages) and on that tab's own pieces (``hub.admin_h
   guild, and orientations completed (completed bookings by their slot's day, recorded orientations by ``completed_on``).
 - **The three cards** under the tiles, Upcoming, Needs Attention and New Guild Members, are ``hub.officer_cards``
   (part 2), built here into the same object.
+- **Latest in the guild** is ``hub.officer_latest`` (part 3): the period's announcements, classes published and
+  approved, orientations completed and guild staff changes, newest first, at most eight.
+- **Download CSV** (part 3) is the same object with the period's lists in full (``for_csv``), written by
+  ``hub.admin_home_views.home_officers_csv`` as the Admin tab's CSV is: :func:`officer_csv_rows` under the Admin tab's
+  ``CSV_HEADERS``, named by :func:`officer_csv_filename` after the guild and the days.
 - **Shortcuts** are the guild's page and its tabs, Guild Settings for whoever may edit the guild, then the tiles that
   follow the viewer rather than the guild: the open HQ while one is open, the orientation requests waiting on them
   (``orientation_bookings.needs_reply_count``, the #1359 tile) and the Running a Guild guides. Every card shows for
@@ -31,10 +36,12 @@ from urllib.parse import urlencode
 from django.db.models import Count, Q
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.text import slugify
 
 from core.models import SiteActivity
 from hq.access import renders_as_admin, viewer_member
 from hub.admin_home import (
+    CSV_ACTIVITY_LIMIT,
     PRESETS,
     AdminHomeForm,
     Selection,
@@ -43,12 +50,14 @@ from hub.admin_home import (
     _plural,
     _ranges,
     _span,
+    _when,
     dates_label,
     versus_label,
 )
 from hub.growth import DateRange, Metric, portal_signups, totals
 from hub.officer_cards import GuildCards, guild_cards
-from membership.models import Guild, OrientationBooking, OrientationRecord
+from hub.officer_latest import LATEST_LIMIT, LatestLine, completed_bookings, latest_lines, recorded_orientations
+from membership.models import Guild, OrientationBooking
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -96,6 +105,7 @@ class OfficerDashboard:
     selection: Selection
     tiles: list[Tile]
     cards: GuildCards
+    latest: list[LatestLine]
     shortcuts: list[Shortcut]
 
     @property
@@ -131,6 +141,11 @@ class OfficerDashboard:
         """The period chips for the chosen guild: key, label and query, Custom left to its button."""
         slug = self.guild.slug
         return [(key, label, urlencode({"tab": TAB, "guild": slug, "range": key})) for key, label in PRESETS[:-1]]
+
+    @property
+    def csv_query(self) -> str:
+        """Download CSV's query string: the guild and the period in force, as the chips carry them."""
+        return urlencode({**self.selection.period_query, "guild": self.guild.slug})
 
 
 # ---------------------------------------------------------------------------
@@ -218,9 +233,10 @@ def _signup_tile(guild: Guild, rng: DateRange) -> Tile:
 def _orientation_tile(guild: Guild, rng: DateRange, waiting: int) -> Tile:
     """Orientations completed on the guild's types: completed bookings by their slot's day plus recorded ones. Two queries."""
     ranges = _ranges(rng)
-    bookings = OrientationBooking.objects.completed().filter(orientation_type__guild=guild)
-    booked = bookings.aggregate(**{name: Count("pk", filter=r.q("slot__starts_at")) for name, r in ranges.items()})
-    recorded = OrientationRecord.objects.for_guild(guild.pk).aggregate(
+    booked = completed_bookings(guild).aggregate(
+        **{name: Count("pk", filter=r.q("slot__starts_at")) for name, r in ranges.items()}
+    )
+    recorded = recorded_orientations(guild).aggregate(
         **{
             name: Count("pk", filter=Q(completed_on__gte=r.start, completed_on__lte=r.end))
             for name, r in ranges.items()
@@ -308,9 +324,15 @@ def guild_shortcuts(request: HttpRequest, guild: Guild, waiting: int) -> list[Sh
 
 
 def officer_dashboard(
-    request: HttpRequest, choices: list[GuildChoice], chosen: GuildChoice, selection: Selection, now: datetime
+    request: HttpRequest,
+    choices: list[GuildChoice],
+    chosen: GuildChoice,
+    selection: Selection,
+    now: datetime,
+    *,
+    for_csv: bool = False,
 ) -> OfficerDashboard:
-    """Build the dashboard for one guild and one period."""
+    """Build the dashboard for one guild and one period. ``for_csv`` lifts the lists' caps (the CSV carries every row)."""
     guild = chosen.guild
     waiting = requests_waiting(guild, now)
     tiles, member_total = guild_tiles(guild, selection.rng, waiting)
@@ -319,20 +341,76 @@ def officer_dashboard(
         chosen=chosen,
         selection=selection,
         tiles=tiles,
-        cards=guild_cards(request, guild, selection.rng, now, joined_total=tiles[0].value, member_total=member_total),
+        cards=guild_cards(
+            request,
+            guild,
+            selection.rng,
+            now,
+            joined_total=tiles[0].value,
+            member_total=member_total,
+            for_csv=for_csv,
+        ),
+        latest=latest_lines(guild, selection.rng, CSV_ACTIVITY_LIMIT if for_csv else LATEST_LIMIT),
         shortcuts=guild_shortcuts(request, guild, waiting),
     )
 
 
-def officer_dashboard_context(request: HttpRequest, now: datetime) -> dict[str, Any]:
-    """What the dashboard half of ``_home_officers.html`` draws; ``officer_dash`` is None for a viewer in no guild."""
+def viewer_dashboard(
+    request: HttpRequest, now: datetime, *, for_csv: bool = False
+) -> tuple[OfficerDashboard, AdminHomeForm] | None:
+    """The dashboard for the guild and period the query string names, with its period form; None for a viewer in no guild.
+
+    The tab and its CSV build theirs here, so ``?guild=`` off the switcher falls back to the first chip and a Custom
+    range the tab accepts is the range the CSV returns.
+    """
     choices = guild_choices(viewer_member(request), is_admin=renders_as_admin(request))
     chosen = chosen_guild(choices, request.GET.get("guild", ""))
     if chosen is None:
-        return {"officer_dash": None, "officer_form": None}
+        return None
     form = AdminHomeForm(request.GET, today=timezone.localdate(now), tab=TAB)
     form.is_valid()
-    return {
-        "officer_dash": officer_dashboard(request, choices, chosen, form.selection(), now),
-        "officer_form": form,
-    }
+    return officer_dashboard(request, choices, chosen, form.selection(), now, for_csv=for_csv), form
+
+
+def officer_dashboard_context(request: HttpRequest, now: datetime) -> dict[str, Any]:
+    """What the dashboard half of ``_home_officers.html`` draws; ``officer_dash`` is None for a viewer in no guild."""
+    found = viewer_dashboard(request, now)
+    if found is None:
+        return {"officer_dash": None, "officer_form": None}
+    dash, form = found
+    return {"officer_dash": dash, "officer_form": form}
+
+
+# ---------------------------------------------------------------------------
+# Download CSV
+# ---------------------------------------------------------------------------
+
+
+def _latest_when(line: LatestLine) -> str:
+    """A line's moment for the CSV: the day alone for a recorded orientation, else the Admin tab's stamp."""
+    return line.when.date().isoformat() if line.day_only else _when(line.when)
+
+
+def officer_csv_rows(dash: OfficerDashboard) -> list[list[str]]:
+    """The dashboard as CSV rows under the Admin tab's ``CSV_HEADERS``: the guild and period, the tiles, then every list.
+
+    Each tile's Detail is its change and its note (every tile here has one); an Upcoming row's Value is its kind and
+    its Detail the place and the seat line; a Latest row's Detail is who.
+    """
+    rows: list[list[str]] = [["Period", "", dash.title, dash.dates_label, dash.compared_with]]
+    for tile in dash.tiles:
+        rows.append(["Tiles", "", tile.label, str(tile.value), f"{tile.delta_text}; {tile.note}"])
+    for member in dash.cards.new_members:
+        signed_in = "Signed in" if member.signed_in else "Not yet"
+        rows.append(["New Guild Members", _when(member.joined), member.name, signed_in, ""])
+    for item in dash.cards.upcoming:
+        where = " · ".join(part for part in (item.location, item.seats) if part)
+        rows.append(["Upcoming", _when(item.start), item.title, item.kind, where])
+    for line in dash.latest:
+        rows.append(["Latest", _latest_when(line), line.headline, "", line.who])
+    return rows
+
+
+def officer_csv_filename(guild: Guild, rng: DateRange) -> str:
+    """ "woodworking-guild-2026-11-08-to-2026-12-07.csv": the guild's name slugged as a class title is, then the days."""
+    return f"{slugify(guild.name) or guild.slug}-{rng.start.isoformat()}-to-{rng.end.isoformat()}.csv"

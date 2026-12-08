@@ -64,12 +64,24 @@
 .pl-officer-no-guild a { color: var(--hub-link); }
 
 /* The three cards under the tiles (part 2): My Home's Upcoming rows (hub.css) and its Needs Attention rows
-   (.pl-teaching) inside a report card, the joins table from admin-home.css. */
+   (.pl-teaching) inside a report card, the joins table from admin-home.css. The cards fill their row: reports.css
+   aligns the grid's items to start, which left a hole under a short Upcoming beside the taller stack (Felix, #1537),
+   so here the row stretches (the stack's auto rows share the extra height) and each card is a flex column whose
+   footer links sit at its foot, the blank space above them. Below 1100px the grid is one column and nothing moves. */
+.pl-officer-dash .pl-report-grid { align-items: stretch; }
+.pl-officer-dash .pl-report-grid .pl-report-card { display: flex; flex-direction: column; }
+.pl-officer-dash .pl-report-grid .pl-admin-home__foot { margin-top: auto; padding-top: 0.9rem; }
 .pl-officer-upcoming { margin-top: 0.5rem; }
 .pl-officer-attention { margin: 0.75rem 0 0; }
 .pl-officer-attention .pl-teaching__row:last-child { border-bottom: 0; }
 .pl-officer-attention .pl-teaching__title { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; overflow-wrap: anywhere; }
 .pl-officer-attention .pl-teaching__note { overflow-wrap: anywhere; }
+
+/* Download CSV (part 3) takes its own row under the switcher, the period chips and the dates, as the mockup draws it;
+   Latest in the guild is the Admin tab's feed (admin-home.css) with the thing's page linked. */
+.pl-officer-dash .pl-report-period__actions { flex: 1 1 100%; }
+.pl-officer-latest a { color: var(--hub-link); text-decoration: none; }
+.pl-officer-latest a:hover, .pl-officer-latest a:focus-visible { text-decoration: underline; }
 
 /* Shortcuts: a grid of bordered tiles, the line under each muted. */
 .pl-officer-shortcuts { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: 0.6rem; margin-top: 0.9rem; }
