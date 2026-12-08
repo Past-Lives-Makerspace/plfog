@@ -17,9 +17,11 @@ features and are gone with it.
 **My Tab is the one functional switch** (#416). It absorbed the old ``SiteConfiguration`` My Tab boolean,
 which was always the kill switch for tab billing, not a sidebar toggle. ON is that boolean's
 True; SOON and HIDDEN are both its False, everywhere: ``bill_tabs`` exits, admin charges and
-charge notifications stop, ``/tab/`` redirects home, and the balance pill, guild Buyables, the
-Discord tab command and the Payments Overview and Open Tabs tabs all go. The two off states
-differ only in the sidebar. Every such gate reads :func:`is_on` with ``"my_tab"``.
+charge notifications stop, Tab History redirects home, My Tab shows only the member's credit (#1490
+part 3: the page and its sidebar entry stay for everyone, so a gift code always has somewhere to go),
+and the balance pill, guild Buyables, the Discord tab command and the Payments Overview and Open Tabs
+tabs all go. Since #1490 the two off states do the same thing. Every such gate reads :func:`is_on`
+with ``"my_tab"``.
 
 Beyond the sidebar, two surfaces follow the switch for cosmetic consistency rather than access:
 the lobby kiosk deck and the release-email screenshot registry. A wall screen must not advertise

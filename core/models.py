@@ -2299,6 +2299,11 @@ class SiteActivity(models.Model):
         SOCIAL_CHANGE_REQUESTED = "social_change_requested", "Asked to change a scheduled post"
         SOCIAL_CHANGE_APPROVED = "social_change_approved", "Approved a change to a post"
         SOCIAL_CHANGE_DECLINED = "social_change_declined", "Declined a change to a post"
+        # Member credit (#1490 part 3): a gift certificate paid for, a manager giving hours credit on an
+        # item, and a code redeemed into a member's credit. Each also posts to the activity log.
+        GIFT_CERTIFICATE_BOUGHT = "gift_certificate_bought", "Gift certificate bought"
+        CREDIT_GIVEN = "credit_given", "Credit given"
+        GIFT_CERTIFICATE_REDEEMED = "gift_certificate_redeemed", "Gift certificate redeemed"
 
     actor = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -2557,6 +2562,9 @@ SITE_ACTIVITY_CATEGORIES: dict[str, tuple[str, tuple[SiteActivity.Kind, ...]]] =
             _Kind.ORIENTATION_BILL_CANCELLED,
             _Kind.RECONCILIATION_SNAPSHOT_TAKEN,
             _Kind.RECONCILIATION_SNAPSHOT_DELETED,
+            _Kind.GIFT_CERTIFICATE_BOUGHT,
+            _Kind.CREDIT_GIVEN,
+            _Kind.GIFT_CERTIFICATE_REDEEMED,
         ),
     ),
     "guilds": (
@@ -2648,6 +2656,9 @@ ACTIVITY_LOG_KINDS: frozenset[SiteActivity.Kind] = frozenset(
         _Kind.TOUR_ATTENDED,
         _Kind.TOUR_NO_SHOW,
         _Kind.FEATURE_SWITCHED,
+        _Kind.GIFT_CERTIFICATE_BOUGHT,
+        _Kind.CREDIT_GIVEN,
+        _Kind.GIFT_CERTIFICATE_REDEEMED,
     }
 )
 del _Kind

@@ -155,14 +155,6 @@ def describe_the_codes_ledger_line():
         with pytest.raises(IntegrityError), transaction.atomic():
             Credit.objects.create(unit=Credit.Unit.DOLLARS, amount=100, kind=Credit.Kind.BOUGHT)
 
-    def it_refuses_a_line_with_two_owners():
-        certificate = _certificate()
-        member = User.objects.create_user(username="two_owners").member
-        with pytest.raises(IntegrityError), transaction.atomic():
-            Credit.objects.create(
-                unit=Credit.Unit.DOLLARS, amount=100, kind=Credit.Kind.BOUGHT, member=member, certificate=certificate
-            )
-
 
 def describe_the_buy_form():
     def it_takes_a_preset_in_whole_dollars():

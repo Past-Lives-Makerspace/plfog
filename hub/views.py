@@ -8265,17 +8265,33 @@ def feedback_comment(request: HttpRequest, pk: int) -> HttpResponse:
 @login_required
 @require_http_methods(["GET"])
 def tab_detail(request: HttpRequest) -> HttpResponse:
-    """My Tab page — shows current balance, pending entries, and saved payment method."""
-    if not is_on("my_tab"):
-        messages.info(request, "My Tab isn't available right now.")
-        return redirect("home")
+    """My Tab (#1490 part 3): the member's credit on top, then their tab while tab billing is on.
+
+    Every signed in member reaches it whatever the My Tab switch says, so a gift code always has
+    somewhere to go; the switch decides only whether the bill shows.
+    """
+    from billing.forms import RedeemCodeForm
+    from billing.gift_certificates import is_selling
+    from billing.models import Credit
 
     member = _get_member(request)
     ctx = _get_hub_context(request)
 
     if member is None:
         messages.info(request, "Your account is not linked to a membership.")
-        return render(request, "hub/tab_detail.html", {**ctx, "tab": None, "entries": []})
+        return render(request, "hub/tab_detail.html", {**ctx, "credit": None, "tab": None, "entries": []})
+
+    page = {
+        **ctx,
+        "credit": Credit.objects.summary_for(member),
+        "credit_lines": Credit.objects.recent_for(member),
+        "redeem_form": RedeemCodeForm(),
+        "selling_gift_certificates": is_selling(),
+        "tab": None,
+        "entries": [],
+    }
+    if not is_on("my_tab"):
+        return render(request, "hub/tab_detail.html", page)
 
     tab, _created = Tab.objects.get_or_create(member=member)
     entries = tab.entries.pending().select_related("product__guild").order_by("-created_at")
@@ -8283,13 +8299,40 @@ def tab_detail(request: HttpRequest) -> HttpResponse:
     return render(
         request,
         "hub/tab_detail.html",
-        {
-            **ctx,
-            "tab": tab,
-            "entries": entries,
-            "next_charge_at": BillingSettings.load().next_charge_at(),
-        },
+        {**page, "tab": tab, "entries": entries, "next_charge_at": BillingSettings.load().next_charge_at()},
     )
+
+
+@login_required
+@require_POST
+def tab_redeem_code(request: HttpRequest) -> HttpResponse:
+    """Redeem a Code on My Tab (#1490 part 3): check a typed code, then add what it holds to the member's credit.
+
+    The first press shows the amount and who it is from; the second, with the same code, redeems
+    it and reloads My Tab. Anything refused re-renders the modal body with the reason.
+    """
+    from billing.exceptions import GiftCodeError
+    from billing.forms import RedeemCodeForm
+    from billing.gift_certificates import RedeemPreview, preview_code, redeem
+    from billing.models import dollars_label
+
+    member = _get_member(request)
+    if member is None:
+        raise Http404
+    form = RedeemCodeForm(request.POST)
+    preview: RedeemPreview | None = None
+    if form.is_valid():
+        try:
+            if form.confirms_shown_code:
+                line = redeem(member, form.cleaned_data["code"])
+                messages.success(request, f"{dollars_label(line.amount)} added to your credit.")
+                response = HttpResponse(status=204)
+                response["HX-Redirect"] = reverse("hub_tab_detail")
+                return response
+            preview = preview_code(member, form.cleaned_data["code"])
+        except GiftCodeError as error:
+            form.add_error("code", str(error))
+    return render(request, "hub/partials/_credit_redeem_form.html", {"redeem_form": form, "redeem_preview": preview})
 
 
 @login_required

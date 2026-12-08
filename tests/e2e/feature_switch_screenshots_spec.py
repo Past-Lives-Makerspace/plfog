@@ -175,11 +175,10 @@ def describe_feature_switch_screenshots():
         saved = _save(admin_page, f"05-all-on-control-{theme}", clip=SIDEBAR_CLIP)
         print(f"\nSaved {saved}")
 
-    def it_captures_my_tab_coming_soon(admin_page, live_server):
-        """Shot 9 — My Tab (#416) in Coming soon, focused so its bubble shows. It renders for an
-        admin now: the member only branch it used to sit behind is gone."""
+    def it_captures_an_entry_coming_soon(admin_page, live_server):
+        """Shot 9 — an entry (Spaces) in Coming soon, focused so its bubble shows. My Tab was this shot
+        until #1490 part 3 made its entry stay live whatever its switch says."""
         for key in (
-            "spaces",
             "orientations",
             "equipment",
             "directory",
@@ -189,10 +188,10 @@ def describe_feature_switch_screenshots():
             "catalog",
         ):
             turn_on(key)
-        coming_soon("my_tab", "Pay your shop tab here, starting soon")
+        coming_soon("spaces", "Book a studio here, starting soon")
 
         admin_page.goto(f"{live_server.url}{reverse('hub_home')}", wait_until="networkidle", timeout=20000)
         admin_page.focus(".hub-sidebar__link--soon")
         admin_page.wait_for_timeout(400)
-        saved = _save(admin_page, "09-my-tab-soon", clip=SIDEBAR_CLIP)
+        saved = _save(admin_page, "09-entry-soon", clip=SIDEBAR_CLIP)
         print(f"\nSaved {saved}")

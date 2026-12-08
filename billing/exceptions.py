@@ -35,3 +35,28 @@ class StripeSettlementNotReadyError(Exception):
 
 class StripeAccountUnavailableError(Exception):
     """Raised when a fee read needs a Stripe account whose secret key is not set for the current mode."""
+
+
+class GiftCodeError(Exception):
+    """Base for a gift certificate code that cannot be redeemed (#1490 part 3); ``str()`` is what the member reads."""
+
+
+class GiftCodeNotFoundError(GiftCodeError):
+    """Raised for a code no issued certificate holds. One message for every miss, so a miss says nothing about codes near it."""
+
+    def __init__(self) -> None:
+        super().__init__("That code does not match a gift certificate. Check it against the email and try again.")
+
+
+class GiftCodeUsedError(GiftCodeError):
+    """Raised when a certificate's code holds nothing any more: it was already redeemed, by anyone."""
+
+    def __init__(self) -> None:
+        super().__init__("This gift certificate has already been redeemed, so there is nothing left on it to add.")
+
+
+class GiftCodeTriesExceededError(GiftCodeError):
+    """Raised when a member has typed too many codes that match nothing; the cap lifts within the hour."""
+
+    def __init__(self) -> None:
+        super().__init__("Too many codes that did not match. Wait an hour, then try again.")

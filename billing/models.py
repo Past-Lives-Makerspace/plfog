@@ -22,6 +22,7 @@ if TYPE_CHECKING:
     from django.contrib.auth.models import User
 
     from billing.stripe_utils import ChargeSettlement
+    from core.models import ActivityLine, SiteActivity
     from membership.models import Equipment, EquipmentReservation, Guild, Member, OrientationBooking  # noqa: F401
 
 
@@ -3246,6 +3247,72 @@ class CreditHolder:
         return credit_hours_short(self.minutes)
 
 
+def dollars_label(cents: int) -> str:
+    """Cents as My Tab writes money: 4000 -> "$40.00", 123456 -> "$1,234.56"."""
+    return f"${cents / 100:,.2f}"
+
+
+def hours_label(minutes: int) -> str:
+    """Hours credit in words (#1490 part 3): 120 -> "2 hrs", 90 -> "1.5 hrs", 60 -> "1 hr"."""
+    return f"{minutes / 60:g} hr{'' if minutes == 60 else 's'}"
+
+
+@dataclass(frozen=True)
+class HoursBalance:
+    """A member's hours credit on one item, above zero (#1490 part 3)."""
+
+    equipment: Equipment
+    minutes: int
+
+    @property
+    def label(self) -> str:
+        """The balance in words: "1.5 hrs"."""
+        return hours_label(self.minutes)
+
+
+@dataclass(frozen=True)
+class CreditSummary:
+    """Everything a member holds (#1490 part 3): one dollar balance and an hours balance per item."""
+
+    dollars_cents: int
+    hours: list[HoursBalance]
+
+    @property
+    def has_any(self) -> bool:
+        """Whether there is anything to show on Home: dollars or hours above zero."""
+        return self.dollars_cents > 0 or bool(self.hours)
+
+    @property
+    def dollars(self) -> str:
+        """The dollar balance: "$40.00"."""
+        return dollars_label(self.dollars_cents)
+
+    @property
+    def dollars_whole(self) -> str:
+        """The big number's dollars, as My Tab sets it large: "$40"."""
+        return f"${self.dollars_cents // 100:,}"
+
+    @property
+    def dollars_cents_part(self) -> str:
+        """The big number's cents, set small beside it: ".00"."""
+        return f".{self.dollars_cents % 100:02d}"
+
+    @property
+    def pill(self) -> str:
+        """The sidebar's short balance: "$40 credit", or "$40.50 credit" with cents."""
+        whole, cents = divmod(self.dollars_cents, 100)
+        return f"${whole:,} credit" if not cents else f"{self.dollars} credit"
+
+
+@dataclass(frozen=True)
+class CreditWords:
+    """One credit line in plain words (#1490 part 3): the sentence, the giver's message, and what follows the date."""
+
+    text: str
+    quote: str = ""
+    detail: str = ""
+
+
 class CreditQuerySet(models.QuerySet["Credit"]):
     """The credit ledger's reads and its one automatic write, the restore (#787, #1490).
 
@@ -3256,6 +3323,44 @@ class CreditQuerySet(models.QuerySet["Credit"]):
     def hours(self) -> CreditQuerySet:
         """Only the hours lines."""
         return self.filter(unit=Credit.Unit.HOURS)
+
+    def dollars(self) -> CreditQuerySet:
+        """Only the dollar lines."""
+        return self.filter(unit=Credit.Unit.DOLLARS)
+
+    def dollar_balance(self, member: Member) -> int:
+        """A member's dollar credit, in cents: the sum of their dollar lines, 0 when none."""
+        total = self.dollars().filter(member=member).aggregate(total=Coalesce(Sum("amount"), 0))["total"]
+        return int(total)
+
+    def code_balance(self, certificate: GiftCertificate) -> int:
+        """What a certificate's code still holds, in cents: its own lines, never a member's line that names it."""
+        lines = self.dollars().filter(certificate=certificate, member__isnull=True)
+        return int(lines.aggregate(total=Coalesce(Sum("amount"), 0))["total"])
+
+    def hours_by_item(self, member: Member) -> list[HoursBalance]:
+        """A member's hours credit above zero on each item, by item name. Two queries for any number of items."""
+        from membership.models import Equipment
+
+        rows = list(
+            self.hours()
+            .filter(member=member)
+            .order_by()
+            .values("equipment")
+            .annotate(balance=Sum("amount"))
+            .filter(balance__gt=0)
+        )
+        items = Equipment.objects.select_related("guild").in_bulk([row["equipment"] for row in rows])
+        balances = [HoursBalance(equipment=items[row["equipment"]], minutes=row["balance"]) for row in rows]
+        return sorted(balances, key=lambda balance: balance.equipment.name.casefold())
+
+    def summary_for(self, member: Member) -> CreditSummary:
+        """The dollar balance and the hours per item, for My Tab, Home and the sidebar: three queries."""
+        return CreditSummary(dollars_cents=self.dollar_balance(member), hours=self.hours_by_item(member))
+
+    def recent_for(self, member: Member, limit: int = 10) -> list[Credit]:
+        """A member's newest credit lines, with what each one's words read, in one query."""
+        return list(self.filter(member=member).select_related("certificate", "equipment__guild")[:limit])
 
     def balance_for(self, member: Member, equipment: Equipment) -> int:
         """A member's hours credit on one item, in minutes: the sum of their hours lines there, 0 when none."""
@@ -3358,6 +3463,7 @@ class Credit(models.Model):
         RESTORED = "restored", "Given back by a cancel"
         ENDED_EARLY = "ended_early", "Ended early"
         BOUGHT = "bought", "Gift certificate bought"
+        REDEEMED = "redeemed", "Gift certificate redeemed"
 
     #: The kinds that add hours credit on purpose; Who Has Credit shows the newest one's note and date.
     GRANT_KINDS: ClassVar[tuple[str, ...]] = (Kind.GRANTED, Kind.UNUSED, Kind.ENDED_EARLY)
@@ -3401,7 +3507,10 @@ class Credit(models.Model):
         blank=True,
         on_delete=models.PROTECT,
         related_name="credits",
-        help_text="The gift certificate whose code holds this dollar line until someone redeems it; blank on a member's line.",
+        help_text=(
+            "The gift certificate this dollar line belongs to: with no member, its code holds the line until "
+            "someone redeems it; with a member, the code the member redeemed it from."
+        ),
     )
     kind = models.CharField(max_length=20, choices=Kind.choices, help_text="What this line records.")
     reservation = models.ForeignKey(
@@ -3436,11 +3545,11 @@ class Credit(models.Model):
                 condition=(Q(unit="dollars", equipment__isnull=True) | Q(unit="hours", equipment__isnull=False)),
                 name="ck_credit_unit_item",
             ),
-            # One owner: a member, or a certificate's code, which only ever holds dollars.
+            # An owner: a member, or a certificate's code. A certificate on a member's line names the code it was
+            # redeemed from, so a certificate only ever rides a dollar line.
             models.CheckConstraint(
                 condition=(
-                    Q(member__isnull=False, certificate__isnull=True)
-                    | Q(member__isnull=True, certificate__isnull=False, unit="dollars")
+                    Q(member__isnull=False, certificate__isnull=True) | Q(certificate__isnull=False, unit="dollars")
                 ),
                 name="ck_credit_one_owner",
             ),
@@ -3457,6 +3566,86 @@ class Credit(models.Model):
             where, amount = self.equipment.name, f"{sign}{abs(self.amount)} min"
         owner = self.member.display_name if self.member is not None else f"code of certificate {self.certificate_id}"
         return f"{where}: {owner} {amount} ({self.get_kind_display()})"
+
+    @property
+    def is_hours(self) -> bool:
+        """Whether this is an hours line."""
+        return self.unit == Credit.Unit.HOURS
+
+    @property
+    def amount_label(self) -> str:
+        """The signed amount as My Tab's history shows it: "+$50.00", "−$25.00", "+1.5 hrs"."""
+        sign = "+" if self.amount > 0 else "−"
+        size = hours_label(abs(self.amount)) if self.is_hours else dollars_label(abs(self.amount))
+        return f"{sign}{size}"
+
+    @property
+    def words(self) -> CreditWords:
+        """This member line in plain words for My Tab's Recent Credit (#1490 part 3).
+
+        Reads ``certificate`` and ``equipment.guild``, so a list comes from :meth:`CreditQuerySet.recent_for`.
+        """
+        if not self.is_hours:
+            certificate = self.certificate
+            if self.kind == Credit.Kind.REDEEMED and certificate is not None:
+                return CreditWords(
+                    text=f"{certificate.from_name} sent you a gift certificate",
+                    quote=certificate.message,
+                    detail=f"code {certificate.code}",
+                )
+            return CreditWords(text=self.get_kind_display())
+        equipment = cast("Equipment", self.equipment)
+        giver = f"The {equipment.guild.name}" if equipment.guild is not None else "A manager"
+        text = _HOURS_WORDS[self.kind].format(giver=giver, hours=hours_label(abs(self.amount)), item=equipment.name)
+        return CreditWords(text=f"{text}: {self.note}" if self.note else text)
+
+    @property
+    def size_label(self) -> str:
+        """The unsigned amount in words: "$50.00" or "2 hrs"."""
+        return hours_label(abs(self.amount)) if self.is_hours else dollars_label(abs(self.amount))
+
+    def describe_activity(self, activity: SiteActivity) -> ActivityLine:
+        """The Activity Feed's line for a credit row (#1490 part 3): how much, to whom and, for hours, on what.
+
+        "Credit given: 2 hrs on the ShopBot CNC to Robin Vale" with the manager's note, and "Gift
+        certificate redeemed: $50.00 added to Robin Vale's credit". Never the code.
+        """
+        return self._activity_line(activity, cast("Member", self.member).staff_label)
+
+    def describe_activity_log(self, activity: SiteActivity) -> ActivityLine:
+        """:meth:`describe_activity` for the Discord activity log: the member by preferred name only (#1330)."""
+        return self._activity_line(activity, cast("Member", self.member).activity_log_name)
+
+    def _activity_line(self, activity: SiteActivity, member_name: str) -> ActivityLine:
+        """The line for a credit row, naming the member as ``member_name``."""
+        from core.models import ActivityLine, SiteActivity
+
+        if activity.kind == SiteActivity.Kind.GIFT_CERTIFICATE_REDEEMED:
+            subject = f"{self.size_label} added to {member_name}'s credit"
+        else:
+            subject = f"{self.size_label} on the {cast('Equipment', self.equipment).name} to {member_name}"
+        return ActivityLine(headline=f"{activity.get_kind_display()}: {subject}", note=self.note)
+
+    @property
+    def activity_url(self) -> str:
+        """Where a credit row's activity log link goes: the item's Manage, Reservations tab (Give Credit and
+        Who Has Credit) for hours, the member's admin page for dollars."""
+        from django.urls import reverse
+
+        if self.is_hours:
+            return f"{reverse('hub_equipment_manage', args=[cast('Equipment', self.equipment).slug])}?tab=reservations"
+        return reverse("hub_admin_member_edit", args=[self.member_id])
+
+
+#: Each hours kind in plain words; a manager's note follows after a colon.
+_HOURS_WORDS: dict[str, str] = {
+    Credit.Kind.GRANTED: "{giver} gave you {hours} on the {item}",
+    Credit.Kind.UNUSED: "Time you did not use on the {item}, given back as credit",
+    Credit.Kind.TAKEN_BACK: "Your hours on the {item} were taken back",
+    Credit.Kind.SPENT: "Used on your {item} booking",
+    Credit.Kind.RESTORED: "Back from your {item} booking, which did not go ahead",
+    Credit.Kind.ENDED_EARLY: "Back from your {item} booking: you finished {hours} early",
+}
 
 
 # ---------------------------------------------------------------------------
@@ -3554,6 +3743,53 @@ class GiftCertificate(models.Model):
         """Whether the payment landed and the code exists."""
         return self.issued_at is not None
 
+    @property
+    def buyer_first_name(self) -> str:
+        """The buyer's first name, for a line that names who bought it without their full name."""
+        return self.buyer_name.split()[0] if self.buyer_name.split() else self.buyer_name
+
+    @property
+    def activity_log_name(self) -> str:
+        """Who the Discord activity log names for a purchase with no signed in buyer: their first name (#1330)."""
+        return self.buyer_first_name
+
+    def describe_activity(self, activity: SiteActivity) -> ActivityLine:
+        """The Activity Feed's line for a purchase (#1490 part 3): "Gift certificate bought: $50 for Sam Okafor".
+
+        The buyer is named beside it: the member when signed in, else the name they typed. Never the code.
+        """
+        from core.models import ActivityLine
+
+        return ActivityLine(
+            headline=f"{activity.get_kind_display()}: {self.amount_display} for {self.recipient_name}",
+            actor_name=self.buyer_name,
+        )
+
+    def describe_activity_log(self, activity: SiteActivity) -> ActivityLine:
+        """:meth:`describe_activity` for the Discord activity log: first names only (#1330)."""
+        from core.models import ActivityLine
+
+        return ActivityLine(
+            headline=f"{activity.get_kind_display()}: {self.amount_display} for {self.recipient_first_name}"
+        )
+
+    @property
+    def activity_url(self) -> str:
+        """The Payments dashboard, where the money lives, for the activity log's link."""
+        from django.urls import reverse
+
+        return reverse("billing_admin_dashboard")
+
+    def log_bought(self) -> None:
+        """Write the purchase's Activity Feed row, which also posts it to the activity log (#1490 part 3).
+
+        Called once, by the paid transition, so a repeated webhook writes nothing more.
+        """
+        from core.models import SiteActivity
+
+        actor = self.buyer.user if self.buyer is not None else None
+        SiteActivity.log(SiteActivity.Kind.GIFT_CERTIFICATE_BOUGHT, actor=actor, target=self)
+
     @classmethod
     def new_code(cls) -> str:
         """A fresh random code no certificate holds yet: ``PL-`` and two groups of four (31^8 choices)."""
@@ -3582,4 +3818,27 @@ class GiftCertificate(models.Model):
             amount=self.amount_cents,
             certificate=self,
             kind=Credit.Kind.BOUGHT,
+        )
+
+    def redeem_to(self, member: Member) -> Credit:
+        """Move everything the code still holds into ``member``'s dollar credit: the one redeem transition (#1490 part 3).
+
+        Two lines: the whole balance off the code, and the same onto the member, naming the
+        code. Called under this row's lock by :func:`billing.gift_certificates.redeem`, so two
+        redeems of one code cannot both read a balance; the second finds nothing.
+
+        Returns:
+            The member's new line.
+
+        Raises:
+            GiftCodeUsedError: If the code holds nothing any more.
+        """
+        from .exceptions import GiftCodeUsedError
+
+        balance = Credit.objects.code_balance(self)
+        if balance <= 0:
+            raise GiftCodeUsedError
+        Credit.objects.create(unit=Credit.Unit.DOLLARS, amount=-balance, certificate=self, kind=Credit.Kind.REDEEMED)
+        return Credit.objects.create(
+            unit=Credit.Unit.DOLLARS, amount=balance, member=member, certificate=self, kind=Credit.Kind.REDEEMED
         )

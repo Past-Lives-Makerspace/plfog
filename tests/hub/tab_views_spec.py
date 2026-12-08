@@ -9,7 +9,7 @@ from django.contrib.auth.models import User
 from django.db.models.signals import post_save
 from django.test import Client
 
-from billing.models import TabCharge
+from billing.models import Tab, TabCharge
 from membership.signals import ensure_user_has_member
 from tests.billing.factories import TabChargeFactory, TabEntryFactory, TabFactory
 from tests.features import coming_soon, hide
@@ -22,17 +22,18 @@ def _disable_tab_payments():
 
 
 def describe_my_tab_while_coming_soon():
-    """Coming soon is an off state for the pages too (#416), not just a muted sidebar entry."""
+    """Coming soon is an off state for tab billing (#416); My Tab itself stays, showing credit only (#1490 part 3)."""
 
-    def it_sends_the_tab_page_home(client: Client):
+    def it_shows_the_credit_with_no_bill(client: Client):
         coming_soon("my_tab", "Tabs open in October")
         User.objects.create_user(username="tab_soon", password="pass")
         client.login(username="tab_soon", password="pass")
 
         response = client.get("/tab/")
 
-        assert response.status_code == 302
-        assert response.url == "/"
+        assert response.status_code == 200
+        assert response.context["tab"] is None
+        assert b"data-credit-balance" in response.content
 
     def it_sends_the_history_page_home(client: Client):
         coming_soon("my_tab")
@@ -60,19 +61,18 @@ def describe_tab_detail():
         assert response.status_code == 200
         assert response.context["tab"] is not None  # Tab created lazily
 
-    def it_redirects_to_the_dashboard_when_tab_payments_disabled(client: Client):
+    def it_shows_only_the_credit_when_tab_payments_disabled(client: Client):
         _disable_tab_payments()
-        User.objects.create_user(username="tab_off", password="pass")
+        user = User.objects.create_user(username="tab_off", password="pass")
         client.login(username="tab_off", password="pass")
 
         response = client.get("/tab/")
 
-        assert response.status_code == 302
-        assert response.url == "/"
-        from django.contrib.messages import get_messages
-
-        messages = [str(m) for m in get_messages(response.wsgi_request)]
-        assert "My Tab isn't available right now." in messages
+        assert response.status_code == 200
+        assert b"data-credit-balance" in response.content
+        assert b"You have no tab, so nothing is billed here." in response.content
+        assert b"tab-summary" not in response.content
+        assert not Tab.objects.filter(member=user.member).exists()
 
     def it_handles_user_with_no_member_linked(client: Client):
         """When user has no Member, _get_member returns None → tab is None."""

@@ -1,41 +1,92 @@
 {% extends "hub/base.html" %}
+{% load static %}
 {% block title %}My Tab{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'css/credit.css' %}">{% endblock %}
 
 {% block content %}
-<div class="tab-page-header">
-    <div class="tab-page-header__title">
-        <div class="tab-page-header__title-row">
-            <h1 class="hub-page-title">My Tab</h1>
-            <span class="pl-help" tabindex="0" aria-label="What is a tab?">
-                <span class="pl-help__icon" aria-hidden="true">?</span>
-                <span class="pl-help__bubble" role="tooltip">
-                    Your tab works like a bar tab, not a cart. Items you add from guild pages accumulate here and get charged to your card all at once on the next billing run (not immediately). You can remove any pending charge from this page before it&rsquo;s processed.
-                </span>
-            </span>
-        </div>
-        {% if next_charge_at %}
-        <p class="tab-page-header__subtext">
-            Next charge: {{ next_charge_at|date:"F jS" }} at {{ next_charge_at|date:"g:i A" }}
-        </p>
-        {% endif %}
-    </div>
-    <a href="{% url 'hub_tab_history' %}" class="tab-history-link">Tab History</a>
-</div>
+{% comment %}
+My Tab, one page (#1490 part 3, mockups/credit-my-tab.html): the member's credit first (dollars, machine hours,
+Redeem a Code, recent activity), then their tab while tab billing is on, or a note that nothing is billed here.
+{% endcomment %}
+<div class="pl-credit">
+<div class="pl-credit-head"><div>
+    <h1 class="hub-page-title">My Tab</h1>
+    <p class="pl-credit-head__lead">Your credit, and what goes on your card.</p>
+</div></div>
 
-{% if tab is None %}
+{% if credit is None %}
 <div class="hub-card">
     <p class="hub-text-muted">Your account is not linked to a membership.</p>
 </div>
 {% else %}
 
-{# Status banners #}
+<h2 class="pl-tab-section-title">Your Credit</h2>
+<section class="hub-card pl-credit-hero" data-credit-balance>
+    <div class="pl-credit-hero__money">
+        <div class="pl-credit-eyebrow"><span class="pl-credit-eyebrow__dot"></span>Good anywhere</div>
+        <div class="pl-credit-amount">{{ credit.dollars_whole }}<span class="pl-credit-amount__cents">{{ credit.dollars_cents_part }}</span></div>
+        <p class="pl-credit-hero__sub">Comes off first wherever you pay. Never expires.</p>
+        <ul class="pl-credit-uses" aria-label="Where you can use it">
+            <li class="pl-credit-use"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>Classes</li>
+            <li class="pl-credit-use"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>Equipment time</li>
+            <li class="pl-credit-use"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8h1a4 4 0 0 1 0 8h-1"/><path d="M2 8h16v9a4 4 0 0 1-4 4H6a4 4 0 0 1-4-4z"/><line x1="6" y1="1" x2="6" y2="4"/><line x1="10" y1="1" x2="10" y2="4"/><line x1="14" y1="1" x2="14" y2="4"/></svg>Your tab</li>
+            <li class="pl-credit-use pl-credit-use--soon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>Member art, soon</li>
+        </ul>
+        <div class="pl-credit-hero__actions"><div class="pl-btn-pair">
+            <button type="button" class="pl-btn pl-btn--primary" @click="$dispatch('open-modal', 'redeem-code')"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>Redeem a Code</button>
+            {% if selling_gift_certificates %}
+            <a href="{% url 'hub_gift_certificate' %}" class="pl-btn pl-btn--secondary"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 12 20 22 4 22 4 12"/><rect x="2" y="7" width="20" height="5"/><line x1="12" y1="22" x2="12" y2="7"/><path d="M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7z"/><path d="M12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z"/></svg>Buy a Gift Certificate</a>
+            {% endif %}
+        </div></div>
+    </div>
+    <div class="pl-credit-hero__hours">
+        <div class="pl-credit-eyebrow"><span class="pl-credit-eyebrow__dot pl-credit-eyebrow__dot--hours"></span>Machine hours</div>
+        {% if credit.hours %}
+        <ul class="pl-credit-hours">
+            {% for balance in credit.hours %}
+            <li class="pl-credit-hours__row"><span class="pl-credit-hours__icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg></span>
+                <span class="pl-credit-hours__body"><span class="pl-credit-hours__value">{{ balance.label }}</span><br><span class="pl-credit-hours__name">{{ balance.equipment.name }}{% if balance.equipment.guild %} · {{ balance.equipment.guild.name }}{% endif %}</span></span>
+                <a href="{% url 'hub_equipment_detail' balance.equipment.slug %}" class="pl-btn pl-btn--secondary pl-btn--sm">Book</a></li>
+            {% endfor %}
+        </ul>
+        <p class="pl-credit-hours__note">Hours work on that machine only, and come off your next booking there first.</p>
+        {% else %}
+        <p class="pl-credit-hours__empty">No machine hours yet. When a guild gives you time on one of its machines, it shows here.</p>
+        {% endif %}
+    </div>
+</section>
+
+{% if credit_lines %}
+<section class="hub-card pl-credit-activity">
+    <h2 class="pl-credit-activity__title">Recent Credit</h2>
+    <ul class="pl-credit-feed">
+        {% for line in credit_lines %}{% with words=line.words %}
+        <li class="pl-credit-feed__row"><span class="pl-credit-feed__icon{% if line.is_hours %} pl-credit-feed__icon--hours{% elif line.amount > 0 %} pl-credit-feed__icon--in{% endif %}">{% if line.is_hours %}<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>{% elif line.amount > 0 %}<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>{% else %}<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><polyline points="19 12 12 19 5 12"/></svg>{% endif %}</span><span class="pl-credit-feed__text">{{ words.text }}{% if words.quote %}: <em>&ldquo;{{ words.quote }}&rdquo;</em>{% endif %}<span class="pl-credit-feed__when">{{ line.created_at|date:"M j" }}{% if words.detail %} · {{ words.detail }}{% endif %}</span></span><span class="pl-credit-feed__amt">{{ line.amount_label }}</span></li>
+        {% endwith %}{% endfor %}
+    </ul>
+</section>
+{% endif %}
+
+{% if tab %}
+<h2 class="pl-tab-section-title"><span class="pl-tab-section-title__label">Your Tab
+    <span class="pl-help" tabindex="0" aria-label="What is a tab?">
+        <span class="pl-help__icon" aria-hidden="true">?</span>
+        <span class="pl-help__bubble" role="tooltip">
+            Your tab works like a bar tab, not a cart. Items you add from guild pages accumulate here and get charged to your card all at once on the next billing run (not immediately). You can remove any pending charge from this page before it&rsquo;s processed.
+        </span>
+    </span></span>
+    <a href="{% url 'hub_tab_history' %}">Tab History →</a>
+</h2>
+{% if next_charge_at %}
+<p class="pl-tab-section-sub">Next charge: {{ next_charge_at|date:"F jS" }} at {{ next_charge_at|date:"g:i A" }}</p>
+{% endif %}
+
 {% if tab.is_locked %}
 <div class="tab-banner tab-banner--error">
     Your tab is locked: {{ tab.locked_reason|default:"Payment issue. Please contact an admin." }}
 </div>
 {% endif %}
 
-{# Combined balance + pending entries #}
 <div class="hub-card tab-summary">
     <div class="tab-summary__row">
         <span class="tab-summary__label">Current Balance</span>
@@ -50,7 +101,7 @@
         <span class="tab-summary__value">${{ tab.remaining_limit }}</span>
     </div>
     {% if entries %}
-    <table class="tab-table" style="margin-top:1.25rem;">
+    <table class="tab-table pl-tab-table">
         <thead>
             <tr>
                 <th>Description</th>
@@ -88,12 +139,11 @@
         </tbody>
     </table>
     {% else %}
-    <p class="hub-text-muted" style="margin-top:1.25rem;">No pending charges.</p>
+    <p class="hub-text-muted pl-tab-table">No pending charges.</p>
     {% endif %}
 </div>
 
-{# Payment method card — bottom of page #}
-<div class="hub-card" style="margin-top:1.5rem;">
+<div class="hub-card pl-tab-card">
     <h2 class="tab-section-title">Payment Method</h2>
     {% if tab.has_payment_method %}
     <div class="tab-summary__row">
@@ -107,6 +157,11 @@
     </div>
     {% endif %}
 </div>
-
+{% else %}
+<div class="pl-tab-off"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8h1a4 4 0 0 1 0 8h-1"/><path d="M2 8h16v9a4 4 0 0 1-4 4H6a4 4 0 0 1-4-4z"/><line x1="6" y1="1" x2="6" y2="4"/><line x1="10" y1="1" x2="10" y2="4"/><line x1="14" y1="1" x2="14" y2="4"/></svg><span>You have no tab, so nothing is billed here. Your credit still comes off classes and equipment bookings.</span></div>
 {% endif %}
+
+{% include "components/modal.html" with modal_id="redeem-code" modal_title="Redeem a Code" modal_size="sm" modal_body_include="hub/partials/_credit_redeem_form.html" %}
+{% endif %}
+</div>
 {% endblock %}

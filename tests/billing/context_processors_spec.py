@@ -53,7 +53,7 @@ def describe_tab_context():
         assert result["tab_is_locked"] is False
         assert result["tab_has_payment_method"] is False
 
-    def it_returns_empty_dict_when_tab_payments_disabled(rf: RequestFactory):
+    def it_returns_only_the_sidebar_credit_when_tab_payments_disabled(rf: RequestFactory):
         hide("my_tab")
         user = User.objects.create_user(username="payments_off", password="pass")
         TabFactory(member=user.member)
@@ -62,7 +62,8 @@ def describe_tab_context():
 
         result = tab_context(request)
 
-        assert result == {}
+        assert set(result) == {"sidebar_credit"}
+        assert result["sidebar_credit"].dollars_cents == 0
 
     def it_reads_no_tab_while_my_tab_is_hidden(rf: RequestFactory):
         # #1436: every signed in page runs this, so a hidden My Tab costs only the switch's own read.
