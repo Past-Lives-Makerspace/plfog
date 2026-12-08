@@ -26,7 +26,14 @@ if TYPE_CHECKING:
     from django.utils.safestring import SafeString
 
     from core.models import SiteConfiguration
-    from membership.models import CommunityEvent, Equipment, EquipmentReservation, Guild, OrientationType
+    from membership.models import (
+        CalendarEvent,
+        CommunityEvent,
+        Equipment,
+        EquipmentReservation,
+        Guild,
+        OrientationType,
+    )
 
 # Offsets keep synthetic pks clear of real CalendarEvent pks so the shared
 # focusEvent() JS and the month_event_pages map keep working untouched.
@@ -647,6 +654,18 @@ def community_event_entries(fetch_from: date, fetch_to: date, guild: Guild | Non
     return entries
 
 
+def pushed_uids() -> models.QuerySet[CommunityEvent, Any]:
+    """The iCal UIDs of the events FOG itself pushed to Google, lazily, for an ``exclude(uid__in=...)``.
+
+    The calendars FOG pushes to are the ones the general feeds read back, so a pushed event returns as a
+    ``CalendarEvent`` under its Google UID. The Events tab and Home's Next Council Meeting (#1513) drop that echo
+    with this one rule, so a portal event is never listed twice.
+    """
+    from membership.models import CommunityEvent
+
+    return CommunityEvent.objects.pushed().values_list("google_ical_uid", flat=True)
+
+
 def upcoming_calendar_events() -> list[Any]:
     """Every upcoming event on the shared Community Calendar as one sorted list.
 
@@ -665,11 +684,10 @@ def upcoming_calendar_events() -> list[Any]:
     horizon = today + timedelta(days=_EVENTS_TAB_HORIZON_DAYS)
 
     # Feed / general / class iCal rows still upcoming, minus the iCal echo of any event
-    # FOG itself pushed to Google (matched by the stored google_ical_uid) — the same
-    # de-dup the grid applies, so a FOG event is never listed twice.
-    pushed_uids = CommunityEvent.objects.pushed().values_list("google_ical_uid", flat=True)
+    # FOG itself pushed to Google (``pushed_uids``) — the same de-dup the grid applies, so a
+    # FOG event is never listed twice.
     entries: list[Any] = list(
-        CalendarEvent.objects.upcoming().exclude(uid__in=pushed_uids).select_related("guild", "feed")
+        CalendarEvent.objects.upcoming().exclude(uid__in=pushed_uids()).select_related("guild", "feed")
     )
 
     # One entry per published CommunityEvent, anchored on its next (or in-progress) occurrence.
@@ -792,20 +810,38 @@ def google_calendar_event_url(event: CommunityEvent, start: datetime, page_url: 
     for link in (event.video_url, page_url):
         if link:
             details = f"{details}\n\n{link}" if details else link
-    params = {
-        "action": "TEMPLATE",
-        "text": event.title,
-        "dates": "/".join(
-            timezone.localtime(moment).strftime("%Y%m%dT%H%M%S")
-            for moment in (start, start + (event.ends_at - event.starts_at))
-        ),
-        "ctz": timezone.get_default_timezone_name(),
-    }
+    end = start + (event.ends_at - event.starts_at)
+    return _google_render_url(
+        event.title, _google_dates(start, end), details=details, location=event.location, rrule=event.ical_rrule()
+    )
+
+
+def google_calendar_entry_url(entry: CalendarEvent) -> str:
+    """Google Calendar's "create this event" link for one synced row (#1513): its title, times, place and description.
+
+    Home's Next Council Meeting offers it for a General Calendar entry, which has no event page of its own, so the
+    details are the entry's description alone. An all day row goes as dates, the UTC ones the ``.ics`` export writes.
+    """
+    if entry.all_day:
+        dates = "/".join(moment.astimezone(UTC).strftime("%Y%m%d") for moment in (entry.start_dt, entry.end_dt))
+    else:
+        dates = _google_dates(entry.start_dt, entry.end_dt)
+    details = _trim_to_encoded_length(entry.description, _GOOGLE_EVENT_DETAILS_LIMIT)
+    return _google_render_url(entry.title, dates, details=details, location=entry.location)
+
+
+def _google_dates(start: datetime, end: datetime) -> str:
+    """Google's ``dates`` value for a timed event: the local wall clock, with ``ctz`` naming the zone."""
+    return "/".join(timezone.localtime(moment).strftime("%Y%m%dT%H%M%S") for moment in (start, end))
+
+
+def _google_render_url(title: str, dates: str, *, details: str, location: str, rrule: str = "") -> str:
+    """The ``calendar/render?action=TEMPLATE`` link the two builders above share; blank parts are left out."""
+    params = {"action": "TEMPLATE", "text": title, "dates": dates, "ctz": timezone.get_default_timezone_name()}
     if details:
         params["details"] = details
-    if event.location:
-        params["location"] = event.location
-    rrule = event.ical_rrule()
+    if location:
+        params["location"] = location
     if rrule:
         params["recur"] = f"RRULE:{rrule}"
     return f"https://calendar.google.com/calendar/render?{urlencode(params)}"

@@ -130,7 +130,7 @@ from membership.models import (
     WikiArticle,
     MAX_RSVP_PARTY_SIZE,
 )
-from membership.ical import ical_escape, ical_timezone_lines
+from membership.ical import ical_timezone_lines
 from membership.permissions import (
     EventCreateMode,
     can_administer_events,
@@ -8691,27 +8691,10 @@ def calendar_export_ics(request: HttpRequest) -> HttpResponse:
         *ical_timezone_lines(),
     ]
 
+    # Synced rows build their VEVENT from CalendarEvent.ics_vevent_lines, the lines the single
+    # entry .ics (calendar_entry_ics) uses, so the two never drift.
     for evt in events:
-        lines += [
-            "BEGIN:VEVENT",
-            f"UID:{evt.uid}",
-            f"SUMMARY:{ical_escape(evt.title)}",
-        ]
-        if evt.all_day:
-            lines += [
-                f"DTSTART;VALUE=DATE:{evt.start_dt.strftime('%Y%m%d')}",
-                f"DTEND;VALUE=DATE:{evt.end_dt.strftime('%Y%m%d')}",
-            ]
-        else:
-            lines += [
-                f"DTSTART:{evt.start_dt.strftime('%Y%m%dT%H%M%SZ')}",
-                f"DTEND:{evt.end_dt.strftime('%Y%m%dT%H%M%SZ')}",
-            ]
-        if evt.description:
-            lines.append(f"DESCRIPTION:{ical_escape(evt.description[:250])}")
-        if evt.location:
-            lines.append(f"LOCATION:{evt.location}")
-        lines.append("END:VEVENT")
+        lines += evt.ics_vevent_lines()
 
     # FOG-native events build their VEVENT from the shared CommunityEvent.ics_vevent_lines
     # (same lines the per-event .ics uses, so the two never drift). A recurring series
@@ -8725,6 +8708,21 @@ def calendar_export_ics(request: HttpRequest) -> HttpResponse:
 
     response = HttpResponse(ical_content, content_type="text/calendar; charset=utf-8")
     response["Content-Disposition"] = 'attachment; filename="past-lives-calendar.ics"'
+    return response
+
+
+@login_required
+def calendar_entry_ics(request: HttpRequest, pk: int) -> HttpResponse:
+    """The single entry ``.ics`` for a synced calendar row: Home's Add to my calendar for a Council Meeting (#1513).
+
+    Signed in members only, like the calendar the row sits on. The Google echo of a portal event is never offered
+    here (``hub.officer_home``), so a row this serves is one the feed alone knows.
+    """
+    from membership.models import CalendarEvent
+
+    entry = get_object_or_404(CalendarEvent, pk=pk)
+    response = HttpResponse(entry.ics_document(), content_type="text/calendar; charset=utf-8")
+    response["Content-Disposition"] = f'attachment; filename="calendar-entry-{entry.pk}.ics"'
     return response
 
 

@@ -69,3 +69,22 @@ def ical_timezone_lines() -> list[str]:
     if name not in _VTIMEZONES:
         raise ImproperlyConfigured(f"No VTIMEZONE for TIME_ZONE {name!r}; add its rules to membership/ical.py.")
     return list(_VTIMEZONES[name])
+
+
+def ical_document(vevent_lines: list[str]) -> str:
+    """A standalone ``VCALENDAR`` holding one event's ``VEVENT`` lines, for a per event ``.ics`` download.
+
+    The wrapper ``CommunityEvent.ics_document`` and ``CalendarEvent.ics_document`` share, with the
+    :func:`ical_timezone_lines` block a local ``TZID`` points to.
+    """
+    lines = [
+        "BEGIN:VCALENDAR",
+        "VERSION:2.0",
+        "PRODID:-//Past Lives Makerspace//Calendar//EN",
+        "CALSCALE:GREGORIAN",
+        "METHOD:PUBLISH",
+        *ical_timezone_lines(),
+        *vevent_lines,
+        "END:VCALENDAR",
+    ]
+    return "\r\n".join(lines) + "\r\n"
