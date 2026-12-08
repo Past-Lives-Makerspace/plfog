@@ -3702,7 +3702,7 @@ class Guild(HeroCropMixin, models.Model):
         People in role order (Co-Leads, Secretaries, Treasurers, Orientors, then custom titles
         alphabetically), each placed by their highest title through :meth:`_staff_title_sort_key`, two
         people of the same rank by legal name, case insensitive; each person's own rows together, in title
-        order. The tie break of :meth:`staff_layout`, and what migration 0309 wrote as every row's
+        order. The tie break of :meth:`staff_layout`, and what migration 0310 wrote as every row's
         ``position``.
         """
         rows_by_member: dict[int, list[GuildStaffMembership]] = {}
@@ -3735,7 +3735,7 @@ class Guild(HeroCropMixin, models.Model):
 
         Ordered by ``position``, which Guild Settings > Staff sets by drag or arrow
         (:meth:`reorder_staff`); rows on the same position (a guild whose staff never moved since
-        migration 0309, or rows written outside :meth:`GuildStaffMembership.save`) fall back to
+        migration 0310, or rows written outside :meth:`GuildStaffMembership.save`) fall back to
         :meth:`_staff_default_order`. A member holding two titles is two rows, each where it was
         placed. The guild lead is pinned first by whoever reads this, not here. One query, members
         loaded with their rows.

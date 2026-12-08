@@ -361,14 +361,14 @@ def describe_reorder_staff():
 
 
 def describe_position_backfill_migration():
-    """Migration 0309 writes every existing row's place in #1529's order, per guild (#1535)."""
+    """Migration 0310 writes every existing row's place in #1529's order, per guild (#1535)."""
 
     def it_writes_the_1529_order_as_positions_per_guild():
         import importlib
 
         from django.apps import apps
 
-        migration = importlib.import_module("membership.migrations.0309_guildstaffmembership_position")
+        migration = importlib.import_module("membership.migrations.0310_guildstaffmembership_position")
         guild = GuildFactory()
         zoe = MemberFactory(full_legal_name="zoe")
         amy = MemberFactory(full_legal_name="Amy")
@@ -389,7 +389,7 @@ def describe_position_backfill_migration():
 
         from django.apps import apps
 
-        migration = importlib.import_module("membership.migrations.0309_guildstaffmembership_position")
+        migration = importlib.import_module("membership.migrations.0310_guildstaffmembership_position")
         guild = GuildFactory()
         GuildStaffMembershipFactory(guild=guild, role=Role.SECRETARY)
         GuildStaffMembershipFactory(guild=guild, role=Role.TREASURER)

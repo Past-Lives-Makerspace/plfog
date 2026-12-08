@@ -50,7 +50,7 @@ def clear_positions(apps, schema_editor):
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("membership", "0308_move_equipment_credit_to_billing"),
+        ("membership", "0309_cubbyrental_stripe_account"),
     ]
 
     operations = [
