@@ -10255,10 +10255,13 @@ p.pl-qr-discount__note[data-qr-discount-empty] {
 .pl-wp-doc__about { padding: 1rem 1.25rem; margin-bottom: 1.25rem; border-style: dashed; }
 .pl-wp-doc__about p { margin: 0; }
 /* Upload A File's form: the picked file's chip and size, then the two caps, under the drop zone. */
-.pl-wp-upload__picked { display: flex; align-items: center; flex-wrap: wrap; gap: 0.6rem; margin-top: 0.5rem; font-size: 0.85rem; }
+.pl-wp-upload__picked { display: flex; align-items: center; flex-wrap: wrap; gap: 0.6rem; margin-top: 0.75rem; font-size: 0.85rem; }
 .pl-wp-upload__card { padding: 1.25rem; max-width: 560px; }
+/* Below 640px the PDF frame goes and the bar's Open does the work: Android Chrome and the Android
+   WebView draw a PDF iframe blank, so on a phone the frame would be a large empty box. */
 @media (max-width: 640px) {
-    .pl-wp-doc__frame { height: 60vh; }
+    .pl-wp-doc__frame { display: none; }
+    .pl-wp-doc__frame + .pl-wp-doc__bar { border-top: 0; }
     .pl-wp-doc__name { flex: 1 1 100%; }
 }
 

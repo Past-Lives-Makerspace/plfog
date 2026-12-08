@@ -10,6 +10,7 @@ three entry points and the quick add that now takes a document.
 from __future__ import annotations
 
 from io import BytesIO
+from unittest.mock import PropertyMock, patch
 
 import pytest
 from django.contrib.auth.models import User
@@ -21,6 +22,7 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
 from core.models import SiteActivity
+from hub.forms import WikiPageCreateForm, WikiUploadForm
 from membership.models import Member, WikiAttachment, WikiPage, WikiRevision
 from membership.wiki_guild import landing_count_line
 from tests.features import turn_on
@@ -107,6 +109,15 @@ def describe_the_upload_page():
         assert "Documents up to 25 MB, photos up to 10 MB." in html
         # The accept list is the validator's own, never a literal in the template.
         assert 'accept="image/*,.csv,.doc,.docx,.md,.odt,.pdf,.ppt,.pptx,.rtf,.txt,.xls,.xlsx"' in html
+        # The house busy lock: one tap disables Upload until the page leaves.
+        assert 'data-pl-busy-submit data-pl-busy-label="Uploading..."' in html
+        assert '<button type="submit" class="pl-btn pl-btn--primary" data-pl-busy>Upload</button>' in html
+        assert "window.plBusySubmitBound" in html
+        # Rule 16: the drop zone pairs with the size bubble.
+        assert (
+            '<span class="pl-help__bubble">Documents up to 25 MB, photos up to 10 MB. Anything bigger is turned away.</span>'
+            in html
+        )
         # On the page, Cancel goes back to the wiki rather than closing a modal.
         assert 'href="/wiki/" class="pl-btn pl-btn--secondary">Cancel</a>' in html
 
@@ -230,46 +241,42 @@ def describe_uploading_a_file():
         assert WikiPage.objects.filter(title="Glaze Recipes").exists()
 
     def describe_the_publish_rule():
-        def it_lands_a_members_upload_as_community(client: Client):
-            user = _login(client, "up_pub_member")
-            guild = GuildFactory()
-            GuildMembershipFactory(guild=guild, member=user.member)
-            _post(client, file=_pdf(), title="Member File", guild=str(guild.pk))
-            page = WikiPage.objects.get(title="Member File")
-            assert page.status == WikiPage.Status.COMMUNITY
-            assert page.is_published is True
+        """An upload lands live and Community whoever makes it, exactly as a New Page does."""
 
-        def it_lands_a_leads_upload_as_guild_verified(client: Client):
-            user = _login(client, "up_pub_lead")
+        def _lead(user):
             guild = GuildFactory(guild_lead=user.member)
             GuildMembershipFactory(guild=guild, member=user.member)
-            _post(client, file=_pdf(), title="Lead File", guild=str(guild.pk))
-            page = WikiPage.objects.get(title="Lead File")
-            assert page.status == WikiPage.Status.GUILD_VERIFIED
-            assert page.verified_by == user.member
-            assert page.is_published is True
+            return guild
 
-        def it_lands_a_guild_staff_upload_as_guild_verified(client: Client):
-            user = _login(client, "up_pub_staff")
+        def _staff(user):
             guild = GuildFactory()
             GuildMembershipFactory(guild=guild, member=user.member)
             GuildStaffMembershipFactory(guild=guild, member=user.member)
-            _post(client, file=_pdf(), title="Staff File", guild=str(guild.pk))
-            assert WikiPage.objects.get(title="Staff File").status == WikiPage.Status.GUILD_VERIFIED
+            return guild
 
-        def it_lands_an_admins_upload_as_official(client: Client):
-            _login(client, "up_pub_admin", fog_role=Member.FogRole.ADMIN)
-            _post(client, file=_pdf(), title="Admin File")
-            page = WikiPage.objects.get(title="Admin File")
-            assert page.status == WikiPage.Status.OFFICIAL
-            assert page.is_published is True
+        def _joined(user):
+            guild = GuildFactory()
+            GuildMembershipFactory(guild=guild, member=user.member)
+            return guild
 
-        def it_never_holds_a_space_wide_upload_from_a_member(client: Client):
-            _login(client, "up_pub_space")
-            _post(client, file=_pdf(), title="Space File")
-            page = WikiPage.objects.get(title="Space File")
-            assert page.is_published is True
+        @pytest.mark.parametrize(
+            ("who", "fog_role", "make_guild"),
+            [
+                ("member", Member.FogRole.MEMBER, _joined),
+                ("lead", Member.FogRole.MEMBER, _lead),
+                ("staff", Member.FogRole.MEMBER, _staff),
+                ("admin", Member.FogRole.ADMIN, _joined),
+                ("space", Member.FogRole.MEMBER, None),
+            ],
+        )
+        def it_lands_community_and_live_for_everyone(client: Client, who, fog_role, make_guild):
+            user = _login(client, f"up_pub_{who}", fog_role=fog_role)
+            guild = make_guild(user) if make_guild else None
+            _post(client, file=_pdf(), title=f"{who} file", guild=str(guild.pk) if guild else "")
+            page = WikiPage.objects.get(title=f"{who} file")
             assert page.status == WikiPage.Status.COMMUNITY
+            assert page.is_published is True
+            assert page.verified_by is None
 
     def describe_the_refusals():
         def it_refuses_a_type_the_wiki_does_not_take(client: Client):
@@ -444,6 +451,14 @@ def describe_the_file_page():
             assert "pl-wp-doc__bar" in html
             assert "Nobody has said what this file is for yet." not in html
 
+    def it_reads_the_attachments_once(client: Client):
+        _login(client, "hero_queries")
+        page = _doc_page(title="Counted")
+        with CaptureQueriesContext(connection) as ctx:
+            client.get(page.get_absolute_url())
+        attachment_reads = [q for q in ctx.captured_queries if 'FROM "membership_wikiattachment"' in q["sql"]]
+        assert len(attachment_reads) == 1
+
     def it_says_photo_or_file_on_the_quick_add(client: Client):
         _login(client, "quick_labels")
         html = _html(client, WikiPageFactory())
@@ -452,6 +467,7 @@ def describe_the_file_page():
         assert 'id="wiki-photo-title">Add A Photo Or File</h2>' in html
         assert 'capture="environment"' not in html
         assert 'name="photo" accept="image/*,.csv,.doc,' in html
+        assert "Anything bigger is turned away.</span>" in html
 
 
 def describe_the_quick_add():
@@ -504,6 +520,18 @@ def describe_the_lists():
         response = client.get(reverse("hub_wiki_guild", args=[guild.slug]))
         labels = [group["label"] for group in response.context["wiki_tab_groups"]]
         assert labels == ["Reference", "Files And Documents", "Projects"]
+
+    def it_names_a_file_pages_type_under_recently_updated(client: Client):
+        _login(client, "list_recent")
+        guild = GuildFactory()
+        _doc_page(guild=guild, title="Firing Log")
+        WikiPageFactory(guild=guild, title="Plain Page", updated_by=None)
+        html = client.get(reverse("hub_wiki_guild", args=[guild.slug])).content.decode()
+        recent = html.split("pl-wp-tab__recent", 1)[1].split("</div>", 1)[0]
+        firing = recent.split("Firing Log</a>", 1)[1].split("</span>", 1)[0]
+        plain = recent.split("Plain Page</a>", 1)[1].split("</span>", 1)[0]
+        assert '<span class="hub-text-muted">PDF &middot; ' in firing
+        assert "PDF" not in plain
 
     def it_counts_files_apart_on_the_landing(client: Client):
         _login(client, "list_count")
@@ -626,3 +654,66 @@ def describe_the_entry_points():
         WikiPageFactory(guild=guild)
         html = client.get(reverse("hub_guild_detail", args=[guild.slug])).content.decode()
         assert not _upload_button(html)
+
+
+def describe_the_stored_file():
+    def it_stores_the_type_the_extension_names_not_the_one_the_browser_claimed(client: Client):
+        from django.core.files.storage import FileSystemStorage
+
+        _login(client, "stored_type")
+        handed: list[str] = []
+        real_save = FileSystemStorage._save
+
+        def spy(storage, name, content):
+            handed.append(content.content_type)
+            return real_save(storage, name, content)
+
+        disguised = SimpleUploadedFile("notes.pdf", b"<html><script>x</script>", content_type="text/html")
+        with patch.object(FileSystemStorage, "_save", spy):
+            _post(client, file=disguised, title="Disguised")
+        assert handed == ["application/pdf"]
+
+    def it_falls_back_to_octet_stream_for_a_type_it_cannot_name():
+        page = WikiPageFactory()
+        attachment = WikiAttachment(
+            page=page, label="Odd", file=SimpleUploadedFile("notes.xyzzy", b"x", content_type="text/html")
+        )
+        captured: list[str] = []
+        from django.core.files.storage import FileSystemStorage
+
+        real_save = FileSystemStorage._save
+
+        def spy(storage, name, content):
+            captured.append(content.content_type)
+            return real_save(storage, name, content)
+
+        with patch.object(FileSystemStorage, "_save", spy):
+            attachment.save()
+        assert captured == ["application/octet-stream"]
+
+    def it_records_the_size_and_never_asks_storage_for_it(client: Client):
+        _login(client, "stored_size")
+        _post(client, file=_pdf(size=2048), title="Sized")
+        attachment = WikiPage.objects.get(title="Sized").attachments.get()
+        assert attachment.size_bytes == len(b"%PDF-1.4 cone chart") + 2048
+        page = WikiPage.objects.get(title="Sized")
+        with patch.object(type(attachment.file), "size", new_callable=PropertyMock) as size:
+            client.get(page.get_absolute_url())
+            client.get(reverse("hub_wiki_search"), {"q": "Sized"})
+            client.get(reverse("hub_wiki_guild", args=["space-wide"]))
+        size.assert_not_called()
+
+
+def describe_the_upload_form():
+    def it_requires_a_guild_when_space_wide_is_not_allowed():
+        guild = GuildFactory(name="Only Guild")
+        form = WikiUploadForm(scope_guilds=[guild], may_create_space_wide=False)
+        assert form.fields["guild"].choices == [(str(guild.pk), "Only Guild")]
+        assert form.fields["guild"].required is True
+
+
+def describe_the_new_page_kind_select():
+    def it_never_offers_file_or_document():
+        values = [value for value, _label in WikiPageCreateForm().fields["kind"].choices]
+        assert WikiPage.Kind.DOCUMENT not in values
+        assert WikiPage.Kind.REFERENCE in values

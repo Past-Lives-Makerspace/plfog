@@ -644,7 +644,7 @@ _GUIDANCE_LIST = (
         steps=(
             "Open Member Wiki in the sidebar and press Upload A File. Your guild's wiki and its tab on the guild page have the button too.",
             "Choose a PDF, a photo or a document. The title fills in from the file name, and you pick where it belongs.",
-            "Press Upload. The file becomes a page of its own, and anyone can read it there or open it.",
+            "Press Upload. The file becomes a page of its own, and members can read it there or open it.",
         ),
     ),
     Guidance(

@@ -8574,7 +8574,8 @@ class WikiPageCreateForm(forms.Form):
         help_text="Pick a guild if this only makes sense inside one. Otherwise leave it for everyone.",
     )
     kind = forms.ChoiceField(
-        choices=WikiPage.Kind.choices,
+        # A File or document page is made by Upload A File, never written here (#1532).
+        choices=[choice for choice in WikiPage.Kind.choices if choice[0] != WikiPage.Kind.DOCUMENT],
         label="What kind of page is this?",
         help_text="You can change your mind later.",
     )

@@ -9,11 +9,17 @@ its toast. upload_page is set by /wiki/upload/, where Cancel goes back to the wi
 closing a modal.
 {% endcomment %}
 {% with form=wiki_upload_form %}
-<form method="post" action="{% url 'hub_wiki_upload' %}" enctype="multipart/form-data" hx-boost="false" class="pl-wp-upload" data-wiki-upload-form>
+<form method="post" action="{% url 'hub_wiki_upload' %}" enctype="multipart/form-data" hx-boost="false" class="pl-wp-upload" data-wiki-upload-form data-pl-busy-submit data-pl-busy-label="Uploading...">
     {% csrf_token %}
     {% if form.non_field_errors %}<ul class="pl-field-errors">{% for error in form.non_field_errors %}<li class="pl-field-error">{{ error }}</li>{% endfor %}</ul>{% endif %}
     <div class="pl-form-group">
-        <label class="pl-form-label" for="{{ form.file.id_for_label }}">{{ form.file.label }}</label>
+        <div class="pl-form-label-row">
+            <label class="pl-form-label" for="{{ form.file.id_for_label }}">{{ form.file.label }}</label>
+            <span class="pl-help">
+                <span class="pl-help__icon" tabindex="0" role="img" aria-label="File size: {{ wiki_upload_caps }}">?</span>
+                <span class="pl-help__bubble">{{ wiki_upload_caps }} Anything bigger is turned away.</span>
+            </span>
+        </div>
         <label class="cls-image-upload-zone" for="{{ form.file.id_for_label }}" data-wiki-upload-zone>
             <span class="cls-image-upload-label">Choose a file or drag one here</span>
             <span class="cls-image-upload-hint">PDFs, Word, Excel, PowerPoint, text and photos.</span>
@@ -29,15 +35,17 @@ closing a modal.
     {% include "components/form_field.html" with field=form.title %}
     {% include "components/form_field.html" with field=form.guild %}
     <div class="pl-wp-modalactions">
-        <button type="submit" class="pl-btn pl-btn--primary">Upload</button>
+        <button type="submit" class="pl-btn pl-btn--primary" data-pl-busy>Upload</button>
         {% if upload_page %}
         <a href="{% url 'hub_wiki_home' %}" class="pl-btn pl-btn--secondary">Cancel</a>
         {% else %}
-        <button type="button" class="pl-btn pl-btn--secondary" @click="$dispatch('close-modal', 'wiki-upload')">Cancel</button>
+        <button type="button" class="pl-btn pl-btn--secondary" data-pl-busy="hold" @click="$dispatch('close-modal', 'wiki-upload')">Cancel</button>
         {% endif %}
     </div>
 </form>
 {% endwith %}
+{% comment %}The house busy lock (#713): one tap on Upload disables it and reads Uploading... until the page leaves, so a slow upload is never posted twice.{% endcomment %}
+{% include "components/busy_submit.html" %}
 <script>
   // Delegated on document, so one binding serves every upload form a page holds and a boosted
   // arrival does not bind twice (the flag lives on window, FRONTEND.md "Scripts under hx-boost").

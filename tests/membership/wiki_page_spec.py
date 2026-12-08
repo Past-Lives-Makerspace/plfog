@@ -853,6 +853,34 @@ def describe_WikiAttachment():
             )
             assert attachment.size_label == "2.0 MB"
 
+        def it_is_blank_when_no_size_was_recorded():
+            attachment = WikiAttachmentFactory(as_file=True)
+            WikiAttachment.objects.filter(pk=attachment.pk).update(size_bytes=None)
+            attachment.refresh_from_db()
+            assert attachment.size_label == ""
+
+    def describe_size_bytes():
+        def it_records_a_fresh_uploads_size():
+            attachment = WikiAttachmentFactory(
+                url="", file=SimpleUploadedFile("a.pdf", b"x" * 300, content_type="application/pdf")
+            )
+            assert attachment.size_bytes == 300
+
+        def it_keeps_the_size_when_a_stored_file_is_saved_again():
+            attachment = WikiAttachmentFactory(as_file=True)
+            recorded = attachment.size_bytes
+            attachment = WikiAttachment.objects.get(pk=attachment.pk)
+            attachment.label = "Renamed"
+            attachment.save()
+            assert attachment.size_bytes == recorded
+
+        def it_clears_the_size_when_the_file_becomes_a_link():
+            attachment = WikiAttachmentFactory(as_file=True)
+            attachment.file = None
+            attachment.url = "https://example.com/elsewhere"
+            attachment.save()
+            assert attachment.size_bytes is None
+
     def it_refuses_both_a_file_and_a_link():
         page = WikiPageFactory()
         with pytest.raises(IntegrityError):
@@ -946,6 +974,12 @@ def describe_a_file_or_document_page():
         def it_says_space_wide_for_a_page_with_no_guild():
             assert _document(name="steps.docx", body=b"x" * 10).attribute_line == "Word 10 B · Space wide"
 
+        def it_names_the_type_alone_when_no_size_was_recorded():
+            page = _document(guild=GuildFactory(name="Wood Guild"))
+            WikiAttachment.objects.filter(page=page).update(size_bytes=None)
+            page = WikiPage.objects.get(pk=page.pk)
+            assert page.attribute_line == "PDF · Wood Guild"
+
         def it_falls_back_to_the_kind_without_a_file():
             page = WikiPageFactory(kind=WikiPage.Kind.DOCUMENT)
             assert page.attribute_line == "File or document · Space wide"
@@ -1003,12 +1037,6 @@ def describe_a_file_or_document_page():
             assert (attachment.label, attachment.uploaded_by, attachment.sort_order) == ("Firing Log", member, 0)
             assert "Firing Log" in page.search_text
             assert page.revisions.count() == 1
-
-        def it_can_hold_the_page_for_the_caller_to_publish():
-            page = WikiPage.objects.create_upload(
-                title="Held", file=_file("a.pdf"), author=MemberFactory(), guild=None, is_published=False
-            )
-            assert page.is_published is False
 
         def it_raises_on_a_clashing_title():
             WikiPageFactory(title="Cone Chart")

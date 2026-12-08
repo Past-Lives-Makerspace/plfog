@@ -5,6 +5,7 @@ import hashlib
 import json
 import logging
 import os
+import mimetypes
 import re
 import secrets
 from collections import Counter, defaultdict
@@ -22690,21 +22691,18 @@ class WikiPageQuerySet(models.QuerySet["WikiPage"]):
         file: UploadedFile,
         author: Member,
         guild: Guild | None,
-        is_published: bool = True,
     ) -> WikiPage:
         """Turn one uploaded file into a File or document page whose first attachment is it (#1532).
 
         The page goes through :meth:`create_page`, so it has its first revision and its
         activity row like any page, and the attachment is labelled with the title, because
-        the label is what search reads. The caller wraps this in a transaction and applies
-        the publish rule; an upload never involves the safety gate.
+        the label is what search reads. It lands live and Community, as a New Page does: no
+        safety gate and no promotion. The caller wraps this in a transaction.
 
         Raises:
             WikiError: If a live page with this title already exists in this scope.
         """
-        page = self.create_page(
-            title=title, kind=WikiPage.Kind.DOCUMENT, author=author, guild=guild, is_published=is_published
-        )
+        page = self.create_page(title=title, kind=WikiPage.Kind.DOCUMENT, author=author, guild=guild)
         WikiAttachment(page=page, label=page.title, file=file, uploaded_by=author, sort_order=0).save()
         page.rebuild_search_text()
         page.save(update_fields=["search_text"])
@@ -23511,6 +23509,17 @@ class WikiPage(StaffRequestMixin, models.Model):
         attachments = list(self.attachments.all())
         return attachments[0] if attachments else None
 
+    @property
+    def file_type_label(self) -> str:
+        """A File or document page's file type ("PDF", "Photo"), or blank for any other page.
+
+        Blank too when the page has no file to name, so the lists fall back to the kind.
+        """
+        if self.kind != self.Kind.DOCUMENT:
+            return ""
+        hero = self.hero_attachment
+        return hero.type_label if hero is not None and hero.is_file else ""
+
     @staticmethod
     def prefetch_document_attachments(pages: Iterable[WikiPage]) -> None:
         """Prefetch attachments on the File or document pages in ``pages`` only.
@@ -23533,10 +23542,11 @@ class WikiPage(StaffRequestMixin, models.Model):
         Ceramics Guild"), falling back to the kind when it has no file.
         """
         parts = [self.get_kind_display()]
-        hero = self.hero_attachment if self.kind == self.Kind.DOCUMENT else None
-        if hero is not None and hero.is_file:
-            # A file page says what the file is where the kind goes: "PDF 1.2 MB".
-            parts = [f"{hero.type_label} {hero.size_label}"]
+        hero = self.hero_attachment if self.file_type_label else None
+        if hero is not None:
+            # A file page says what the file is where the kind goes: "PDF 1.2 MB", or "PDF"
+            # alone when its size was never recorded.
+            parts = [f"{hero.type_label} {hero.size_label}".strip()]
         if self.guild is not None:
             parts.append(self.guild.name)
         else:
@@ -24472,6 +24482,13 @@ class WikiAttachment(models.Model):
         related_name="+",
         help_text="Who added it. Shown on the attachment card.",
     )
+    size_bytes = models.PositiveBigIntegerField(
+        null=True,
+        blank=True,
+        editable=False,
+        help_text="The file's size, recorded when it is uploaded, so no list asks storage for it. "
+        "Blank for a link and for a file uploaded before #1532.",
+    )
     created_at = models.DateTimeField(auto_now_add=True, help_text="When it was added.")
 
     class Meta:
@@ -24496,6 +24513,16 @@ class WikiAttachment(models.Model):
         delete_orphan_on_replace(self, "file")
         if self.is_image:
             normalize_field_if_uploaded(self, "file", settings.IMAGE_MAX_LONG_EDGE_GALLERY)
+        if not self.file:
+            self.size_bytes = None
+        elif not getattr(self.file, "_committed", True):
+            # A fresh upload. Storage keeps the type it is handed, and the browser's claim
+            # is the member's to make: notes.pdf sent as text/html would be served as a web
+            # page inside the PDF frame. The type follows the extension the validator
+            # allowed; the size is kept so no list or page asks storage for it again.
+            upload = self.file.file
+            upload.content_type = mimetypes.guess_type(upload.name or "")[0] or "application/octet-stream"
+            self.size_bytes = upload.size
         super().save(*args, **kwargs)
 
     @property
@@ -24546,10 +24573,13 @@ class WikiAttachment(models.Model):
 
     @property
     def size_label(self) -> str:
-        """A human file size like "2.4 MB". Blank for a link, which has no size."""
-        if not self.file:
+        """A human file size like "2.4 MB", from :attr:`size_bytes`, never from storage.
+
+        Blank for a link and for a file whose size was never recorded.
+        """
+        size = self.size_bytes
+        if size is None:
             return ""
-        size = self.file.size
         if size < 1024:
             return f"{size} B"
         if size < 1024 * 1024:

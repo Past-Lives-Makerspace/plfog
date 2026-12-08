@@ -10,7 +10,13 @@ still offers the camera, and the accept list is the wiki validator's own. The dr
       hx-encoding="multipart/form-data" enctype="multipart/form-data" method="post">
     {% csrf_token %}
     <div class="pl-form-group">
-        <label class="pl-form-label" for="id_photo">Photo or file</label>
+        <div class="pl-form-label-row">
+            <label class="pl-form-label" for="id_photo">Photo or file</label>
+            <span class="pl-help">
+                <span class="pl-help__icon" tabindex="0" role="img" aria-label="File size: {{ wiki_upload_caps }}">?</span>
+                <span class="pl-help__bubble">{{ wiki_upload_caps }} Anything bigger is turned away.</span>
+            </span>
+        </div>
         <label class="cls-image-upload-zone" for="id_photo">
             <span class="cls-image-upload-label">Choose a photo or a file, or drag one here</span>
             <span class="cls-image-upload-hint">Photos, PDFs, Word, Excel, PowerPoint and text.</span>

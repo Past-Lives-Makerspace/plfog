@@ -152,11 +152,20 @@ def describe_uploading_a_file_to_the_wiki():
             _save(page, "modal-phone-dark", PHONE, "dark", full_page=False)
             _reset(page)
 
+        # The busy lock: record the Upload button's state just after the submit fires, in
+        # sessionStorage so it survives the navigation, then read it on the new page.
+        page.evaluate(
+            """() => document.addEventListener('submit', () => setTimeout(() => {
+                const btn = document.querySelector('form[data-wiki-upload-form] button[data-pl-busy]');
+                sessionStorage.setItem('uploadBusy', btn.disabled + ' ' + btn.textContent.trim());
+            }, 0))"""
+        )
         with page.expect_navigation():
             modal.get_by_role("button", name="Upload", exact=True).click()
         wiki_page = WikiPage.objects.get(title="Cone Temperature Chart")
         page.wait_for_url(f"**{wiki_page.get_absolute_url()}")
 
+        assert page.evaluate("() => sessionStorage.getItem('uploadBusy')") == "true Uploading..."
         assert wiki_page.kind == WikiPage.Kind.DOCUMENT
         assert wiki_page.guild == guild
         expect(
@@ -168,6 +177,7 @@ def describe_uploading_a_file_to_the_wiki():
         expect(bar).to_contain_text("by Rowan")
         expect(bar.get_by_role("link", name="Open")).to_have_attribute("target", "_blank")
         expect(page.locator("iframe.pl-wp-doc__frame")).to_have_attribute("title", "Cone Temperature Chart")
+        expect(page.locator("iframe.pl-wp-doc__frame")).to_be_visible()
         expect(page.get_by_text("Nobody has said what this file is for yet.")).to_be_visible()
         # The file shows once, as the page, and not again under Files And Photos.
         expect(page.locator(".pl-wp-attach__card")).to_have_count(0)
@@ -179,9 +189,10 @@ def describe_uploading_a_file_to_the_wiki():
             _save(page, "page-phone-dark", PHONE, "dark", full_page=True)
             _reset(page)
 
-        # Nothing scrolls sideways on a phone, and the frame is 60vh there.
+        # On a phone the frame goes (Android draws a PDF iframe blank), the bar's Open stays, and
+        # nothing scrolls sideways.
         page.set_viewport_size(PHONE)
         _set_drawer(page, is_open=False)
+        expect(page.locator("iframe.pl-wp-doc__frame")).to_be_hidden()
+        expect(page.locator(".pl-wp-doc__bar").get_by_role("link", name="Open")).to_be_visible()
         assert page.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth")
-        height = page.locator("iframe.pl-wp-doc__frame").evaluate("(el) => el.getBoundingClientRect().height")
-        assert abs(height - PHONE["height"] * 0.6) < 2

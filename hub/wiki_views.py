@@ -25,7 +25,7 @@ from django.contrib.auth.decorators import login_required
 from django.contrib.auth.views import redirect_to_login
 from django.core.paginator import Paginator
 from django.db import transaction
-from django.db.models import F
+from django.db.models import F, Prefetch, prefetch_related_objects
 from django.http import Http404, HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
@@ -590,7 +590,12 @@ def hub_wiki_page(request: HttpRequest, slug: str) -> HttpResponse:
     can_edit = can_edit_wiki_page(request, page)
     can_moderate = can_moderate_wiki_page(request, page)
     is_archived = page.archived_at is not None
-    attachments = list(page.attachments.select_related("uploaded_by"))
+    # One query for the attachments, cached on the page, so attribute_line and the hero read
+    # the same rows the Files And Photos card does.
+    prefetch_related_objects(
+        [page], Prefetch("attachments", queryset=WikiAttachment.objects.select_related("uploaded_by"))
+    )
+    attachments = list(page.attachments.all())
     doc_hero = _document_hero(page, attachments)
     listed = [item for item in attachments if item is not doc_hero]
     facts = list(page.facts.all())
@@ -1031,10 +1036,8 @@ def hub_wiki_upload(request: HttpRequest) -> HttpResponse:
 
     The page form behind the modal on the wiki home, a guild landing and the guild page's
     Wiki tab, which all post here; a validation error re-renders it here. Success makes one
-    File or document page through ``create_upload`` and applies the create form's publish
-    rule: a lead or staff of the guild lands it Guild verified and effective staff Official,
-    through ``publish_proposal``; everyone else publishes it as Community. An upload is never
-    a safety proposal, so nothing is ever held.
+    File or document page through ``create_upload``, live and Community whoever uploads it,
+    as a New Page lands: an upload is never a safety proposal, so nothing is held or promoted.
     """
     member = _active_member(request)
     if member is None and request.method == "POST":
@@ -1069,23 +1072,18 @@ def hub_wiki_upload(request: HttpRequest) -> HttpResponse:
 def _create_upload_from_form(request: HttpRequest, *, form: WikiUploadForm, member: Member) -> HttpResponse | None:
     """Create the File or document page, or return None so the view re-renders with the error.
 
-    One transaction for the page, its attachment and the publish, as the create form holds
-    its own: a failure after the page is written must not leave a page whose retry meets
-    "a page called that already exists".
+    One transaction for the page and its attachment, as the create form holds its own: a
+    failure after the page is written must not leave a page whose retry meets "a page called
+    that already exists".
     """
-    guild = form.cleaned_data["guild"]
-    moderates = can_moderate_wiki_scope(request, guild)
     try:
         with transaction.atomic():
             page = WikiPage.objects.create_upload(
                 title=form.cleaned_data["title"],
                 file=form.cleaned_data["file"],
                 author=member,
-                guild=guild,
-                is_published=not moderates,
+                guild=form.cleaned_data["guild"],
             )
-            if moderates:
-                page.publish_proposal(by=member, as_official=is_effective_staff(request), newly_created=True)
     except WikiError as exc:
         # create_page's duplicate title in this scope, the only realistic raiser here.
         form.add_error("title", str(exc))
