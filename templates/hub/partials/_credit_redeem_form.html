@@ -1,0 +1,12 @@
+{# Redeem a Code (#1490 part 3): My Tab's modal body; tab_redeem_code re-renders it with the reason a code was refused, or with what it holds. #}
+<form hx-post="{% url 'hub_tab_redeem_code' %}" hx-target="#redeem-code-body" hx-swap="innerHTML" class="hub-form-group" data-redeem-form>
+    {% csrf_token %}
+    {% include "components/form_field.html" with field=redeem_form.code %}
+    {% if redeem_preview %}
+    <input type="hidden" name="shown" value="{{ redeem_preview.code }}">
+    <div class="pl-credit-redeem__ok" role="status"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg><span><strong>{{ redeem_preview.amount }} from {{ redeem_preview.from_name }}.</strong> It goes into your credit and never expires.</span></div>
+    {% endif %}
+    <div class="pl-modal__actions">
+        <button type="submit" class="pl-btn pl-btn--primary">{% if redeem_preview %}Add {{ redeem_preview.amount }} to Your Credit{% else %}Check Code{% endif %}</button>
+    </div>
+</form>

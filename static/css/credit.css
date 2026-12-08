@@ -62,6 +62,85 @@
 .pl-gift-promise li { display: flex; gap: 0.625rem; align-items: flex-start; font-size: 0.875rem; }
 .pl-gift-promise svg { flex: none; margin-top: 0.15rem; color: var(--pl-lifecycle-live); }
 
+/* ---- My Tab, one page (#1490 part 3): the credit section first, then the tab ---- */
+.pl-tab-section-title { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; margin: 2.25rem 0 1rem; font-size: 1.25rem; }
+.pl-tab-section-title:first-of-type { margin-top: 0; }
+.pl-tab-section-title a { font-family: var(--font-body); font-size: 0.875rem; font-weight: 600; color: var(--hub-link); text-decoration: none; }
+.pl-tab-off { margin-top: 1.5rem; display: flex; gap: 0.75rem; align-items: flex-start; padding: 1rem 1.25rem; border-radius: 10px; border: 1px dashed var(--hub-border-strong); color: var(--hub-text-muted); font-size: 0.9rem; }
+.pl-tab-off svg { flex: none; margin-top: 0.15rem; }
+
+/* ---- The balance card: what you have, at a glance ---- */
+.pl-credit-hero { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 0; padding: 0; overflow: hidden; }
+.pl-credit-hero__money { padding: 2rem; background:
+    radial-gradient(120% 140% at 0% 0%, color-mix(in srgb, var(--pl-credit-gold) 16%, transparent), transparent 60%); }
+.pl-credit-hero__hours { padding: 2rem; border-left: 1px solid var(--hub-border); }
+.pl-credit-eyebrow { display: flex; align-items: center; gap: 0.5rem; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--hub-text-muted); }
+.pl-credit-eyebrow__dot { width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--pl-credit-gold); }
+.pl-credit-eyebrow__dot--hours { background: var(--pl-credit-hours); }
+.pl-credit-amount { margin-top: 0.75rem; font-family: var(--font-heading); font-weight: 900; font-size: 3.25rem; line-height: 1; letter-spacing: -0.01em; color: var(--hub-text); font-variant-numeric: lining-nums; }
+.pl-credit-amount__cents { font-size: 0.5em; vertical-align: 0.75em; margin-left: 0.05em; }
+.pl-credit-hero__sub { margin-top: 0.75rem; color: var(--hub-text-muted); font-size: 0.9375rem; }
+.pl-credit-uses { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 1.25rem; list-style: none; padding: 0; }
+.pl-credit-use { display: inline-flex; align-items: center; gap: 0.4rem; padding: 0.3rem 0.75rem; border-radius: 999px; font-size: 0.8125rem; font-weight: 500; background: var(--hub-surface); border: 1px solid var(--hub-border); color: var(--hub-text); }
+.pl-credit-use svg { color: var(--pl-credit-gold); flex: none; }
+.pl-credit-use--soon { color: var(--hub-text-muted); border-style: dashed; background: transparent; }
+.pl-credit-use--soon svg { color: var(--hub-text-muted); }
+.pl-credit-hero__actions { margin-top: 1.75rem; }
+
+/* ---- Machine hours: one row per machine, Book on the right ---- */
+.pl-credit-hours { list-style: none; margin: 1rem 0 0; padding: 0; }
+.pl-credit-hours__row { display: flex; align-items: center; gap: 0.875rem; padding: 0.875rem 0; }
+.pl-credit-hours__row + .pl-credit-hours__row { border-top: 1px solid var(--hub-border); }
+.pl-credit-hours__icon { flex: none; display: grid; place-items: center; width: 2.5rem; height: 2.5rem; border-radius: 10px; background: color-mix(in srgb, var(--pl-credit-hours) 16%, transparent); color: var(--pl-credit-hours); }
+.pl-credit-hours__body { flex: 1; min-width: 0; }
+.pl-credit-hours__value { font-family: var(--font-heading); font-weight: 900; font-size: 1.25rem; line-height: 1.2; }
+.pl-credit-hours__name { font-size: 0.875rem; color: var(--hub-text-muted); }
+.pl-credit-hours__note { margin-top: 1rem; font-size: 0.8125rem; color: var(--hub-text-muted); }
+.pl-credit-hours__empty { margin-top: 1rem; color: var(--hub-text-muted); font-size: 0.9375rem; }
+
+/* ---- Recent Credit: one plain sentence per row, amount right ---- */
+.pl-credit-activity { margin-top: 1.5rem; }
+.pl-credit-activity__title { font-size: 1.125rem; }
+.pl-credit-feed { list-style: none; margin: 1rem 0 0; padding: 0; }
+.pl-credit-feed__row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 0.875rem; padding: 0.875rem 0; }
+.pl-credit-feed__row + .pl-credit-feed__row { border-top: 1px solid var(--hub-border); }
+.pl-credit-feed__icon { display: grid; place-items: center; width: 2rem; height: 2rem; border-radius: 50%; background: var(--hub-surface); color: var(--hub-text-muted); }
+.pl-credit-feed__icon--in { background: color-mix(in srgb, var(--pl-credit-in) 16%, transparent); color: var(--pl-credit-in); }
+.pl-credit-feed__icon--hours { background: color-mix(in srgb, var(--pl-credit-hours) 16%, transparent); color: var(--pl-credit-hours); }
+.pl-credit-feed__text { font-size: 0.9375rem; font-weight: 400; overflow-wrap: anywhere; }
+.pl-credit-feed__when { display: block; font-size: 0.8125rem; color: var(--hub-text-muted); }
+.pl-credit-feed__amt { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right; }
+.pl-credit-feed__amt--in::before { content: ""; }
+
+/* ---- Redeem a Code modal body ---- */
+.pl-credit-code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 0.12em; text-transform: uppercase; font-size: 1.125rem !important; max-width: 16rem; }
+.pl-credit-redeem__ok { display: flex; gap: 0.75rem; align-items: flex-start; margin-top: 1rem; padding: 0.875rem 1rem; border-radius: 8px; background: color-mix(in srgb, var(--pl-credit-in) 12%, transparent); border: 1px solid color-mix(in srgb, var(--pl-credit-in) 35%, transparent); font-size: 0.9rem; }
+.pl-credit-redeem__ok svg { color: var(--pl-credit-in); flex: none; margin-top: 0.1rem; }
+
+/* ---- Home: a card while there is credit ---- */
+.pl-home-credit { margin-bottom: 1.5rem; }
+.pl-home-credit { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 1.25rem; padding: 1.25rem 1.5rem;
+    background: radial-gradient(90% 160% at 0% 50%, color-mix(in srgb, var(--color-tuscan-yellow) 14%, transparent), transparent 60%), var(--hub-card-bg); }
+.pl-home-credit__icon { display: grid; place-items: center; width: 3rem; height: 3rem; border-radius: 12px; background: color-mix(in srgb, var(--color-tuscan-yellow) 18%, transparent); color: var(--color-tuscan-yellow); }
+.pl-home-credit__title { font-size: 1.125rem; }
+.pl-home-credit__line { margin-top: 0.125rem; font-size: 0.9rem; color: var(--hub-text-muted); }
+.pl-home-credit__line strong { color: var(--hub-text); font-weight: 700; }
+.pl-home-credit__actions { display: flex; gap: 0.5rem; flex-wrap: wrap; justify-content: flex-end; }
+
+/* Phone: the balance card stacks; the Home card's button goes full width */
+@media (max-width: 640px) {
+  .pl-credit-hero { grid-template-columns: 1fr; }
+  .pl-credit-hero__money, .pl-credit-hero__hours { padding: 1.5rem 1.25rem; }
+  .pl-credit-hero__hours { border-left: 0; border-top: 1px solid var(--hub-border); }
+  .pl-credit-amount { font-size: 2.75rem; }
+  .pl-credit-hero__actions .pl-btn-pair { flex-direction: column; }
+  .pl-credit-hero__actions .pl-btn { width: 100%; min-height: 48px; }
+  .pl-credit-activity { padding: 1.25rem; }
+  .pl-home-credit { grid-template-columns: auto minmax(0, 1fr); padding: 1.25rem; }
+  .pl-home-credit__actions { grid-column: 1 / -1; justify-content: stretch; }
+  .pl-home-credit__actions .pl-btn { flex: 1; min-height: 48px; }
+}
+
 /* ==========================================================================
    Phone
    ========================================================================== */
@@ -79,3 +158,9 @@
   .pl-gift-card__brand { font-size: 0.8125rem; }
   .pl-credit-head__lead { max-width: none; }
 }
+
+/* My Tab's tab section (#1490 part 3): the next charge under its title, and the gaps the old inline styles held. */
+.pl-tab-section-title__label { display: inline-flex; align-items: center; gap: 0.5rem; }
+.pl-tab-section-sub { margin: -0.5rem 0 1rem; font-size: 0.875rem; color: var(--hub-text-muted); }
+.pl-tab-table { margin-top: 1.25rem; }
+.pl-tab-card { margin-top: 1.5rem; }

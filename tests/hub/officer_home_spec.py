@@ -1,4 +1,7 @@
-"""Home's Guild Officers tab (#1359): who gets it and where it sits, Next Council Meeting, the notes and the shortcuts."""
+"""Home's Guild Officers tab (#1359): who gets it and where it sits, Next Council Meeting and the notes.
+
+The guild dashboard under them (#1514: the switcher, the period, the tiles, Shortcuts) is ``officer_dashboard_spec.py``.
+"""
 
 from __future__ import annotations
 
@@ -17,8 +20,7 @@ from core.models import CalendarFeed
 from hub.calendar_entries import google_calendar_entry_url
 from hub.officer_home import NOTES_ON_HOME, clock_range, next_council_meeting, when_label
 from hub.view_as import ROLE_MEMBER, SESSION_ROLE_KEY
-from membership.models import CalendarEvent, CommunityEvent, Member, OrientationBooking
-from tests.hq.factories import EventHubFactory
+from membership.models import CalendarEvent, CommunityEvent, Member
 from tests.membership.factories import (
     CommunityEventFactory,
     GuildFactory,
@@ -26,8 +28,6 @@ from tests.membership.factories import (
     GuildMeetingNoteFactory,
     GuildStaffMembershipFactory,
     MembershipPlanFactory,
-    OrientationBookingFactory,
-    OrientationSlotFactory,
 )
 
 pytestmark = pytest.mark.django_db
@@ -384,10 +384,10 @@ def describe_next_council_meeting():
 
 
 def describe_council_meeting_notes():
-    def it_is_a_disclosure_with_title_hint_and_chevron_open_on_load(client: Client, lead: Member):
+    def it_is_a_disclosure_with_title_hint_and_chevron_closed_on_load(client: Client, lead: Member):
         html = _home(client)
         notes = html.split('<details class="pl-disclosure pl-officer-notes"', 1)[1].split("</summary>", 1)[0]
-        assert notes.startswith(' id="council-notes" open data-council-notes>')
+        assert notes.startswith(' id="council-notes" data-council-notes>')
         assert "pl-disclosure__title" in notes and "Guild officers and admins only" in notes
         assert 'class="pl-disclosure__chevron"' in notes
 
@@ -447,39 +447,3 @@ def describe_council_meeting_notes():
             _home(client)
         note_queries = [q for q in captured.captured_queries if "guildmeetingnote" in q["sql"]]
         assert len(note_queries) == 3  # the notes with their posters, every attachment, and the total for the All link
-
-
-def describe_officer_shortcuts():
-    def it_links_each_guild_the_officer_runs(client: Client, lead: Member):
-        guild = lead.led_guilds.first()
-        GuildStaffMembershipFactory(member=lead, guild=GuildFactory(name="Ceramics Guild"))
-        html = _home(client)
-        assert f'href="{reverse("hub_guild_detail", args=[guild.slug])}" class="pl-officer-shortcuts__tile"' in html
-        assert html.count('data-officer-shortcut="guild-') == 2
-
-    def it_links_the_hq_only_while_one_is_open(client: Client, lead: Member):
-        EventHubFactory(title="Closed HQ zq")
-        assert 'data-officer-shortcut="hq"' not in _home(client)
-        hub = EventHubFactory(title="Holiday Bizarre HQ", is_open=True)
-        html = _home(client)
-        assert (
-            f'href="{reverse("hq:page", args=[hub.slug])}" class="pl-officer-shortcuts__tile" data-officer-shortcut="hq"'
-            in html
-        )
-
-    def it_counts_the_orientation_requests_waiting(client: Client, lead: Member):
-        tile = 'data-officer-shortcut="orientation-requests">Orientation requests<small>'
-        assert f"{tile}none waiting</small>" in _home(client)
-        guild = lead.led_guilds.get()
-        starts = timezone.now() + timedelta(days=2)
-        for _ in range(2):
-            slot = OrientationSlotFactory(guild=guild, starts_at=starts, ends_at=starts + timedelta(hours=1))
-            OrientationBookingFactory(slot=slot, status=OrientationBooking.Status.REQUESTED)
-        # Another guild's request waits on its own lead, never this one.
-        other = OrientationSlotFactory(guild=GuildFactory(), starts_at=starts, ends_at=starts + timedelta(hours=1))
-        OrientationBookingFactory(slot=other, status=OrientationBooking.Status.REQUESTED)
-        assert f"{tile}2 waiting</small>" in _home(client)
-        assert f'href="{reverse("hub_orientations")}?view=bookings&amp;show=reply"' in _home(client)
-
-    def it_links_the_running_a_guild_help_category(client: Client, lead: Member):
-        assert f'href="{reverse("hub_help_category", args=["running-a-guild"])}"' in _home(client)

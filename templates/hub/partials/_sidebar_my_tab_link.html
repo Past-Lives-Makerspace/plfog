@@ -1,0 +1,9 @@
+{% comment %}
+The My Tab entry (#416, #1490 part 3) in the sidebar's main group. Every signed in viewer gets it whatever the my_tab
+switch says, so a gift code always has somewhere to go; the switch decides only whether the page shows a bill. The
+pill is the member's dollar credit while it is above zero (sidebar_credit, billing.context_processors).
+{% endcomment %}
+<a href="{{ entry.url }}" class="hub-sidebar__link {{ entry.active }}">
+    {% include "hub/partials/nav_icons/_my_tab.html" %}
+    My Tab{% if sidebar_credit.dollars_cents > 0 %}<span class="pl-credit-side-amt" data-credit-pill>{{ sidebar_credit.pill }}</span>{% endif %}
+</a>

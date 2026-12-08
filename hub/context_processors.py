@@ -207,7 +207,13 @@ def _sidebar_main_nav(
         ),
         _feature_entry(request, "Member Directory", "directory", "hub_member_directory", "directory"),
         _feature_entry(request, "Leadership Directory", "leadership", "hub_leadership_directory", "leadership"),
-        _feature_entry(request, "My Tab", "my_tab", "hub_tab_detail", "my_tab", also_active_on=("hub_tab_history",)),
+        # My Tab is for everyone whatever its switch says (#1490 part 3): the switch hides only the bill.
+        SidebarEntry(
+            label="My Tab",
+            template="hub/partials/_sidebar_my_tab_link.html",
+            url=reverse("hub_tab_detail"),
+            active=_active(request, "hub_tab_detail", "hub_tab_history"),
+        ),
         _feature_entry(request, "Spaces", "spaces", "hub_spaces", "spaces"),
         _feature_entry(
             request,

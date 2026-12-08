@@ -98,6 +98,9 @@ def describe_ACTIVITY_LOG_KINDS():
             kinds.TOUR_ATTENDED,
             kinds.TOUR_NO_SHOW,
             kinds.FEATURE_SWITCHED,
+            kinds.GIFT_CERTIFICATE_BOUGHT,
+            kinds.CREDIT_GIVEN,
+            kinds.GIFT_CERTIFICATE_REDEEMED,
         } == ACTIVITY_LOG_KINDS
         assert kinds.LOGIN not in ACTIVITY_LOG_KINDS
 

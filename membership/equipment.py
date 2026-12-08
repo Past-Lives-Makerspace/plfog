@@ -1100,6 +1100,10 @@ def grant_credit(
             granted_by=actor,
             note=cleaned_note,
         )
+        # The Activity Feed row, which also posts to the activity log (#1490 part 3).
+        from core.models import SiteActivity
+
+        SiteActivity.log(SiteActivity.Kind.CREDIT_GIVEN, actor=actor.user, target=credit)
     _notify_credit_granted(credit, locked)
     return credit
 

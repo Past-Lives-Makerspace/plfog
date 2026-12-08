@@ -392,6 +392,17 @@ a:hover { color: var(--hub-link-hover); }
     color: var(--color-tuscan-yellow);
 }
 
+/* My Tab's credit balance at the entry's right (#1490), only while the member holds dollar credit. */
+.hub-sidebar__link .pl-credit-side-amt {
+    margin-left: auto;
+    padding: 0.05rem 0.45rem;
+    border-radius: 999px;
+    font-size: 0.6875rem;
+    font-weight: 700;
+    background: color-mix(in srgb, var(--color-tuscan-yellow) 20%, transparent);
+    color: var(--hub-sidebar-text);
+}
+
 /* A hidden guild in the sidebar, shown only to its admins and staff: a quiet tag so it reads as private. */
 .hub-sidebar__private {
     margin-left: auto;

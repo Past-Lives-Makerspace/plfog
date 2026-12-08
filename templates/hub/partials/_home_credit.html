@@ -1,0 +1,19 @@
+{% comment %}
+Home's credit card (#1490 part 3, mockups/credit-discover.html): only while the member holds dollar credit or machine
+hours above zero, and it opens My Tab. home_credit is billing.models.CreditSummary.
+{% endcomment %}
+{% if home_credit.has_any %}
+<section class="hub-card pl-home-credit" data-home-credit>
+    <span class="pl-home-credit__icon"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12V8H6a2 2 0 0 1 0-4h12v4"/><path d="M4 6v12a2 2 0 0 0 2 2h14v-4"/><path d="M18 12a2 2 0 0 0 0 4h4v-4z"/></svg></span>
+    <div>
+        {% if home_credit.dollars_cents %}
+        <h2 class="pl-home-credit__title">You Have {{ home_credit.dollars }} in Credit</h2>
+        <p class="pl-home-credit__line">It comes off classes, equipment time and your tab.{% if home_credit.hours %} Plus {% include "hub/partials/_home_credit_hours.html" %}.{% endif %}</p>
+        {% else %}
+        <h2 class="pl-home-credit__title">You Have Machine Hours</h2>
+        <p class="pl-home-credit__line">{% include "hub/partials/_home_credit_hours.html" %}, off your next booking there.</p>
+        {% endif %}
+    </div>
+    <div class="pl-home-credit__actions"><a href="{% url 'hub_tab_detail' %}" class="pl-btn pl-btn--primary">See My Tab</a></div>
+</section>
+{% endif %}

@@ -83,6 +83,8 @@ class Selection:
     rng: DateRange
     preset: str
     permissions: PermissionFilter
+    #: Which Home tab the query string names: the Admin tab's, or the Guild Officers tab's (#1514).
+    tab: str = "admin"
 
     @property
     def name(self) -> str:
@@ -93,9 +95,9 @@ class Selection:
     def period_query(self) -> dict[str, str]:
         """The query string that names this period (the chip links, the CSV and the Custom form keep it)."""
         if self.preset != "custom":
-            return {"tab": "admin", "range": self.preset}
+            return {"tab": self.tab, "range": self.preset}
         return {
-            "tab": "admin",
+            "tab": self.tab,
             "range": "custom",
             "date_from": self.rng.start.isoformat(),
             "date_to": self.rng.end.isoformat(),
@@ -111,7 +113,8 @@ class AdminHomeForm(forms.Form):
 
     A preset fills From and To itself, so the Custom inputs always show the days on the page. A
     custom To before From is an error on To; a day before launch moves to launch and a future
-    day moves to today. Anything invalid falls back to the last 7 days.
+    day moves to today. Anything invalid falls back to the last 7 days. ``tab`` names the Home tab
+    the field ids and the period's query string belong to: the Guild Officers tab reuses this form (#1514).
     """
 
     range = forms.ChoiceField(choices=PRESETS, required=False)  # noqa: A003 (the query string's name)
@@ -119,8 +122,9 @@ class AdminHomeForm(forms.Form):
     date_to = forms.DateField(required=False, label="To", widget=forms.DateInput(attrs=_DATE_ATTRS))
     perm = forms.ChoiceField(choices=PERMISSION_FILTERS, required=False)
 
-    def __init__(self, data: QueryDict, *, today: date) -> None:
+    def __init__(self, data: QueryDict, *, today: date, tab: str = "admin") -> None:
         self.today = today
+        self.tab = tab
         bound = data.copy()
         preset = bound.get("range") or ("custom" if bound.get("date_from") or bound.get("date_to") else DEFAULT_PRESET)
         bound["range"] = preset
@@ -129,7 +133,7 @@ class AdminHomeForm(forms.Form):
             bound["date_from"], bound["date_to"] = rng.start.isoformat(), rng.end.isoformat()
         self._bound = bound
         super().__init__(bound)
-        for name, field_id in (("date_from", "admin-home-from"), ("date_to", "admin-home-to")):
+        for name, field_id in (("date_from", f"{tab}-home-from"), ("date_to", f"{tab}-home-to")):
             self.fields[name].widget.attrs.update(
                 {"min": LAUNCH.isoformat(), "max": today.isoformat(), "id": field_id, "class": "pl-report-period__date"}
             )
@@ -147,13 +151,13 @@ class AdminHomeForm(forms.Form):
         permissions: PermissionFilter = data.get("perm") or ""
         preset = data.get("range") or DEFAULT_PRESET
         if any(name in self.errors for name in ("date_from", "date_to", "range")):
-            return Selection(preset_range(DEFAULT_PRESET, self.today), DEFAULT_PRESET, permissions)
+            return Selection(preset_range(DEFAULT_PRESET, self.today), DEFAULT_PRESET, permissions, self.tab)
         if preset != "custom":
-            return Selection(preset_range(preset, self.today), preset, permissions)
+            return Selection(preset_range(preset, self.today), preset, permissions, self.tab)
         start = _clamp(data.get("date_from") or LAUNCH, self.today)
         end = _clamp(data.get("date_to") or self.today, self.today)
         self._bound["date_from"], self._bound["date_to"] = start.isoformat(), end.isoformat()
-        return Selection(DateRange(start, end), "custom", permissions)
+        return Selection(DateRange(start, end), "custom", permissions, self.tab)
 
 
 def _day(day: date, *, year: bool) -> str:
@@ -294,11 +298,13 @@ class AdminHome:
 
 
 def _ranges(rng: DateRange) -> dict[str, DateRange]:
+    """The period as ``now`` and, while it reaches launch, the same number of days just before it as ``before``."""
     previous = rng.previous
     return {"now": rng, "before": previous} if previous is not None else {"now": rng}
 
 
 def _change(counts: dict[str, int], rng: DateRange) -> Delta | None:
+    """A tile's change from ``counts["before"]`` to ``counts["now"]``, or None when the days before reach before launch."""
     if rng.previous is None:
         return None
     return delta(counts["now"], counts["before"], versus_label(rng))
