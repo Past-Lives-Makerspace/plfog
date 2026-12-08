@@ -908,6 +908,23 @@ STRUCTURAL_EMAILS: list[GalleryEmail] = [
         html_template="kiln/emails/kiln_use_report.html",
         context_builder="kiln_use_report_context",
     ),
+    GalleryEmail(
+        key="piece_sold",
+        name="Your piece sold",
+        section="Billing",
+        renderer=Renderer.SHELL_TEMPLATE,
+        trigger_note=(
+            "Sent once per sale to each artist of a piece a Shopper bought from its QR code (#1484). It gives "
+            "the price, and about what the artist's share is and when it is paid, both marked as estimates "
+            "because Stripe's fee is known only after the sale. A released card hold is no sale and sends nothing."
+        ),
+        edit_pointer=_tpl("sell/emails", "piece_sold"),
+        audience="Each artist of the piece sold.",
+        event_keys=frozenset({"sell.piece_sold"}),
+        text_template="sell/emails/piece_sold.txt",
+        html_template="sell/emails/piece_sold.html",
+        context_builder="piece_sold_context",
+    ),
     # --- Facility tours (#948) -----------------------------------------------
     GalleryEmail(
         key="tour_visitor_confirmed",
@@ -1518,6 +1535,7 @@ _TEMPLATE_DIRS: tuple[str, ...] = (
     "templates/account/email",
     "templates/tours/emails",
     "templates/kiln/emails",
+    "templates/sell/emails",
 )
 
 _ALLAUTH_MESSAGE_SUFFIX = "_message"

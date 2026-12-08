@@ -81,6 +81,7 @@ CATEGORY_ORDER: tuple[str, ...] = (
     # it exists for.
     "Wiki",
     "Billing",
+    "Sell Your Work",
     "Membership",
     "Spaces & Equipment",
     "Announcements",

@@ -14,7 +14,9 @@ from django.db.models import Q
 from django.utils import timezone
 
 from core.images import image_upload_refusal, normalize_field_if_uploaded
+from core.tasks import enqueue_on_commit
 from core.validators import validate_image_size
+from sell.notices import notify_sold
 
 if TYPE_CHECKING:
     from django.core.files.uploadedfile import UploadedFile
@@ -405,7 +407,10 @@ class Sale(models.Model):
     @classmethod
     def record(cls, piece: Piece, *, payment_intent: str, session_id: str, amount_cents: int) -> Sale:
         """Record the sale of one copy of the row locked ``piece``: the sale, its artists' shares as they
-        stand now, and one fewer left (never below 0). The caller holds the lock and has the money."""
+        stand now, and one fewer left (never below 0). The caller holds the lock and has the money.
+
+        Once the sale commits, :func:`sell.notices.notify_sold` tells its artists and the Billing
+        Administrators (part 5); a rolled back sale tells nobody."""
         sale = cls.objects.create(
             piece=piece,
             price=Decimal(amount_cents) / 100,
@@ -418,6 +423,7 @@ class Sale(models.Model):
         )
         piece.quantity = max(piece.quantity - 1, 0)
         piece.save(update_fields=["quantity", "updated_at"])
+        enqueue_on_commit(notify_sold, sale.pk)
         return sale
 
 

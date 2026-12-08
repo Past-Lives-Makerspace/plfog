@@ -84,8 +84,24 @@ it. The issue (#1484) is the full design; it ships in seven parts. Words: **Piec
   `stripe_session_id`, `sold_at`) exists only for money taken. `SaleArtist` copies each `PieceArtist`
   share when it sells. **Part 6 splits the artists' money by these frozen `SaleArtist` shares**, which may be
   uneven (the issue text says even; part 1 made shares a whole percent per artist). The Past Lives percent,
-  the net of fee split and the `Payout` source are part 6's; notices part 5's; Payments part 7's.
+  the net of fee split and the `Payout` source are part 6's; notices are part 5's (below); Payments part 7's.
 - **Delete** refuses a piece with a sale ("Hide it instead").
+
+## Part 5: Piece sold notices
+
+- **When:** `Sale.record` enqueues `sell.notices.notify_sold` (the durable task queue, `core/tasks.py`) once the
+  sale commits. A released hold records no sale, so the Shopper who missed the last copy produces no notice; a
+  rolled back sale enqueues nothing. Every emit's period is `sale:<pk>:sold`, so the task is safe to run twice.
+- **Who:** each `SaleArtist` gets `sell.piece_sold` (bell, email and push, each on by default and switchable;
+  category Sell Your Work, push channel General) with `templates/sell/emails/piece_sold.{txt,html}` in the
+  notification shell. An artist with no account gets nothing. The Billing Administrators get
+  `sell.piece_sold_admin` on the bell only, linking the piece's page.
+- **Estimates** (`sell.sales`): `estimated_fee_cents` is Stripe's standard card rate (2.9% plus 30 cents);
+  `estimated_share_cents` is the price less that fee, less `past_lives_percent()`, times the artist's frozen
+  `SaleArtist` share, to the cent. `past_lives_percent()` returns 20 until part 6 reads the Billing Settings
+  value; nothing else hard codes the percent. The pay date is the sale plus `billing.payouts.PAYOUT_DELAY`,
+  "about" that day when payouts are on and the artist's payouts account is active, otherwise "by hand at the
+  end of" that month. The notice marks both as estimates.
 
 ## Traps
 
