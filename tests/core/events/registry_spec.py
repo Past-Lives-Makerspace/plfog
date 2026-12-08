@@ -118,6 +118,8 @@ _BRAND_NEW_KEYS = {
     "guild.invited",
     "membership.discord_reconnect",
     "council.notes_posted",
+    "sell.piece_sold",
+    "sell.piece_sold_admin",
     "permission.granted",
     "polls.email_poll_live",
     "polls.email_poll_reminder",

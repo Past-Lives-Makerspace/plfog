@@ -1465,6 +1465,25 @@ def council_notes_posted_context(data: SampleData) -> dict[str, Any]:
     return {"subject": council_notes.subject(note), "template_context": council_notes.email_context(note)}
 
 
+def piece_sold_context(data: SampleData) -> dict[str, Any]:
+    """Mirrors ``sell.notices.notify_sold``: the sample member's mug, made with a co-artist, sold for $28."""
+    from decimal import Decimal
+
+    from sell import notices
+    from sell.models import PieceArtist, Sale, SaleArtist
+    from tests.membership.factories import MemberFactory
+    from tests.sell.factories import PieceFactory
+
+    co_artist = MemberFactory(preferred_name="Ada", _pre_signup_email="ada.potter@example.com")
+    piece = PieceFactory(created_by=data.member, title="Speckled Moon Mug", price=Decimal("28.00"))
+    PieceArtist.objects.filter(piece=piece).update(share_percent=60)
+    PieceArtist.objects.create(piece=piece, member=co_artist, share_percent=40)
+    sale = Sale.objects.create(piece=piece, price=Decimal("28.00"), stripe_payment_intent_id="pi_gallery_piece_sold")
+    row = SaleArtist.objects.create(sale=sale, member=data.member, share_percent=60)
+    SaleArtist.objects.create(sale=sale, member=co_artist, share_percent=40)
+    return {"subject": notices.subject(sale), "template_context": notices.email_context(row, notices.estimate(row))}
+
+
 def cubby_waitlist_opened_context(data: SampleData) -> dict[str, Any]:
     """Mirrors ``membership.cubby_waitlist.notify_opened``: B3 on the Glaze Wall opened, and the sample member was first in line."""
     from membership import cubby_waitlist
