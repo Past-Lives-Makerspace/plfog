@@ -101,8 +101,15 @@ def relist_piece(request: HttpRequest, pk: int) -> HttpResponse:
 @piece_sales_access_required
 @require_POST
 def delete_piece(request: HttpRequest, pk: int) -> HttpResponse:
-    """Delete one of the viewer's pieces and its photos for good, after the list's confirm."""
-    _artist_piece(request, pk).delete()
+    """Delete one of the viewer's pieces and its photos for good, after the list's confirm.
+
+    A piece with a sale is kept (its sales are the record of money taken); hiding it is the way off sale.
+    """
+    piece = _artist_piece(request, pk)
+    if piece.sales.exists():
+        messages.error(request, "A piece that has sold can't be deleted. Hide it instead.")
+        return redirect("sell:pieces")
+    piece.delete()
     messages.success(request, "Piece deleted.")
     return redirect("sell:pieces")
 

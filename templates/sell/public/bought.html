@@ -1,0 +1,29 @@
+{% extends "classes/base_public.html" %}
+{% load static %}
+
+{% block title %}{% if outcome == "bought" %}Thank You{% elif outcome == "just_sold" %}Just Sold{% else %}Confirming Your Payment{% endif %}{% endblock %}
+{% block robots %}<meta name="robots" content="noindex">{% endblock %}
+{% block classes_extra_head %}<link rel="stylesheet" href="{% static 'css/sell-public.css' %}">{% endblock %}
+
+{% block portal_content %}
+{# Where Stripe sends a Shopper back (#1484, part 4): bought, just sold (hold released) or still confirming. #}
+<article class="pl-piece pl-piece--note" data-piece-bought="{{ outcome }}">
+  <section class="pl-piece__card">
+    {% if outcome == "bought" %}
+    <h1 class="pl-piece__title">Thank you.</h1>
+    <p class="pl-piece__lead">You bought {{ piece.title }} from {{ piece.public_artist_names }}. You can take it with you.</p>
+    <p class="pl-piece__final">All sales are final.</p>
+    {% if piece.thank_you_line %}<p class="pl-piece__thanks">{{ piece.thank_you_line }}</p>{% endif %}
+    {% elif outcome == "just_sold" %}
+    <h1 class="pl-piece__title">This piece just sold.</h1>
+    <p class="pl-piece__lead">Your card was not charged.</p>
+    {% else %}
+    <h1 class="pl-piece__title">Confirming your payment</h1>
+    <p class="pl-piece__lead">This takes a moment. Please don't take the piece yet.</p>
+    <div class="pl-piece__actions">
+      <a href="{{ request.get_full_path }}" class="pl-btn pl-btn--primary" data-piece-check-again>Check again</a>
+    </div>
+    {% endif %}
+  </section>
+</article>
+{% endblock %}

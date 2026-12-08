@@ -1,0 +1,171 @@
+"""Buying a piece (#1484, part 4): the Checkout as a card hold, and settling it.
+
+**Yes, buy it** opens a Stripe Checkout tagged ``kind=piece_sale`` that only holds the Shopper's card.
+Whichever lands first, the webhook (:mod:`sell.webhook_handlers`) or the Shopper's return page,
+calls :func:`settle`, which decides under the piece's row lock: a copy left is charged and recorded
+as one :class:`~sell.models.Sale`; none left releases the hold. Nothing is ever charged and then
+refunded. The later of the two finds the decision made and changes nothing.
+"""
+
+from __future__ import annotations
+
+import logging
+import uuid
+from enum import StrEnum
+from typing import TYPE_CHECKING, Any
+
+from django.db import transaction
+from django.urls import reverse
+
+from core.urls_util import book_absolute_url
+
+if TYPE_CHECKING:
+    from sell.models import Piece
+
+logger = logging.getLogger(__name__)
+
+#: The ``metadata["kind"]`` every piece Checkout carries; the webhook handler self-filters on it.
+CHECKOUT_KIND = "piece_sale"
+
+
+class Outcome(StrEnum):
+    """What a settled Checkout came to, as the Shopper's return page tells it."""
+
+    BOUGHT = "bought"
+    JUST_SOLD = "just_sold"
+    PENDING = "pending"
+
+
+class SettleUnavailable(Exception):
+    """Stripe could not be reached, or a charge or release did not take: nothing changed. Try again."""
+
+
+def start_checkout(piece: Piece) -> str:
+    """Open the Stripe Checkout that holds the Shopper's card for ``piece`` and return its URL.
+
+    Stripe's page asks for the card and the email, so nothing is asked first. Each press is its own
+    session (a random idempotency key), and a session that is never paid holds nothing.
+    """
+    from billing import stripe_utils
+
+    bought_path = reverse("sell_public:bought", args=[piece.uuid])
+    session = stripe_utils.create_checkout_session(
+        amount_cents=piece.price_cents,
+        product_name=f"{piece.title} by {piece.public_artist_names}",
+        # Stripe fills in {CHECKOUT_SESSION_ID}, so the return page knows which Checkout came back.
+        success_url=book_absolute_url(bought_path) + "?session_id={CHECKOUT_SESSION_ID}",
+        cancel_url=piece.public_url,
+        metadata={"kind": CHECKOUT_KIND, "piece_id": str(piece.pk)},
+        idempotency_key=f"piece-sale-{piece.pk}-{uuid.uuid4().hex}",
+        hold_only=True,
+    )
+    return session["url"]
+
+
+def _intent_after(action: str, payment_intent: str) -> dict[str, Any]:
+    """Capture or cancel (``action``) the hold; after a failed call, read the PaymentIntent back.
+
+    Raises:
+        SettleUnavailable: Stripe could not be reached either time.
+    """
+    from billing import stripe_utils
+
+    call = stripe_utils.capture_payment_intent if action == "capture" else stripe_utils.cancel_payment_intent
+    try:
+        return call(payment_intent_id=payment_intent)
+    except Exception:
+        logger.exception("Piece sale: could not %s PaymentIntent %s.", action, payment_intent)
+    try:
+        return stripe_utils.retrieve_payment_intent(payment_intent_id=payment_intent)
+    except Exception as exc:
+        raise SettleUnavailable(payment_intent) from exc
+
+
+def _charge_or_release(piece: Piece | None, payment_intent: str) -> dict[str, Any]:
+    """Charge the hold when a copy is left, else release it; the PaymentIntent as it then stands.
+
+    Raises:
+        SettleUnavailable: The charge or release did not take, or Stripe could not be reached.
+    """
+    if piece is None or piece.quantity == 0:
+        action, done = "cancel", "canceled"
+    else:
+        action, done = "capture", "succeeded"
+    intent = _intent_after(action, payment_intent)
+    if intent["status"] != done:
+        raise SettleUnavailable(payment_intent)
+    return intent
+
+
+def settle(piece_id: int, *, payment_intent: str, session_id: str) -> Outcome:
+    """Charge or release one completed piece Checkout, once, under the piece's row lock.
+
+    - A sale already on ``payment_intent``: :attr:`Outcome.BOUGHT`, nothing else happens.
+    - A hold with a copy left: charged, one :class:`~sell.models.Sale` recorded, one fewer left.
+    - A hold with none left, or no piece: released, never charged. :attr:`Outcome.JUST_SOLD`.
+    - Already released: :attr:`Outcome.JUST_SOLD`.
+    - Already charged with no sale (a charge whose commit was lost): recorded, never refunded.
+    - Anything else (not paid yet): :attr:`Outcome.PENDING`.
+
+    Stripe is called while the row is locked, as confirming an orientation hold does, so a second
+    Shopper for the last copy waits for the first and then finds none left.
+
+    Raises:
+        SettleUnavailable: Stripe could not be reached, or the charge or release did not take.
+    """
+    from billing import stripe_utils
+    from sell.models import Piece, Sale
+
+    with transaction.atomic():
+        piece = Piece.objects.select_for_update().filter(pk=piece_id).first()
+        if Sale.objects.filter(stripe_payment_intent_id=payment_intent).exists():
+            return Outcome.BOUGHT
+        try:
+            intent = stripe_utils.retrieve_payment_intent(payment_intent_id=payment_intent)
+        except Exception as exc:
+            raise SettleUnavailable(payment_intent) from exc
+        if intent["status"] == "requires_capture":
+            intent = _charge_or_release(piece, payment_intent)
+        if intent["status"] == "canceled":
+            return Outcome.JUST_SOLD
+        if intent["status"] != "succeeded":
+            return Outcome.PENDING
+        if piece is None:
+            logger.error(
+                "Piece sale: PaymentIntent %s was charged for piece %s, which is gone.", payment_intent, piece_id
+            )
+            raise SettleUnavailable(payment_intent)
+        if piece.quantity == 0:
+            logger.error(
+                "Piece sale: PaymentIntent %s was charged for piece %s with none left.", payment_intent, piece_id
+            )
+        Sale.record(piece, payment_intent=payment_intent, session_id=session_id, amount_cents=intent["amount_received"])
+    return Outcome.BOUGHT
+
+
+def settle_landed(piece: Piece, session_id: str) -> Outcome:
+    """The return page's settle: read the Checkout back from Stripe and :func:`settle` it.
+
+    A session that is not this piece's, or not complete yet, or a Stripe that cannot be reached,
+    reads :attr:`Outcome.PENDING`; the webhook settles it in its own time.
+    """
+    from billing import stripe_utils
+
+    if not session_id:
+        return Outcome.PENDING
+    try:
+        session = stripe_utils.retrieve_checkout_session(session_id=session_id)
+    except Exception:
+        logger.exception("Piece sale return page: could not read session %s.", session_id)
+        return Outcome.PENDING
+    metadata = session["metadata"]
+    if metadata.get("kind") != CHECKOUT_KIND or metadata.get("piece_id") != str(piece.pk):
+        logger.warning("Piece sale return page: session %s is not piece %s's.", session_id, piece.pk)
+        return Outcome.PENDING
+    if session["status"] != "complete" or not session["payment_intent"]:
+        return Outcome.PENDING
+    try:
+        return settle(piece.pk, payment_intent=session["payment_intent"], session_id=session["id"])
+    except SettleUnavailable:
+        logger.exception("Piece sale return page: could not settle session %s.", session_id)
+        return Outcome.PENDING

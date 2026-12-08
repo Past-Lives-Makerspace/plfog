@@ -38,10 +38,16 @@
       <p class="pl-piece__lead">This piece has sold.</p>
     </section>
     {% else %}
-    {# Part 3 has no buy control: Yes, buy it arrives with Checkout in part 4, behind the Piece sales switch. #}
+    {# Yes, buy it shows only while the Piece sales switch is on (#1484, part 4); its Checkout checks again. #}
     <section class="pl-piece__card" data-piece-check>
       <p class="pl-piece__lead">Is this the piece in front of you?</p>
       <div class="pl-piece__actions">
+        {% if can_buy %}
+        <form method="post" action="{% url 'sell_public:buy' piece.uuid %}" class="pl-piece__buy" hx-boost="false">
+          {% csrf_token %}
+          <button type="submit" class="pl-btn pl-btn--primary" data-piece-buy>Yes, buy it</button>
+        </form>
+        {% endif %}
         <a href="?wrong=1" class="pl-btn pl-btn--secondary" data-piece-not-it>No, this isn't it</a>
       </div>
       <p class="pl-piece__final">All sales are final.</p>

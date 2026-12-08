@@ -1,26 +1,34 @@
 """The public piece page a Shopper opens from a piece's QR label (#1484, part 3).
 
 ``/p/<uuid>/`` on the classes host, for anyone, with no account. The members host sends the same
-path there (``PUBLIC_ONLY_PATH_PREFIXES``), so a printed label keeps working for years. Part 3 has
-no buy control; part 4 adds Checkout behind the Piece sales switch.
+path there (``PUBLIC_ONLY_PATH_PREFIXES``), so a printed label keeps working for years. Part 4 adds
+**Yes, buy it**, its Checkout (behind the Piece sales switch) and the page the Shopper returns to.
 """
 
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING
 
-from django.shortcuts import render
-from django.views.decorators.http import require_safe
+from django.contrib import messages
+from django.shortcuts import redirect, render
+from django.views.decorators.http import require_POST, require_safe
 
+from sell import sales
 from sell.models import Piece
 
 if TYPE_CHECKING:
     from django.http import HttpRequest, HttpResponse
 
+logger = logging.getLogger(__name__)
+
 WRONG_PIECE_TEMPLATE = "sell/public/wrong_piece.html"
 
 #: Tells the public topbar no tab of its own is open, so Classes is not marked current.
 NAV = {"public_nav": "piece"}
+
+#: What the Shopper reads when Stripe could not open the payment page.
+CHECKOUT_FAILED = "We couldn't open the payment page just now. Try again in a minute."
 
 
 @require_safe
@@ -35,4 +43,39 @@ def piece_page(request: HttpRequest, token: str) -> HttpResponse:
     piece = Piece.objects.on_public_page(token)
     if piece is None:
         return render(request, WRONG_PIECE_TEMPLATE, NAV, status=404)
-    return render(request, "sell/public/piece.html", {"piece": piece, **NAV})
+    return render(request, "sell/public/piece.html", {"piece": piece, "can_buy": piece.open_for_checkout(), **NAV})
+
+
+@require_POST
+def buy(request: HttpRequest, token: str) -> HttpResponse:
+    """**Yes, buy it**: open the Stripe Checkout that holds the Shopper's card.
+
+    Refused with no session made unless :meth:`Piece.open_for_checkout`: a hidden piece or an unknown
+    address gets the wrong-piece help, and the switch off or none left goes back to the piece's page.
+    """
+    piece = Piece.objects.on_public_page(token)
+    if piece is None:
+        return render(request, WRONG_PIECE_TEMPLATE, NAV, status=404)
+    if not piece.open_for_checkout():
+        return redirect("sell_public:piece", token=piece.uuid)
+    try:
+        checkout_url = sales.start_checkout(piece)
+    except Exception:
+        logger.exception("Piece sale: Checkout failed to open for piece %s.", piece.pk)
+        messages.error(request, CHECKOUT_FAILED)
+        return redirect("sell_public:piece", token=piece.uuid)
+    return redirect(checkout_url)
+
+
+@require_safe
+def bought(request: HttpRequest, token: str) -> HttpResponse:
+    """Stripe's return page: settle the Checkout if the webhook has not, then say how it went.
+
+    Thank you when the Shopper's card was charged; "just sold" when the last copy went to someone
+    else and the hold was released; still confirming when Stripe has not answered yet.
+    """
+    piece = Piece.objects.on_return_page(token)
+    if piece is None:
+        return render(request, WRONG_PIECE_TEMPLATE, NAV, status=404)
+    outcome = sales.settle_landed(piece, request.GET.get("session_id", ""))
+    return render(request, "sell/public/bought.html", {"piece": piece, "outcome": outcome, **NAV})

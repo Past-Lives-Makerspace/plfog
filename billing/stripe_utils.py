@@ -257,11 +257,11 @@ def create_checkout_session(
     *,
     amount_cents: int,
     product_name: str,
-    customer_email: str,
     success_url: str,
     cancel_url: str,
     metadata: dict[str, str],
     idempotency_key: str,
+    customer_email: str | None = None,
     expires_at: int | None = None,
     hold_only: bool = False,
     hold_note: str = "",
@@ -280,7 +280,10 @@ def create_checkout_session(
     #1128): the PaymentIntent waits in ``requires_capture`` until :func:`capture_payment_intent`
     charges it or :func:`cancel_payment_intent` releases it, and Stripe releases it on its own
     after 7 days. ``hold_note`` is the line shown under the item and above the pay button
-    saying so. Orientations alone use it; every other checkout charges at once.
+    saying so. Orientations and piece sales (#1484) use it; every other checkout charges at once.
+
+    ``customer_email`` fills in the payer's email; ``None`` leaves it out, and Stripe's page asks
+    for it (a piece's Shopper, #1484). Every other caller passes one, so its session is unchanged.
 
     Returns dict with 'id' and 'url' (the hosted Checkout page).
     The idempotency_key is REQUIRED to prevent duplicate sessions on retry.
@@ -294,7 +297,6 @@ def create_checkout_session(
         product["description"] = hold_note
     params: SessionCreateParams = {
         "mode": "payment",
-        "customer_email": customer_email,
         "line_items": [
             {
                 "quantity": 1,
@@ -310,6 +312,8 @@ def create_checkout_session(
         "success_url": success_url,
         "cancel_url": cancel_url,
     }
+    if customer_email is not None:
+        params["customer_email"] = customer_email
     if hold_note:
         params["custom_text"] = {"submit": {"message": hold_note}}
     if expires_at is not None:
