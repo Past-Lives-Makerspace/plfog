@@ -12,6 +12,7 @@ from django.db.models.signals import post_save
 from django.test import Client
 from factory.django import mute_signals
 
+from billing import stripe_utils
 from billing.models import TabCharge
 from billing.webhook_handlers import (
     handle_charge_dispute_created,
@@ -24,6 +25,9 @@ from billing.webhook_handlers import (
 from membership.models import AdminCapability, Member
 from tests.billing.factories import TabChargeFactory, TabFactory
 from tests.membership.factories import MemberFactory
+
+#: The account every platform event is verified with (#1533); the view routes by it.
+_PLATFORM = stripe_utils.Account(key="platform", secret_key="sk_test_fake")
 
 pytestmark = pytest.mark.django_db
 
@@ -259,12 +263,12 @@ def describe_handle_charge_dispute_created():
 
 
 def describe_stripe_webhook_view():
-    @patch("billing.views.stripe_utils.construct_webhook_event")
+    @patch("billing.views.stripe_utils.verify_webhook_event")
     def it_returns_200_for_valid_event(mock_construct, client: Client):
         mock_event = MagicMock()
         mock_event.type = "charge.succeeded"
         mock_event.to_dict.return_value = {"type": "charge.succeeded", "data": {"object": {}}}
-        mock_construct.return_value = mock_event
+        mock_construct.return_value = (mock_event, _PLATFORM)
 
         response = client.post(
             "/billing/webhooks/stripe/",
@@ -275,7 +279,7 @@ def describe_stripe_webhook_view():
 
         assert response.status_code == 200
 
-    @patch("billing.views.stripe_utils.construct_webhook_event")
+    @patch("billing.views.stripe_utils.verify_webhook_event")
     def it_returns_400_on_invalid_signature(mock_construct, client: Client):
         mock_construct.side_effect = ValueError("Invalid signature")
 
@@ -288,7 +292,7 @@ def describe_stripe_webhook_view():
 
         assert response.status_code == 400
 
-    @patch("billing.views.stripe_utils.construct_webhook_event")
+    @patch("billing.views.stripe_utils.verify_webhook_event")
     def it_dispatches_to_handler(mock_construct, client: Client):
         tab = TabFactory(stripe_payment_method_id="pm_detach_test", payment_method_last4="4242")
         mock_event = MagicMock()
@@ -297,7 +301,7 @@ def describe_stripe_webhook_view():
             "type": "payment_method.detached",
             "data": {"object": {"id": "pm_detach_test"}},
         }
-        mock_construct.return_value = mock_event
+        mock_construct.return_value = (mock_event, _PLATFORM)
 
         response = client.post(
             "/billing/webhooks/stripe/",
@@ -310,12 +314,12 @@ def describe_stripe_webhook_view():
         tab.refresh_from_db()
         assert tab.stripe_payment_method_id == ""
 
-    @patch("billing.views.stripe_utils.construct_webhook_event")
+    @patch("billing.views.stripe_utils.verify_webhook_event")
     def it_returns_500_on_handler_error(mock_construct, client: Client):
         mock_event = MagicMock()
         mock_event.type = "setup_intent.succeeded"
         mock_event.to_dict.side_effect = Exception("Handler boom")
-        mock_construct.return_value = mock_event
+        mock_construct.return_value = (mock_event, _PLATFORM)
 
         response = client.post(
             "/billing/webhooks/stripe/",

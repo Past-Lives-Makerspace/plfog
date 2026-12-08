@@ -11,6 +11,7 @@ from billing.models import (
     PaymentRefund,
     Product,
     ProductRevenueSplit,
+    StripeAccount,
     Tab,
     TabCharge,
     TabEntry,
@@ -166,3 +167,17 @@ class LateCancellationFeeFactory(factory.django.DjangoModelFactory):
     )
     amount_cents = 1500
     status = LateCancellationFee.Status.UNPAID
+
+
+class StripeAccountFactory(factory.django.DjangoModelFactory):
+    """A guild's own linked Stripe account (#1533): live keys and the portal configuration plfog made on it."""
+
+    class Meta:
+        model = StripeAccount
+
+    guild = factory.SubFactory(GuildFactory)
+    stripe_account_id = factory.Sequence(lambda n: f"acct_guild{n}")
+    display_name = factory.LazyAttribute(lambda o: f"{o.guild.name} Studio")
+    secret_key = factory.Sequence(lambda n: f"sk_live_guild{n}")
+    webhook_secret = factory.Sequence(lambda n: f"whsec_guild{n}")
+    portal_configuration_id = factory.Sequence(lambda n: f"bpc_guild{n}")

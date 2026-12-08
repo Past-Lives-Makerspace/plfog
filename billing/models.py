@@ -8,7 +8,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 from django.conf import settings
-from django.core.exceptions import ValidationError
+from django.core.exceptions import ImproperlyConfigured, ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models, transaction
 from django.db.models import DecimalField, F, OuterRef, Q, Subquery, Sum, Value
@@ -21,7 +21,7 @@ from .fields import EncryptedCharField
 if TYPE_CHECKING:
     from django.contrib.auth.models import User
 
-    from billing.stripe_utils import ChargeSettlement
+    from billing.stripe_utils import Account, ChargeSettlement
     from core.models import ActivityLine, SiteActivity
     from membership.models import Equipment, EquipmentReservation, Guild, Member, OrientationBooking  # noqa: F401
 
@@ -3864,4 +3864,114 @@ class GiftCertificate(models.Model):
         Credit.objects.create(unit=Credit.Unit.DOLLARS, amount=-balance, certificate=self, kind=Credit.Kind.REDEEMED)
         return Credit.objects.create(
             unit=Credit.Unit.DOLLARS, amount=balance, member=member, certificate=self, kind=Credit.Kind.REDEEMED
+        )
+
+
+# ---------------------------------------------------------------------------
+# A guild's own Stripe account (#1533)
+# ---------------------------------------------------------------------------
+
+
+class StripeAccountQuerySet(models.QuerySet["StripeAccount"]):
+    """Guild Stripe account reads."""
+
+    def linked(self) -> StripeAccountQuerySet:
+        """Accounts still linked: not removed."""
+        return self.filter(removed_at__isnull=True)
+
+
+class LinkedStripeAccountManager(models.Manager["StripeAccount"]):
+    """``StripeAccount.objects``: linked accounts only. ``all_objects`` sees removed ones too."""
+
+    def get_queryset(self) -> StripeAccountQuerySet:
+        return StripeAccountQuerySet(self.model, using=self._db).linked()
+
+
+class StripeAccount(models.Model):
+    """A guild's own Stripe account, where its cubby rentals can be charged instead of Past Lives' (#1533).
+
+    One linked row per guild (``uq_stripeaccount_linked_guild``). Its secret key and webhook secret
+    are encrypted like the platform's, :meth:`account` is the credentials ``billing.stripe_utils``
+    talks to it with, and a :class:`membership.models.CubbyRental` on it keeps its FK for life, so
+    every Stripe call that rental makes goes here. Removing an account blanks its secrets and stamps
+    ``removed_at``; the row stays, so a rental that ended on it still says where its money went. Live
+    mode only: there is no test slot.
+    """
+
+    guild = models.ForeignKey(
+        "membership.Guild",
+        on_delete=models.PROTECT,
+        related_name="stripe_accounts",
+        help_text="The guild whose account this is.",
+    )
+    stripe_account_id = models.CharField(
+        max_length=64, help_text="The account Stripe answered for the key (acct_...), read when it was linked."
+    )
+    display_name = models.CharField(
+        max_length=255, blank=True, default="", help_text="The account's business name on Stripe, else its id."
+    )
+    secret_key = EncryptedCharField(
+        max_length=512,
+        blank=True,
+        default="",
+        help_text="LIVE-mode secret key (sk_live_...). Encrypted at rest; blank once the account is removed.",
+    )
+    webhook_secret = EncryptedCharField(
+        max_length=512,
+        blank=True,
+        default="",
+        help_text=(
+            "Signing secret of this account's webhook endpoint pointed at /billing/webhooks/stripe/. "
+            "Encrypted at rest; blank once the account is removed."
+        ),
+    )
+    portal_configuration_id = models.CharField(
+        max_length=64,
+        blank=True,
+        default="",
+        help_text=(
+            "The Billing Portal configuration (bpc_...) made on this account when it was linked, so a rental's "
+            "Manage Payment needs no dashboard step."
+        ),
+    )
+    created_at = models.DateTimeField(auto_now_add=True, help_text="When the account was linked.")
+    removed_at = models.DateTimeField(
+        null=True, blank=True, help_text="When an admin removed it; its secrets are blank from then on."
+    )
+
+    objects = LinkedStripeAccountManager()
+    all_objects = models.Manager()
+
+    class Meta:
+        ordering = ["-created_at", "-pk"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["guild"], condition=Q(removed_at__isnull=True), name="uq_stripeaccount_linked_guild"
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.guild.name}: {self.display_name or self.stripe_account_id}"
+
+    @property
+    def is_removed(self) -> bool:
+        """Whether an admin removed it, which blanked its secrets."""
+        return self.removed_at is not None
+
+    def account(self) -> Account:
+        """The credentials ``billing.stripe_utils`` talks to this account with.
+
+        Raises:
+            ImproperlyConfigured: The account was removed, so it has no key any more.
+        """
+        from billing.stripe_utils import Account
+
+        if self.is_removed or not self.secret_key:
+            raise ImproperlyConfigured(f"Stripe account {self.pk} was removed and has no key.")
+        return Account(
+            key=f"guild:{self.pk}",
+            secret_key=self.secret_key,
+            webhook_secret=self.webhook_secret,
+            portal_configuration_id=self.portal_configuration_id,
+            stripe_account_pk=self.pk,
         )

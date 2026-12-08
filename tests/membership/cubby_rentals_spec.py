@@ -28,7 +28,7 @@ from core.models import Notification
 from membership import cubby_rentals
 from membership.cubby_rentals import AmountError, CubbyRentalError, CubbyTakenError, CubbyUnavailableError
 from membership.models import Cubby, CubbyPayment, CubbyRental, Member
-from tests.billing.factories import TabFactory
+from tests.billing.factories import StripeAccountFactory, TabFactory
 from tests.membership.factories import (
     CubbyFactory,
     CubbyPaymentFactory,
@@ -399,7 +399,7 @@ def describe_start_rental():
                 "subscription": "",
             }
             assert cubby_rentals.start_rental(cubby, member, 2500) == _SESSION["url"]
-            mock_expire.assert_called_once_with(session_id="cs_old")
+            mock_expire.assert_called_once_with(session_id="cs_old", account=None)
             assert not CubbyRental.objects.filter(pk=old.pk).exists()
             assert CubbyRental.objects.get().amount_cents == 2500
 
@@ -481,7 +481,7 @@ def describe_settle_subscription():
         mock_sub.return_value = _snapshot(hold, default_payment_method="pm_checkout")
         cubby_rentals.settle_subscription(f"sub_{hold.pk}")
         mock_move.assert_called_once_with(
-            customer_id="cus_quillon", subscription_id=f"sub_{hold.pk}", payment_method_id="pm_checkout"
+            customer_id="cus_quillon", subscription_id=f"sub_{hold.pk}", payment_method_id="pm_checkout", account=None
         )
 
     @patch("billing.stripe_utils.move_subscription_card_to_customer")
@@ -551,7 +551,7 @@ def describe_settle_subscription():
         cubby_rentals.settle_subscription(rental.stripe_subscription_id)
         rental.refresh_from_db()
         assert rental.status == Status.PAST_DUE
-        mock_cancel.assert_called_once_with(subscription_id=rental.stripe_subscription_id)
+        mock_cancel.assert_called_once_with(subscription_id=rental.stripe_subscription_id, account=None)
 
     @patch("billing.stripe_utils.retrieve_subscription")
     def it_ends_the_rental_frees_the_cubby_and_tells_the_member_once(mock_sub):
@@ -613,10 +613,10 @@ def describe_settle_subscription():
 
             rental = CubbyRental.objects.get(pk=lost.pk)
             assert (rental.status, rental.start_date) == (Status.ENDED, None)
-            mock_cancel.assert_called_once_with(subscription_id=f"sub_{lost.pk}")
-            mock_pi.assert_called_once_with(invoice_id=f"in_{lost.pk}")
+            mock_cancel.assert_called_once_with(subscription_id=f"sub_{lost.pk}", account=None)
+            mock_pi.assert_called_once_with(invoice_id=f"in_{lost.pk}", account=None)
             mock_refund.assert_called_once_with(
-                payment_intent_id="pi_cub", idempotency_key=f"cubby-refund-in_{lost.pk}"
+                payment_intent_id="pi_cub", idempotency_key=f"cubby-refund-in_{lost.pk}", account=None
             )
             payment = CubbyPayment.objects.get(stripe_invoice_id=f"in_{lost.pk}")
             assert (payment.stripe_refund_id, payment.amount_cents, payment.payee) == ("re_cub", 2200, None)
@@ -672,7 +672,7 @@ def describe_settle_subscription():
             CubbyRental.objects.create(
                 pk=lost.pk, cubby=cubby, member=member, amount_cents=2200, status=Status.PENDING_PAYMENT
             )
-            assert cubby_rentals._recover_lost_hold(_snapshot(lost), lost.pk) == "exists"
+            assert cubby_rentals._recover_lost_hold(_snapshot(lost), lost.pk, None) == "exists"
 
     @patch("billing.stripe_utils.create_refund", return_value={"id": "re_late", "status": "succeeded", "amount": 2200})
     @patch("billing.stripe_utils.invoice_payment_intent", return_value="pi_late")
@@ -753,7 +753,7 @@ def describe_record_invoice_paid():
         existing = CubbyPaymentFactory(rental=rental, stripe_invoice_id=invoice["id"], stripe_refund_id="re_x")
         assert cubby_rentals.record_invoice_paid(invoice) == existing
         assert CubbyPayment.objects.get().stripe_refund_id == "re_x"
-        mock_sub.assert_called_once_with(subscription_id=rental.stripe_subscription_id)
+        mock_sub.assert_called_once_with(subscription_id=rental.stripe_subscription_id, account=None)
 
 
 def describe_record_payment_failed():
@@ -813,6 +813,7 @@ def describe_change_amount():
             item_id=rental.stripe_subscription_item_id,
             product_id=rental.stripe_product_id,
             amount_cents=2500,
+            account=None,
         )
         assert changed.amount_cents == 2500
         rental.refresh_from_db()
@@ -890,7 +891,7 @@ def describe_holds():
             mock_session.return_value = {"status": "open", "subscription": ""}
             assert cubby_rentals.release_hold_if_unpaid(hold) == "released"
             assert not CubbyRental.objects.exists()
-            mock_expire.assert_called_once_with(session_id="cs_cub_1")
+            mock_expire.assert_called_once_with(session_id="cs_cub_1", account=None)
 
         @patch("billing.stripe_utils.expire_checkout_session", side_effect=RuntimeError("already expired"))
         @patch("billing.stripe_utils.retrieve_checkout_session")
@@ -942,7 +943,7 @@ def describe_holds():
             two_hours_ago = timezone.now() - timedelta(hours=2, minutes=1)
             CubbyRental.objects.exclude(pk=fresh.pk).update(created_at=two_hours_ago)
 
-            def session(*, session_id: str) -> dict[str, Any]:
+            def session(*, session_id: str, account: Any = None) -> dict[str, Any]:
                 if session_id == "cs_down":
                     raise RuntimeError("down")
                 if session_id == "cs_paid":
@@ -957,7 +958,7 @@ def describe_holds():
             assert CubbyRental.objects.get(pk=old_paid.pk).status == Status.ACTIVE
             assert CubbyRental.objects.get(pk=old_unknown.pk).status == Status.PENDING_PAYMENT
             assert CubbyRental.objects.get(pk=fresh.pk).status == Status.PENDING_PAYMENT
-            mock_session.assert_any_call(session_id="cs_unpaid")
+            mock_session.assert_any_call(session_id="cs_unpaid", account=None)
             assert all(call.kwargs["session_id"] != "cs_fresh" for call in mock_session.call_args_list)
 
     def describe_release_expired_hold():
@@ -983,7 +984,7 @@ def describe_holds():
             mock_sub.return_value = _snapshot(hold)
             meta = {"kind": "cubby_rental", "rental_pk": str(hold.pk)}
             assert cubby_rentals.complete_checkout({"metadata": meta, "subscription": {"id": "sub_e"}}) == "settled"
-            mock_sub.assert_called_once_with(subscription_id="sub_e")
+            mock_sub.assert_called_once_with(subscription_id="sub_e", account=None)
 
 
 def describe_end_for_deleted_account():
@@ -1006,7 +1007,7 @@ def describe_end_for_deleted_account():
             rental.refresh_from_db()
             assert (rental.status, rental.end_date) == (Status.ENDED, timezone.localdate())
         assert not CubbyRental.objects.filter(pk=hold.pk).exists()
-        mock_expire.assert_called_once_with(session_id="cs_cub_1")
+        mock_expire.assert_called_once_with(session_id="cs_cub_1", account=None)
         assert CubbyRental.objects.get(pk=ended.pk).end_date is None
         assert mail.outbox == []
 
@@ -1052,7 +1053,7 @@ def describe_edges():
         CubbyRental.objects.filter(pk=lost.pk).delete()
         mock_sub.return_value = _snapshot(lost)
 
-        def made_meanwhile(snapshot: dict[str, Any], rental_pk: int) -> str:
+        def made_meanwhile(snapshot: dict[str, Any], rental_pk: int, account: Any) -> str:
             CubbyRental.objects.create(
                 pk=rental_pk, cubby=cubby, member=member, amount_cents=2200, status=Status.PENDING_PAYMENT
             )
@@ -1107,7 +1108,9 @@ def describe_a_refund_that_must_not_be_lost():
         with patch("billing.stripe_utils.create_refund", return_value=refund) as mock_refund:
             assert cubby_rentals.settle_subscription(f"sub_{lost.pk}") == "refunded"
             assert cubby_rentals.settle_subscription(f"sub_{lost.pk}") == "settled"
-        mock_refund.assert_called_once_with(payment_intent_id="pi_lost", idempotency_key=f"cubby-refund-in_{lost.pk}")
+        mock_refund.assert_called_once_with(
+            payment_intent_id="pi_lost", idempotency_key=f"cubby-refund-in_{lost.pk}", account=None
+        )
         assert mock_cancel.call_count == 1
         payment = CubbyPayment.objects.get()
         assert (payment.stripe_refund_id, payment.payee) == ("re_retry", None)
@@ -1129,7 +1132,9 @@ def describe_a_refund_that_must_not_be_lost():
             payment = cubby_rentals.record_invoice_paid(_invoice(lost))
         assert payment is not None
         assert (payment.stripe_refund_id, payment.payee, payment.amount_cents) == ("re_late", None, 2200)
-        mock_refund.assert_called_once_with(payment_intent_id="pi_late", idempotency_key=f"cubby-refund-in_{lost.pk}")
+        mock_refund.assert_called_once_with(
+            payment_intent_id="pi_late", idempotency_key=f"cubby-refund-in_{lost.pk}", account=None
+        )
         assert _subjects() == ["You've been refunded for B3"]
 
     @patch("billing.stripe_utils.create_refund", return_value={"id": "re_first", "status": "succeeded", "amount": 2200})
@@ -1214,3 +1219,194 @@ def describe_more_stripe_statuses():
         mock_sub.return_value = _snapshot(rental, status="unpaid")
         with pytest.raises(stripe.InvalidRequestError):
             cubby_rentals.settle_subscription(rental.stripe_subscription_id)
+
+
+# ── A guild's own Stripe account (#1533) ──────────────────────────────────────
+
+
+def _guild_account_rental(**kwargs: Any) -> tuple[CubbyRental, Any]:
+    """An Active rental billing on its guild's own account, with no plfog metadata on its subscription (linked)."""
+    cubby = _cubby("G1", payee=_member("payee_hazel"))
+    row = StripeAccountFactory(
+        guild=cubby.unit.guild, secret_key="sk_live_g", webhook_secret="whsec_g", portal_configuration_id="bpc_g"
+    )
+    rental = CubbyRentalFactory(
+        cubby=cubby,
+        member=_member(),
+        stripe_account=row,
+        stripe_subscription_id="sub_linked",
+        stripe_customer_id="cus_g",
+        **kwargs,
+    )
+    return rental, row
+
+
+def describe_a_rental_on_the_guilds_own_account():
+    def it_finds_its_rental_by_subscription_id_without_plfog_metadata():
+        rental, _row = _guild_account_rental()
+        assert cubby_rentals.rental_pk_for("sub_linked", None) == rental.pk
+        assert cubby_rentals.rental_pk_for("sub_linked", {}) == rental.pk
+        assert cubby_rentals.rental_pk_for("sub_nobody", {}) is None
+        assert cubby_rentals.rental_pk_for("sub_nobody", {"kind": "something_else"}) is None
+        assert cubby_rentals.rental_pk_for("sub_nobody", {"kind": "cubby_rental", "rental_pk": "42"}) == 42
+
+    @patch("billing.stripe_utils.move_subscription_card_to_customer")
+    @patch("billing.stripe_utils.retrieve_subscription")
+    def it_mirrors_the_subscription_from_the_guilds_account(mock_sub, mock_move):
+        rental, row = _guild_account_rental()
+        account = row.account()
+        mock_sub.return_value = _snapshot(
+            rental, metadata={}, unit_amount=1800, default_payment_method="pm_g", cancel_at_period_end=True
+        )
+        assert cubby_rentals.settle_subscription("sub_linked", account=account) == "settled"
+        rental.refresh_from_db()
+        assert (rental.amount_cents, rental.cancel_at_period_end, rental.stripe_account) == (1800, True, row)
+        mock_sub.assert_called_once_with(subscription_id="sub_linked", account=account)
+        mock_move.assert_called_once_with(
+            customer_id="cus_quillon", subscription_id="sub_linked", payment_method_id="pm_g", account=account
+        )
+
+    @patch("billing.stripe_utils.retrieve_subscription")
+    def it_refuses_to_mirror_onto_a_rental_on_another_account(mock_sub):
+        rental, row = _guild_account_rental()
+        mock_sub.return_value = _snapshot(rental, metadata={})
+        with pytest.raises(ValueError, match="lives on Stripe account"):
+            cubby_rentals.settle_subscription("sub_linked")  # verified by the platform's secret: no account
+        platform_rental = CubbyRentalFactory(cubby=_cubby("P1"))
+        mock_sub.return_value = _snapshot(platform_rental)
+        with pytest.raises(ValueError, match="lives on Stripe account"):
+            cubby_rentals.settle_subscription(platform_rental.stripe_subscription_id, account=row.account())
+        assert CubbyRental.objects.get(pk=rental.pk).amount_cents == 2200
+
+    @patch("billing.stripe_utils.invoice_payment_intent", return_value="pi_g")
+    @patch("billing.stripe_utils.retrieve_subscription")
+    def it_records_a_guild_account_invoice_with_no_payee_to_pay(mock_sub, mock_pi):
+        rental, row = _guild_account_rental()
+        account = row.account()
+        assert rental.cubby.unit.guild.cubby_payee_id is not None  # the guild picked a payee, who is owed nothing
+        mock_sub.return_value = _snapshot(rental, metadata={})
+        invoice = _invoice(rental)
+        invoice["parent"]["subscription_details"]["metadata"] = {}
+        payment = cubby_rentals.record_invoice_paid(invoice, account=account)
+        assert payment is not None
+        assert (payment.rental, payment.payee, payment.stripe_payment_intent_id, payment.amount_cents) == (
+            rental,
+            None,
+            "pi_g",
+            2200,
+        )
+        mock_pi.assert_called_once_with(invoice_id=invoice["id"], account=account)
+        dues = {"id": "in_dues", "parent": {"subscription_details": {"subscription": "sub_dues", "metadata": {}}}}
+        assert cubby_rentals.record_invoice_paid(dues, account=account) is None
+        assert cubby_rentals.record_invoice_paid({"id": "in_x", "parent": {}}, account=account) is None
+
+    @patch("billing.stripe_utils.retrieve_subscription")
+    def it_marks_a_linked_rental_past_due_from_its_invoice_alone(mock_sub):
+        rental, row = _guild_account_rental()
+        mock_sub.return_value = _snapshot(rental, metadata={}, status="past_due")
+        invoice = _invoice(rental, status="open")
+        invoice["parent"]["subscription_details"]["metadata"] = {}
+        cubby_rentals.record_payment_failed(invoice, account=row.account())
+        rental.refresh_from_db()
+        assert rental.status == Status.PAST_DUE
+        assert _subjects() == ["Your cubby payment didn't go through"]
+        cubby_rentals.record_payment_failed({"id": "in_x", "parent": {}}, account=row.account())
+        assert mock_sub.call_count == 1
+
+    @patch("billing.stripe_utils.update_subscription_amount")
+    def it_changes_the_amount_on_the_guilds_account(mock_update):
+        rental, row = _guild_account_rental()
+        cubby_rentals.change_amount(rental, 2500)
+        mock_update.assert_called_once_with(
+            subscription_id="sub_linked",
+            item_id=rental.stripe_subscription_item_id,
+            product_id=rental.stripe_product_id,
+            amount_cents=2500,
+            account=row.account(),
+        )
+
+    @patch("billing.stripe_utils.set_subscription_cancel_at_period_end")
+    def it_cancels_and_keeps_on_the_guilds_account(mock_set):
+        rental, row = _guild_account_rental()
+        cubby_rentals.set_cancelling(rental, cancel=True)
+        mock_set.assert_called_once_with(subscription_id="sub_linked", cancel=True, account=row.account())
+
+    @patch("billing.stripe_utils.create_payment_method_portal_session", return_value="https://portal.example/g")
+    def it_opens_the_billing_portal_on_the_guilds_account(mock_portal):
+        rental, row = _guild_account_rental()
+        assert cubby_rentals.portal_url(rental) == "https://portal.example/g"
+        kwargs = mock_portal.call_args.kwargs
+        assert (kwargs["customer_id"], kwargs["account"]) == ("cus_g", row.account())
+
+    @patch("billing.stripe_utils.cancel_subscription")
+    def it_ends_the_rental_on_the_guilds_account(mock_cancel):
+        rental, row = _guild_account_rental()
+        cubby_rentals.end_rental(rental, reason="The shelf is closing.")
+        mock_cancel.assert_called_once_with(
+            subscription_id="sub_linked", idempotency_key=f"cubby-end-{rental.pk}", account=row.account()
+        )
+
+    @patch("billing.stripe_utils.cancel_subscription")
+    def it_cancels_a_deleted_accounts_rental_on_the_guilds_account(mock_cancel):
+        rental, row = _guild_account_rental()
+        cubby_rentals.end_for_deleted_account(rental.member)
+        mock_cancel.assert_called_once_with(subscription_id="sub_linked", account=row.account())
+        assert CubbyRental.objects.get(pk=rental.pk).status == Status.ENDED
+
+    @patch("billing.stripe_utils.retrieve_subscription")
+    @patch("billing.stripe_utils.retrieve_checkout_session")
+    def it_asks_the_guilds_account_about_a_hold_and_settles_there(mock_session, mock_sub):
+        cubby = _cubby("H1")
+        row = StripeAccountFactory(guild=cubby.unit.guild)
+        hold = _hold(cubby, _member(), stripe_account=row, stripe_checkout_session_id="cs_g")
+        account = row.account()
+        mock_session.return_value = {"status": "complete", "subscription": f"sub_{hold.pk}"}
+        mock_sub.return_value = _snapshot(hold)
+        assert cubby_rentals.finish_checkout(hold.pk) == "active"
+        mock_session.assert_called_once_with(session_id="cs_g", account=account)
+        mock_sub.assert_called_once_with(subscription_id=f"sub_{hold.pk}", account=account)
+        assert CubbyRental.objects.get(pk=hold.pk).stripe_account == row
+
+    @patch("billing.stripe_utils.expire_checkout_session")
+    @patch("billing.stripe_utils.retrieve_checkout_session")
+    def it_releases_a_guild_account_hold_and_expires_its_checkout_there(mock_session, mock_expire):
+        cubby = _cubby("H2")
+        row = StripeAccountFactory(guild=cubby.unit.guild)
+        hold = _hold(cubby, _member(), stripe_account=row, stripe_checkout_session_id="cs_g2")
+        mock_session.return_value = {"status": "open", "subscription": "", "url": "https://checkout.example/g2"}
+        assert cubby_rentals.release_hold_if_unpaid(hold) == "released"
+        mock_session.assert_called_once_with(session_id="cs_g2", account=row.account())
+        mock_expire.assert_called_once_with(session_id="cs_g2", account=row.account())
+
+    @patch("billing.stripe_utils.retrieve_subscription")
+    def it_makes_a_lost_hold_again_on_the_account_the_subscription_lives_on(mock_sub):
+        cubby, member = _cubby("L1"), _member()
+        row = StripeAccountFactory(guild=cubby.unit.guild)
+        lost = _hold(cubby, member, stripe_account=row)
+        CubbyRental.objects.filter(pk=lost.pk).delete()
+        mock_sub.return_value = _snapshot(lost)
+        assert cubby_rentals.settle_subscription(f"sub_{lost.pk}", account=row.account()) == "recovered"
+        recovered = CubbyRental.objects.get(pk=lost.pk)
+        assert (recovered.stripe_account, recovered.status) == (row, Status.ACTIVE)
+
+    @patch("billing.stripe_utils.create_refund", return_value={"id": "re_g", "status": "succeeded", "amount": 2200})
+    @patch("billing.stripe_utils.invoice_payment_intent", return_value="pi_g")
+    @patch("billing.stripe_utils.cancel_subscription")
+    @patch("billing.stripe_utils.retrieve_subscription")
+    def it_cancels_and_refunds_on_the_guilds_account_when_someone_else_has_the_cubby(
+        mock_sub, mock_cancel, mock_pi, mock_refund
+    ):
+        cubby, member = _cubby("L2"), _member()
+        row = StripeAccountFactory(guild=cubby.unit.guild)
+        account = row.account()
+        lost = _hold(cubby, member, stripe_account=row)
+        CubbyRental.objects.filter(pk=lost.pk).delete()
+        CubbyRentalFactory(cubby=cubby)
+        mock_sub.return_value = _snapshot(lost)
+        assert cubby_rentals.settle_subscription(f"sub_{lost.pk}", account=account) == "refunded"
+        mock_cancel.assert_called_once_with(subscription_id=f"sub_{lost.pk}", account=account)
+        mock_pi.assert_called_once_with(invoice_id=f"in_{lost.pk}", account=account)
+        mock_refund.assert_called_once_with(
+            payment_intent_id="pi_g", idempotency_key=f"cubby-refund-in_{lost.pk}", account=account
+        )
+        assert CubbyPayment.objects.get().payee is None

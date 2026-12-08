@@ -354,7 +354,7 @@ def describe_your_cubby_buttons():
         other = _rental(CubbyRentalFactory().member)
         response = client.post(reverse("hub_cubby_rental_cancel", args=[other.pk]))
         assert response.status_code == 302
-        mock_set.assert_called_once_with(subscription_id=other.stripe_subscription_id, cancel=True)
+        mock_set.assert_called_once_with(subscription_id=other.stripe_subscription_id, cancel=True, account=None)
 
 
 def describe_the_tab_with_rentals():

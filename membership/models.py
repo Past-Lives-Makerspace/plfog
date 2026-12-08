@@ -26035,6 +26035,17 @@ class CubbyRental(models.Model):
     stripe_product_id = models.CharField(
         max_length=255, blank=True, default="", help_text="The Stripe product its price belongs to."
     )
+    stripe_account = models.ForeignKey(
+        "billing.StripeAccount",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="rentals",
+        help_text=(
+            "The guild's own Stripe account its subscription lives on (#1533), fixed for life; empty for Past "
+            "Lives' account. Every Stripe call the rental makes goes to this account."
+        ),
+    )
     airtable_record_id = models.CharField(
         max_length=20, blank=True, null=True, unique=True, help_text="Airtable record ID, for a later sync."
     )
@@ -26088,6 +26099,14 @@ class CubbyRental(models.Model):
     def is_comped(self) -> bool:
         """Whether guild staff gave it for free."""
         return self.source == self.Source.COMPED
+
+    @property
+    def on_guild_account(self) -> bool:
+        """Whether its subscription lives on the guild's own Stripe account (#1533) rather than Past Lives'.
+
+        Such a rental is never split: Past Lives takes no share, pays no payee and keeps no books on it.
+        """
+        return self.stripe_account_id is not None
 
     @property
     def amount_display(self) -> str:
@@ -26177,13 +26196,26 @@ class CubbyRental(models.Model):
         )
 
 
+class CubbyPaymentQuerySet(models.QuerySet["CubbyPayment"]):
+    """Payment reads."""
+
+    def on_past_lives_account(self) -> CubbyPaymentQuerySet:
+        """Payments Past Lives took: those of rentals on its own account (#1533), the ones its books and fee sync read.
+
+        A payment on a guild's own account went to the guild's bank, so it is never split, never
+        earns a payee a share and never has a Stripe fee of Past Lives' to read.
+        """
+        return self.filter(rental__stripe_account__isnull=True)
+
+
 class CubbyPayment(models.Model):
     """One paid invoice of a cubby rental (#978): the money, its month, and who is owed the guild's share.
 
     One row per Stripe invoice (``uq_cubbypayment_invoice``), so a re-delivered ``invoice.paid``
     records nothing twice. ``payee`` is the guild's cubby payee frozen when the payment landed;
     ``billing.payouts`` pays them the guild's share through a ``Payout`` (#979), and an empty payee
-    leaves the whole payment with Past Lives. A refunded payment never pays anyone.
+    leaves the whole payment with Past Lives. A refunded payment never pays anyone, and neither does
+    one on a guild's own Stripe account (#1533), whose payee is always empty.
     """
 
     rental = models.ForeignKey(
@@ -26212,6 +26244,8 @@ class CubbyPayment(models.Model):
         help_text="Who gets the guild's share of this payment, as the guild had it then. Empty keeps it with Past Lives.",
     )
     created_at = models.DateTimeField(auto_now_add=True, help_text="When plfog recorded it.")
+
+    objects = CubbyPaymentQuerySet.as_manager()
 
     class Meta:
         ordering = ["-paid_at", "-pk"]
