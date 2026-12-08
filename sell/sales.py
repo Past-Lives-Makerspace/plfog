@@ -28,14 +28,6 @@ logger = logging.getLogger(__name__)
 CHECKOUT_KIND = "piece_sale"
 
 
-class Outcome(StrEnum):
-    """What a settled Checkout came to, as the Shopper's return page tells it."""
-
-    BOUGHT = "bought"
-    JUST_SOLD = "just_sold"
-    PENDING = "pending"
-
-
 def past_lives_percent() -> int:
     """The whole percent of a sale, after Stripe's fee, that Past Lives keeps; the artists share the rest.
 
@@ -45,6 +37,14 @@ def past_lives_percent() -> int:
     from billing.models import BillingSettings
 
     return BillingSettings.load().piece_pl_percent
+
+
+class Outcome(StrEnum):
+    """What a settled Checkout came to, as the Shopper's return page tells it."""
+
+    BOUGHT = "bought"
+    JUST_SOLD = "just_sold"
+    PENDING = "pending"
 
 
 class SettleUnavailable(Exception):
