@@ -628,23 +628,12 @@ _GUIDANCE_LIST = (
         title="Member Wiki",
         url_name="hub_wiki_home",
         help_key="nav.wiki",
+        keywords=("pdf", "document", "file", "photo", "upload"),
         steps=(
             "Open Member Wiki in the sidebar.",
+            "Press Upload A File to put a PDF, a photo or a document on the wiki. The title fills in from the file name, you pick where it belongs, and it becomes a page of its own.",
             "Pages Waiting For You lists pages with their sections ready and nothing written yet. Tap one to start writing.",
             "In the editor, the Panel menu adds Info, Tip, Warning and Danger boxes. There are buttons for a checklist, a settings box and a divider too.",
-        ),
-    ),
-    Guidance(
-        key="wiki.upload",
-        audiences=("members",),
-        title="Upload A File",
-        url_name="hub_wiki_home",
-        target="wiki.upload",
-        keywords=("pdf", "document", "file", "photo"),
-        steps=(
-            "Open Member Wiki in the sidebar and press Upload A File. Your guild's wiki and its tab on the guild page have the button too.",
-            "Choose a PDF, a photo or a document. The title fills in from the file name, and you pick where it belongs.",
-            "Press Upload. The file becomes a page of its own, and members can read it there or open it.",
         ),
     ),
     Guidance(
