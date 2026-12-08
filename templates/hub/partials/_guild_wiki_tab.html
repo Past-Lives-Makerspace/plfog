@@ -1,5 +1,8 @@
 {% comment %}
 The guild page's Wiki tab: everything this guild knows, on the page members already open.
+Since #1531 also the body of /wiki/g/<slug>/, the guild's wiki inside the wiki, on the same
+context; there wiki_tab_guild is None for the space wide landing, so the scope is named
+through wiki_tab_scope_label and wiki_tab_scope_slug, never through wiki_tab_guild alone.
 
 A filtered view of the ONE global WikiPage store — there is no guild-local wiki and no page
 that lives "in" a tab. Every row is spec A's shared card partial with B's compact Verify
@@ -27,20 +30,24 @@ lost with it.{% endcomment %}
 {% if wiki_tab_has_pages %}
 <div class="pl-wp-tab__search">
     <form method="get" action="{{ wiki_tab_search_url }}">
-        <input type="hidden" name="guild" value="{{ wiki_tab_guild.slug }}">
+        <input type="hidden" name="guild" value="{{ wiki_tab_scope_slug }}">
         <div class="hub-form-group">
-            <label for="wiki-tab-q">Search the {{ wiki_tab_guild.name }} wiki</label>
+            <label for="wiki-tab-q">{% if wiki_tab_guild %}Search the {{ wiki_tab_guild.name }} wiki{% else %}Search the space wide pages{% endif %}</label>
             {% comment %}The placeholder must not repeat the label verbatim: a screen reader
             announces both, and an example teaches what this box actually accepts.{% endcomment %}
             <input type="search" id="wiki-tab-q" name="q" placeholder="A machine, a material, a step">
         </div>
         <div class="pl-wp-tab__scope">
             <button type="submit" class="pl-btn pl-btn--secondary pl-btn--sm">Search</button>
-            <span class="pl-wp-tab__scope-chip pl-wp-tab__scope-chip--active" aria-current="true">This guild</span>
+            <span class="pl-wp-tab__scope-chip pl-wp-tab__scope-chip--active" aria-current="true">{% if wiki_tab_guild %}This guild{% else %}Space wide{% endif %}</span>
             <button type="submit" name="scope" value="all" class="pl-wp-tab__scope-chip">Everything</button>
         </div>
     </form>
-    <a href="{{ wiki_tab_new_url }}" class="pl-btn pl-btn--primary pl-btn--sm">+ Start A Page</a>
+    <span class="pl-wp-tab__search-actions">
+        <a href="{{ wiki_tab_new_url }}" class="pl-btn pl-btn--primary pl-btn--sm">+ Start A Page</a>
+        {% comment %}The way from the guild page into the guild's own wiki landing (#1531). Blank on the landing itself, where it would point at the page it is on.{% endcomment %}
+        {% if wiki_tab_landing_url %}<a href="{{ wiki_tab_landing_url }}" class="pl-wp-tab__search-link">Browse the {{ wiki_tab_scope_label }} Wiki &rarr;</a>{% endif %}
+    </span>
 </div>
 {% endif %}
 
@@ -64,11 +71,12 @@ lost with it.{% endcomment %}
     {% else %}
     <div class="hub-card pl-wp-tab__empty">
         <p><strong>Nothing here yet.</strong></p>
-        <p class="hub-text-muted">Start the first page for {{ wiki_tab_guild.name }}, or ask someone to write one.</p>
+        <p class="hub-text-muted">Start the first page {% if wiki_tab_guild %}for {{ wiki_tab_guild.name }}{% else %}about the whole space{% endif %}, or ask someone to write one.</p>
         <div class="pl-wp-tab__empty-actions">
             <a href="{{ wiki_tab_new_url }}" class="pl-btn pl-btn--primary pl-btn--sm">+ Start A Page</a>
             {% if wiki_tab_can_verify %}<a href="{{ wiki_tab_wanted_url }}" class="pl-btn pl-btn--ghost pl-btn--sm">+ Add A Wanted Page</a>{% endif %}
         </div>
+        {% if wiki_tab_landing_url %}<a href="{{ wiki_tab_landing_url }}" class="pl-wp-tab__panel-more">Browse the {{ wiki_tab_scope_label }} Wiki &rarr;</a>{% endif %}
         <a href="{% url 'hub_wiki_home' %}" class="pl-wp-tab__panel-more">Browse the Whole Wiki &rarr;</a>
     </div>
     {% endif %}
@@ -126,7 +134,7 @@ lost with it.{% endcomment %}
     {% if wiki_tab_show_misses %}
     <div class="hub-card pl-wp-tab__misses">
         <h3 class="hub-detail-label pl-wp-tab__panel-title">Searches That Found Nothing</h3>
-        <p class="hub-text-muted">What members looked for in {{ wiki_tab_guild.name }} in the last 30 days and didn't find. This is your writing list.</p>
+        <p class="hub-text-muted">What members looked for {% if wiki_tab_guild %}in {{ wiki_tab_guild.name }}{% else %}across the whole wiki{% endif %} in the last 30 days and didn't find. This is your writing list.</p>
         {% for miss in wiki_tab_misses %}
         {% include "hub/partials/_wiki_miss_row.html" with miss=miss guild=wiki_tab_guild wanted_url=wiki_tab_wanted_url %}
         {% endfor %}
@@ -136,7 +144,7 @@ lost with it.{% endcomment %}
     {% if wiki_tab_show_wanted %}
     <div class="hub-card pl-wp-tab__wanted">
         <h3 class="hub-detail-label pl-wp-tab__panel-title">Wanted Pages</h3>
-        <p class="hub-text-muted">Pages this guild wants written. Claim one, or just start it.</p>
+        <p class="hub-text-muted">{% if wiki_tab_guild %}Pages this guild wants written.{% else %}Pages members want written.{% endif %} Claim one, or just start it.</p>
         {% comment %}Stays in the DOM even with no rows in it, whenever the failed-search
         panel above is rendering: that panel's "Add To Wanted" swaps the new row in here out
         of band, and an absent target means the lead files a request and watches nothing

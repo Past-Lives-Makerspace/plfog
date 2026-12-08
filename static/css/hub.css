@@ -10598,6 +10598,10 @@ p.pl-qr-discount__note[data-qr-discount-empty] {
     margin-bottom: 1rem;
 }
 .pl-wp-tab__search form { flex: 1; min-width: 16rem; max-width: none; }
+/* The search row's actions: + Start A Page and, on the guild page, the way into the guild's
+   own landing (#1531). One inline-flex so the link centres on the button beside it. */
+.pl-wp-tab__search-actions { display: inline-flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
+.pl-wp-tab__search-link { font-size: 0.85rem; }
 .pl-wp-tab__scope { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; margin-top: 0.5rem; }
 .pl-wp-tab__scope-chip {
     display: inline-flex;
@@ -10703,6 +10707,8 @@ p.pl-qr-discount__note[data-qr-discount-empty] {
 .pl-wp-tab__empty-actions,
 .pl-wp-tab__empty-scope { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; margin-top: 1rem; }
 .pl-wp-tab__empty-write { margin: 1rem 0 0; font-size: 0.9rem; }
+/* Two ways out of an empty tab side by side (the guild's landing, then the whole wiki, #1531). */
+.pl-wp-tab__empty .pl-wp-tab__panel-more + .pl-wp-tab__panel-more { margin-left: 1rem; }
 .pl-wp-tab__requested { margin: 0; font-size: 0.9rem; }
 
 /* Every in-flight one-tap control dims and stops taking taps, so a phone double tap cannot
@@ -10733,7 +10739,7 @@ p.pl-qr-discount__note[data-qr-discount-empty] {
        next to it — a solid yellow block the size of a card, which on a guild with no
        pages was the largest thing on the screen. */
     .pl-wp-tab__search { flex-direction: column; align-items: stretch; }
-    .pl-wp-tab__search > .pl-btn { align-self: flex-start; }
+    .pl-wp-tab__search-actions { align-self: flex-start; }
     /* Gloves, dust, bad light. .pl-btn--sm sets min-height:0 (about 27px), so every
        control on these surfaces is raised by CONTAINER ROOT rather than by action-row
        class. Enumerating the action rows missed the three controls that matter most: the
@@ -10764,6 +10770,22 @@ p.pl-qr-discount__note[data-qr-discount-empty] {
     .pl-wp-screen .pl-wp-tab__miss-onlist,
     .pl-wp-tab .pl-wp-tab__row-edit,
     .pl-wp-tab .pl-wp-tab__miss-onlist { display: inline-flex; align-items: center; min-height: 48px; }
+}
+
+/* ── Member wiki: a guild wiki's landing header (#1531) ─────────────────────────────
+   Namespace: pl-wp-guildhead__*. The header over /wiki/g/<slug>/: the guild's colour logo
+   (or the brand mark on the space wide landing), the title, the muted count line and the
+   actions. Tokens only; the logo's white edge comes from guild-logos.css as in the sidebar. */
+.pl-wp-guildhead { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin-bottom: 1.25rem; }
+.pl-wp-guildhead__id { display: flex; align-items: center; gap: 1rem; min-width: 0; }
+.pl-wp-guildhead__logo { width: 52px; height: 52px; flex: 0 0 auto; }
+.pl-wp-guildhead__title { margin: 0; }
+.pl-wp-guildhead__sub { margin: 0.25rem 0 0; font-size: 0.9rem; }
+.pl-wp-guildhead__actions { display: inline-flex; align-items: center; gap: 0.625rem; flex-wrap: wrap; }
+@media (max-width: 640px) {
+    .pl-wp-guildhead__logo { width: 40px; height: 40px; }
+    .pl-wp-guildhead__actions { width: 100%; }
+    .pl-wp-guildhead__actions .pl-btn { flex: 1; justify-content: center; }
 }
 
 /* Reviewer reassurance line above the class review decision radios. */

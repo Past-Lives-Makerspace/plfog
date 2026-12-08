@@ -24,7 +24,7 @@ cannot drift apart.
 
 <nav class="pl-wp-breadcrumbs" aria-label="Breadcrumb">
     <a href="{% url 'hub_wiki_home' %}">Wiki</a>
-    {% if page.guild %} / <a href="{% url 'hub_wiki_search' %}?guild={{ page.guild.slug|urlencode }}">{{ page.guild.name }}</a>{% endif %}
+    {% if page.guild %} / <a href="{% url 'hub_wiki_guild' page.guild.slug %}">{{ page.guild.name }}</a>{% endif %}
 </nav>
 
 <div id="wiki-confirm-cue">{% if show_confirm_cue %}{% include "hub/partials/_wiki_confirm_cue.html" %}{% endif %}</div>
