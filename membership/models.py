@@ -3686,8 +3686,9 @@ class Guild(HeroCropMixin, models.Model):
     def _staff_title_sort_key(staff: GuildStaffMembership) -> tuple[int, str]:
         """Order a staff row's title: presets first (role-declaration order), then custom titles alphabetically.
 
-        Shared by the title-ordering in :meth:`staff_by_member` so a person's badges read the same way the
-        :meth:`staff_by_role` headings do.
+        The one definition of a title's rank. :meth:`staff_by_member` orders a person's badges by it, so
+        they read the same way the :meth:`staff_by_role` headings do, and ranks the person by their highest
+        title with it (#1527).
         """
         role_order = {role.value: index for index, role in enumerate(GuildStaffMembership.Role)}
         if staff.role:
@@ -3697,22 +3698,27 @@ class Guild(HeroCropMixin, models.Model):
     def staff_by_member(self) -> list[tuple[Member, list[GuildStaffMembership]]]:
         """Each staff member once, with all their staff-title rows, for badge display.
 
-        Members are sorted by name (case-insensitive, matching :meth:`staff_by_role`). Within a member,
-        rows are ordered presets-first (role-declaration order) then custom titles alphabetically. Built
-        from a single ``select_related`` query, so iterating the result hits no extra queries.
+        Members read in role order (#1527): Co-Leads, Secretaries, Treasurers, Orientors, then custom titles
+        alphabetically, each person placed by their highest title through :meth:`_staff_title_sort_key`, and
+        two people of the same rank by legal name, case insensitive. Within a member, rows are ordered
+        presets-first (role-declaration order) then custom titles alphabetically. The guild lead is pinned by
+        the templates that read this, not here. Built from a single ``select_related`` query, so iterating
+        the result hits no extra queries.
         """
         members: dict[int, Member] = {}
         rows_by_member: dict[int, list[GuildStaffMembership]] = {}
         for staff in self.staff_memberships.select_related("member"):
             members[staff.member_id] = staff.member
             rows_by_member.setdefault(staff.member_id, []).append(staff)
-        ordered_ids = sorted(rows_by_member, key=lambda mid: (members[mid].full_legal_name or "").lower())
-        grouped: list[tuple[Member, list[GuildStaffMembership]]] = []
-        for member_id in ordered_ids:
-            rows = rows_by_member[member_id]
+        for rows in rows_by_member.values():
             rows.sort(key=self._staff_title_sort_key)
-            grouped.append((members[member_id], rows))
-        return grouped
+
+        def rank(member_id: int) -> tuple[tuple[int, str], str]:
+            # Rows are sorted, so the first one carries the member's highest title.
+            first_title = self._staff_title_sort_key(rows_by_member[member_id][0])
+            return (first_title, (members[member_id].full_legal_name or "").lower())
+
+        return [(members[member_id], rows_by_member[member_id]) for member_id in sorted(rows_by_member, key=rank)]
 
     def assign_lead(self, member: Member, *, changed_by: User) -> list[str]:
         """Set ``member`` as this guild's lead (``Guild.guild_lead``), replacing any current lead.
@@ -19269,8 +19275,9 @@ class EquipmentQuerySet(models.QuerySet["Equipment"]):
         """Prefetch each item's staff into ``staff_roster``, ordered by name, in one query (#615).
 
         The list the equipment page's Staff card and each reservation card's Staff line read.
-        Ordered like the guild page's Guild Staff card (:meth:`Guild.staff_by_member`): by legal
-        name, case insensitive. No hidden member filter, matching that card.
+        Ordered by legal name, case insensitive, on purpose; the guild page's Guild Staff card
+        (:meth:`Guild.staff_by_member`) orders by role since #1527. No hidden member filter, matching
+        that card.
         """
         roster = EquipmentStaffMembership.objects.select_related("member").order_by(
             Lower("member__full_legal_name"), "pk"

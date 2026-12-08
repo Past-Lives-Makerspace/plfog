@@ -139,13 +139,52 @@ def describe_Guild_staff_helpers():
             titles = [sm.display_title for sm in guild.staff_by_member()[0][1]]
             assert titles == ["Co-Lead", "Treasurer", "Glaze Technician", "Studio Technician"]
 
-        def it_sorts_members_by_name_case_insensitively():
+        def it_lists_members_in_role_order_whatever_their_names():
+            # Names run against the role order, so a name sort would reverse this list (#1527).
+            guild = GuildFactory()
+            co_lead = MemberFactory(full_legal_name="Zoe")
+            secretary = MemberFactory(full_legal_name="Yusuf")
+            treasurer = MemberFactory(full_legal_name="Xena")
+            orientor = MemberFactory(full_legal_name="Wren")
+            glaze = MemberFactory(full_legal_name="Vic")
+            studio = MemberFactory(full_legal_name="Amy")
+            GuildStaffMembershipFactory(guild=guild, member=studio, custom=True, custom_title="Studio Technician")
+            GuildStaffMembershipFactory(guild=guild, member=glaze, custom=True, custom_title="Glaze Technician")
+            GuildStaffMembershipFactory(guild=guild, member=orientor, role=Role.ORIENTER)
+            GuildStaffMembershipFactory(guild=guild, member=treasurer, role=Role.TREASURER)
+            GuildStaffMembershipFactory(guild=guild, member=secretary, role=Role.SECRETARY)
+            GuildStaffMembershipFactory(guild=guild, member=co_lead, role=Role.CO_LEAD)
+            ordered = [m.pk for m, _rows in guild.staff_by_member()]
+            assert ordered == [co_lead.pk, secretary.pk, treasurer.pk, orientor.pk, glaze.pk, studio.pk]
+
+        def it_breaks_a_tie_in_the_same_title_by_name_case_insensitively():
             guild = GuildFactory()
             zoe = MemberFactory(full_legal_name="zoe")
             amy = MemberFactory(full_legal_name="Amy")
-            GuildStaffMembershipFactory(guild=guild, member=zoe, role=Role.CO_LEAD)
-            GuildStaffMembershipFactory(guild=guild, member=amy, role=Role.SECRETARY)
-            assert [m.pk for m, _rows in guild.staff_by_member()] == [amy.pk, zoe.pk]
+            bea = MemberFactory(full_legal_name="bea")
+            GuildStaffMembershipFactory(guild=guild, member=zoe, role=Role.TREASURER)
+            GuildStaffMembershipFactory(guild=guild, member=amy, role=Role.TREASURER)
+            GuildStaffMembershipFactory(guild=guild, member=bea, role=Role.TREASURER)
+            assert [m.pk for m, _rows in guild.staff_by_member()] == [amy.pk, bea.pk, zoe.pk]
+
+        def it_places_a_member_by_their_highest_title_and_keeps_their_badge_order():
+            guild = GuildFactory()
+            # Zara's Secretary outranks her custom title; Yuki's Treasurer outranks his Orientor; Amy holds
+            # Orientor alone; Aaron holds only a custom title, so he reads after every preset role.
+            zara = MemberFactory(full_legal_name="Zara")
+            yuki = MemberFactory(full_legal_name="Yuki")
+            amy = MemberFactory(full_legal_name="Amy")
+            aaron = MemberFactory(full_legal_name="Aaron")
+            GuildStaffMembershipFactory(guild=guild, member=aaron, custom=True, custom_title="Glaze Technician")
+            GuildStaffMembershipFactory(guild=guild, member=amy, role=Role.ORIENTER)
+            GuildStaffMembershipFactory(guild=guild, member=yuki, role=Role.ORIENTER)
+            GuildStaffMembershipFactory(guild=guild, member=yuki, role=Role.TREASURER)
+            GuildStaffMembershipFactory(guild=guild, member=zara, custom=True, custom_title="Studio Technician")
+            GuildStaffMembershipFactory(guild=guild, member=zara, role=Role.SECRETARY)
+            grouped = guild.staff_by_member()
+            assert [m.pk for m, _rows in grouped] == [zara.pk, yuki.pk, amy.pk, aaron.pk]
+            assert [sm.display_title for sm in grouped[0][1]] == ["Secretary", "Studio Technician"]
+            assert [sm.display_title for sm in grouped[1][1]] == ["Treasurer", "Orientor"]
 
         def it_is_empty_with_no_staff():
             assert GuildFactory().staff_by_member() == []
