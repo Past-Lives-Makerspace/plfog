@@ -182,6 +182,8 @@ def describe_reconciliation_settings_form():
                 "reservation_pl_percent": "15",
                 "cubby_guild_percent": "85",
                 "cubby_pl_percent": "15",
+                "piece_artist_percent": "80",
+                "piece_pl_percent": "20",
             },
         )
         assert response.status_code == 302
@@ -208,6 +210,8 @@ def describe_reconciliation_settings_form():
                 "reservation_pl_percent": "15",
                 "cubby_guild_percent": "85",
                 "cubby_pl_percent": "15",
+                "piece_artist_percent": "80",
+                "piece_pl_percent": "20",
                 **reservation,
             }
 

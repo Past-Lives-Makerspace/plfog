@@ -2,7 +2,7 @@
 <div class="pl-card">
   <div class="pl-section-label">Reconciliation Splits</div>
   <p class="pl-text-muted" style="margin:0 0 1.25rem">
-    How each paid orientation, class, equipment reservation and cubby payment is divided among its recipients. These percentages also show,
+    How each paid orientation, class, equipment reservation, cubby payment and piece sale is divided among its recipients. These percentages also show,
     read-only, on each guild's Orientation settings. Each set must add up to 100%. A change affects future
     reconciliation reads only; already-taken snapshots keep their frozen percentages.
   </p>
@@ -73,6 +73,19 @@
       {% if reconciliation_settings_form.cubby_pl_percent.errors %}<div class="pl-form-errors">{{ reconciliation_settings_form.cubby_pl_percent.errors }}</div>{% endif %}
     </div>
     <p class="pl-text-muted pl-split-note" data-cubby-split-note>The guild's share is paid to the payee each guild picks on its Cubbies Pricing tab. With no payee picked, the whole payment stays with Past Lives.</p>
+
+    <div class="pl-section-label pl-section-label--spaced">Piece Sale Splits (= 100%)</div>
+    <div class="pl-form-row">
+      <label for="{{ reconciliation_settings_form.piece_artist_percent.id_for_label }}">Artists %</label>
+      {{ reconciliation_settings_form.piece_artist_percent }}
+      {% if reconciliation_settings_form.piece_artist_percent.errors %}<div class="pl-form-errors">{{ reconciliation_settings_form.piece_artist_percent.errors }}</div>{% endif %}
+    </div>
+    <div class="pl-form-row">
+      <label for="{{ reconciliation_settings_form.piece_pl_percent.id_for_label }}">Past Lives %</label>
+      {{ reconciliation_settings_form.piece_pl_percent }}
+      {% if reconciliation_settings_form.piece_pl_percent.errors %}<div class="pl-form-errors">{{ reconciliation_settings_form.piece_pl_percent.errors }}</div>{% endif %}
+    </div>
+    <p class="pl-text-muted pl-split-note" data-piece-split-note>Taken from what is left after Stripe's fee, so a sale never costs Past Lives the fee. Co-artists split the artists' part by the shares on the piece. Each sale keeps the percent it sold under.</p>
 
     <div class="pl-form-actions">
       <button type="submit" class="pl-btn pl-btn--primary">Save</button>

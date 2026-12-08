@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from decimal import ROUND_HALF_UP, Decimal
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
@@ -26,6 +27,39 @@ logger = logging.getLogger(__name__)
 
 #: The ``metadata["kind"]`` every piece Checkout carries; the webhook handler self-filters on it.
 CHECKOUT_KIND = "piece_sale"
+
+#: Stripe's standard card rate in the US: 2.9% of the charge plus 30 cents. Only an estimate of a
+#: sale's fee; the fee Stripe actually charged is recorded after the sale.
+STRIPE_CARD_PERCENT = Decimal("2.9")
+STRIPE_CARD_FIXED_CENTS = 30
+
+
+def estimated_fee_cents(price_cents: int) -> int:
+    """About what Stripe takes from a card charge of ``price_cents``, at the standard card rate."""
+    percent = (Decimal(price_cents) * STRIPE_CARD_PERCENT / 100).quantize(Decimal(1), rounding=ROUND_HALF_UP)
+    return int(percent) + STRIPE_CARD_FIXED_CENTS
+
+
+def estimated_share_cents(price_cents: int, share_percent: int) -> int:
+    """About what one artist with ``share_percent`` of the artists' portion gets from a sale at ``price_cents``.
+
+    The price, less :func:`estimated_fee_cents`, less :func:`past_lives_percent`, times the share,
+    rounded to the cent. A piece costs at least $1, so the fee never takes the whole price.
+    """
+    net = price_cents - estimated_fee_cents(price_cents)
+    artists = Decimal(net) * (100 - past_lives_percent()) / 100
+    return int((artists * share_percent / 100).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+
+
+def past_lives_percent() -> int:
+    """The whole percent of a sale, after Stripe's fee, that Past Lives keeps; the artists share the rest.
+
+    The Billing Settings value (#1484, part 6), the percent the next sale freezes. A sale already
+    made keeps its own, ``Sale.past_lives_percent``, which its split reads.
+    """
+    from billing.models import BillingSettings
+
+    return BillingSettings.load().piece_pl_percent
 
 
 class Outcome(StrEnum):

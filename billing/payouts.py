@@ -1,4 +1,5 @@
-"""Instructor, orientor, equipment manager and cubby payee payouts through Stripe Connect Express (#662, #749, #979).
+"""Instructor, orientor, equipment manager, cubby payee and artist payouts through Stripe Connect Express
+(#662, #749, #979, #1484).
 
 Setup (part 1): who is a payee, which state their Payouts tab shows, and whether a nudge
 points them at it. Sending (part 2): every paid registration, orientation booking,
@@ -7,6 +8,12 @@ instructor, the orientor, the item's picked manager, ``Equipment.payee``, or the
 the cubby payment, ``CubbyPayment.payee``); ``run_payouts`` turns each one into a ``Payout`` row
 when it falls due and sends it through Stripe or records it as owed at month end. A cubby
 payment with no payee, or a refunded one, earns nobody anything.
+
+A piece sale (#1484, part 6) earns each of its artists their part of the sale's net, the price less
+the fee Stripe actually charged (``sell.Sale.split``). Until the fee sync has read that fee the
+split is pending: the sale is no ``Earning`` yet, so nothing is recorded, sent or frozen for it,
+Reconciliation reads it as Not yet due (``LineState.FEE_PENDING``), and a week of waiting alerts
+the Webmasters (``alert_fee_waits``). Its due date is 48 hours after payment and never moves.
 
 ``BillingSettings.connect_enabled`` is the one switch; while it is off nothing here shows and
 nothing is sent. No charge path reads that switch.
@@ -55,15 +62,17 @@ def payouts_on() -> bool:
 
 def has_earning(member: Member) -> bool:
     """True when anyone has paid for a class ``member`` teaches, an orientation they ran, a reservation they're paid for,
-    or a cubby whose guild share is theirs (#979)."""
+    or a cubby whose guild share is theirs (#979), or a piece they are an artist on has sold (#1484)."""
     from classes.models import Registration
     from membership.models import OrientationBooking
+    from sell.models import Sale
 
     return (
         Registration.objects.without_demo_money().filter(_class_payee_is(member), amount_paid_cents__gt=0).exists()
         or OrientationBooking.objects.filter(oriented_by=member, amount_paid_cents__gt=0).exists()
         or _reservations().filter(_reservation_payee_is(member)).exists()
         or _cubby_payments().filter(payee=member).exists()
+        or Sale.objects.filter(artist_shares__member=member).exists()
     )
 
 
@@ -160,8 +169,8 @@ def reservation_nudge_items(member: Member) -> list[str]:
 class Earning:
     """One producer's share of one payment, with the facts that decide when and how it is paid."""
 
-    kind: str  # "class" | "orientation" | "reservation" | "cubby", the reconciliation source_kind
-    source: Any  # the Registration, OrientationBooking, EquipmentReservation or CubbyPayment
+    kind: str  # "class" | "orientation" | "reservation" | "cubby" | "piece", the reconciliation source_kind
+    source: Any  # the Registration, OrientationBooking, EquipmentReservation, CubbyPayment or sell.Sale
     payee: Member
     item: str
     payer: str
@@ -188,10 +197,10 @@ class Earning:
     def payout(self) -> Payout | None:
         """The ledger row once the share fell due and the send job saw it.
 
-        A registration has one row per instructor (#780): this payee's, from the rows
-        ``class_line_prefetches`` loaded.
+        A registration has one row per instructor (#780), and a piece sale one per artist (#1484):
+        this payee's, from the rows ``class_line_prefetches`` or ``_sales`` loaded.
         """
-        if self.kind == "class":
+        if self.kind in _MANY_PAYEE_KINDS:
             return next((row for row in self.source.payouts.all() if row.payee_id == self.payee.pk), None)
         try:
             return self.source.payout
@@ -208,6 +217,10 @@ class Earning:
         """True for a class signup the old class site took (#1003): its money is in the old Stripe account,
         so plfog owes nobody a share of it. ``source`` comes from ``_registrations``, which annotates it."""
         return self.kind == "class" and self.source.is_pre_cms
+
+
+#: The earning kinds whose payment pays several payees, each with their own ``Payout`` row.
+_MANY_PAYEE_KINDS = ("class", "piece")
 
 
 def goes_through_stripe(earning: Earning, account: PayoutAccount | None, payouts_since: datetime | None) -> bool:
@@ -317,6 +330,26 @@ def _cubby_payments() -> QuerySet[Any]:
     )
 
 
+def _sales() -> QuerySet[Any]:
+    """Piece sales whose Stripe fee is recorded (#1484, part 6), with what their split and payouts read.
+
+    A sale still waiting on its fee is left out: its net, so every artist's share, is not known
+    yet, so it earns nothing until the fee sync reads the fee.
+    """
+    from django.db.models import Prefetch
+
+    from sell.models import Sale, SaleArtist
+
+    return (
+        Sale.objects.fee_recorded()
+        .select_related("piece")
+        .prefetch_related(
+            Prefetch("artist_shares", queryset=SaleArtist.objects.select_related("member").order_by("pk")),
+            Prefetch("payouts", queryset=Payout.objects.select_related("counted_owed_in")),
+        )
+    )
+
+
 def _reservation_payee_is(member: Member) -> Any:
     """``share_payee`` as a query: the payee a ``Payout`` fixed, else the item's current pick."""
     from django.db.models import Q
@@ -340,9 +373,11 @@ def _earnings(
     bookings: Iterable[Any],
     reservations: Iterable[Any] = (),
     cubby_payments: Iterable[Any] = (),
+    sales: Iterable[Any] = (),
 ) -> list[Earning]:
     """Earnings with a positive share, built in a fixed number of queries. A class pays each of its instructors
-    an even part (#780), so a registration is an earning per instructor."""
+    an even part (#780), so a registration is an earning per instructor; a piece sale is one per artist (#1484),
+    and ``sales`` come from ``_sales``, which carries each one's fee."""
     from billing.reconciliation import ShareSource, class_payees
 
     shares = ShareSource()
@@ -409,6 +444,24 @@ def _earnings(
                 detail=f"{cubby.unit.guild.name}, {payment.rental.member.short_name}",
             )
         )
+    for sale in sales:
+        split = sale.split(sale.stripe_fee_cents)
+        several = len(split.artists) > 1
+        for row, cents in split.artists:
+            earnings.append(
+                Earning(
+                    kind="piece",
+                    source=sale,
+                    payee=row.member,
+                    item=sale.piece.title,
+                    payer="Shopper",
+                    # Nothing is taught: the share falls due 48 hours after the Shopper paid.
+                    taught_at=sale.sold_at,
+                    paid_at=sale.sold_at,
+                    share_cents=cents,
+                    detail=f"Piece sale, your {row.share_percent}% share" if several else "Piece sale",
+                )
+            )
     # A share already sent stays listed by what was sent, even once a refund (taken back or
     # covered by Past Lives) brings its current share to zero.
     return [
@@ -441,6 +494,7 @@ class PayoutRun:
     sent: int = 0
     failed: int = 0
     gave_up: int = 0
+    fee_alerts: int = 0
 
 
 def run_payouts(now: datetime | None = None) -> PayoutRun:
@@ -462,6 +516,7 @@ def run_payouts(now: datetime | None = None) -> PayoutRun:
         take_back(refund_pk, now)
     for pk in list(_not_pre_cms(Payout.objects.stale(now).in_current_mode()).values_list("pk", flat=True)):
         _give_up_stale(pk, now, run)
+    run.fee_alerts = alert_fee_waits(now)
     since = _payouts_since()
     if since is None:
         return run
@@ -481,6 +536,9 @@ def run_payouts(now: datetime | None = None) -> PayoutRun:
         .annotate(due_base=Greatest("starts_at", "created_at"))
         .filter(**window),
         _cubby_payments().filter(payout__isnull=True).annotate(due_base=F("paid_at")).filter(**window),
+        # A piece sale only once its fee is recorded (``_sales``): a due share waiting on its fee goes on
+        # the first run after the fee sync reads it.
+        _sales().filter(payouts__isnull=True).annotate(due_base=F("sold_at")).filter(**window),
     )
     snapshots = list(ReconciliationSnapshot.objects.values_list("period_start", "period_end"))
     accounts = _accounts(due)
@@ -508,7 +566,8 @@ def refresh_unsent_due_dates(now: datetime) -> int:
     a class not yet held). The rule is ``Earning.due_at``'s. Only a row whose recorded date is
     still ahead of ``now`` and that Stripe never tried moves: once due, an attempt a crash rolled
     back may have landed, and only the stale path looks that up before anything else is sent.
-    Returns how many rows moved. A fixed number of queries.
+    Returns how many rows moved. A fixed number of queries. A piece sale's share falls due 48 hours
+    after payment, which never moves, so its rows are not read here.
     """
 
     def waiting(relation: str) -> dict[str, Any]:
@@ -547,6 +606,28 @@ def refresh_unsent_due_dates(now: datetime) -> int:
     return len(payouts)
 
 
+def alert_fee_waits(now: datetime) -> int:
+    """Tell the Webmasters, once per sale, about each piece sale still waiting on its Stripe fee a week after
+    payment (#1484, part 6). Returns how many sales were newly alerted.
+
+    Until the fee is read no artist is paid, so a fee the daily sync cannot read (a payment
+    neither Stripe account holds, or a sync that keeps failing) would hold their money with
+    nobody told. Each sale is locked and stamped ``fee_wait_alerted_at`` as its alert is queued, so a
+    rerun or an overlapping run alerts it once; the alert itself goes on the durable task queue.
+    """
+    from billing.notifications import alert_piece_fee_waiting
+    from core.tasks import enqueue_on_commit
+    from sell.models import Sale
+
+    with transaction.atomic():
+        # Locked and stamped together: an overlapping run skips these rows, then finds them stamped.
+        pks = list(Sale.objects.fee_wait_to_alert(now).select_for_update(skip_locked=True).values_list("pk", flat=True))
+        Sale.objects.filter(pk__in=pks).update(fee_wait_alerted_at=now)
+        for pk in pks:
+            enqueue_on_commit(alert_piece_fee_waiting, pk)
+    return len(pks)
+
+
 def in_snapshot(when: datetime, snapshots: list[tuple[Any, Any]]) -> bool:
     """True when ``when``'s local date falls in a snapshotted period: the test ``_send_one`` uses too."""
     day = timezone.localdate(when)
@@ -559,6 +640,7 @@ _SOURCE_FIELDS = {
     "orientation": "orientation_booking",
     "reservation": "reservation",
     "cubby": "cubby_payment",
+    "piece": "sale",
 }
 
 
@@ -597,8 +679,8 @@ def _record(
     Stripe side carries it, so a later rejection is flagged against that snapshot.
     """
     lookup: dict[str, Any] = {_SOURCE_FIELDS[earning.kind]: earning.source}
-    if earning.kind == "class":
-        lookup["payee"] = earning.payee  # a row per instructor (#780)
+    if earning.kind in _MANY_PAYEE_KINDS:
+        lookup["payee"] = earning.payee  # a row per instructor (#780) or per artist (#1484)
     payout, created = Payout.objects.get_or_create(**lookup, defaults=_row_fields(earning, account, since, counted_in))
     if created:
         _invite_if_unconnected(payout, account)
@@ -650,6 +732,7 @@ def _send_one(pk: int, now: datetime, snapshots: list[tuple[Any, Any]], run: Pay
                 "orientation_booking__orientation_type",
                 "reservation__equipment",
                 "cubby_payment",
+                "sale",
                 "payee",
             )
             .filter(pk=pk)
@@ -700,6 +783,31 @@ def _give_up_stale(pk: int, now: datetime, run: PayoutRun) -> None:
             payout.alert_unsendable()
 
 
+def _current_earnings(payout: Payout) -> list[Earning] | None:
+    """``payout``'s share as the split reads it now: its earning, or none when nothing is left to pay.
+
+    None for a piece sale whose Stripe fee is not read yet (#1484): its share is not known, so it waits.
+    """
+    if payout.registration_id is not None:
+        # This instructor's part only (#780): the registration is an earning per instructor.
+        return [
+            earning
+            for earning in _earnings(_registrations().filter(pk=payout.registration_id), [])
+            if earning.payee.pk == payout.payee_id
+        ]
+    if payout.reservation_id is not None:
+        return _earnings([], [], _reservations().filter(pk=payout.reservation_id))
+    if payout.cubby_payment_id is not None:
+        # A refund since it was recorded leaves no earning: nothing is due (#979).
+        return _earnings([], [], (), _cubby_payments().filter(pk=payout.cubby_payment_id))
+    if payout.sale_id is not None:
+        sales = list(_sales().filter(pk=payout.sale_id))
+        if not sales:
+            return None
+        return [earning for earning in _earnings([], [], (), (), sales) if earning.payee.pk == payout.payee_id]
+    return _earnings([], _bookings().filter(pk=payout.orientation_booking_id))
+
+
 def _refresh_amount(payout: Payout) -> bool:
     """Before an attempt under a new key, re-read the share: a refund since it was recorded lowers it.
 
@@ -722,20 +830,9 @@ def _refresh_amount(payout: Payout) -> bool:
             payout.status = Payout.Status.NOTHING_DUE
             payout.save(update_fields=["status"])
             return False
-    if payout.registration_id is not None:
-        # This instructor's part only (#780): the registration is an earning per instructor.
-        earnings = [
-            earning
-            for earning in _earnings(_registrations().filter(pk=payout.registration_id), [])
-            if earning.payee.pk == payout.payee_id
-        ]
-    elif payout.reservation_id is not None:
-        earnings = _earnings([], [], _reservations().filter(pk=payout.reservation_id))
-    elif payout.cubby_payment_id is not None:
-        # A refund since it was recorded leaves no earning: nothing is due (#979).
-        earnings = _earnings([], [], (), _cubby_payments().filter(pk=payout.cubby_payment_id))
-    else:
-        earnings = _earnings([], _bookings().filter(pk=payout.orientation_booking_id))
+    earnings = _current_earnings(payout)
+    if earnings is None:
+        return False  # a piece sale whose fee is not read yet: the share waits for it, and nothing is sent (#1484)
     share = earnings[0].share_cents if earnings else 0
     if share <= 0:
         payout.status = Payout.Status.NOTHING_DUE
@@ -765,6 +862,9 @@ def freeze_split(snapshot: ReconciliationSnapshot, window: Any) -> None:
         _bookings().filter(OrientationBooking.money_between_q(window.start_dt, window.end_dt)),
         _reservations().filter(created_at__gte=window.start_dt, created_at__lt=window.end_dt),
         _cubby_payments().filter(paid_at__gte=window.start_dt, paid_at__lt=window.end_dt),
+        # A piece sale still waiting on its fee gets no row: the snapshot counts its artists' share as
+        # Not yet due, and the payouts run records it once the fee is read (#1484).
+        _sales().filter(sold_at__gte=window.start_dt, sold_at__lt=window.end_dt),
     )
     earlier = [earning for earning in _fell_due_in(window) if window.start_dt <= earning.due_at < window.end_dt]
     accounts = _accounts([*paid_in, *earlier])
@@ -812,6 +912,13 @@ def _fell_due_in(window: Any) -> list[Earning]:
         .filter(due),
         # Nothing is taught: a cubby share falls due 48 hours after payment (#979).
         _cubby_payments().filter(paid_at__lt=window.start_dt).annotate(due_base=F("paid_at")).filter(due),
+        # Nor is a piece sold (#1484); a sale has a row per artist, like a registration.
+        unique_rows(
+            _sales()
+            .filter(sold_at__lt=window.start_dt)
+            .annotate(due_base=F("sold_at"))
+            .filter(fell_due_between(window.start_dt, window.end_dt, "payouts"))
+        ),
     )
 
 
@@ -857,6 +964,10 @@ def mark_counted_owed(snapshot: ReconciliationSnapshot, result: ReconciliationRe
 # ---------------------------------------------------------------------------
 
 
+#: Earning kinds the Payouts tab shows one row per payment for, under the earning's own sub line.
+_OWN_ROW_KINDS = ("reservation", "cubby", "piece")
+
+
 @dataclass
 class EarningRow:
     """One line of the Payouts tab: earnings for the same thing, taught the same day, in the same state."""
@@ -875,8 +986,8 @@ class EarningRow:
     @property
     def detail(self) -> str:
         """ "3 students" for a class; the member's name for a single orientation; "2 hours, Jane D." for a
-        reservation; "Ceramics Guild, Jane D." for a cubby payment."""
-        if self.kind in ("reservation", "cubby"):
+        reservation; "Ceramics Guild, Jane D." for a cubby payment; "Piece sale" for a piece sale."""
+        if self.kind in _OWN_ROW_KINDS:
             return self.note
         if self.kind == "orientation" and self.count == 1:
             return self.payers[0]
@@ -942,8 +1053,8 @@ def _earning_lines(
 def payee_earnings(member: Member, now: datetime | None = None) -> EarningsList:
     """What ``member`` earned: taught in the last 60 days or still to come, each earning in one row.
 
-    A class's registrations taught the same day share a row; each reservation and each cubby payment
-    is its own row.
+    A class's registrations taught the same day share a row; each reservation, cubby payment and
+    piece sale is its own row. A piece sale shows once its Stripe fee is read (#1484).
     """
     now = now or timezone.now()
     floor = now - EARNINGS_LOOKBACK
@@ -955,6 +1066,7 @@ def payee_earnings(member: Member, now: datetime | None = None) -> EarningsList:
         _bookings().filter(oriented_by=member, slot__starts_at__gte=floor),
         _reservations().filter(_reservation_payee_is(member), starts_at__gte=floor),
         _cubby_payments().filter(payee=member, paid_at__gte=floor),
+        _sales().filter(artist_shares__member=member, sold_at__gte=floor),
     )
     account = PayoutAccount.for_member(member)
     since = _payouts_since()
@@ -963,11 +1075,11 @@ def payee_earnings(member: Member, now: datetime | None = None) -> EarningsList:
     this_month = timezone.localtime(now).strftime("%Y-%m")
     for earning in earnings:
         if earning.payee.pk != member.pk:
-            continue  # a co-instructor's part of the same registration (#780)
+            continue  # a co-instructor's part of the same registration (#780), or a co-artist's of a sale
         payout = earning.payout
         taught_on = timezone.localtime(earning.taught_at).date()
         for state, label, badge, amount in _earning_lines(earning, payout, account, since):
-            own = earning.source.pk if earning.kind in ("reservation", "cubby") else None
+            own = earning.source.pk if earning.kind in _OWN_ROW_KINDS else None
             key = (earning.kind, earning.item, taught_on, state, label, own)
             row = rows.setdefault(
                 key,
@@ -1030,6 +1142,7 @@ class LineState(models.TextChoices):
     PAID_BY_HAND = "paid_by_hand", "Paid by hand"
     NOT_DUE = "not_due", "Not yet due"
     STRIPE_NOT_DUE = "stripe_not_due", "Not yet due, Stripe sends it"
+    FEE_PENDING = "fee_pending", "Not yet due, waiting on Stripe's fee"
     DUE_LATER = "due_later", "Owed after these dates"
     PRE_CMS = "pre_cms", "Not owed"
 
@@ -1056,6 +1169,9 @@ class LinePayout:
     - PAID_BY_HAND: an OWED share the treasurer marked paid by hand (#1249, ``paid_by_hand_at``).
       It counts in Paid by hand, in the window whose Owed now it left (``paid_in``).
     - NOT_DUE: paid by hand, and ``due_at`` is still ahead, or None for a class with no sessions.
+    - FEE_PENDING: a piece sale's artist share while Stripe's fee is not read yet (#1484): the split
+      is pending, nothing is recorded or sent, and it counts in Not yet due. ``due_at`` is 48 hours
+      after payment, the earliest it can go.
     - PRE_CMS: a share of an old class site signup (#1003). That money is in the old Stripe
       account, so it counts in no column, is never sent and is never marked paid by hand.
     - DUE_LATER: an OWED share seen in a Reconciliation window ``owed_at`` is not in. It counts
@@ -1087,7 +1203,7 @@ class LinePayout:
     @property
     def not_due(self) -> bool:
         """True when the share counts in Not yet due, whoever pays it once due."""
-        return self.state in (LineState.NOT_DUE, LineState.STRIPE_NOT_DUE)
+        return self.state in (LineState.NOT_DUE, LineState.STRIPE_NOT_DUE, LineState.FEE_PENDING)
 
     @property
     def retrying(self) -> bool:
@@ -1163,6 +1279,7 @@ _LINE_TONES = {
     LineState.PAID_BY_HAND: "muted",
     LineState.NOT_DUE: "warn",
     LineState.STRIPE_NOT_DUE: "warn",
+    LineState.FEE_PENDING: "warn",
     LineState.DUE_LATER: "warn",
     LineState.PRE_CMS: "muted",
 }
@@ -1186,14 +1303,17 @@ def producer_accounts(member_ids: Iterable[int]) -> dict[int, PayoutAccount]:
 def line_payouts(
     lines: Iterable[TransactionLine], accounts: dict[int, PayoutAccount], now: datetime
 ) -> dict[ShareKey, LinePayout]:
-    """How each class, orientation, reservation and cubby line's producer shares are paid, for the Reconciliation
-    split, by (source kind, source pk, payee pk): a class pays each instructor a part (#780).
+    """How each class, orientation, reservation, cubby and piece line's producer shares are paid, for the
+    Reconciliation split, by (source kind, source pk, payee pk): a class pays each instructor a part (#780), and a
+    piece sale each artist (#1484).
 
     A recorded share counts as Stripe while pending, sent or taken back (a failed one is owed
     until it succeeds or is given up); one not yet recorded follows ``goes_through_stripe``. A
     share paid by hand is Owed now once its ``Earning.due_at`` has passed at ``now``, and Not yet
-    due before that (#985). A line with no earning (omitted, no producer, nothing left to pay)
-    is absent. ``accounts`` must hold every payee's current mode account (``producer_accounts``);
+    due before that (#985). A piece sale still waiting on its Stripe fee has no earning yet; each of
+    its artists' shares is FEE_PENDING, which counts in Not yet due. Any other line with no earning
+    (omitted, no producer, nothing left to pay) is absent. ``accounts`` must hold every payee's
+    current mode account (``producer_accounts``);
     a payee missing from it has none.
     """
     lines = [line for line in lines if not line.omitted]
@@ -1201,13 +1321,15 @@ def line_payouts(
     booking_pks = [line.source_pk for line in lines if line.source_kind == "orientation"]
     reservation_pks = [line.source_pk for line in lines if line.source_kind == "reservation"]
     cubby_pks = [line.source_pk for line in lines if line.source_kind == "cubby"]
-    if not class_pks and not booking_pks and not reservation_pks and not cubby_pks:
+    piece_pks = [line.source_pk for line in lines if line.source_kind == "piece"]
+    if not class_pks and not booking_pks and not reservation_pks and not cubby_pks and not piece_pks:
         return {}
     earnings = _earnings(
         _registrations().filter(pk__in=class_pks),
         _bookings().filter(pk__in=booking_pks),
         _reservations().filter(pk__in=reservation_pks),
         _cubby_payments().filter(pk__in=cubby_pks),
+        _sales().filter(pk__in=piece_pks),
     )
     since = _payouts_since()
     states: dict[ShareKey, LinePayout] = {}
@@ -1221,6 +1343,20 @@ def line_payouts(
             _owed_at(earning),
             None if payout is None else payout.paid_by_hand_at,
         )
+    if piece_pks:
+        states.update(_fee_pending_states(piece_pks))
+    return states
+
+
+def _fee_pending_states(sale_pks: list[int]) -> dict[ShareKey, LinePayout]:
+    """FEE_PENDING for each artist share of the sales in ``sale_pks`` still waiting on Stripe's fee (#1484)."""
+    from sell.models import Sale
+
+    states: dict[ShareKey, LinePayout] = {}
+    for sale in Sale.objects.fee_pending().filter(pk__in=sale_pks).prefetch_related("artist_shares"):
+        state = LinePayout(LineState.FEE_PENDING, due_at=sale.sold_at + PAYOUT_DELAY)
+        for row in sale.artist_shares.all():
+            states[("piece", sale.pk, row.member_id)] = state
     return states
 
 
@@ -1302,6 +1438,7 @@ def mark_paid_by_hand(keys: Iterable[ShareKey], *, by: Any, now: datetime | None
             _bookings().filter(pk__in=pks["orientation"]),
             _reservations().filter(pk__in=pks["reservation"]),
             _cubby_payments().filter(pk__in=pks["cubby"]),
+            _sales().filter(pk__in=pks["piece"]),
         )
         accounts = _accounts(earnings)
         since = _payouts_since()
@@ -1411,16 +1548,18 @@ NOTHING_TO_REVERSE = "none"
 def _source_rows(source: Any) -> QuerySet[Payout]:
     """``source``'s rows, in the order they were made: one, or one per instructor of a registration (#780).
 
-    ``source`` is a registration, an orientation booking, a reservation or a cubby payment.
+    ``source`` is a registration, an orientation booking, a reservation, a cubby payment or a piece sale.
     """
     from classes.models import Registration
     from membership.models import CubbyPayment, EquipmentReservation, OrientationBooking
+    from sell.models import Sale
 
     field_name = {
         Registration: "registration",
         OrientationBooking: "orientation_booking",
         EquipmentReservation: "reservation",
         CubbyPayment: "cubby_payment",
+        Sale: "sale",
     }[type(source)]
     return Payout.objects.filter(**{field_name: source}).select_related("payee").order_by("pk")
 
@@ -1638,8 +1777,10 @@ def flag_refunds_past_a_send(payout: Payout) -> None:
     from billing.models import PaymentRefund
     from billing.reconciliation import ShareSource
 
-    if payout.cubby_payment_id is not None:
-        return  # a cubby payment is never refunded through a PaymentRefund (#979), so there is nothing to flag
+    if payout.cubby_payment_id is not None or payout.sale_id is not None:
+        # A cubby payment is never refunded through a PaymentRefund (#979), and a piece sale is never
+        # refunded at all (#1484: all sales are final), so there is nothing to flag.
+        return
     source = payout.source
     due = ShareSource().for_payout(payout)
     if due >= payout.amount_cents - payout.reversed_cents:

@@ -3,7 +3,7 @@
 Three passes, run daily by ``sync_stripe_fees`` and over all history by ``sync_stripe_fees --backfill``:
 
 1. **Find**: every paid payment the Payments panel lists (tab charge, class, orientation,
-   reservation, late fee) whose PaymentIntent has no :class:`StripeFeeRecord` gets a pending
+   reservation, late fee, cubby) and every piece sale (#1484) whose PaymentIntent has no :class:`StripeFeeRecord` gets a pending
    one. Webhooks add most rows the moment a payment lands; this pass catches a missed one.
 2. **Fill**: each pending record that suits the current Stripe mode is read (the active
    account, then the previous one) and recorded with its refunds, or marked not found when
@@ -101,13 +101,14 @@ def _dated_paid_sources() -> dict[str, tuple[QuerySet[Any], str]]:
     """Each Payments panel source's paid rows, annotated ``fee_paid_at``, and the field holding their PaymentIntent.
 
     The same paid rules as ``billing.payments_panel``: succeeded tab charges, paid registrations,
-    orientation bookings and reservations past their payment hold, paid or refunded late fees, and
-    paid cubby invoices. ``fee_paid_at`` is the date the panel shows for the row, with the row's
+    orientation bookings and reservations past their payment hold, paid or refunded late fees,
+    paid cubby invoices and piece sales (#1484). ``fee_paid_at`` is the date the panel shows for the row, with the row's
     creation standing in where the paid date is blank.
     """
     from billing.models import LateCancellationFee, TabCharge
     from classes.models import Registration
     from membership.models import CubbyPayment, EquipmentReservation, OrientationBooking
+    from sell.models import Sale
 
     return {
         "tab": (
@@ -146,6 +147,9 @@ def _dated_paid_sources() -> dict[str, tuple[QuerySet[Any], str]]:
             CubbyPayment.objects.on_past_lives_account().annotate(fee_paid_at=F("paid_at")),
             "stripe_payment_intent_id",
         ),
+        # A piece sale (#1484): a Sale exists only once Stripe charged the card. Its split, and so its
+        # artists' payouts, wait for the fee this records.
+        "piece": (Sale.objects.annotate(fee_paid_at=F("sold_at")), "stripe_payment_intent_id"),
     }
 
 

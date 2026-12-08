@@ -18,7 +18,8 @@ cards as one they lead. The one gate inside them is Needs Attention's Review but
   with whether the member has signed in (their account's last sign in is set).
 
 A fixed number of queries whatever the rows: one per Upcoming source (two for the classes with their seats, three for
-the meeting), three for the requests, two for the reviews, one for the joins.
+the meeting), three for the requests, two for the reviews, one for the joins. Download CSV (part 3) builds the same
+cards with Upcoming's and New Guild Members' caps lifted (``for_csv``), as the Admin tab's CSV carries every row.
 """
 
 from __future__ import annotations
@@ -147,12 +148,12 @@ def _class_seats(rows: list[CalendarEvent]) -> dict[int | None, str]:
     }
 
 
-def _class_items(guild: Guild, horizon: date) -> list[UpcomingItem]:
+def _class_items(guild: Guild, horizon: date, limit: int | None) -> list[UpcomingItem]:
     """The guild's class sessions on the calendar (the ``source="classes"`` rows filed under it) with their seat lines. Two queries."""
     rows = list(
         CalendarEvent.objects.upcoming()
         .filter(source=CalendarEvent.Source.CLASSES, guild=guild, start_dt__date__lte=horizon)
-        .order_by("start_dt")[:UPCOMING_LIMIT]
+        .order_by("start_dt")[:limit]
     )
     seats = _class_seats(rows)
     calendar_url = reverse("hub_community_calendar")
@@ -171,7 +172,7 @@ def _class_items(guild: Guild, horizon: date) -> list[UpcomingItem]:
     ]
 
 
-def _slot_items(guild: Guild, horizon: date) -> list[UpcomingItem]:
+def _slot_items(guild: Guild, horizon: date, limit: int | None) -> list[UpcomingItem]:
     """The guild's bookable orientation slots in the window, each with its seats taken. One query."""
     page = reverse("hub_guild_detail", args=[guild.slug])
     slots = (
@@ -180,7 +181,7 @@ def _slot_items(guild: Guild, horizon: date) -> list[UpcomingItem]:
         .filter(starts_at__date__lte=horizon)
         .with_seat_holding_count()
         .select_related("orientation_type")
-        .order_by("starts_at")[:UPCOMING_LIMIT]
+        .order_by("starts_at")[:limit]
     )
     return [
         UpcomingItem(
@@ -216,16 +217,20 @@ def _meeting_item(guild: Guild, horizon: date) -> UpcomingItem | None:
     )
 
 
-def upcoming_items(guild: Guild, now: datetime) -> list[UpcomingItem]:
-    """The guild's next items in the window, every source merged soonest first and capped, as My Home merges them."""
+def upcoming_items(guild: Guild, now: datetime, limit: int | None = UPCOMING_LIMIT) -> list[UpcomingItem]:
+    """The guild's next items in the window, every source merged soonest first and capped at ``limit`` (None for all), as My Home merges them."""
     today = timezone.localdate(now)
     horizon = today + timedelta(days=UPCOMING_HORIZON_DAYS)
-    items = _event_items(guild, today, horizon, now) + _class_items(guild, horizon) + _slot_items(guild, horizon)
+    items = (
+        _event_items(guild, today, horizon, now)
+        + _class_items(guild, horizon, limit)
+        + _slot_items(guild, horizon, limit)
+    )
     meeting = _meeting_item(guild, horizon)
     if meeting is not None:
         items.append(meeting)
     items.sort(key=lambda item: item.start)
-    return items[:UPCOMING_LIMIT]
+    return items[:limit]
 
 
 # ---------------------------------------------------------------------------
@@ -306,12 +311,12 @@ def may_review_classes(request: HttpRequest, guild: Guild) -> bool:
 # ---------------------------------------------------------------------------
 
 
-def new_guild_members(guild: Guild, rng: DateRange) -> list[NewGuildMember]:
-    """The period's joins, newest first, at most :data:`NEW_MEMBERS_LIMIT`, each with whether they have signed in. One query."""
+def new_guild_members(guild: Guild, rng: DateRange, limit: int | None = NEW_MEMBERS_LIMIT) -> list[NewGuildMember]:
+    """The period's joins, newest first, at most ``limit`` (None for all), each with whether they have signed in. One query."""
     rows = (
         guild.memberships.filter(rng.q("joined_at"))
         .select_related("member__user")
-        .order_by("-joined_at", "-pk")[:NEW_MEMBERS_LIMIT]
+        .order_by("-joined_at", "-pk")[:limit]
     )
     return [
         NewGuildMember(
@@ -329,14 +334,24 @@ def new_guild_members(guild: Guild, rng: DateRange) -> list[NewGuildMember]:
 
 
 def guild_cards(
-    request: HttpRequest, guild: Guild, rng: DateRange, now: datetime, *, joined_total: int, member_total: int
+    request: HttpRequest,
+    guild: Guild,
+    rng: DateRange,
+    now: datetime,
+    *,
+    joined_total: int,
+    member_total: int,
+    for_csv: bool = False,
 ) -> GuildCards:
-    """Build the three cards for one guild and one period; the totals come from the New guild members tile."""
+    """Build the three cards for one guild and one period; the totals come from the New guild members tile.
+
+    ``for_csv`` lifts Upcoming's and New Guild Members' caps: the CSV carries every row (part 3).
+    """
     return GuildCards(
-        upcoming=upcoming_items(guild, now),
+        upcoming=upcoming_items(guild, now, None if for_csv else UPCOMING_LIMIT),
         requests=waiting_requests(guild, now),
         reviews=class_reviews(guild, may_review=may_review_classes(request, guild)),
-        new_members=new_guild_members(guild, rng),
+        new_members=new_guild_members(guild, rng, None if for_csv else NEW_MEMBERS_LIMIT),
         joined_total=joined_total,
         member_total=member_total,
     )

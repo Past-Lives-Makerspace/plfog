@@ -257,6 +257,22 @@ class BillingSettings(models.Model):
         ),
     )
 
+    # #1484 part 6: a piece sale's split, a pair. Past Lives takes its percent of the sale's net (the
+    # price less Stripe's fee) and the artists split the rest; each sale freezes the Past Lives
+    # percent (``sell.Sale.past_lives_percent``). Database defaults too, for the old release during the deploy.
+    piece_artist_percent = models.PositiveSmallIntegerField(
+        default=80,
+        db_default=80,
+        validators=[MaxValueValidator(100)],
+        help_text="Whole percent of each piece sale's net (price less Stripe's fee) that goes to its artists (0-100).",
+    )
+    piece_pl_percent = models.PositiveSmallIntegerField(
+        default=20,
+        db_default=20,
+        validators=[MaxValueValidator(100)],
+        help_text="Whole percent of each piece sale's net (price less Stripe's fee) that Past Lives keeps (0-100).",
+    )
+
     # ---- Stripe TEST-mode credential slot ----
     # A parallel set of credentials so the platform can flip between test and
     # live keys instantly without re-pasting anything. ``active_*`` accessors
@@ -2299,6 +2315,18 @@ def _stripe_unanswered() -> tuple[type[Exception], ...]:
     return (stripe.APIConnectionError, stripe.APIError, stripe.RateLimitError)
 
 
+#: Every source a ``Payout`` can come from; exactly one is set on a row.
+PAYOUT_SOURCE_FIELDS = ("registration", "orientation_booking", "reservation", "cubby_payment", "sale")
+
+
+def _exactly_one_payout_source() -> Q:
+    """The check that a ``Payout`` row names exactly one of :data:`PAYOUT_SOURCE_FIELDS`."""
+    condition = Q()
+    for chosen in PAYOUT_SOURCE_FIELDS:
+        condition |= Q(**{f"{name}__isnull": name != chosen for name in PAYOUT_SOURCE_FIELDS})
+    return condition
+
+
 class PayoutQuerySet(models.QuerySet["Payout"]):
     """Query helpers for the payout ledger."""
 
@@ -2412,11 +2440,22 @@ class Payout(models.Model):
         related_name="payout",
         help_text="The paid cubby invoice whose guild share this is (#979; exactly one source is set).",
     )
+    sale = models.ForeignKey(
+        "sell.Sale",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="payouts",
+        help_text=(
+            "The piece sale this share comes from (#1484; exactly one source is set). One row per artist: the "
+            "artists split their portion of the sale's net by the shares frozen on the sale."
+        ),
+    )
     payee = models.ForeignKey(
         "membership.Member",
         on_delete=models.PROTECT,
         related_name="payouts",
-        help_text="The instructor, orientor or equipment manager who earned the share.",
+        help_text="The instructor, orientor, equipment manager, cubby payee or artist who earned the share.",
     )
     amount_cents = models.PositiveIntegerField(
         help_text="The share in cents: the reconciliation split when it fell due."
@@ -2559,35 +2598,11 @@ class Payout(models.Model):
         ordering = ["-due_at"]
         constraints = [
             models.CheckConstraint(
-                condition=(
-                    Q(
-                        registration__isnull=False,
-                        orientation_booking__isnull=True,
-                        reservation__isnull=True,
-                        cubby_payment__isnull=True,
-                    )
-                    | Q(
-                        registration__isnull=True,
-                        orientation_booking__isnull=False,
-                        reservation__isnull=True,
-                        cubby_payment__isnull=True,
-                    )
-                    | Q(
-                        registration__isnull=True,
-                        orientation_booking__isnull=True,
-                        reservation__isnull=False,
-                        cubby_payment__isnull=True,
-                    )
-                    | Q(
-                        registration__isnull=True,
-                        orientation_booking__isnull=True,
-                        reservation__isnull=True,
-                        cubby_payment__isnull=False,
-                    )
-                ),
+                condition=_exactly_one_payout_source(),
                 name="payout_exactly_one_source",
             ),
             models.UniqueConstraint(fields=["registration", "payee"], name="payout_reg_payee_once"),
+            models.UniqueConstraint(fields=["sale", "payee"], name="payout_sale_payee_once"),
         ]
 
     def __str__(self) -> str:
@@ -2595,24 +2610,30 @@ class Payout(models.Model):
 
     @property
     def source(self) -> Any:
-        """The registration, orientation booking, equipment reservation or cubby payment that paid for this share."""
+        """The registration, orientation booking, equipment reservation, cubby payment or piece sale that paid for this
+        share."""
         if self.registration_id is not None:
             return self.registration
         if self.reservation_id is not None:
             return self.reservation
         if self.cubby_payment_id is not None:
             return self.cubby_payment
+        if self.sale_id is not None:
+            return self.sale
         return self.orientation_booking
 
     @property
     def source_kind(self) -> str:
-        """``"class"``, ``"orientation"``, ``"reservation"`` or ``"cubby"``: the reconciliation source vocabulary."""
+        """``"class"``, ``"orientation"``, ``"reservation"``, ``"cubby"`` or ``"piece"``: the reconciliation source
+        vocabulary."""
         if self.registration_id is not None:
             return "class"
         if self.reservation_id is not None:
             return "reservation"
         if self.cubby_payment_id is not None:
             return "cubby"
+        if self.sale_id is not None:
+            return "piece"
         return "orientation"
 
     @property
@@ -2625,6 +2646,8 @@ class Payout(models.Model):
             return cast("Any", self.reservation).created_at
         if self.cubby_payment_id is not None:
             return cast("Any", self.cubby_payment).paid_at
+        if self.sale_id is not None:
+            return cast("Any", self.sale).sold_at
         # A bill's paid_at (#1111), else requested_at: OrientationBooking.money_at.
         return cast("Any", self.orientation_booking).money_at
 

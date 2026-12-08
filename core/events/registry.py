@@ -271,6 +271,8 @@ _PUSH_ON_BY_DEFAULT: frozenset[str] = frozenset(
         "tour.checked_in",
         # ...or another guide offered you a tour, or asked to take yours (#1308)
         "tour.trade",
+        # Sell Your Work: a Shopper bought one of your pieces (#1484)
+        "sell.piece_sold",
     }
 )
 
@@ -590,6 +592,8 @@ PERMISSION_GRANTED = "permission.granted"  # an admin turned on a permission for
 POLLS_EMAIL_POLL_LIVE = "polls.email_poll_live"  # a poll from Email Members went live, with your link (#1142)
 POLLS_EMAIL_POLL_REMINDER = "polls.email_poll_reminder"  # a poll you have not answered closes soon (#1142)
 COUNCIL_NOTES_POSTED = "council.notes_posted"  # an officer posted Council Meeting notes on Home (#1359)
+SELL_PIECE_SOLD = "sell.piece_sold"  # a Shopper bought a piece you sell: the price and your estimated share (#1484)
+SELL_PIECE_SOLD_ADMIN = "sell.piece_sold_admin"  # Billing Administrators: a piece sold (#1484)
 
 # event.reminder keeps Discord OFF (the bell is enough; per-offset channel posts would
 # clutter the guild channel) but declares it so a lead can flip it on later; happening-now
@@ -1991,6 +1995,28 @@ _NEW_EVENTS: list[EventType] = [
         category="Guilds",
         recipient=Recipients.ALL_GUILD_LEADS,
         channels=(_IN_APP_ON, _EMAIL_ON),
+        activity_kind=None,
+    ),
+    # sell.piece_sold (#1484 part 5): a Shopper bought a piece. Each of its artists hears once per sale, by bell,
+    # email and push (on by default, each switchable), from sell.notices.notify_sold with the
+    # sell/emails/piece_sold.{txt,html} body: the price, and about what their share is and when it is paid.
+    EventType(
+        key=SELL_PIECE_SOLD,
+        label="Your piece sold",
+        description="Someone bought a piece you sell. The price, and about what your share is and when it is paid.",
+        category="Sell Your Work",
+        recipient=Recipients.SINGLE_USER,
+        channels=(_IN_APP_ON, _EMAIL_ON),
+        activity_kind=None,
+    ),
+    # sell.piece_sold_admin (#1484 part 5): the same sale as a bell item for the Billing Administrators.
+    EventType(
+        key=SELL_PIECE_SOLD_ADMIN,
+        label="A piece sold",
+        description="A Shopper bought a member's piece from a shelf.",
+        category="Billing",
+        recipient=Recipients.BILLING_APPROVERS,
+        channels=(_IN_APP_ON,),
         activity_kind=None,
     ),
 ]

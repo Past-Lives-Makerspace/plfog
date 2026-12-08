@@ -1,0 +1,21 @@
+# #1514 part 3 of 3: Latest in the guild and Download CSV on Home's Guild Officers tab.
+bump = "minor"
+audience = ["guild-staff", "admins"]
+feature = "home.officers"
+guidance = "shots"
+target = "home.guild-latest"
+date = "2026-12-08"
+title = "The Guild Officers tab shows what happened in your guild, and downloads it all as a CSV"
+changes = [
+  "Latest in your guild lists what happened in the period, newest first: announcements, classes published and approved, orientations completed, and staff added to or removed from the guild. Press a class or an announcement to open it.",
+  "Download CSV, in the period bar, saves the guild and period you picked: the four tiles with their changes, who joined, the upcoming dates and every line of what happened.",
+]
+
+[[shots]]
+caption = "On Home's Guild Officers tab, Latest in your guild lists what happened in the period, newest first."
+
+[[shots]]
+caption = "Pick Last 30 Days, Last 90 Days or Custom to look further back. Press a class or an announcement to open it."
+
+[[shots]]
+caption = "Press Download CSV in the period bar to save the tiles, new members, upcoming dates and latest lines for the guild and period you picked."

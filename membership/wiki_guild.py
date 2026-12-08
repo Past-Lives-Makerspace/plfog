@@ -1,9 +1,10 @@
-"""The guild Wiki tab's payload, and the monthly lead digest's (spec B).
+"""The guild Wiki tab's payload, the guild wiki landing's (#1531), and the monthly lead digest's (spec B).
 
 Everything here is a *filtered view of the one global* :class:`~membership.models.WikiPage`
 store. There is no guild-local wiki, no per-guild namespace, and no page that lives "in" a
 tab: every row links to ``/wiki/p/<slug>/``, and a page whose scope changes simply stops
-appearing here.
+appearing here. The guild page's Wiki tab and ``/wiki/g/<slug>/`` render the same partial
+on the context :func:`guild_wiki_tab_context` builds, so the two can never disagree.
 
 Kept out of ``hub/views.py`` so ``guild_detail`` stays thin, and out of ``models.py``
 because this is cross-model assembly rather than one object's business logic.
@@ -31,7 +32,7 @@ from membership.models import (
 # equipment) and a dozen call sites import the orientations one. Do not write a third copy
 # and do not tidy the duplication here.
 from membership.orientations import _absolute_url
-from membership.permissions import can_edit_guild, visible_wiki_pages
+from membership.permissions import can_edit_guild, is_effective_staff, visible_wiki_pages
 
 if TYPE_CHECKING:
     from django.http import HttpRequest
@@ -48,6 +49,16 @@ GROUP_ORDER: tuple[tuple[str, str], ...] = (
     (WikiPage.Kind.REFERENCE, "Reference"),
     (WikiPage.Kind.PROJECT, "Projects"),
 )
+
+# The scope slug that stands for the pages with no guild wherever a URL names a scope: the
+# landing's ``/wiki/g/space-wide/`` and the home's and the search's ``?guild=space-wide``.
+# ``Guild.save`` slugifies the guild's name, so only a guild called "Space Wide" could shadow it.
+SPACE_WIDE_SLUG = "space-wide"
+SPACE_WIDE_LABEL = "Space wide"
+# The space wide landing's last group (#1531): the pages a permission's Guide tab shows, the
+# ones with ``guide_for`` set. They are How-To by kind and fifteen in production, so left in
+# How-To they were most of that group and read as the whole wiki.
+ROLE_GUIDES_LABEL = "Role Guides"
 
 # A group longer than this ends with a "See all N" link into the scoped search: the tab is
 # a directory, not an index.
@@ -73,7 +84,17 @@ def _search_url(**params: str) -> str:
     return f"{base}?{query}" if query else base
 
 
-def guild_wiki_tab_context(request: HttpRequest, guild: Guild) -> dict[str, Any]:
+def _scoped_url(name: str, guild: Guild | None) -> str:
+    """``reverse(name)`` carrying ``?guild=<slug>`` for a guild; the bare URL for the space wide scope.
+
+    Blank is how ``/wiki/new/`` and ``/wiki/wanted/`` already read the space wide scope, so
+    the landing sends them nothing rather than a slug they would 404 on.
+    """
+    base = reverse(name)
+    return f"{base}?{urlencode({'guild': guild.slug})}" if guild is not None else base
+
+
+def guild_wiki_tab_context(request: HttpRequest, guild: Guild | None) -> dict[str, Any]:
     """Everything ``_guild_wiki_tab.html`` renders, in a constant number of queries.
 
     One page query feeds the grouped list, Recently Updated and the Overdue panel; the
@@ -82,11 +103,12 @@ def guild_wiki_tab_context(request: HttpRequest, guild: Guild) -> dict[str, Any]
     the same.
 
     Called from ``guild_detail`` **only inside the ``wiki_tab_enabled`` guard**, so a wiki
-    that is off, half-deployed, or raising can never take the guild page down with it.
+    that is off, half-deployed, or raising can never take the guild page down with it, and
+    from ``hub_wiki_guild`` (#1531), where ``None`` is the space wide landing.
 
     Args:
         request: The viewing request; carries the ``view_as`` preview the filters honor.
-        guild: The guild whose tab this is.
+        guild: The guild whose tab or landing this is, or None for the pages with no guild.
 
     Returns:
         The template context block, ready to merge into ``guild_detail``'s dict.
@@ -96,19 +118,18 @@ def guild_wiki_tab_context(request: HttpRequest, guild: Guild) -> dict[str, Any]
     # may verify. The per-row flag below re-adds the guards that are about the page rather
     # than the person: Official is never verifiable, and neither is a page carrying an open
     # report. This used to miss the Equipment-orientor leg; brief section 9.1 defers that
-    # case and can_verify_wiki_page no longer admits it either.
-    can_verify = can_edit_guild(request, guild)
+    # case and can_verify_wiki_page no longer admits it either. The space wide scope takes
+    # is_effective_staff, the rule the wanted and review views already apply to it
+    # (_can_manage_wanted_scope): there is no guild whose authority could stand behind it.
+    can_verify = can_edit_guild(request, guild) if guild is not None else is_effective_staff(request)
+    scope_slug = guild.slug if guild is not None else SPACE_WIDE_SLUG
 
     # not_archived() on purpose: visible_for() hands effective staff EVERYTHING, archived
     # rows included, because A's tombstone needs to reach them by URL. A directory is a
     # different question — an archived page leaves the lists.
-    pages = list(
-        visible_wiki_pages(request)
-        .for_guild(guild)
-        .not_archived()
-        .select_related("guild", "updated_by", "verified_by")
-        .order_by("title")
-    )
+    visible = visible_wiki_pages(request)
+    scoped = visible.for_guild(guild) if guild is not None else visible.space_wide()
+    pages = list(scoped.not_archived().select_related("guild", "updated_by", "verified_by").order_by("title"))
     for page in pages:
         # Attached to the object rather than passed alongside it, so A's shared card partial
         # can hand it to the actions slot without B forking a second card shape. The compact
@@ -125,9 +146,15 @@ def guild_wiki_tab_context(request: HttpRequest, guild: Guild) -> dict[str, Any]
             can_verify and page.status == WikiPage.Status.COMMUNITY and page.needs_review_since is None
         )
 
+    # Role Guides (#1531) is a space wide group only: a guide page is space wide by the
+    # Guide For picker's own rule, so a guild's pages are grouped by kind alone and a guild
+    # landing never grows the group.
+    guides = [page for page in pages if page.guide_for] if guild is None else []
+    guide_ids = {page.pk for page in guides}
+
     groups: list[dict[str, Any]] = []
     for kind, label in GROUP_ORDER:
-        rows = [page for page in pages if page.kind == kind]
+        rows = [page for page in pages if page.kind == kind and page.pk not in guide_ids]
         if not rows:
             continue  # an empty group is omitted entirely — no "0 pages" headings
         groups.append(
@@ -137,7 +164,20 @@ def guild_wiki_tab_context(request: HttpRequest, guild: Guild) -> dict[str, Any]
                 "rows": rows[:GROUP_ROW_LIMIT],
                 "total": len(rows),
                 "has_more": len(rows) > GROUP_ROW_LIMIT,
-                "see_all_url": _search_url(guild=guild.slug, kind=kind),
+                "see_all_url": _search_url(guild=scope_slug, kind=kind),
+            }
+        )
+    if guides:
+        # Last, after Projects, and uncapped: the search has no facet for guide pages, so
+        # there is no "See all" to put the rows past the twelfth behind.
+        groups.append(
+            {
+                "kind": "",
+                "label": ROLE_GUIDES_LABEL,
+                "rows": guides,
+                "total": len(guides),
+                "has_more": False,
+                "see_all_url": "",
             }
         )
 
@@ -145,6 +185,14 @@ def guild_wiki_tab_context(request: HttpRequest, guild: Guild) -> dict[str, Any]
 
     context: dict[str, Any] = {
         "wiki_tab_guild": guild,
+        # The partial names the scope through these two, never through wiki_tab_guild alone,
+        # because on the space wide landing there is no guild to name (#1531).
+        "wiki_tab_scope_label": guild.name if guild is not None else SPACE_WIDE_LABEL,
+        "wiki_tab_scope_slug": scope_slug,
+        # The tab's way into the landing. The landing view blanks it, because on the landing
+        # the link would point at the page it is on.
+        "wiki_tab_landing_url": reverse("hub_wiki_guild", args=[scope_slug]),
+        "wiki_tab_page_count": len(pages),
         "wiki_tab_groups": groups,
         "wiki_tab_recent": recent,
         "wiki_tab_can_verify": can_verify,
@@ -153,8 +201,8 @@ def guild_wiki_tab_context(request: HttpRequest, guild: Guild) -> dict[str, Any]
         # in that CSS class and never in an inline style on the x-show element (Rule 12).
         "wiki_tab_lead_panels_first": can_verify,
         "wiki_tab_search_url": reverse("hub_wiki_search"),
-        "wiki_tab_new_url": f"{reverse('hub_wiki_new')}?{urlencode({'guild': guild.slug})}",
-        "wiki_tab_wanted_url": f"{reverse('hub_wiki_wanted')}?{urlencode({'guild': guild.slug})}",
+        "wiki_tab_new_url": _scoped_url("hub_wiki_new", guild),
+        "wiki_tab_wanted_url": _scoped_url("hub_wiki_wanted", guild),
         "wiki_tab_has_pages": bool(pages),
     }
 
@@ -189,7 +237,7 @@ def guild_wiki_tab_context(request: HttpRequest, guild: Guild) -> dict[str, Any]
             "wiki_tab_overdue": overdue[:PANEL_ROW_LIMIT],
             "wiki_tab_overdue_total": len(overdue),
             "wiki_tab_overdue_has_more": len(overdue) > PANEL_ROW_LIMIT,
-            "wiki_tab_overdue_url": _search_url(guild=guild.slug, stale="1"),
+            "wiki_tab_overdue_url": _search_url(guild=scope_slug, stale="1"),
             "wiki_tab_misses": misses[:MISS_PANEL_LIMIT],
         }
     )
@@ -237,6 +285,21 @@ def _panel_visibility(
         # answer.
         "wiki_tab_has_panels": bool(recent) or show_wanted,
     }
+
+
+def landing_count_line(guild: Guild | None, page_count: int) -> str:
+    """The landing header's muted line (#1531): how many pages, from where, and who leads.
+
+    "7 pages from the Ceramics Guild. Kate M. is the guild lead." The lead sentence is left
+    out when the guild has no lead, and the space wide line names the space instead.
+    """
+    pages = _plural(page_count, "page", "pages")
+    if guild is None:
+        return f"{pages} about the whole space."
+    line = f"{pages} from the {guild.name}."
+    if guild.guild_lead is not None:
+        line = f"{line} {guild.guild_lead.short_name} is the guild lead."
+    return line
 
 
 # --- The monthly digest ----------------------------------------------------------------

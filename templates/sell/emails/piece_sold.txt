@@ -1,0 +1,14 @@
+{% autoescape off %}{{ headline }}
+
+A Shopper bought {{ piece.title }} for {{ price }} on {{ sold_on|date:"l, F j" }}.
+
+  Your share: about {{ estimate.share }} (estimate)
+  Paid {{ estimate.paid_when }} (estimate)
+
+Open Sell Your Work: {{ sell_url }}
+
+Both are estimates. Your share is the price, less Stripe's card fee of about {{ estimate.fee }}, less Past Lives' {{ estimate.past_lives_percent }}%{% if co_artists %}, times your {{ estimate.share_percent }}% of what the artists get{% endif %}. Stripe's exact fee is known only after the sale.
+{% if not estimate.through_stripe %}
+Payouts aren't set up for you, so Past Lives pays your share by hand at the end of the month.
+{% endif %}
+{% include "membership/emails/_footer.txt" %}{% endautoescape %}
