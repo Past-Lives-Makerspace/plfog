@@ -131,10 +131,12 @@ class AdminRedirectAccountAdapter(DefaultAccountAdapter):
 
         makes_member = False
         if getattr(request, "surface", "members") != "public":
-            # allauth stamps the email on the user inside save_user, so read the form's.
-            email = str((getattr(form, "cleaned_data", None) or {}).get("email") or "").strip()
-            makes_member = SiteConfiguration.load().registration_mode == SiteConfiguration.RegistrationMode.OPEN or (
-                bool(email) and Invite.objects.filter(email__iexact=email, accepted_at__isnull=True).exists()
+            # allauth stamps the email on the user inside save_user, so read the form's; the
+            # sign-up form requires it (ACCOUNT_SIGNUP_FIELDS), so a missing one is a bug.
+            email: str = form.cleaned_data["email"]
+            makes_member = (
+                SiteConfiguration.load().registration_mode == SiteConfiguration.RegistrationMode.OPEN
+                or Invite.objects.filter(email__iexact=email, accepted_at__isnull=True).exists()
             )
         enter_allauth_signup(makes_member=makes_member)
         try:
