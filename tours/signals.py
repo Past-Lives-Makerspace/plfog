@@ -25,12 +25,13 @@ CANCELLED = "cancelled"
 REQUESTED = "requested"
 #: The guide (or an admin) confirmed a request: from here on it is a booked tour.
 CONFIRMED = "confirmed"
-#: The guide declined a request: its seats are free again.
+#: The guide declined a request and no other guide could take it (#1510): it was cancelled, its seats free again.
 DECLINED = "declined"
 #: Nobody answered a request by its hand off moment, and no other guide was free then: it was cancelled.
 LAPSED = "lapsed"
-#: Nobody answered a request by its hand off moment (#1409): it went to another guide free then,
-#: booked. Passes ``previous_guide``, the guide who let it lapse.
+#: Nobody answered a request by its hand off moment (#1409), or its guide declined it (#1510): it went
+#: to another guide free then, booked. Passes ``previous_guide``, the guide it left, and for a Decline
+#: ``actor`` (who declined) with ``tell_visitor`` False.
 HANDED_OFF = "handed_off"
 #: Another guide confirmed a No preference request first (#1255): this guide's copy of it was cancelled.
 TAKEN = "taken"

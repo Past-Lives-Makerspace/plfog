@@ -45,7 +45,6 @@ from tours.booking import (
     reschedule_tour,
 )
 from tours.models import FacilityTourSettings, TourBooking, TourGuideSettings, TourHours, notice_label
-from tours.notify import guide_notice
 from tours.picker import build_picker
 
 pytestmark = pytest.mark.django_db
@@ -535,13 +534,6 @@ def describe_each_guides_own_notice():
     )
     def it_says_a_notice_in_words(minutes: int, said: str):
         assert notice_label(minutes) == said
-
-    def it_names_the_guides_notice_on_a_request(amber: Member):
-        request_ = TourBookingFactory(guide=amber, status=TourBooking.Status.PENDING)
-        assert guide_notice(request_) == "24 hours"
-        _notice(amber, 0)
-        assert guide_notice(request_) is None
-        assert guide_notice(TourBookingFactory(guide=amber)) is None
 
 
 def describe_the_booking_notice_card():

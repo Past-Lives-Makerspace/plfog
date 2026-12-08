@@ -44,7 +44,7 @@ show them in local time through the ``date`` filter as always).
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 
@@ -210,7 +210,20 @@ class _Booked:
         )
 
 
-def _booked(first: datetime, before: datetime, moving: TourBooking | None) -> _Booked:
+#: The booking (or, for a declined request's whole party, #1510, the bookings) being moved, counted nowhere.
+Moving = TourBooking | Sequence[TourBooking] | None
+
+
+def _moving_pks(moving: Moving) -> list[int]:
+    """The pks of what is being moved: none, one booking, or several."""
+    if moving is None:
+        return []
+    if isinstance(moving, TourBooking):
+        return [moving.pk]
+    return [booking.pk for booking in moving]
+
+
+def _booked(first: datetime, before: datetime, moving: Moving) -> _Booked:
     """Every guide's bookings holding seats for tours starting from ``first`` up to ``before``, in one query.
 
     All guides, not only those with hours in range: a booking whose guide no longer offers that
@@ -218,8 +231,7 @@ def _booked(first: datetime, before: datetime, moving: TourBooking | None) -> _B
     another guide at the same time is not blocked by its own claim.
     """
     rows = TourBooking.objects.holding_seats().filter(guide__isnull=False, starts_at__gte=first, starts_at__lt=before)
-    if moving is not None:
-        rows = rows.exclude(pk=moving.pk)
+    rows = rows.exclude(pk__in=_moving_pks(moving))
     taken: dict[tuple[int, datetime], int] = {}
     spans: dict[tuple[int, datetime], datetime] = {}
     for guide_id, starts_at, ends_at, party_size in rows.values_list("guide_id", "starts_at", "ends_at", "party_size"):
@@ -230,15 +242,14 @@ def _booked(first: datetime, before: datetime, moving: TourBooking | None) -> _B
     return _Booked(taken=taken, spans=spans)
 
 
-def upcoming_tours_by_guide(now: datetime, *, moving: TourBooking | None = None) -> dict[int, int]:
+def upcoming_tours_by_guide(now: datetime, *, moving: Moving = None) -> dict[int, int]:
     """How many upcoming tours each guide has booked (#1312): distinct starts with a booking or request, from ``now`` on.
 
     Who gets a time nobody has booked yet is the guide with the fewest (:func:`_one_per_time`), so
     new guides get tours too. One query.
     """
     rows = TourBooking.objects.filter(status__in=TourBooking.UPCOMING, guide__isnull=False, starts_at__gte=now)
-    if moving is not None:
-        rows = rows.exclude(pk=moving.pk)
+    rows = rows.exclude(pk__in=_moving_pks(moving))
     counted = rows.values("guide_id").annotate(tours=Count("starts_at", distinct=True))
     return {row["guide_id"]: int(row["tours"]) for row in counted}
 
@@ -249,7 +260,7 @@ def _has_priority(tour: OpenTour, windows: list[TourPriorityHours]) -> bool:
 
 
 def _one_per_time(
-    offered: list[tuple[TourHours, OpenTour]], booked: _Booked, now: datetime, moving: TourBooking | None
+    offered: list[tuple[TourHours, OpenTour]], booked: _Booked, now: datetime, moving: Moving
 ) -> list[OpenTour]:
     """One tour per start time for visitors (#1312), named for the guide who gives it.
 
@@ -296,7 +307,7 @@ def open_tours(
     now: datetime | None = None,
     staff: bool = False,
     guide_notice: bool = True,
-    moving: TourBooking | None = None,
+    moving: Moving = None,
     skip_guides: Collection[int] = (),
 ) -> list[OpenTour]:
     """The tours that can be booked from ``first_day`` to ``last_day`` (local days, both included).
@@ -328,7 +339,8 @@ def open_tours(
             the kiosk passes False, since a walk in is standing at the desk. Never for staff.
         staff: a guide or an admin is choosing, so no minimum notice applies (#949), nor the
             guide's Google Calendar busy times (#951), and every guide's tours are listed.
-        moving: the booking being moved, whose own seats and claim count nowhere.
+        moving: the booking being moved (or bookings, a declined request's party), whose own seats and
+            claim count nowhere.
         skip_guides: guides whose tours are left out before anything is picked (#1409): the guides
             who let this visitor's request lapse, and for a hand off the request's own guide. A
             time only they give drops out; a time another guide gives too goes to that guide. A
@@ -470,7 +482,7 @@ def tour_at(
     lock: bool = False,
     now: datetime | None = None,
     guide_notice: bool = True,
-    moving: TourBooking | None = None,
+    moving: Moving = None,
     skip_guides: Collection[int] = (),
 ) -> OpenTour | None:
     """The tour visitors get at ``starts_at``, whoever gives it, full or not; None when nobody can (#1312).
@@ -505,8 +517,15 @@ def tour_at(
         locked.add(tour.guide.pk)
 
 
-def hand_off_tour(request: TourBooking, *, now: datetime) -> OpenTour | None:
-    """The tour of another guide free at ``request``'s start, to hand the unanswered request to (#1409); else None.
+def hand_off_tour(
+    request: TourBooking,
+    *,
+    now: datetime,
+    automatic_only: bool = False,
+    guide_notice: bool = False,
+    together: Sequence[TourBooking] = (),
+) -> OpenTour | None:
+    """The tour of another guide free at ``request``'s start, to hand the request to (#1409, #1510); else None.
 
     The guide a fresh booking would get (:func:`tour_at`, so Priority Hours, then the fewest upcoming
     tours, ``request`` counting nowhere), among every guide but the request's own whose hours yield
@@ -518,16 +537,35 @@ def hand_off_tour(request: TourBooking, *, now: datetime) -> OpenTour | None:
     skipped too, so a hand off never places them with one. Takes :func:`lock_bookings` and the
     picked guide's person lock.
 
+    A declined request (#1510) asks for more: ``automatic_only`` leaves out every guide on Confirm
+    First (no settings row is Confirm Automatically), and ``guide_notice`` keeps only a guide whose
+    own minimum notice (else Tour Settings' default) still fits before the start. A lapse passes neither.
+    ``together`` are the other parties waiting on the same guide's tour (Felix, #1510): they move as one,
+    so the tour must have room for every party, and every visitor's skipped guides are skipped.
+
     Raises:
         RuntimeError: outside a transaction, where the lock would end at once.
     """
-    skip = set(TourLapse.objects.guides_to_skip(request.visitor_email, now))
+    party = [request, *together]
+    skip: set[int] = set()
+    for booking in party:
+        skip.update(TourLapse.objects.guides_to_skip(booking.visitor_email, now))
     if request.guide_id is not None:
         skip.add(request.guide_id)
+    if automatic_only:
+        first = TourGuideSettings.objects.filter(confirm_mode=TourGuideSettings.ConfirmMode.FIRST)
+        skip.update(first.values_list("guide_id", flat=True))
     while True:
-        tour = tour_at(request.starts_at, lock=True, now=now, guide_notice=False, moving=request, skip_guides=skip)
+        tour = tour_at(
+            request.starts_at,
+            lock=True,
+            now=now,
+            guide_notice=guide_notice,
+            moving=party if together else request,
+            skip_guides=skip,
+        )
         if tour is None or tour.seats_taken:
             return None
-        if tour.seats >= request.party_size:
+        if tour.seats >= sum(booking.party_size for booking in party):
             return tour
         skip.add(tour.guide.pk)

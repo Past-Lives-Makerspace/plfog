@@ -63,8 +63,6 @@ from tours.models import (
     FacilityTourSettings,
     TourBooking,
     TourBookingNote,
-    TourGuideSettings,
-    notice_label,
 )
 
 if TYPE_CHECKING:
@@ -151,6 +149,10 @@ def first_name(user: User) -> str:
     return (name.split() or [UNNAMED_STAFF])[0] if name.strip() else UNNAMED_STAFF
 
 
+#: The heading over a declining guide's message to the visitor (#1510), who never knew the guide's name.
+DECLINE_NOTE_LABEL = "A note from your tour guide"
+
+
 def note_label(actor: User | None) -> str:
     """The heading over a staff member's note in the visitor's email: ``A note from Gina``.
 
@@ -232,17 +234,6 @@ def _ics_attachment(booking: TourBooking, *, cancelled: bool = False) -> tuple[s
     )
 
 
-def guide_notice(booking: TourBooking) -> str | None:
-    """How far ahead visitors book this request's guide (#1166, #1312), in words; None when it is not a request
-    or the guide asks no notice."""
-    if not booking.is_request or booking.guide_id is None:
-        return None
-    minutes = TourGuideSettings.notice_minutes_by_guide([booking.guide_id], FacilityTourSettings.load())[
-        booking.guide_id
-    ]
-    return notice_label(minutes) if minutes else None
-
-
 def support_email() -> str:
     """Where visitors write when they cannot change a tour online (Site Settings' support email)."""
     from core.models import SiteConfiguration
@@ -259,19 +250,20 @@ def proposal_links(booking: TourBooking) -> dict[str, str]:
 
 
 def visitor_context(booking: TourBooking, **extra: Any) -> dict[str, Any]:
-    """What every visitor email renders against."""
+    """What every visitor email renders against.
+
+    No guide is named while the booking waits on a Confirm First guide (#1510, Felix: the visitor
+    sees a booked tour), nor for a No preference request (#1255) until one confirms it.
+    """
+    unnamed = booking.is_request or booking.is_shared_request
     return {
         "booking": booking,
         "greeting_name": booking.visitor_first_name,
         "when": when_label(booking.starts_at),
         "address": TOUR_ADDRESS,
-        # A No preference request (#1255) names no guide until one confirms it.
-        "guide_name": "" if booking.is_shared_request else guide_first_name(booking.guide),
-        "shared": booking.is_shared_request,
+        "guide_name": "" if unnamed else guide_first_name(booking.guide),
         "support_email": support_email(),
         "cancel_cutoff_hours": FacilityTourSettings.load().cancel_cutoff_hours,
-        "confirm_by": short_when(booking.confirm_by),
-        "notice": None if booking.is_shared_request else guide_notice(booking),
         **visitor_links(booking),
         **extra,
     }
@@ -282,37 +274,41 @@ _VISITOR_EMAILS: dict[str, tuple[str, str]] = {
     signals.BOOKED: ("visitor_confirmed", "Your Past Lives tour is booked: {when}"),
     signals.MOVED: ("visitor_moved", "Your Past Lives tour moved to {when}"),
     signals.CANCELLED: ("visitor_cancelled", "Your Past Lives tour on {when} is cancelled"),
-    signals.REQUESTED: ("visitor_requested", "Your Past Lives tour request: {when}"),
+    # A Confirm First booking (#1510) is booked to the visitor; their move onto one is a move.
+    signals.REQUESTED: ("visitor_confirmed", "Your Past Lives tour is booked: {when}"),
+    # Only a No preference request (#1255) still tells its visitor of the confirm.
     signals.CONFIRMED: ("visitor_confirmed", "Your Past Lives tour is confirmed: {when}"),
-    signals.DECLINED: ("visitor_declined", "Your Past Lives tour request for {when}"),
-    signals.LAPSED: ("visitor_lapsed", "We could not confirm your Past Lives tour on {when}"),
-    # Handed to another free guide (#1409): the visitor is simply booked, with the invite naming them.
-    signals.HANDED_OFF: ("visitor_confirmed", "Your Past Lives tour is booked: {when}"),
+    signals.DECLINED: ("visitor_declined", "Your Past Lives tour on {when} is cancelled"),
+    signals.LAPSED: ("visitor_lapsed", "Your Past Lives tour on {when} is cancelled"),
 }
-#: The visitor's emails that carry no calendar invite: nothing is on their calendar yet (#1166).
-_NO_INVITE: frozenset[str] = frozenset({signals.REQUESTED, signals.DECLINED, signals.LAPSED})
+#: The visitor's emails whose invite takes the tour off their calendar.
+_CANCELS: frozenset[str] = frozenset({signals.CANCELLED, signals.DECLINED, signals.LAPSED})
 
 
 def send_visitor_email(
-    booking: TourBooking, change: str, *, was_request: bool = False, retract: bool = False, **extra: Any
+    booking: TourBooking,
+    change: str,
+    *,
+    was_request: bool = False,
+    previous_when: str = "",
+    **extra: Any,
 ) -> None:
-    """Email the visitor that their tour was requested, booked, confirmed, moved, declined or cancelled.
+    """Email the visitor that their tour was booked, confirmed, moved, declined, lapsed or cancelled.
 
-    Every one but a request, its decline, and a request's cancel (``was_request``) carries the calendar invite.
-    ``retract`` (#1408: a booked tour the visitor moved onto a Confirm First guide's time, now a request)
-    attaches a ``METHOD:CANCEL`` in its place, so the old time leaves their calendar; the move raised the
-    SEQUENCE, and the confirm raises it again, so the confirmed invite always outranks the retraction.
+    Each carries the calendar invite, a cancel for a cancel, decline or lapse (#1510: a Confirm
+    First booking sends the invite when it is made). Only a No preference request (#1255) never held
+    one, so its emails carry none. ``was_request``: the booking was still waiting on its guide when
+    it ended, so no guide is named. A request made by the visitor's move (``previous_when`` set) is
+    the moved email.
     """
-    template, subject = _VISITOR_EMAILS[change]
-    cancelled = change == signals.CANCELLED
-    invite = change not in _NO_INVITE and not was_request
-    attachments: list[tuple[str, str | bytes, str]]
-    if invite:
-        attachments = [_ics_attachment(booking, cancelled=cancelled)]
-    elif retract:
-        attachments = [_ics_attachment(booking, cancelled=True)]
-    else:
-        attachments = []
+    template, subject = _VISITOR_EMAILS[signals.MOVED if previous_when else change]
+    invite = not booking.is_shared_request
+    attachments: list[tuple[str, str | bytes, str]] = (
+        [_ics_attachment(booking, cancelled=change in _CANCELS)] if invite else []
+    )
+    if was_request:
+        # Cancelled while it still waited on its guide: the visitor never knew who that was.
+        extra["guide_name"] = ""
     emit_with_email_shell(
         VISITOR_EVENT,
         target=booking,
@@ -320,7 +316,7 @@ def send_visitor_email(
         subject=subject.format(when=short_when(booking.starts_at)),
         text_template=f"tours/emails/{template}.txt",
         html_template=f"tours/emails/{template}.html",
-        template_context=visitor_context(booking, was_request=was_request, **extra),
+        template_context=visitor_context(booking, invite=invite, previous_when=previous_when, **extra),
         attachments=attachments,
         email_to=booking.visitor_email,
         period=f"tour:{booking.pk}:{change}:{booking.sequence}",
@@ -559,32 +555,33 @@ def announce(
     it was booked; a move within one guide's tours tells that guide once. A staff cancel
     (``actor``, #949) tells the tour's guide unless they made it.
 
-    A request (#1166) tells the guide as a booking does, with Confirm and Decline. Its confirm and
-    decline are the guide's (or an admin's) own answer and tell only the visitor.
+    A request (#1166) tells the guide as a booking does, with Confirm and Decline; the visitor gets
+    the booked email with the invite and no guide named (#1510). Its confirm and decline are the
+    guide's (or an admin's) own answer and tell only the visitor, and a confirm not even them.
 
     A No preference request (#1255) has one row per guide: the visitor hears once (``tell_visitor``
     on the row carrying their link), each guide on their own row; ``shared_with`` names the other
     guides on a new request, and ``taken_by`` the guide who confirmed it first.
 
-    A request handed to another guide (#1409) books the visitor as any booking does, tells the new
-    guide "New tour booked", and tells ``previous_guide`` it was handed off.
+    A request handed to another guide at its confirm by time (#1409) tells the visitor their new
+    guide with the updated invite, tells the new guide "New tour booked", and tells ``previous_guide``
+    it was handed off. One handed on by a Decline (#1510, ``actor``) tells the new guide alone.
     """
+    if change == signals.HANDED_OFF:
+        _announce_hand_off(booking, previous_guide, by_decline=actor is not None, tell_visitor=tell_visitor)
+        return
     if tell_visitor:
         send_visitor_email(
             booking,
             change,
             was_request=was_request,
-            retract=change == signals.REQUESTED and previous_starts_at is not None,
             previous_when=when_label(previous_starts_at) if previous_starts_at else "",
             staff_message=staff_message,
             by_staff=actor is not None,
-            note_label=note_label(actor),
+            # The guide is named nowhere while the visitor held it as booked (#1510).
+            note_label=DECLINE_NOTE_LABEL if change == signals.DECLINED else note_label(actor),
         )
     if answered_proposal or change in (signals.CONFIRMED, signals.DECLINED):
-        return
-    if change == signals.HANDED_OFF:
-        tell_guide_booked(booking, booking.guide)
-        tell_guide_changed(booking, previous_guide, change)
         return
     if change in (signals.LAPSED, signals.TAKEN):
         tell_guide_changed(booking, booking.guide, change, taken_by=taken_by)
@@ -604,6 +601,21 @@ def announce(
     tell_guide_changed(booking, previous_guide, change, previous_starts_at=previous_starts_at)
     if previous_guide is None or booking.guide_id != previous_guide.pk:
         tell_guide_booked(booking, booking.guide)
+
+
+def _announce_hand_off(
+    booking: TourBooking, previous_guide: Member | None, *, by_decline: bool, tell_visitor: bool
+) -> None:
+    """A request went to another free guide (#1409, #1510): the new guide hears "New tour booked".
+
+    At its confirm by time the visitor gets their new guide with the updated invite and the guide who
+    let it lapse is told; a Decline's hand off (``by_decline``) tells neither.
+    """
+    if tell_visitor:
+        send_new_guide_email(booking, key=f"handed_off:{booking.sequence}", invite=True)
+    tell_guide_booked(booking, booking.guide)
+    if not by_decline:
+        tell_guide_changed(booking, previous_guide, signals.HANDED_OFF)
 
 
 def _tell_guide_staff_cancelled(booking: TourBooking, actor: User, staff_message: str) -> None:
@@ -694,14 +706,18 @@ def tell_trade(notice: TradeNotice, to: Member) -> None:
     )
 
 
-def send_new_guide_email(booking: TourBooking, *, trade_key: str) -> None:
-    """Tell the visitor who their guide is now, after a trade was accepted (#1308): an FYI, never a question.
+def send_new_guide_email(booking: TourBooking, *, key: str, invite: bool = False) -> None:
+    """Tell the visitor who their guide is now: an FYI, never a question.
 
-    Same time and the Reschedule and Cancel links; no calendar invite, since the invite names no
-    guide. The guide's first name only, as in every visitor email. The period is the trade, so a
-    tour traded back and on tells the visitor each time, and a retry never twice.
+    After a trade was accepted (#1308), or a request handed to a free guide at its confirm by time
+    (#1409, #1510: the visitor already held it as booked). Same time and the Reschedule and Cancel
+    links. A trade sends no calendar invite, since the invite names no guide and nothing on it
+    changed; a hand off sends the updated one (``invite``), since the new guide's tour may end at
+    another time. The guide's first name only, as in every visitor email. ``key`` names the change
+    (the trade, or the hand off's SEQUENCE), so each one tells the visitor once.
     """
     name = guide_first_name(booking.guide)
+    attachments: list[tuple[str, str | bytes, str]] = [_ics_attachment(booking)] if invite else []
     emit_with_email_shell(
         VISITOR_EVENT,
         target=booking,
@@ -709,10 +725,10 @@ def send_new_guide_email(booking: TourBooking, *, trade_key: str) -> None:
         subject=f"Your Past Lives tour guide is now {name}" if name else "Your Past Lives tour has a new guide",
         text_template="tours/emails/visitor_new_guide.txt",
         html_template="tours/emails/visitor_new_guide.html",
-        template_context=visitor_context(booking),
-        attachments=[],
+        template_context=visitor_context(booking, invite=invite),
+        attachments=attachments,
         email_to=booking.visitor_email,
-        period=f"tour:{booking.pk}:new_guide:{trade_key}",
+        period=f"tour:{booking.pk}:new_guide:{key}",
         recipient_user_ids=set(),
     )
 
@@ -755,7 +771,9 @@ def send_visitor_note(note: TourBookingNote) -> None:
     Reschedule and Cancel links. No calendar invite: nothing about the tour changed. Once per note.
     """
     booking = note.booking
-    can_change = booking.status == TourBooking.Status.BOOKED and booking.starts_at > timezone.now()
+    # A Confirm First booking still waiting (#1510) is booked to the visitor, and names no guide.
+    can_change = booking.status in TourBooking.UPCOMING and booking.starts_at > timezone.now()
+    label = "A note from Past Lives" if booking.is_request else note_label(note.author)
     emit_with_email_shell(
         VISITOR_EVENT,
         target=booking,
@@ -763,9 +781,7 @@ def send_visitor_note(note: TourBookingNote) -> None:
         subject=f"A message about your Past Lives tour on {short_when(booking.starts_at)}",
         text_template="tours/emails/visitor_note.txt",
         html_template="tours/emails/visitor_note.html",
-        template_context=visitor_context(
-            booking, staff_message=note.body, note_label=note_label(note.author), can_change=can_change
-        ),
+        template_context=visitor_context(booking, staff_message=note.body, note_label=label, can_change=can_change),
         email_to=booking.visitor_email,
         period=f"tour:{booking.pk}:note:{note.pk}",
         recipient_user_ids=set(),
