@@ -6,7 +6,7 @@ from decimal import Decimal
 
 import factory
 
-from sell.models import Piece, PieceArtist, PiecePhoto
+from sell.models import Piece, PieceArtist, PiecePhoto, Sale
 from tests.membership.factories import MemberFactory
 
 
@@ -34,3 +34,12 @@ class PiecePhotoFactory(factory.django.DjangoModelFactory):
     piece = factory.SubFactory(PieceFactory)
     image = factory.django.ImageField(filename="mug.jpg", width=40, height=30)
     sort_order = factory.Sequence(lambda n: n)
+
+
+class SaleFactory(factory.django.DjangoModelFactory):
+    class Meta:
+        model = Sale
+
+    piece = factory.SubFactory(PieceFactory)
+    price = Decimal("28.00")
+    stripe_payment_intent_id = factory.Sequence(lambda n: f"pi_sale_{n}")

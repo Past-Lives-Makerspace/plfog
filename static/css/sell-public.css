@@ -1,4 +1,4 @@
-/* A piece's public page and the wrong-piece help (#1484, part 3), on the classes host.
+/* A piece's public page, the wrong-piece help (#1484, part 3) and the return page (part 4), on the classes host.
    Mobile first: a Shopper opens it from a phone scan. Colours come from the .cp-page tokens
    in cms-public.css, so the light default and the dark toggle both follow. */
 
@@ -129,6 +129,11 @@
   margin-top: 1rem;
 }
 
+/* Yes, buy it's form steps aside so its button sits in the row like the link beside it. */
+.pl-piece__buy {
+  display: contents;
+}
+
 /* A thumb-sized target on a phone. */
 .pl-piece__actions .pl-btn {
   min-height: 48px;
@@ -198,13 +203,15 @@
   line-height: 1.5;
 }
 
-/* ── The wrong-piece help ───────────────────────────────── */
-.pl-piece--wrong {
+/* ── The wrong-piece help and the return page (part 4) ─── */
+.pl-piece--wrong,
+.pl-piece--note {
   max-width: 560px;
   padding-top: 2rem;
 }
 
-.pl-piece--wrong .pl-piece__lead {
+.pl-piece--wrong .pl-piece__lead,
+.pl-piece--note .pl-piece__lead {
   margin-top: 0.75rem;
   font-weight: 400;
 }
@@ -217,7 +224,8 @@
     padding-top: 2rem;
   }
 
-  .pl-piece--wrong {
+  .pl-piece--wrong,
+  .pl-piece--note {
     grid-template-columns: 1fr;
   }
 

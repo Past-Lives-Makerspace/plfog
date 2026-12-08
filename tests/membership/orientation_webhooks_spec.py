@@ -260,6 +260,7 @@ def describe_billing_fan_in_router():
         from billing import views as billing_views
         from billing import webhook_handlers as billing_handlers
         from classes import webhook_handlers as classes_handlers
+        from sell import webhook_handlers as sell_handlers
 
         assert billing_views._CHECKOUT_COMPLETED_HANDLERS == [
             classes_handlers.handle_checkout_session_completed,
@@ -269,6 +270,7 @@ def describe_billing_fan_in_router():
             billing_handlers.handle_late_fee_checkout_completed,
             billing_handlers.handle_orientation_bill_checkout_completed,
             billing_handlers.handle_gift_certificate_checkout_completed,
+            sell_handlers.handle_checkout_session_completed,
         ]
 
     def it_routes_an_orientation_session_through_the_real_fan_in():

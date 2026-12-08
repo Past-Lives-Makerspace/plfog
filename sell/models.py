@@ -11,6 +11,7 @@ from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models, transaction
 from django.db.models import Q
+from django.utils import timezone
 
 from core.images import image_upload_refusal, normalize_field_if_uploaded
 from core.validators import validate_image_size
@@ -42,11 +43,22 @@ class PieceQuerySet(models.QuerySet["Piece"]):
         ``None`` when a Shopper must see the wrong-piece help instead: ``token`` is not a uuid, no
         piece has it, or the piece is hidden. Its photos and its artists come in two more queries.
         """
+        found = self._by_token(token)
+        return None if found is None else found.filter(is_hidden=False).prefetch_related("photos").first()
+
+    def on_return_page(self, token: str) -> Piece | None:
+        """The piece a Checkout return ``/p/<token>/bought/`` names, hidden or not: a Shopper who paid is
+        told how it went even if an artist hid it meanwhile. ``None`` for a malformed or unknown id."""
+        found = self._by_token(token)
+        return None if found is None else found.first()
+
+    def _by_token(self, token: str) -> PieceQuerySet | None:
+        """The piece whose uuid is ``token``, with its artists, as a queryset; ``None`` when it is no uuid."""
         try:
             key = uuid.UUID(token)
         except ValueError:
             return None
-        return self.filter(uuid=key, is_hidden=False).prefetch_related("photos", "artist_shares__member").first()
+        return self.filter(uuid=key).prefetch_related("artist_shares__member")
 
     def labels_for(self, member: Member, *, is_admin: bool) -> PieceQuerySet:
         """The pieces whose Print Label ``member`` may open: their own, or any piece for an admin."""
@@ -141,6 +153,18 @@ class Piece(models.Model):
         from core.urls_util import book_absolute_url
 
         return book_absolute_url(f"/p/{self.uuid}/")
+
+    @property
+    def price_cents(self) -> int:
+        """The price in whole cents, what a Shopper's card is held for."""
+        return int(self.price * 100)
+
+    def open_for_checkout(self) -> bool:
+        """Whether a Shopper may buy it now (#1484, part 4): the Piece sales switch is on, it is not
+        hidden and a copy is left. **Yes, buy it** shows only then, and its Checkout refuses otherwise."""
+        from billing.models import BillingSettings
+
+        return not self.is_hidden and self.quantity > 0 and BillingSettings.piece_sales_on()
 
     def qr_svg(self) -> str:
         """Inline, CSS-scalable SVG QR of :attr:`public_url`."""
@@ -344,3 +368,83 @@ class PiecePhoto(models.Model):
 
         normalize_field_if_uploaded(self, "image", settings.IMAGE_MAX_LONG_EDGE_GALLERY)
         super().save(*args, **kwargs)
+
+
+class Sale(models.Model):
+    """One copy of a piece a Shopper paid for (#1484, part 4).
+
+    Made only once Stripe charged the card hold, under the piece's row lock, so a hold that was
+    released (the last copy went to someone else) leaves no row. What the later parts need is
+    frozen here: the amount charged, the PaymentIntent and each artist's share at the moment of
+    the sale (:class:`SaleArtist`), so editing the piece afterwards never moves money already taken.
+    """
+
+    piece = models.ForeignKey(
+        Piece,
+        on_delete=models.PROTECT,
+        related_name="sales",
+        help_text="The piece sold. A piece with a sale cannot be deleted; hide it instead.",
+    )
+    price = models.DecimalField(
+        max_digits=8, decimal_places=2, help_text="What Stripe charged the Shopper, in dollars, frozen at the sale."
+    )
+    stripe_payment_intent_id = models.CharField(
+        max_length=255, unique=True, help_text="The Stripe PaymentIntent charged. One sale per PaymentIntent."
+    )
+    stripe_session_id = models.CharField(
+        max_length=255, blank=True, default="", help_text="The Stripe Checkout Session the Shopper paid through."
+    )
+    sold_at = models.DateTimeField(default=timezone.now, help_text="When the card was charged.")
+
+    class Meta:
+        ordering = ["-sold_at", "-pk"]
+
+    def __str__(self) -> str:
+        return f"{self.piece.title} sold for ${self.price}"
+
+    @classmethod
+    def record(cls, piece: Piece, *, payment_intent: str, session_id: str, amount_cents: int) -> Sale:
+        """Record the sale of one copy of the row locked ``piece``: the sale, its artists' shares as they
+        stand now, and one fewer left (never below 0). The caller holds the lock and has the money."""
+        sale = cls.objects.create(
+            piece=piece,
+            price=Decimal(amount_cents) / 100,
+            stripe_payment_intent_id=payment_intent,
+            stripe_session_id=session_id,
+        )
+        SaleArtist.objects.bulk_create(
+            SaleArtist(sale=sale, member_id=row.member_id, share_percent=row.share_percent)
+            for row in piece.artist_shares.all()
+        )
+        piece.quantity = max(piece.quantity - 1, 0)
+        piece.save(update_fields=["quantity", "updated_at"])
+        return sale
+
+
+class SaleArtist(models.Model):
+    """One artist's share of a sale, copied from the piece's :class:`PieceArtist` row when it sold.
+
+    Part 6 splits the artists' money by these rows, so a share changed after the sale moves nothing.
+    """
+
+    sale = models.ForeignKey(
+        Sale, on_delete=models.CASCADE, related_name="artist_shares", help_text="The sale this share is of."
+    )
+    member = models.ForeignKey(
+        "membership.Member",
+        on_delete=models.PROTECT,
+        related_name="sale_shares",
+        help_text="The artist owed this share.",
+    )
+    share_percent = models.PositiveSmallIntegerField(
+        help_text="This artist's whole percent of the artists' money from the sale, as the piece had it then."
+    )
+
+    class Meta:
+        ordering = ["pk"]
+        constraints = [
+            models.UniqueConstraint(fields=["sale", "member"], name="sell_saleartist_member_uniq"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.member} {self.share_percent}% of sale {self.sale_id}"

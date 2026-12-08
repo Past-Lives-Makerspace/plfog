@@ -194,6 +194,43 @@ def describe_create_checkout_session():
         assert "custom_text" not in params
         assert params["line_items"][0]["price_data"]["product_data"] == {"name": "Lathe orientation"}
 
+    def it_fills_in_the_email_a_caller_passes():
+        assert _create(_mock_client())["customer_email"] == "a@example.com"
+
+    def it_leaves_the_email_to_stripes_page_when_none_is_passed():
+        # #1484: a piece's Shopper gives no email first; Stripe's page asks for it.
+        client = _mock_client()
+        client.v1.checkout.sessions.create.return_value = MagicMock(id="cs_1", url="https://checkout.example/cs_1")
+        with patch("billing.stripe_utils._get_stripe_client", return_value=client):
+            stripe_utils.create_checkout_session(
+                amount_cents=2800,
+                product_name="Speckled Moon Mug by Wren",
+                success_url="https://x/s",
+                cancel_url="https://x/c",
+                metadata={"kind": "piece_sale"},
+                idempotency_key="k",
+                hold_only=True,
+            )
+        assert "customer_email" not in client.v1.checkout.sessions.create.call_args.kwargs["params"]
+
+    def it_is_still_passed_an_email_by_every_caller_but_a_piece_sale():
+        # #1484 made the email optional without changing any existing caller: each still names one.
+        import ast
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parents[2]
+        callers = []
+        for path in root.glob("*/*.py"):
+            for node in ast.walk(ast.parse(path.read_text())):
+                if (
+                    isinstance(node, ast.Call)
+                    and getattr(node.func, "attr", getattr(node.func, "id", "")) == "create_checkout_session"
+                ):
+                    callers.append((path.relative_to(root).as_posix(), {kw.arg for kw in node.keywords}))
+        assert len(callers) >= 7
+        for where, keywords in callers:
+            assert ("customer_email" in keywords) == (where != "sell/sales.py"), where
+
     def it_holds_the_card_with_manual_capture_and_says_so_when_asked():
         # #1128: an orientation checkout authorizes the card and charges it only on confirm.
         params = _create(_mock_client(), hold_only=True, hold_note="Your card is held, not charged.")

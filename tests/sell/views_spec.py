@@ -15,7 +15,7 @@ from sell.forms import ONLY_THE_CREATOR
 from sell.models import Piece, PiecePhoto
 from tests.membership.factories import MemberFactory
 from tests.sell.conftest import no_member_client, photo, signed_in
-from tests.sell.factories import PieceFactory, PiecePhotoFactory
+from tests.sell.factories import PieceFactory, PiecePhotoFactory, SaleFactory
 
 pytestmark = pytest.mark.django_db
 
@@ -309,6 +309,15 @@ def describe_delete():
     def it_refuses_another_member(piece_sales_on):
         piece = PieceFactory()
         assert signed_in(MemberFactory()).post(_url("delete", piece)).status_code == 404
+        assert Piece.objects.filter(pk=piece.pk).exists()
+
+    def it_keeps_a_piece_that_has_sold_and_says_to_hide_it(piece_sales_on):
+        member = MemberFactory()
+        piece = PieceFactory(created_by=member)
+        SaleFactory(piece=piece)
+        response = signed_in(member).post(_url("delete", piece), follow=True)
+        assert response.redirect_chain[-1][0] == LIST
+        assert "A piece that has sold can&#x27;t be deleted. Hide it instead." in response.content.decode()
         assert Piece.objects.filter(pk=piece.pk).exists()
 
     def it_takes_a_post_only(piece_sales_on):

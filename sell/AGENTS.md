@@ -51,20 +51,49 @@ it. The issue (#1484) is the full design; it ships in seven parts. Words: **Piec
 - **What it shows:** the photos (the shared photo viewer), title, price, description; "Is this the piece in
   front of you?" with **No, this isn't it** and "All sales are final."; the support panel naming every
   artist by `public_name` with their profile photo when set, and the thank-you line. Nothing else about an
-  artist. No buy control: part 4 adds **Yes, buy it** behind the switch. Quantity 0 shows **Sold** in place
-  of the question.
+  artist. **Yes, buy it** (part 4) shows only while `Piece.open_for_checkout()`. Quantity 0 shows **Sold**
+  in place of the question.
 - **Wrong-piece help** (`sell/public/wrong_piece.html`, the Support email from Site Settings): **No, this
   isn't it** (`?wrong=1`, 200), a hidden piece and an address no piece has (404) read the same, so a hidden
   piece gives nothing away. `Piece.objects.on_public_page(token)` decides, and takes a malformed id too.
 - `noindex`, and no sitemap lists it.
+
+## Part 4: Sale, and Checkout as a card hold
+
+- **Yes, buy it** posts to `public_views.buy` (`/p/<uuid>/buy/`). It opens Checkout only while
+  `Piece.open_for_checkout()` (the switch on, not hidden, a copy left), the same rule that shows the button;
+  otherwise no session is made: hidden or unknown gets the wrong-piece help (404), switch off or sold out goes
+  back to the piece's page.
+- **Checkout** (`sales.start_checkout`): `billing.stripe_utils.create_checkout_session` with `hold_only`,
+  `kind=piece_sale`, `piece_id`, the piece's price and no `customer_email` (Stripe's page asks for it; the
+  argument is optional, and every other caller still passes one). A random idempotency key per press. Back
+  to `/p/<uuid>/bought/?session_id={CHECKOUT_SESSION_ID}`, or the piece's page on cancel.
+- **Settling** (`sales.settle`, the one money in hand transition): the webhook (`webhook_handlers`, last in
+  billing's Checkout fan-in) and the return page (`public_views.bought`, through `sales.settle_landed`) both
+  call it, under the piece's `select_for_update`, Stripe called inside the lock as confirming an orientation
+  hold does. A sale already on the PaymentIntent changes nothing. A hold with a copy left is captured and
+  recorded as one `Sale`, one fewer left; with none left (or no piece) it is released, never charged then
+  refunded. A failed capture or release is read back; Stripe unreachable raises `SettleUnavailable`, so the
+  webhook answers 500 and Stripe retries, and the return page says it is still confirming. A PaymentIntent
+  already charged with no sale (a lost commit) is recorded, never refunded.
+- **"A copy left" is `quantity > 0`** only: a piece hidden while a Shopper paid still sells to the Shopper
+  holding it, so "This piece just sold. Your card was not charged." is only said when true.
+- **Return page** (`sell/public/bought.html`): thank you ("You bought <title> from <artists>. You can take it
+  with you. All sales are final."), just sold, or still confirming with Check again.
+- **Models:** `Sale` (piece PROTECT, `price` as charged, `stripe_payment_intent_id` unique,
+  `stripe_session_id`, `sold_at`) exists only for money taken. `SaleArtist` copies each `PieceArtist`
+  share when it sells. **Part 6 splits the artists' money by these frozen `SaleArtist` shares**, which may be
+  uneven (the issue text says even; part 1 made shares a whole percent per artist). The Past Lives percent,
+  the net of fee split and the `Payout` source are part 6's; notices part 5's; Payments part 7's.
+- **Delete** refuses a piece with a sale ("Hide it instead").
 
 ## Traps
 
 - **Photos are fixed once listed.** Edit never reads uploads (the form is not multipart and the view
   passes no files), so a crafted POST cannot add, remove or reorder photos. To change them, hide the
   piece and list a new one.
-- **Delete is plain in part 1**, because nothing is sold yet (FRONTEND: anything a person makes, they can
-  delete). Part 4 adds sales; a piece with a sale must not be deleted then.
+- **Delete is refused once a piece has sold** (part 4): its sales are the record of money taken, and
+  `Sale.piece` is PROTECT. A piece with no sale deletes as before.
 - **Only the creator changes the artists and the shares.** For anyone else `PieceForm` drops the
   Co-artists field, shows the shares read only, and refuses a post that changes either, so no co-artist
   can raise their own share or take the creator off. Their other edits still save.

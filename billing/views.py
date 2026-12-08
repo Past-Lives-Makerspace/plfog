@@ -25,6 +25,7 @@ from django.views.decorators.http import require_POST
 from billing import stripe_fees, stripe_utils, webhook_handlers
 from classes import eventbrite_orders, webhook_handlers as classes_webhook_handlers
 from membership import webhook_handlers as membership_webhook_handlers
+from sell import webhook_handlers as sell_webhook_handlers
 from billing.exceptions import TabLimitExceededError, TabLockedError
 from billing.forms import CONTEXT_ADMIN_DASHBOARD, TabItemForm
 from billing.models import BillingSettings, Payout, PayoutAccount, Tab, TabCharge, TabEntry
@@ -53,6 +54,7 @@ _CHECKOUT_COMPLETED_HANDLERS = [
     webhook_handlers.handle_late_fee_checkout_completed,
     webhook_handlers.handle_orientation_bill_checkout_completed,
     webhook_handlers.handle_gift_certificate_checkout_completed,
+    sell_webhook_handlers.handle_checkout_session_completed,
 ]
 _CHECKOUT_EXPIRED_HANDLERS = [
     classes_webhook_handlers.handle_checkout_session_expired,
