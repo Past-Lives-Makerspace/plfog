@@ -1,9 +1,10 @@
 {% comment %}
 The "..." menu of one piece on Sell Your Work (#1484), rendered inside components/row_actions.html from the
-pieces loop. Edit opens the piece's page; Hide opens its confirm (in sell/pieces.html); a hidden piece
+pieces loop. Edit opens the piece's page; Print Label opens its shelf tag; Hide opens its confirm (in sell/pieces.html); a hidden piece
 offers Relist, which posts at once. Delete, last, opens its own confirm.
 {% endcomment %}
 <a href="{% url 'sell:edit' piece.pk %}" class="pl-row-menu__item" role="menuitem" data-sell-edit="{{ piece.pk }}">Edit</a>
+<a href="{% url 'sell:label' piece.pk %}" class="pl-row-menu__item" role="menuitem" data-sell-label="{{ piece.pk }}">Print Label</a>
 {% if piece.status == "hidden" %}
 <form method="post" action="{% url 'sell:relist' piece.pk %}">
   {% csrf_token %}

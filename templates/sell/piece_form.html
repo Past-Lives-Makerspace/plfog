@@ -10,12 +10,13 @@
 New Piece and Edit (#1484, sell.views.new_piece / edit_piece). New Piece takes the photos through
 gallery_manager's create mode: pick several, remove any before Save, and the first one left is the cover.
 Once saved the photos are fixed, so Edit shows them read only and changes every other field. The piece's
-creator also sets each artist's share; other artists see the shares read only.
+creator also sets each artist's share; other artists see the shares read only. Edit's header offers Print Label.
 Context: form (sell.forms.PieceForm), piece (None on New Piece).
 {% endcomment %}
 <p class="pl-sell-back"><a href="{% url 'sell:pieces' %}">&#8249; Sell Your Work</a></p>
 {% if piece %}
-{% include "components/page_header.html" with title="Edit Piece" %}
+{% url 'sell:label' piece.pk as label_url %}
+{% include "components/page_header.html" with title="Edit Piece" action_url=label_url action_label="Print Label" action_class="pl-btn pl-btn--secondary" %}
 {% else %}
 {% include "components/page_header.html" with title="New Piece" description="Add photos and the details shoppers will see." %}
 {% endif %}
