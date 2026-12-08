@@ -63,6 +63,14 @@
 .pl-officer-no-guild p { margin: 0; }
 .pl-officer-no-guild a { color: var(--hub-link); }
 
+/* The three cards under the tiles (part 2): My Home's Upcoming rows (hub.css) and its Needs Attention rows
+   (.pl-teaching) inside a report card, the joins table from admin-home.css. */
+.pl-officer-upcoming { margin-top: 0.5rem; }
+.pl-officer-attention { margin: 0.75rem 0 0; }
+.pl-officer-attention .pl-teaching__row:last-child { border-bottom: 0; }
+.pl-officer-attention .pl-teaching__title { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; overflow-wrap: anywhere; }
+.pl-officer-attention .pl-teaching__note { overflow-wrap: anywhere; }
+
 /* Shortcuts: a grid of bordered tiles, the line under each muted. */
 .pl-officer-shortcuts { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: 0.6rem; margin-top: 0.9rem; }
 .pl-officer-shortcuts__tile { display: block; padding: 0.8rem 0.9rem; border: 1px solid var(--hub-border); border-radius: 8px; font-size: 0.9rem; font-weight: 500; color: var(--hub-text); text-decoration: none; overflow-wrap: anywhere; }

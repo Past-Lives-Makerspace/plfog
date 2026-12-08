@@ -113,7 +113,9 @@ class UpcomingItem:
     the date poster instead; ``photo_position`` is its crop. ``flyer_url`` is the printable
     flyer, which only community events have. ``instructors`` names who teaches a class. ``opens``
     names the page View opens when it is not the item's own ("Guild" or "Equipment" for an
-    orientation booking, which opens its owner's page).
+    orientation booking, which opens its owner's page). ``seats`` is a seat line ("6 of 8 signed
+    up", "2 of 4 seats taken") the guild dashboard's Upcoming shows (``hub.officer_cards``, #1514);
+    a member's own Home leaves it empty.
     """
 
     title: str
@@ -129,6 +131,7 @@ class UpcomingItem:
     flyer_url: str = ""
     instructors: str = ""
     opens: str = ""
+    seats: str = ""
 
     @property
     def kind_key(self) -> str:

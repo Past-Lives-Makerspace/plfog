@@ -3,7 +3,8 @@ One row of Home's Upcoming list (#937, hub/partials/_home_upcoming.html): the da
 its kind's color, the guild and the place, and Join Online for an item with a video link. The item featured above
 the list keeps its row too, hidden, so the queue can move it to the bottom when the next item takes its place.
 
-  item   — a hub.home.UpcomingItem
+  item   — a hub.home.UpcomingItem; its seats line ("6 of 8 signed up") shows only where it is set (the guild
+           dashboard's Upcoming, #1514)
   index  — its place in the queue, which pl-upcoming-queue.js keys the row on
   hidden — True for the featured item's row
 {% endcomment %}
@@ -20,6 +21,7 @@ the list keeps its row too, hidden, so the queue can move it to the bottom when 
                 {% if item.guild_name %}<span class="hub-text-muted">{{ item.guild_name }}</span>{% endif %}
                 {# No literal "·" between the spans: the flex gap separates them, and a middot looks orphaned when a span wraps to its own line. #}
                 {% if item.location %}<span class="hub-text-muted">{{ item.location }}</span>{% endif %}
+                {% if item.seats %}<span class="hub-text-muted" data-upcoming-seats>{{ item.seats }}</span>{% endif %}
             </span>
         </span>
     </a>
