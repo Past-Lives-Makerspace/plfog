@@ -14,7 +14,7 @@ Download opts out of hx-boost (FRONTEND.md rule 24).
     <a href="{{ item.file.url }}" target="_blank" rel="noopener" class="pl-wp-doc__photo"><img src="{{ item.file.url }}" alt="{{ page.title }}"></a>
     {% elif item.is_pdf %}
     {# The frame gets its src only above the 640px breakpoint, so a phone never downloads a PDF it hides. #}
-    <iframe class="pl-wp-doc__frame" data-src="{{ item.file.url }}" title="{{ page.title }}" x-data x-init="if (window.matchMedia('(min-width: 641px)').matches) $el.src = $el.dataset.src"></iframe>
+    <iframe class="pl-wp-doc__frame" data-src="{{ item.file.url }}" title="{{ page.title }}" x-data x-init="if (!window.matchMedia('(max-width: 640px)').matches) $el.src = $el.dataset.src"></iframe>
     {% endif %}
     <div class="pl-wp-doc__bar">
         <div class="pl-wp-doc__name"><span class="pl-wp-filechip">{{ item.type_label }}</span><span>{{ item.file_name }} &middot; {{ item.size_label }} &middot; uploaded {{ item.created_at|date:"j M Y" }}{% if item.uploaded_by %} by {{ item.uploaded_by.display_name }}{% endif %}</span></div>

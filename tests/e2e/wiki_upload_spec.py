@@ -178,6 +178,8 @@ def describe_uploading_a_file_to_the_wiki():
         expect(bar.get_by_role("link", name="Open")).to_have_attribute("target", "_blank")
         expect(page.locator("iframe.pl-wp-doc__frame")).to_have_attribute("title", "Cone Temperature Chart")
         expect(page.locator("iframe.pl-wp-doc__frame")).to_be_visible()
+        frame = page.locator("iframe.pl-wp-doc__frame")
+        assert frame.get_attribute("src") == frame.get_attribute("data-src")
         expect(page.get_by_text("Nobody has said what this file is for yet.")).to_be_visible()
         # The file shows once, as the page, and not again under Files And Photos.
         expect(page.locator(".pl-wp-attach__card")).to_have_count(0)
