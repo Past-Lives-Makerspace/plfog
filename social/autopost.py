@@ -20,7 +20,8 @@ is the approval; taking it off the calendar stops it. For each scheduled post wh
   :data:`BROKEN_GIVE_UP_AFTER` after its time is failed with a reason staff can read.
 - **A moved post's old container is checked first.** Moving a failed post keeps its old container id;
   the next run asks Instagram about it before making a new one, and one ``PUBLISHED`` after all is
-  recorded rather than posted again.
+  recorded rather than posted again. One Meta won't read (expired, gone) never went up, so the post
+  starts again; Meta unreachable leaves the check for the next run.
 
 A video's container can take minutes to process. A run waits up to :data:`WAIT_BUDGET_SECONDS` in all,
 then leaves the rest to the next run, so a video can go up a run or two late.
@@ -161,8 +162,7 @@ def _publish(submission: Submission, clock: _Clock, *, fresh: bool) -> str:
         uploads.PhotoUnreadable: A photo can't be opened.
     """
     if fresh and submission.ig_container_id and not submission.ig_media_id:
-        code, _detail = meta.status(submission.ig_container_id)
-        if code == "PUBLISHED":
+        if _old_container_published(submission.ig_container_id):
             return _recover(submission)
         submission.hold_publishing(timezone.now(), ig_container_id="", ig_child_ids=[])
     if submission.ig_media_id:
@@ -187,6 +187,22 @@ def _publish(submission: Submission, clock: _Clock, *, fresh: bool) -> str:
     Submission.objects.filter(pk=submission.pk).update(ig_media_id=media_id)
     submission.ig_media_id = media_id
     return _finish(submission, media_id)
+
+
+def _old_container_published(container_id: str) -> bool:
+    """True only when Instagram confirms an earlier attempt's container went live. One it refuses to read
+    (expired, gone) or reports ``EXPIRED`` or ``ERROR`` never went up, so the post starts again.
+
+    Raises:
+        meta.MetaError: Meta could not be reached (transient): the next run checks again.
+    """
+    try:
+        code, _detail = meta.status(container_id)
+    except meta.MetaError as error:
+        if error.transient:
+            raise
+        return False
+    return code == "PUBLISHED"
 
 
 def _make_container(submission: Submission, assets: Sequence[Asset], clock: _Clock) -> str:

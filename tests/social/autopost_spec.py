@@ -54,6 +54,7 @@ class FakeMeta:
         self.recent: list[dict[str, Any]] = []
         self.on_status: Any = None
         self.on_call: Any = None
+        self.refuse_status_of: dict[str, meta.MetaError] = {}
 
     def _check(self, name: str) -> None:
         if self.on_call:
@@ -83,6 +84,8 @@ class FakeMeta:
     def status(self, container_id: str) -> tuple[str, str]:
         self.calls.append(("status", container_id))
         self._check("status")
+        if container_id in self.refuse_status_of:
+            raise self.refuse_status_of[container_id]
         if self.on_status:
             self.on_status()
         queue = self.statuses[container_id]
@@ -623,6 +626,30 @@ def describe_a_post_moved_after_a_failure():
             _fresh(post).set_post_time(datetime.time(15, 0))
         _run(_at(DAY, 15))
         assert fake.names() == ["permalink"] and _fresh(post).ig_media_id == "m8"
+
+    @pytest.mark.parametrize("code", ["EXPIRED", "ERROR"])
+    def it_starts_again_when_the_old_container_expired_or_errored(fake, code):
+        post = _failed()
+        fake.statuses["single5"] = [code]
+        _run(_due(post))
+        assert ("publish", "single1") in fake.calls and ("publish", "single5") not in fake.calls
+        assert _fresh(post).status == S.POSTED
+
+    def it_starts_again_when_meta_refuses_to_read_the_old_container(fake):
+        post = _failed()
+        fake.refuse_status_of["single5"] = meta.MetaError("Unsupported get request.", transient=False)
+        _run(_due(post))
+        assert ("publish", "single1") in fake.calls and ("publish", "single5") not in fake.calls
+        post = _fresh(post)
+        assert (post.status, post.publish_status) == (S.POSTED, P.PUBLISHED)
+
+    def it_waits_for_the_next_run_when_meta_cannot_be_reached_to_check(fake):
+        post = _failed()
+        fake.refuse_status_of["single5"] = meta.MetaError("Please retry your request later.", transient=True)
+        assert _run(_due(post)) == [f"post {post.pk}: will retry: Please retry your request later."]
+        assert "single" not in fake.names() and "publish" not in fake.names()
+        post = _fresh(post)
+        assert (post.publish_status, post.ig_container_id) == (P.PUBLISHING, "single5")
 
     def it_keeps_the_old_container_through_unschedule_and_schedule(fake):
         from tests.membership.factories import MemberFactory
