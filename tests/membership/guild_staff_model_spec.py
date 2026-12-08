@@ -6,8 +6,8 @@ import pytest
 from django.db import IntegrityError, transaction
 
 from core.events import resolvers
-from membership.models import GuildStaffMembership
-from tests.membership.factories import GuildFactory, GuildStaffMembershipFactory, MemberFactory
+from membership.models import GuildStaffMembership, GuildStaffOrderStaleError
+from tests.membership.factories import GuildFactory, GuildStaffMembershipFactory, MemberFactory, acting_admin
 
 pytestmark = pytest.mark.django_db
 
@@ -239,3 +239,147 @@ def describe_guild_leadership_audience():
         GuildStaffMembershipFactory(guild=guild, member=lead, role=Role.TREASURER)
         users = [user.email for user, _reason in resolvers.guild_leadership({"guild": guild})]
         assert users == ["lead@example.com", "staff@example.com"]
+
+
+def describe_staff_layout():
+    """The Guild Staff list as the guild arranged it: one row per title, in ``position`` order (#1535)."""
+
+    def it_lists_one_row_per_title_in_position_order():
+        guild = GuildFactory()
+        dana = MemberFactory(full_legal_name="Dana")
+        secretary = GuildStaffMembershipFactory(guild=guild, member=dana, role=Role.SECRETARY)
+        laser = GuildStaffMembershipFactory(guild=guild, member=MemberFactory(), custom=True, custom_title="Laser")
+        orientor = GuildStaffMembershipFactory(guild=guild, member=dana, role=Role.ORIENTER)
+        guild.reorder_staff([f"row:{orientor.pk}", f"row:{laser.pk}", f"row:{secretary.pk}"])
+        assert [row.pk for row in guild.staff_layout()] == [orientor.pk, laser.pk, secretary.pk]
+
+    def it_falls_back_to_the_1529_order_when_nothing_was_arranged():
+        # Rows on one position read as the card did before #1535: role order, then name.
+        guild = GuildFactory()
+        zoe = MemberFactory(full_legal_name="Zoe")
+        amy = MemberFactory(full_legal_name="Amy")
+        studio = GuildStaffMembershipFactory(guild=guild, member=amy, custom=True, custom_title="Studio Technician")
+        orientor = GuildStaffMembershipFactory(guild=guild, member=zoe, role=Role.ORIENTER)
+        co_lead = GuildStaffMembershipFactory(guild=guild, member=zoe, role=Role.CO_LEAD)
+        secretary = GuildStaffMembershipFactory(guild=guild, member=amy, role=Role.SECRETARY)
+        GuildStaffMembership.objects.filter(guild=guild).update(position=0)
+        assert [row.pk for row in guild.staff_layout()] == [co_lead.pk, orientor.pk, secretary.pk, studio.pk]
+
+    def it_is_empty_with_no_staff():
+        assert GuildFactory().staff_layout() == []
+
+    def it_takes_a_single_query_with_no_n_plus_one(django_assert_num_queries):
+        guild = GuildFactory()
+        for _ in range(3):
+            GuildStaffMembershipFactory(guild=guild, member=MemberFactory(), role=Role.ORIENTER)
+        with django_assert_num_queries(1):
+            for row in guild.staff_layout():
+                _ = (row.member.display_name, row.display_title)
+
+    def it_names_every_row_as_a_token():
+        guild = GuildFactory()
+        first = GuildStaffMembershipFactory(guild=guild, role=Role.SECRETARY)
+        second = GuildStaffMembershipFactory(guild=guild, role=Role.ORIENTER)
+        assert guild.staff_order_tokens() == [f"row:{first.pk}", f"row:{second.pk}"]
+
+
+def describe_new_staff_rows_land_last():
+    def it_puts_the_first_row_at_zero_and_each_new_row_after_the_last():
+        guild = GuildFactory()
+        first = GuildStaffMembershipFactory(guild=guild, role=Role.SECRETARY)
+        second = GuildStaffMembershipFactory(guild=guild, role=Role.TREASURER)
+        assert (first.position, second.position) == (0, 1)
+
+    def it_lands_a_row_added_through_add_staff_last_after_an_arrangement():
+        guild = GuildFactory()
+        a = GuildStaffMembershipFactory(guild=guild, role=Role.ORIENTER)
+        b = GuildStaffMembershipFactory(guild=guild, role=Role.CO_LEAD)
+        guild.reorder_staff([f"row:{b.pk}", f"row:{a.pk}"])
+        added = guild.add_staff(MemberFactory(), role=Role.CO_LEAD, granted_by=acting_admin())
+        assert [row.pk for row in guild.staff_layout()] == [b.pk, a.pk, added.pk]
+
+    def it_keeps_a_position_given_on_create_and_never_moves_a_saved_row():
+        guild = GuildFactory()
+        GuildStaffMembershipFactory(guild=guild, role=Role.SECRETARY)
+        placed = GuildStaffMembershipFactory(guild=guild, role=Role.TREASURER, position=7)
+        assert placed.position == 7
+        placed.can_review_classes = True
+        placed.save()
+        placed.refresh_from_db()
+        assert placed.position == 7
+
+    def it_counts_positions_per_guild():
+        GuildStaffMembershipFactory(guild=GuildFactory(), role=Role.SECRETARY)
+        other = GuildStaffMembershipFactory(guild=GuildFactory(), role=Role.SECRETARY)
+        assert other.position == 0
+
+
+def describe_reorder_staff():
+    def _three() -> tuple[object, list[GuildStaffMembership]]:
+        guild = GuildFactory()
+        rows = [
+            GuildStaffMembershipFactory(guild=guild, role=role)
+            for role in (Role.SECRETARY, Role.TREASURER, Role.ORIENTER)
+        ]
+        return guild, rows
+
+    def it_puts_each_row_at_its_index():
+        guild, (a, b, c) = _three()
+        guild.reorder_staff([f"row:{c.pk}", f"row:{a.pk}", f"row:{b.pk}"])
+        positions = dict(GuildStaffMembership.objects.filter(guild=guild).values_list("pk", "position"))
+        assert positions == {c.pk: 0, a.pk: 1, b.pk: 2}
+
+    def it_writes_only_the_rows_that_moved(django_assert_num_queries):
+        guild, (a, b, c) = _three()
+        # The lock read, the savepoint pair and one bulk update of the two rows that moved.
+        with django_assert_num_queries(4):
+            guild.reorder_staff([f"row:{b.pk}", f"row:{a.pk}", f"row:{c.pk}"])
+        assert [row.pk for row in guild.staff_layout()] == [b.pk, a.pk, c.pk]
+
+    @pytest.mark.parametrize("shape", ["missing", "twice", "stranger"])
+    def it_refuses_a_list_that_is_not_exactly_the_guilds_rows_and_moves_nothing(shape):
+        guild, (a, b, c) = _three()
+        stranger = GuildStaffMembershipFactory(role=Role.SECRETARY)
+        order = {
+            "missing": [f"row:{c.pk}", f"row:{a.pk}"],
+            "twice": [f"row:{c.pk}", f"row:{c.pk}", f"row:{a.pk}", f"row:{b.pk}"],
+            "stranger": [f"row:{c.pk}", f"row:{a.pk}", f"row:{b.pk}", f"row:{stranger.pk}"],
+        }[shape]
+        with pytest.raises(GuildStaffOrderStaleError, match="The list changed since this page loaded"):
+            guild.reorder_staff(order)
+        assert [row.pk for row in guild.staff_layout()] == [a.pk, b.pk, c.pk]
+
+    def it_keeps_every_other_row_in_place_when_one_is_removed():
+        guild = GuildFactory()
+        dana = MemberFactory()
+        secretary = GuildStaffMembershipFactory(guild=guild, member=dana, role=Role.SECRETARY)
+        other = GuildStaffMembershipFactory(guild=guild, role=Role.TREASURER)
+        orientor = GuildStaffMembershipFactory(guild=guild, member=dana, role=Role.ORIENTER)
+        guild.reorder_staff([f"row:{orientor.pk}", f"row:{other.pk}", f"row:{secretary.pk}"])
+        guild.remove_staff(secretary, changed_by=acting_admin())
+        assert [row.pk for row in guild.staff_layout()] == [orientor.pk, other.pk]
+
+
+def describe_position_backfill_migration():
+    """Migration 0309 writes every existing row's place in #1529's order, per guild (#1535)."""
+
+    def it_writes_the_1529_order_as_positions_per_guild():
+        import importlib
+
+        from django.apps import apps
+
+        migration = importlib.import_module("membership.migrations.0309_guildstaffmembership_position")
+        guild = GuildFactory()
+        zoe = MemberFactory(full_legal_name="zoe")
+        amy = MemberFactory(full_legal_name="Amy")
+        custom = GuildStaffMembershipFactory(guild=guild, member=amy, custom=True, custom_title="Glaze")
+        orientor = GuildStaffMembershipFactory(guild=guild, member=zoe, role=Role.ORIENTER)
+        secretary = GuildStaffMembershipFactory(guild=guild, member=amy, role=Role.SECRETARY)
+        treasurer = GuildStaffMembershipFactory(guild=guild, member=zoe, role=Role.TREASURER)
+        lone = GuildStaffMembershipFactory(guild=GuildFactory(), role=Role.ORIENTER)
+        GuildStaffMembership.objects.update(position=5)
+        migration.backfill_positions(apps, None)
+        positions = dict(GuildStaffMembership.objects.values_list("pk", "position"))
+        # Amy's Secretary outranks Zoe's Treasurer, so Amy and both her rows come first.
+        assert [positions[row.pk] for row in (secretary, custom, treasurer, orientor)] == [0, 1, 2, 3]
+        assert positions[lone.pk] == 0

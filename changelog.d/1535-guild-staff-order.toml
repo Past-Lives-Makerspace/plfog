@@ -1,0 +1,17 @@
+bump = "minor"
+audience = ["members", "guild-staff"]
+feature = "guild.staff"
+guidance = "shots"
+target = "guild.staff-order"
+date = "2026-12-08"
+title = "Guild leads set the order of the Guild Staff card"
+changes = [
+  "On Guild Settings, the Staff tab lists every staff title as its own row. Drag a row by its grip, or use the arrows on a phone, and the guild page's Guild Staff card shows that order at once.",
+  "Someone with two titles now shows once per title, so each can sit where it belongs.",
+]
+
+[[shots]]
+caption = "On the Staff tab, drag a row by its grip, or press its arrows on a phone. The order saves by itself."
+
+[[shots]]
+caption = "The Guild Staff card on the guild page shows the guild lead first, then every title in that order."

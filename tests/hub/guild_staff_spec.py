@@ -49,9 +49,8 @@ def describe_staff_tab_on_guild_edit():
         client.login(username="s_lead", password="pass")
         response = client.get(reverse("hub_guild_edit", args=[guild.pk]))
         assert response.status_code == 200
-        groups = response.context["staff_by_member"]
-        assert groups[0][0].pk == co.member.pk
-        assert groups[0][1][0].member_id == co.member.pk
+        rows = response.context["staff_rows"]
+        assert [row.member_id for row in rows] == [co.member.pk]
         assert reverse("hub_guild_staff_add", args=[guild.pk]).encode() in response.content
 
     def it_excludes_the_lead_from_the_candidate_list(client: Client):
@@ -497,23 +496,27 @@ def describe_staff_gain_full_guild_lead_access():
         assert staff.member.display_name.encode() in response.content
 
 
-def describe_staff_grouped_by_member_with_title_badges():
-    def it_shows_a_member_once_with_every_title_on_the_public_page(client: Client):
+def describe_staff_one_row_per_title():
+    """A member holding two titles is two rows, on the guild page and on the Staff tab (#1535)."""
+
+    def it_shows_a_member_once_per_title_on_the_guild_page(client: Client):
         lead = _member_user("pp_lead")
         guild = GuildFactory(guild_lead=lead.member)
         staff = _member_user("pp_staff")
-        GuildStaffMembershipFactory(guild=guild, member=staff.member, role=Role.ORIENTER)
-        GuildStaffMembershipFactory(guild=guild, member=staff.member, custom=True, custom_title="Glaze Technician")
+        orientor = GuildStaffMembershipFactory(guild=guild, member=staff.member, role=Role.ORIENTER)
+        glaze = GuildStaffMembershipFactory(
+            guild=guild, member=staff.member, custom=True, custom_title="Glaze Technician"
+        )
         client.login(username="pp_lead", password="pass")
-        response = client.get(reverse("hub_guild_detail", args=[guild.slug]))
-        assert response.status_code == 200
-        content = response.content.decode()
-        assert "Orientor" in content
-        assert "Glaze Technician" in content
-        # The fix: one row per person, so the staff member's name shows exactly once.
-        assert content.count(staff.member.display_name) == 1
+        content = client.get(reverse("hub_guild_detail", args=[guild.slug])).content.decode()
+        assert content.count(staff.member.display_name) == 2
+        first = content.index(f'data-staff-card-row="{orientor.pk}"')
+        second = content.index(f'data-staff-card-row="{glaze.pk}"')
+        assert first < second
+        assert "Orientor" in content[first:second]
+        assert "Glaze Technician" in content[second:]
 
-    def it_shows_a_member_once_with_per_title_remove_on_the_staff_tab(client: Client):
+    def it_gives_each_title_its_own_row_and_remove_on_the_staff_tab(client: Client):
         lead = _member_user("bb_lead")
         guild = GuildFactory(guild_lead=lead.member)
         staff = _member_user("bb_staff")
@@ -523,11 +526,119 @@ def describe_staff_grouped_by_member_with_title_badges():
         )
         client.login(username="bb_lead", password="pass")
         response = client.get(reverse("hub_guild_edit", args=[guild.pk]))
-        grouped = response.context["staff_by_member"]
-        assert [m.pk for m, _rows in grouped] == [staff.member.pk]
+        assert [row.pk for row in response.context["staff_rows"]] == [sm_role.pk, sm_custom.pk]
         content = response.content.decode()
-        assert "Orientor" in content
-        assert "Glaze Technician" in content
+        assert f'data-staff-item="row:{sm_role.pk}"' in content
+        assert f'data-staff-item="row:{sm_custom.pk}"' in content
+        assert content.count(f'data-class-reviewer-row="{staff.member.pk}"') == 2
         # Each title has its own Remove control wired to that membership's confirm modal.
         assert f"del-staff-{sm_role.pk}" in content
         assert f"del-staff-{sm_custom.pk}" in content
+        assert reverse("hub_guild_staff_order", args=[guild.pk]) in content
+
+
+def describe_guild_staff_order():
+    """The Staff tab's drag and arrows save the whole order to one route (#1535)."""
+
+    def _post(client: Client, guild: object, order: str) -> object:
+        return client.post(reverse("hub_guild_staff_order", args=[guild.pk]), {"order": order})  # type: ignore[attr-defined]
+
+    def _guild_with_staff(lead_name: str) -> tuple[object, list[GuildStaffMembership]]:
+        lead = _member_user(lead_name)
+        guild = GuildFactory(guild_lead=lead.member)
+        rows = [
+            GuildStaffMembershipFactory(guild=guild, member=MemberFactory(full_legal_name=name), role=role)
+            for name, role in (("Ann", Role.SECRETARY), ("Ben", Role.TREASURER), ("Cal", Role.ORIENTER))
+        ]
+        return guild, rows
+
+    def it_saves_the_order_with_a_204_and_the_guild_page_follows(client: Client):
+        guild, (ann, ben, cal) = _guild_with_staff("ord_lead")
+        client.login(username="ord_lead", password="pass")
+        response = _post(client, guild, f"row:{cal.pk},row:{ann.pk},row:{ben.pk}")
+        assert response.status_code == 204
+        assert [row.pk for row in guild.staff_layout()] == [cal.pk, ann.pk, ben.pk]  # type: ignore[attr-defined]
+        content = client.get(reverse("hub_guild_detail", args=[guild.slug])).content.decode()  # type: ignore[attr-defined]
+        positions = [content.index(f'data-staff-card-row="{row.pk}"') for row in (cal, ann, ben)]
+        assert positions == sorted(positions)
+
+    def it_lets_a_staff_member_and_an_admin_save_it(client: Client):
+        guild, (ann, ben, cal) = _guild_with_staff("ord_lead2")
+        staff_user = _member_user("ord_staff")
+        GuildStaffMembershipFactory(guild=guild, member=staff_user.member, role=Role.ORIENTER)
+        _member_user("ord_admin", fog_role=Member.FogRole.ADMIN)
+        rows = [f"row:{row.pk}" for row in guild.staff_layout()]  # type: ignore[attr-defined]
+        client.login(username="ord_staff", password="pass")
+        assert _post(client, guild, ",".join(reversed(rows))).status_code == 204
+        client.login(username="ord_admin", password="pass")
+        assert _post(client, guild, ",".join(rows)).status_code == 204
+
+    def it_refuses_anyone_who_cannot_edit_the_guild_as_the_staff_tab_does(client: Client):
+        guild, (ann, ben, cal) = _guild_with_staff("ord_lead3")
+        _member_user("ord_outsider")
+        client.login(username="ord_outsider", password="pass")
+        response = _post(client, guild, f"row:{cal.pk},row:{ann.pk},row:{ben.pk}")
+        assert response.status_code == 403
+        assert response.content == b"Forbidden"
+        assert [row.pk for row in guild.staff_layout()] == [ann.pk, ben.pk, cal.pk]  # type: ignore[attr-defined]
+
+    def it_takes_no_get(client: Client):
+        guild, _rows = _guild_with_staff("ord_lead4")
+        client.login(username="ord_lead4", password="pass")
+        assert client.get(reverse("hub_guild_staff_order", args=[guild.pk])).status_code == 405  # type: ignore[attr-defined]
+
+    @pytest.mark.parametrize(
+        "order",
+        [
+            pytest.param("first_two", id="a row left out"),
+            pytest.param("twice", id="a row named twice"),
+            pytest.param("stranger", id="another guild's row"),
+            pytest.param("row:x", id="not a token"),
+            pytest.param("", id="empty"),
+        ],
+    )
+    def it_refuses_a_stale_list_with_a_409_and_the_toast_and_moves_nothing(client: Client, order: str):
+        import json
+
+        guild, (ann, ben, cal) = _guild_with_staff(f"ord_stale_{order or 'empty'}".replace(":", "_"))
+        stranger = GuildStaffMembershipFactory(role=Role.ORIENTER)
+        orders = {
+            "first_two": f"row:{cal.pk},row:{ann.pk}",
+            "twice": f"row:{cal.pk},row:{cal.pk},row:{ann.pk},row:{ben.pk}",
+            "stranger": f"row:{cal.pk},row:{ann.pk},row:{ben.pk},row:{stranger.pk}",
+        }
+        client.login(username=f"ord_stale_{order or 'empty'}".replace(":", "_"), password="pass")
+        response = _post(client, guild, orders.get(order, order))
+        assert response.status_code == 409
+        toast = json.loads(response["HX-Trigger"])["showToast"]
+        assert toast == {
+            "message": "The list changed since this page loaded. Reload it and try again.",
+            "type": "error",
+        }
+        assert [row.pk for row in guild.staff_layout()] == [ann.pk, ben.pk, cal.pk]  # type: ignore[attr-defined]
+
+
+def describe_staff_list_query_counts():
+    """The card and the Staff tab read the list in a fixed number of queries, however long it is (#1535)."""
+
+    def _queries(client: Client, url: str) -> int:
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        with CaptureQueriesContext(connection) as captured:
+            assert client.get(url).status_code == 200
+        return len(captured)
+
+    def it_costs_the_same_with_two_rows_as_with_six(client: Client):
+        lead = _member_user("qc_lead")
+        guild = GuildFactory(guild_lead=lead.member)
+        for _ in range(2):
+            GuildStaffMembershipFactory(guild=guild, member=MemberFactory(), role=Role.ORIENTER)
+        client.login(username="qc_lead", password="pass")
+        page = reverse("hub_guild_detail", args=[guild.slug])
+        tab = reverse("hub_guild_edit", args=[guild.pk])
+        _queries(client, page), _queries(client, tab)  # warm the per-request caches
+        before = (_queries(client, page), _queries(client, tab))
+        for _ in range(4):
+            GuildStaffMembershipFactory(guild=guild, member=MemberFactory(), role=Role.ORIENTER)
+        assert (_queries(client, page), _queries(client, tab)) == before

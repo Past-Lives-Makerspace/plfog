@@ -13,6 +13,7 @@
 <link rel="stylesheet" href="{% static 'css/locations.css' %}">
 <link rel="stylesheet" href="{% static 'css/new-guild.css' %}">
 <link rel="stylesheet" href="{% static 'css/guild-announcements.css' %}">
+<link rel="stylesheet" href="{% static 'css/guild-staff.css' %}">
 {% if shows_share or can_invite_to_guild or guild.donate_url %}<link rel="stylesheet" href="{% static 'css/guild-invite.css' %}">{% endif %}
 {% if shows_share %}<link rel="stylesheet" href="{% static 'css/share-menu.css' %}">
 <script defer src="{% static 'js/class_share.js' %}"></script>{% endif %}
@@ -265,8 +266,9 @@
     </div>
 
     <aside aria-label="Guild details">
-        {% with staff_members=guild.staff_by_member %}
-        {% if guild.guild_lead or staff_members %}
+        {# One row per staff title, in the order the guild arranged on Guild Settings > Staff (#1535); the lead stays first. #}
+        {% with staff_rows=guild.staff_layout %}
+        {% if guild.guild_lead or staff_rows %}
         <div class="hub-card" data-help-key="guild.staff-roster">
             <h3 class="hub-detail-label">Guild Staff</h3>
             {% if guild.guild_lead %}
@@ -279,14 +281,12 @@
                 </div>
             </div>
             {% endif %}
-            {% for member, memberships in staff_members %}
-              <div class="hub-member-row">
-                  <div class="hub-member-avatar">{{ member.greeting_name|make_list|first|upper }}</div>
+            {% for sm in staff_rows %}
+              <div class="hub-member-row pl-staff-card-row" data-staff-card-row="{{ sm.pk }}">
+                  <div class="hub-member-avatar">{{ sm.member.greeting_name|make_list|first|upper }}</div>
                   <div class="hub-member-info">
-                      <span class="hub-member-name">{{ member|name_for:request.user }}</span>
-                      <div class="pl-badge-group">
-                          {% for sm in memberships %}<span class="hub-badge">{{ sm.display_title }}</span>{% endfor %}
-                      </div>
+                      <span class="hub-member-name">{{ sm.member|name_for:request.user }}</span>
+                      <span class="hub-badge">{{ sm.display_title }}</span>
                   </div>
               </div>
             {% endfor %}
