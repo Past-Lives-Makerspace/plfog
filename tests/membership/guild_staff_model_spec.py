@@ -383,3 +383,15 @@ def describe_position_backfill_migration():
         # Amy's Secretary outranks Zoe's Treasurer, so Amy and both her rows come first.
         assert [positions[row.pk] for row in (secretary, custom, treasurer, orientor)] == [0, 1, 2, 3]
         assert positions[lone.pk] == 0
+
+    def it_puts_every_row_back_on_position_zero_on_the_way_back():
+        import importlib
+
+        from django.apps import apps
+
+        migration = importlib.import_module("membership.migrations.0309_guildstaffmembership_position")
+        guild = GuildFactory()
+        GuildStaffMembershipFactory(guild=guild, role=Role.SECRETARY)
+        GuildStaffMembershipFactory(guild=guild, role=Role.TREASURER)
+        migration.clear_positions(apps, None)
+        assert set(GuildStaffMembership.objects.values_list("position", flat=True)) == {0}
