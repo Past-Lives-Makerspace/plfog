@@ -91,8 +91,8 @@ def _preview_as(client: Client, role: str) -> None:
 # sidebar's Spotlight is a static version card, so neither of its two queries runs. 36 since the hidden-guild
 # sidebar: the guild list reads the demo guild setting inside its one query. 37 with the usage log (#1078):
 # its one insert, the same for any number of rows. 32 since SiteConfiguration is read once per request (#1436).
-# 33 since #1490 part 3: the sidebar's My Tab credit pill reads the dollar balance, one query on every hub page.
-_HOME_QUERY_BUDGET = 33
+# 34: the My Tab credit pill (#1490 part 3) and the Piece sales switch (#1484) each read once on every hub page.
+_HOME_QUERY_BUDGET = 34
 
 
 def describe_the_feature_switch():

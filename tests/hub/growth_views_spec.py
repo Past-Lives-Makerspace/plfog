@@ -184,8 +184,8 @@ def describe_query_count():
 #: 33 since the hidden-guild sidebar: the guild list reads the demo guild setting inside its one query.
 #: 34 with the usage log (#1078): its one insert.
 #: 29 since SiteConfiguration is read once per request (#1436).
-# 30 since #1490 part 3: the sidebar's My Tab credit pill reads the dollar balance, one query on every hub page.
-QUERIES = 30
+#: 31: the My Tab credit pill (#1490 part 3) and the Piece sales switch (#1484) each read once on every hub page.
+QUERIES = 31
 
 
 def describe_admin_tools_card():

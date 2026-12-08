@@ -1,4 +1,4 @@
-"""REST serializers for the FOG API's ``/api/v1/feedback/`` (#1220)."""
+"""REST serializers for the FOG API's ``/api/v1/feedback/`` (#1220) and ``/api/v1/spotlight/`` (#1509)."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from typing import ClassVar
 from django.db.models.fields.files import FieldFile
 from rest_framework import serializers
 
-from core.models import FeedbackComment, FeedbackRequest
+from core.models import Announcement, FeedbackComment, FeedbackRequest
 
 
 def _photo_urls(serializer: serializers.Serializer, images: list[FieldFile]) -> list[str]:
@@ -70,3 +70,33 @@ class FeedbackRequestSerializer(serializers.ModelSerializer):
 
     def get_photo_urls(self, feedback_request: FeedbackRequest) -> list[str]:
         return _photo_urls(self, [photo.image for photo in feedback_request.photos.all()])
+
+
+class SpotlightSerializer(serializers.ModelSerializer):
+    """One Spotlight message as Admin Tools > Spotlight lists it, with its status at ``context["now"]``. Read only.
+
+    ``body`` is the stored sanitized HTML; ``text`` is its visible words, what the 160 limit counts.
+    """
+
+    text = serializers.CharField(read_only=True)
+    status = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Announcement
+        fields: ClassVar = [
+            "id",
+            "body",
+            "text",
+            "is_active",
+            "show_from",
+            "show_until",
+            "position",
+            "status",
+            "created_by",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields: ClassVar = fields
+
+    def get_status(self, announcement: Announcement) -> str:
+        return announcement.status(self.context["now"]).value

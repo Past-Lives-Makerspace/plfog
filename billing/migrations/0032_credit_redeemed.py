@@ -6,7 +6,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("billing", "0030_gift_certificates"),
+        ("billing", "0031_billingsettings_piece_sales_enabled"),
         ("membership", "0308_move_equipment_credit_to_billing"),
     ]
 
