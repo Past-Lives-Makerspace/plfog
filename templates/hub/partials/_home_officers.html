@@ -114,7 +114,7 @@
             {% else %}
             <p class="pl-admin-home__empty" data-officer-upcoming-empty>Nothing on the guild's calendar in the next 90 days.</p>
             {% endif %}
-            <p class="pl-admin-home__foot pl-admin-home__links"><a href="{{ guild_page }}" data-officer-link="calendar">Guild calendar →</a><a href="{% url 'classes:public_list' %}" data-officer-link="classes">All classes →</a></p>
+            <p class="pl-admin-home__foot pl-admin-home__links"><a href="{{ guild_page }}" data-officer-link="calendar">Guild Calendar →</a><a href="{% url 'classes:public_list' %}" data-officer-link="classes">All Classes →</a></p>
         </section>
 
         <div class="pl-report-grid__stack">
@@ -167,7 +167,7 @@
                 {% else %}
                 <p class="pl-admin-home__empty" data-officer-new-members-empty>No one joined in these days.</p>
                 {% endif %}
-                <p class="pl-admin-home__foot"><a href="{{ guild_page }}" data-officer-link="members">All {{ cards.member_total }} member{{ cards.member_total|pluralize }} on the guild page →</a></p>
+                <p class="pl-admin-home__foot"><a href="{{ guild_page }}" data-officer-link="members">All {{ cards.member_total }} Member{{ cards.member_total|pluralize }} on the Guild Page →</a></p>
             </section>
         </div>
     </div>

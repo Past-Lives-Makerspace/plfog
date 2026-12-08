@@ -255,8 +255,8 @@ def describe_upcoming():
         assert "data-officer-upcoming-empty>Nothing on the guild's calendar in the next 90 days.<" in card
         assert "pl-upcoming__item" not in card
         page = reverse("hub_guild_detail", args=[wood.slug])
-        assert f'<a href="{page}" data-officer-link="calendar">Guild calendar →</a>' in card
-        assert f'<a href="{reverse("classes:public_list")}" data-officer-link="classes">All classes →</a>' in card
+        assert f'<a href="{page}" data-officer-link="calendar">Guild Calendar →</a>' in card
+        assert f'<a href="{reverse("classes:public_list")}" data-officer-link="classes">All Classes →</a>' in card
 
 
 def describe_needs_attention():
@@ -368,7 +368,7 @@ def describe_new_guild_members():
         assert f"<td>Dakota Mills</td><td>{_noon(-1):%b} {_noon(-1).day}</td><td>Not yet</td>" in dakota
         assert f"<td>Rowan Park</td><td>{_noon(-3):%b} {_noon(-3).day}</td><td>Yes</td>" in rowan
         page = reverse("hub_guild_detail", args=[wood.slug])
-        assert f'<a href="{page}" data-officer-link="members">All 3 members on the guild page →</a>' in card
+        assert f'<a href="{page}" data-officer-link="members">All 3 Members on the Guild Page →</a>' in card
 
     def it_shows_the_newest_eight_and_counts_them_all(client: Client, jordan: Member, wood: Guild):
         for hours in range(9):
@@ -376,7 +376,7 @@ def describe_new_guild_members():
         card = _card(_home(client), "new-members")
         assert "9 joined in these days, newest first." in card
         assert card.count("<tr data-new-guild-member-signed-in=") == 8
-        assert "All 9 members on the guild page →" in card
+        assert "All 9 Members on the Guild Page →" in card
 
     def it_reads_the_empty_line_for_a_guild_only_joined(client: Client, jordan: Member):
         html = _home(client, "?tab=officers&guild=glass-guild")
@@ -384,7 +384,7 @@ def describe_new_guild_members():
             assert f'data-officer-card="{key}"' in html
         card = _card(html, "new-members")
         assert "data-officer-new-members-empty>No one joined in these days.<" in card
-        assert "<table" not in card and "All 1 member on the guild page →" in card
+        assert "<table" not in card and "All 1 Member on the Guild Page →" in card
 
 
 def describe_queries():
