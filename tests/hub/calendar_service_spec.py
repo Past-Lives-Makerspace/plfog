@@ -180,21 +180,21 @@ def describe_sync_local_class_events():
         assert count == 0
         assert CalendarEvent.objects.filter(source="classes").count() == 0
 
-    def it_drops_a_started_multi_session_series():
-        # A series drops out of the catalog the instant its first session begins;
-        # the calendar must do the same — none of the still-future sessions 2–4
-        # may materialize, or the member hits a dead-end (can't register).
+    def it_keeps_the_remaining_sessions_of_a_started_series():
+        # The catalog closes sign-up the instant the first session begins, but the
+        # calendar keeps every session through its last date (#1512): only the one
+        # already over is gone.
         from hub.calendar_service import sync_local_class_events
 
         series = _series(title="Glassblowing Series")
         _session_at(series, -3)
-        _session_at(series, 4)
-        _session_at(series, 11)
+        later = [_session_at(series, 4), _session_at(series, 11)]
 
         count = sync_local_class_events()
 
-        assert count == 0
-        assert CalendarEvent.objects.filter(source="classes").count() == 0
+        assert count == 2
+        uids = set(CalendarEvent.objects.filter(source="classes").values_list("uid", flat=True))
+        assert uids == {f"local-class-{session.pk}" for session in later}
 
     def it_keeps_a_not_yet_started_series():
         from hub.calendar_service import sync_local_class_events
@@ -307,17 +307,20 @@ def describe_catalog_calendar_parity():
         assert ClassOffering.objects.bookable().filter(pk=series.pk).exists()
         assert CalendarEvent.objects.filter(source="classes").exists()
 
-    def it_hides_a_series_from_both_after_it_starts():
+    def it_closes_signup_in_the_catalog_but_keeps_the_rest_of_the_series_on_the_calendar():
+        # #1512: the catalog's bookable() rule is untouched; the calendar shows what is still to come.
         from hub.calendar_service import sync_local_class_events
 
         series = _series()
         _session_at(series, -1)
-        _session_at(series, 6)
+        remaining = _session_at(series, 6)
 
         sync_local_class_events()
 
         assert not ClassOffering.objects.bookable().filter(pk=series.pk).exists()
-        assert not CalendarEvent.objects.filter(source="classes").exists()
+        assert list(CalendarEvent.objects.filter(source="classes").values_list("uid", flat=True)) == [
+            f"local-class-{remaining.pk}"
+        ]
 
 
 # ---------------------------------------------------------------------------
@@ -966,3 +969,106 @@ def describe_sync_discord_feed_events():
 
             echo.refresh_from_db()
             assert echo.discord_event_id == "disc-echo"
+
+
+# ---------------------------------------------------------------------------
+# #1512: class dates through their last session, the daily Google reconcile, and the echo
+# ---------------------------------------------------------------------------
+
+
+def _google_client(enabled: bool = True) -> MagicMock:
+    from core.integrations.google_calendar import GoogleCalendarClient
+
+    client = MagicMock(spec=GoogleCalendarClient)
+    client.enabled = enabled
+    client.insert_event.return_value = {"id": "g1"}
+    return client
+
+
+def _google_on() -> None:
+    config = SiteConfiguration.load()
+    config.google_calendar_sync_enabled = True
+    config.public_google_calendar_id = "public@group.calendar.google.com"
+    config.save(update_fields=["google_calendar_sync_enabled", "public_google_calendar_id"])
+
+
+def _pushed_date(uid: str) -> object:
+    """A date of a listed class whose Google copy carries ``uid``."""
+    offering = _published_offering()
+    start = timezone.now() + timedelta(days=5)
+    return ClassSessionFactory(
+        class_offering=offering,
+        starts_at=start,
+        ends_at=start + timedelta(hours=2),
+        google_ical_uid=uid,
+        google_event_id="g1",
+        google_calendar_id="public@group.calendar.google.com",
+    )
+
+
+def describe_class_dates_through_their_last_session():
+    def it_keeps_a_date_in_progress_until_it_ends():
+        from hub.calendar_service import sync_local_class_events
+
+        offering = _published_offering()
+        start = timezone.now() - timedelta(hours=1)
+        session = ClassSessionFactory(class_offering=offering, starts_at=start, ends_at=start + timedelta(hours=2))
+
+        assert sync_local_class_events() == 1
+        assert CalendarEvent.objects.filter(source="classes", uid=f"local-class-{session.pk}").exists()
+
+
+def describe_the_daily_pass_reconciles_google():
+    def it_pushes_the_listed_dates_to_the_public_calendar():
+        from core.integrations.google_calendar import GoogleCalendarClient
+        from hub.calendar_service import sync_local_class_events
+
+        _google_on()
+        session = _future_session(_published_offering())
+        client = _google_client()
+        with patch.object(GoogleCalendarClient, "from_settings", return_value=client):
+            sync_local_class_events()
+
+        client.insert_event.assert_called_once()
+        session.refresh_from_db()
+        assert (session.google_event_id, session.sync_state) == ("g1", "synced")
+
+    def it_leaves_the_dates_pending_with_the_reason_while_sync_is_off():
+        from core.integrations.google_calendar import GoogleCalendarClient, GoogleCalendarConfig
+        from hub.calendar_service import sync_local_class_events
+
+        session = _future_session(_published_offering())
+        client = _google_client(enabled=False)
+        with patch.object(GoogleCalendarClient, "from_settings", return_value=client):
+            sync_local_class_events()
+
+        client.insert_event.assert_not_called()
+        session.refresh_from_db()
+        assert (session.sync_state, session.sync_error) == ("pending", GoogleCalendarConfig.SYNC_OFF)
+
+
+def describe_echoes_of_pushed_class_dates():
+    def it_skips_the_echo_on_import():
+        from hub.calendar_service import _upsert_events
+
+        uid = "plfog-session-7@pastlives.space"
+        _pushed_date(uid)
+
+        count = _upsert_events([_evt(uid, "", 5), _evt("someone-elses", "", 5)], guild=None, source="general")
+
+        assert count == 1
+        assert not CalendarEvent.objects.filter(uid=uid).exists()
+        assert CalendarEvent.objects.filter(uid="someone-elses").exists()
+
+    def it_purges_a_row_that_already_echoed_and_never_mirrors_it_to_discord():
+        from hub.calendar_service import sync_discord_feed_events
+
+        uid = "plfog-session-8@pastlives.space"
+        _pushed_date(uid)
+        _feed_event(uid=uid)
+        client = _events_client()
+        with _with_client(client):
+            assert sync_discord_feed_events() == 0
+
+        client.insert_event.assert_not_called()
+        assert not CalendarEvent.objects.filter(uid=uid).exists()

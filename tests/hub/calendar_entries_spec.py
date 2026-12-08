@@ -197,14 +197,18 @@ def describe_a_guild_pages_entries():
         today = timezone.now().date()
         return today - timedelta(days=10), today + timedelta(days=30)
 
-    def it_omits_a_started_series():
-        # A guild's own calendar must drop a started series just like the catalog.
+    def it_keeps_the_remaining_sessions_of_a_started_series():
+        # A guild's own calendar keeps a started series through its last date (#1512); only the
+        # session already over is gone, while the catalog has closed sign-up at the first start.
         from hub.calendar_entries import class_session_entries
 
         guild = _guild_series([-3, 4, 11])
         fetch_from, fetch_to = _window()
 
-        assert class_session_entries(fetch_from, fetch_to, guild=guild) == []
+        entries = class_session_entries(fetch_from, fetch_to, guild=guild)
+
+        assert len(entries) == 2
+        assert all(entry.end_dt >= timezone.now() for entry in entries)
 
     def it_keeps_a_future_series():
         from hub.calendar_entries import class_session_entries
