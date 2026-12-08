@@ -11,8 +11,8 @@ only for a viewer on the tab, so none of these queries run for anyone else.
   event's page and ``hub_event_ics``, or the synced entry's own Google link and ``hub_calendar_entry_ics``.
 - **Council Meeting Notes** are ``GuildMeetingNote.objects.council()``, newest meeting first: the first
   :data:`NOTES_ON_HOME` here, every one on ``hub_council_notes``.
-- **Officer Shortcuts**: each guild the viewer leads or staffs, the open HQ while one is open, the orientation requests
-  waiting on them (``orientation_bookings.needs_reply_count``) and the Running a Guild help category.
+- **The guild dashboard** under the council band is ``hub.officer_dashboard`` (#1514): the guild switcher, the period,
+  the four tiles and the guild's Shortcuts, built here into the same context.
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING, Any
 from django.urls import reverse
 from django.utils import timezone
 
-from hq.access import viewer_member
+from hub.officer_dashboard import officer_dashboard_context
 from membership.models import CalendarEvent, CommunityEvent, GuildMeetingNote
 
 if TYPE_CHECKING:
@@ -33,13 +33,8 @@ if TYPE_CHECKING:
 
     from django.http import HttpRequest
 
-    from membership.models import Member
-
 #: How many council notes the tab shows before "All council notes (N)".
 NOTES_ON_HOME = 3
-
-#: The Help Center category the Running a Guild shortcut opens (``membership/help_content.py``).
-RUNNING_A_GUILD = "running-a-guild"
 
 #: The word a General Calendar entry's title carries to be a Council Meeting (#1513): the synced feed has no kind.
 COUNCIL = "council"
@@ -57,16 +52,6 @@ class NextCouncilMeeting:
     when: str
     google_event_url: str
     ics_url: str
-
-
-@dataclass(frozen=True)
-class Shortcut:
-    """One Officer Shortcuts tile: what it opens, the line under it and a key for specs."""
-
-    key: str
-    label: str
-    hint: str
-    url: str
 
 
 def _clock(moment: time, *, meridiem: bool = True) -> str:
@@ -151,47 +136,9 @@ def next_council_meeting() -> NextCouncilMeeting | None:
     return min(candidates, key=lambda meeting: meeting.start, default=None)
 
 
-def officer_shortcuts(request: HttpRequest, member: Member | None) -> list[Shortcut]:
-    """The viewer's guild pages, the open HQ, the orientation requests waiting and the Running a Guild guides."""
-    from hq.models import EventHub
-    from hub.orientation_bookings import needs_reply_count
-
-    shortcuts = [
-        Shortcut(
-            key=f"guild-{guild.pk}",
-            label=guild.name,
-            hint="your guild page",
-            url=reverse("hub_guild_detail", args=[guild.slug]),
-        )
-        for guild in (member.staffed_guilds.order_by("name") if member is not None else [])
-    ]
-    hub = EventHub.objects.open()
-    if hub is not None:
-        shortcuts.append(
-            Shortcut(key="hq", label=hub.title, hint="the event HQ", url=reverse("hq:page", args=[hub.slug]))
-        )
-    waiting = needs_reply_count(request)
-    shortcuts.append(
-        Shortcut(
-            key="orientation-requests",
-            label="Orientation requests",
-            hint=f"{waiting} waiting" if waiting else "none waiting",
-            url=f"{reverse('hub_orientations')}?view=bookings&show=reply",
-        )
-    )
-    shortcuts.append(
-        Shortcut(
-            key="running-a-guild",
-            label="Running a Guild",
-            hint="help guides",
-            url=reverse("hub_help_category", args=[RUNNING_A_GUILD]),
-        )
-    )
-    return shortcuts
-
-
 def officer_tab_context(request: HttpRequest, greeting: str) -> dict[str, Any]:
-    """What ``templates/hub/partials/_home_officers.html`` draws."""
+    """What ``templates/hub/partials/_home_officers.html`` draws: the council band, then the guild dashboard (#1514)."""
+    now = timezone.now()
     notes = GuildMeetingNote.objects.council()
     shown = list(notes.select_related("created_by__member").prefetch_related("attachments")[:NOTES_ON_HOME])
     total = len(shown) if len(shown) < NOTES_ON_HOME else notes.count()
@@ -201,5 +148,6 @@ def officer_tab_context(request: HttpRequest, greeting: str) -> dict[str, Any]:
         "council_notes": shown,
         "council_notes_total": total,
         "council_notes_more": total > len(shown),
-        "officer_shortcuts": officer_shortcuts(request, viewer_member(request)),
+        "council_notes_newest": shown[0].meeting_date if shown else None,
+        **officer_dashboard_context(request, now),
     }

@@ -1,5 +1,5 @@
-"""Home's Guild Officers tab in a real browser (#1359): an officer lands on it, folds and opens the notes, adds a note,
-and uses the section picker on a phone.
+"""Home's Guild Officers tab in a real browser (#1359): an officer lands on it, opens and folds the notes (closed on
+load since #1514), adds a note, and uses the section picker on a phone.
 
 Run with ``pytest -m e2e`` on PostgreSQL.
 """
@@ -31,7 +31,7 @@ def _sign_in_lead(login_via_code, email: str) -> Member:
     return member
 
 
-def it_lands_an_officer_on_the_tab_folds_the_notes_and_adds_one(page, live_server, login_via_code):
+def it_lands_an_officer_on_the_tab_opens_the_notes_and_adds_one(page, live_server, login_via_code):
     _sign_in_lead(login_via_code, "officer-home@example.com")
     page.goto(f"{live_server.url}{reverse('hub_home')}")
     expect(page.locator("[data-officer-home]")).to_be_visible()
@@ -39,7 +39,9 @@ def it_lands_an_officer_on_the_tab_folds_the_notes_and_adds_one(page, live_serve
 
     notes = page.locator("[data-council-notes]")
     add = page.locator("[data-council-notes] [data-council-note-add]")
-    expect(notes).to_have_attribute("open", "")
+    expect(notes).not_to_have_attribute("open", "")
+    expect(add).to_be_hidden()
+    notes.locator("summary").click()
     expect(add).to_be_visible()
     notes.locator("summary").click()
     expect(add).to_be_hidden()

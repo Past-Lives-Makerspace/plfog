@@ -1,0 +1,23 @@
+# #1514 part 1 of 3: Home's Guild Officers tab becomes a dashboard for one of your guilds.
+bump = "minor"
+audience = ["guild-staff", "admins"]
+feature = "home.officers"
+guidance = "shots"
+target = "home.guild-switcher"
+date = "2026-12-07"
+title = "The Guild Officers tab shows how your guild is doing"
+changes = [
+  "On Home, the Guild Officers tab now shows one of your guilds at a time. Pick a guild from the Guild chips under the council notes: the guilds you lead or staff come first, then the ones you have joined. Admins can pick any guild.",
+  "Pick Last 7 Days, Last 30 Days, Last 90 Days or Custom. Four tiles count new guild members, guild members signed in, class signups and orientations completed, each compared with the days before.",
+  "Shortcuts opens the guild's page, Guild Settings (its lead, staff and admins), its Orientations, Cubbies (when the guild has them) and Meeting Notes tabs, the open HQ, your orientation requests waiting and the Running a Guild guides.",
+  "Council Meeting Notes starts folded. Its line says how many notes there are and which meeting the newest is from; press it to read them or to add notes.",
+]
+
+[[shots]]
+caption = "On Home's Guild Officers tab, pick a guild from the Guild chips, then a period: Last 7 Days, Last 30 Days, Last 90 Days or Custom."
+
+[[shots]]
+caption = "The heading names the guild and the period. The four tiles count new guild members, guild members signed in, class signups and orientations completed, each against the days before."
+
+[[shots]]
+caption = "Shortcuts opens the guild's page, Guild Settings, its Orientations, Cubbies and Meeting Notes tabs, the open HQ, your orientation requests waiting and the Running a Guild guides."
