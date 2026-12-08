@@ -387,14 +387,18 @@ def describe_idempotency():
         ],
     )
     def it_refuses_a_move_while_a_post_is_going_up(move):
-        post = _post(publish_status=P.PUBLISHING, publish_claimed_at=_at(DAY, 11))
+        post = _post(
+            publish_status=P.PUBLISHING, publish_claimed_at=timezone.now()
+        )  # a live claim whatever day the suite runs
         with pytest.raises(SubmissionStatusError, match="going up on Instagram right now"):
             move(post)
 
     def it_refuses_a_hand_tick_while_a_post_is_going_up():
         from tests.membership.factories import MemberFactory
 
-        post = _post(publish_status=P.PUBLISHING, publish_claimed_at=_at(DAY, 11))
+        post = _post(
+            publish_status=P.PUBLISHING, publish_claimed_at=timezone.now()
+        )  # a live claim whatever day the suite runs
         with pytest.raises(SubmissionStatusError):
             post.mark_posted(by=MemberFactory())
 
