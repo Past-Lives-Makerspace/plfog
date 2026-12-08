@@ -291,10 +291,12 @@ def reconcile_class_sessions(sessions: ClassSessionQuerySet, now: datetime) -> t
     A date in :meth:`ClassSessionQuerySet.on_google_calendar` is pushed unless its copy is current:
     synced, on the Public calendar the settings name, with the fingerprint of the body it would send
     now. A pushed date outside :meth:`ClassSessionQuerySet.keeps_google_copy` (its class unpublished,
-    cancelled, archived or private, or its date moved past the horizon) has its copy removed; an
-    ended date of a class still listed keeps its copy as history. One client for the whole pass;
-    with sync off every wanted date reads pending with the reason and no call is made. Never raises
-    for one date: each records its own state.
+    cancelled, archived or private, or its date moved past the horizon) has its copy removed. An
+    ended date of a class still listed keeps its copy as history, and that copy is held to the same
+    fingerprint: a date corrected into the past (#1524) still updates its copy, while an ended date
+    never pushed is not inserted. One client for the whole pass; with sync off every wanted date
+    reads pending with the reason and no call is made. Never raises for one date: each records its
+    own state.
     """
     from core.integrations.google_calendar import GoogleCalendarClient, build_session_body, google_body_fingerprint
     from core.models import SiteConfiguration
@@ -308,7 +310,8 @@ def reconcile_class_sessions(sessions: ClassSessionQuerySet, now: datetime) -> t
         "class_offering__category", "class_offering__class_record"
     )
     for session in rows:
-        if session.pk in wanted:
+        # A kept date with a copy is held current too: only a copy that exists can go stale.
+        if session.pk in wanted or (session.pk in kept and session.google_event_id):
             current = (
                 session.sync_state == ClassSession.SyncState.SYNCED
                 and session.google_calendar_id == target

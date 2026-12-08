@@ -25,7 +25,13 @@ from classes.tasks import (
     remove_class_google_copies,
     sync_class_google_events,
 )
-from core.integrations.google_calendar import GoogleCalendarClient, GoogleCalendarConfig, GoogleCalendarError
+from core.integrations.google_calendar import (
+    GoogleCalendarClient,
+    GoogleCalendarConfig,
+    GoogleCalendarError,
+    build_session_body,
+    google_body_fingerprint,
+)
 from core.models import SiteConfiguration
 
 pytestmark = pytest.mark.django_db
@@ -374,17 +380,52 @@ def describe_reconcile_class_google_events():
     def it_keeps_the_copy_of_an_ended_date_of_a_class_still_listed() -> None:
         _enable()
         offering = _live_class()
-        ended = _pushed(offering)
-        ClassSession.objects.filter(pk=ended.pk).update(
-            starts_at=timezone.now() - timedelta(days=2), ends_at=timezone.now() - timedelta(days=2, hours=-2)
-        )
+        ended = _date(offering, 3)
+        client = _google()
+        with _with(client):
+            # On Google with the fingerprint of its body, as a push leaves it; then it ends.
+            ended.push_to_google(client=client)
+            client.insert_event.reset_mock()
+            ClassSession.objects.filter(pk=ended.pk).update(
+                starts_at=timezone.now() - timedelta(days=2), ends_at=timezone.now() - timedelta(days=2, hours=-2)
+            )
+            ended.refresh_from_db()
+            ClassSession.objects.filter(pk=ended.pk).update(
+                google_payload_hash=google_body_fingerprint(build_session_body(ended))
+            )
+            assert reconcile_class_google_events(timezone.now()) == (0, 1, 0)
+        client.delete_event.assert_not_called()
+        client.update_event.assert_not_called()
+        client.insert_event.assert_not_called()
+        ended.refresh_from_db()
+        assert ended.google_event_id == f"g{1}"
+
+    def it_updates_the_copy_of_a_date_corrected_into_the_past() -> None:
+        """#1524: an eleven month typo pushed to Google, then corrected to a two hour date already over."""
+        _enable()
+        offering = _live_class()
+        typo = _date(offering, -330, hours=24 * 337)
+        client = _google()
+        with _with(client):
+            assert reconcile_class_google_events(timezone.now()) == (1, 0, 0)
+            client.insert_event.assert_called_once()
+            ClassSession.objects.filter(pk=typo.pk).update(ends_at=typo.starts_at + timedelta(hours=2))
+            assert reconcile_class_google_events(timezone.now()) == (1, 0, 0)
+        client.update_event.assert_called_once()
+        assert client.update_event.call_args.args[1] == "g1"
+        typo.refresh_from_db()
+        assert client.update_event.call_args.args[2]["end"]["dateTime"] == typo.ends_at.isoformat()
+        assert typo.sync_state == ClassSession.SyncState.SYNCED
+
+    def it_never_inserts_an_ended_date_that_was_never_pushed() -> None:
+        _enable()
+        offering = _live_class()
+        _date(offering, -2)
         client = _google()
         with _with(client):
             assert reconcile_class_google_events(timezone.now()) == (0, 0, 0)
-        client.delete_event.assert_not_called()
+        client.insert_event.assert_not_called()
         client.update_event.assert_not_called()
-        ended.refresh_from_db()
-        assert ended.google_event_id == f"g-{ended.pk}"
 
     def it_leaves_every_wanted_date_pending_with_the_reason_while_sync_is_off() -> None:
         offering = _live_class()
