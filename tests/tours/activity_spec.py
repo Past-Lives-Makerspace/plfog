@@ -162,6 +162,17 @@ def describe_answering_a_request():
         assert _kinds() == [SiteActivity.Kind.TOUR_REQUESTED, SiteActivity.Kind.TOUR_DECLINED]
         assert _rows()[1].actor == first.user
 
+    def it_logs_a_declines_hand_off_once_naming_the_guide_who_declined(first: Member):
+        """#1510: a Decline that finds a free guide is one handed off row, the guide's doing, not the System's."""
+        alex = make_guide(full_legal_name="Alex Other")
+        TourHoursFactory(guide=alex, seats=4)
+        booking = book_tour(guide=first, starts_at=FOUR, visitor=_visitor(), now=NOW)
+        decline_tour_request(booking, actor=first.user, now=NOW)
+        assert _kinds() == [SiteActivity.Kind.TOUR_REQUESTED, SiteActivity.Kind.TOUR_HANDED_OFF]
+        handed = _rows()[1]
+        assert handed.actor == first.user and not handed.is_automatic
+        assert handed.line.headline.startswith("Tour handed off: Sam Rivera with Alex Other")
+
     def it_logs_a_lapse_as_a_jobs_doing_that_names_nobody(first: Member):
         booking = book_tour(guide=first, starts_at=FOUR, visitor=_visitor(), now=NOW)
         lapse_request(booking.pk, now=booking.confirm_by)

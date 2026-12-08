@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import threading
 import time as clock
-from datetime import UTC, date, timedelta
+from datetime import UTC, date, time, timedelta
 from typing import Any
 from unittest.mock import patch
 
@@ -26,6 +26,7 @@ from membership.models import AdminCapability, Member
 from tests.tours.conftest import make_guide, signed_in
 from tests.tours.factories import TourBookingFactory, TourHoursFactory, local
 from tours import booking as booking_service
+from tours import signals
 from tours.availability import open_tour_at, open_tours
 from tours.booking import (
     TourFullError,
@@ -134,10 +135,14 @@ def describe_booking_a_guide_who_confirms_first():
         assert booking.status == TourBooking.Status.PENDING and booking.is_request
         tour = open_tour_at(first, FOUR, now=NOW)
         assert tour is not None and tour.seats_left == 1
+        # To the visitor it is booked (#1510): the booked email with its invite, naming no guide.
         (visitor,) = _to("sam@example.com")
-        assert visitor.subject.startswith("Your Past Lives tour request:")
-        assert visitor.attachments == []
+        assert visitor.subject.startswith("Your Past Lives tour is booked:")
+        (invite,) = visitor.attachments
+        assert "METHOD:REQUEST" in invite.get_content() and "SEQUENCE:0" in invite.get_content()
         assert booking.self_serve_token in visitor.body
+        assert "as your guide" not in visitor.body and "Gina" not in visitor.body
+        assert "request" not in visitor.body.lower() and "request" not in visitor.subject.lower()
         (guide_email,) = _to(first.user.email)
         assert guide_email.subject.startswith("Tour request to confirm:")
         assert request_url(booking) in guide_email.body
@@ -158,26 +163,47 @@ def describe_booking_a_guide_who_confirms_first():
 
 
 def describe_answering_a_request():
-    def it_confirms_with_the_calendar_invite(first: Member, django_capture_on_commit_callbacks: Any):
+    def it_confirms_without_a_word_to_the_visitor_who_already_holds_it_booked(
+        first: Member, django_capture_on_commit_callbacks: Any
+    ):
         booking = book_tour(guide=first, starts_at=FOUR, visitor=_visitor(), now=NOW)
-        with django_capture_on_commit_callbacks(execute=True):
-            confirmed = confirm_tour_request(booking, actor=first.user, now=NOW)
-        assert confirmed.status == TourBooking.Status.BOOKED
-        (email,) = _to("sam@example.com")
-        assert email.subject.startswith("Your Past Lives tour is confirmed:")
-        assert "METHOD:REQUEST" in email.attachments[0].get_content()
-        assert _to(first.user.email) == []
+        mail.outbox.clear()
+        heard: list[str] = []
 
-    def it_declines_with_the_note_and_frees_the_seats(first: Member, django_capture_on_commit_callbacks: Any):
+        def receiver(sender: Any, *, change: str, **kwargs: Any) -> None:
+            heard.append(change)
+
+        signals.tour_booking_changed.connect(receiver, weak=False)
+        try:
+            with django_capture_on_commit_callbacks(execute=True):
+                confirmed = confirm_tour_request(booking, actor=first.user, now=NOW)
+        finally:
+            signals.tour_booking_changed.disconnect(receiver)
+        assert confirmed.status == TourBooking.Status.BOOKED and confirmed.sequence == booking.sequence
+        assert mail.outbox == []
+        # The guide's Google Calendar still hears of it: the seam fires.
+        assert heard == [signals.CONFIRMED]
+
+    def it_declines_with_the_note_and_frees_the_seats_when_no_guide_can_take_it(
+        first: Member, django_capture_on_commit_callbacks: Any
+    ):
         booking = book_tour(guide=first, starts_at=FOUR, visitor=_visitor(4), now=NOW)
+        mail.outbox.clear()
         with django_capture_on_commit_callbacks(execute=True):
             declined = decline_tour_request(booking, actor=first.user, message="  Away that day.  ", now=NOW)
         assert (declined.status, declined.cancelled_by) == (TourBooking.Status.CANCELLED, first.user)
-        tour = open_tour_at(first, FOUR, now=NOW)
+        assert declined.sequence == booking.sequence + 1
+        tour = open_tour_at(first, FOUR, now=NOW, guide_notice=False)
         assert tour is not None and tour.seats_left == 4
         (email,) = _to("sam@example.com")
-        assert email.subject.startswith("Your Past Lives tour request for")
-        assert "Away that day." in email.body and email.attachments == []
+        assert email.subject.startswith("Your Past Lives tour on") and email.subject.endswith("is cancelled")
+        assert "your tour guide had to cancel" in email.body and "Please book another time" in email.body
+        assert "A note from your tour guide:\nAway that day." in email.body
+        assert "Gina" not in email.body and "request" not in email.body.lower()
+        (cancel,) = email.attachments
+        assert "METHOD:CANCEL" in cancel.get_content() and f"SEQUENCE:{declined.sequence}" in cancel.get_content()
+        assert "The attached calendar update takes it off your calendar." in email.body
+        assert _to(first.user.email) == []
 
     def it_refuses_an_answered_cancelled_or_started_request(first: Member):
         booking = book_tour(guide=first, starts_at=FOUR, visitor=_visitor(), now=NOW)
@@ -196,24 +222,60 @@ def describe_answering_a_request():
 
 
 def describe_a_request_meanwhile():
-    def it_can_be_cancelled_by_the_visitor_with_no_calendar_retraction(
+    def it_can_be_cancelled_by_the_visitor_with_the_calendar_cancel(
         first: Member, django_capture_on_commit_callbacks: Any
     ):
         booking = book_tour(guide=first, starts_at=FOUR, visitor=_visitor(), now=NOW)
+        mail.outbox.clear()
         with django_capture_on_commit_callbacks(execute=True):
-            cancel_tour_by_visitor(booking, now=NOW - timedelta(days=3))
+            cancelled = cancel_tour_by_visitor(booking, now=NOW - timedelta(days=3))
         (email,) = _to("sam@example.com")
-        assert email.attachments == [] and "calendar update" not in email.body
+        (cancel,) = email.attachments
+        assert "METHOD:CANCEL" in cancel.get_content() and f"SEQUENCE:{cancelled.sequence}" in cancel.get_content()
+        assert "The attached calendar update takes it off your calendar." in email.body
+        assert "as your guide" not in email.body
 
-    def it_waits_for_the_guide_before_anyone_moves_or_cancels_it(first: Member):
+    def it_waits_for_the_guide_before_staff_move_or_cancel_it(first: Member):
         booking = book_tour(guide=first, starts_at=FOUR, visitor=_visitor(), now=NOW)
-        with pytest.raises(TourLockedError) as visitor:
-            reschedule_tour(booking, guide=first, starts_at=FIVE, now=NOW - timedelta(days=3))
         with pytest.raises(TourLockedError) as staff_move:
             propose_tour_time(booking, guide=first, starts_at=FIVE, actor=first.user, now=NOW)
         with pytest.raises(TourLockedError) as staff_cancel:
             cancel_tour_by_staff(booking, actor=first.user, now=NOW)
-        assert {visitor.value.reason, staff_move.value.reason, staff_cancel.value.reason} == {"request"}
+        assert {staff_move.value.reason, staff_cancel.value.reason} == {"request"}
+
+    def it_lets_the_visitor_move_it_as_a_booked_tour(first: Member, django_capture_on_commit_callbacks: Any):
+        booking = book_tour(guide=first, starts_at=FOUR, visitor=_visitor(), now=NOW)
+        mail.outbox.clear()
+        with django_capture_on_commit_callbacks(execute=True):
+            moved = reschedule_tour(booking, guide=first, starts_at=FIVE, now=NOW - timedelta(days=3))
+        # Still the Confirm First guide's, so still waiting on them, asked anew from the move.
+        assert (moved.starts_at, moved.status, moved.sequence) == (FIVE, TourBooking.Status.PENDING, 1)
+        assert moved.requested_at == NOW - timedelta(days=3)
+        (email,) = _to("sam@example.com")
+        assert email.subject.startswith("Your Past Lives tour moved to")
+        (invite,) = email.attachments
+        assert "METHOD:REQUEST" in invite.get_content() and "SEQUENCE:1" in invite.get_content()
+        assert "as your guide" not in email.body
+        (guide_email,) = _to(first.user.email)
+        assert guide_email.subject.startswith("Tour request to confirm:")
+
+    def it_books_a_move_onto_a_guide_who_confirms_automatically(first: Member, django_capture_on_commit_callbacks: Any):
+        alex = make_guide(full_legal_name="Alex Auto")
+        signed_in(alex)
+        alex.refresh_from_db()
+        TourHoursFactory(guide=alex, weekday=TUESDAY.weekday(), start_time=time(18), end_time=time(19), seats=4)
+        booking = book_tour(guide=first, starts_at=FOUR, visitor=_visitor(), now=NOW)
+        mail.outbox.clear()
+        six = local(TUESDAY, 18)
+        with django_capture_on_commit_callbacks(execute=True):
+            moved = reschedule_tour(booking, guide=alex, starts_at=six, now=NOW - timedelta(days=3))
+        assert (moved.guide, moved.status) == (alex, TourBooking.Status.BOOKED)
+        (email,) = _to("sam@example.com")
+        assert email.subject.startswith("Your Past Lives tour moved to") and "with Alex as your guide" in email.body
+        assert _to(alex.user.email)[0].subject.startswith("New tour booked:")
+        assert _to(first.user.email)[0].subject.startswith("Tour moved:")
+        # Its queued hand off finds a booked tour and does nothing.
+        assert lapse_request(moved.pk, now=moved.confirm_by) is None
 
     def it_lists_on_upcoming_never_on_past_and_gets_no_reminder(first: Member):
         booking = book_tour(guide=first, starts_at=FOUR, visitor=_visitor(), now=NOW)
@@ -232,7 +294,7 @@ def describe_the_tours_page():
     def it_confirms_from_the_row(guide: Member, request_: TourBooking):
         response = signed_in(guide).post(reverse("tours:booking_confirm", args=[request_.pk]), **HTMX)
         assert (response.status_code, response["HX-Redirect"]) == (204, UPCOMING)
-        assert _flashes(response)[0].endswith("is confirmed. We emailed them.")
+        assert _flashes(response)[0].endswith("is confirmed.")
         request_.refresh_from_db()
         assert request_.status == TourBooking.Status.BOOKED
         again = signed_in(guide).post(reverse("tours:booking_confirm", args=[request_.pk]), **HTMX)
@@ -273,16 +335,27 @@ def describe_the_tours_page():
 
 
 def describe_the_visitors_page():
-    def it_says_the_request_waits_and_offers_only_cancel(request_: TourBooking):
+    def it_shows_a_booked_tour_naming_no_guide_with_reschedule_and_cancel(request_: TourBooking):
         client = Client(HTTP_HOST=HOST)
         token = request_.self_serve_token
         page = client.get(f"{reverse('tours_public:manage', args=[token])}?booked=1").content.decode()
-        assert "Request Sent" in page and "data-tour-requested" in page and "data-tour-confirm-by" in page
-        assert "data-tour-cancel" in page and "data-tour-reschedule" not in page
+        assert "You're Booked" in page and '<div class="dc-cat">Booked</div>' in page
+        assert "data-tour-confirmed" in page
+        assert "data-tour-requested" not in page and "data-tour-confirm-by" not in page
+        assert "data-tour-reschedule" in page and "data-tour-cancel" in page and "Cancel My Tour" in page
+        assert "Gina" not in page
+        assert "Request Sent" not in page and "Your Tour Request" not in page and "Cancel My Request" not in page
         later = client.get(reverse("tours_public:manage", args=[token])).content.decode()
-        assert "Your Tour Request" in later
-        refused = client.get(reverse("tours_public:reschedule", args=[token])).content.decode()
-        assert 'data-tour-reason="request"' in refused and "data-tour-request-wait" in refused
+        assert "Your Tour</h1>" in later and "Gina" not in later
+        reschedule = client.get(reverse("tours_public:reschedule", args=[token])).content.decode()
+        assert 'data-tour-page="refused"' not in reschedule and "Gina" not in reschedule
+        cancel = client.get(reverse("tours_public:cancel", args=[token])).content.decode()
+        assert "Yes, Cancel My Tour" in cancel and "Gina" not in cancel
+
+    def it_names_the_guide_once_confirmed(request_: TourBooking):
+        confirm_tour_request(request_, actor=request_.guide.user)
+        page = Client(HTTP_HOST=HOST).get(reverse("tours_public:manage", args=[request_.self_serve_token]))
+        assert "with Gina" in page.content.decode()
 
 
 def describe_two_visitors_racing_for_a_confirm_first_guides_last_seats():
@@ -391,8 +464,10 @@ def describe_the_lapse():
         tour = open_tour_at(first, FOUR, now=NOW)
         assert tour is not None and tour.seats_left == 4
         (visitor,) = _to("sam@example.com")
-        assert visitor.subject.startswith("We could not confirm your Past Lives tour")
-        assert visitor.attachments == [] and "Book another time" in visitor.body
+        assert visitor.subject.startswith("Your Past Lives tour on") and visitor.subject.endswith("is cancelled")
+        assert "Book another time" in visitor.body and "request" not in visitor.body.lower()
+        (cancel,) = visitor.attachments
+        assert "METHOD:CANCEL" in cancel.get_content() and f"SEQUENCE:{lapsed.sequence}" in cancel.get_content()
         (guide_email,) = _to(first.user.email)
         assert guide_email.subject.startswith("Tour request lapsed:")
         assert Notification.objects.filter(user=first.user, title="Tour request lapsed").exists()

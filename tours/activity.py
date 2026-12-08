@@ -47,11 +47,12 @@ def log_tour_change(
     Args:
         booking: The saved booking.
         change: A :mod:`tours.signals` change, or an outcome (attended, no show); see :data:`KINDS`.
-        actor: The guide or admin who acted, or None for the visitor's own doing and for a lapse or hand off.
+        actor: The guide or admin who acted, or None for the visitor's own doing and for a lapse or its
+            hand off. A hand off by a guide's Decline (#1510) names that guide.
         previous_starts_at: A move's old start, so the line names the old time and the new.
     """
     payload: dict[str, Any] = {}
-    if change in (signals.LAPSED, signals.HANDED_OFF):
+    if change in (signals.LAPSED, signals.HANDED_OFF) and actor is None:
         payload["automatic"] = True
     if previous_starts_at is not None:
         payload["previous_starts_at"] = previous_starts_at.isoformat()

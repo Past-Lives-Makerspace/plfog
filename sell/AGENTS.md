@@ -30,6 +30,18 @@ it. The issue (#1484) is the full design; it ships in seven parts. Words: **Piec
   confirm), Relist and Delete (behind a confirm; photos go with it). A piece is looked up through `Piece.objects.for_artist`, so anyone else gets a 404.
 - **Admin:** `PieceAdmin` with a Hide action. An artist may relist a piece an admin hid (part 1 only).
 
+## Part 2: Print Label
+
+- **Address:** `Piece.public_url` is `/p/<uuid>/` on the public host (`core.urls_util.book_absolute_url`,
+  as a class's QR). Built as a string; the page is part 3's. Never change it: labels are printed.
+- **Page** (`piece_label`, `/sell/<pk>/label/`, from the "..." menu and Edit's header): the 3.5 by 2 inch
+  tag (QR, title, price, every artist by `public_name`, the wrong-piece line with Site Settings' Support
+  email, dropped when blank), Print and the PNG and SVG downloads (`piece_qr_download`,
+  `/sell/<pk>/qr.<svg|png>/`, registered in `tests/download_links_lint_spec.py`). The tag is paper, light in
+  both themes; `sell.css` `@media print` prints it alone.
+- **Access:** the Sell Your Work gate, then `Piece.objects.labels_for`: the piece's artists, or an admin (the
+  actual role) on any piece. Anyone else gets a 404. A label is read only, so this is the one admin path.
+
 ## Part 3: the public piece page
 
 - **`/p/<uuid>/`** (`public_views.piece_page`, `sell.public_urls`), on the classes host for anyone, no

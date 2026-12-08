@@ -1,4 +1,4 @@
-{# Home's Guild Officers tab (#1359, mockup 3A): Next Council Meeting, the Council Meeting Notes disclosure (open on load) and Officer Shortcuts. Built in hub/officer_home.py, for guild officers and admins only. #}
+{# Home's Guild Officers tab (#1359, mockup 3A): Next Council Meeting from the calendar members see (#1513), the Council Meeting Notes disclosure (open on load) and Officer Shortcuts. Built in hub/officer_home.py, for guild officers and admins only. #}
 {% include "hub/partials/_home_utility_row.html" %}
 {% include "components/page_header.html" with title=officer_greeting description="Everything for guild leads and staff in one place." %}
 {% include "hub/partials/_home_tabs.html" %}
@@ -14,7 +14,7 @@
             <p class="hub-text-muted pl-officer-next__none" data-council-next-empty>No Council Meeting is scheduled yet.</p>
             {% endif %}
         </div>
-        {% if next_council_meeting.google_event_url %}
+        {% if next_council_meeting %}
         <div class="pl-officer-next__action" data-council-next-calendar>
             {% include "hub/partials/_add_event_to_calendar.html" with google_event_url=next_council_meeting.google_event_url ics_url=next_council_meeting.ics_url button_class="pl-btn pl-btn--secondary" button_label="Add to my calendar" %}
         </div>
