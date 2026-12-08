@@ -1,0 +1,9 @@
+bump = "patch"
+date = "2026-12-08"
+audience = ["members"]
+title = "Corrected class dates reach the Public Google Calendar"
+changes = [
+  "When a class date is corrected after it has already passed, the Public Google Calendar now shows the corrected time instead of keeping the old one.",
+]
+feature = "calendar.events"
+guidance = "none"

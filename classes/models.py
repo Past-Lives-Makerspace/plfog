@@ -6137,7 +6137,8 @@ class ClassSessionQuerySet(models.QuerySet["ClassSession"]):
         """The sessions whose Google copy stays (#1512).
 
         :meth:`on_google_calendar` plus the ended sessions of a class still listed, which keep
-        their copy as history the way events do. A pushed session outside this set (its class
+        their copy as history the way events do, brought up to date when the date itself is
+        corrected (#1524). A pushed session outside this set (its class
         unpublished, cancelled, archived or private, or its date moved past the horizon) loses
         its copy on the next reconcile.
         """
