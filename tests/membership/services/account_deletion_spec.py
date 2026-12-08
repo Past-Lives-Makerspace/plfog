@@ -452,7 +452,7 @@ def describe_delete_own_account():
 
             delete_own_account(member)
 
-            mock_cancel.assert_called_once_with(subscription_id=rental.stripe_subscription_id)
+            mock_cancel.assert_called_once_with(subscription_id=rental.stripe_subscription_id, account=None)
             rental.refresh_from_db()
             assert rental.status == CubbyRental.Status.ENDED
 

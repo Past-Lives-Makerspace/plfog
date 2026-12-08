@@ -77,6 +77,12 @@ def describe_the_list_page():
         assert ">Claim</button>" in html
         assert "Edit The List" not in html
 
+    def it_sends_the_breadcrumb_to_the_guilds_wiki_landing(db, client):
+        _login(client, "wanted_breadcrumb")
+        guild = GuildFactory()
+        html = client.get(_wanted_url(guild)).content.decode()
+        assert f'<a href="{reverse("hub_wiki_guild", args=[guild.slug])}">{guild.name}</a>' in html
+
     def it_404s_on_an_unknown_guild_slug(db, client):
         _login(client, "wanted_badslug")
         assert client.get(f"{reverse('hub_wiki_wanted')}?guild=nope").status_code == 404

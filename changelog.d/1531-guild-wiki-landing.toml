@@ -1,0 +1,18 @@
+bump = "minor"
+audience = ["members", "guild-staff"]
+date = "2026-12-08"
+feature = "guild.wiki"
+guidance = "shots"
+target = "guild.wiki-browse"
+title = "Each guild has a wiki of its own"
+changes = [
+  "Every guild now has its own wiki page: its machines, how-tos, materials, guild info and reference pages grouped under the guild's name, with a search that looks only there.",
+  "The space wide pages have one too, with the role guides in a group of their own at the end.",
+  "A page's breadcrumb and the guild page's Wiki tab lead to it.",
+]
+
+[[shots]]
+caption = "On a guild's page, open the Wiki tab and press Browse the Guild Wiki."
+
+[[shots]]
+caption = "The guild's wiki: its pages grouped by kind, a search that looks only there, and + New Page with the guild already picked."

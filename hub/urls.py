@@ -665,6 +665,8 @@ urlpatterns = [
     # routes here at all, so unlike /help/ nothing has to stay last.
     path("wiki/", wiki_views.hub_wiki_home, name="hub_wiki_home"),
     path("wiki/search/", wiki_views.hub_wiki_search, name="hub_wiki_search"),
+    # One guild's wiki inside the wiki (#1531); ``space-wide`` is the pages with no guild.
+    path("wiki/g/<slug:slug>/", wiki_views.hub_wiki_guild, name="hub_wiki_guild"),
     path("wiki/new/", wiki_views.hub_wiki_new, name="hub_wiki_new"),
     path("wiki/new/<slug:kind>/", wiki_views.hub_wiki_create, name="hub_wiki_create"),
     path("wiki/new/<slug:kind>/autosave/", wiki_views.hub_wiki_new_autosave, name="hub_wiki_new_autosave"),

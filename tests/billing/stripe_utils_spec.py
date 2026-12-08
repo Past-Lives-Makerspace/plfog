@@ -2,13 +2,19 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
+import json
+import time
 from unittest.mock import MagicMock, patch
 
 import pytest
+from django.utils import timezone
 
 import stripe
 
 from billing import stripe_utils
+from tests.billing.factories import StripeAccountFactory
 
 pytestmark = pytest.mark.django_db
 
@@ -563,3 +569,168 @@ def describe_retrieve_checkout_session():
 
         with pytest.raises(stripe.InvalidRequestError):
             stripe_utils.retrieve_checkout_session(session_id="cs_live_1")
+
+
+# ── Accounts (#1533): which Stripe account a call goes to ────────────────────
+
+
+def _guild_account(**overrides) -> stripe_utils.Account:
+    fields = {"key": "guild:1", "secret_key": "sk_live_guild", "stripe_account_pk": 1, **overrides}
+    return stripe_utils.Account(**fields)
+
+
+def describe_accounts():
+    def it_reads_the_platform_account_for_the_mode(configured_billing_stripe):
+        account = stripe_utils.platform_account()
+        assert (account.key, account.secret_key, account.webhook_secret, account.is_guild) == (
+            "platform",
+            "sk_test_fake_for_testing",
+            "whsec_fake_for_testing",
+            False,
+        )
+
+    def it_lists_only_linked_guild_accounts():
+        linked = StripeAccountFactory(secret_key="sk_live_linked", webhook_secret="whsec_linked")
+        StripeAccountFactory(removed_at=timezone.now(), secret_key="", webhook_secret="")
+        [account] = stripe_utils.guild_accounts()
+        assert (account.stripe_account_pk, account.secret_key, account.webhook_secret) == (
+            linked.pk,
+            "sk_live_linked",
+            "whsec_linked",
+        )
+
+    @pytest.mark.parametrize(
+        "call",
+        [
+            lambda a: stripe_utils.create_customer(email="e@example.com", name="Nim", member_pk=1, account=a),
+            lambda a: stripe_utils.retrieve_subscription(subscription_id="sub_g", account=a),
+            lambda a: stripe_utils.move_subscription_card_to_customer(
+                customer_id="cus_g", subscription_id="sub_g", payment_method_id="pm_g", account=a
+            ),
+            lambda a: stripe_utils.update_subscription_amount(
+                subscription_id="sub_g", item_id="si_g", product_id="prod_g", amount_cents=1500, account=a
+            ),
+            lambda a: stripe_utils.set_subscription_cancel_at_period_end(
+                subscription_id="sub_g", cancel=True, account=a
+            ),
+            lambda a: stripe_utils.cancel_subscription(subscription_id="sub_g", account=a),
+            lambda a: stripe_utils.cancel_subscription(subscription_id="sub_g", idempotency_key="k", account=a),
+            lambda a: stripe_utils.invoice_payment_intent(invoice_id="in_g", account=a),
+            lambda a: stripe_utils.expire_checkout_session(session_id="cs_g", account=a),
+            lambda a: stripe_utils.retrieve_checkout_session(session_id="cs_g", account=a),
+            lambda a: stripe_utils.create_refund(payment_intent_id="pi_g", idempotency_key="k", account=a),
+            lambda a: stripe_utils.create_payment_method_portal_session(
+                customer_id="cus_g", return_url="https://example.com/back", account=a
+            ),
+            lambda a: stripe_utils.create_subscription_checkout_session(
+                customer_id="cus_g",
+                amount_cents=1500,
+                product_name="Cubby G1",
+                description="Cubby G1",
+                success_url="https://example.com/ok",
+                cancel_url="https://example.com/back",
+                metadata={},
+                idempotency_key="k",
+                expires_at=1,
+                account=a,
+            ),
+        ],
+    )
+    @patch("billing.stripe_utils.stripe.StripeClient")
+    def it_talks_to_the_guilds_account_and_never_the_platforms(mock_client_cls, call):
+        # No platform key is configured here, so a helper that reached for it would raise.
+        call(_guild_account())
+        mock_client_cls.assert_called_once_with("sk_live_guild")
+
+    @patch("billing.stripe_utils.stripe.StripeClient")
+    def it_opens_the_billing_portal_on_the_guild_accounts_own_configuration(mock_client_cls):
+        stripe_utils.create_payment_method_portal_session(
+            customer_id="cus_g",
+            return_url="https://example.com/back",
+            account=_guild_account(portal_configuration_id="bpc_g"),
+        )
+        params = mock_client_cls.return_value.v1.billing_portal.sessions.create.call_args.kwargs["params"]
+        assert params["configuration"] == "bpc_g"
+
+    @patch("billing.stripe_utils.stripe.StripeClient")
+    def it_leaves_the_portal_configuration_out_without_one(mock_client_cls):
+        stripe_utils.create_payment_method_portal_session(
+            customer_id="cus_g", return_url="https://example.com/back", account=_guild_account()
+        )
+        params = mock_client_cls.return_value.v1.billing_portal.sessions.create.call_args.kwargs["params"]
+        assert "configuration" not in params
+
+    @patch("billing.stripe_utils._get_stripe_client")
+    def it_leaves_the_platforms_portal_on_its_dashboard_default(mock_get_client):
+        stripe_utils.create_payment_method_portal_session(customer_id="cus_p", return_url="https://example.com/back")
+        params = mock_get_client.return_value.v1.billing_portal.sessions.create.call_args.kwargs["params"]
+        assert "configuration" not in params
+
+    @patch("billing.stripe_utils.stripe.StripeClient")
+    def it_never_retries_a_guild_accounts_miss_on_the_previous_account(mock_client_cls, configured_billing_stripe):
+        configured_billing_stripe.previous_secret_key = "sk_live_previous"
+        configured_billing_stripe.save()
+        client = mock_client_cls.return_value
+        client.v1.refunds.create.side_effect = stripe.InvalidRequestError("no", param=None, code="resource_missing")
+        with pytest.raises(stripe.InvalidRequestError):
+            stripe_utils.create_refund(payment_intent_id="pi_g", idempotency_key="k", account=_guild_account())
+        mock_client_cls.assert_called_once_with("sk_live_guild")
+
+
+def _signed(secret: str, payload: bytes) -> str:
+    timestamp = int(time.time())
+    signature = hmac.new(secret.encode(), f"{timestamp}.".encode() + payload, hashlib.sha256).hexdigest()
+    return f"t={timestamp},v1={signature}"
+
+
+_PAYLOAD = json.dumps(
+    {"id": "evt_1533", "object": "event", "type": "customer.subscription.updated", "data": {"object": {"id": "sub_g"}}}
+).encode()
+
+
+def describe_verify_webhook_event():
+    def it_says_the_platform_signed_a_platform_event(configured_billing_stripe):
+        event, account = stripe_utils.verify_webhook_event(
+            payload=_PAYLOAD, sig_header=_signed("whsec_fake_for_testing", _PAYLOAD)
+        )
+        assert event is not None and event.type == "customer.subscription.updated"
+        assert (account.key, account.is_guild, account.secret_key) == ("platform", False, "sk_test_fake_for_testing")
+
+    def it_says_the_platform_signed_a_connected_accounts_event(configured_billing_stripe):
+        configured_billing_stripe.connect_accounts_webhook_secret = "whsec_accounts"
+        configured_billing_stripe.save()
+        event, account = stripe_utils.verify_webhook_event(
+            payload=_PAYLOAD, sig_header=_signed("whsec_accounts", _PAYLOAD)
+        )
+        assert event is not None and account.key == "platform"
+
+    def it_says_the_previous_account_signed_its_event(configured_billing_stripe):
+        configured_billing_stripe.previous_secret_key = "sk_live_previous"
+        configured_billing_stripe.previous_webhook_secret = "whsec_previous"
+        configured_billing_stripe.save()
+        event, account = stripe_utils.verify_webhook_event(
+            payload=_PAYLOAD, sig_header=_signed("whsec_previous", _PAYLOAD)
+        )
+        assert event is not None
+        assert (account.key, account.secret_key, account.webhook_secret, account.is_guild) == (
+            "previous",
+            "sk_live_previous",
+            "whsec_previous",
+            False,
+        )
+
+    def it_says_which_guild_account_signed_its_event(configured_billing_stripe):
+        StripeAccountFactory(webhook_secret="whsec_other_guild")
+        row = StripeAccountFactory(webhook_secret="whsec_this_guild")
+        event, account = stripe_utils.verify_webhook_event(
+            payload=_PAYLOAD, sig_header=_signed("whsec_this_guild", _PAYLOAD)
+        )
+        assert event is not None and event.type == "customer.subscription.updated"
+        assert account == row.account()
+
+    def it_raises_the_platforms_error_when_no_secret_matches(configured_billing_stripe):
+        configured_billing_stripe.connect_accounts_webhook_secret = "whsec_accounts"
+        configured_billing_stripe.save()
+        StripeAccountFactory(webhook_secret="whsec_this_guild")
+        with pytest.raises(stripe.SignatureVerificationError):
+            stripe_utils.verify_webhook_event(payload=_PAYLOAD, sig_header=_signed("whsec_nobody", _PAYLOAD))
