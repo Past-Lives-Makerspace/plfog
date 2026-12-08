@@ -317,3 +317,27 @@ def describe_the_query_budget():
         with CaptureQueriesContext(connection) as many_ctx:
             _landing(client, "space-wide")
         assert len(many_ctx.captured_queries) == len(one_ctx.captured_queries)
+
+
+def describe_one_new_page_button():
+    """The landing's header carries + New Page, so the tab's + Start A Page stays on the guild page only."""
+
+    def it_offers_new_page_once_on_a_landing_with_pages(client: Client):
+        _login(client, "landing_one_button")
+        guild = _ceramics()
+        WikiPageFactory(guild=guild, title="Skutt Kiln")
+        html = _landing(client, guild.slug)
+        assert html.count("+ Start A Page") == 0
+        assert html.count("+ New Page") == 1
+
+    def it_offers_new_page_once_on_an_empty_landing(client: Client):
+        _login(client, "landing_one_button_empty")
+        guild = _ceramics()
+        html = _landing(client, guild.slug)
+        assert html.count("+ Start A Page") == 0
+        assert html.count("+ New Page") == 1
+
+    def it_keeps_the_guild_tab_button(client: Client):
+        _login(client, "landing_tab_keeps_button")
+        guild = _ceramics()
+        assert _guild_page(client, guild).count("+ Start A Page") == 1

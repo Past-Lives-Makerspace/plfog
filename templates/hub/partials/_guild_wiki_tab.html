@@ -44,7 +44,8 @@ lost with it.{% endcomment %}
         </div>
     </form>
     <span class="pl-wp-tab__search-actions">
-        <a href="{{ wiki_tab_new_url }}" class="pl-btn pl-btn--primary pl-btn--sm">+ Start A Page</a>
+        {% comment %}Only on the guild page: the landing carries + New Page in its header, and two buttons for one action on one screen read as a bug.{% endcomment %}
+        {% if wiki_tab_landing_url %}<a href="{{ wiki_tab_new_url }}" class="pl-btn pl-btn--primary pl-btn--sm">+ Start A Page</a>{% endif %}
         {% comment %}The way from the guild page into the guild's own wiki landing (#1531). Blank on the landing itself, where it would point at the page it is on.{% endcomment %}
         {% if wiki_tab_landing_url %}<a href="{{ wiki_tab_landing_url }}" class="pl-wp-tab__search-link">Browse the {{ wiki_tab_scope_label }} Wiki &rarr;</a>{% endif %}
     </span>
@@ -73,7 +74,7 @@ lost with it.{% endcomment %}
         <p><strong>Nothing here yet.</strong></p>
         <p class="hub-text-muted">Start the first page {% if wiki_tab_guild %}for {{ wiki_tab_guild.name }}{% else %}about the whole space{% endif %}, or ask someone to write one.</p>
         <div class="pl-wp-tab__empty-actions">
-            <a href="{{ wiki_tab_new_url }}" class="pl-btn pl-btn--primary pl-btn--sm">+ Start A Page</a>
+            {% if wiki_tab_landing_url %}<a href="{{ wiki_tab_new_url }}" class="pl-btn pl-btn--primary pl-btn--sm">+ Start A Page</a>{% endif %}
             {% if wiki_tab_can_verify %}<a href="{{ wiki_tab_wanted_url }}" class="pl-btn pl-btn--ghost pl-btn--sm">+ Add A Wanted Page</a>{% endif %}
         </div>
         {% if wiki_tab_landing_url %}<a href="{{ wiki_tab_landing_url }}" class="pl-wp-tab__panel-more">Browse the {{ wiki_tab_scope_label }} Wiki &rarr;</a>{% endif %}
