@@ -145,15 +145,21 @@ def _fetch_and_parse(url: str, window_start: datetime, window_end: datetime) -> 
     return _parse_ical_events(raw, window_start, window_end)
 
 
-def _pushed_event_uids() -> set[str]:
-    """iCal UIDs of CommunityEvents we ourselves pushed to Google Calendar.
+def pushed_google_uids() -> set[str]:
+    """iCal UIDs of everything we ourselves pushed to Google Calendar: events, and class dates since #1512.
 
     The Member/Public calendars we push to are the same calendars the general feeds
-    re-import, so our own events come back in the feed under their Google-assigned
-    UID. Importing those copies would double-list every pushed event (and the Discord
-    mirror would then duplicate its Scheduled Event too) — they must be skipped.
+    re-import, so our own copies come back in the feed under their UID. Importing those
+    copies would double-list every pushed event or class date (and the Discord mirror
+    would then make each a Scheduled Event too), so every reader of the general feed skips
+    them: the import, the echo purge, the Discord mirror, the #calendar announcer, the
+    Calendar page and the ICS export.
     """
-    return set(CommunityEvent.objects.pushed().values_list("google_ical_uid", flat=True))
+    from classes.models import ClassSession
+
+    events = CommunityEvent.objects.pushed().values_list("google_ical_uid", flat=True)
+    sessions = ClassSession.objects.pushed().values_list("google_ical_uid", flat=True)
+    return set(events) | set(sessions)
 
 
 def _upsert_events(
@@ -167,15 +173,15 @@ def _upsert_events(
 
     Uniqueness is per-``(guild, feed, uid, recurrence_id)`` so each occurrence of a recurring
     series gets its own row, and two ``CalendarFeed`` rows whose upstream calendars happen to
-    share a UID don't clobber each other. Echoes of our own Google-pushed CommunityEvents
-    (see :func:`_pushed_event_uids`) are skipped, not imported.
+    share a UID don't clobber each other. Echoes of our own Google-pushed events and class
+    dates (see :func:`pushed_google_uids`) are skipped, not imported.
 
     When ``window`` (the span this fetch expanded over) is given, in-window rows the fetch no
     longer returned (a rescheduled occurrence, an event deleted upstream) are pruned
     afterward — see :func:`_prune_stale_occurrences`.
     """
     now = timezone.now()
-    echo_uids = _pushed_event_uids()
+    echo_uids = pushed_google_uids()
     events = [evt for evt in events if evt["uid"] not in echo_uids]
     kept_pks: list[int] = []
     fetched_uids: set[str] = set()
@@ -378,7 +384,7 @@ def sync_discord_feed_events() -> int:
 
     client = DiscordScheduledEventsClient.from_settings()
     now = timezone.now()
-    echo_uids = _pushed_event_uids()
+    echo_uids = pushed_google_uids()
     if not client.enabled:
         # Echo rows with no live future Discord copy need no API call to clean up —
         # purge them even while Discord sync is off, so they don't linger on the
@@ -513,7 +519,7 @@ def _delete_feed_event_copy(client: DiscordScheduledEventsClient, event: Calenda
 
 
 def _purge_echoed_feed_events(echo_uids: set[str], now: datetime) -> None:
-    """Delete feed rows that are echoes of our own Google-pushed CommunityEvents.
+    """Delete feed rows that are echoes of our own Google-pushed events and class dates.
 
     Only rows with no live future Discord copy are removed: a future row still holding a
     ``discord_event_id`` means its Discord delete failed this run, so it survives to
@@ -538,24 +544,25 @@ def sync_local_class_events() -> int:
     Titles are run through ``strip_date_suffix`` so CMS-imported date suffixes
     (e.g. "Intro to Welding - 6/5/26") don't show on the calendar — matching how
     the public catalog displays them.
+
+    After the rows, the same pass reconciles the Public Google Calendar's copies of these
+    dates (#1512, :func:`classes.tasks.reconcile_class_google_events`): it inserts what the
+    on-save tasks missed, updates what changed and removes what no longer qualifies.
     """
-    from classes.models import ClassOffering, ClassSession
+    from classes.models import ClassSession
+    from classes.tasks import reconcile_class_google_events
     from classes.templatetags.classes_tags import strip_date_suffix
 
     now = timezone.now()
     horizon = now + timedelta(days=180)
 
-    # Gate on the catalog's own bookable() rule so the calendar hides a series the
-    # instant its first session begins — exactly as the Class Catalog does. Using a
-    # materialized pk list (not class_offering__in=<qs>) keeps bookable()'s internal
-    # annotate/order_by/distinct from becoming a correlated subquery. bookable()
-    # already enforces published + non-private, so those filters are subsumed.
-    bookable_ids = ClassOffering.objects.bookable().values_list("pk", flat=True)
-    qs = ClassSession.objects.filter(
-        class_offering_id__in=bookable_ids,
-        starts_at__gte=now,
-        starts_at__lte=horizon,
-    ).select_related("class_offering__category", "class_offering__class_record")
+    # Every date of a listed class until that date ends (#1512): published, not private
+    # (and no demo class while demo classes are hidden, ClassSessionQuerySet.public), not
+    # yet over, and starting inside the horizon. The catalog's bookable() still closes
+    # sign-up at the first start; the calendar keeps the rest of a started series through
+    # its last date.
+    qs = ClassSession.objects.public().filter(ends_at__gte=now, starts_at__lte=horizon)
+    qs = qs.select_related("class_offering__category", "class_offering__class_record")
 
     kept_pks: list[int] = []
     for session in qs:
@@ -584,6 +591,9 @@ def sync_local_class_events() -> int:
     # upsert key above, so a re-guilded class lands in a NEW row; matching on uid
     # alone would keep the old copy and double-list the class).
     CalendarEvent.objects.filter(source="classes").exclude(pk__in=kept_pks).delete()
+
+    pushed, unchanged, removed = reconcile_class_google_events(now)
+    logger.info("Google Calendar: %s class dates pushed, %s unchanged, %s copies removed.", pushed, unchanged, removed)
 
     config = SiteConfiguration.load()
     config.classes_last_synced_at = now

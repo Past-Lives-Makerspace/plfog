@@ -1,0 +1,11 @@
+bump = "minor"
+date = "2026-12-07"
+audience = ["members"]
+title = "Classes on the Public Google Calendar"
+changes = [
+  "Every date of a class on the class site is now on the Past Lives Public Google Calendar, beside the events. If you already follow that calendar, classes show up in it on their own.",
+  "Each one links to the class page, so you can read more and sign up from your own calendar.",
+  "The Calendar page keeps showing the rest of a class that has already started, through its last date.",
+]
+feature = "calendar.events"
+guidance = "link"

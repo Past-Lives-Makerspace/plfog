@@ -451,6 +451,21 @@ def describe_teach_composer_get():
         assert 'name="capacity"' in step_three
         assert 'name="price_cents"' not in step_three
 
+    def it_asks_what_students_will_learn_and_do_under_the_description(instructor_fixture, client):
+        # #1526: the hint fits an orientation or a skills class, not only a make and take project.
+        # Both composers read DESCRIPTION_HELP_TEXT, so Create a Class and Edit show the same line.
+        hint = (
+            '<p class="pl-field-hint" id="id_description_helptext">'
+            "At least 40 characters. Say what students will learn and do.</p>"
+        )
+        client.force_login(instructor_fixture.user)
+        html = client.get(reverse("classes:teach_class_create")).content.decode()
+        step_one = html[html.index('data-composer-step="1"') : html.index('data-composer-step="2"')]
+        assert hint in step_one
+        offering = ClassOfferingFactory(instructor=instructor_fixture, status=Status.DRAFT)
+        html = client.get(reverse("classes:teach_class_edit", kwargs={"pk": offering.pk})).content.decode()
+        assert hint in html
+
     def it_leaves_validation_to_the_server(instructor_fixture, client):
         # Every step's fields are in the DOM and a hidden step cannot be focused, so the browser's
         # own required check refuses silently from any step but the field's own. novalidate keeps

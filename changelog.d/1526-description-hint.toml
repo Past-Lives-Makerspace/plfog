@@ -1,0 +1,10 @@
+bump = "patch"
+audience = ["instructors", "admins"]
+date = "2026-12-07"
+title = "The hint under a class description fits every kind of class"
+changes = [
+  "When you write a class, the hint under the Description box now asks what students will learn and do, so an orientation or a skills class reads right too.",
+]
+feature = "classes.teach"
+guidance = "none"
+requests = [60]

@@ -368,8 +368,14 @@ def describe_next_council_meeting():
         _home(client)  # warm the session and the site settings
         with django_assert_max_num_queries(60) as captured:
             _home(client)
-        # The entry read carries the pushed uids as a subquery, so the two are one query each.
-        entry_reads = [q["sql"] for q in captured.captured_queries if "membership_calendarevent" in q["sql"]]
+        # The entry read carries the pushed uids as a subquery, so the two are one query each. The guild
+        # dashboard's Upcoming (#1514) reads the calendar too, for the guild's classes and its meeting
+        # sources, so only the read naming the Council is counted here.
+        entry_reads = [
+            q["sql"]
+            for q in captured.captured_queries
+            if "membership_calendarevent" in q["sql"] and "council" in q["sql"].lower()
+        ]
         event_reads = [q["sql"] for q in captured.captured_queries if "lead_meeting" in q["sql"]]
         assert len(entry_reads) == 1 and len(event_reads) == 1
 

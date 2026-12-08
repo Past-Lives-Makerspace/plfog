@@ -1,0 +1,22 @@
+bump = "minor"
+audience = ["guild-staff", "admins"]
+date = "2026-12-07"
+feature = "home.officers"
+guidance = "shots"
+target = "home.guild-upcoming"
+title = "The Guild Officers tab shows your guild's next dates, what waits on its officers and who joined"
+changes = [
+  "Upcoming lists the guild's next classes, events, meetings and orientation times in the next 90 days, soonest first, with how many seats are taken.",
+  "Needs Attention lists the guild's orientation requests waiting on a reply and its classes waiting for guild lead review. Guild leads, Class Reviewers and admins get a Review button.",
+  "New Guild Members lists who joined in the period, newest first, and whether they have signed in yet.",
+  "Every guild on your switcher gets the three cards, the ones you only belong to included.",
+]
+
+[[shots]]
+caption = "Pick a guild. Upcoming lists its next classes, events, meetings and orientation times, each with the seats taken."
+
+[[shots]]
+caption = "Needs Attention lists the guild's orientation requests waiting on a reply and its classes waiting for review. Press View or Review to act."
+
+[[shots]]
+caption = "New Guild Members lists who joined in the period and whether they have signed in yet."

@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from datetime import date, datetime, timedelta
 from html import unescape
+from typing import Any
+from unittest.mock import patch
 
 import pytest
 from django.contrib.messages import get_messages
@@ -24,6 +26,7 @@ from classes.forms import LIVE_NO_SESSIONS_MESSAGE, LIVE_PAST_SESSION_MESSAGE
 from classes.models import ClassOffering, ClassSession, Registration
 from classes.spec.live_edit import live_facts
 from classes.tasks import send_new_dates_notices
+from core import tasks as core_tasks
 from core.models import Notification
 from membership.models import AdminCapability, Member
 from tests.membership.factories import GuildFactory, GuildStaffMembershipFactory
@@ -231,13 +234,22 @@ def describe_an_instructor_moves_a_session():
         RegistrationFactory(class_offering=offering, status=RegStatus.CONFIRMED, email="calm@example.com")
         (session,) = offering.sessions.all()
         client.force_login(teacher.user)
-        with django_capture_on_commit_callbacks(execute=True) as callbacks:
+        # The title edit queues the class's Google Calendar reconcile (#1512); the dates notice is
+        # what must not be queued, so the tasks the commit hands the queue are checked by identity.
+        queued: list[Any] = []
+        real_enqueue = core_tasks._enqueue
+
+        def spy(task: Any, args: Any, kwargs: Any) -> None:
+            queued.append(task)
+            real_enqueue(task, args, kwargs)
+
+        with patch("core.tasks._enqueue", side_effect=spy), django_capture_on_commit_callbacks(execute=True):
             resp = client.post(
                 _edit(offering), _post(offering, title="Zz Spoon Carving Two", **_sessions(offering, _keep(session)))
             )
         assert resp.status_code == 302
         assert "Class updated." in _messages(resp)
-        assert callbacks == []
+        assert send_new_dates_notices not in queued
         assert mail.outbox == []
         assert not Notification.objects.filter(trigger__startswith="class_rescheduled").exists()
 

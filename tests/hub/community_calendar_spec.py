@@ -832,3 +832,70 @@ def describe_guild_page_class_colors():
         assert f"isActive('{guild.pk}', 'class')" in html
         assert "toggleFilter('class')" in html
         assert "Guild Fiber Workshop" in html
+
+
+def describe_pushed_class_dates_echo():
+    """#1512: a class date plfog pushed to Google comes back in the Public feed under its UID; it must never show twice."""
+
+    def _pushed_date(uid: str) -> None:
+        from classes.factories import ClassOfferingFactory, ClassSessionFactory
+        from classes.models import ClassOffering
+
+        offering = ClassOfferingFactory(status=ClassOffering.Status.PUBLISHED)
+        start = timezone.now() + timedelta(days=3)
+        ClassSessionFactory(
+            class_offering=offering,
+            starts_at=start,
+            ends_at=start + timedelta(hours=2),
+            google_ical_uid=uid,
+            google_event_id="g1",
+            google_calendar_id="public@group.calendar.google.com",
+        )
+
+    def _general_row(uid: str, title: str) -> None:
+        now = timezone.now()
+        CalendarEvent.objects.create(
+            source="general",
+            uid=uid,
+            title=title,
+            start_dt=now + timedelta(days=2),
+            end_dt=now + timedelta(days=2, hours=2),
+            fetched_at=now,
+        )
+
+    def it_is_skipped_by_the_public_feed_import():
+        from core.models import CalendarFeed
+        from hub.calendar_service import sync_general_calendar
+
+        _pushed_date("event-001@test.com")
+        CalendarFeed.objects.create(
+            name="General", ical_url="https://calendar.google.com/calendar/ical/general.ics", color="#EEB44B"
+        )
+        with patch("hub.calendar_service.urllib.request.urlopen", side_effect=_fake_urlopen):
+            count = sync_general_calendar()
+
+        assert count == 1
+        assert not CalendarEvent.objects.filter(uid="event-001@test.com").exists()
+        assert CalendarEvent.objects.filter(uid="event-002@test.com").exists()
+
+    def it_is_left_out_of_the_calendar_page(client: Client):
+        _logged_in_user(client, username="echo-page")
+        _pushed_date("echo-page@pastlives.space")
+        _general_row("echo-page@pastlives.space", "Echoed Class Date")
+        _general_row("kept@test.com", "Kept Meetup")
+
+        body = client.get("/calendar/").content.decode()
+
+        assert "Kept Meetup" in body
+        assert "Echoed Class Date" not in body
+
+    def it_is_left_out_of_the_ics_export(client: Client):
+        _logged_in_user(client, username="echo-export")
+        _pushed_date("echo-export@pastlives.space")
+        _general_row("echo-export@pastlives.space", "Echoed Class Date")
+        _general_row("kept-export@test.com", "Kept Meetup")
+
+        content = client.get("/calendar/export.ics").content.decode()
+
+        assert "Kept Meetup" in content
+        assert "Echoed Class Date" not in content

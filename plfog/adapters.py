@@ -120,9 +120,25 @@ class AdminRedirectAccountAdapter(DefaultAccountAdapter):
         return Invite.objects.filter(email__iexact=email, accepted_at__isnull=True).exists()
 
     def save_user(self, request: HttpRequest, user: object, form: Any, commit: bool = True) -> object:
-        from core.allauth_state import enter_allauth_signup, exit_allauth_signup
+        """Save the new account, saying whether signing up here makes a member.
 
-        enter_allauth_signup()
+        Only a members site sign-up makes one, and only because an admin opened registration
+        to everyone or invited this email. The class site is always open for sign-up, so a
+        Member minted there is a guest (#654): bookings and receipts, no members site.
+        """
+        from core.allauth_state import enter_allauth_signup, exit_allauth_signup
+        from core.models import Invite, SiteConfiguration
+
+        makes_member = False
+        if getattr(request, "surface", "members") != "public":
+            # allauth stamps the email on the user inside save_user, so read the form's; the
+            # sign-up form requires it (ACCOUNT_SIGNUP_FIELDS), so a missing one is a bug.
+            email: str = form.cleaned_data["email"]
+            makes_member = (
+                SiteConfiguration.load().registration_mode == SiteConfiguration.RegistrationMode.OPEN
+                or Invite.objects.filter(email__iexact=email, accepted_at__isnull=True).exists()
+            )
+        enter_allauth_signup(makes_member=makes_member)
         try:
             return super().save_user(request, user, form, commit=commit)
         finally:

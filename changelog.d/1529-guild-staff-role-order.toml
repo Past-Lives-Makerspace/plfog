@@ -1,0 +1,12 @@
+bump = "minor"
+date = "2026-12-07"
+audience = ["members", "guild-staff"]
+feature = "guild.page"
+guidance = "none"
+title = "A guild's staff list reads by role"
+changes = [
+  "The Guild Staff card on a guild page lists officers by role: Co-Leads, then Secretaries, Treasurers, Orientors, then custom titles. The Lead stays first.",
+  "Two officers with the same title are in name order. Someone with several titles sits where their highest one puts them.",
+  "Guild Settings > Staff and the /guild Discord command list staff the same way.",
+]
+requests = [62]

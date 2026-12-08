@@ -655,16 +655,23 @@ def describe_refunds_queued_with_the_cancel():
             status = ClassOffering.objects.get(pk=offering.pk).status
             seen.append((connection.in_atomic_block, status))
 
-        with django_capture_on_commit_callbacks(execute=False) as callbacks:
+        on_commit_tasks: list[Any] = []
+
+        with django_capture_on_commit_callbacks(execute=False):
             with (
                 patch("core.tasks.enqueue_in_transaction", side_effect=record),
+                patch(
+                    "core.tasks.enqueue_on_commit",
+                    side_effect=lambda task, *args, **kwargs: on_commit_tasks.append(task),
+                ),
                 patch("core.mailchimp_tags.queue_tag_sync"),
             ):
                 assert offering.cancel_for_minimum(timezone.now()) is True
         assert seen == [(True, ClassOffering.Status.CANCELLED)] * 2
-        # The one callback is the activity log's post of the cancel (#1330), never a refund
-        # (the registrants' Mailchimp tag syncs, #1396, are patched out above).
-        assert len(callbacks) == 1
+        # Whatever else the cancel defers to the commit (the activity log's post, #1330; the Google
+        # Calendar reconcile of the class's dates, #1512; the registrants' Mailchimp tag syncs,
+        # #1396, patched out above), a refund is never among it: it rides in the transaction.
+        assert refund_cancelled_class_payment not in on_commit_tasks
 
     def it_leaves_the_class_live_when_a_refund_cannot_be_queued(mock_create):
         offering = _closed_class(minimum=4, confirmed=1)

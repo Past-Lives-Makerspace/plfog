@@ -1,4 +1,4 @@
-{# Home's Guild Officers tab (#1359, #1514): the council band (Next Council Meeting from the calendar members see, #1513; the Council Meeting Notes disclosure, closed on load) and under it a dashboard for one of your guilds on the report standard (FRONTEND.md, Report Pages). Built in hub/officer_home.py and hub/officer_dashboard.py, for guild officers and admins only. #}
+{# Home's Guild Officers tab (#1359, #1514): the council band (Next Council Meeting from the calendar members see, #1513; the Council Meeting Notes disclosure, closed on load) and under it a dashboard for one of your guilds on the report standard (FRONTEND.md, Report Pages). Built in hub/officer_home.py, hub/officer_dashboard.py and hub/officer_cards.py, for guild officers and admins only. #}
 {% load static %}
 {% include "hub/partials/_admin_home_icons.html" %}
 {% include "hub/partials/_home_utility_row.html" %}
@@ -100,6 +100,78 @@
         </div>
         {% endfor %}
     </div>
+
+    {% url 'hub_guild_detail' dash.guild.slug as guild_page %}
+    {% with cards=dash.cards %}
+    <div class="pl-report-grid" data-officer-cards>
+        <section class="hub-card pl-report-card pl-report-card--2" data-officer-card="upcoming" data-guidance-target="home.guild-upcoming" aria-labelledby="officer-upcoming-label">
+            <h2 class="pl-report-card__title" id="officer-upcoming-label">Upcoming</h2>
+            <p class="pl-report-card__sub">The guild's next classes, events, meetings and orientation times, soonest first.</p>
+            {% if cards.upcoming %}
+            <ul class="pl-upcoming pl-officer-upcoming" data-officer-upcoming>
+                {% for item in cards.upcoming %}{% include "hub/partials/_home_upcoming_row.html" with item=item index=forloop.counter0 hidden=False %}{% endfor %}
+            </ul>
+            {% else %}
+            <p class="pl-admin-home__empty" data-officer-upcoming-empty>Nothing on the guild's calendar in the next 90 days.</p>
+            {% endif %}
+            <p class="pl-admin-home__foot pl-admin-home__links"><a href="{{ guild_page }}" data-officer-link="calendar">Guild Calendar →</a><a href="{% url 'classes:public_list' %}" data-officer-link="classes">All Classes →</a></p>
+        </section>
+
+        <div class="pl-report-grid__stack">
+            <section class="hub-card pl-report-card pl-report-card--6" data-officer-card="attention" aria-labelledby="officer-attention-label">
+                <h2 class="pl-report-card__title" id="officer-attention-label">Needs Attention</h2>
+                <p class="pl-report-card__sub">What waits on an officer of this guild.</p>
+                {% if cards.waits %}
+                <ul class="pl-teaching pl-officer-attention" data-officer-attention>
+                    {% for row in cards.requests %}
+                    <li class="pl-teaching__row" data-officer-request="{{ row.booking.pk }}">
+                        <span class="pl-teaching__body">
+                            <span class="pl-teaching__title">{{ row.booking.member.staff_label }} · {{ row.booking.orientation_type.name }}
+                                <span class="pl-help">
+                                    <span class="pl-help__icon" tabindex="0" role="img" aria-label="Who this waits on: {{ row.notified_sentence }}">?</span>
+                                    <span class="pl-help__bubble" data-officer-request-tip>{{ row.notified_sentence }}</span>
+                                </span>
+                            </span>
+                            <span class="pl-teaching__note hub-text-muted">Orientation request · {{ row.booking.slot.starts_at|date:"D, M j" }} · {{ row.booking.slot.starts_at|time:"g:i A" }} · requested {{ row.requested_ago }}</span>
+                        </span>
+                        <a href="{% url 'hub_orientation_respond' row.booking.pk %}" class="pl-btn pl-btn--secondary pl-btn--sm" data-officer-request-view="{{ row.booking.pk }}">View</a>
+                    </li>
+                    {% endfor %}
+                    {% for review in cards.reviews %}
+                    <li class="pl-teaching__row" data-officer-review="{{ review.offering.pk }}">
+                        <span class="pl-teaching__body">
+                            <span class="pl-teaching__title">{{ review.offering.title }}</span>
+                            <span class="pl-teaching__note hub-text-muted">Class awaiting guild lead review · submitted {{ review.submitted|date:"M j" }}{% if review.instructors %} by {{ review.instructors }}{% endif %}</span>
+                        </span>
+                        {% if review.review_url %}<a href="{{ review.review_url }}" class="pl-btn pl-btn--secondary pl-btn--sm" data-officer-review-open="{{ review.offering.pk }}">Review</a>{% endif %}
+                    </li>
+                    {% endfor %}
+                </ul>
+                {% else %}
+                <p class="pl-admin-home__empty" data-officer-attention-empty>Nothing waits on the guild's officers.</p>
+                {% endif %}
+            </section>
+
+            <section class="hub-card pl-report-card pl-report-card--1" data-officer-card="new-members" aria-labelledby="officer-new-members-label">
+                <h2 class="pl-report-card__title" id="officer-new-members-label">New Guild Members</h2>
+                <p class="pl-report-card__sub">{{ cards.joined_total }} joined in these days, newest first.</p>
+                {% if cards.new_members %}
+                <table class="pl-admin-home__table" data-officer-new-members>
+                    <thead><tr><th scope="col">Member</th><th scope="col">Joined</th><th scope="col">Signed in</th></tr></thead>
+                    <tbody>
+                        {% for row in cards.new_members %}
+                        <tr data-new-guild-member-signed-in="{% if row.signed_in %}yes{% else %}no{% endif %}"><td>{{ row.name }}</td><td>{{ row.joined|date:"M j" }}</td><td>{% if row.signed_in %}Yes{% else %}Not yet{% endif %}</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+                {% else %}
+                <p class="pl-admin-home__empty" data-officer-new-members-empty>No one joined in these days.</p>
+                {% endif %}
+                <p class="pl-admin-home__foot"><a href="{{ guild_page }}" data-officer-link="members">All {{ cards.member_total }} Member{{ cards.member_total|pluralize }} on the Guild Page →</a></p>
+            </section>
+        </div>
+    </div>
+    {% endwith %}
 
     <section class="hub-card pl-report-card pl-report-card--accent" data-officer-shortcuts aria-labelledby="officer-shortcuts-label">
         <h2 class="pl-report-card__title" id="officer-shortcuts-label">Shortcuts</h2>

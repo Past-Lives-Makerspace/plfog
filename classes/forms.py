@@ -104,7 +104,7 @@ CLASS_LOCATION_HINT = (
 PRICE_HELP_TEXT = "In dollars, e.g. 80.00 for $80. Every class costs at least $1.00."
 # Under the description box on both composers (#425): the readiness minimum, from the one constant
 # the rule reads, so the hint can never name a number the checklist would then contradict.
-DESCRIPTION_HELP_TEXT = f"At least {READINESS_MIN_DESCRIPTION_CHARS} characters. Say what students make and take home."
+DESCRIPTION_HELP_TEXT = f"At least {READINESS_MIN_DESCRIPTION_CHARS} characters. Say what students will learn and do."
 # Under the Subtitle box on both composers and the live class edit page (#563).
 SUBTITLE_HELP_TEXT = "Optional. A short line under the title, like Pick Your October Time."
 
