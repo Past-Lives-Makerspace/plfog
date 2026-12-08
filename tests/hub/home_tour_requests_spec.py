@@ -134,11 +134,11 @@ def describe_answering_from_home():
         assert (response.status_code, response["HX-Redirect"]) == (204, HOME)
         pending.refresh_from_db()
         assert pending.status == TourBooking.Status.BOOKED
-        (email,) = [message for message in mail.outbox if message.to == ["zorblax@example.com"]]
-        assert email.subject.startswith("Your Past Lives tour is confirmed:")
-        assert "METHOD:REQUEST" in email.attachments[0].get_content()
+        # The visitor already holds it as booked (#1510): the confirm emails them nothing.
+        assert [message for message in mail.outbox if message.to == ["zorblax@example.com"]] == []
         home = client.get(HOME).content.decode()
-        assert "Zorblax Visitor&#x27;s tour on" in home and "is confirmed. We emailed them." in home
+        assert "Zorblax Visitor&#x27;s tour on" in home and "is confirmed.</" in home
+        assert "We emailed them" not in home
         assert f'data-tour-request="{pending.pk}"' not in home
 
     def it_declines_with_the_message_returns_home_and_drops_the_row(

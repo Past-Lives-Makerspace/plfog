@@ -311,6 +311,16 @@ def describe_notes():
         stamp = timezone.localtime(note.created_at)
         assert f"{stamp:%a, %b} {stamp.day} · {stamp:%-I:%M %p}" in content
 
+    def it_names_no_guide_but_keeps_the_change_links_while_a_confirm_first_booking_waits(
+        guide: Member, booked: TourBooking
+    ):
+        """#1510: to the visitor the booking is booked, and no guide is named until one confirms it."""
+        TourBooking.objects.filter(pk=booked.pk).update(status=TourBooking.Status.PENDING)
+        signed_in(guide).post(_note_url(booked), {"body": "Park on 9th, please.", "email_visitor": "on"})
+        [email] = mail.outbox
+        assert "A note from Past Lives" in email.body and "Gina" not in email.body
+        assert "/reschedule/" in email.body and "/cancel/" in email.body
+
     def it_leaves_the_change_links_out_once_the_tour_cannot_change(guide: Member):
         starts = timezone.now() - timedelta(days=1)
         past = TourBookingFactory(guide=guide, starts_at=starts, ends_at=starts + timedelta(hours=1))

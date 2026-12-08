@@ -4,8 +4,11 @@ Who gets the tab is ``hq.access.runs_hq`` (an admin, or an ACTIVE member who lea
 effective role, read on every request in ``hub.views.home_tabs``. ``hub.views.home`` calls :func:`officer_tab_context`
 only for a viewer on the tab, so none of these queries run for anyone else.
 
-- **Next Council Meeting** is the soonest upcoming :class:`~membership.models.Meeting` with no guild (a timed one from
-  earlier today is over and skipped), with Add to my calendar from its event while that event is live on the calendar.
+- **Next Council Meeting** is the soonest Council Meeting still to come on the calendar members see (#1513): a
+  published Guild Lead Meeting :class:`~membership.models.CommunityEvent` at its next date, or a General Calendar
+  :class:`~membership.models.CalendarEvent` whose title names the Council, minus the Google echo of a pushed portal
+  event (``hub.calendar_entries.pushed_uids``). A meeting is over once its end passes. Add to my calendar links the
+  event's page and ``hub_event_ics``, or the synced entry's own Google link and ``hub_calendar_entry_ics``.
 - **Council Meeting Notes** are ``GuildMeetingNote.objects.council()``, newest meeting first: the first
   :data:`NOTES_ON_HOME` here, every one on ``hub_council_notes``.
 - **The guild dashboard** under the council band is ``hub.officer_dashboard`` (#1514): the guild switcher, the period,
@@ -15,28 +18,37 @@ only for a viewer on the tab, so none of these queries run for anyone else.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
 from django.urls import reverse
 from django.utils import timezone
 
 from hub.officer_dashboard import officer_dashboard_context
-from membership.models import CommunityEvent, GuildMeetingNote, Meeting
+from membership.models import CalendarEvent, CommunityEvent, GuildMeetingNote
 
 if TYPE_CHECKING:
-    from datetime import datetime, time
+    from collections.abc import Iterator
+    from datetime import date, datetime, time
 
     from django.http import HttpRequest
 
 #: How many council notes the tab shows before "All council notes (N)".
 NOTES_ON_HOME = 3
 
+#: The word a General Calendar entry's title carries to be a Council Meeting (#1513): the synced feed has no kind.
+COUNCIL = "council"
+
+#: How far ahead a Guild Lead Meeting is read for its next date: ten years, as far as an event page link reaches
+#: (``hub.forms.EventDateForm``), so a meeting put in early still shows.
+_SERIES_HORIZON = timedelta(days=3660)
+
 
 @dataclass(frozen=True)
 class NextCouncilMeeting:
-    """The meeting, the words for when it is, and the Add to my calendar links (blank while it has no live event)."""
+    """When the next Council Meeting is, as a moment and as words, and its Add to my calendar links."""
 
-    meeting: Meeting
+    start: datetime
     when: str
     google_event_url: str
     ics_url: str
@@ -56,36 +68,72 @@ def clock_range(start: time, end: time | None) -> str:
     return f"{_clock(start, meridiem=not same_half)} to {_clock(end)}"
 
 
-def when_label(meeting: Meeting) -> str:
-    """ "Thursday, December 17 · 6:30 to 8:00 pm", or the date alone while the time is not set."""
-    day = meeting.scheduled_date
-    if day is None:
-        raise ValueError("An undated meeting is never the next one.")
+def when_label(day: date, start: time | None, end: time | None) -> str:
+    """ "Thursday, December 17 · 6:30 to 8:00 pm", or the date alone for an all day entry."""
     label = f"{day:%A, %B} {day.day}"
-    if meeting.scheduled_time is None:
+    if start is None:
         return label
-    return f"{label} · {clock_range(meeting.scheduled_time, meeting.scheduled_end_time)}"
+    return f"{label} · {clock_range(start, end)}"
 
 
-def next_council_meeting(now: datetime) -> NextCouncilMeeting | None:
-    """The soonest Council Meeting still to come, or None. A guild's own meeting is never it."""
+def _when(start: datetime, end: datetime) -> str:
+    """:func:`when_label` for a timed meeting, in the makerspace's local time."""
+    local_start = timezone.localtime(start)
+    return when_label(local_start.date(), local_start.time(), timezone.localtime(end).time())
+
+
+def _portal_council_meetings(now: datetime) -> Iterator[NextCouncilMeeting]:
+    """Each published Guild Lead Meeting event at its next date still to come; one that has ended yields nothing."""
     from hub.calendar_entries import google_calendar_event_url
 
-    for meeting in Meeting.objects.for_scope(None).upcoming().select_related("event"):
-        # Over once its end time passes; one with no end time stays up for the rest of its day.
-        if meeting.scheduled_time is not None and meeting.ends_at is not None and meeting.ends_at < now:
-            continue
-        event = meeting.event
-        if event is None or event.moderation_state != CommunityEvent.ModerationState.PUBLISHED:
-            return NextCouncilMeeting(meeting=meeting, when=when_label(meeting), google_event_url="", ics_url="")
-        start = event.occurrence_start(meeting.event_occurrence)
-        return NextCouncilMeeting(
-            meeting=meeting,
-            when=when_label(meeting),
-            google_event_url=google_calendar_event_url(event, start, event.public_url_on(start)),
-            ics_url=reverse("hub_event_ics", args=[event.pk]) + event.date_query(start),
-        )
-    return None
+    # From yesterday, so a meeting running past midnight is still on until its end passes.
+    frm = timezone.localdate(now) - timedelta(days=1)
+    lead_meetings = CommunityEvent.objects.published().upcoming()
+    for event in lead_meetings.filter(event_type=CommunityEvent.EventType.LEAD_MEETING):
+        duration = event.ends_at - event.starts_at
+        for start in event.occurrences_in(frm, frm + _SERIES_HORIZON):
+            if start + duration >= now:
+                yield NextCouncilMeeting(
+                    start=start,
+                    when=_when(start, start + duration),
+                    google_event_url=google_calendar_event_url(event, start, event.public_url_on(start)),
+                    ics_url=reverse("hub_event_ics", args=[event.pk]) + event.date_query(start),
+                )
+                break
+
+
+def _synced_council_meeting() -> NextCouncilMeeting | None:
+    """The soonest General Calendar entry naming the Council still to come, minus the Google echo of a portal event."""
+    from hub.calendar_entries import calendar_day, google_calendar_entry_url, pushed_uids
+
+    entry = (
+        CalendarEvent.objects.upcoming()
+        .filter(source=CalendarEvent.Source.GENERAL, title__icontains=COUNCIL)
+        .exclude(uid__in=pushed_uids())
+        .order_by("start_dt")
+        .first()
+    )
+    if entry is None:
+        return None
+    when = when_label(calendar_day(entry), None, None) if entry.all_day else _when(entry.start_dt, entry.end_dt)
+    return NextCouncilMeeting(
+        start=entry.start_dt,
+        when=when,
+        google_event_url=google_calendar_entry_url(entry),
+        ics_url=reverse("hub_calendar_entry_ics", args=[entry.pk]),
+    )
+
+
+def next_council_meeting() -> NextCouncilMeeting | None:
+    """The soonest Council Meeting still to come on the calendar members see, or None (#1513).
+
+    A guild's own meeting and a General Calendar entry that does not name the Council are never it.
+    """
+    candidates = list(_portal_council_meetings(timezone.now()))
+    synced = _synced_council_meeting()
+    if synced is not None:
+        candidates.append(synced)
+    return min(candidates, key=lambda meeting: meeting.start, default=None)
 
 
 def officer_tab_context(request: HttpRequest, greeting: str) -> dict[str, Any]:
@@ -96,7 +144,7 @@ def officer_tab_context(request: HttpRequest, greeting: str) -> dict[str, Any]:
     total = len(shown) if len(shown) < NOTES_ON_HOME else notes.count()
     return {
         "officer_greeting": greeting,
-        "next_council_meeting": next_council_meeting(timezone.now()),
+        "next_council_meeting": next_council_meeting(),
         "council_notes": shown,
         "council_notes_total": total,
         "council_notes_more": total > len(shown),

@@ -11100,19 +11100,9 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
         "Add to calendar" download, from ``start`` (see :meth:`occurrence_start`). Reuses
         :meth:`ics_vevent_lines`, so the per-event add and the combined calendar export
         always agree."""
-        from membership.ical import ical_timezone_lines
+        from membership.ical import ical_document
 
-        lines = [
-            "BEGIN:VCALENDAR",
-            "VERSION:2.0",
-            "PRODID:-//Past Lives Makerspace//Calendar//EN",
-            "CALSCALE:GREGORIAN",
-            "METHOD:PUBLISH",
-            *ical_timezone_lines(),
-            *self.ics_vevent_lines(start),
-            "END:VCALENDAR",
-        ]
-        return "\r\n".join(lines) + "\r\n"
+        return ical_document(self.ics_vevent_lines(start))
 
     # --- Properties -----------------------------------------------------------
 
@@ -14875,6 +14865,33 @@ class CalendarEvent(models.Model):
             return False
         now = timezone.now()
         return self.start_dt <= now < self.end_dt
+
+    def ics_vevent_lines(self) -> list[str]:
+        """The iCal ``VEVENT`` lines for this synced row: the feed's own ``UID``, UTC times, dates for an all day row.
+
+        Shared by the whole calendar export (``hub.views.calendar_export_ics``) and the single entry
+        :meth:`ics_document` (#1513), so the two never drift.
+        """
+        from membership.ical import ical_escape
+
+        lines = ["BEGIN:VEVENT", f"UID:{self.uid}", f"SUMMARY:{ical_escape(self.title)}"]
+        start, end = self.start_dt.astimezone(UTC), self.end_dt.astimezone(UTC)
+        if self.all_day:
+            lines += [f"DTSTART;VALUE=DATE:{start:%Y%m%d}", f"DTEND;VALUE=DATE:{end:%Y%m%d}"]
+        else:
+            lines += [f"DTSTART:{start:%Y%m%dT%H%M%SZ}", f"DTEND:{end:%Y%m%dT%H%M%SZ}"]
+        if self.description:
+            lines.append(f"DESCRIPTION:{ical_escape(self.description[:250])}")
+        if self.location:
+            lines.append(f"LOCATION:{self.location}")
+        lines.append("END:VEVENT")
+        return lines
+
+    def ics_document(self) -> str:
+        """A standalone ``VCALENDAR`` for this one row: Home's Add to my calendar for a synced Council Meeting (#1513)."""
+        from membership.ical import ical_document
+
+        return ical_document(self.ics_vevent_lines())
 
 
 # ---------------------------------------------------------------------------

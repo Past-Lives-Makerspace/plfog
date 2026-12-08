@@ -1,0 +1,10 @@
+bump = "patch"
+audience = ["guild-staff", "admins"]
+date = "2026-12-07"
+title = "Next Council Meeting shows the meeting on the calendar"
+changes = [
+  "On Home's Guild Officers tab, Next Council Meeting now comes from the makerspace calendar: the next Guild Lead Meeting event or the next General Calendar entry named for the Council, whichever is sooner. It had been blank since the November meeting.",
+  "Add to my calendar works for a calendar entry too: Google Calendar, or an .ics file for Apple Calendar and Outlook.",
+]
+feature = "home.officers"
+guidance = "none"

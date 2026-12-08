@@ -1,8 +1,9 @@
 {% autoescape off %}Hi {{ greeting_name }},
 
-We are sorry, that time is not available for your Past Lives Makerspace tour, so your request is cancelled. Please request another appointment.
+We are sorry, that time is no longer available for your Past Lives Makerspace tour, so we had to cancel it. Please book another time.
 
 {# The Who line names no guide (#1409, Felix): the party size alone. #}{% include "tours/emails/_tour.txt" with guide_name="" %}
+{% if invite %}The attached calendar update takes it off your calendar.
 
-Book another time: {{ book_url }}
+{% endif %}Book another time: {{ book_url }}
 {% include "tours/emails/_footer.txt" %}{% endautoescape %}

@@ -13,9 +13,11 @@ import threading
 import time as clock
 from datetime import UTC, date, time, timedelta
 from typing import Any
+from uuid import uuid4
 from unittest.mock import patch
 
 import pytest
+from django.contrib.messages import get_messages
 from django.core import mail
 from django.core.cache import cache
 from django.db import connection, transaction
@@ -28,6 +30,7 @@ from membership.models import Member
 from tests.tours.conftest import make_guide, signed_in
 from tests.tours.factories import TourBookingFactory, TourDayOffFactory, TourHoursFactory, local
 from tours import booking as booking_service
+from tours import signals
 from tours.availability import hand_off_tour, open_tours
 from tours.booking import (
     STAFF_LOCKED_MESSAGES,
@@ -42,7 +45,7 @@ from tours.booking import (
     reschedule_tour,
 )
 from tours.tasks import lapse_tour_request
-from tours.models import TourBooking, TourGuideSettings, TourHours, TourLapse, TourPriorityHours
+from tours.models import FacilityTourSettings, TourBooking, TourGuideSettings, TourHours, TourLapse, TourPriorityHours
 
 pytestmark = pytest.mark.django_db
 
@@ -169,9 +172,11 @@ def describe_handing_off_to_a_free_guide():
         assert (handed.status, handed.guide, handed.self_serve_token) == (TourBooking.Status.BOOKED, alex, token)
         assert handed.sequence == 1
         assert list(TourBooking.objects.upcoming(NOW).filter(guide=alex)) == [handed]
+        # The visitor already held it as booked (#1510): they hear who their guide is now.
         (visitor,) = _to(SAM)
-        assert visitor.subject.startswith("Your Past Lives tour is booked:")
-        assert "with Alex as your guide" in visitor.body
+        assert visitor.subject == "Your Past Lives tour guide is now Alex"
+        assert "Your guide is now Alex." in visitor.body and "with Alex as your guide" in visitor.body
+        assert "We attached an updated calendar invite." in visitor.body
         (invite,) = visitor.attachments
         assert invite.get_param("method") == "REQUEST" and "SEQUENCE:1" in invite.get_content()
         (new_guide,) = _to(alex.user.email)
@@ -257,9 +262,12 @@ def describe_when_no_other_guide_is_free():
         assert lapsed is not None
         assert (lapsed.status, lapsed.guide, lapsed.cancelled_by) == (TourBooking.Status.CANCELLED, first, None)
         (visitor,) = _to(SAM)
-        assert "that time is not available" in visitor.body
-        assert "Please request another appointment." in visitor.body
-        assert "Book another time: https://" in visitor.body and visitor.attachments == []
+        assert visitor.subject.endswith("is cancelled") and "request" not in visitor.subject.lower()
+        assert "that time is no longer available" in visitor.body and "request" not in visitor.body.lower()
+        assert "Please book another time." in visitor.body and "Book another time: https://" in visitor.body
+        (cancel,) = visitor.attachments
+        assert cancel.get_param("method") == "CANCEL" and f"SEQUENCE:{lapsed.sequence}" in cancel.get_content()
+        assert lapsed.sequence == booking.sequence + 1
         assert "Who: 2 people\n" in visitor.body and "as your guide" not in visitor.body
         (html, _type) = visitor.alternatives[0]
         assert "2 people</span>" in html and "as your guide" not in html
@@ -299,12 +307,15 @@ def describe_running_it_again():
             booking = book_tour(guide=first, starts_at=FOUR, visitor=_visitor(1, f"v{index}@example.com"), now=NOW)
             answer(booking)
             booking.refresh_from_db()
-            status = booking.status
+            # A decline with Alex free hands it to him (#1510); either way the lapse leaves it be.
+            answered = (booking.status, booking.guide)
             mail.outbox.clear()
             assert _hand_off(booking, django_capture_on_commit_callbacks) is None
             booking.refresh_from_db()
-            assert (booking.status, booking.guide) == (status, first) and mail.outbox == []
-        assert not TourLapse.objects.exists()
+            assert (booking.status, booking.guide) == answered and mail.outbox == []
+        # The lapse records nothing. The decline did: v0's booked party means Gina gives that tour, so nothing
+        # is handed off and the declined party is cancelled (#1510, Felix).
+        assert list(TourLapse.objects.values_list("visitor_email", flat=True)) == ["v1@example.com"]
 
     def it_does_nothing_before_the_moment(first: Member, alex: Member):
         _hours(alex, TUESDAY)
@@ -632,3 +643,310 @@ def describe_a_visitors_move_onto_a_confirm_first_guide():
         assert moved.confirm_by == local(WEDNESDAY, 17).astimezone(UTC) - timedelta(hours=24)
         (queued,) = _queued(moved)
         assert queued.task.run_after == moved.confirm_by
+
+
+def describe_a_decline():
+    """#1510: to the visitor a Confirm First booking was booked, so a decline first looks for another guide."""
+
+    def _decline(booking: TourBooking, guide: Member, capture: Any, message: str = "Away.") -> TourBooking:
+        with capture(execute=True):
+            return decline_tour_request(booking, actor=guide.user, message=message, now=NOW)
+
+    def it_hands_it_to_a_free_automatic_guide_and_tells_only_them(
+        first: Member, alex: Member, django_capture_on_commit_callbacks: Any
+    ):
+        _hours(alex, TUESDAY)  # no settings row: Confirm Automatically, the house notice of 24 hours
+        booking = _request(first)
+        heard: list[tuple[str, Any]] = []
+
+        def receiver(sender: Any, *, change: str, **kwargs: Any) -> None:
+            heard.append((change, kwargs["previous_guide"]))
+
+        signals.tour_booking_changed.connect(receiver, weak=False)
+        try:
+            handed = _decline(booking, first, django_capture_on_commit_callbacks)
+        finally:
+            signals.tour_booking_changed.disconnect(receiver)
+        handed.refresh_from_db()
+        assert (handed.pk, handed.status, handed.guide) == (booking.pk, TourBooking.Status.BOOKED, alex)
+        assert handed.sequence == booking.sequence + 1 and handed.cancelled_by is None
+        assert _to(SAM) == [] and _to(first.user.email) == []
+        (new_guide,) = _to(alex.user.email)
+        assert new_guide.subject.startswith("New tour booked:")
+        assert Notification.objects.get(user=alex.user).title == "New tour booked"
+        assert not Notification.objects.filter(user=first.user).exists()
+        # The Google sync hears it moved from Gina to Alex.
+        assert heard == [(signals.HANDED_OFF, first)]
+        # No skip after a hand off: Gina may give Sam a tour again.
+        assert not TourLapse.objects.exists()
+        (row,) = SiteActivity.objects.filter(kind=SiteActivity.Kind.TOUR_HANDED_OFF)
+        assert (row.actor_id, row.payload) == (first.user.pk, {})
+        assert not SiteActivity.objects.filter(kind=SiteActivity.Kind.TOUR_DECLINED).exists()
+
+    def it_says_where_it_went_on_the_tours_page(first: Member, alex: Member):
+        _hours(alex, TUESDAY)
+        booking = _request(first)
+        with patch("django.utils.timezone.now", return_value=NOW):
+            response = signed_in(first).post(
+                reverse("tours:booking_decline", args=[booking.pk]), {"message": ""}, HTTP_HX_REQUEST="true"
+            )
+        flashes = [str(message) for message in get_messages(response.wsgi_request)]
+        assert flashes[0].endswith("went to Alex.")
+
+    def it_still_reads_answered_after_the_hand_off_though_an_earlier_decline_skips_the_guide(
+        first: Member, alex: Member
+    ):
+        _hours(alex, TUESDAY)
+        saturday = _request(first, starts_at=local(SATURDAY, 16))
+        decline_tour_request(saturday, actor=first.user, now=NOW)  # nobody else gives Saturday: Gina is skipped
+        assert TourLapse.objects.guides_to_skip(SAM, NOW) == frozenset({first.pk})
+        tuesday = TourBookingFactory(
+            guide=first,
+            starts_at=FOUR,
+            status=TourBooking.Status.PENDING,
+            requested_at=NOW,
+            visitor_name="Sam Rivera",
+            visitor_email=SAM,
+        )
+        assert decline_tour_request(tuesday, actor=first.user, now=NOW).guide == alex
+        with pytest.raises(TourLockedError) as again:
+            confirm_tour_request(tuesday, actor=first.user, now=NOW)
+        assert again.value.reason == "answered"
+
+    @pytest.fixture(
+        params=["no_other_guide", "confirm_first", "another_tour_then", "skipped", "own_notice", "house_notice"],
+    )
+    def nobody_fits(request: Any, first: Member, alex: Member) -> TourBooking:
+        """Sam's booking with Gina on Tuesday at 4:00 PM, 31 hours from NOW, then what keeps Alex from it."""
+        booking = _request(first)
+        if request.param != "no_other_guide":
+            _hours(alex, TUESDAY)
+        if request.param == "confirm_first":
+            TourGuideSettings.objects.create(
+                guide=alex, confirm_mode=TourGuideSettings.ConfirmMode.FIRST, min_notice_minutes=0
+            )
+        elif request.param == "another_tour_then":
+            TourBookingFactory(guide=alex, starts_at=FOUR)
+        elif request.param == "skipped":
+            TourLapse.objects.create(visitor_email=SAM, guide=alex, lapsed_at=NOW - timedelta(days=1))
+        elif request.param == "own_notice":
+            TourGuideSettings.objects.create(guide=alex, min_notice_minutes=32 * 60)
+        elif request.param == "house_notice":
+            house = FacilityTourSettings.load()
+            house.min_notice_hours = 32
+            house.save()
+        return booking
+
+    def it_cancels_when_no_guide_fits_and_skips_the_declining_guide(
+        first: Member, nobody_fits: TourBooking, django_capture_on_commit_callbacks: Any
+    ):
+        booking = nobody_fits
+        declined = _decline(booking, first, django_capture_on_commit_callbacks, message="Sorry, I am away.")
+        assert (declined.status, declined.guide, declined.cancelled_by) == (
+            TourBooking.Status.CANCELLED,
+            first,
+            first.user,
+        )
+        (visitor,) = _to(SAM)
+        assert visitor.subject.endswith("is cancelled")
+        assert "your tour guide had to cancel" in visitor.body and "Please book another time." in visitor.body
+        assert "Sorry, I am away." in visitor.body and "Gina" not in visitor.body
+        (cancel,) = visitor.attachments
+        assert cancel.get_param("method") == "CANCEL" and f"SEQUENCE:{declined.sequence}" in cancel.get_content()
+        row = TourLapse.objects.get(guide=first)
+        assert (row.visitor_email, row.lapsed_at) == (SAM, NOW)
+        with pytest.raises(TourUnavailableError):
+            book_tour(guide=first, starts_at=local(SATURDAY, 16), visitor=_visitor(), now=NOW)
+
+    def it_fits_a_guide_whose_own_notice_is_shorter_than_the_house_default(
+        first: Member, alex: Member, django_capture_on_commit_callbacks: Any
+    ):
+        house = FacilityTourSettings.load()
+        house.min_notice_hours = 48
+        house.save()
+        _hours(alex, TUESDAY)
+        TourGuideSettings.objects.create(guide=alex, min_notice_minutes=31 * 60)
+        handed = _decline(_request(first), first, django_capture_on_commit_callbacks)
+        assert (handed.status, handed.guide) == (TourBooking.Status.BOOKED, alex)
+
+    def it_picks_the_next_guide_when_the_first_pick_confirms_first(
+        first: Member, alex: Member, cora: Member, django_capture_on_commit_callbacks: Any
+    ):
+        _hours(alex, TUESDAY)  # posted first, so Alex would win a tie
+        _hours(cora, TUESDAY)
+        TourGuideSettings.objects.create(guide=alex, confirm_mode=TourGuideSettings.ConfirmMode.FIRST)
+        handed = _decline(_request(first), first, django_capture_on_commit_callbacks)
+        assert handed.guide == cora
+
+
+def describe_the_lapse_keeps_its_rule():
+    """#1510 leaves the lapse as #1409 made it: any free guide, Confirm First or not, no notice."""
+
+    def it_still_hands_off_to_a_confirm_first_guide_inside_their_notice(
+        first: Member, alex: Member, django_capture_on_commit_callbacks: Any
+    ):
+        _hours(alex, TUESDAY)
+        TourGuideSettings.objects.create(
+            guide=alex, confirm_mode=TourGuideSettings.ConfirmMode.FIRST, min_notice_minutes=14 * 24 * 60
+        )
+        handed = _hand_off(_request(first), django_capture_on_commit_callbacks)
+        assert handed is not None and (handed.status, handed.guide) == (TourBooking.Status.BOOKED, alex)
+
+
+def describe_an_answer_the_visitors_move_overtook():
+    """Review of #1510: the guide answers the request as they saw it; a visitor's move that lands first wins."""
+
+    @pytest.fixture
+    def cora_first(cora: Member) -> Member:
+        """Cora confirms first with no notice and gives tours Thursday, a day Gina does not."""
+        TourGuideSettings.objects.create(
+            guide=cora, confirm_mode=TourGuideSettings.ConfirmMode.FIRST, min_notice_minutes=0
+        )
+        _hours(cora, date(2030, 1, 10))
+        return cora
+
+    def _moved_first(first: Member, guide: Member, starts_at: Any) -> tuple[TourBooking, TourBooking]:
+        """Gina's view of Sam's request, read before Sam's move, and the row after it."""
+        booking = _request(first)
+        seen = TourBooking.objects.get(pk=booking.pk)
+        moved = reschedule_tour(booking, guide=guide, starts_at=starts_at, now=NOW)
+        assert moved.is_request
+        return seen, moved
+
+    @pytest.mark.parametrize("answer", ["confirm", "decline"])
+    def it_refuses_a_stale_answer_after_a_move_to_another_guide(first: Member, cora_first: Member, answer: str):
+        seen, moved = _moved_first(first, cora_first, local(date(2030, 1, 10), 16))
+        assert moved.guide == cora_first
+        act = confirm_tour_request if answer == "confirm" else decline_tour_request
+        with pytest.raises(TourLockedError) as stale:
+            act(seen, actor=first.user, now=NOW)
+        assert stale.value.reason == "moved"
+        assert STAFF_LOCKED_MESSAGES["moved"] == (
+            "The visitor moved this tour to another time, so your answer was not applied."
+        )
+        moved.refresh_from_db()
+        assert (moved.status, moved.guide) == (TourBooking.Status.PENDING, cora_first)
+        assert not TourLapse.objects.exists()
+
+    @pytest.mark.parametrize("answer", ["confirm", "decline"])
+    def it_refuses_a_stale_answer_after_a_move_within_the_guides_own_times(first: Member, answer: str):
+        seen, moved = _moved_first(first, first, local(SATURDAY, 16))
+        assert (moved.guide, moved.starts_at) == (first, local(SATURDAY, 16))
+        act = confirm_tour_request if answer == "confirm" else decline_tour_request
+        with pytest.raises(TourLockedError) as stale:
+            act(seen, actor=first.user, now=NOW)
+        assert stale.value.reason == "moved"
+        moved.refresh_from_db()
+        assert moved.status == TourBooking.Status.PENDING
+        # Answered against the row as it is now, it goes through.
+        assert confirm_tour_request(moved, actor=first.user, now=NOW).status == TourBooking.Status.BOOKED
+
+    def it_tells_the_guide_on_the_tours_page(first: Member, cora_first: Member):
+        seen, _moved = _moved_first(first, cora_first, local(date(2030, 1, 10), 16))
+        with (
+            patch("tours.views._request_for_its_guide", return_value=seen),
+            patch("django.utils.timezone.now", return_value=NOW),
+        ):
+            response = signed_in(first).post(
+                reverse("tours:booking_decline", args=[seen.pk]), {"message": ""}, HTTP_HX_REQUEST="true"
+            )
+        assert [str(message) for message in get_messages(response.wsgi_request)] == [STAFF_LOCKED_MESSAGES["moved"]]
+
+
+def describe_a_no_preference_request_and_the_visitors_reschedule():
+    def it_still_waits_for_a_guide_before_it_moves(first: Member):
+        shared = TourBookingFactory(
+            guide=first,
+            starts_at=local(SATURDAY, 16),
+            status=TourBooking.Status.PENDING,
+            request_group=uuid4(),
+            visitor_email=SAM,
+        )
+        with pytest.raises(TourLockedError) as refused:
+            reschedule_tour(shared, guide=first, starts_at=local(SATURDAY, 17), now=NOW)
+        assert refused.value.reason == "request"
+        shared.refresh_from_db()
+        assert shared.starts_at == local(SATURDAY, 16)
+
+
+def describe_declining_one_of_several_parties_on_a_tour():
+    """Felix (#1510): a decline moves every party waiting on that guide's tour together, or none of them."""
+
+    def _two_parties(first: Member) -> tuple[TourBooking, TourBooking]:
+        sam = _request(first, party=2)
+        pat = book_tour(guide=first, starts_at=FOUR, visitor=_visitor(1, "pat@example.com"), now=NOW)
+        assert pat.is_request and pat.guide == first
+        mail.outbox.clear()
+        return sam, pat
+
+    def _decline(sam: TourBooking, first: Member, capture: Any) -> TourBooking:
+        with capture(execute=True):
+            return decline_tour_request(sam, actor=first.user, message="Away.", now=NOW)
+
+    def it_moves_both_parties_to_one_free_guide_and_tells_only_them(
+        first: Member, alex: Member, django_capture_on_commit_callbacks: Any
+    ):
+        _hours(alex, TUESDAY, seats=3)  # room for both parties together, exactly
+        sam, pat = _two_parties(first)
+        _decline(sam, first, django_capture_on_commit_callbacks)
+        for row, before in ((sam, sam.sequence), (pat, pat.sequence)):
+            row.refresh_from_db()
+            assert (row.status, row.guide, row.sequence) == (TourBooking.Status.BOOKED, alex, before + 1)
+        assert _to(SAM) == [] and _to("pat@example.com") == [] and _to(first.user.email) == []
+        to_alex = _to(alex.user.email)
+        assert len(to_alex) == 2 and all(m.subject.startswith("New tour booked:") for m in to_alex)
+        rows = SiteActivity.objects.filter(kind=SiteActivity.Kind.TOUR_HANDED_OFF)
+        assert sorted(rows.values_list("target_id", flat=True)) == sorted([sam.pk, pat.pk])
+        assert set(rows.values_list("actor_id", flat=True)) == {first.user.pk}
+        assert not TourLapse.objects.exists()
+
+    def it_cancels_only_the_declined_party_when_both_do_not_fit(
+        first: Member, alex: Member, django_capture_on_commit_callbacks: Any
+    ):
+        _hours(alex, TUESDAY, seats=2)  # Sam's 2 alone would fit; Sam's and Pat's 3 do not
+        sam, pat = _two_parties(first)
+        declined = _decline(sam, first, django_capture_on_commit_callbacks)
+        assert (declined.status, declined.guide) == (TourBooking.Status.CANCELLED, first)
+        pat.refresh_from_db()
+        assert (pat.status, pat.guide) == (TourBooking.Status.PENDING, first)
+        (visitor,) = _to(SAM)
+        assert "your tour guide had to cancel" in visitor.body
+        assert _to("pat@example.com") == [] and _to(alex.user.email) == []
+        assert list(TourLapse.objects.values_list("visitor_email", "guide_id")) == [(SAM, first.pk)]
+
+    def it_moves_nobody_when_the_other_party_skips_the_free_guide(
+        first: Member, alex: Member, django_capture_on_commit_callbacks: Any
+    ):
+        _hours(alex, TUESDAY)
+        sam, pat = _two_parties(first)
+        TourLapse.objects.create(visitor_email="pat@example.com", guide=alex, lapsed_at=NOW - timedelta(days=1))
+        declined = _decline(sam, first, django_capture_on_commit_callbacks)
+        assert declined.status == TourBooking.Status.CANCELLED
+        pat.refresh_from_db()
+        assert (pat.status, pat.guide) == (TourBooking.Status.PENDING, first)
+        assert _to(alex.user.email) == []
+
+    def it_leaves_a_party_past_its_confirm_by_to_its_lapse(
+        first: Member, alex: Member, django_capture_on_commit_callbacks: Any
+    ):
+        _hours(alex, TUESDAY)
+        sam, pat = _two_parties(first)
+        TourBooking.objects.filter(pk=pat.pk).update(requested_at=NOW - timedelta(days=3))
+        declined = _decline(sam, first, django_capture_on_commit_callbacks)
+        assert (declined.status, declined.guide) == (TourBooking.Status.CANCELLED, first)
+        pat.refresh_from_db()
+        assert (pat.status, pat.guide) == (TourBooking.Status.PENDING, first)
+        assert _to(alex.user.email) == []
+
+    def it_hands_nothing_off_while_a_party_is_already_booked_on_that_tour(
+        first: Member, alex: Member, django_capture_on_commit_callbacks: Any
+    ):
+        _hours(alex, TUESDAY)
+        booked = TourBookingFactory(guide=first, starts_at=FOUR, party_size=1, visitor_email="lee@example.com")
+        sam = _request(first)
+        mail.outbox.clear()
+        declined = _decline(sam, first, django_capture_on_commit_callbacks)
+        assert (declined.status, declined.guide) == (TourBooking.Status.CANCELLED, first)
+        booked.refresh_from_db()
+        assert (booked.status, booked.guide) == (TourBooking.Status.BOOKED, first)
+        assert "your tour guide had to cancel" in _to(SAM)[0].body and _to(alex.user.email) == []

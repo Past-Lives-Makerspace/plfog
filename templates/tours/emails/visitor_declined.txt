@@ -1,8 +1,9 @@
 {% autoescape off %}Hi {{ greeting_name }},
 
-We are sorry, your guide could not confirm your tour request for Past Lives Makerspace. Please pick another time.
+We are sorry, your tour guide had to cancel your Past Lives Makerspace tour. Please book another time.
 
-{% include "tours/emails/_staff_message.txt" %}{% include "tours/emails/_tour.txt" %}
+{% include "tours/emails/_staff_message.txt" %}{# No guide is named (#1510). #}{% include "tours/emails/_tour.txt" with guide_name="" %}
+{% if invite %}The attached calendar update takes it off your calendar.
 
-Book another time: {{ book_url }}
+{% endif %}Book another time: {{ book_url }}
 {% include "tours/emails/_footer.txt" %}{% endautoescape %}

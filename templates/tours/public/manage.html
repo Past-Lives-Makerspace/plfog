@@ -3,13 +3,13 @@
 {% comment %}
 The visitor's booking (#948, tours.public_views.manage), opened from the email or right after
 booking (just = "booked"), moving ("moved") or cancelling ("cancelled"). Reschedule and Cancel
-show while refusal is empty. A request (#1166, booking.is_request) waits for its guide: the page
-says so and offers Cancel My Request alone. While a guide's proposed new time is open (#1283,
+show while refusal is empty. A booking waiting on its Confirm First guide shows as booked, naming no
+guide (#1510); only a No preference request (#1255, waiting) says it waits and offers Cancel My Request alone. While a guide's proposed new time is open (#1283,
 proposal_open) the page shows it with Accept New Time and Keep My Time above the usual buttons
 (the email's links add ?proposal=<key>&answer=, picked); an answer lands here as "moved", "kept"
 or "unavailable" (that time filled up or closed). A link to a proposal that no longer applies sets
 proposal_closed ("stale", "already" or "passed") and the page says so.
-Context: booking, when, refusal, just, address, support_email, proposal_open, proposal_closed,
+Context: booking, when, guide_name, waiting, status_label, confirm_by, refusal, just, address, support_email, proposal_open, proposal_closed,
 proposed_when, new_guide_name, proposal_key, picked.
 {% endcomment %}
 {% block title %}Your Tour | Past Lives Makerspace{% endblock %}
@@ -25,14 +25,14 @@ proposed_when, new_guide_name, proposal_key, picked.
     <div class="detail-card pl-tourpub" data-tour-page="manage" data-tour-status="{{ booking.status }}">
       <div class="detail-head">
         <div>
-          <div class="dc-cat">{{ booking.get_status_display }}</div>
-          <h1 class="dc-title">{% if booking.is_request %}{% if just == "booked" %}Request Sent{% else %}Your Tour Request{% endif %}{% elif just == "booked" %}You're Booked{% elif just == "moved" %}Your Tour Moved{% elif just == "kept" %}You Kept Your Time{% elif booking.status == "cancelled" %}Your Tour Is Cancelled{% else %}Your Tour{% endif %}</h1>
+          <div class="dc-cat">{{ status_label }}</div>
+          <h1 class="dc-title">{% if waiting %}{% if just == "booked" %}Request Sent{% else %}Your Tour Request{% endif %}{% elif just == "booked" %}You're Booked{% elif just == "moved" %}Your Tour Moved{% elif just == "kept" %}You Kept Your Time{% elif booking.status == "cancelled" %}Your Tour Is Cancelled{% else %}Your Tour{% endif %}</h1>
         </div>
       </div>
       <div class="detail-body">
         {% if just == "booked" %}{% include "tours/public/_steps.html" with step="confirm" %}<span hidden data-tour-draft-clear></span>{% endif %}
-        {% if booking.is_request and just != "cancelled" %}
-        <p class="pl-tourpub__lead" data-tour-requested>{% if shared %}We sent your request to every guide giving a tour at that time. The first to confirm gives your tour, and they have until{% else %}Your guide confirms each tour before it is booked, and has until{% endif %} <strong data-tour-confirm-by>{{ confirm_by }}</strong> to do so. Your spot is held until then. We emailed {{ booking.visitor_email }}, and we email you again with a calendar invite once {% if shared %}one confirms{% else %}they confirm{% endif %}, or if they have not by then.{% if notice %} Tours with this guide are booked at least {{ notice }} ahead.{% endif %}</p>
+        {% if waiting and just != "cancelled" %}
+        <p class="pl-tourpub__lead" data-tour-requested>We sent your request to every guide giving a tour at that time. The first to confirm gives your tour, and they have until <strong data-tour-confirm-by>{{ confirm_by }}</strong> to do so. Your spot is held until then. We emailed {{ booking.visitor_email }}, and we email you again with a calendar invite once one confirms, or if they have not by then.</p>
         {% elif just == "booked" or just == "moved" %}
         <p class="pl-tourpub__lead" data-tour-confirmed>We emailed {{ booking.visitor_email }} a confirmation with a calendar invite. See you soon!</p>
         {% elif just == "cancelled" %}
@@ -53,7 +53,7 @@ proposed_when, new_guide_name, proposal_key, picked.
           {% include "tours/public/_new_time_actions.html" %}
         </section>
         {% endif %}
-        {% if not refusal and booking.is_request %}
+        {% if not refusal and waiting %}
         <div class="pl-tourpub__actions">
           <a href="{% url 'tours_public:cancel' booking.self_serve_token %}" class="back-link pl-tourpub__secondary" data-tour-cancel>Cancel My Request</a>
         </div>

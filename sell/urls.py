@@ -15,4 +15,6 @@ urlpatterns = [
     path("<int:pk>/hide/", views.hide_piece, name="hide"),
     path("<int:pk>/relist/", views.relist_piece, name="relist"),
     path("<int:pk>/delete/", views.delete_piece, name="delete"),
+    path("<int:pk>/label/", views.piece_label, name="label"),
+    path("<int:pk>/qr.<str:fmt>/", views.piece_qr_download, name="qr"),
 ]

@@ -1100,7 +1100,10 @@ def _tour_visitor(data: SampleData, subject: str, **fields: Any) -> dict[str, An
     previous = fields.pop("previous_starts_at", None)
     staff = fields.pop("staff", None)
     booking = _tour_booking(data, **fields)
-    extra: dict[str, Any] = {"previous_when": "Tuesday, November 3 at 4:00 PM"} if previous else {}
+    # Every visitor email carries the calendar invite (#1510); only a No preference request's none.
+    extra: dict[str, Any] = {"invite": True}
+    if previous:
+        extra["previous_when"] = "Tuesday, November 3 at 4:00 PM"
     if staff:
         # A staff move (#949): the guide's note to the visitor.
         extra.update(
@@ -1189,18 +1192,16 @@ def tour_guide_booked_context(data: SampleData) -> dict[str, Any]:
     return {"subject": f"New tour booked: {short_when(booking.starts_at)}", "template_context": guide_context(booking)}
 
 
-def tour_visitor_requested_context(data: SampleData) -> dict[str, Any]:
-    from tours.models import TourBooking
-
-    return _tour_visitor(data, "Your Past Lives tour request: {when}", status=TourBooking.Status.PENDING)
-
-
 def tour_visitor_declined_context(data: SampleData) -> dict[str, Any]:
+    """Mirrors ``tours.notify.send_visitor_email`` for a decline no other guide could take (#1510)."""
     from tours.models import TourBooking
+    from tours.notify import DECLINE_NOTE_LABEL
 
-    context = _tour_visitor(data, "Your Past Lives tour request for {when}", status=TourBooking.Status.CANCELLED)
+    context = _tour_visitor(data, "Your Past Lives tour on {when} is cancelled", status=TourBooking.Status.CANCELLED)
     context["template_context"].update(
-        by_staff=True, note_label="A note from Gina", staff_message="I am away that weekend. Saturday the 21st is open."
+        by_staff=True,
+        note_label=DECLINE_NOTE_LABEL,
+        staff_message="I am away that weekend. Saturday the 21st is open.",
     )
     return context
 
@@ -1208,9 +1209,7 @@ def tour_visitor_declined_context(data: SampleData) -> dict[str, Any]:
 def tour_visitor_lapsed_context(data: SampleData) -> dict[str, Any]:
     from tours.models import TourBooking
 
-    return _tour_visitor(
-        data, "We could not confirm your Past Lives tour on {when}", status=TourBooking.Status.CANCELLED
-    )
+    return _tour_visitor(data, "Your Past Lives tour on {when} is cancelled", status=TourBooking.Status.CANCELLED)
 
 
 def tour_visitor_note_context(data: SampleData) -> dict[str, Any]:

@@ -109,6 +109,7 @@ STAFF_LOCKED_MESSAGES: dict[str, str] = {
     "lapsed": "The confirm by time has passed, so this request went to another guide or was cancelled.",
     "request": "Confirm or decline this request first.",
     "taken": "Another guide already took this request.",
+    "moved": "The visitor moved this tour to another time, so your answer was not applied.",
 }
 
 
@@ -467,17 +468,18 @@ def reschedule_tour(
     seats of the tour it moves to under the lock.
     The invite's SEQUENCE goes up so the visitor's calendar replaces its copy.
 
-    A request (#1166) cannot move until its guide confirms it: the guide said yes to that time.
+    A Confirm First booking still waiting for its guide (#1166) moves like any booking (#1510): to the
+    visitor it is booked. Only a No preference request (#1255) waits for a guide to confirm it.
 
     Raises:
-        TourLockedError: the booking is cancelled, past, inside the cancel cutoff, or a request.
+        TourLockedError: the booking is cancelled, past, inside the cancel cutoff, or a No preference request.
         TourUnavailableError: no bookable tour then, or it is the booking's own tour.
         TourFullError: the tour has fewer seats left than the party.
     """
     moment = now or timezone.now()
     with transaction.atomic():
         locked = _locked_for_change(booking, moment)
-        if locked.is_request:
+        if locked.is_request and locked.is_shared_request:
             raise TourLockedError("request")
         return _move(locked, guide=guide, starts_at=starts_at, now=moment, staff=False)
 
@@ -498,9 +500,11 @@ def _move(
     it to the guide they picked, refused when another guide's booked tour overlaps it.
 
     A visitor's move onto a tour whose guide confirms first (#1408) becomes a request, as a new
-    website booking does in :func:`book_tour`: it holds its seats, the visitor and the guide get the
-    request emails, the guide it left hears it moved away, and its hand off is queued for the confirm
-    by time, counted from the move (``requested_at``, #1409). Staff moves stay booked.
+    website booking does in :func:`book_tour`: it holds its seats, the guide gets the request email,
+    the guide it left hears it moved away, and its hand off is queued for the confirm by time,
+    counted from the move (``requested_at``, #1409). The visitor gets the moved email with the
+    invite, as for any move (#1510). A request the visitor moves onto a Confirm Automatically
+    guide's tour is booked there. Staff moves stay booked.
     """
     if staff:
         tour = open_tour_at(guide, starts_at, lock=True, now=now, staff=True, moving=locked)
@@ -534,6 +538,10 @@ def _move(
         locked.status = TourBooking.Status.PENDING
         locked.requested_at = now
         changed += ["status", "requested_at"]
+    elif locked.is_request:
+        # Moved off a Confirm First guide's tour onto one booked at once (#1510); its queued hand off finds nothing to do.
+        locked.status = TourBooking.Status.BOOKED
+        changed.append("status")
     locked.save(update_fields=changed)
     log_tour_change(locked, signals.MOVED, previous_starts_at=previous_starts_at)
     _after_commit(
@@ -563,7 +571,8 @@ def cancel_tour_by_visitor(booking: TourBooking, *, now: datetime | None = None)
         # request (#1255) while this waited for the group's lock: act on the row holding it now.
         current = TourBooking.objects.filter(self_serve_token=booking.self_serve_token).first() or booking
         locked = _locked_for_change(current, moment)
-        # A request (#1166) never sent a calendar invite, so its cancel email carries no retraction.
+        # The visitor's email names no guide for a booking still waiting on one (#1510); only a No
+        # preference request (#1255) never held a calendar invite to retract (tours.notify).
         was_request = locked.is_request
         if was_request:
             # A No preference request (#1255) is withdrawn from every guide still deciding.
@@ -644,13 +653,36 @@ def _lock_group(booking: TourBooking) -> list[TourBooking]:
     return list(TourBooking.objects.select_for_update().filter(request_group=booking.request_group).order_by("pk"))
 
 
+def _lock_waiting_party(booking: TourBooking) -> list[TourBooking]:
+    """Every request waiting on ``booking``'s guide's tour at its start, itself included, locked in pk order.
+
+    A decline hands them on together (#1510, Felix). Taken before the booking's own row lock and
+    :func:`tours.availability.lock_bookings`, in pk order as :func:`_lock_group` takes a group, so two
+    declines, or a decline and a cancel, lapse or move of another party, never deadlock. Read as the
+    guide saw the booking; :func:`_locked_request` then refuses one a visitor moved meanwhile.
+    """
+    waiting = Q(
+        guide_id=booking.guide_id,
+        starts_at=booking.starts_at,
+        status=TourBooking.Status.PENDING,
+        request_group__isnull=True,
+    )
+    return list(TourBooking.objects.select_for_update().filter(waiting | Q(pk=booking.pk)).order_by("pk"))
+
+
 def _other_pending(group: list[TourBooking], booking: TourBooking) -> list[TourBooking]:
     """The rows of a locked group still waiting for their guide, other than ``booking``."""
     return [row for row in group if row.is_request and row.pk != booking.pk]
 
 
 def _locked_request(booking: TourBooking, now: datetime) -> TourBooking:
-    """The request's row, locked, after checking it still waits for an answer and has not started (#1166)."""
+    """The request's row, locked, after checking it still waits for an answer and has not started (#1166).
+
+    The answer is to the request as the guide saw it (``booking``, read before the lock). Since a
+    visitor may move a waiting booking (#1510), a move that landed first (a new start, or for a row
+    still waiting another guide) refuses it as ``moved``: the guide's answer was to a time that is gone.
+    A hand off keeps the start, so it still reads as lapsed or answered below.
+    """
     locked = TourBooking.objects.select_for_update().get(pk=booking.pk)
     if locked.was_taken_by_another_guide():
         raise TourLockedError("taken")
@@ -658,6 +690,8 @@ def _locked_request(booking: TourBooking, now: datetime) -> TourBooking:
         raise TourLockedError("cancelled")
     if locked.starts_at <= now:
         raise TourLockedError("past")
+    if locked.starts_at != booking.starts_at or (locked.is_request and locked.guide_id != booking.guide_id):
+        raise TourLockedError("moved")
     if not locked.is_request:
         # The hand off (#1409) got there first: the guide reads that, not that it was answered.
         raise TourLockedError("lapsed" if _was_handed_off(booking, locked) else "answered")
@@ -667,12 +701,19 @@ def _locked_request(booking: TourBooking, now: datetime) -> TourBooking:
 
 
 def _was_handed_off(asked: TourBooking, locked: TourBooking) -> bool:
-    """Whether ``locked`` went to another guide at its hand off moment (#1409), from the request as ``asked``."""
+    """Whether ``locked`` went to another guide at its hand off moment (#1409), from the request as ``asked``.
+
+    Only a skip recorded at or after this request's confirm by time is its lapse: a decline's skip
+    (#1510) is recorded before the confirm by time of the request declined, so a guide who declined
+    another of this visitor's requests earlier, and then this one, still reads "answered".
+    """
     return (
         locked.status == TourBooking.Status.BOOKED
         and locked.guide_id != asked.guide_id
         and TourLapse.objects.filter(
-            visitor_email=normalize_visitor_email(locked.visitor_email), guide_id=asked.guide_id
+            visitor_email=normalize_visitor_email(locked.visitor_email),
+            guide_id=asked.guide_id,
+            lapsed_at__gte=locked.confirm_by,
         ).exists()
     )
 
@@ -688,9 +729,10 @@ def lapse_request(booking_id: int, *, now: datetime | None = None) -> TourBookin
 
     When another guide is free then (:func:`tours.availability.hand_off_tour`, the guide a fresh
     booking would get), the same row becomes their booked tour, so the visitor's link, notes and
-    Google Calendar event follow it: the visitor gets the booked email with the invite naming the new
-    guide, the new guide "New tour booked", the original guide that it was handed off. With nobody
-    free it is cancelled: the visitor is told that time is not available, the guide that it lapsed.
+    Google Calendar event follow it: the visitor, who already holds it as booked (#1510), gets the
+    new guide email naming them with the updated invite, the new guide "New tour booked", the
+    original guide that it was handed off. With nobody free it is cancelled: the visitor is told
+    that time is not available, with a calendar cancel, and the guide that it lapsed.
     Either way the guide who let it lapse is skipped for that visitor's email for 30 days
     (:class:`TourLapse`). A No preference request (#1255) lapses for every guide at once, as before.
 
@@ -718,7 +760,9 @@ def lapse_request(booking_id: int, *, now: datetime | None = None) -> TourBookin
             row.status = TourBooking.Status.CANCELLED
             row.cancelled_at = moment
             row.cancelled_by = None
-            row.save(update_fields=["status", "cancelled_at", "cancelled_by"])
+            # The visitor holds the invite (#1510): the cancel outranks it.
+            row.sequence += 1
+            row.save(update_fields=["status", "cancelled_at", "cancelled_by", "sequence"])
             _after_commit(row, signals.LAPSED, tell_visitor=row is rows[0])
         # One line for the visitor's request, on the row that carries their link, as a cancel logs once.
         log_tour_change(rows[0], signals.LAPSED)
@@ -726,11 +770,14 @@ def lapse_request(booking_id: int, *, now: datetime | None = None) -> TourBookin
     return rows[0]
 
 
-def _hand_off(locked: TourBooking, guide: Member, ends_at: datetime) -> TourBooking:
+def _hand_off(locked: TourBooking, guide: Member, ends_at: datetime, *, declined_by: User | None = None) -> TourBooking:
     """Make the locked request ``guide``'s booked tour at the same start (#1409), inside the caller's transaction.
 
     The same row, as a trade moves one (#1308). Its seats were held all along, so nothing is
     counted again. SEQUENCE goes up so the visitor's calendar takes the invite as the newest copy.
+
+    ``declined_by`` is the guide (or admin) whose Decline handed it on (#1510): the activity row
+    names them, the visitor hears nothing, and the guide who declined is not told what they did.
     """
     previous_guide = locked.guide
     locked.guide = guide
@@ -738,18 +785,20 @@ def _hand_off(locked: TourBooking, guide: Member, ends_at: datetime) -> TourBook
     locked.status = TourBooking.Status.BOOKED
     locked.sequence += 1
     locked.save(update_fields=["guide", "ends_at", "status", "sequence"])
-    log_tour_change(locked, signals.HANDED_OFF)
-    _after_commit(locked, signals.HANDED_OFF, previous_guide=previous_guide)
+    log_tour_change(locked, signals.HANDED_OFF, actor=declined_by)
+    _after_commit(
+        locked, signals.HANDED_OFF, previous_guide=previous_guide, actor=declined_by, tell_visitor=declined_by is None
+    )
     return locked
 
 
 def confirm_tour_request(booking: TourBooking, *, actor: User, now: datetime | None = None) -> TourBooking:
     """The guide (or an admin) confirms a visitor's request (#1166): it becomes a booked tour.
 
-    Its seats were held all along, so nothing is counted again. After commit the visitor gets the
-    booked email with the calendar invite, and the guide's Google Calendar gets the event. The
-    invite's SEQUENCE goes up: a request made by a visitor's move (#1408) already retracted the
-    old time at the current SEQUENCE, and a calendar ignores an invite no newer than that cancel.
+    Its seats were held all along, so nothing is counted again. After commit the guide's Google
+    Calendar gets the event. The visitor hears nothing (#1510): their booked email and invite went
+    out when they booked. Only a No preference request (#1255), whose visitor was told it waited on a
+    guide, still sends them the confirmed email with the invite.
 
     Raises:
         TourLockedError: the request was cancelled, already answered, or its tour has started.
@@ -764,10 +813,9 @@ def confirm_tour_request(booking: TourBooking, *, actor: User, now: datetime | N
         gather_notes(group, locked)
         locked.status = TourBooking.Status.BOOKED
         locked.request_group = None
-        locked.sequence += 1
-        locked.save(update_fields=["status", "request_group", "sequence"])
+        locked.save(update_fields=["status", "request_group"])
         log_tour_change(locked, signals.CONFIRMED, actor=actor)
-        _after_commit(locked, signals.CONFIRMED, actor=actor)
+        _after_commit(locked, signals.CONFIRMED, actor=actor, tell_visitor=bool(group))
     return locked
 
 
@@ -792,9 +840,22 @@ def _take_shared_request(locked: TourBooking, others: list[TourBooking], *, acto
 def decline_tour_request(
     booking: TourBooking, *, actor: User, message: str = "", now: datetime | None = None
 ) -> TourBooking:
-    """The guide (or an admin) declines a visitor's request (#1166), freeing its seats.
+    """The guide (or an admin) declines a visitor's request (#1166).
 
-    The visitor is emailed with ``message``; no calendar update, since no invite was ever sent.
+    To the visitor it was booked (#1510), so a decline first looks for another guide to give it:
+    on Confirm Automatically, free at that very start with room for the party, not skipped for this
+    visitor, and whose own minimum notice still fits (:func:`tours.availability.hand_off_tour`).
+    Found, the same row becomes that guide's booked tour (:func:`_hand_off`): they hear "New tour
+    booked", the Google seam moves it, and the visitor is told nothing. Otherwise it is cancelled,
+    freeing its seats: the visitor is told their tour guide had to cancel, with ``message`` and a
+    calendar cancel, and the declining guide is skipped for that visitor's email for 30 days
+    (:class:`TourLapse`, as a lapse skips). A No preference request (#1255) is never handed on.
+
+    Every other party waiting on the same guide's tour at that start moves with it, as one hand off
+    (Felix): the new guide needs room for them all and must pass every visitor's skips, and hears
+    "New tour booked" for each; none of the visitors hears anything. When no guide fits them all,
+    only the declined party is cancelled and the rest keep waiting on their guide. A party already
+    booked on that tour means the guide is giving it, so nothing is handed off.
 
     Raises:
         TourLockedError: the request was cancelled, already answered, or its tour has started.
@@ -802,7 +863,25 @@ def decline_tour_request(
     moment = now or timezone.now()
     with transaction.atomic():
         group = _lock_group(booking)
+        party = _lock_waiting_party(booking) if not group else []
         locked = _locked_request(booking, moment)
+        if not group:
+            together = [
+                row
+                for row in party
+                if row.pk != locked.pk
+                and row.is_request
+                and row.guide_id == locked.guide_id
+                and row.starts_at == locked.starts_at
+                # A party past its confirm by time is its lapse's to hand on, never this decline's.
+                and moment < row.confirm_by
+            ]
+            tour = hand_off_tour(locked, now=moment, automatic_only=True, guide_notice=True, together=together)
+            if tour is not None:
+                for row in together:
+                    _hand_off(row, tour.guide, tour.ends_at, declined_by=actor)
+                return _hand_off(locked, tour.guide, tour.ends_at, declined_by=actor)
+            TourLapse.record(locked, moment)
         others = _other_pending(group, locked)
         # Another guide may still take a No preference request (#1255): the visitor hears nothing
         # yet, and the link they hold moves to the next row still pending.
@@ -811,12 +890,21 @@ def decline_tour_request(
         locked.status = TourBooking.Status.CANCELLED
         locked.cancelled_at = moment
         locked.cancelled_by = actor
-        locked.save(update_fields=["status", "cancelled_at", "cancelled_by"])
+        # The visitor holds the invite (#1510): the cancel outranks it.
+        locked.sequence += 1
+        locked.save(update_fields=["status", "cancelled_at", "cancelled_by", "sequence"])
         # The notes go with the visitor's link: to the row now holding it, or stay here on the last
         # decline. After the save, so this row, no longer pending, points on.
         gather_notes(group, others[0] if others else locked)
         log_tour_change(locked, signals.DECLINED, actor=actor)
-        _after_commit(locked, signals.DECLINED, actor=actor, staff_message=message.strip(), tell_visitor=not others)
+        _after_commit(
+            locked,
+            signals.DECLINED,
+            actor=actor,
+            staff_message=message.strip(),
+            tell_visitor=not others,
+            was_request=True,
+        )
     return locked
 
 
@@ -1112,7 +1200,7 @@ def _after_trade(booking: TourBooking, previous_guide: Member | None, key: str) 
     """After an accepted trade: the visitor's new guide email, and the seam the Google sync hangs off."""
     from tours import notify
 
-    notify.send_new_guide_email(booking, trade_key=key)
+    notify.send_new_guide_email(booking, key=key)
     signals.tour_booking_changed.send(
         sender=TourBooking,
         booking=booking,
