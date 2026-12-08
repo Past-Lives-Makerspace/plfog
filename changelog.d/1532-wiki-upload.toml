@@ -1,0 +1,19 @@
+bump = "minor"
+audience = ["members", "guild-staff"]
+date = "2026-12-08"
+feature = "wiki.upload"
+guidance = "shots"
+target = "wiki.upload"
+title = "Upload a file to the wiki"
+changes = [
+  "Upload A File sits beside New Page on the wiki, on every guild's wiki and on the guild page's Wiki tab. Pick a PDF, a photo or a document, give it a title and say which guild it belongs to, and it becomes a page of its own.",
+  "A file page shows the file first: a photo full width, a PDF in the browser's viewer, anything else with a Download button. Add a line about what it is for, or leave it as it is.",
+  "Files are listed with the pages: in search, in Recently Updated, and in a Files And Documents group on each guild's wiki.",
+  "On any page, + Add A Photo Or File takes a document as well as a photo.",
+]
+
+[[shots]]
+caption = "Press Upload A File on the wiki, pick the file, give it a title and the guild it belongs to, then press Upload."
+
+[[shots]]
+caption = "The file is a page of its own: the PDF shows in the browser's viewer with Open underneath, and the page can be edited like any other."
