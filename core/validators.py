@@ -122,3 +122,19 @@ def validate_wiki_upload(upload: UploadedFile) -> None:
     size = getattr(upload, "size", None)
     if size is not None and size > limit:
         raise ValidationError(f"File must be {limit / (1024 * 1024):.0f} MB or smaller.")
+
+
+def wiki_upload_accept() -> str:
+    """The ``accept`` list for a wiki file input: photos plus every allowed document type.
+
+    ``image/*`` rather than the photo extensions, so a phone's picker still offers the camera;
+    a photo type :func:`validate_wiki_upload` refuses is refused on the server with its message.
+    """
+    return ",".join(["image/*", *(f".{ext}" for ext in sorted(ALLOWED_DOCUMENT_EXTENSIONS))])
+
+
+def wiki_upload_caps() -> str:
+    """The two size caps a wiki upload is held to, as a hint says them."""
+    documents = settings.MAX_UPLOAD_DOCUMENT_BYTES / (1024 * 1024)
+    photos = settings.MAX_UPLOAD_IMAGE_BYTES / (1024 * 1024)
+    return f"Documents up to {documents:.0f} MB, photos up to {photos:.0f} MB."

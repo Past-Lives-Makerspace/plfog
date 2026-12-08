@@ -50,7 +50,6 @@ from polls.models import (
     closes_label,
 )
 from core.validators import (
-    ALLOWED_WIKI_IMAGE_EXTENSIONS,
     validate_image_pixels,
     validate_image_size,
     validate_wiki_upload,
@@ -8575,7 +8574,8 @@ class WikiPageCreateForm(forms.Form):
         help_text="Pick a guild if this only makes sense inside one. Otherwise leave it for everyone.",
     )
     kind = forms.ChoiceField(
-        choices=WikiPage.Kind.choices,
+        # A File or document page is made by Upload A File, never written here (#1532).
+        choices=[choice for choice in WikiPage.Kind.choices if choice[0] != WikiPage.Kind.DOCUMENT],
         label="What kind of page is this?",
         help_text="You can change your mind later.",
     )
@@ -8851,28 +8851,87 @@ WikiAttachmentFormSet = forms.modelformset_factory(
 
 
 class WikiQuickPhotoForm(forms.Form):
-    """The thirty-second contribution: one photo and one line saying what it is."""
+    """The thirty-second contribution: one photo or file and one line saying what it is.
+
+    Takes a document as well as a photo since #1532: ``validate_wiki_upload`` is the whole
+    gate, a photo lands in the page's grid and a document in its file list, as the editor's
+    Files And Photos list already splits them. The field keeps its ``photo`` name so the
+    endpoint and its specs read the same.
+    """
 
     photo = forms.FileField(
-        label="Photo",
+        label="Photo or file",
         validators=[validate_wiki_upload],
-        error_messages={"required": "Pick a photo first."},
+        error_messages={"required": "Pick a photo or a file first."},
     )
     caption = forms.CharField(
         max_length=200,
         label="Caption",
         help_text="What are we looking at?",
-        error_messages={"required": "Say what the photo shows."},
+        error_messages={"required": "Say what it is."},
     )
 
-    def clean_photo(self) -> UploadedFile:
-        """Refuse a document here — the file list below the photos is where those go."""
-        photo = cast("UploadedFile", self.cleaned_data["photo"])
-        name = (photo.name or "").lower()
-        extension = name.rsplit(".", 1)[-1] if "." in name else ""
-        if extension not in ALLOWED_WIKI_IMAGE_EXTENSIONS:
-            raise forms.ValidationError("That is not an image. Use the file list below for documents.")
-        return photo
+
+class WikiUploadForm(forms.Form):
+    """Upload A File (#1532): a file, a title, and where it belongs, which become one page.
+
+    The scope is a plain choice over the guilds :func:`editable_wiki_scopes` returned, built
+    from that list rather than a queryset so rendering it costs no query of its own. A guild
+    outside them fails as ``invalid_choice``, which the view answers with a 403. The title is
+    cleaned exactly as the New Page form cleans it.
+    """
+
+    file = forms.FileField(
+        label="File",
+        validators=[validate_wiki_upload],
+        error_messages={"required": "Choose a file first."},
+    )
+    title = forms.CharField(
+        max_length=200,
+        label="Title",
+        help_text="What would you type into search to find this? Filled in from the file name. "
+        "Change it if that is not what people call it.",
+    )
+    guild = forms.ChoiceField(
+        required=False,
+        label="Where it belongs",
+        help_text="Your guilds, or space wide. It shows up in that wiki and in search.",
+        error_messages={"invalid_choice": "You can only file it in a guild you have joined."},
+    )
+
+    def __init__(
+        self,
+        *args: Any,
+        scope_guilds: Sequence[Guild] = (),
+        may_create_space_wide: bool = False,
+        **kwargs: Any,
+    ) -> None:
+        kwargs.setdefault("prefix", "upload")
+        super().__init__(*args, **kwargs)
+        self._scope = {str(guild.pk): guild for guild in scope_guilds}
+        choices = [(key, guild.name) for key, guild in self._scope.items()]
+        if may_create_space_wide:
+            choices.insert(0, ("", "Space wide (the whole makerspace)"))
+        field = cast(forms.ChoiceField, self.fields["guild"])
+        field.choices = choices
+        field.required = not may_create_space_wide
+
+    def clean_title(self) -> str:
+        """The New Page form's reserved slug guard, on the same stripped title."""
+        title = cast(str, self.cleaned_data["title"]).strip()
+        if slugify(title) in RESERVED_WIKI_SLUGS:
+            raise forms.ValidationError("That name is reserved. Pick another title.")
+        return title
+
+    def clean_guild(self) -> Guild | None:
+        """The chosen guild, or None for space wide. The choice list already refused any other."""
+        key = cast(str, self.cleaned_data["guild"])
+        return self._scope[key] if key else None
+
+    @property
+    def refused_foreign_guild(self) -> bool:
+        """True when the only answer is a 403: the member named a guild they may not file in."""
+        return self.has_error("guild", "invalid_choice")
 
 
 class WikiQuickTipForm(forms.Form):

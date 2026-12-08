@@ -98,19 +98,19 @@ def describe_the_member_actions_in_the_more_menu():
         page = WikiPageFactory(title="Ripping Boards")
         header = _header(client, page)
         menu = _more_menu(header)
-        assert "$dispatch('open-modal', 'wiki-photo')\">Add a Photo</button>" in menu
+        assert "$dispatch('open-modal', 'wiki-photo')\">Add a Photo or File</button>" in menu
         assert "$dispatch('open-modal', 'wiki-tip')\">Add a Tip</button>" in menu
         assert "$dispatch('open-confirm', 'wiki-confirm')\">Still accurate</button>" in menu
         assert "$dispatch('open-modal', 'wiki-report')\">Report a Problem</button>" in menu
         # The header buttons stay: Felix asked to add, not to move.
-        assert "+ Add A Photo</button>" in header
+        assert "+ Add A Photo Or File</button>" in header
 
     def it_puts_the_same_items_in_the_phone_menu(client: Client):
         _login(client, "more_phone")
         page = WikiPageFactory(title="Ripping Boards")
         html = client.get(page.get_absolute_url()).content.decode()
         bar = html.split('<div class="pl-wp-actionbar">', 1)[1]
-        assert ">Add a Photo</button>" in bar
+        assert ">Add a Photo or File</button>" in bar
         assert ">Report a Problem</button>" in bar
 
     def it_leaves_out_photo_and_tip_where_the_member_may_not_edit(client: Client):

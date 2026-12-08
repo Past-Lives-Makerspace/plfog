@@ -1,0 +1,112 @@
+{% comment %}
+Upload A File (#1532): the form the modal on the wiki home, a guild landing and the guild page's Wiki
+tab shows, and /wiki/upload/ renders as a page. Three fields: the file on the house drop zone
+(Rule 16), a title the script below fills from the file name, and where it belongs.
+
+A plain multipart POST with hx-boost off, so a refused upload re-renders /wiki/upload/ with its
+errors (a 403 included, which a boosted swap would drop) and a good one lands on the new page with
+its toast. upload_page is set by /wiki/upload/, where Cancel goes back to the wiki instead of
+closing a modal.
+{% endcomment %}
+{% with form=wiki_upload_form %}
+<form method="post" action="{% url 'hub_wiki_upload' %}" enctype="multipart/form-data" hx-boost="false" class="pl-wp-upload" data-wiki-upload-form data-pl-busy-submit data-pl-busy-label="Uploading...">
+    {% csrf_token %}
+    {% if form.non_field_errors %}<ul class="pl-field-errors">{% for error in form.non_field_errors %}<li class="pl-field-error">{{ error }}</li>{% endfor %}</ul>{% endif %}
+    <div class="pl-form-group">
+        <div class="pl-form-label-row">
+            <label class="pl-form-label" for="{{ form.file.id_for_label }}">{{ form.file.label }}</label>
+            <span class="pl-help">
+                <span class="pl-help__icon" tabindex="0" role="img" aria-label="File size: {{ wiki_upload_caps }}">?</span>
+                <span class="pl-help__bubble">{{ wiki_upload_caps }} Anything bigger is turned away.</span>
+            </span>
+        </div>
+        <label class="cls-image-upload-zone" for="{{ form.file.id_for_label }}" data-wiki-upload-zone>
+            <span class="cls-image-upload-label">Choose a file or drag one here</span>
+            <span class="cls-image-upload-hint">PDFs, Word, Excel, PowerPoint, text and photos.</span>
+            <input type="file" id="{{ form.file.id_for_label }}" name="{{ form.file.html_name }}" accept="{{ wiki_upload_accept }}" required>
+        </label>
+        <p class="hub-text-muted pl-wp-upload__picked"><span class="pl-wp-filechip" data-wiki-upload-chip hidden></span><span data-wiki-upload-size></span>{{ wiki_upload_caps }}</p>
+        {% if form.file.errors %}
+        <ul class="pl-field-errors" id="{{ form.file.auto_id }}_error">
+            {% for error in form.file.errors %}<li class="pl-field-error">{{ error }}</li>{% endfor %}
+        </ul>
+        {% endif %}
+    </div>
+    {% include "components/form_field.html" with field=form.title %}
+    {% include "components/form_field.html" with field=form.guild %}
+    <div class="pl-wp-modalactions">
+        <button type="submit" class="pl-btn pl-btn--primary" data-pl-busy>Upload</button>
+        {% if upload_page %}
+        <a href="{% url 'hub_wiki_home' %}" class="pl-btn pl-btn--secondary">Cancel</a>
+        {% else %}
+        <button type="button" class="pl-btn pl-btn--secondary" data-pl-busy="hold" @click="$dispatch('close-modal', 'wiki-upload')">Cancel</button>
+        {% endif %}
+    </div>
+</form>
+{% endwith %}
+{% comment %}The house busy lock (#713): one tap on Upload disables it and reads Uploading... until the page leaves, so a slow upload is never posted twice.{% endcomment %}
+{% include "components/busy_submit.html" %}
+<script>
+  // Delegated on document, so one binding serves every upload form a page holds and a boosted
+  // arrival does not bind twice (the flag lives on window, FRONTEND.md "Scripts under hx-boost").
+  (function () {
+    if (window.plWikiUploadBound) return;
+    window.plWikiUploadBound = true;
+    function zoneOf(target) { return target && target.closest ? target.closest('[data-wiki-upload-zone]') : null; }
+    function hasFiles(dt) {
+      if (!dt || !dt.types) return false;
+      for (var i = 0; i < dt.types.length; i++) { if (dt.types[i] === 'Files') return true; }
+      return false;
+    }
+    function sizeLabel(bytes) {
+      if (bytes < 1024) return bytes + ' B';
+      if (bytes < 1024 * 1024) return Math.round(bytes / 1024) + ' KB';
+      return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+    }
+    function titleFrom(name) {
+      var dot = name.lastIndexOf('.');
+      var base = dot > 0 ? name.slice(0, dot) : name;
+      return base.replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
+    }
+    function picked(zone) {
+      var input = zone.querySelector('input[type="file"]');
+      var form = zone.closest('[data-wiki-upload-form]');
+      if (!input || !form || !input.files || !input.files.length) return;
+      var file = input.files[0];
+      zone.querySelector('.cls-image-upload-label').textContent = file.name;
+      zone.querySelector('.cls-image-upload-hint').textContent = 'Choose another, or drag one here.';
+      var chip = form.querySelector('[data-wiki-upload-chip]');
+      var dot = file.name.lastIndexOf('.');
+      chip.textContent = dot > 0 ? file.name.slice(dot + 1) : '';
+      chip.hidden = !chip.textContent;
+      form.querySelector('[data-wiki-upload-size]').textContent = sizeLabel(file.size) + ' · ';
+      // Fill the title only while it is empty or still the last name we filled in, so a title
+      // the member typed is never overwritten by a second pick.
+      var title = form.querySelector('input[name$="title"]');
+      if (title && (!title.value || title.value === title.plPrefill)) {
+        title.value = titleFrom(file.name);
+        title.plPrefill = title.value;
+      }
+    }
+    document.addEventListener('dragover', function (e) {
+      var zone = zoneOf(e.target);
+      if (zone && hasFiles(e.dataTransfer)) { e.preventDefault(); zone.classList.add('drag-hover'); }
+    });
+    document.addEventListener('dragleave', function (e) {
+      var zone = zoneOf(e.target);
+      if (zone) zone.classList.remove('drag-hover');
+    });
+    document.addEventListener('drop', function (e) {
+      var zone = zoneOf(e.target);
+      if (!zone || !hasFiles(e.dataTransfer)) return;
+      e.preventDefault();
+      zone.classList.remove('drag-hover');
+      var input = zone.querySelector('input[type="file"]');
+      if (input) { input.files = e.dataTransfer.files; input.dispatchEvent(new Event('change', { bubbles: true })); }
+    });
+    document.addEventListener('change', function (e) {
+      var zone = zoneOf(e.target);
+      if (zone) picked(zone);
+    });
+  })();
+</script>

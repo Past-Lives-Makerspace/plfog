@@ -10239,6 +10239,32 @@ p.pl-qr-discount__note[data-qr-discount-empty] {
 .pl-wp-attach__name { font-weight: 600; }
 .pl-wp-attach__meta { margin: 0.2rem 0 0; font-size: 0.8rem; }
 
+/* A File or document page's file (#1532), first under the title: a photo at full width, a PDF in
+   the browser's own viewer, and the bar naming the file under either, or alone for other types. */
+.pl-wp-doc { padding: 0; overflow: hidden; margin-bottom: 1.25rem; }
+.pl-wp-doc__frame { display: block; width: 100%; height: 520px; border: 0; background: var(--hub-surface); }
+.pl-wp-doc__photo { display: block; background: var(--hub-surface); }
+.pl-wp-doc__photo img { display: block; width: 100%; height: auto; max-height: 80vh; object-fit: contain; }
+.pl-wp-doc__bar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; padding: 0.75rem 1.25rem; border-top: 1px solid var(--hub-border); }
+.pl-wp-doc__bar:first-child { border-top: 0; }
+.pl-wp-doc__name { display: flex; align-items: center; gap: 0.6rem; min-width: 0; font-size: 0.9rem; }
+.pl-wp-doc__name span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pl-wp-doc__actions { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+.pl-wp-filechip { display: inline-flex; align-items: center; gap: 0.3rem; padding: 0 0.4rem; border: 1px solid var(--hub-border); border-radius: 4px; font-size: 0.75rem; font-weight: 600; letter-spacing: 0.03em; text-transform: uppercase; color: var(--hub-text-muted); }
+.pl-wp-filechip[hidden] { display: none; }
+.pl-wp-doc__about { padding: 1rem 1.25rem; margin-bottom: 1.25rem; border-style: dashed; }
+.pl-wp-doc__about p { margin: 0; }
+/* Upload A File's form: the picked file's chip and size, then the two caps, under the drop zone. */
+.pl-wp-upload__picked { display: flex; align-items: center; flex-wrap: wrap; gap: 0.6rem; margin-top: 0.75rem; font-size: 0.85rem; }
+.pl-wp-upload__card { padding: 1.25rem; max-width: 560px; }
+/* Below 640px the PDF frame goes and the bar's Open does the work: Android Chrome and the Android
+   WebView draw a PDF iframe blank, so on a phone the frame would be a large empty box. */
+@media (max-width: 640px) {
+    .pl-wp-doc__frame { display: none; }
+    .pl-wp-doc__frame + .pl-wp-doc__bar { border-top: 0; }
+    .pl-wp-doc__name { flex: 1 1 100%; }
+}
+
 .pl-wp-related { padding: 0.5rem 1.25rem; margin-bottom: 1.25rem; }
 /* The byline is rendered twice — a plain footer line at desktop width and the same line
    inside a closed disclosure on a phone. One <details> toggled by CSS is not possible: a

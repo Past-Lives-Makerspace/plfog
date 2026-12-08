@@ -25,7 +25,7 @@ from django.contrib.auth.decorators import login_required
 from django.contrib.auth.views import redirect_to_login
 from django.core.paginator import Paginator
 from django.db import transaction
-from django.db.models import F
+from django.db.models import F, Prefetch, prefetch_related_objects
 from django.http import Http404, HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
@@ -35,6 +35,7 @@ from django.utils.timesince import timesince
 from django.views.decorators.http import require_POST
 
 from core.models import SiteConfiguration
+from core.validators import wiki_upload_accept, wiki_upload_caps
 from hub.forms import (
     WikiArchiveForm,
     WikiAttachmentFormSet,
@@ -45,6 +46,7 @@ from hub.forms import (
     WikiQuickPhotoForm,
     WikiQuickTipForm,
     WikiRedirectForm,
+    WikiUploadForm,
     WikiReportForm,
     WikiResolveForm,
     WikiVerifyNoteForm,
@@ -303,6 +305,7 @@ def hub_wiki_home(request: HttpRequest) -> HttpResponse:
             "drafts": drafts,
             "starters": [{"kind": key, **value} for key, value in STARTERS.items()],
             "can_write": can_write,
+            **wiki_upload_context(request),
             # The review queue's only entry point on an ordinary day. Without it the queue
             # is reachable only from a report banner on a page you happen to be reading,
             # which means a held safety proposal and the ?archived=1 view both sit behind
@@ -343,7 +346,9 @@ def hub_wiki_guild(request: HttpRequest, slug: str) -> HttpResponse:
     context.update(guild_wiki_tab_block(request, guild))
     context.update(
         {
-            "landing_count_line": landing_count_line(guild, context["wiki_tab_page_count"]),
+            "landing_count_line": landing_count_line(
+                guild, context["wiki_tab_page_count"], context["wiki_tab_file_count"]
+            ),
             # Gated as the home gates its + New Page: writing takes an active membership.
             "can_write": _active_member(request) is not None,
             # The tab's "Browse the ... Wiki" link points here, so on the landing it is left out.
@@ -556,6 +561,17 @@ def _result_count_line(q: str, total: int, guild: Guild | None, stale: bool, *, 
     return "Everything in the wiki, newest first."
 
 
+def _document_hero(page: WikiPage, attachments: list[WikiAttachment]) -> WikiAttachment | None:
+    """The file a File or document page shows first (#1532), or None.
+
+    The first attachment, and only when it is a file: a page whose file was deleted, or
+    whose first row is a link, reads like any other page, with no frame and no bar.
+    """
+    if page.kind != WikiPage.Kind.DOCUMENT or not attachments or not attachments[0].is_file:
+        return None
+    return attachments[0]
+
+
 @login_required
 def hub_wiki_page(request: HttpRequest, slug: str) -> HttpResponse:
     """``/wiki/p/<slug>/`` — the reading page, in the brief's fixed top-to-bottom order.
@@ -574,7 +590,14 @@ def hub_wiki_page(request: HttpRequest, slug: str) -> HttpResponse:
     can_edit = can_edit_wiki_page(request, page)
     can_moderate = can_moderate_wiki_page(request, page)
     is_archived = page.archived_at is not None
-    attachments = list(page.attachments.select_related("uploaded_by"))
+    # One query for the attachments, cached on the page, so attribute_line and the hero read
+    # the same rows the Files And Photos card does.
+    prefetch_related_objects(
+        [page], Prefetch("attachments", queryset=WikiAttachment.objects.select_related("uploaded_by"))
+    )
+    attachments = list(page.attachments.all())
+    doc_hero = _document_hero(page, attachments)
+    listed = [item for item in attachments if item is not doc_hero]
     facts = list(page.facts.all())
     checked_today = (
         page.last_checked_at is not None and timezone.localtime(page.last_checked_at).date() == timezone.localdate()
@@ -588,8 +611,11 @@ def hub_wiki_page(request: HttpRequest, slug: str) -> HttpResponse:
             # A seeded stub HAS facts, all of them blank, so the no-facts nudge never
             # reaches the pages that most need someone to fill them in.
             "facts_all_blank": bool(facts) and not any(fact.value for fact in facts),
-            "photo_attachments": [item for item in attachments if item.is_image],
-            "file_attachments": [item for item in attachments if not item.is_image],
+            # A File or document page's file shows once, as the hero above, never again in
+            # the Files And Photos card below it (#1532).
+            "doc_hero": doc_hero,
+            "photo_attachments": [item for item in listed if item.is_image],
+            "file_attachments": [item for item in listed if not item.is_image],
             # Empty while the body is still the seeder's headings: the body partial renders
             # the "nobody has written this yet" invitation there instead of the prose, so a
             # chip row would scroll to sections that are not on the page.
@@ -613,6 +639,7 @@ def hub_wiki_page(request: HttpRequest, slug: str) -> HttpResponse:
             ),
             "quick_tip_form": WikiQuickTipForm(),
             "quick_photo_form": WikiQuickPhotoForm(),
+            **_upload_input_context(),
             # Spec B's "with a note…" modal. One field, so it is a modal and a toast.
             "verify_note_form": WikiVerifyNoteForm(),
             "tip_drops_verification": (
@@ -895,6 +922,10 @@ def hub_wiki_create(request: HttpRequest, kind: str) -> HttpResponse:
     """
     if kind not in STARTERS:
         return _not_found(request)
+    if STARTERS[kind]["upload"]:
+        # A file is not written in the editor (#1532): the upload makes its page.
+        carried = _carry_params(request)
+        return redirect(f"{reverse('hub_wiki_upload')}{'?' + carried if carried else ''}")
     member = _active_member(request)
     if member is None:
         return _forbidden()
@@ -972,6 +1003,93 @@ def hub_wiki_create(request: HttpRequest, kind: str) -> HttpResponse:
         }
     )
     return render(request, "hub/wiki_edit.html", context)
+
+
+def wiki_upload_context(request: HttpRequest, *, guild: Guild | None = None) -> dict[str, Any]:
+    """Upload A File's modal (#1532): the form, prefilled, plus the file input's accept and caps.
+
+    ``guild`` is the scope the button sits on (a guild landing or the guild page's tab) and
+    wins when the member may file there; otherwise ``?guild=`` or the member's only guild
+    prefills it, as New Page does. Empty for a request that may not write, so every caller
+    gates its button and its modal on ``wiki_upload_form``.
+    """
+    if _active_member(request) is None:
+        return {"wiki_upload_form": None}
+    scope_guilds, may_create_space_wide = editable_wiki_scopes(request)
+    prefill = guild if guild is not None and guild in scope_guilds else _prefilled_guild(request, scope_guilds)
+    form = WikiUploadForm(
+        initial={"guild": str(prefill.pk) if prefill is not None else ""},
+        scope_guilds=scope_guilds,
+        may_create_space_wide=may_create_space_wide,
+    )
+    return {"wiki_upload_form": form, **_upload_input_context()}
+
+
+def _upload_input_context() -> dict[str, str]:
+    """What a wiki file input says it takes, read from the validator's own lists."""
+    return {"wiki_upload_accept": wiki_upload_accept(), "wiki_upload_caps": wiki_upload_caps()}
+
+
+@login_required
+def hub_wiki_upload(request: HttpRequest) -> HttpResponse:
+    """``/wiki/upload/`` — Upload A File (#1532): a PDF, a photo or a document becomes a page.
+
+    The page form behind the modal on the wiki home, a guild landing and the guild page's
+    Wiki tab, which all post here; a validation error re-renders it here. Success makes one
+    File or document page through ``create_upload``, live and Community whoever uploads it,
+    as a New Page lands: an upload is never a safety proposal, so nothing is held or promoted.
+    """
+    member = _active_member(request)
+    if member is None and request.method == "POST":
+        return _forbidden()
+    context = _get_hub_context(request)
+    if member is None:
+        # The chooser's own refusal, on a 200, as New Page answers it.
+        context.update({"wiki_upload_form": None})
+        return render(request, "hub/wiki_upload.html", context)
+
+    status = 200
+    if request.method == "POST":
+        scope_guilds, may_create_space_wide = editable_wiki_scopes(request)
+        form = WikiUploadForm(
+            request.POST,
+            request.FILES,
+            scope_guilds=scope_guilds,
+            may_create_space_wide=may_create_space_wide,
+        )
+        if form.is_valid():
+            created = _create_upload_from_form(request, form=form, member=member)
+            if created is not None:
+                return created
+        if form.refused_foreign_guild:
+            status = 403
+        context.update({"wiki_upload_form": form, **_upload_input_context()})
+    else:
+        context.update(wiki_upload_context(request))
+    return render(request, "hub/wiki_upload.html", context, status=status)
+
+
+def _create_upload_from_form(request: HttpRequest, *, form: WikiUploadForm, member: Member) -> HttpResponse | None:
+    """Create the File or document page, or return None so the view re-renders with the error.
+
+    One transaction for the page and its attachment, as the create form holds its own: a
+    failure after the page is written must not leave a page whose retry meets "a page called
+    that already exists".
+    """
+    try:
+        with transaction.atomic():
+            page = WikiPage.objects.create_upload(
+                title=form.cleaned_data["title"],
+                file=form.cleaned_data["file"],
+                author=member,
+                guild=form.cleaned_data["guild"],
+            )
+    except WikiError as exc:
+        # create_page's duplicate title in this scope, the only realistic raiser here.
+        form.add_error("title", str(exc))
+        return None
+    messages.success(request, "Uploaded. Add a line about what it is, if you like.")
+    return redirect(page.get_absolute_url())
 
 
 def _prefilled_guild(request: HttpRequest, scope_guilds: list[Guild]) -> Guild | None:
@@ -1292,7 +1410,7 @@ def hub_wiki_new_autosave(request: HttpRequest, kind: str) -> HttpResponse:
     mid-sentence finds the text again in ``/wiki/drafts/`` and the resume card offers it
     back on the next visit to the same starter.
     """
-    if kind not in STARTERS:
+    if kind not in STARTERS or STARTERS[kind]["upload"]:
         raise Http404("No such starter.")
     member = _active_member(request)
     if member is None:
@@ -1343,6 +1461,9 @@ def hub_wiki_confirm(request: HttpRequest, slug: str) -> HttpResponse:
 def hub_wiki_quick_photo(request: HttpRequest, slug: str) -> HttpResponse:
     """``/wiki/p/<slug>/photo/`` — thirty seconds and a camera, the phone-first contribution.
 
+    Takes a document too since #1532 (+ Add A Photo Or File): a photo lands in the grid and
+    a document in the file list, and a File or document page's own file stays out of both.
+
     Writes an attachment and never the body, so unlike a quick tip it does **not** drop a
     green check. That asymmetry is deliberate: the cheapest contribution should also be
     the one with no consequences, because on a phone in a shop it is the only contribution
@@ -1370,17 +1491,21 @@ def hub_wiki_quick_photo(request: HttpRequest, slug: str) -> HttpResponse:
     attachment.save()
     page.rebuild_search_text()
     page.save(update_fields=["search_text"])
+    attachments = list(page.attachments.select_related("uploaded_by"))
+    doc_hero = _document_hero(page, attachments)
+    listed = [item for item in attachments if item is not doc_hero]
     response = render(
         request,
         "hub/partials/_wiki_attachments.html",
         {
             "page": page,
-            "photo_attachments": [item for item in page.attachments.select_related("uploaded_by") if item.is_image],
-            "file_attachments": [item for item in page.attachments.select_related("uploaded_by") if not item.is_image],
+            "doc_hero": doc_hero,
+            "photo_attachments": [item for item in listed if item.is_image],
+            "file_attachments": [item for item in listed if not item.is_image],
             "can_edit": True,
         },
     )
-    trigger_toast(response, "Photo added. Thanks.")
+    trigger_toast(response, "Added. Thanks.")
     trigger_client_event(response, "close-modal", "wiki-photo")
     return response
 
@@ -2698,6 +2823,9 @@ def guild_wiki_tab_block(request: HttpRequest, guild: Guild | None) -> dict[str,
     ``hub_wiki_guild`` calls it for the landing (#1531), with ``None`` for the space wide one.
     """
     context = guild_wiki_tab_context(request, guild)
+    # Upload A File beside + Start A Page and on the landing header (#1532), its modal
+    # prefilled with this guild.
+    context.update(wiki_upload_context(request, guild=guild))
     can_manage = context["wiki_tab_can_verify"]
     # Skipped entirely when there is nothing to close, which at launch is every guild.
     fulfil_pages = _fulfilable_pages(request, guild) if (can_manage and context["wiki_tab_wanted"]) else []

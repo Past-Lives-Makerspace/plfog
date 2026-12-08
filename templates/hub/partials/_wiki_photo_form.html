@@ -1,28 +1,32 @@
 {% comment %}
-The quick-photo modal body. Two fields, so a modal plus a toast per the interaction table.
+The quick add modal body (+ Add A Photo Or File). Two fields, so a modal plus a toast per the
+interaction table.
 
-On a phone the file input carries capture="environment" so the camera opens directly: a
-member in the shop has thirty seconds and a camera, not twenty minutes and a keyboard. The
-drop zone is the .cls-image-upload-zone markup and never a bare file input (Rule 16).
+It takes a photo or a document (#1532): no capture attribute, so a phone opens its picker, which
+still offers the camera, and the accept list is the wiki validator's own. The drop zone is the
+.cls-image-upload-zone markup and never a bare file input (Rule 16).
 {% endcomment %}
 <form hx-post="{% url 'hub_wiki_quick_photo' page.slug %}" hx-target="#wiki-attachments" hx-swap="outerHTML"
       hx-encoding="multipart/form-data" enctype="multipart/form-data" method="post">
     {% csrf_token %}
     <div class="pl-form-group">
-        <label class="pl-form-label" for="id_photo">Photo</label>
+        <div class="pl-form-label-row">
+            <label class="pl-form-label" for="id_photo">Photo or file</label>
+            <span class="pl-help">
+                <span class="pl-help__icon" tabindex="0" role="img" aria-label="File size: {{ wiki_upload_caps }}">?</span>
+                <span class="pl-help__bubble">{{ wiki_upload_caps }} Anything bigger is turned away.</span>
+            </span>
+        </div>
         <label class="cls-image-upload-zone" for="id_photo">
-            <span class="cls-image-upload-label">Choose a photo or drag one here</span>
-            <span class="cls-image-upload-hint">JPG, PNG, WEBP or HEIC.</span>
-            <input type="file" id="id_photo" name="photo" accept="image/*" capture="environment" required>
+            <span class="cls-image-upload-label">Choose a photo or a file, or drag one here</span>
+            <span class="cls-image-upload-hint">Photos, PDFs, Word, Excel, PowerPoint and text.</span>
+            <input type="file" id="id_photo" name="photo" accept="{{ wiki_upload_accept }}" required>
         </label>
-        <span class="pl-help">
-            <span class="pl-help__icon" tabindex="0" role="img" aria-label="Photo size: up to 10 MB.">?</span>
-            <span class="pl-help__bubble">Photos up to 10 MB. Anything bigger is rejected before it uploads.</span>
-        </span>
+        <p class="hub-text-muted pl-wp-upload__picked">{{ wiki_upload_caps }}</p>
     </div>
     {% include "components/form_field.html" with field=quick_photo_form.caption %}
     <div class="pl-wp-modalactions">
-        <button type="submit" class="pl-btn pl-btn--primary" hx-disabled-elt="this">Add Photo</button>
+        <button type="submit" class="pl-btn pl-btn--primary" hx-disabled-elt="this">Add</button>
         <button type="button" class="pl-btn pl-btn--secondary" @click="$dispatch('close-modal', 'wiki-photo')">Cancel</button>
     </div>
 </form>

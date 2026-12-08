@@ -38,7 +38,7 @@ def describe_deleting_a_wiki_page():
         more = page.locator(".pl-wp-actions__more")
         more.get_by_role("button", name="More actions for this page").click()
         menu = more.get_by_role("menu")
-        for label in ("Add a Photo", "Add a Tip", "Still accurate", "Report a Problem"):
+        for label in ("Add a Photo or File", "Add a Tip", "Still accurate", "Report a Problem"):
             expect(menu.get_by_role("menuitem", name=label, exact=True)).to_be_visible()
         menu.get_by_role("menuitem", name="Delete", exact=True).click()
 

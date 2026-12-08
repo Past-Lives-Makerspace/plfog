@@ -853,6 +853,34 @@ def describe_WikiAttachment():
             )
             assert attachment.size_label == "2.0 MB"
 
+        def it_is_blank_when_no_size_was_recorded():
+            attachment = WikiAttachmentFactory(as_file=True)
+            WikiAttachment.objects.filter(pk=attachment.pk).update(size_bytes=None)
+            attachment.refresh_from_db()
+            assert attachment.size_label == ""
+
+    def describe_size_bytes():
+        def it_records_a_fresh_uploads_size():
+            attachment = WikiAttachmentFactory(
+                url="", file=SimpleUploadedFile("a.pdf", b"x" * 300, content_type="application/pdf")
+            )
+            assert attachment.size_bytes == 300
+
+        def it_keeps_the_size_when_a_stored_file_is_saved_again():
+            attachment = WikiAttachmentFactory(as_file=True)
+            recorded = attachment.size_bytes
+            attachment = WikiAttachment.objects.get(pk=attachment.pk)
+            attachment.label = "Renamed"
+            attachment.save()
+            assert attachment.size_bytes == recorded
+
+        def it_clears_the_size_when_the_file_becomes_a_link():
+            attachment = WikiAttachmentFactory(as_file=True)
+            attachment.file = None
+            attachment.url = "https://example.com/elsewhere"
+            attachment.save()
+            assert attachment.size_bytes is None
+
     def it_refuses_both_a_file_and_a_link():
         page = WikiPageFactory()
         with pytest.raises(IntegrityError):
@@ -866,6 +894,156 @@ def describe_WikiAttachment():
     def it_names_itself_by_label_and_page():
         attachment = WikiAttachmentFactory(label="Spec sheet")
         assert str(attachment) == f"Spec sheet on {attachment.page.title}"
+
+
+def describe_a_file_or_document_page():
+    """#1532: an uploaded file is a page whose first attachment is its content."""
+
+    def _file(name: str, body: bytes = b"data") -> SimpleUploadedFile:
+        return SimpleUploadedFile(name, body, content_type="application/octet-stream")
+
+    def _document(*, guild=None, name: str = "chart.pdf", body: bytes = b"%PDF-1.4 x") -> WikiPage:
+        page = WikiPageFactory(kind=WikiPage.Kind.DOCUMENT, guild=guild)
+        WikiAttachmentFactory(page=page, url="", file=_file(name, body), sort_order=0)
+        return page
+
+    def it_goes_stale_after_24_months_like_a_how_to():
+        from membership.models import REVIEW_INTERVALS
+
+        assert REVIEW_INTERVALS[WikiPage.Kind.DOCUMENT] == 24
+        page = WikiPageFactory(kind=WikiPage.Kind.DOCUMENT)
+        assert page.review_due_at == page.created_at + relativedelta(months=24)
+
+    def it_reserves_the_upload_segment():
+        assert "upload" in RESERVED_WIKI_SLUGS
+
+    def describe_type_label():
+        @pytest.mark.parametrize(
+            ("name", "label"),
+            [
+                ("chart.pdf", "PDF"),
+                ("steps.docx", "Word"),
+                ("old.doc", "Word"),
+                ("log.xlsx", "Excel"),
+                ("deck.pptx", "PowerPoint"),
+                ("notes.txt", "Text"),
+                ("members.csv", "CSV"),
+            ],
+        )
+        def it_says_what_the_file_is(name: str, label: str):
+            attachment = WikiAttachmentFactory(url="", file=_file(name))
+            assert attachment.type_label == label
+
+        def it_calls_an_image_a_photo():
+            from tests.membership.factories import tiny_png_bytes
+
+            attachment = WikiAttachmentFactory(url="", file=SimpleUploadedFile("shot.PNG", tiny_png_bytes()))
+            assert attachment.type_label == "Photo"
+
+        def it_is_blank_for_a_link():
+            attachment = WikiAttachmentFactory()
+            assert attachment.type_label == ""
+            assert attachment.extension == ""
+            assert attachment.file_name == ""
+
+        def it_is_blank_for_a_file_with_no_extension():
+            assert WikiAttachmentFactory(url="", file=_file("README")).extension == ""
+
+    def it_knows_a_pdf():
+        assert WikiAttachmentFactory(url="", file=_file("a.pdf")).is_pdf is True
+        assert WikiAttachmentFactory(url="", file=_file("a.docx")).is_pdf is False
+
+    def it_names_the_stored_file():
+        assert WikiAttachmentFactory(url="", file=_file("Cone_Chart.pdf")).file_name.startswith("Cone_Chart")
+
+    def describe_hero_attachment():
+        def it_is_the_first_attachment():
+            page = _document()
+            WikiAttachmentFactory(page=page, sort_order=5)
+            assert page.hero_attachment == page.attachments.order_by("sort_order").first()
+
+        def it_is_none_without_an_attachment():
+            assert WikiPageFactory(kind=WikiPage.Kind.DOCUMENT).hero_attachment is None
+
+    def describe_attribute_line():
+        def it_names_the_type_and_size_where_the_kind_goes():
+            guild = GuildFactory(name="Ceramics Guild")
+            page = _document(guild=guild, body=b"x" * 2048)
+            assert page.attribute_line == "PDF 2 KB · Ceramics Guild"
+
+        def it_says_space_wide_for_a_page_with_no_guild():
+            assert _document(name="steps.docx", body=b"x" * 10).attribute_line == "Word 10 B · Space wide"
+
+        def it_names_the_type_alone_when_no_size_was_recorded():
+            page = _document(guild=GuildFactory(name="Wood Guild"))
+            WikiAttachment.objects.filter(page=page).update(size_bytes=None)
+            page = WikiPage.objects.get(pk=page.pk)
+            assert page.attribute_line == "PDF · Wood Guild"
+
+        def it_falls_back_to_the_kind_without_a_file():
+            page = WikiPageFactory(kind=WikiPage.Kind.DOCUMENT)
+            assert page.attribute_line == "File or document · Space wide"
+            WikiAttachmentFactory(page=page)
+            page = WikiPage.objects.get(pk=page.pk)
+            assert page.attribute_line == "File or document · Space wide"
+
+        def it_leaves_other_kinds_alone():
+            page = WikiPageFactory(kind=WikiPage.Kind.HOWTO)
+            WikiAttachmentFactory(page=page, as_file=True)
+            assert page.attribute_line == "How to do something · Space wide"
+
+        def it_reads_prefetched_attachments_with_no_query(django_assert_num_queries):
+            for _ in range(3):
+                _document()
+            pages = list(WikiPage.objects.filter(kind=WikiPage.Kind.DOCUMENT).with_fact_prefetch())
+            with django_assert_num_queries(0):
+                lines = [page.attribute_line for page in pages]
+            assert all(line.startswith("PDF ") for line in lines)
+
+    def describe_prefetch_document_attachments():
+        def it_spends_nothing_on_a_list_with_no_file(django_assert_num_queries):
+            pages = [WikiPageFactory(), WikiPageFactory()]
+            with django_assert_num_queries(0):
+                WikiPage.prefetch_document_attachments(pages)
+
+        def it_fetches_every_file_pages_attachments_in_one_query(django_assert_num_queries):
+            for _ in range(3):
+                _document()
+            pages = list(WikiPage.objects.all())
+            with django_assert_num_queries(1):
+                WikiPage.prefetch_document_attachments(pages)
+            with django_assert_num_queries(0):
+                assert all(page.hero_attachment is not None for page in pages)
+
+        def it_covers_related_pages():
+            guild = GuildFactory()
+            page = _document(guild=guild)
+            neighbour = _document(guild=guild)
+            related = page.related_pages()
+            assert related == [neighbour]
+            assert "attachments" in related[0]._prefetched_objects_cache
+
+    def describe_create_upload():
+        def it_makes_the_page_and_its_first_attachment():
+            member = MemberFactory()
+            guild = GuildFactory()
+            page = WikiPage.objects.create_upload(
+                title=" Firing Log ", file=_file("log.xlsx"), author=member, guild=guild
+            )
+            assert page.kind == WikiPage.Kind.DOCUMENT
+            assert page.title == "Firing Log"
+            assert page.is_published is True
+            attachment = page.attachments.get()
+            assert (attachment.label, attachment.uploaded_by, attachment.sort_order) == ("Firing Log", member, 0)
+            assert "Firing Log" in page.search_text
+            assert page.revisions.count() == 1
+
+        def it_raises_on_a_clashing_title():
+            WikiPageFactory(title="Cone Chart")
+            with pytest.raises(WikiError):
+                WikiPage.objects.create_upload(
+                    title="Cone Chart", file=_file("a.pdf"), author=MemberFactory(), guild=None
+                )
 
 
 def describe_WikiDraft():
