@@ -165,5 +165,5 @@ The person who scans a Piece's QR code and buys it. Not a Member, and needs no a
 _Avoid_: customer, buyer, user.
 
 **Sale**:
-One copy of a Piece a Shopper paid for (`sell.Sale`, #1484). Recorded only once the card is charged, with the price paid and each artist's share as the Piece had it then. A held card released because the last copy went to someone else is not a Sale.
+One copy of a Piece a Shopper paid for (`sell.Sale`, #1484). Recorded only once the card is charged, with the price paid, the Past Lives percent and each artist's share as they stood then. Its money is split net of Stripe's fee once the fee is known. A held card released because the last copy went to someone else is not a Sale.
 _Avoid_: order, purchase, transaction.

@@ -12,6 +12,7 @@ import logging
 from typing import TYPE_CHECKING
 
 from django.conf import settings
+from django.tasks import task
 from django.urls import reverse
 from django.utils import timezone
 
@@ -124,7 +125,8 @@ def notify_admin_charge_failed(charge: TabCharge) -> None:
 
 
 def _payout_item(payout: Payout) -> str:
-    """What the share was for: the class title, the orientation's owner name, the reserved item (#749), or the cubby (#979)."""
+    """What the share was for: the class title, the orientation's owner name, the reserved item (#749), the cubby
+    (#979), or the piece sold (#1484)."""
     if payout.registration is not None:
         return payout.registration.class_offering.title
     if payout.reservation is not None:
@@ -132,6 +134,8 @@ def _payout_item(payout: Payout) -> str:
     if payout.cubby_payment is not None:
         cubby = payout.cubby_payment.rental.cubby
         return f"Cubby {cubby.label} rent, {cubby.unit.guild.name}"
+    if payout.sale is not None:
+        return f"{payout.sale.piece.title} sale"
     return f"{payout.source.orientation_type.owner_name} orientation"
 
 
@@ -235,3 +239,47 @@ def notify_admins_reversal_failed(refund: PaymentRefund, reason: str, payout: Pa
         url=f"{reverse('billing_admin_dashboard')}?tab=reconciliation",
         period=f"refund:{refund.pk}:take-back-failed",
     )
+
+
+@task
+def alert_piece_fee_waiting(sale_id: int) -> None:
+    """Tell the Webmasters that a piece sale's Stripe fee is still unread a week after payment (#1484, part 6).
+
+    Its artists are paid only once the fee is read, so until then their money waits. Rides
+    ``automation.failed``, the Webmasters' alert, bell and push first and then the email, as the
+    Eventbrite listing alert does. ``billing.payouts.alert_fee_waits`` queues it once per sale;
+    the period is the sale's own, so a second run sends nothing, and a fee read meanwhile sends
+    nothing at all.
+    """
+    from core.events.channels import Message
+    from core.events.emit import emit
+    from core.events.registry import AUTOMATION_FAILED, Channel
+    from sell.models import Sale
+
+    sale = Sale.objects.fee_pending().select_related("piece").filter(pk=sale_id).first()
+    if sale is None:
+        return  # its fee was read since the alert was queued: the artists are paid as usual
+    path = reverse("hub_admin_automations")
+    link = _member_url(path)
+    sold = timezone.localtime(sale.sold_at)
+    title = f"Stripe's fee for a {sale.piece.title} sale is still unread"
+    body = (
+        f"The ${sale.price} {sale.piece.title} sale on {sold:%b} {sold.day} has waited a week for its Stripe fee, "
+        f"so its artists have not been paid. Check the Stripe fee sync's runs on Automations and the payment "
+        f"{sale.stripe_payment_intent_id} in Stripe. The artists are paid on the first payouts run after the fee "
+        "is read."
+    )
+    email = Message(title=title, body=f"{body}\n\n{link}", url=link, trigger_kind=AUTOMATION_FAILED)
+    for suppress_email, suppress_push in ((True, False), (False, True)):
+        emit(
+            AUTOMATION_FAILED,
+            context={},
+            target=sale,
+            title=title,
+            body=body,
+            url=path,
+            period=f"{AUTOMATION_FAILED}:piece-fee-waiting:{sale.pk}",
+            messages={Channel.EMAIL: email},
+            suppress_email=suppress_email,
+            suppress_push=suppress_push,
+        )

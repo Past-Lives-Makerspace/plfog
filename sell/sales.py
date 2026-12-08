@@ -36,6 +36,17 @@ class Outcome(StrEnum):
     PENDING = "pending"
 
 
+def past_lives_percent() -> int:
+    """The whole percent of a sale, after Stripe's fee, that Past Lives keeps; the artists share the rest.
+
+    The Billing Settings value (#1484, part 6), the percent the next sale freezes. A sale already
+    made keeps its own, ``Sale.past_lives_percent``, which its split reads.
+    """
+    from billing.models import BillingSettings
+
+    return BillingSettings.load().piece_pl_percent
+
+
 class SettleUnavailable(Exception):
     """Stripe could not be reached, or a charge or release did not take: nothing changed. Try again."""
 

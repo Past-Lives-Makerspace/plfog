@@ -635,6 +635,7 @@ def _reconciliation_context(request: HttpRequest) -> dict[str, object]:
             "orientation_booking__orientation_type",
             "reservation__equipment",
             "cubby_payment__rental__cubby",
+            "sale__piece",
             "counted_as_stripe_in",
         ),
         "viewer_is_fog_admin": viewer_is_fog_admin,

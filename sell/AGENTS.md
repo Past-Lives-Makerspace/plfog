@@ -21,7 +21,7 @@ it. The issue (#1484) is the full design; it ships in seven parts. Words: **Piec
   constraint, one row per member per piece; a piece's rows total 100 by `Piece.check_shares`, run from the
   form and `Piece.clean`) and `PiecePhoto` (`sort_order` 0 is the cover; HEIC and large photos are
   normalized on save). `Piece.status` is read, not stored: Hidden, else Sold at quantity 0, else Listed.
-  What Past Lives or a guild takes from a sale is not modelled; that split is still Felix's call.
+  What Past Lives takes from a sale is part 6's (below): one site-wide pair, no guild or shelf cut.
 - **Shares:** `Piece.set_artists(co_artists, shares)` writes the rows. With no shares an unchanged set keeps
   its shares and a changed one splits evenly (`Piece.even_split`, remainder to the creator). New Piece and
   Edit draw one percent input per artist with a live total (Alpine, `share_<member pk>`).
@@ -84,8 +84,36 @@ it. The issue (#1484) is the full design; it ships in seven parts. Words: **Piec
   `stripe_session_id`, `sold_at`) exists only for money taken. `SaleArtist` copies each `PieceArtist`
   share when it sells. **Part 6 splits the artists' money by these frozen `SaleArtist` shares**, which may be
   uneven (the issue text says even; part 1 made shares a whole percent per artist). The Past Lives percent,
-  the net of fee split and the `Payout` source are part 6's; notices part 5's; Payments part 7's.
+  the net of fee split and the `Payout` source are part 6's (below); notices part 5's; Payments part 7's.
 - **Delete** refuses a piece with a sale ("Hide it instead").
+
+## Part 6: the money split and artist payouts
+
+- **The pair:** `BillingSettings.piece_artist_percent` / `piece_pl_percent` (whole percents, 80 / 20, summing to 100), the Piece
+  Sale Splits on the Billing Settings tab's Reconciliation Splits card (`ReconciliationSettingsForm`).
+  `Sale.record` freezes the Past Lives percent on `Sale.past_lives_percent`, so a later change moves no sale
+  already made. `sales.past_lives_percent()` is the Billing Settings value, the one the next sale freezes (part 5's
+  estimates read it); a sale's own split reads its frozen `past_lives_percent`.
+- **Fee first** (`Sale.split(fee_cents)`, `split_net`): the net is the price less the fee Stripe actually charged
+  (the sale's `StripeFeeRecord.fee_cents`). Past Lives takes its percent of the net, rounded half up; the artists
+  split the rest by the frozen `SaleArtist` shares, every artist but the first rounded down and the first listed
+  taking what is left, so the lines always sum to the net. A refund made in Stripe changes nothing here (all sales
+  are final; the fee read once stays).
+- **Pending until the fee is read:** `Sale.objects.fee_recorded()` / `fee_pending()`. Piece sales are in
+  `stripe_fees.paid_sources()` (`"piece"`), so the daily fee sync reads them. A pending sale is no
+  `billing.payouts.Earning`: nothing is recorded, sent or frozen by a snapshot for it, and Reconciliation's
+  `line_payouts` gives each artist share `LineState.FEE_PENDING`, which counts in Not yet due.
+- **Payouts:** each artist's part is a `billing.Payout` with `sale` set (one row per artist, `payout_sale_payee_once`),
+  through the same `run_payouts` as every other share: due 48 hours after payment (never moves), recorded and sent
+  only once the fee is read, so a due share waiting on its fee goes on the first run after. An artist without
+  payouts set up is Owed at month end and gets the Set up payouts invite. Any sale's artists get the Payouts tab
+  (`has_earning`); the share shows on it once the fee is read.
+- **7 day alert:** `payouts.alert_fee_waits` (every payouts run, payouts on or off) stamps
+  `Sale.fee_wait_alerted_at` and queues `billing.notifications.alert_piece_fee_waiting` (durable queue,
+  `automation.failed` to the Webmasters) once per sale still waiting a week after payment.
+- **Not here (part 7):** piece sale lines on Payments and Reconciliation, the artist recipient group and
+  `PaymentsScope`. `line_payouts`, `mark_paid_by_hand` and `undo_paid_by_hand` already take source kind `"piece"`
+  (`Payout.sale`), and a failed piece transfer already reads "<title> sale" under Payouts Needing Attention.
 
 ## Traps
 
