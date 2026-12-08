@@ -92,7 +92,8 @@ def _preview_as(client: Client, role: str) -> None:
 # sidebar: the guild list reads the demo guild setting inside its one query. 37 with the usage log (#1078):
 # its one insert, the same for any number of rows. 32 since SiteConfiguration is read once per request (#1436).
 # 34: the My Tab credit pill (#1490 part 3) and the Piece sales switch (#1484) each read once on every hub page.
-_HOME_QUERY_BUDGET = 34
+# 35: Upload A File's scope list (#1532), the member's joined guilds, read once for the modal.
+_HOME_QUERY_BUDGET = 35
 
 
 def describe_the_feature_switch():
@@ -553,7 +554,7 @@ def describe_wiki_page_reading():
             _login(client, "read_official_member")
             page = WikiPageFactory(official=True)
             response = client.get(page.get_absolute_url())
-            assert b"+ Add A Photo" not in response.content
+            assert b"+ Add A Photo Or File" not in response.content
             assert b"+ Add A Tip" not in response.content
             assert reverse("hub_wiki_edit", args=[page.slug]).encode() not in response.content
 
@@ -636,7 +637,7 @@ def describe_wiki_page_reading():
             _login(client, "read_bar_official")
             page = WikiPageFactory(official=True)
             response = client.get(page.get_absolute_url())
-            assert b"Add Photo" not in response.content
+            assert b"Add File</button>" not in response.content
             assert b"Add Tip" not in response.content
             assert reverse("hub_wiki_edit", args=[page.slug]).encode() not in response.content
             assert b"Report a Problem" in response.content

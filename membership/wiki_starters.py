@@ -49,6 +49,9 @@ class WikiStarter(TypedDict):
     # "policy, safety, membership terms"), so it needs no field of its own and there is no
     # box on any form for a member to untick.
     status: str
+    # True for the one card that is not an editor: "A file or document" (#1532) links to
+    # the upload instead of /wiki/new/<kind>/, which refuses it.
+    upload: bool
 
 
 STARTERS: dict[str, WikiStarter] = {
@@ -67,6 +70,7 @@ STARTERS: dict[str, WikiStarter] = {
         ),
         "page_kind": "machine",
         "status": "",
+        "upload": False,
     },
     "howto": {
         "label": "How to do something",
@@ -81,6 +85,7 @@ STARTERS: dict[str, WikiStarter] = {
         ),
         "page_kind": "howto",
         "status": "",
+        "upload": False,
     },
     "material": {
         "label": "Material",
@@ -94,6 +99,7 @@ STARTERS: dict[str, WikiStarter] = {
         ),
         "page_kind": "material",
         "status": "",
+        "upload": False,
     },
     "project": {
         "label": "Project write-up",
@@ -102,6 +108,7 @@ STARTERS: dict[str, WikiStarter] = {
         "body": ("<h2>What I Made</h2><p></p><h2>How I Did It</h2><p></p><h2>What I'd Do Differently</h2><p></p>"),
         "page_kind": "project",
         "status": "",
+        "upload": False,
     },
     "guild_info": {
         "label": "How this guild works",
@@ -110,6 +117,7 @@ STARTERS: dict[str, WikiStarter] = {
         "body": '<h2>How To Get Involved</h2><p class="pl-panel-info"><br></p><h2>What We Do</h2><p></p>',
         "page_kind": "guild_info",
         "status": "",
+        "upload": False,
     },
     "reference": {
         "label": "Reference table or chart",
@@ -118,6 +126,18 @@ STARTERS: dict[str, WikiStarter] = {
         "body": "<h2>Reference</h2><p></p>",
         "page_kind": "reference",
         "status": "",
+        "upload": False,
+    },
+    # An upload, not an editor (#1532): the card opens /wiki/upload/ and the file becomes the
+    # page. No body, because a member's first move is choosing the file, not writing.
+    "document": {
+        "label": "A file or document",
+        "description": "A PDF, a photo, a spreadsheet. Upload it and it becomes a page.",
+        "icon": "document",
+        "body": "",
+        "page_kind": "document",
+        "status": "",
+        "upload": True,
     },
     # Spec D's safety gate, and the ONLY starter that forces a status. A non-moderator
     # saving this lands an unpublished page in the guild's review queue instead of
@@ -139,8 +159,9 @@ STARTERS: dict[str, WikiStarter] = {
         ),
         "page_kind": "guild_info",
         "status": "official",
+        "upload": False,
     },
-    # Last on the chooser on purpose: the seven above are the guided route, and this is the
+    # Last on the chooser on purpose: the cards above are the guided route, and this is the
     # escape hatch for the member who already knows what they want to write and does not
     # want four headings to delete first. Filed as HOWTO because the chooser's own "not
     # sure?" hint already points there and the Kind select is right on the form — the point
@@ -152,5 +173,6 @@ STARTERS: dict[str, WikiStarter] = {
         "body": "",
         "page_kind": "howto",
         "status": "",
+        "upload": False,
     },
 }

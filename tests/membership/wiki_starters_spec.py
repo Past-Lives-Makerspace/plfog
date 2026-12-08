@@ -42,7 +42,7 @@ def describe_STARTERS():
     @pytest.mark.parametrize("kind", sorted(STARTERS))
     def it_supplies_every_key(kind):
         starter = STARTERS[kind]
-        assert set(starter) == {"label", "description", "icon", "body", "page_kind", "status"}
+        assert set(starter) == {"label", "description", "icon", "body", "page_kind", "status", "upload"}
         assert starter["label"]
         assert starter["description"]
         assert starter["icon"]
@@ -56,7 +56,7 @@ def describe_STARTERS():
         # made, where they are the only content, and that list lives in that command.
         assert "fact_prompts" not in STARTERS[kind]
 
-    @pytest.mark.parametrize("kind", sorted(set(STARTERS) - {"blank"}))
+    @pytest.mark.parametrize("kind", sorted(set(STARTERS) - {"blank", "document"}))
     def it_offers_a_body_of_headings_that_survives_the_sanitizer(kind):
         body = STARTERS[kind]["body"]
         assert "<h2>" in body
@@ -78,6 +78,12 @@ def describe_STARTERS():
         for heading in re.findall(r"<h2>(.*?)</h2>", STARTERS[kind]["body"]):
             words = [w for w in heading.split() if w not in {"To", "It", "Is", "With", "From", "You", "I", "I'd"}]
             assert all(word[0].isupper() or not word[0].isalpha() for word in words), heading
+
+    def it_marks_only_the_file_card_as_an_upload():
+        # #1532: "A file or document" opens the upload; every other card opens the editor.
+        assert [key for key, value in STARTERS.items() if value["upload"]] == ["document"]
+        assert STARTERS["document"]["page_kind"] == WikiPage.Kind.DOCUMENT
+        assert STARTERS["document"]["label"] == "A file or document"
 
     def describe_the_blank_starter():
         def it_opens_an_empty_editor():

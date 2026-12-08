@@ -13,7 +13,7 @@ none()-on-empty search all three of them would have dead-ended on a blank page.
 {% endcomment %}
 {% if can_write %}
 {% url 'hub_wiki_new' as new_url %}
-{% include "components/page_header.html" with title="Wiki" description="How the space, the machines, and the materials actually work. Written by members." new_key="wiki.home" action_url=new_url action_label="+ New Page" action_class="pl-btn pl-btn--primary" %}
+{% include "components/page_header.html" with title="Wiki" description="How the space, the machines, and the materials actually work. Written by members." new_key="wiki.home" action_include="hub/partials/_wiki_header_actions.html" wiki_new_url=new_url %}
 {% else %}
 {% include "components/page_header.html" with title="Wiki" description="How the space, the machines, and the materials actually work. Written by members." new_key="wiki.home" %}
 {% endif %}
@@ -109,7 +109,7 @@ opens, because the queue has no other route on a day when nobody has reported an
             <h2 class="hub-detail-label pl-wp-section__title">Start A Page</h2>
             <ul class="pl-wp-starterlist">
                 {% for starter in starters %}
-                <li><a href="{% url 'hub_wiki_create' starter.kind %}">{{ starter.label }}</a></li>
+                <li><a href="{% if starter.upload %}{% url 'hub_wiki_upload' %}{% else %}{% url 'hub_wiki_create' starter.kind %}{% endif %}">{{ starter.label }}</a></li>
                 {% endfor %}
             </ul>
         </div>
@@ -150,4 +150,8 @@ opens, because the queue has no other route on a day when nobody has reported an
 
     </aside>
 </div>
+
+{% if wiki_upload_form %}
+{% include "components/modal.html" with modal_id="wiki-upload" modal_title="Upload A File" modal_body_include="hub/partials/_wiki_upload_form.html" %}
+{% endif %}
 {% endblock %}

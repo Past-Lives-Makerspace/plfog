@@ -7,8 +7,8 @@
 {% comment %}
 One guild's wiki inside the wiki (#1531 part 1): /wiki/g/<slug>/, and /wiki/g/space-wide/ for
 the pages with no guild. A wiki header (breadcrumb, the guild's colour logo or the brand mark,
-"<Guild> Wiki", the count line with the lead and a Guild Page link, + New Page with the guild
-prefilled) over the SAME partial the guild page's Wiki tab renders, on the context
+"<Guild> Wiki", the count line with the lead and a Guild Page link, Upload A File and + New Page
+with the guild prefilled; the upload modal itself comes with the tab partial) over the SAME partial the guild page's Wiki tab renders, on the context
 guild_wiki_tab_block builds for both, so the tab and the landing can never disagree.
 
 The logo follows the sidebar's rule: guild.logo_prefix names a file in static/img/guild_logos/,
@@ -30,7 +30,7 @@ and a guild with no prefix shows no image rather than a broken one.
     </div>
     {% if can_write %}
     <span class="pl-wp-guildhead__actions">
-        <a href="{{ wiki_tab_new_url }}" class="pl-btn pl-btn--primary">+ New Page</a>
+        {% include "hub/partials/_wiki_header_actions.html" with wiki_new_url=wiki_tab_new_url %}
     </span>
     {% endif %}
 </div>

@@ -47,6 +47,7 @@ GROUP_ORDER: tuple[tuple[str, str], ...] = (
     (WikiPage.Kind.MATERIAL, "Materials"),
     (WikiPage.Kind.GUILD_INFO, "Guild Info"),
     (WikiPage.Kind.REFERENCE, "Reference"),
+    (WikiPage.Kind.DOCUMENT, "Files And Documents"),
     (WikiPage.Kind.PROJECT, "Projects"),
 )
 
@@ -130,6 +131,9 @@ def guild_wiki_tab_context(request: HttpRequest, guild: Guild | None) -> dict[st
     visible = visible_wiki_pages(request)
     scoped = visible.for_guild(guild) if guild is not None else visible.space_wide()
     pages = list(scoped.not_archived().select_related("guild", "updated_by", "verified_by").order_by("title"))
+    # A file card names its type and size from its first attachment (#1532); one query for
+    # every file page here, and none when the scope holds no file.
+    WikiPage.prefetch_document_attachments(pages)
     for page in pages:
         # Attached to the object rather than passed alongside it, so A's shared card partial
         # can hand it to the actions slot without B forking a second card shape. The compact
@@ -193,6 +197,8 @@ def guild_wiki_tab_context(request: HttpRequest, guild: Guild | None) -> dict[st
         # the link would point at the page it is on.
         "wiki_tab_landing_url": reverse("hub_wiki_guild", args=[scope_slug]),
         "wiki_tab_page_count": len(pages),
+        # The File or document pages among them, which the landing's count line names apart.
+        "wiki_tab_file_count": sum(1 for page in pages if page.kind == WikiPage.Kind.DOCUMENT),
         "wiki_tab_groups": groups,
         "wiki_tab_recent": recent,
         "wiki_tab_can_verify": can_verify,
@@ -287,13 +293,19 @@ def _panel_visibility(
     }
 
 
-def landing_count_line(guild: Guild | None, page_count: int) -> str:
+def landing_count_line(guild: Guild | None, page_count: int, file_count: int = 0) -> str:
     """The landing header's muted line (#1531): how many pages, from where, and who leads.
 
     "7 pages from the Ceramics Guild. Kate M. is the guild lead." The lead sentence is left
-    out when the guild has no lead, and the space wide line names the space instead.
+    out when the guild has no lead, and the space wide line names the space instead. Files
+    (#1532) are counted apart once there is one: ``page_count`` includes them, so a scope
+    with 10 pages of which 3 are files reads "7 pages and 3 files", and one holding only
+    files reads "3 files".
     """
-    pages = _plural(page_count, "page", "pages")
+    pages = _plural(page_count - file_count, "page", "pages")
+    if file_count:
+        files = _plural(file_count, "file", "files")
+        pages = files if page_count == file_count else f"{pages} and {files}"
     if guild is None:
         return f"{pages} about the whole space."
     line = f"{pages} from the {guild.name}."

@@ -1,5 +1,5 @@
 {% comment %}
-The member's quick actions as menu items: Add a Photo, Add a Tip, Still accurate and Report a
+The member's quick actions as menu items: Add a Photo or File, Add a Tip, Still accurate and Report a
 Problem, each under the gate of the header button it repeats and opening the same modal or
 confirm. Felix asked for them in More as well as in the header row (2026-11-17), so both the
 desktop More menu and the phone menu include this one partial and cannot drift.
@@ -11,7 +11,7 @@ components/row_actions.html, which supplies closeAndRefocus().
 {% endcomment %}
 {% if can_edit %}
 <button type="button" class="pl-row-menu__item" role="menuitem"
-        @click="closeAndRefocus(); $dispatch('open-modal', 'wiki-photo')">Add a Photo</button>
+        @click="closeAndRefocus(); $dispatch('open-modal', 'wiki-photo')">Add a Photo or File</button>
 <button type="button" class="pl-row-menu__item" role="menuitem"
         @click="closeAndRefocus(); $dispatch('open-modal', 'wiki-tip')">Add a Tip</button>
 {% endif %}

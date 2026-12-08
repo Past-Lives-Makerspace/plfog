@@ -44,6 +44,7 @@ from django.db.models import (
     Sum,
     Value,
     When,
+    prefetch_related_objects,
 )
 from django.db.models.functions import Coalesce, Lower
 from django.urls import reverse
@@ -22422,6 +22423,7 @@ RESERVED_WIKI_SLUGS = frozenset(
         "image",
         "qr",
         "conflict",
+        "upload",
     }
 )
 
@@ -22681,6 +22683,33 @@ class WikiPageQuerySet(models.QuerySet["WikiPage"]):
         )
         return page
 
+    def create_upload(
+        self,
+        *,
+        title: str,
+        file: UploadedFile,
+        author: Member,
+        guild: Guild | None,
+        is_published: bool = True,
+    ) -> WikiPage:
+        """Turn one uploaded file into a File or document page whose first attachment is it (#1532).
+
+        The page goes through :meth:`create_page`, so it has its first revision and its
+        activity row like any page, and the attachment is labelled with the title, because
+        the label is what search reads. The caller wraps this in a transaction and applies
+        the publish rule; an upload never involves the safety gate.
+
+        Raises:
+            WikiError: If a live page with this title already exists in this scope.
+        """
+        page = self.create_page(
+            title=title, kind=WikiPage.Kind.DOCUMENT, author=author, guild=guild, is_published=is_published
+        )
+        WikiAttachment(page=page, label=page.title, file=file, uploaded_by=author, sort_order=0).save()
+        page.rebuild_search_text()
+        page.save(update_fields=["search_text"])
+        return page
+
 
 class WikiPage(StaffRequestMixin, models.Model):
     """A member-written page about the space, the machines, the materials, or the craft.
@@ -22703,6 +22732,8 @@ class WikiPage(StaffRequestMixin, models.Model):
         PROJECT = "project", "Project write-up"
         GUILD_INFO = "guild_info", "How this guild works"
         REFERENCE = "reference", "Reference table or chart"
+        # An uploaded file is a page of its own (#1532): its first attachment is its content.
+        DOCUMENT = "document", "File or document"
 
     class Status(models.TextChoices):
         COMMUNITY = "community", "Community"
@@ -23470,13 +23501,42 @@ class WikiPage(StaffRequestMixin, models.Model):
         return ""
 
     @property
+    def hero_attachment(self) -> WikiAttachment | None:
+        """The first attachment, which on a File or document page IS the page (#1532).
+
+        Read through ``attachments.all()`` so a list that prefetched them (the card lists,
+        :meth:`prefetch_document_attachments`) spends no query per card. None when the page
+        has no attachment, for example after its file was deleted in the editor.
+        """
+        attachments = list(self.attachments.all())
+        return attachments[0] if attachments else None
+
+    @staticmethod
+    def prefetch_document_attachments(pages: Iterable[WikiPage]) -> None:
+        """Prefetch attachments on the File or document pages in ``pages`` only.
+
+        A list that does not prefetch attachments for every row (the guild tab, Related
+        Pages) calls this so a file card's :attr:`attribute_line` costs no query of its own,
+        and a list holding no file page spends no query at all.
+        """
+        documents = [page for page in pages if page.kind == WikiPage.Kind.DOCUMENT]
+        if documents:
+            prefetch_related_objects(documents, "attachments")
+
+    @property
     def attribute_line(self) -> str:
         """The quiet muted attribute text on a card: "Machine or tool · Woodworking".
 
         Kind, guild, and equipment are deliberately plain text and never colored pills —
-        the brief's "no pill salad" rule reserves color for status alone.
+        the brief's "no pill salad" rule reserves color for status alone. A File or
+        document page names its file's type and size instead of the kind ("PDF 1.2 MB ·
+        Ceramics Guild"), falling back to the kind when it has no file.
         """
         parts = [self.get_kind_display()]
+        hero = self.hero_attachment if self.kind == self.Kind.DOCUMENT else None
+        if hero is not None and hero.is_file:
+            # A file page says what the file is where the kind goes: "PDF 1.2 MB".
+            parts = [f"{hero.type_label} {hero.size_label}"]
         if self.guild is not None:
             parts.append(self.guild.name)
         else:
@@ -23574,7 +23634,7 @@ class WikiPage(StaffRequestMixin, models.Model):
         condition = Q(kind=self.kind)
         if self.guild_id is not None:
             condition |= Q(guild_id=self.guild_id)
-        return list(
+        pages = list(
             WikiPage.objects.published()
             .not_archived()
             .filter(condition)
@@ -23582,6 +23642,8 @@ class WikiPage(StaffRequestMixin, models.Model):
             .select_related("guild", "updated_by")
             .order_by("-updated_at")[:limit]
         )
+        WikiPage.prefetch_document_attachments(pages)
+        return pages
 
     # --- Moderation (spec D) --------------------------------------------------------
 
@@ -24240,6 +24302,8 @@ REVIEW_INTERVALS: dict[str, int | None] = {
     WikiPage.Kind.GUILD_INFO: 12,
     WikiPage.Kind.REFERENCE: 12,
     WikiPage.Kind.PROJECT: None,
+    # A cone chart or a form can be superseded, so a file goes stale like a how-to (#1532).
+    WikiPage.Kind.DOCUMENT: 24,
 }
 
 
@@ -24350,13 +24414,31 @@ class WikiRevision(models.Model):
         return (self.title, self.body, self.facts) == (title, body, facts)
 
 
+# The file chip's words for the document types members upload most. Any other allowed
+# extension reads as itself in capitals ("CSV", "RTF"), which is what its owner calls it.
+_ATTACHMENT_TYPE_LABELS: dict[str, str] = {
+    "pdf": "PDF",
+    "doc": "Word",
+    "docx": "Word",
+    "odt": "Word",
+    "xls": "Excel",
+    "xlsx": "Excel",
+    "ppt": "PowerPoint",
+    "pptx": "PowerPoint",
+    "txt": "Text",
+    "md": "Text",
+}
+
+
 class WikiAttachment(models.Model):
     """A file OR a link on a wiki page, with a label that is the whole point of it.
 
     The :class:`GuildMeetingNoteAttachment` shape with two changes the brief requires: the label is
     required (a library of files called scan_0034.pdf is a library nobody reads), and the
     uploader is recorded so the attachment card can name them. Attachments belong to a
-    page; there is deliberately no standalone file browser.
+    page, and there is still no standalone file browser: an upload from the wiki (#1532)
+    makes a File or document page whose first attachment is its content, so a file is
+    found, listed and checked like any other page.
     """
 
     page = models.ForeignKey(
@@ -24429,6 +24511,29 @@ class WikiAttachment(models.Model):
         """True for a photo, which the page shows in the grid instead of as a file card."""
         name = (self.file.name or "").lower() if self.file else ""
         return name.rsplit(".", 1)[-1] in ALLOWED_WIKI_IMAGE_EXTENSIONS if "." in name else False
+
+    @property
+    def extension(self) -> str:
+        """The file's extension, lower case and without the dot. Blank for a link."""
+        name = (self.file.name or "").lower() if self.file else ""
+        return name.rsplit(".", 1)[-1] if "." in name else ""
+
+    @property
+    def is_pdf(self) -> bool:
+        """True for a PDF, which a File or document page shows in the browser's own viewer."""
+        return self.extension == "pdf"
+
+    @property
+    def type_label(self) -> str:
+        """What the file is, as the file chip says it: "PDF", "Photo", "Word", or "CSV"."""
+        if self.is_image:
+            return "Photo"
+        return _ATTACHMENT_TYPE_LABELS.get(self.extension, self.extension.upper())
+
+    @property
+    def file_name(self) -> str:
+        """The stored file's base name, for the bar under a File or document page's file."""
+        return (self.file.name or "").rsplit("/", 1)[-1] if self.file else ""
 
     @property
     def display_name(self) -> str:

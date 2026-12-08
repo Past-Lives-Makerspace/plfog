@@ -1,0 +1,3 @@
+{% comment %}The wiki home's and a guild landing's two header buttons (#1532): Upload A File opens the wiki-upload modal, + New Page the chooser. Gated by the caller on can_write; the upload button also on its form.{% endcomment %}
+{% if wiki_upload_form %}<button type="button" class="pl-btn pl-btn--secondary" @click="$dispatch('open-modal', 'wiki-upload')" data-guidance-target="wiki.upload">&#8593; Upload A File</button>{% endif %}
+<a href="{{ wiki_new_url }}" class="pl-btn pl-btn--primary">+ New Page</a>

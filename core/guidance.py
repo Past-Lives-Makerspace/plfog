@@ -635,6 +635,19 @@ _GUIDANCE_LIST = (
         ),
     ),
     Guidance(
+        key="wiki.upload",
+        audiences=("members",),
+        title="Upload A File",
+        url_name="hub_wiki_home",
+        target="wiki.upload",
+        keywords=("pdf", "document", "file", "photo"),
+        steps=(
+            "Open Member Wiki in the sidebar and press Upload A File. Your guild's wiki and its tab on the guild page have the button too.",
+            "Choose a PDF, a photo or a document. The title fills in from the file name, and you pick where it belongs.",
+            "Press Upload. The file becomes a page of its own, and anyone can read it there or open it.",
+        ),
+    ),
+    Guidance(
         key="calendar.events",
         audiences=("members",),
         title="Calendar",

@@ -19,7 +19,7 @@ can_edit in wiki_page.html, so the target exists exactly when something can fire
     <div class="pl-wp-attachments__head">
         <h2 class="hub-detail-label pl-wp-section__title">Files And Photos</h2>
         {% if can_edit %}
-        <button type="button" class="pl-btn pl-btn--secondary pl-btn--sm" @click="$dispatch('open-modal', 'wiki-photo')">+ Add A Photo</button>
+        <button type="button" class="pl-btn pl-btn--secondary pl-btn--sm" @click="$dispatch('open-modal', 'wiki-photo')">+ Add A Photo Or File</button>
         {% endif %}
     </div>
     {% if photo_attachments %}
@@ -42,7 +42,7 @@ can_edit in wiki_page.html, so the target exists exactly when something can fire
     {% endfor %}
     {% if not photo_attachments and not file_attachments %}
     <p class="hub-text-muted pl-wp-attachments__empty">
-        Nothing attached yet. A photo of the setup helps more than a paragraph.
+        {% if doc_hero %}Nothing else here yet. Add photos or files that go with this one.{% else %}Nothing attached yet. A photo of the setup helps more than a paragraph.{% endif %}
     </p>
     {% endif %}
 </div>

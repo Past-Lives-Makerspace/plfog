@@ -11,7 +11,8 @@
 {% comment %}
 Reading a wiki page, in the brief's fixed top-to-bottom order and the same order on a phone
 as on a desktop: title and status, Quick Answers, the locked Official block, the body, the
-files, related pages, then the byline.
+files, related pages, then the byline. A File or document page (#1532) puts its file first, under
+the title and status, in _wiki_doc_hero.html.
 
 Three gates the build must hold. Everything except "Still accurate", Share (#1223), spec D's
 Report, and the More menu (Print, History, and staff actions behind their own gate) sits inside ONE can_edit branch — an Official page shows a member no edit affordance
@@ -55,7 +56,7 @@ cannot drift apart.
     <div class="pl-wp-actions">
         {% if can_edit %}
         <a href="{% url 'hub_wiki_edit' page.slug %}" class="pl-btn pl-btn--primary pl-btn--sm">Edit</a>
-        <button type="button" class="pl-btn pl-btn--secondary pl-btn--sm" @click="$dispatch('open-modal', 'wiki-photo')">+ Add A Photo</button>
+        <button type="button" class="pl-btn pl-btn--secondary pl-btn--sm" @click="$dispatch('open-modal', 'wiki-photo')">+ Add A Photo Or File</button>
         <button type="button" class="pl-btn pl-btn--secondary pl-btn--sm" @click="$dispatch('open-modal', 'wiki-tip')">+ Add A Tip</button>
         {% endif %}
         {% if can_confirm %}
@@ -84,6 +85,8 @@ cannot drift apart.
 {% endif %}
 
 {% if show_body %}
+{% if doc_hero %}{% include "hub/partials/_wiki_doc_hero.html" %}{% endif %}
+
 {% include "hub/partials/_wiki_facts.html" %}
 
 {% if official_block %}{% include "hub/partials/_wiki_official.html" %}{% endif %}
@@ -98,7 +101,12 @@ cannot drift apart.
 </nav>
 {% endif %}
 
+{% if doc_hero and not page.has_written_body %}
+{% comment %}A file page with nothing written says so once, in the prompt under its file, so the body's own invitation is left out; the empty target stays for a quick tip to swap into.{% endcomment %}
+<div id="wiki-body"></div>
+{% else %}
 {% include "hub/partials/_wiki_body.html" %}
+{% endif %}
 
 {% include "hub/partials/_wiki_attachments.html" %}
 
@@ -135,7 +143,7 @@ time so the two copy inputs do not share one id.
 {% if show_actionbar %}
 <div class="pl-wp-actionbar">
     {% if can_edit %}
-    <button type="button" class="pl-btn pl-btn--primary pl-btn--sm" @click="$dispatch('open-modal', 'wiki-photo')">Add Photo</button>
+    <button type="button" class="pl-btn pl-btn--primary pl-btn--sm" @click="$dispatch('open-modal', 'wiki-photo')">Add File</button>
     <button type="button" class="pl-btn pl-btn--secondary pl-btn--sm" @click="$dispatch('open-modal', 'wiki-tip')">Add Tip</button>
     {% endif %}
     {% include "hub/partials/_wiki_share.html" with share_class="pl-wp-actionbar__share" %}
@@ -154,7 +162,7 @@ time so the two copy inputs do not share one id.
 {% endif %}
 
 {% if can_edit %}
-{% include "components/modal.html" with modal_id="wiki-photo" modal_title="Add A Photo" modal_size="sm" modal_body_include="hub/partials/_wiki_photo_form.html" %}
+{% include "components/modal.html" with modal_id="wiki-photo" modal_title="Add A Photo Or File" modal_size="sm" modal_body_include="hub/partials/_wiki_photo_form.html" %}
 {% include "components/modal.html" with modal_id="wiki-tip" modal_title="Add A Tip" modal_size="sm" modal_body_include="hub/partials/_wiki_tip_form.html" %}
 {% endif %}
 
