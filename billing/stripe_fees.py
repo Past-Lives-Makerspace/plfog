@@ -141,8 +141,12 @@ def _dated_paid_sources() -> dict[str, tuple[QuerySet[Any], str]]:
             ).annotate(fee_paid_at=Coalesce("paid_at", "created_at")),
             "stripe_payment_id",
         ),
-        # A paid cubby invoice (#979): Reconciliation's Cubby line reads its fee and net too.
-        "cubby": (CubbyPayment.objects.annotate(fee_paid_at=F("paid_at")), "stripe_payment_intent_id"),
+        # A paid cubby invoice (#979): Reconciliation's Cubby line reads its fee and net too. One on a
+        # guild's own Stripe account (#1533) is the guild's money, with no fee of Past Lives' to read.
+        "cubby": (
+            CubbyPayment.objects.on_past_lives_account().annotate(fee_paid_at=F("paid_at")),
+            "stripe_payment_intent_id",
+        ),
         # A piece sale (#1484): a Sale exists only once Stripe charged the card. Its split, and so its
         # artists' payouts, wait for the fee this records.
         "piece": (Sale.objects.annotate(fee_paid_at=F("sold_at")), "stripe_payment_intent_id"),

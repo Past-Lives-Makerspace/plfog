@@ -701,11 +701,16 @@ def _cubby_lines(
     percents: dict[str, Decimal],
     adjustments: dict[AdjustmentKey, TransactionAdjustment],
 ) -> list[TransactionLine]:
-    """Paid cubby invoices (#979) in the window, one line per payment, filed under when Stripe took it."""
+    """Paid cubby invoices (#979) in the window, one line per payment, filed under when Stripe took it.
+
+    Only Past Lives' own: a payment on a guild's own Stripe account (#1533) never touched its books.
+    """
     from membership.models import CubbyPayment
 
-    payments = CubbyPayment.objects.filter(paid_at__gte=window.start_dt, paid_at__lt=window.end_dt).select_related(
-        "rental__cubby__unit__guild", "rental__member", "payee"
+    payments = (
+        CubbyPayment.objects.on_past_lives_account()
+        .filter(paid_at__gte=window.start_dt, paid_at__lt=window.end_dt)
+        .select_related("rental__cubby__unit__guild", "rental__member", "payee")
     )
     return [_cubby_line(payment, percents, adjustments) for payment in payments]
 
@@ -1118,7 +1123,8 @@ def _due_earlier_lines(
     )
     # Nothing is taught: a cubby share falls due 48 hours after payment (#979).
     cubby_payments = (
-        CubbyPayment.objects.filter(paid_at__lt=window.start_dt)
+        CubbyPayment.objects.on_past_lives_account()
+        .filter(paid_at__lt=window.start_dt)
         .annotate(due_base=F("paid_at"))
         .filter(due("payout"))
         .select_related("rental__cubby__unit__guild", "rental__member", "payee")

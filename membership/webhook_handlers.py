@@ -16,6 +16,7 @@ from django.db import transaction
 from membership.models import EquipmentReservation, OrientationBooking
 
 if TYPE_CHECKING:
+    from billing.stripe_utils import Account
     from membership.orientations import LandedPayment
 
 logger = logging.getLogger(__name__)
@@ -311,44 +312,46 @@ def handle_reservation_checkout_expired(event: dict[str, Any]) -> None:
 
 
 # ── Cubby rentals (#978): a monthly subscription per rental ──────────────────
-# Each handler self-filters on metadata.kind == "cubby_rental" and hands the work to
-# membership.cubby_rentals, which re-reads the subscription from Stripe, so delivery order
-# never matters and a re-delivery changes nothing.
+# Each handler decides whether the object is a cubby's (its subscription id is a rental's, or its
+# metadata says kind == "cubby_rental") and hands the work to membership.cubby_rentals, which
+# re-reads the subscription from Stripe, so delivery order never matters and a re-delivery changes
+# nothing. ``account`` is the Stripe account the event was verified with: a guild's own (#1533),
+# or None for Past Lives', which is what the platform's handler map passes.
 
 
-def handle_cubby_checkout_completed(event: dict[str, Any]) -> None:
+def handle_cubby_checkout_completed(event: dict[str, Any], account: Account | None = None) -> None:
     """A rent Checkout finished: the subscription it started settles its rental (Active once)."""
     from membership import cubby_rentals
 
-    cubby_rentals.complete_checkout(event["data"]["object"])
+    cubby_rentals.complete_checkout(event["data"]["object"], account=account)
 
 
-def handle_cubby_checkout_expired(event: dict[str, Any]) -> None:
-    """A rent Checkout died unpaid: release the cubby it held."""
+def handle_cubby_checkout_expired(event: dict[str, Any], account: Account | None = None) -> None:
+    """A rent Checkout died unpaid: release the cubby it held. No Stripe call, so the account is unused."""
     from membership import cubby_rentals
 
     cubby_rentals.release_expired_hold(event["data"]["object"])
 
 
-def handle_cubby_invoice_paid(event: dict[str, Any]) -> None:
+def handle_cubby_invoice_paid(event: dict[str, Any], account: Account | None = None) -> None:
     """``invoice.paid``: one payment row per invoice, and the rental Active."""
     from membership import cubby_rentals
 
-    cubby_rentals.record_invoice_paid(event["data"]["object"])
+    cubby_rentals.record_invoice_paid(event["data"]["object"], account=account)
 
 
-def handle_cubby_invoice_payment_failed(event: dict[str, Any]) -> None:
+def handle_cubby_invoice_payment_failed(event: dict[str, Any], account: Account | None = None) -> None:
     """``invoice.payment_failed``: Past Due as Stripe has it, the member told once per invoice."""
     from membership import cubby_rentals
 
-    cubby_rentals.record_payment_failed(event["data"]["object"])
+    cubby_rentals.record_payment_failed(event["data"]["object"], account=account)
 
 
-def handle_cubby_subscription_changed(event: dict[str, Any]) -> None:
+def handle_cubby_subscription_changed(event: dict[str, Any], account: Account | None = None) -> None:
     """``customer.subscription.updated`` and ``.deleted``: mirror the subscription as Stripe has it now."""
     from membership import cubby_rentals
 
     subscription = event["data"]["object"]
-    if (subscription.get("metadata") or {}).get("kind") != cubby_rentals.CHECKOUT_KIND:
+    if cubby_rentals.rental_pk_for(subscription["id"], subscription.get("metadata")) is None:
         return
-    cubby_rentals.settle_subscription(subscription["id"])
+    cubby_rentals.settle_subscription(subscription["id"], account=account)
