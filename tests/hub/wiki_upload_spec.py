@@ -350,7 +350,8 @@ def describe_the_file_page():
         page = _doc_page(title="Cone Chart")
         url = page.attachments.get().file.url
         html = _html(client, page)
-        assert f'<iframe class="pl-wp-doc__frame" src="{url}" title="Cone Chart"></iframe>' in html
+        assert f'<iframe class="pl-wp-doc__frame" data-src="{url}" title="Cone Chart" x-data' in html
+        assert f' src="{url}"' not in html
         assert (
             f'<a href="{url}" target="_blank" rel="noopener" class="pl-btn pl-btn--secondary pl-btn--sm">Open</a>'
             in html

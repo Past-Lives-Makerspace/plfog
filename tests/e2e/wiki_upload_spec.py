@@ -189,10 +189,12 @@ def describe_uploading_a_file_to_the_wiki():
             _save(page, "page-phone-dark", PHONE, "dark", full_page=True)
             _reset(page)
 
-        # On a phone the frame goes (Android draws a PDF iframe blank), the bar's Open stays, and
-        # nothing scrolls sideways.
+        # On a phone the frame goes (Android draws a PDF iframe blank) and never loads the PDF, the
+        # bar's Open stays, and nothing scrolls sideways.
         page.set_viewport_size(PHONE)
+        page.reload()
         _set_drawer(page, is_open=False)
         expect(page.locator("iframe.pl-wp-doc__frame")).to_be_hidden()
+        assert page.locator("iframe.pl-wp-doc__frame").get_attribute("src") is None
         expect(page.locator(".pl-wp-doc__bar").get_by_role("link", name="Open")).to_be_visible()
         assert page.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth")
