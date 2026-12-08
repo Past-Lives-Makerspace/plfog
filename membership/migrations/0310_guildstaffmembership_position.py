@@ -4,8 +4,8 @@ Every existing row gets its index in the order the card showed before this chang
 role order (Co-Lead, Secretary, Treasurer, Orientor, then custom titles alphabetically), each placed
 by their highest title, ties by legal name ignoring case, and each person's rows together in title
 order. The logic is copied from ``Guild._staff_default_order`` on purpose: a migration may not call
-model methods that can change later. The reverse writes nothing, since dropping the column on the
-way back removes the values (the ticket asks for a no-op reverse).
+model methods that can change later. The reverse puts every row back on position 0, the column's
+default, so a rollback leaves the order to the #1529 fallback before the column itself is dropped.
 """
 
 from django.db import migrations, models
@@ -44,9 +44,13 @@ def backfill_positions(apps, schema_editor):
     GuildStaffMembership.objects.bulk_update(changed, ["position"])
 
 
+def clear_positions(apps, schema_editor):
+    apps.get_model("membership", "GuildStaffMembership").objects.update(position=0)
+
+
 class Migration(migrations.Migration):
     dependencies = [
-        ("membership", "0308_move_equipment_credit_to_billing"),
+        ("membership", "0309_cubbyrental_stripe_account"),
     ]
 
     operations = [
@@ -58,5 +62,5 @@ class Migration(migrations.Migration):
                 help_text="Where this row sits on the guild page's Guild Staff card, set by drag or arrow on Guild Settings > Staff (#1535). A new row lands last.",
             ),
         ),
-        migrations.RunPython(backfill_positions, migrations.RunPython.noop),
+        migrations.RunPython(backfill_positions, clear_positions),
     ]

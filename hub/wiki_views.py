@@ -17,7 +17,7 @@ safety gate. Two seams still belong to spec B and stay lazily imported until it 
 
 from __future__ import annotations
 
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 from django.conf import settings
 from django.contrib import messages
@@ -83,6 +83,7 @@ from membership.permissions import (
     can_moderate_wiki_page,
     can_moderate_wiki_scope,
     can_verify_wiki_page,
+    can_view_guild,
     editable_meeting_scopes,
     editable_wiki_scopes,
     is_effective_staff,
@@ -90,8 +91,11 @@ from membership.permissions import (
     moderatable_wiki_scopes,
     visible_wiki_pages,
 )
-from membership.wiki_guild import WANTED_CARD_LIMIT, guild_wiki_tab_context
+from membership.wiki_guild import SPACE_WIDE_SLUG, WANTED_CARD_LIMIT, guild_wiki_tab_context, landing_count_line
 from membership.wiki_starters import STARTERS
+
+if TYPE_CHECKING:
+    from membership.models import WikiPageQuerySet
 
 # How many rows one search group shows before the pager takes over.
 _SEARCH_PAGE_SIZE = 20
@@ -240,7 +244,7 @@ def hub_wiki_home(request: HttpRequest) -> HttpResponse:
         kind = ""
     guild_slug = request.GET.get("guild", "").strip()
     guild = Guild.objects.filter(slug=guild_slug).first() if guild_slug else None
-    space_wide_only = guild_slug == "space-wide"
+    space_wide_only = guild_slug == SPACE_WIDE_SLUG
 
     filtered = visible.filtered(guild=guild, kind=kind)
     if space_wide_only:
@@ -316,6 +320,39 @@ def hub_wiki_home(request: HttpRequest) -> HttpResponse:
     return render(request, "hub/wiki_home.html", context)
 
 
+@login_required
+def hub_wiki_guild(request: HttpRequest, slug: str) -> HttpResponse:
+    """``/wiki/g/<slug>/`` — one guild's wiki inside the wiki (#1531 part 1).
+
+    The guild page's Wiki tab under a wiki header: the same partial on the same context
+    ``guild_wiki_tab_block`` builds for the tab, so the two can never disagree about what a
+    guild's wiki holds. ``space-wide`` is the pages with no guild. A guild the request may
+    see no page of still renders, as an empty landing, because ``visible_wiki_pages`` is
+    the filter and a 404 would say the guild does not exist. A hidden guild is the guild
+    page's rule (``can_view_guild``: admins and its own lead and staff), a 404 to everyone
+    else, as ``guild_detail`` answers it. Never gated on the wiki switch, which is cosmetic
+    (#405).
+    """
+    guild: Guild | None = None
+    if slug != SPACE_WIDE_SLUG:
+        # The lead comes along for the header's one sentence about them.
+        guild = Guild.objects.select_related("guild_lead").filter(slug=slug).first()
+        if guild is None or not can_view_guild(request, guild):
+            return _not_found(request)
+    context = _get_hub_context(request)
+    context.update(guild_wiki_tab_block(request, guild))
+    context.update(
+        {
+            "landing_count_line": landing_count_line(guild, context["wiki_tab_page_count"]),
+            # Gated as the home gates its + New Page: writing takes an active membership.
+            "can_write": _active_member(request) is not None,
+            # The tab's "Browse the ... Wiki" link points here, so on the landing it is left out.
+            "wiki_tab_landing_url": "",
+        }
+    )
+    return render(request, "hub/wiki_guild.html", context)
+
+
 def _search_result_rows(pages: Any, q: str) -> list[dict[str, Any]]:
     """Wrap each result in the card partial's ``{page, snippet}`` shape.
 
@@ -346,15 +383,10 @@ def hub_wiki_search(request: HttpRequest) -> HttpResponse:
     source = request.GET.get("source", "")
     if source not in ("wiki", "help", "policies"):
         source = ""
-    scope_all = request.GET.get("scope") == "all"
-    guild_slug = "" if scope_all else request.GET.get("guild", "").strip()
-    guild = Guild.objects.filter(slug=guild_slug).first() if guild_slug else None
+    scope = _search_scope(request)
+    guild_slug, guild, space_wide_only = scope.slug, scope.guild, scope.space_wide
 
-    base = visible_wiki_pages(request).filtered(guild=guild, kind=kind, stale=stale)
-    if guild_slug and guild is None:
-        # An unknown slug narrows to nothing and says so, rather than silently widening
-        # the search to the whole wiki and pretending the filter was honored.
-        base = base.none()
+    base = scope.narrow(visible_wiki_pages(request).filtered(guild=guild, kind=kind, stale=stale))
     wiki_results = base.search(q) if q else base.order_by("-updated_at")
     # Spec B's failed-search log hooks in HERE, and only when q is non-empty: a browse
     # that matches nothing is not a failed search and must not pollute B's panel. The
@@ -426,7 +458,7 @@ def hub_wiki_search(request: HttpRequest) -> HttpResponse:
             "kind_choices": WikiPage.Kind.choices,
             "available_sources": available_sources,
             "show_source_chips": len(available_sources) > 1,
-            "result_count_line": _result_count_line(q, total, guild, stale),
+            "result_count_line": _result_count_line(q, total, guild, stale, space_wide=space_wide_only),
             "is_filtered": bool(kind or guild_slug or stale or source),
             "has_results": bool(groups),
             # Only built on the zero-result branch, so the normal search path pays nothing
@@ -435,6 +467,39 @@ def hub_wiki_search(request: HttpRequest) -> HttpResponse:
         }
     )
     return render(request, "hub/wiki_search.html", context)
+
+
+class _SearchScope(NamedTuple):
+    """The search's scope from ``?guild=`` and ``?scope=all``: the slug as sent, its guild, and
+    whether it is the space wide scope (``guild=space-wide``, #1531)."""
+
+    slug: str
+    guild: Guild | None
+    space_wide: bool
+
+    def narrow(self, pages: WikiPageQuerySet) -> WikiPageQuerySet:
+        """Apply the scope ``filtered(guild=)`` cannot express: the pages with no guild, or none.
+
+        An unknown slug narrows to nothing and says so, rather than silently widening the
+        search to the whole wiki and pretending the filter was honored.
+        """
+        if self.space_wide:
+            return pages.space_wide()
+        if self.slug and self.guild is None:
+            return pages.none()
+        return pages
+
+
+def _search_scope(request: HttpRequest) -> _SearchScope:
+    """``scope=all`` (the tab's Everything chip) drops the guild; ``guild=space-wide`` is the scope
+    with no guild, which the space wide landing's search row and See all links send, as the home's
+    chip always has; any other slug resolves to its guild, or to None with the slug kept."""
+    if request.GET.get("scope") == "all":
+        return _SearchScope("", None, False)
+    guild_slug = request.GET.get("guild", "").strip()
+    if guild_slug == SPACE_WIDE_SLUG:
+        return _SearchScope(guild_slug, None, True)
+    return _SearchScope(guild_slug, Guild.objects.filter(slug=guild_slug).first() if guild_slug else None, False)
 
 
 def _wiki_discord_ask(guild: Guild | None) -> dict[str, str]:
@@ -478,7 +543,7 @@ def _search_preserved_fields(kind: str, guild_slug: str, stale: bool, source: st
     return fields
 
 
-def _result_count_line(q: str, total: int, guild: Guild | None, stale: bool) -> str:
+def _result_count_line(q: str, total: int, guild: Guild | None, stale: bool, *, space_wide: bool = False) -> str:
     """The one plain sentence above the results, for a search and for a browse alike."""
     if q:
         return f'{total} {"page" if total == 1 else "pages"} match "{q}".'
@@ -486,6 +551,8 @@ def _result_count_line(q: str, total: int, guild: Guild | None, stale: bool) -> 
         return f"{total} {'page' if total == 1 else 'pages'} are waiting to be checked."
     if guild is not None:
         return f"{total} {'page' if total == 1 else 'pages'} in {guild.name}."
+    if space_wide:
+        return f"{total} {'page' if total == 1 else 'pages'} about the whole space."
     return "Everything in the wiki, newest first."
 
 
@@ -2621,13 +2688,14 @@ _WANTED_REQUEST_TEMPLATES: dict[str, str] = {
 }
 
 
-def guild_wiki_tab_block(request: HttpRequest, guild: Guild) -> dict[str, Any]:
+def guild_wiki_tab_block(request: HttpRequest, guild: Guild | None) -> dict[str, Any]:
     """The guild page's whole Wiki-tab context: the data, plus the wanted rows' controls.
 
     ``guild_wiki_tab_context`` assembles the data in ``membership`` where it belongs; the
     wanted rows pick up their per-row controls here, because those need a form and a form
     is a view-layer object. ``guild_detail`` calls this inside its ``wiki_tab_enabled``
-    guard and nowhere else, so a wiki that is off or raising cannot take a guild page down.
+    guard, so a wiki that is off or raising cannot take a guild page down, and
+    ``hub_wiki_guild`` calls it for the landing (#1531), with ``None`` for the space wide one.
     """
     context = guild_wiki_tab_context(request, guild)
     can_manage = context["wiki_tab_can_verify"]

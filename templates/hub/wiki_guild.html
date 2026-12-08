@@ -1,0 +1,39 @@
+{% extends "hub/base.html" %}
+{% load static %}
+{% block body_class %}pl-wp-screen{% endblock %}
+{% block title %}{% if wiki_tab_guild %}{{ wiki_tab_guild.name }}{% else %}{{ brand_name }}{% endif %} Wiki{% endblock %}
+
+{% block content %}
+{% comment %}
+One guild's wiki inside the wiki (#1531 part 1): /wiki/g/<slug>/, and /wiki/g/space-wide/ for
+the pages with no guild. A wiki header (breadcrumb, the guild's colour logo or the brand mark,
+"<Guild> Wiki", the count line with the lead and a Guild Page link, + New Page with the guild
+prefilled) over the SAME partial the guild page's Wiki tab renders, on the context
+guild_wiki_tab_block builds for both, so the tab and the landing can never disagree.
+
+The logo follows the sidebar's rule: guild.logo_prefix names a file in static/img/guild_logos/,
+and a guild with no prefix shows no image rather than a broken one.
+{% endcomment %}
+<nav class="pl-wp-breadcrumbs" aria-label="Breadcrumb"><a href="{% url 'hub_wiki_home' %}">Wiki</a> / {{ wiki_tab_scope_label }}</nav>
+
+<div class="pl-wp-guildhead">
+    <div class="pl-wp-guildhead__id">
+        {% if wiki_tab_guild %}
+        {% if wiki_tab_guild.logo_prefix %}<img class="pl-wp-guildhead__logo" src="{% static 'img/guild_logos/'|add:wiki_tab_guild.logo_prefix|add:'_color.svg' %}" width="52" height="52" alt="">{% endif %}
+        {% else %}
+        <img class="pl-wp-guildhead__logo" src="{% if brand_logo_url %}{{ brand_logo_url }}{% else %}{% static 'img/favicon.png' %}{% endif %}" width="52" height="52" alt="">
+        {% endif %}
+        <div>
+            <h1 class="hub-page-title pl-wp-guildhead__title">{% if wiki_tab_guild %}{{ wiki_tab_guild.name }}{% else %}{{ brand_name }}{% endif %} Wiki</h1>
+            <p class="hub-text-muted pl-wp-guildhead__sub">{{ landing_count_line }}{% if wiki_tab_guild %} <a href="{% url 'hub_guild_detail' wiki_tab_guild.slug %}">Guild Page &rarr;</a>{% endif %}</p>
+        </div>
+    </div>
+    {% if can_write %}
+    <span class="pl-wp-guildhead__actions">
+        <a href="{{ wiki_tab_new_url }}" class="pl-btn pl-btn--primary">+ New Page</a>
+    </span>
+    {% endif %}
+</div>
+
+{% include "hub/partials/_guild_wiki_tab.html" %}
+{% endblock %}

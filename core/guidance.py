@@ -551,6 +551,7 @@ _GUIDANCE_LIST = (
         (
             "Open your guild's page and press the Wiki tab for the guild's own pages.",
             "Press Edit on a page to write. Print, History and the guild tools are in its More menu.",
+            "Press Browse the Guild Wiki to open the guild's wiki as a page of its own, with its own search.",
         ),
     ),
     _guild_tab(

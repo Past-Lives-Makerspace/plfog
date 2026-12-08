@@ -20,10 +20,10 @@ from django.core import mail
 from django.test import Client
 
 from billing import views as billing_views
-from billing.models import BillingSettings
+from billing.models import BillingSettings, StripeFeeRecord
 from membership import webhook_handlers
 from membership.models import CubbyPayment, CubbyRental, Member
-from tests.billing.factories import TabFactory
+from tests.billing.factories import StripeAccountFactory, TabFactory
 from tests.membership.factories import (
     CubbyFactory,
     GuildFactory,
@@ -220,3 +220,126 @@ def describe_a_signed_delivery():
 
         assert response.status_code == 200
         assert CubbyPayment.objects.get().rental == hold
+
+
+# ── A guild's own Stripe account (#1533) ──────────────────────────────────────
+
+
+def describe_a_guild_accounts_delivery():
+    """An event a guild's own account signed reaches the cubby handlers with that account, and nothing else."""
+
+    _GUILD_SECRET = "whsec_guild_1533"
+
+    def _signed(secret: str, payload: bytes) -> str:
+        timestamp = int(time.time())
+        signature = hmac.new(secret.encode(), f"{timestamp}.".encode() + payload, hashlib.sha256).hexdigest()
+        return f"t={timestamp},v1={signature}"
+
+    def _platform() -> None:
+        settings = BillingSettings.load()
+        settings.test_mode = False
+        settings.connect_platform_secret_key = "sk_live_cubby"
+        settings.connect_platform_webhook_secret = _WEBHOOK_SECRET
+        settings.save()
+
+    def _linked_rental() -> CubbyRental:
+        """An Active rental on the guild's own account whose subscription carries no plfog metadata (linked)."""
+        guild = GuildFactory(show_cubbies_tab=True)
+        row = StripeAccountFactory(guild=guild, webhook_secret=_GUILD_SECRET)
+        cubby = CubbyFactory(unit=ShelfUnitFactory(guild=guild, name="Glaze Wall"), label="G3")
+        return CubbyRental.objects.create(
+            cubby=cubby,
+            member=_member(),
+            amount_cents=2200,
+            status=Status.ACTIVE,
+            start_date="2026-10-01",
+            stripe_customer_id="cus_guild",
+            stripe_subscription_id="sub_linked",
+            stripe_account=row,
+        )
+
+    def _post(client: Client, secret: str, event_type: str, obj: dict[str, Any]) -> Any:
+        payload = json.dumps(
+            {"id": "evt_1533", "object": "event", "type": event_type, "data": {"object": obj}}
+        ).encode()
+        return client.post(
+            "/billing/webhooks/stripe/",
+            data=payload,
+            content_type="application/json",
+            HTTP_STRIPE_SIGNATURE=_signed(secret, payload),
+        )
+
+    def it_handles_the_cubby_events_and_only_those():
+        handlers = billing_views._GUILD_ACCOUNT_HANDLERS
+        assert set(handlers) == {
+            "checkout.session.completed",
+            "checkout.session.expired",
+            "invoice.paid",
+            "invoice.payment_failed",
+            "customer.subscription.updated",
+            "customer.subscription.deleted",
+        }
+        assert handlers["invoice.paid"] is webhook_handlers.handle_cubby_invoice_paid
+        assert handlers["checkout.session.expired"] is webhook_handlers.handle_cubby_checkout_expired
+
+    @patch("billing.views.stripe_fees.note_event")
+    @patch("billing.stripe_utils.retrieve_subscription")
+    def it_mirrors_a_linked_subscription_through_the_guilds_secret(mock_sub, mock_note, client: Client):
+        _platform()
+        rental = _linked_rental()
+        account = rental.stripe_account.account()
+        mock_sub.return_value = {**_snapshot(rental, status="past_due"), "id": "sub_linked", "metadata": {}}
+
+        response = _post(client, _GUILD_SECRET, "customer.subscription.updated", {"id": "sub_linked", "metadata": {}})
+
+        assert response.status_code == 200
+        rental.refresh_from_db()
+        assert rental.status == Status.PAST_DUE
+        mock_sub.assert_called_once_with(subscription_id="sub_linked", account=account)
+        mock_note.assert_not_called()
+
+    @patch("billing.stripe_utils.invoice_payment_intent", return_value="pi_guild")
+    @patch("billing.stripe_utils.retrieve_subscription")
+    def it_records_a_linked_invoice_with_no_payee_and_no_fee_record(mock_sub, mock_pi, client: Client):
+        _platform()
+        rental = _linked_rental()
+        mock_sub.return_value = {**_snapshot(rental), "id": "sub_linked", "metadata": {}}
+        invoice = _invoice(rental)
+        invoice["parent"]["subscription_details"] = {"subscription": "sub_linked", "metadata": {}}
+
+        assert _post(client, _GUILD_SECRET, "invoice.paid", invoice).status_code == 200
+
+        payment = CubbyPayment.objects.get()
+        assert (payment.rental, payment.payee, payment.stripe_payment_intent_id) == (rental, None, "pi_guild")
+        assert not StripeFeeRecord.objects.exists()
+        mock_pi.assert_called_once_with(invoice_id=invoice["id"], account=rental.stripe_account.account())
+
+    @patch("billing.views.stripe_fees.note_event")
+    @patch("billing.stripe_utils.retrieve_subscription")
+    def it_acknowledges_and_ignores_anything_else_from_a_guild_account(mock_sub, mock_note, client: Client):
+        _platform()
+        _linked_rental()
+        response = _post(client, _GUILD_SECRET, "payment_intent.succeeded", {"id": "pi_dues", "amount": 5000})
+        assert response.status_code == 200
+        mock_note.assert_not_called()
+        mock_sub.assert_not_called()
+        # A subscription of the guild's that is not a cubby's (dues) is a cubby event type, yet still ignored.
+        response = _post(client, _GUILD_SECRET, "customer.subscription.updated", {"id": "sub_dues", "metadata": {}})
+        assert response.status_code == 200
+        mock_sub.assert_not_called()
+
+    def it_answers_400_to_an_event_no_secret_verifies(client: Client):
+        _platform()
+        _linked_rental()
+        response = _post(
+            client, "whsec_stranger", "customer.subscription.updated", {"id": "sub_linked", "metadata": {}}
+        )
+        assert response.status_code == 400
+
+    @patch("billing.stripe_utils.retrieve_subscription", side_effect=RuntimeError("stripe down"))
+    def it_answers_500_when_the_handler_fails_so_stripe_retries(mock_sub, client: Client):
+        _platform()
+        rental = _linked_rental()
+        response = _post(client, _GUILD_SECRET, "customer.subscription.updated", {"id": "sub_linked", "metadata": {}})
+        assert response.status_code == 500
+        assert CubbyRental.objects.get(pk=rental.pk).status == Status.ACTIVE

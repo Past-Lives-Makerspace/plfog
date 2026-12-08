@@ -21,6 +21,12 @@ monthly Stripe subscription at the amount the member chose:
   live rental today with no refund, cancelling a subscription now under the rental's row lock, so
   the ``customer.subscription.deleted`` that follows finds it Ended and adds nothing. A member's
   own Cancel Rental on an assigned rental ends it today the same way.
+* **Which Stripe account (#1533).** A rental's subscription lives on Past Lives' account or on the
+  guild's own (``CubbyRental.stripe_account``), fixed when the rental is made, and every Stripe
+  call here goes to that account (:func:`_account_of`). A webhook arrives with the account that
+  verified it, and :func:`rental_pk_for` finds the rental by subscription id first, then by the
+  Checkout's metadata, so a subscription a guild linked (no plfog metadata) mirrors like any other.
+  A payment on a guild's account freezes no payee: Past Lives takes no share of it.
 
 Every change that frees a cubby (a rental ending however it ends, a hold deleted) calls
 :func:`membership.cubby_waitlist.open_for_waitlist` inside it, so the member first in that guild's
@@ -57,6 +63,8 @@ from membership.models import (
 
 if TYPE_CHECKING:
     from django.db.models import QuerySet
+
+    from billing.stripe_utils import Account
 
 logger = logging.getLogger(__name__)
 
@@ -173,10 +181,54 @@ def _locked_rental(**lookup: Any) -> CubbyRental | None:
     """The rental row under ``select_for_update`` (its own row only), or None."""
     return (
         CubbyRental.objects.select_for_update(of=("self",))
-        .select_related("cubby__unit__guild", "member__user")
+        .select_related("cubby__unit__guild", "member__user", "stripe_account")
         .filter(**lookup)
         .first()
     )
+
+
+def _account_of(rental: CubbyRental) -> Account | None:
+    """The Stripe account the rental's objects live on: its guild's own (#1533), or None for Past Lives'."""
+    row = rental.stripe_account
+    if row is None:
+        return None
+    return row.account()
+
+
+def _known_rental_pk(subscription_id: str) -> int | None:
+    """The pk of the rental ``subscription_id`` bills, once a mirror has written the id onto it."""
+    return CubbyRental.objects.filter(stripe_subscription_id=subscription_id).values_list("pk", flat=True).first()
+
+
+def rental_pk_for(subscription_id: str, metadata: dict[str, Any] | None) -> int | None:
+    """Which rental a subscription is about, or None for one that is not a cubby's.
+
+    The row that holds its id comes first; else the one its Checkout named (``kind=cubby_rental``
+    and ``rental_pk``, stamped by :func:`start_rental`). A subscription a guild linked to a cubby
+    (#1533) carries no plfog metadata, so its rental is found by id alone.
+    """
+    known = _known_rental_pk(subscription_id)
+    if known is not None:
+        return known
+    if (metadata or {}).get("kind") != CHECKOUT_KIND:
+        return None
+    return int((metadata or {})["rental_pk"])
+
+
+def _ensure_same_account(rental: CubbyRental, account: Account | None) -> None:
+    """Refuse to mirror a subscription onto a rental on another Stripe account (#1533).
+
+    Stripe ids are an account's own, so an event one account's secret verified can only be about
+    a rental on that account; anything else is a crossed wire, and the webhook answers 500.
+
+    Raises:
+        ValueError: The event's account and the rental's differ.
+    """
+    expected = account.stripe_account_pk if account is not None else None
+    if rental.stripe_account_id != expected:
+        raise ValueError(
+            f"Cubby rental {rental.pk} lives on Stripe account {rental.stripe_account_id}, not {expected}."
+        )
 
 
 def unavailable_reason(cubby: Cubby) -> str:
@@ -279,7 +331,7 @@ def _hold(
         reason = unavailable_reason(locked)
         if reason:
             raise CubbyUnavailableError(reason)
-        live = CubbyRental.objects.live().filter(cubby=locked).first()
+        live = CubbyRental.objects.live().select_related("stripe_account").filter(cubby=locked).first()
         if live is not None:
             if live.member_id != member.pk:
                 raise CubbyTakenError(f"Someone just rented {locked.label}. Pick another open cubby.")
@@ -313,13 +365,14 @@ def _resume_or_settle(hold: CubbyRental, amount_cents: int) -> str:
             raise CubbyTakenError(BEING_PAID_FOR.format(label=hold.cubby.label))
         _delete_hold(hold, expire_session=False, reopens=False)
         return ""
+    account = _account_of(hold)
     try:
-        session = stripe_utils.retrieve_checkout_session(session_id=hold.stripe_checkout_session_id)
+        session = stripe_utils.retrieve_checkout_session(session_id=hold.stripe_checkout_session_id, account=account)
     except stripe_utils.CheckoutSessionNotFound:
         _delete_hold(hold, expire_session=False, reopens=False)
         return ""
     if session["status"] == "complete" and session["subscription"]:
-        settle_subscription(session["subscription"])
+        settle_subscription(session["subscription"], account=account)
         raise CubbyUnavailableError(f"{hold.cubby.label} is already yours.")
     if session["status"] == "open" and session["url"] and hold.amount_cents == amount_cents:
         return str(session["url"])
@@ -348,7 +401,7 @@ def _expire_session_best_effort(rental: CubbyRental) -> None:
     if not rental.stripe_checkout_session_id:
         return
     try:
-        stripe_utils.expire_checkout_session(session_id=rental.stripe_checkout_session_id)
+        stripe_utils.expire_checkout_session(session_id=rental.stripe_checkout_session_id, account=_account_of(rental))
     except Exception:
         logger.info("Could not expire Checkout session for cubby hold %s (best effort).", rental.pk)
 
@@ -356,13 +409,15 @@ def _expire_session_best_effort(rental: CubbyRental) -> None:
 # ── Settling a subscription: the one mirror ──────────────────────────────────
 
 
-def settle_subscription(subscription_id: str) -> str:
+def settle_subscription(subscription_id: str, account: Account | None = None) -> str:
     """Read the subscription from Stripe and make its rental match it. Safe to call any number of times.
 
     Every road that learns something about a subscription ends here: the Checkout webhooks and
     pages, ``invoice.*``, ``customer.subscription.*`` and the sweep. A subscription that is still
     billing keeps its card on the customer, not on itself, so a card fixed in the Billing Portal
     pays the next charge (:func:`billing.stripe_utils.move_subscription_card_to_customer`).
+    ``account`` is where the subscription lives (#1533): the account a webhook was verified with,
+    or the rental's own; its rental must be on the same account.
 
     Returns:
         ``"settled"`` (mirrored onto its rental), ``"recovered"`` (its hold was gone and the cubby
@@ -371,22 +426,22 @@ def settle_subscription(subscription_id: str) -> str:
     """
     from billing import stripe_utils
 
-    snapshot = stripe_utils.retrieve_subscription(subscription_id=subscription_id)
-    metadata = snapshot["metadata"]
-    if metadata.get("kind") != CHECKOUT_KIND:
+    snapshot = stripe_utils.retrieve_subscription(subscription_id=subscription_id, account=account)
+    rental_pk = rental_pk_for(subscription_id, snapshot["metadata"])
+    if rental_pk is None:
         return "ignored"
     if snapshot["default_payment_method"] and snapshot["status"] not in _STRIPE_ENDED:
         stripe_utils.move_subscription_card_to_customer(
             customer_id=snapshot["customer"],
             subscription_id=snapshot["id"],
             payment_method_id=snapshot["default_payment_method"],
+            account=account,
         )
-    rental_pk = int(metadata["rental_pk"])
     if not CubbyRental.objects.filter(pk=rental_pk).exists():
-        outcome = _recover_lost_hold(snapshot, rental_pk)
+        outcome = _recover_lost_hold(snapshot, rental_pk, account)
         if outcome != "exists":
             return outcome
-    return _mirror(snapshot, rental_pk)
+    return _mirror(snapshot, rental_pk, account)
 
 
 def _apply_snapshot(rental: CubbyRental, snapshot: dict[str, Any]) -> None:
@@ -401,13 +456,14 @@ def _apply_snapshot(rental: CubbyRental, snapshot: dict[str, Any]) -> None:
     rental.current_period_end = datetime.fromtimestamp(snapshot["current_period_end"], tz=UTC)
 
 
-def _mirror(snapshot: dict[str, Any], rental_pk: int) -> str:
+def _mirror(snapshot: dict[str, Any], rental_pk: int, account: Account | None) -> str:
     """Mirror ``snapshot`` onto rental ``rental_pk`` under its row lock, then notify and clean up."""
     status = _STATUS_FOR[snapshot["status"]]
     became_active = ended = refund = False
     with transaction.atomic():
         rental = _locked_rental(pk=rental_pk)
         assert rental is not None  # checked or recreated by settle_subscription; rentals are never deleted once paid
+        _ensure_same_account(rental, account)
         if rental.status == Status.ENDED:
             # Final. One that never started is a cubby the member did not get: whatever Stripe says
             # now (an earlier attempt may already have cancelled it), its payment goes back.
@@ -430,10 +486,10 @@ def _mirror(snapshot: dict[str, Any], rental_pk: int) -> str:
                 rental.status = status
             rental.save()
     if refund:
-        return "refunded" if _refund_first_payment(rental, snapshot) else "settled"
+        return "refunded" if _refund_first_payment(rental, snapshot, account) else "settled"
     if snapshot["status"] == "unpaid":
         # Stripe gave up on the card: the rental ends now, and customer.subscription.deleted frees the cubby.
-        _cancel_subscription(snapshot["id"])
+        _cancel_subscription(snapshot["id"], account=account)
     if became_active:
         notify_rented(rental)
         notify_staff_rental_started(rental)
@@ -443,12 +499,12 @@ def _mirror(snapshot: dict[str, Any], rental_pk: int) -> str:
     return "settled"
 
 
-def _recover_lost_hold(snapshot: dict[str, Any], rental_pk: int) -> str:
+def _recover_lost_hold(snapshot: dict[str, Any], rental_pk: int, account: Account | None) -> str:
     """A paid subscription whose hold is gone: the cubby is the member's if still free, else refund.
 
-    The rental is made again under its old pk, so every later invoice and webhook finds it. When
-    the cubby is archived, out of service or held by someone else, it is made Ended and the
-    subscription is cancelled and its first payment refunded.
+    The rental is made again under its old pk, on the account the subscription lives on, so every
+    later invoice and webhook finds it. When the cubby is archived, out of service or held by
+    someone else, it is made Ended and the subscription is cancelled and its first payment refunded.
 
     Returns ``"exists"`` when a concurrent call already made it, else ``"recovered"``, ``"refunded"``
     or ``"settled"`` (not free, and nothing paid to refund yet).
@@ -464,7 +520,12 @@ def _recover_lost_hold(snapshot: dict[str, Any], rental_pk: int) -> str:
         taken = CubbyRental.objects.live().filter(cubby=locked).exists()
         closed = locked.is_archived or locked.unit.is_archived or locked.out_of_service
         free = not taken and not closed and member.deleted_at is None
-        rental = CubbyRental(pk=rental_pk, cubby=locked, member=member)
+        rental = CubbyRental(
+            pk=rental_pk,
+            cubby=locked,
+            member=member,
+            stripe_account_id=account.stripe_account_pk if account is not None else None,
+        )
         _apply_snapshot(rental, snapshot)
         if free:
             # Made as a hold again and mirrored like any other below, which activates it and tells the member.
@@ -479,12 +540,14 @@ def _recover_lost_hold(snapshot: dict[str, Any], rental_pk: int) -> str:
         "free" if free else "not free",
     )
     if free:
-        _mirror(snapshot, rental_pk)
+        _mirror(snapshot, rental_pk, account)
         return "recovered"
-    return "refunded" if _refund_first_payment(rental, snapshot) else "settled"
+    return "refunded" if _refund_first_payment(rental, snapshot, account) else "settled"
 
 
-def _cancel_subscription(subscription_id: str, *, idempotency_key: str | None = None) -> None:
+def _cancel_subscription(
+    subscription_id: str, *, account: Account | None = None, idempotency_key: str | None = None
+) -> None:
     """Cancel now, quietly when a concurrent webhook or an earlier attempt already did.
 
     Stripe refuses to cancel a canceled subscription; that refusal is checked against the
@@ -496,15 +559,18 @@ def _cancel_subscription(subscription_id: str, *, idempotency_key: str | None = 
 
     try:
         if idempotency_key is None:
-            stripe_utils.cancel_subscription(subscription_id=subscription_id)
+            stripe_utils.cancel_subscription(subscription_id=subscription_id, account=account)
         else:
-            stripe_utils.cancel_subscription(subscription_id=subscription_id, idempotency_key=idempotency_key)
+            stripe_utils.cancel_subscription(
+                subscription_id=subscription_id, idempotency_key=idempotency_key, account=account
+            )
     except stripe.InvalidRequestError:
-        if stripe_utils.retrieve_subscription(subscription_id=subscription_id)["status"] not in _STRIPE_ENDED:
+        snapshot = stripe_utils.retrieve_subscription(subscription_id=subscription_id, account=account)
+        if snapshot["status"] not in _STRIPE_ENDED:
             raise
 
 
-def _refund_first_payment(rental: CubbyRental, snapshot: dict[str, Any]) -> bool:
+def _refund_first_payment(rental: CubbyRental, snapshot: dict[str, Any], account: Account | None) -> bool:
     """Cancel the subscription and refund what it charged, for a cubby the member did not get.
 
     Decided by our own state (an Ended rental that never started, see :func:`_mirror`), never by
@@ -516,14 +582,14 @@ def _refund_first_payment(rental: CubbyRental, snapshot: dict[str, Any]) -> bool
         True when this call refunded a payment.
     """
     if snapshot["status"] not in _STRIPE_ENDED:
-        _cancel_subscription(snapshot["id"])
+        _cancel_subscription(snapshot["id"], account=account)
     invoice_id = snapshot["latest_invoice"]
     if not invoice_id:
         return False
-    return _refund_invoice(rental, invoice_id) is not None
+    return _refund_invoice(rental, invoice_id, account) is not None
 
 
-def _refund_invoice(rental: CubbyRental, invoice_id: str) -> CubbyPayment | None:
+def _refund_invoice(rental: CubbyRental, invoice_id: str, account: Account | None) -> CubbyPayment | None:
     """Refund ``invoice_id`` in full once, record it on its payment row (no payee) and tell the member.
 
     Returns the refunded payment row when this call refunded, else None: already refunded (the row
@@ -534,11 +600,13 @@ def _refund_invoice(rental: CubbyRental, invoice_id: str) -> CubbyPayment | None
 
     if CubbyPayment.objects.filter(stripe_invoice_id=invoice_id).exclude(stripe_refund_id="").exists():
         return None
-    payment_intent = stripe_utils.invoice_payment_intent(invoice_id=invoice_id)
+    payment_intent = stripe_utils.invoice_payment_intent(invoice_id=invoice_id, account=account)
     if not payment_intent:
         logger.info("Cubby rental %s: invoice %s is not paid yet; refunding it when it is.", rental.pk, invoice_id)
         return None
-    refund = stripe_utils.create_refund(payment_intent_id=payment_intent, idempotency_key=f"cubby-refund-{invoice_id}")
+    refund = stripe_utils.create_refund(
+        payment_intent_id=payment_intent, idempotency_key=f"cubby-refund-{invoice_id}", account=account
+    )
     payment, _created = CubbyPayment.objects.get_or_create(
         stripe_invoice_id=invoice_id,
         defaults={
@@ -571,28 +639,37 @@ def _timestamp(value: int | None) -> datetime | None:
     return datetime.fromtimestamp(value, tz=UTC) if value else None
 
 
-def record_invoice_paid(invoice: dict[str, Any]) -> CubbyPayment | None:
+def _invoice_rental_pk(invoice: dict[str, Any]) -> tuple[str, int | None]:
+    """The subscription id behind an invoice and the pk of the rental it bills (None for an invoice not a cubby's)."""
+    metadata, subscription_id = _invoice_subscription(invoice)
+    if not subscription_id:
+        return "", None
+    return subscription_id, rental_pk_for(subscription_id, metadata)
+
+
+def record_invoice_paid(invoice: dict[str, Any], account: Account | None = None) -> CubbyPayment | None:
     """Record a paid cubby invoice once and bring its rental up to date (``invoice.paid``).
 
     Settles the subscription first, which makes a Pending or Past Due rental Active (also when this
     arrives before ``checkout.session.completed``). The payment row is one per invoice; its payee is
-    the guild's cubby payee right now. An invoice of a cubby the member never got is refunded instead
-    and never owes a payee anything. Returns the payment, or None for an invoice not a cubby's. Raises
-    :class:`RefundNotReadyError` when a never-started rental's paid invoice has no payment yet, so the
-    webhook answers 500 and Stripe retries.
+    the guild's cubby payee right now, or nobody for a rental on the guild's own Stripe account
+    (#1533), of which Past Lives takes no share. An invoice of a cubby the member never got is
+    refunded instead and never owes a payee anything. Returns the payment, or None for an invoice
+    not a cubby's. Raises :class:`RefundNotReadyError` when a never-started rental's paid invoice
+    has no payment yet, so the webhook answers 500 and Stripe retries.
     """
     from billing import stripe_utils
 
-    metadata, subscription_id = _invoice_subscription(invoice)
-    if metadata.get("kind") != CHECKOUT_KIND or not subscription_id:
+    subscription_id, rental_pk = _invoice_rental_pk(invoice)
+    if rental_pk is None:
         return None
-    settle_subscription(subscription_id)
-    payment_intent = stripe_utils.invoice_payment_intent(invoice_id=invoice["id"])
+    settle_subscription(subscription_id, account=account)
+    payment_intent = stripe_utils.invoice_payment_intent(invoice_id=invoice["id"], account=account)
     lines = (invoice.get("lines") or {}).get("data") or [{}]
     period = lines[0].get("period") or {}
     paid_at = _timestamp((invoice.get("status_transitions") or {}).get("paid_at")) or timezone.now()
     with transaction.atomic():
-        rental = _locked_rental(pk=int(metadata["rental_pk"]))
+        rental = _locked_rental(pk=rental_pk)
         assert rental is not None  # settle_subscription made or kept it
         if not (rental.status == Status.ENDED and rental.start_date is None):
             # The unique invoice id is the guard: a re-delivery (or a racing one) fails the insert in its savepoint.
@@ -606,12 +683,12 @@ def record_invoice_paid(invoice: dict[str, Any]) -> CubbyPayment | None:
                         paid_at=paid_at,
                         period_start=_timestamp(period.get("start")),
                         period_end=_timestamp(period.get("end")),
-                        payee_id=rental.cubby.unit.guild.cubby_payee_id,
+                        payee_id=None if rental.on_guild_account else rental.cubby.unit.guild.cubby_payee_id,
                     )
             except IntegrityError:
                 return CubbyPayment.objects.get(stripe_invoice_id=invoice["id"])
     # A cubby the member never got: this money goes back, and no payee is ever owed a share of it.
-    _refund_invoice(rental, invoice["id"])
+    _refund_invoice(rental, invoice["id"], account)
     payment = CubbyPayment.objects.filter(stripe_invoice_id=invoice["id"]).first()
     if payment is None:
         # Paid, yet Stripe lists no payment for it yet: fail the delivery so Stripe sends it again.
@@ -619,18 +696,18 @@ def record_invoice_paid(invoice: dict[str, Any]) -> CubbyPayment | None:
     return payment
 
 
-def record_payment_failed(invoice: dict[str, Any]) -> None:
+def record_payment_failed(invoice: dict[str, Any], account: Account | None = None) -> None:
     """Mark the rental Past Due as Stripe has it, and tell the member once per invoice (``invoice.payment_failed``).
 
     The subscription is read again, so a failure delivered after a later payment changes nothing
     and tells nobody.
     """
-    metadata, subscription_id = _invoice_subscription(invoice)
-    if metadata.get("kind") != CHECKOUT_KIND or not subscription_id:
+    subscription_id, rental_pk = _invoice_rental_pk(invoice)
+    if rental_pk is None:
         return
-    settle_subscription(subscription_id)
+    settle_subscription(subscription_id, account=account)
     with transaction.atomic():
-        rental = _locked_rental(pk=int(metadata["rental_pk"]))
+        rental = _locked_rental(pk=rental_pk)
         assert rental is not None  # settle_subscription made or kept it
         if rental.status != Status.PAST_DUE or invoice.get("status") == "paid":
             return
@@ -676,6 +753,7 @@ def change_amount(rental: CubbyRental, amount_cents: int) -> CubbyRental:
         item_id=locked.stripe_subscription_item_id,
         product_id=locked.stripe_product_id,
         amount_cents=amount_cents,
+        account=_account_of(locked),
     )
     CubbyRental.objects.filter(pk=locked.pk).update(amount_cents=amount_cents)
     locked.amount_cents = amount_cents
@@ -701,7 +779,7 @@ def set_cancelling(rental: CubbyRental, *, cancel: bool) -> CubbyRental:
     with transaction.atomic():
         locked = _locked_billing_rental(rental)
     stripe_utils.set_subscription_cancel_at_period_end(
-        subscription_id=locked.stripe_subscription_id or "", cancel=cancel
+        subscription_id=locked.stripe_subscription_id or "", cancel=cancel, account=_account_of(locked)
     )
     CubbyRental.objects.filter(pk=locked.pk).update(cancel_at_period_end=cancel)
     locked.cancel_at_period_end = cancel
@@ -719,7 +797,9 @@ def portal_url(rental: CubbyRental) -> str:
     with transaction.atomic():
         locked = _locked_billing_rental(rental)
     return stripe_utils.create_payment_method_portal_session(
-        customer_id=locked.stripe_customer_id, return_url=_absolute_url(tab_url(locked.cubby.unit.guild))
+        customer_id=locked.stripe_customer_id,
+        return_url=_absolute_url(tab_url(locked.cubby.unit.guild)),
+        account=_account_of(locked),
     )
 
 
@@ -730,17 +810,20 @@ def finish_checkout(rental_pk: int) -> str:
     """What the Checkout return page shows: ``"active"``, ``"pending"`` (Stripe not done yet) or ``"gone"``."""
     from billing import stripe_utils
 
-    rental = CubbyRental.objects.filter(pk=rental_pk).first()
+    rental = CubbyRental.objects.select_related("stripe_account").filter(pk=rental_pk).first()
     if rental is None:
         return "gone"
     if rental.status == Status.PENDING_PAYMENT and rental.stripe_checkout_session_id:
+        account = _account_of(rental)
         try:
-            session = stripe_utils.retrieve_checkout_session(session_id=rental.stripe_checkout_session_id)
+            session = stripe_utils.retrieve_checkout_session(
+                session_id=rental.stripe_checkout_session_id, account=account
+            )
         except Exception:
             logger.exception("Checkout return: could not read the session for cubby hold %s.", rental.pk)
             return "pending"
         if session["status"] == "complete" and session["subscription"]:
-            settle_subscription(session["subscription"])
+            settle_subscription(session["subscription"], account=account)
         rental.refresh_from_db()
     if rental.status in (Status.ACTIVE, Status.PAST_DUE):
         return "active"
@@ -756,8 +839,9 @@ def release_hold_if_unpaid(rental: CubbyRental) -> str:
     if not rental.stripe_checkout_session_id:
         _delete_hold(rental, expire_session=False)
         return "released"
+    account = _account_of(rental)
     try:
-        session = stripe_utils.retrieve_checkout_session(session_id=rental.stripe_checkout_session_id)
+        session = stripe_utils.retrieve_checkout_session(session_id=rental.stripe_checkout_session_id, account=account)
     except stripe_utils.CheckoutSessionNotFound:
         _delete_hold(rental, expire_session=False)
         return "released"
@@ -765,7 +849,7 @@ def release_hold_if_unpaid(rental: CubbyRental) -> str:
         logger.exception("Could not verify the Checkout for cubby hold %s; keeping it.", rental.pk)
         return "unknown"
     if session["status"] == "complete" and session["subscription"]:
-        settle_subscription(session["subscription"])
+        settle_subscription(session["subscription"], account=account)
         return "paid"
     _delete_hold(rental, expire_session=session["status"] == "open")
     return "released"
@@ -781,7 +865,7 @@ def release_expired_hold(session: dict[str, Any]) -> None:
         _delete_hold(hold, expire_session=False)
 
 
-def complete_checkout(session: dict[str, Any]) -> str:
+def complete_checkout(session: dict[str, Any], account: Account | None = None) -> str:
     """``checkout.session.completed``: settle the subscription it started; "ignored" for another kind."""
     metadata = session.get("metadata") or {}
     if metadata.get("kind") != CHECKOUT_KIND:
@@ -790,7 +874,7 @@ def complete_checkout(session: dict[str, Any]) -> str:
     if not subscription:
         logger.error("Cubby Checkout %s completed with no subscription.", session.get("id"))
         return "ignored"
-    return settle_subscription(subscription if isinstance(subscription, str) else subscription["id"])
+    return settle_subscription(subscription if isinstance(subscription, str) else subscription["id"], account=account)
 
 
 def release_stale_holds(*, now: datetime | None = None) -> tuple[int, int]:
@@ -801,7 +885,8 @@ def release_stale_holds(*, now: datetime | None = None) -> tuple[int, int]:
     """
     cutoff = (now or timezone.now()) - CubbyRental.HOLD_SWEEP_AGE
     released = recovered = 0
-    for rental in CubbyRental.objects.filter(status=Status.PENDING_PAYMENT, created_at__lt=cutoff):
+    holds = CubbyRental.objects.filter(status=Status.PENDING_PAYMENT, created_at__lt=cutoff)
+    for rental in holds.select_related("stripe_account"):
         outcome = release_hold_if_unpaid(rental)
         if outcome == "released":
             released += 1
@@ -820,12 +905,13 @@ def end_for_deleted_account(member: Member) -> None:
     leave every cubby waitlist first, so the cubbies they free go to someone else (#980).
     """
     leave_everywhere(member)
-    for rental in CubbyRental.objects.live().filter(member=member).select_related("cubby__unit__guild", "member"):
+    rentals = CubbyRental.objects.live().filter(member=member)
+    for rental in rentals.select_related("cubby__unit__guild", "member", "stripe_account"):
         if rental.status == Status.PENDING_PAYMENT:
             _delete_hold(rental)
             continue
         if rental.stripe_subscription_id:
-            _cancel_subscription(rental.stripe_subscription_id)
+            _cancel_subscription(rental.stripe_subscription_id, account=_account_of(rental))
         # Guarded on a live status: the webhook for that cancel may have ended it already, and only
         # the change that ends it opens the cubby, so one opening tells one member (#980).
         ended = (
@@ -917,7 +1003,9 @@ def end_rental(rental: CubbyRental, *, reason: str = "") -> CubbyRental:
         if locked is None or locked.status not in (Status.ACTIVE, Status.PAST_DUE):
             raise CubbyRentalError("This rental isn't active any more.")
         if locked.stripe_subscription_id and not locked.is_assigned:
-            _cancel_subscription(locked.stripe_subscription_id, idempotency_key=f"cubby-end-{locked.pk}")
+            _cancel_subscription(
+                locked.stripe_subscription_id, account=_account_of(locked), idempotency_key=f"cubby-end-{locked.pk}"
+            )
         locked.status = Status.ENDED
         locked.end_date = timezone.localdate()
         locked.end_reason = reason.strip()
