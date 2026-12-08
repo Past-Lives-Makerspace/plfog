@@ -1000,27 +1000,12 @@ STRUCTURAL_EMAILS: list[GalleryEmail] = [
         context_builder="tour_guide_booked_context",
     ),
     GalleryEmail(
-        key="tour_visitor_requested",
-        name="Tour request sent (visitor)",
-        section="Guilds & Orientations",
-        renderer=Renderer.SHELL_TEMPLATE,
-        trigger_note=(
-            "Sent when a visitor books a tour of a guide who confirms first (#1166). No calendar invite yet: it comes with the confirmation once the guide presses Confirm."
-        ),
-        edit_pointer=_tpl("tours/emails", "visitor_requested"),
-        audience="The visitor who asked for the tour (by address).",
-        event_keys=frozenset({"tour.visitor_update"}),
-        text_template="tours/emails/visitor_requested.txt",
-        html_template="tours/emails/visitor_requested.html",
-        context_builder="tour_visitor_requested_context",
-    ),
-    GalleryEmail(
         key="tour_visitor_declined",
-        name="Tour request declined (visitor)",
+        name="Tour guide had to cancel (visitor)",
         section="Guilds & Orientations",
         renderer=Renderer.SHELL_TEMPLATE,
         trigger_note=(
-            "Sent when a Tour Guide or admin declines a visitor's tour request on the Upcoming tab (#1166), with their optional note. Its seats are free again."
+            "Sent when a Confirm First guide declines a booking on the Upcoming tab and no Confirm Automatically guide is free to take it (#1510), with their optional note and a calendar cancel. Its seats are free again. Names no guide."
         ),
         edit_pointer=_tpl("tours/emails", "visitor_declined"),
         audience="The visitor who asked for the tour (by address).",
@@ -1031,11 +1016,11 @@ STRUCTURAL_EMAILS: list[GalleryEmail] = [
     ),
     GalleryEmail(
         key="tour_visitor_lapsed",
-        name="Tour request lapsed (visitor)",
+        name="Tour cancelled, time not available (visitor)",
         section="Guilds & Orientations",
         renderer=Renderer.SHELL_TEMPLATE,
         trigger_note=(
-            "Sent by the hand off task queued for a request's confirm by time (the earlier of 48 hours after the request and 24 hours before the tour, #1409) when the guide never answered and no other guide was free then: the request is cancelled and its seats freed."
+            "Sent by the hand off task queued for a Confirm First booking's confirm by time (the earlier of 48 hours after it was made and 24 hours before the tour, #1409) when the guide never answered and no other guide was free then: it is cancelled, its seats freed, with a calendar cancel. Never calls it a request (#1510)."
         ),
         edit_pointer=_tpl("tours/emails", "visitor_lapsed"),
         audience="The visitor who asked for the tour (by address).",
@@ -1080,7 +1065,7 @@ STRUCTURAL_EMAILS: list[GalleryEmail] = [
         section="Guilds & Orientations",
         renderer=Renderer.SHELL_TEMPLATE,
         trigger_note=(
-            "Sent to the guide (with a bell) when a request of theirs reached its confirm by time unanswered and went to another guide free then (#1409). The visitor gets the booked email and the new guide New tour booked."
+            "Sent to the guide (with a bell) when a request of theirs reached its confirm by time unanswered and went to another guide free then (#1409). The visitor gets the new guide email with the updated invite, and the new guide New tour booked. A Decline's hand off (#1510) sends this guide nothing."
         ),
         edit_pointer=_tpl("tours/emails", "guide_changed"),
         audience="The guide who let the request lapse.",
@@ -1170,7 +1155,7 @@ STRUCTURAL_EMAILS: list[GalleryEmail] = [
         section="Guilds & Orientations",
         renderer=Renderer.SHELL_TEMPLATE,
         trigger_note=(
-            "Sent to the visitor when guides traded their tour and the new guide accepted (#1308). An FYI with the same time and their Reschedule and Cancel links; no calendar invite."
+            "Sent to the visitor when guides traded their tour and the new guide accepted (#1308), an FYI with no calendar invite; or when a Confirm First booking went to a free guide at its confirm by time (#1409, #1510), with the updated invite. The same time and their Reschedule and Cancel links."
         ),
         edit_pointer=_tpl("tours/emails", "visitor_new_guide"),
         audience="The visitor who booked the tour (by address).",

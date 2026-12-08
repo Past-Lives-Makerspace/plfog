@@ -36,6 +36,10 @@ class PieceQuerySet(models.QuerySet["Piece"]):
         """The pieces ``member`` is an artist on: the ones they made and the ones they were added to."""
         return self.filter(Q(created_by=member) | Q(artist_shares__member=member)).distinct()
 
+    def labels_for(self, member: Member, *, is_admin: bool) -> PieceQuerySet:
+        """The pieces whose Print Label ``member`` may open: their own, or any piece for an admin."""
+        return self.all() if is_admin else self.for_artist(member)
+
 
 class Piece(models.Model):
     """One item a member sells from a shelf by its QR code.
@@ -114,6 +118,36 @@ class Piece(models.Model):
         """The first photo. Reads ``photos`` through any prefetch, so a list costs no query per piece."""
         photos = list(self.photos.all())
         return photos[0] if photos else None
+
+    @property
+    def public_url(self) -> str:
+        """The address its QR label carries, on the public host the class QR uses: ``/p/<uuid>/``.
+
+        Printed labels live for years, so this never changes once printed; a host move goes
+        through ``PUBLIC_REDIRECT_HOSTS``. Built from the path alone: the page is part 3's.
+        """
+        from core.urls_util import book_absolute_url
+
+        return book_absolute_url(f"/p/{self.uuid}/")
+
+    def qr_svg(self) -> str:
+        """Inline, CSS-scalable SVG QR of :attr:`public_url`."""
+        from membership.qr import qr_svg
+
+        return qr_svg(self.public_url)
+
+    def qr_png_bytes(self) -> bytes:
+        """PNG bytes of the same QR, for printing from another program."""
+        from membership.qr import qr_png_bytes
+
+        return qr_png_bytes(self.public_url)
+
+    @property
+    def artist_names(self) -> list[str]:
+        """Every artist's name as signed out pages show it (``public_name``, never a legal name behind a
+        preferred one), the creator first: a label is read by anyone at the shelf. Reads through any
+        prefetch of ``artist_shares__member``."""
+        return [row.member.public_name for row in self.shares]
 
     def hide(self) -> None:
         """Take the piece off sale until an artist relists it."""

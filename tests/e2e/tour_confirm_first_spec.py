@@ -2,9 +2,10 @@
 
 The guide picks Confirm First on My Hours' Confirming Bookings card (#1408), which saves itself. Two visitors
 book on the website, so both wait as requests: the guide's email offers Confirm and Decline, and Upcoming shows each request with those
-buttons. Confirm books the first (the visitor gets the confirmation with its calendar invite);
-Decline, with a message, frees the second's seats and tells that visitor. On the tours host a
-visitor who books such a guide's tour lands on Request Sent with Cancel My Request alone. At a
+buttons. Confirm books the first and emails the visitor nothing, since they already hold it as booked
+(#1510); Decline, with a message and no other guide free, frees the second's seats and tells that
+visitor. On the tours host a visitor who books such a guide's tour lands on You're Booked with
+Reschedule and Cancel, naming no guide. At a
 phone's width nothing scrolls sideways. ``CAPTURE_1166_DIR=<dir>`` saves dark and light pictures at
 desktop (1100) and phone (390) widths of the card, Upcoming, the guide's email and the visitor's
 page, and the guidance shots at the standard frame. Run with ``pytest -m e2e`` on PostgreSQL.
@@ -133,7 +134,7 @@ def describe_confirm_first():
         _capture(page, "upcoming")
         _no_sideways_scroll(page)
 
-        # Confirm Sam: booked, and the visitor gets the confirmation with the calendar invite.
+        # Confirm Sam: booked; the visitor already holds it as booked with its invite, so hears nothing (#1510).
         mail.outbox = []
         page.locator(f'[data-tour-booking="{sam.pk}"] .pl-row-menu__trigger').click()
         with page.expect_navigation():
@@ -141,8 +142,7 @@ def describe_confirm_first():
         page.locator(".plt-msg", has_text="Sam Rivera's tour on").first.wait_for()
         sam.refresh_from_db()
         assert sam.status == TourBooking.Status.BOOKED
-        confirmed = next(m for m in mail.outbox if m.to == ["sam@example.com"])
-        assert "confirmed" in confirmed.subject and confirmed.attachments
+        assert [m for m in mail.outbox if m.to == ["sam@example.com"]] == []
 
         # Decline Lee with a message: the seats are free again and the visitor is told why.
         mail.outbox = []
@@ -150,19 +150,23 @@ def describe_confirm_first():
         page.locator(f'[data-tour-decline="{lee.pk}"]').click()
         dialog = page.get_by_role("dialog").filter(has_text="Decline This Request?")
         dialog.wait_for(state="visible")
+        expect(dialog).to_contain_text("They see it only if no other guide can take the tour.")
         dialog.locator(f"#tour-decline-{lee.pk}-note").fill("I am away that evening, sorry.")
         with page.expect_navigation():
             dialog.get_by_role("button", name="Decline", exact=True).click()
         page.locator(".plt-msg", has_text="Lee Park's request for").first.wait_for()
         lee.refresh_from_db()
         assert lee.status == TourBooking.Status.CANCELLED
-        assert any(m.to == ["lee@example.com"] and "I am away that evening" in m.body for m in mail.outbox)
+        assert any(
+            m.to == ["lee@example.com"] and "I am away that evening" in m.body and "had to cancel" in m.body
+            for m in mail.outbox
+        )
 
         if CAPTURE_DIR:
             page.set_content(_html(guide_email))
             _capture(page, "guide-email", drawer=False)
 
-    def it_tells_the_visitor_their_request_waits(live_server, page, settings):
+    def it_shows_the_visitor_a_booked_tour_naming_no_guide(live_server, page, settings):
         settings.TOURS_HOSTS = [urlparse(live_server.url).hostname]
         settings.TOURS_BASE_URL = live_server.url
         guide = _make_guide()
@@ -178,9 +182,11 @@ def describe_confirm_first():
         page.locator('input[name="phone"]').fill("503 555 0142")
         with page.expect_navigation():
             page.locator("[data-tour-form] button[type=submit]").click()
-        page.locator("[data-tour-requested]").wait_for()
-        assert page.locator("[data-tour-reschedule]").count() == 0
+        page.locator("[data-tour-confirmed]").wait_for()
+        assert page.locator("[data-tour-requested]").count() == 0
+        page.locator("[data-tour-reschedule]").wait_for()
         page.locator("[data-tour-cancel]").wait_for()
+        expect(page.locator(".pl-tourpub")).not_to_contain_text("Gina")
         assert TourBooking.objects.get().status == TourBooking.Status.PENDING
         _capture(page, "visitor-pending", drawer=False)
         _no_sideways_scroll(page, drawer=False)

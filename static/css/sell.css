@@ -179,3 +179,135 @@
         height: 48px;
     }
 }
+
+/* Print Label (templates/sell/piece_label.html, #1484 part 2). The tag is paper, so it stays light in
+   both themes and is sized in inches: on screen it shows at its printed size (narrower on a phone). */
+.pl-sell-label {
+    --pl-sell-label-ink: #111;
+    --pl-sell-label-muted: #444;
+    box-sizing: border-box;
+    width: 3.5in;
+    max-width: 100%;
+    min-height: 2in;
+    padding: 0.14in;
+    display: grid;
+    grid-template-columns: 1.2in minmax(0, 1fr);
+    grid-template-rows: 1fr auto;
+    column-gap: 0.14in;
+    row-gap: 0.08in;
+    background: #fff;
+    color: var(--pl-sell-label-ink);
+    border: 1px solid #b8bec6;
+    border-radius: 4px;
+    font-family: "Lato", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+.pl-sell-label__qr {
+    width: 1.2in;
+    height: 1.2in;
+    max-width: 100%;
+}
+
+.pl-sell-label__qr svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+
+.pl-sell-label__text {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.05in;
+}
+
+/* A long title or a long list of artists stops at three lines rather than pushing the small print off the tag. */
+.pl-sell-label__title,
+.pl-sell-label__artists {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+}
+
+.pl-sell-label__title {
+    font-size: 11pt;
+    font-weight: 700;
+    line-height: 1.2;
+}
+
+.pl-sell-label__price {
+    font-size: 14pt;
+    font-weight: 900;
+    line-height: 1.1;
+}
+
+.pl-sell-label__artists {
+    font-size: 8pt;
+    line-height: 1.25;
+    color: var(--pl-sell-label-muted);
+}
+
+.pl-sell-label__fine {
+    grid-column: 1 / -1;
+    font-size: 6pt;
+    line-height: 1.3;
+    color: var(--pl-sell-label-muted);
+    overflow-wrap: anywhere;
+}
+
+.pl-sell-label-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    margin-top: 1.5rem;
+}
+
+.pl-sell-label-hint {
+    margin-top: 0.75rem;
+    font-size: 0.875rem;
+    color: var(--hub-text-muted);
+}
+
+@media (max-width: 640px) {
+    .pl-sell-label-actions .pl-btn {
+        flex: 1 1 100%;
+        justify-content: center;
+    }
+}
+
+/* Print is the tag alone, at its real size, in the top left corner of the page. */
+@media print {
+    @page {
+        margin: 0.5in;
+    }
+
+    .pl-sell-back,
+    .hub-page-header,
+    .pl-sell-label-actions,
+    .pl-sell-label-hint,
+    .hub-feedback-fab {
+        display: none !important;
+    }
+
+    body * {
+        visibility: hidden;
+    }
+
+    .pl-sell-label,
+    .pl-sell-label * {
+        visibility: visible;
+    }
+
+    .pl-sell-label {
+        position: fixed;
+        top: 0;
+        left: 0;
+        max-width: none;
+        border-color: #000;
+        print-color-adjust: exact;
+        -webkit-print-color-adjust: exact;
+    }
+}

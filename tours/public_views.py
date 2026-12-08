@@ -45,7 +45,7 @@ from tours.booking import (
 )
 from tours.forms import TourBookingForm
 from tours.models import MAX_HORIZON_DAYS, MAX_SEATS, TOUR_ADDRESS, FacilityTourSettings, TourBooking, TourLapse
-from tours.notify import guide_first_name, guide_notice, short_when, support_email, when_label
+from tours.notify import guide_first_name, short_when, support_email, when_label
 from tours.picker import build_picker, find_tour, guide_and_start
 
 logger = logging.getLogger(__name__)
@@ -275,16 +275,24 @@ def _refused(request: HttpRequest, booking: TourBooking, reason: str) -> HttpRes
 
 
 def _booking_context(booking: TourBooking) -> dict[str, Any]:
-    # A No preference request (#1255) names no guide until one confirms it.
-    shared = booking.is_shared_request
+    """What every page about one booking shows.
+
+    A booking waiting on its Confirm First guide is booked to the visitor (#1510, Felix): no guide
+    named, no confirm by time. Only a No preference request (#1255) still reads as a request
+    (``waiting``), naming no guide until one confirms it.
+    """
+    waiting = booking.is_request and booking.is_shared_request
     context = {
         "booking": booking,
         "when": when_label(booking.starts_at),
-        "guide_name": "" if shared else guide_first_name(booking.guide),
-        "shared": shared,
+        "guide_name": "" if booking.is_request or booking.is_shared_request else guide_first_name(booking.guide),
+        "waiting": waiting,
+        "status_label": TourBooking.Status.BOOKED.label
+        if booking.is_request and not waiting
+        else booking.get_status_display(),
     }
-    if booking.is_request:
-        context.update(confirm_by=short_when(booking.confirm_by), notice=None if shared else guide_notice(booking))
+    if waiting:
+        context["confirm_by"] = short_when(booking.confirm_by)
     if booking.proposed_starts_at is not None:
         # The open proposal (#1283): its time, and the guide's name only when it hands the tour to another guide.
         new_guide = booking.proposed_guide
@@ -349,13 +357,13 @@ def reschedule(request: HttpRequest, token: str) -> HttpResponse:
     """Pick another time for the booking (the same date strip), then confirm it with a POST.
 
     While Tour Settings is not accepting bookings no time is offered and a POST moves nothing:
-    the page shows the closed message, and the booking can still be cancelled. A request (#1166)
-    waits for its guide to confirm it before it can move.
+    the page shows the closed message, and the booking can still be cancelled. A Confirm First
+    booking moves like any (#1510); only a No preference request (#1255) waits for a guide first.
     """
     booking = _booking(token)
     if booking is None:
         return _invalid(request)
-    reason = _refusal(booking) or ("request" if booking.is_request else "")
+    reason = _refusal(booking) or ("request" if booking.is_request and booking.is_shared_request else "")
     if reason:
         return _refused(request, booking, reason)
     tour_settings = FacilityTourSettings.load()

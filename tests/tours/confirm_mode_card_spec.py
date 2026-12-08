@@ -22,7 +22,6 @@ from tests.tours.conftest import make_guide, signed_in
 from tests.tours.factories import TourBookingFactory, TourHoursFactory, local
 from tours.availability import open_tours, upcoming_tours_by_guide
 from tours.booking import (
-    TourLockedError,
     Visitor,
     answer_tour_proposal,
     book_tour,
@@ -316,8 +315,10 @@ def describe_a_visitor_moving_onto_a_confirm_first_guide():
         assert (moved.guide, moved.starts_at, moved.status) == (mel, SIX, TourBooking.Status.PENDING)
         (lapse,) = _lapses(dummy_tasks)
         assert (lapse.task.run_after, lapse.args) == (moved.confirm_by, [moved.pk])
+        # To the visitor it is a move like any other (#1510), naming no guide while Mel decides.
         (visitor,) = [m for m in mail.outbox if m.to == ["sam@example.com"]]
-        assert visitor.subject.startswith("Your Past Lives tour request:")
+        assert visitor.subject.startswith("Your Past Lives tour moved to")
+        assert "Mel" not in visitor.body
         (to_mel,) = [m for m in mail.outbox if m.to == [mel.user.email]]
         assert to_mel.subject.startswith("Tour request to confirm:")
         (to_amber,) = [m for m in mail.outbox if m.to == [amber.user.email]]
@@ -359,14 +360,18 @@ def describe_a_visitor_moving_onto_a_confirm_first_guide():
         assert (booked.guide, booked.status) == (mel, TourBooking.Status.BOOKED)
         assert _lapses(dummy_tasks) == []
 
-    def it_never_moves_a_request_so_a_request_stays_a_request(mel: Member):
+    def it_moves_a_request_like_a_booking_and_asks_the_guide_anew(
+        mel: Member, dummy_tasks: Any, django_capture_on_commit_callbacks: Any
+    ):
+        """#1510: a Confirm First booking is booked to the visitor, so they may move it."""
         _set(mel, FIRST)
         request_ = book_tour(guide=mel, starts_at=SIX, visitor=_visitor(), now=NOW)
-        with pytest.raises(TourLockedError) as refused:
-            reschedule_tour(request_, guide=mel, starts_at=SEVEN, now=NOW)
-        assert refused.value.reason == "request"
-        request_.refresh_from_db()
-        assert (request_.starts_at, request_.status) == (SIX, TourBooking.Status.PENDING)
+        later = NOW + timedelta(hours=1)
+        with django_capture_on_commit_callbacks(execute=True):
+            moved = reschedule_tour(request_, guide=mel, starts_at=SEVEN, now=later)
+        moved.refresh_from_db()
+        assert (moved.starts_at, moved.status, moved.requested_at) == (SEVEN, TourBooking.Status.PENDING, later)
+        assert [lapse.args for lapse in _lapses(dummy_tasks)] == [[moved.pk]]
 
 
 def describe_switching_back_to_confirm_automatically():
@@ -394,10 +399,10 @@ def _sequence(ics: str) -> int:
     return int(value)
 
 
-def describe_the_visitors_calendar_after_a_move_becomes_a_request():
-    """#1408: the request email retracts the old time; the confirm's invite outranks the retraction."""
+def describe_the_visitors_calendar_after_a_move_onto_a_confirm_first_guide():
+    """#1510: the visitor holds the moved tour as booked, so their calendar gets the moved invite."""
 
-    def it_retracts_the_old_time_then_the_confirm_invites_at_a_higher_sequence(
+    def it_sends_the_moved_invite_at_a_higher_sequence_and_the_confirm_sends_nothing(
         amber: Member, mel: Member, django_capture_on_commit_callbacks: Any
     ):
         _set(mel, FIRST)
@@ -406,23 +411,23 @@ def describe_the_visitors_calendar_after_a_move_becomes_a_request():
         with django_capture_on_commit_callbacks(execute=True):
             moved = reschedule_tour(booked, guide=mel, starts_at=SIX, now=NOW)
         moved.refresh_from_db()
-        (requested,) = [m for m in mail.outbox if m.to == ["sam@example.com"]]
-        cancel = _ics(requested)
-        assert "METHOD:CANCEL" in cancel and "STATUS:CANCELLED" in cancel
-        assert f"UID:{moved.ics_uid}" in cancel
-        assert _sequence(cancel) == moved.sequence == booked.sequence + 1
+        (to_visitor,) = [m for m in mail.outbox if m.to == ["sam@example.com"]]
+        invite = _ics(to_visitor)
+        assert "METHOD:REQUEST" in invite and "STATUS:CONFIRMED" in invite
+        assert f"UID:{moved.ics_uid}" in invite
+        assert _sequence(invite) == moved.sequence == booked.sequence + 1
 
         mail.outbox = []
         with django_capture_on_commit_callbacks(execute=True):
-            confirmed = confirm_tour_request(moved, actor=mel.user, now=NOW)
-        (to_visitor,) = [m for m in mail.outbox if m.to == ["sam@example.com"]]
-        invite = _ics(to_visitor)
-        assert "METHOD:REQUEST" in invite and f"UID:{moved.ics_uid}" in invite
-        assert _sequence(invite) == confirmed.sequence > _sequence(cancel)
+            confirm_tour_request(moved, actor=mel.user, now=NOW)
+        assert [m for m in mail.outbox if m.to == ["sam@example.com"]] == []
 
-    def it_sends_nothing_for_the_calendar_with_a_new_request(mel: Member, django_capture_on_commit_callbacks: Any):
+    def it_sends_the_booked_invite_with_a_new_confirm_first_booking(
+        mel: Member, django_capture_on_commit_callbacks: Any
+    ):
         _set(mel, FIRST)
         with django_capture_on_commit_callbacks(execute=True):
-            book_tour(guide=mel, starts_at=SIX, visitor=_visitor(), now=NOW)
-        (requested,) = [m for m in mail.outbox if m.to == ["sam@example.com"]]
-        assert requested.attachments == []
+            booking = book_tour(guide=mel, starts_at=SIX, visitor=_visitor(), now=NOW)
+        (booked,) = [m for m in mail.outbox if m.to == ["sam@example.com"]]
+        invite = _ics(booked)
+        assert "METHOD:REQUEST" in invite and _sequence(invite) == booking.sequence == 0

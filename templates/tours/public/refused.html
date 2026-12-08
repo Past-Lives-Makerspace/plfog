@@ -1,7 +1,7 @@
 {% extends "tours/public/base.html" %}
 {% comment %}
 Why a tour link cannot act (#948): reason is "too_close" (inside the cancel cutoff),
-"cancelled", "past", "request" (a request its guide has not confirmed yet, #1166), or "invalid" (a tampered or unknown token, served with a 404).
+"cancelled", "past", "request" (a No preference request no guide has confirmed yet, #1255), or "invalid" (a tampered or unknown token, served with a 404).
 Context: reason, booking and when (not for "invalid"), address, support_email.
 {% endcomment %}
 {% block title %}Your Tour | Past Lives Makerspace{% endblock %}
