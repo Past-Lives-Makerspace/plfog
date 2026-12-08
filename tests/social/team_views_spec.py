@@ -812,3 +812,41 @@ def describe_the_phone_day_panel():
     def it_opens_an_empty_month_on_its_first_day(r2):
         later = (timezone.localdate().replace(day=1) + datetime.timedelta(days=100)).replace(day=1)
         assert _opens_on(signed_in(_plain()), f"{later:%Y-%m}") == f"{later:%Y-%m-%d}"
+
+
+def describe_auto_posting():
+    """#1545: what the calendar, the post page and the Archive say about the portal publishing posts."""
+
+    def _on(settings) -> None:
+        settings.META_SYSTEM_USER_TOKEN = "tok-Brindlecove"
+        settings.META_IG_USER_ID = "17841400000000002"
+
+    def it_says_auto_posting_is_off_while_the_meta_keys_are_blank(r2, settings):
+        settings.META_SYSTEM_USER_TOKEN = ""
+        content = signed_in(_plain()).get(CALENDAR).content.decode()
+        assert 'data-social-autopost="off"' in content and "Auto posting is off." in content
+
+    def it_says_posts_go_up_by_themselves_once_they_are_set(r2, settings):
+        _on(settings)
+        content = signed_in(_plain()).get(CALENDAR).content.decode()
+        assert 'data-social-autopost="on"' in content and 'data-social-autopost="off"' not in content
+
+    def it_shows_metas_reason_on_a_failed_posts_card(r2):
+        post = _scheduled(publish_status=Submission.PublishStatus.FAILED, publish_error="Zentharic ratio refused.")
+        content = signed_in(_plain()).get(f"{CALENDAR}?month={post.scheduled_for:%Y-%m}").content.decode()
+        assert 'data-social-publish="failed">Didn&#x27;t post: Zentharic ratio refused.' in content
+        assert 'data-social-list-publish="failed"' in content
+        page = signed_in(_manager()).get(reverse("social:post", kwargs={"pk": post.pk})).content.decode()
+        assert "Zentharic ratio refused." in page
+
+    def it_tells_the_team_to_post_a_missed_one_by_hand(r2):
+        post = _scheduled(publish_status=Submission.PublishStatus.MISSED)
+        content = signed_in(_manager()).get(f"{CALENDAR}?month={post.scheduled_for:%Y-%m}").content.decode()
+        assert 'data-social-publish="missed">Missed, post by hand' in content
+
+    def it_shows_a_post_the_portal_published_as_posted_by_the_portal(r2):
+        post = _posted(publish_status=Submission.PublishStatus.PUBLISHED, posted_by=None)
+        content = signed_in(_viewer()).get(ARCHIVE).content.decode()
+        assert "by <strong>the portal</strong>" in content and "a former member" not in content
+        page = signed_in(_manager()).get(reverse("social:post", kwargs={"pk": post.pk})).content.decode()
+        assert "data-social-by-portal" in page and "by the portal" in page

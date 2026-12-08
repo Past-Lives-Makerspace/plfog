@@ -260,6 +260,22 @@ SCHEDULED_JOBS: list[ScheduledJob] = [
         ),
     ),
     ScheduledJob(
+        key="publish_scheduled_posts",
+        name="Publish scheduled Instagram posts",
+        description=(
+            "Posts each Content Calendar post to Instagram at its day and time. A post more than 2 hours "
+            "past its time when first seen is left for posting by hand. Off while the Meta keys are blank."
+        ),
+        command="publish_scheduled_posts",
+        schedule_label="Every 15 min",
+        cadence=Cadence.ALWAYS,
+        excluded_cadences=_excluding(
+            _HOURLY_AND_BELOW,
+            "Posts go out within 15 minutes of their time, and one more than 2 hours late is left for posting "
+            "by hand, so an hour or more apart would post late or not at all.",
+        ),
+    ),
+    ScheduledJob(
         key="publish_due_events",
         name="Publish scheduled events",
         description="Makes scheduled events and announcements go live at their planned time.",

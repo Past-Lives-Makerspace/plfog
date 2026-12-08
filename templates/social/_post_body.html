@@ -64,12 +64,17 @@ calendar page it was opened from. Context as social/post.html, plus popup, retur
                 </p>
                 <div class="pl-social-head__chips">
                     {% if submission.status == "posted" %}
+                    {% if submission.published_by_portal %}
+                    <span class="pl-social-chip pl-social-chip--done" data-social-by-portal>&#10003; Posted {{ submission.posted_at|date:"M j, g:i A" }} by the portal</span>
+                    {% else %}
                     <span class="pl-social-chip pl-social-chip--done">&#10003; Ticked {{ submission.posted_at|date:"M j, g:i A" }} by {% if submission.posted_by %}{{ submission.posted_by.display_name }}{% else %}a former member{% endif %}</span>
+                    {% endif %}
                     {% elif submission.status == "scheduled" %}
                     <span class="pl-social-chip">{{ submission.post_time|time:"g:i A" }}{% if submission.post_time_is_recommended %} <span class="pl-social-recommended" data-social-recommended>· recommended</span>{% endif %}</span>
                     {% endif %}
                     {% if can_manage and submission.is_boosted %}<span class="pl-social-chip pl-social-chip--boost">Boosted{% if submission.boost_budget_dollars %} {{ submission.boost_budget_dollars }}{% endif %}{% if submission.boost_starts_on %} · {{ submission.boost_starts_on|date:"M j" }}–{{ submission.boost_ends_on|date:"M j" }}{% endif %}</span>{% endif %}
                 </div>
+                {% if submission.publish_note %}<p class="pl-social-late" data-social-publish="{{ submission.publish_status }}">{{ submission.publish_note }}</p>{% endif %}
                 {% if submission.status == "scheduled" and can_manage and submission.scheduled_for < today %}<p class="pl-social-late">The day has passed and it isn't marked posted.</p>{% endif %}
                 <p class="pl-social-head__from">From {% if submission.submitted_by %}{{ submission.submitted_by.display_name }}{% else %}a former member{% endif %} · sent {{ submission.created_at|date:"M j, g:i A" }}</p>
             </header>

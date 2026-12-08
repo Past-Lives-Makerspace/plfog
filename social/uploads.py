@@ -35,6 +35,21 @@ VIEW_EXPIRES_SECONDS = 15 * 60
 #: The largest post Download All zips in the web process; a bigger one (long videos) downloads file by file.
 MAX_ZIP_BYTES = 200 * 1000 * 1000
 
+#: How long the signed link handed to Meta for publishing stays valid (#1545). Meta fetches a video
+#: while it processes it, which can take minutes, so the 15 minute view link is too short.
+PUBLISH_EXPIRES_SECONDS = 60 * 60
+
+#: The narrowest and widest photo Instagram's API accepts, width over height: 4:5 to 1.91:1. A photo
+#: outside is centre-cropped into range, as the Instagram app itself crops it.
+MIN_ASPECT = 4 / 5
+MAX_ASPECT = 1.91
+
+#: The long edge of a photo the portal converts for Instagram, which shows nothing wider than 1440.
+INSTAGRAM_LONG_EDGE = 1440
+
+#: The suffix of the Instagram-ready copy of a photo, kept beside the original in the private bucket.
+INSTAGRAM_COPY_SUFFIX = ".ig.jpg"
+
 
 class SocialStorageNotConfigured(RuntimeError):
     """The private social bucket or the R2 keys are not set in this environment."""
@@ -46,6 +61,10 @@ class UploadNotFound(ValueError):
 
 class UploadMismatch(ValueError):
     """The file in the bucket is not the file that was declared."""
+
+
+class PhotoUnreadable(ValueError):
+    """A photo in the bucket is not an image the portal can open, so it can't be posted."""
 
 
 def bucket_name() -> str:
@@ -189,3 +208,71 @@ def write_zip(assets: Iterable[Asset], into: IO[bytes]) -> None:
             body = reader.get_object(Bucket=bucket, Key=asset.key)["Body"]
             with archive.open(asset.download_name, "w", force_zip64=True) as entry:
                 shutil.copyfileobj(body, entry)
+
+
+def instagram_jpeg(body: bytes, content_type: str) -> bytes | None:
+    """The photo as Instagram's API takes it: a JPEG between 4:5 and 1.91:1. ``None`` when the
+    original already is one, so it goes as it is.
+
+    Any other photo (HEIC, PNG, WebP, or a JPEG too tall or too wide) is turned upright, centre-cropped
+    into range, scaled to at most 1440 pixels on its long edge and saved as a JPEG.
+
+    Raises:
+        PhotoUnreadable: It is not an image the portal can open.
+    """
+    import io
+
+    from PIL import Image, ImageOps, UnidentifiedImageError
+
+    import core.images  # noqa: F401  # registers the HEIC opener with Pillow
+
+    try:
+        opened = Image.open(io.BytesIO(body))
+        opened.load()
+    except (UnidentifiedImageError, OSError) as error:
+        raise PhotoUnreadable(f"A photo in this post can't be opened ({error}).") from None
+    image = ImageOps.exif_transpose(opened) or opened
+    width, height = image.size
+    aspect = width / height
+    if content_type == "image/jpeg" and opened.format == "JPEG" and MIN_ASPECT <= aspect <= MAX_ASPECT:
+        return None
+    if aspect < MIN_ASPECT:
+        keep = round(width / MIN_ASPECT)
+        top = (height - keep) // 2
+        image = image.crop((0, top, width, top + keep))
+    elif aspect > MAX_ASPECT:
+        keep = round(height * MAX_ASPECT)
+        left = (width - keep) // 2
+        image = image.crop((left, 0, left + keep, height))
+    image = image.convert("RGB")
+    image.thumbnail((INSTAGRAM_LONG_EDGE, INSTAGRAM_LONG_EDGE), Image.Resampling.LANCZOS)
+    out = io.BytesIO()
+    image.save(out, "JPEG", quality=90, optimize=True)
+    return out.getvalue()
+
+
+def publish_url(asset: Asset) -> str:
+    """A signed link Meta fetches the file from to publish it, valid for an hour.
+
+    A photo goes as its Instagram-ready JPEG (:func:`instagram_jpeg`), made once and kept beside the
+    original in the private bucket; a video goes as it is.
+
+    Raises:
+        SocialStorageNotConfigured: The private bucket or an R2 key is blank.
+        PhotoUnreadable: A photo can't be opened.
+    """
+    from social.models import Asset
+
+    bucket = bucket_name()
+    storage = client()
+    key = asset.key
+    if asset.kind == Asset.Kind.PHOTO:
+        body = storage.get_object(Bucket=bucket, Key=asset.key)["Body"].read()
+        ready = instagram_jpeg(body, asset.content_type)
+        if ready is not None:
+            key = f"{asset.key}{INSTAGRAM_COPY_SUFFIX}"
+            storage.put_object(Bucket=bucket, Key=key, Body=ready, ContentType="image/jpeg")
+    url: str = storage.generate_presigned_url(
+        "get_object", Params={"Bucket": bucket, "Key": key}, ExpiresIn=PUBLISH_EXPIRES_SECONDS
+    )
+    return url

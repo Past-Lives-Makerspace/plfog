@@ -1,7 +1,8 @@
 # social: the Social Media tab (#1457)
 
 PLM's content library for its social accounts. Any member sends in photos, videos and post copy;
-the Social Media Managers turn them into posts, which a person shares to Instagram by hand for now.
+the Social Media Managers turn them into posts, which publish themselves to Instagram at their day
+and time (#1545, below), or a person shares by hand.
 The issue (#1457) is the full design; it ships in parts.
 
 ## Part 1 (this code)
@@ -66,6 +67,27 @@ The issue (#1457) is the full design; it ships in parts.
   goes back to the Inbox; Scheduled saves one pending `SubmissionChange` that a manager approves
   (applies it) or declines with a note on the post page; Posted cannot be edited. Adding files to an
   existing submission is not offered: send a new one.
+
+## Auto posting (#1545)
+
+- **Scheduling is the approval.** `publish_scheduled_posts` (an ALWAYS job in `core/scheduled_jobs.py`, run
+  by `run_scheduled_tasks`; pause it on Automations) calls `social.autopost.run`, which publishes each
+  scheduled post at `Submission.due_at`: its day at `post_at`, else the recommended time, Portland time.
+  Unscheduling stops it. A post more than 2 hours past its time when a run first sees it is `missed`.
+- **`publish_status`** (`Submission.PublishStatus`): blank, `publishing`, `published`, `failed` (Meta's reason
+  in `publish_error`) or `missed`. `publish_note` is what the calendar and post page say. Moving a post
+  (`reschedule`, `set_post_time`, `unschedule`) clears a failed or missed attempt; that is the retry.
+- **Never twice.** A run claims a post with a conditional update before any Meta call
+  (`claim_for_publishing`, a 10 minute hold in `publish_claimed_at`), saves each Instagram id as it is made
+  (`ig_child_ids`, `ig_container_id`, `ig_media_id`) and resumes from them; every move refuses while a post is
+  `publishing`, and a container already `PUBLISHED` is recorded, never published again. A portal-published
+  post can't be unmarked. The Archive says "the portal": `posted_by` stays null, no stand-in member.
+- **`meta.py`** is the only code that talks to Meta (Graph v23.0), and the specs fake it. The token
+  (`META_SYSTEM_USER_TOKEN`, with `META_IG_USER_ID`) goes only in the Authorization header; never log it.
+  Either blank turns auto posting off, and the Content Calendar says so.
+- **Files** reach Meta through `uploads.publish_url`, a one hour signed GET. A photo that isn't a JPEG
+  between 4:5 and 1.91:1 (HEIC, PNG, WebP, every class post) is centre-cropped and converted once, stored
+  beside the original as `<key>.ig.jpg` in the private bucket.
 
 ## Traps
 

@@ -509,6 +509,11 @@ SOCIAL_R2_BUCKET_NAME = os.environ.get("SOCIAL_R2_BUCKET_NAME", "")
 # Local development only: an S3-compatible server to stand in for R2 (e.g. moto_server at
 # http://127.0.0.1:9000), so Submit Content can be tried end to end on a laptop. Blank is real R2.
 SOCIAL_R2_ENDPOINT_URL = os.environ.get("SOCIAL_R2_ENDPOINT_URL", "")
+# Scheduled posts publish themselves to @pastlivesmakerspace (#1545, social.meta): a Meta system user
+# token with instagram_content_publish, and the Instagram account's user id. Either blank turns auto
+# posting off, and the Content Calendar says so. The token is a secret: never log it.
+META_SYSTEM_USER_TOKEN = os.environ.get("META_SYSTEM_USER_TOKEN", "")
+META_IG_USER_ID = os.environ.get("META_IG_USER_ID", "")
 
 # The guild whose kiln the kiln tickets serve (#691): its staff are the kiln crew. Production's
 # Ceramics Guild carries this slug; an environment variable points a preview at another guild.

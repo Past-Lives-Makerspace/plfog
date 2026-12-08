@@ -1,0 +1,13 @@
+bump = "minor"
+audience = ["members", "admins"]
+date = "2026-12-08"
+title = "Scheduled posts go up on Instagram by themselves"
+feature = "social.team"
+guidance = "link"
+changes = [
+  "A post on the Content Calendar now goes up on Instagram by itself at its day and time, with its photos and videos in order and its caption. Nobody has to be at a phone.",
+  "Once it is up, it is marked Posted with its Instagram link, and the Archive says the portal posted it.",
+  "A post whose time passed more than two hours ago is never posted late. Its card says Missed, post by hand.",
+  "If Instagram refuses a post, the card says why. Move it to another day or time to try again.",
+  "Taking a post off the calendar stops it. While auto posting is off, the Content Calendar says so.",
+]

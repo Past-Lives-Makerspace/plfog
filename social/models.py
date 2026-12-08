@@ -5,8 +5,8 @@ with them. Its :class:`Asset` rows are the files, in carousel order, each upload
 browser straight to the private social bucket (:mod:`social.uploads`), so a large video never
 passes through the web process. This is the bronze layer of the tab: raw material as it
 arrived. The team's side (#1457, part 3) moves a submission through its status: the Inbox,
-then Scheduled for a day on the Content Calendar, then Posted, once a person has shared it to
-Instagram by hand, when it joins the Archive. Declined is the soft no: kept, and reversible.
+then Scheduled for a day on the Content Calendar, then Posted, once it is on Instagram (shared by
+hand, or published by the portal itself at its day and time, #1545), when it joins the Archive. Declined is the soft no: kept, and reversible.
 Each move is a method here that checks the status it starts from (:class:`SubmissionStatusError`).
 """
 
@@ -31,6 +31,10 @@ if TYPE_CHECKING:
 
     from social.schedule import PostPlan
     from membership.models import Member
+
+#: How long a run of the publishing job holds a post it claimed before another run may take it over
+#: (``social.autopost``). Each step it finishes renews the hold.
+PUBLISH_LEASE = datetime.timedelta(minutes=10)
 
 #: The hosts a live Instagram post's link may be on.
 INSTAGRAM_HOSTS = frozenset({"instagram.com", "www.instagram.com"})
@@ -61,6 +65,10 @@ class ChangeRequestStatusError(ValueError):
 
 class BoostError(ValueError):
     """A boost schedule with one day and not the other, or ending before it starts."""
+
+
+class LostPublishClaim(RuntimeError):
+    """Another run of the publishing job holds the post now, or it left the calendar: stop touching it."""
 
 
 class InstagramUrlError(ValueError):
@@ -133,6 +141,20 @@ class SubmissionQuerySet(models.QuerySet["Submission"]):
             .order_by("scheduled_for", "created_at")
         )
 
+    def awaiting_publish(self, today: datetime.date) -> SubmissionQuerySet:
+        """Scheduled posts on or before ``today`` the publishing job may still act on: never tried, or
+        mid publish. A failed or missed one waits for someone to move it (#1545)."""
+        return (
+            self.complete()
+            .filter(
+                status=Submission.Status.SCHEDULED,
+                scheduled_for__lte=today,
+                publish_status__in=(Submission.PublishStatus.NONE, Submission.PublishStatus.PUBLISHING),
+            )
+            .prefetch_related("assets")
+            .order_by("scheduled_for", "created_at")
+        )
+
     def posted(self) -> SubmissionQuerySet:
         """The Archive: everything posted, newest first."""
         return self.filter(status=Submission.Status.POSTED).order_by("-posted_at")
@@ -181,6 +203,15 @@ class Submission(models.Model):
         SCHEDULED = "scheduled", "Scheduled"
         POSTED = "posted", "Posted"
         DECLINED = "declined", "Declined"
+
+    class PublishStatus(models.TextChoices):
+        """Where the portal's own publishing of a scheduled post stands (#1545); blank is not tried yet."""
+
+        NONE = "", "Not tried"
+        PUBLISHING = "publishing", "Publishing"
+        PUBLISHED = "published", "Published by the portal"
+        FAILED = "failed", "Failed"
+        MISSED = "missed", "Missed"
 
     submitted_by = models.ForeignKey(
         "membership.Member",
@@ -274,6 +305,42 @@ class Submission(models.Model):
             "When sign-ups close: a single-class post's last run, or a catalog's last class worth boosting. "
             "The boost stops then. Blank is no cutoff."
         ),
+    )
+    # The portal publishing a scheduled post to Instagram by itself (#1545, social.autopost).
+    publish_status = models.CharField(
+        max_length=10,
+        choices=PublishStatus.choices,
+        default=PublishStatus.NONE,
+        db_default=PublishStatus.NONE,
+        blank=True,
+        help_text=(
+            "The portal's own publishing: blank not tried yet, publishing under way, published by the portal, "
+            "failed (Meta's reason in publish_error) or missed (its time passed over 2 hours before the job saw it)."
+        ),
+    )
+    publish_error = models.TextField(
+        blank=True, default="", db_default="", help_text="Meta's reason the last publish failed, as Meta gave it."
+    )
+    publish_claimed_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When a run of the publishing job last claimed or renewed its hold on this post.",
+    )
+    ig_child_ids = models.JSONField(
+        default=list,
+        db_default=[],
+        blank=True,
+        help_text="Instagram's container ids for a carousel's files, in order, so a rerun reuses them.",
+    )
+    ig_container_id = models.CharField(
+        max_length=40,
+        blank=True,
+        default="",
+        db_default="",
+        help_text="Instagram's container id for the whole post, so a rerun resumes it rather than posting again.",
+    )
+    ig_media_id = models.CharField(
+        max_length=40, blank=True, default="", db_default="", help_text="The live post's Instagram media id."
     )
     created_at = models.DateTimeField(auto_now_add=True, help_text="When it was submitted.")
     deleted_at = models.DateTimeField(
@@ -406,7 +473,7 @@ class Submission(models.Model):
         with transaction.atomic():
             self._lock_in(Submission.Status.SCHEDULED, "timed")
             self.post_at = None if at is None or at == self.recommended_time else at
-            self.save(update_fields=["post_at"])
+            self.save(update_fields=["post_at", *self._clear_publish_attempt()])
 
     @property
     def headline(self) -> str:
@@ -434,7 +501,7 @@ class Submission(models.Model):
             self._check_room(day)
             self.scheduled_for = day
             self.post_at = None  # moved to a new day: that day's recommended time, until someone changes it
-            fields = ["scheduled_for", "post_at"]
+            fields = ["scheduled_for", "post_at", *self._clear_publish_attempt()]
             ideal = self.ideal_plan()
             # Only a post that is boosted gets its boost re-planned: one left unboosted (a nearly full
             # class, or a boost a manager cleared) stays unboosted wherever it moves.
@@ -456,7 +523,7 @@ class Submission(models.Model):
             self._lock_in(Submission.Status.SCHEDULED, "unscheduled")
             self.status = Submission.Status.INBOX
             self.scheduled_for = None
-            self.save(update_fields=["status", "scheduled_for"])
+            self.save(update_fields=["status", "scheduled_for", *self._clear_publish_attempt()])
 
     def mark_posted(self, instagram_url: str = "", *, by: Member) -> None:
         """Record that ``by`` shared a scheduled post to Instagram now. It joins the Archive.
@@ -486,6 +553,9 @@ class Submission(models.Model):
         """
         with transaction.atomic():
             self._lock_in(Submission.Status.POSTED, "unmarked")
+            if self.publish_status == Submission.PublishStatus.PUBLISHED:
+                # Back on the calendar it would be published a second time; the live post stays up regardless.
+                raise SubmissionStatusError("The portal posted this one to Instagram itself, so it can't be unmarked.")
             self.status = Submission.Status.SCHEDULED
             self.posted_at = None
             self.posted_by = None
@@ -647,11 +717,162 @@ class Submission(models.Model):
             SubmissionStatusError: The saved status is not ``allowed``.
         """
         statuses = (allowed,) if isinstance(allowed, str) else allowed
-        current = Submission.objects.select_for_update().values_list("status", flat=True).get(pk=self.pk)
+        current, publishing = (
+            Submission.objects.select_for_update().values_list("status", "publish_status").get(pk=self.pk)
+        )
         if current not in statuses:
             label = Submission.Status(current).label.lower()
             raise SubmissionStatusError(f"This post is {label} now, so it can't be {verb}. Reload to see it.")
+        if publishing == Submission.PublishStatus.PUBLISHING:
+            # Its files and caption are with Instagram now: a change could not reach the live post.
+            raise SubmissionStatusError(
+                f"This post is going up on Instagram right now, so it can't be {verb}. Reload in a minute."
+            )
         self.status = current
+        self.publish_status = publishing
+
+    def _clear_publish_attempt(self) -> list[str]:
+        """Forget a failed or missed publish, so the job tries again at the post's new day and time
+        (moving a post is the retry, #1545). Returns the fields it set, for ``update_fields``."""
+        self.publish_status = Submission.PublishStatus.NONE
+        self.publish_error = ""
+        self.publish_claimed_at = None
+        self.ig_child_ids = []
+        self.ig_container_id = ""
+        self.ig_media_id = ""
+        return [
+            "publish_status",
+            "publish_error",
+            "publish_claimed_at",
+            "ig_child_ids",
+            "ig_container_id",
+            "ig_media_id",
+        ]
+
+    # -- The portal's own publishing (#1545). ``social.autopost`` drives these; none of them calls Meta.
+    # Each is a conditional update, so two runs of the job that overlap cannot both act on one post.
+
+    @property
+    def due_at(self) -> datetime.datetime:
+        """When it goes out: its day at its time (``post_at``, else the recommended one), Portland time.
+
+        Raises:
+            SubmissionStatusError: It has no day.
+        """
+        if self.scheduled_for is None or self.post_time is None:
+            raise SubmissionStatusError(f"{self} has no day, so it has no time to go out.")
+        return timezone.make_aware(
+            datetime.datetime.combine(self.scheduled_for, self.post_time), timezone.get_default_timezone()
+        )
+
+    @property
+    def published_by_portal(self) -> bool:
+        """True when the portal put it on Instagram itself, rather than a person by hand."""
+        return self.publish_status == Submission.PublishStatus.PUBLISHED
+
+    @property
+    def publish_note(self) -> str:
+        """What the calendar says about the portal publishing a scheduled post; ``""`` when there is nothing to say."""
+        if self.status != Submission.Status.SCHEDULED:
+            return ""
+        if self.publish_status == Submission.PublishStatus.PUBLISHING:
+            return "Posting to Instagram now"
+        if self.publish_status == Submission.PublishStatus.MISSED:
+            return "Missed, post by hand"
+        if self.publish_status == Submission.PublishStatus.FAILED:
+            return f"Didn't post: {self.publish_error}"
+        return ""
+
+    def mark_missed(self) -> bool:
+        """Mark a post whose time passed long before the job saw it as missed: it is never published, and
+        the calendar says to post it by hand. Returns False when it was not untried and scheduled any more."""
+        return bool(
+            Submission.objects.filter(
+                pk=self.pk, status=Submission.Status.SCHEDULED, publish_status=Submission.PublishStatus.NONE
+            ).update(publish_status=Submission.PublishStatus.MISSED)
+        )
+
+    def claim_for_publishing(self, now: datetime.datetime) -> bool:
+        """Take the post for this run before anything is sent to Meta: untried, or mid publish with its
+        hold expired (a run that died). Returns False when another run holds it or it left the calendar."""
+        expired = now - PUBLISH_LEASE
+        claimed = (
+            Submission.objects.filter(pk=self.pk, status=Submission.Status.SCHEDULED)
+            .filter(
+                models.Q(publish_status=Submission.PublishStatus.NONE)
+                | models.Q(publish_status=Submission.PublishStatus.PUBLISHING, publish_claimed_at__lt=expired)
+            )
+            .update(publish_status=Submission.PublishStatus.PUBLISHING, publish_claimed_at=now)
+        )
+        if claimed:
+            self.publish_status = Submission.PublishStatus.PUBLISHING
+            self.publish_claimed_at = now
+        return bool(claimed)
+
+    def hold_publishing(self, now: datetime.datetime, **progress: Any) -> None:
+        """Renew this run's hold, saving ``progress`` (the Instagram ids made so far) with it.
+
+        Raises:
+            LostPublishClaim: Another run took the post over, or it is no longer scheduled.
+        """
+        held = Submission.objects.filter(
+            pk=self.pk,
+            status=Submission.Status.SCHEDULED,
+            publish_status=Submission.PublishStatus.PUBLISHING,
+            publish_claimed_at=self.publish_claimed_at,
+        ).update(publish_claimed_at=now, **progress)
+        if not held:
+            raise LostPublishClaim(f"{self} is no longer this run's to publish.")
+        self.publish_claimed_at = now
+        for name, value in progress.items():
+            setattr(self, name, value)
+
+    def release_publishing(self) -> None:
+        """Let the next run resume at once (a container still processing, or Meta briefly down)."""
+        claimed_at = cast("datetime.datetime", self.publish_claimed_at)  # set by the claim this run holds
+        self.hold_publishing(claimed_at - PUBLISH_LEASE)
+
+    def mark_publish_failed(self, reason: str) -> None:
+        """Stop trying: Meta refused it. The reason shows on the calendar until someone moves the post.
+
+        Raises:
+            LostPublishClaim: Another run holds it now.
+        """
+        self.hold_publishing(timezone.now(), publish_status=Submission.PublishStatus.FAILED, publish_error=reason)
+
+    def mark_published_by_portal(self, instagram_url: str, media_id: str) -> None:
+        """Record that the portal published it: Posted, with its link, by no member. It joins the Archive.
+
+        Raises:
+            LostPublishClaim: It is not mid publish any more.
+        """
+        from core.models import SiteActivity
+
+        url = check_instagram_url(instagram_url) if instagram_url else ""
+        with transaction.atomic():
+            now = timezone.now()
+            done = Submission.objects.filter(
+                pk=self.pk, status=Submission.Status.SCHEDULED, publish_status=Submission.PublishStatus.PUBLISHING
+            ).update(
+                status=Submission.Status.POSTED,
+                posted_at=now,
+                posted_by=None,
+                instagram_url=url,
+                publish_status=Submission.PublishStatus.PUBLISHED,
+                publish_error="",
+                ig_media_id=media_id,
+            )
+            if not done:
+                raise LostPublishClaim(f"{self} is not being published any more.")
+            self.status = Submission.Status.POSTED
+            self.posted_at = now
+            self.posted_by = None
+            self.instagram_url = url
+            self.publish_status = Submission.PublishStatus.PUBLISHED
+            self.ig_media_id = media_id
+            SiteActivity.log(
+                SiteActivity.Kind.SOCIAL_POSTED, actor=None, target=self, payload={"url": url, "by": "portal"}
+            )
 
     @classmethod
     def posts_on(cls, day: datetime.date) -> models.QuerySet[Submission]:
