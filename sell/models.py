@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Sequence
-from decimal import Decimal
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from decimal import ROUND_HALF_UP, Decimal
 from typing import TYPE_CHECKING, Any
 
 from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models, transaction
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q, Subquery
 from django.utils import timezone
 
 from core.images import image_upload_refusal, normalize_field_if_uploaded
@@ -372,13 +374,112 @@ class PiecePhoto(models.Model):
         super().save(*args, **kwargs)
 
 
+#: The Past Lives percent of a sale's net a sale made before part 6 shipped carries, and what the
+#: database fills in for a sale the previous release records during the deploy (#1484, part 6).
+DEFAULT_PAST_LIVES_PERCENT = 20
+
+#: How long a sale's share may wait on Stripe's fee before the Webmasters hear of it (#1484, part 6).
+FEE_WAIT_ALERT_AFTER = timedelta(days=7)
+
+_HUNDRED = Decimal("100")
+
+
+def split_net(net_cents: int, past_lives_percent: int, shares: Sequence[int]) -> tuple[int, list[int]]:
+    """Split a sale's net (price less Stripe's fee) between Past Lives and the artists, in whole cents.
+
+    Past Lives takes ``past_lives_percent`` (whole percent) of ``net_cents``, rounded half up; the artists get the
+    rest, split by ``shares`` (whole percents totalling 100, first listed first). Every artist but
+    the first gets their percent rounded down, and the first takes what is left, so the odd cents
+    go to the first listed artist and the artists' parts plus Past Lives' always equal the net.
+
+    Returns:
+        (Past Lives' cents, each artist's cents in ``shares`` order).
+
+    Raises:
+        ValueError: ``shares`` do not total 100, or the net is negative.
+    """
+    if sum(shares) != 100:
+        raise ValueError(f"A sale's artist shares must total 100, got {sum(shares)}.")
+    if net_cents < 0:
+        raise ValueError(f"A sale's net cannot be negative, got {net_cents} cents.")
+    past_lives = int((Decimal(net_cents) * past_lives_percent / _HUNDRED).quantize(Decimal("1"), ROUND_HALF_UP))
+    artists_total = net_cents - past_lives
+    rest = [artists_total * share // 100 for share in shares[1:]]
+    return past_lives, [artists_total - sum(rest), *rest]
+
+
+@dataclass(frozen=True)
+class SaleSplit:
+    """Where one sale's money goes once Stripe's fee is known (#1484, part 6).
+
+    ``artists`` holds ``(SaleArtist, cents)`` in the order the artists are listed. The artists'
+    cents plus ``past_lives_cents`` equal ``net_cents``, the price less ``fee_cents``.
+    """
+
+    price_cents: int
+    fee_cents: int
+    net_cents: int
+    past_lives_cents: int
+    artists: list[tuple[SaleArtist, int]]
+
+    @property
+    def artists_cents(self) -> int:
+        """The artists' portion of the net, before it is split between them."""
+        return self.net_cents - self.past_lives_cents
+
+
+def _fee_read() -> Exists:
+    """A sale's Stripe fee is known: the fee sync has read its charge (``StripeFeeRecord.fee_cents``).
+
+    A fee once read stays known: a refund made in Stripe sends the record back to pending to read
+    the refund, but keeps the charge's fee, and a piece sale's split never reads refunds.
+    """
+    from billing.models import StripeFeeRecord
+
+    return Exists(
+        StripeFeeRecord.objects.filter(
+            stripe_payment_intent_id=OuterRef("stripe_payment_intent_id"), fee_cents__isnull=False
+        )
+    )
+
+
+class SaleQuerySet(models.QuerySet["Sale"]):
+    def with_fee(self) -> SaleQuerySet:
+        """Each sale annotated ``stripe_fee_cents``: the fee Stripe charged on its card payment, or None
+        until the fee sync has read it (#1484, part 6)."""
+        from billing.models import StripeFeeRecord
+
+        fee = StripeFeeRecord.objects.filter(
+            stripe_payment_intent_id=OuterRef("stripe_payment_intent_id"), fee_cents__isnull=False
+        ).values("fee_cents")[:1]
+        return self.annotate(stripe_fee_cents=Subquery(fee))
+
+    def fee_recorded(self) -> SaleQuerySet:
+        """The sales whose fee is known, annotated with it, so their split and their artists' payouts can be made."""
+        return self.filter(_fee_read()).with_fee()
+
+    def fee_pending(self) -> SaleQuerySet:
+        """The sales still waiting on Stripe's fee: their split is pending and no payout is made."""
+        return self.exclude(_fee_read())
+
+    def fee_wait_to_alert(self, now: datetime) -> SaleQuerySet:
+        """Sales still waiting on their fee :data:`FEE_WAIT_ALERT_AFTER` after payment, not yet alerted."""
+        return self.fee_pending().filter(sold_at__lte=now - FEE_WAIT_ALERT_AFTER, fee_wait_alerted_at__isnull=True)
+
+
 class Sale(models.Model):
     """One copy of a piece a Shopper paid for (#1484, part 4).
 
     Made only once Stripe charged the card hold, under the piece's row lock, so a hold that was
     released (the last copy went to someone else) leaves no row. What the later parts need is
-    frozen here: the amount charged, the PaymentIntent and each artist's share at the moment of
-    the sale (:class:`SaleArtist`), so editing the piece afterwards never moves money already taken.
+    frozen here: the amount charged, the PaymentIntent, the Past Lives percent (part 6) and each
+    artist's share at the moment of the sale (:class:`SaleArtist`), so editing the piece or the
+    Billing Settings afterwards never moves money already taken.
+
+    The money is split once Stripe's fee is known (:meth:`split`): Past Lives takes its percent of
+    the price less the fee, the artists the rest, so a sale never costs Past Lives the fee. Each
+    artist's part is a ``billing.Payout`` (``Payout.sale``), made by the payouts run once the fee is
+    recorded and 48 hours have passed.
     """
 
     piece = models.ForeignKey(
@@ -397,6 +498,22 @@ class Sale(models.Model):
         max_length=255, blank=True, default="", help_text="The Stripe Checkout Session the Shopper paid through."
     )
     sold_at = models.DateTimeField(default=timezone.now, help_text="When the card was charged.")
+    past_lives_percent = models.PositiveSmallIntegerField(
+        default=DEFAULT_PAST_LIVES_PERCENT,
+        db_default=DEFAULT_PAST_LIVES_PERCENT,
+        validators=[MaxValueValidator(100)],
+        help_text=(
+            "The whole percent of the sale's net (the price less Stripe's fee) Past Lives keeps, copied from Billing "
+            "Settings when it sold. The artists split the rest."
+        ),
+    )
+    fee_wait_alerted_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When the Webmasters were told this sale's Stripe fee was still unread a week after payment.",
+    )
+
+    objects = SaleQuerySet.as_manager()
 
     class Meta:
         ordering = ["-sold_at", "-pk"]
@@ -404,18 +521,48 @@ class Sale(models.Model):
     def __str__(self) -> str:
         return f"{self.piece.title} sold for ${self.price}"
 
+    @property
+    def price_cents(self) -> int:
+        """What the Shopper was charged, in cents."""
+        return int(self.price * 100)
+
+    @property
+    def stripe_payment_id(self) -> str:
+        """The PaymentIntent, under the name ``billing.payouts`` reads every share source's by."""
+        return self.stripe_payment_intent_id
+
+    def split(self, fee_cents: int) -> SaleSplit:
+        """This sale's money with Stripe's fee ``fee_cents`` taken first (:func:`split_net`).
+
+        Reads ``artist_shares`` (prefetch it for many sales), first listed first.
+        """
+        rows = list(self.artist_shares.all())
+        net = self.price_cents - fee_cents
+        past_lives, parts = split_net(net, self.past_lives_percent, [row.share_percent for row in rows])
+        return SaleSplit(
+            price_cents=self.price_cents,
+            fee_cents=fee_cents,
+            net_cents=net,
+            past_lives_cents=past_lives,
+            artists=list(zip(rows, parts, strict=True)),
+        )
+
     @classmethod
     def record(cls, piece: Piece, *, payment_intent: str, session_id: str, amount_cents: int) -> Sale:
-        """Record the sale of one copy of the row locked ``piece``: the sale, its artists' shares as they
-        stand now, and one fewer left (never below 0). The caller holds the lock and has the money.
+        """Record the sale of one copy of the row locked ``piece``: the sale, the Past Lives percent and
+        its artists' shares as they stand now, and one fewer left (never below 0). The caller holds the
+        lock and has the money.
 
         Once the sale commits, :func:`sell.notices.notify_sold` tells its artists and the Billing
         Administrators (part 5); a rolled back sale tells nobody."""
+        from billing.models import BillingSettings
+
         sale = cls.objects.create(
             piece=piece,
             price=Decimal(amount_cents) / 100,
             stripe_payment_intent_id=payment_intent,
             stripe_session_id=session_id,
+            past_lives_percent=BillingSettings.load().piece_pl_percent,
         )
         SaleArtist.objects.bulk_create(
             SaleArtist(sale=sale, member_id=row.member_id, share_percent=row.share_percent)

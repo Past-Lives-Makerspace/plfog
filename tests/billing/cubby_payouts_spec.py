@@ -139,6 +139,8 @@ def describe_the_cubby_split():
             "reservation_pl_percent": "15",
             "cubby_guild_percent": "80",
             "cubby_pl_percent": "20",
+            "piece_artist_percent": "80",
+            "piece_pl_percent": "20",
         }
         data.update(overrides)
         return data

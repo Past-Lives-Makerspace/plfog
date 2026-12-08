@@ -34,15 +34,6 @@ STRIPE_CARD_PERCENT = Decimal("2.9")
 STRIPE_CARD_FIXED_CENTS = 30
 
 
-def past_lives_percent() -> int:
-    """The whole percent of a sale, after Stripe's fee, that Past Lives keeps; the artists share the rest.
-
-    20 for now. Part 6 of #1484 replaces this with the Billing Settings value and freezes it on each
-    sale, and every estimate here reads it through this one function.
-    """
-    return 20
-
-
 def estimated_fee_cents(price_cents: int) -> int:
     """About what Stripe takes from a card charge of ``price_cents``, at the standard card rate."""
     percent = (Decimal(price_cents) * STRIPE_CARD_PERCENT / 100).quantize(Decimal(1), rounding=ROUND_HALF_UP)
@@ -58,6 +49,17 @@ def estimated_share_cents(price_cents: int, share_percent: int) -> int:
     net = price_cents - estimated_fee_cents(price_cents)
     artists = Decimal(net) * (100 - past_lives_percent()) / 100
     return int((artists * share_percent / 100).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+
+
+def past_lives_percent() -> int:
+    """The whole percent of a sale, after Stripe's fee, that Past Lives keeps; the artists share the rest.
+
+    The Billing Settings value (#1484, part 6), the percent the next sale freezes. A sale already
+    made keeps its own, ``Sale.past_lives_percent``, which its split reads.
+    """
+    from billing.models import BillingSettings
+
+    return BillingSettings.load().piece_pl_percent
 
 
 class Outcome(StrEnum):

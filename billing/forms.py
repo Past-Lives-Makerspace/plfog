@@ -338,12 +338,14 @@ def _format_percent(total: Decimal) -> str:
 
 
 class ReconciliationSettingsForm(forms.ModelForm):
-    """Editable split percentages on BillingSettings — each triad, and the cubby pair (#979), must sum to 100.00."""
+    """Editable split percentages on BillingSettings — each triad, the cubby pair (#979) and the piece sale pair
+    (#1484), must sum to 100.00."""
 
     _ORIENTATION = ["orientation_orientator_percent", "orientation_guild_percent", "orientation_pl_percent"]
     _CLASS = ["class_instructor_percent", "class_guild_percent", "class_pl_percent"]
     _RESERVATION = ["reservation_manager_percent", "reservation_guild_percent", "reservation_pl_percent"]
     _CUBBY = ["cubby_guild_percent", "cubby_pl_percent"]
+    _PIECE = ["piece_artist_percent", "piece_pl_percent"]
 
     class Meta:
         model = BillingSettings
@@ -359,6 +361,8 @@ class ReconciliationSettingsForm(forms.ModelForm):
             "reservation_pl_percent",
             "cubby_guild_percent",
             "cubby_pl_percent",
+            "piece_artist_percent",
+            "piece_pl_percent",
         ]
 
     def clean(self) -> dict[str, Any]:
@@ -367,6 +371,7 @@ class ReconciliationSettingsForm(forms.ModelForm):
         self._check_triad(cleaned, self._CLASS, "Class")
         self._check_triad(cleaned, self._RESERVATION, "Reservation")
         self._check_triad(cleaned, self._CUBBY, "Cubby")
+        self._check_triad(cleaned, self._PIECE, "Piece sale")
         return cleaned
 
     def _check_triad(self, cleaned: dict[str, Any], fields: list[str], label: str) -> None:
