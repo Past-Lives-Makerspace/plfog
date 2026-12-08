@@ -145,10 +145,19 @@ def _guidance_shot(page, step: int, target: str) -> None:
     page.evaluate("() => document.querySelectorAll('style[data-guidance-ring]').forEach((s) => s.remove())")
 
 
+def _set_drawer(page, *, is_open: bool) -> None:
+    """Open or close the hub sidebar (the body's Alpine ``sidebarOpen``) and let it settle."""
+    page.evaluate("(v) => { Alpine.$data(document.body).sidebarOpen = v; }", is_open)
+    page.wait_for_timeout(300)
+
+
 def _no_sideways_scroll(page) -> None:
+    """At a phone's width, with the sidebar drawer closed as a phone shows it, nothing scrolls sideways."""
     page.set_viewport_size(PHONE)
+    _set_drawer(page, is_open=False)
     assert page.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth")
     page.set_viewport_size(DESKTOP)
+    _set_drawer(page, is_open=True)
 
 
 def describe_sell_your_work():
