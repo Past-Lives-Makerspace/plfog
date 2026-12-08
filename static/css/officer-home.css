@@ -64,7 +64,13 @@
 .pl-officer-no-guild a { color: var(--hub-link); }
 
 /* The three cards under the tiles (part 2): My Home's Upcoming rows (hub.css) and its Needs Attention rows
-   (.pl-teaching) inside a report card, the joins table from admin-home.css. */
+   (.pl-teaching) inside a report card, the joins table from admin-home.css. The cards fill their row: reports.css
+   aligns the grid's items to start, which left a hole under a short Upcoming beside the taller stack (Felix, #1537),
+   so here the row stretches (the stack's auto rows share the extra height) and each card is a flex column whose
+   footer links sit at its foot, the blank space above them. Below 1100px the grid is one column and nothing moves. */
+.pl-officer-dash .pl-report-grid { align-items: stretch; }
+.pl-officer-dash .pl-report-grid .pl-report-card { display: flex; flex-direction: column; }
+.pl-officer-dash .pl-report-grid .pl-admin-home__foot { margin-top: auto; padding-top: 0.9rem; }
 .pl-officer-upcoming { margin-top: 0.5rem; }
 .pl-officer-attention { margin: 0.75rem 0 0; }
 .pl-officer-attention .pl-teaching__row:last-child { border-bottom: 0; }
