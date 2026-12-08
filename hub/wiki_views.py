@@ -83,6 +83,7 @@ from membership.permissions import (
     can_moderate_wiki_page,
     can_moderate_wiki_scope,
     can_verify_wiki_page,
+    can_view_guild,
     editable_meeting_scopes,
     editable_wiki_scopes,
     is_effective_staff,
@@ -327,14 +328,16 @@ def hub_wiki_guild(request: HttpRequest, slug: str) -> HttpResponse:
     ``guild_wiki_tab_block`` builds for the tab, so the two can never disagree about what a
     guild's wiki holds. ``space-wide`` is the pages with no guild. A guild the request may
     see no page of still renders, as an empty landing, because ``visible_wiki_pages`` is
-    the filter and a 404 would say the guild does not exist. Never gated on the wiki
-    switch, which is cosmetic (#405).
+    the filter and a 404 would say the guild does not exist. A hidden guild is the guild
+    page's rule (``can_view_guild``: admins and its own lead and staff), a 404 to everyone
+    else, as ``guild_detail`` answers it. Never gated on the wiki switch, which is cosmetic
+    (#405).
     """
     guild: Guild | None = None
     if slug != SPACE_WIDE_SLUG:
         # The lead comes along for the header's one sentence about them.
         guild = Guild.objects.select_related("guild_lead").filter(slug=slug).first()
-        if guild is None:
+        if guild is None or not can_view_guild(request, guild):
             return _not_found(request)
     context = _get_hub_context(request)
     context.update(guild_wiki_tab_block(request, guild))

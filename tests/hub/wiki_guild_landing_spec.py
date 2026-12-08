@@ -12,6 +12,7 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
+from hub.view_as import ROLE_MEMBER
 from membership.models import Member, SetupPermission, WikiPage
 from tests.features import hide, turn_on
 from tests.membership.factories import (
@@ -125,6 +126,22 @@ def describe_a_guild_landing():
         assert "Held Back Page" not in html
         assert "1 page from the Ceramics Guild." in html
 
+    def describe_a_hidden_guild():
+        # The guild page's rule (can_view_guild): private to admins and its own lead and staff.
+        def it_answers_404_to_a_plain_member(client: Client):
+            _login(client, "landing_hidden_member")
+            guild = GuildFactory(name="Hidden Guild", is_active=False, guild_lead=MemberFactory())
+            WikiPageFactory(guild=guild, title="Hidden Page")
+            response = client.get(reverse("hub_wiki_guild", args=[guild.slug]))
+            assert response.status_code == 404
+            assert "Hidden Page" not in response.content.decode()
+
+        def it_renders_for_its_lead(client: Client):
+            user = _login(client, "landing_hidden_lead")
+            guild = GuildFactory(name="Hidden Guild", is_active=False, guild_lead=user.member)
+            WikiPageFactory(guild=guild, title="Hidden Page")
+            assert "Hidden Page" in _landing(client, guild.slug)
+
     def it_answers_404_for_an_unknown_slug(client: Client):
         _login(client, "landing_404")
         response = client.get(reverse("hub_wiki_guild", args=["no-such-guild"]))
@@ -237,6 +254,18 @@ def describe_the_lead_panels():
         assert "Overdue For Review" not in html
         assert "Searches That Found Nothing" not in html
 
+    def it_hides_them_from_the_lead_of_another_guild(client: Client):
+        user = _login(client, "landing_other_lead")
+        _ceramics(user.member)
+        other = GuildFactory(name="Woodworking Guild")
+        _stale(WikiPageFactory(guild=other, kind=WikiPage.Kind.MACHINE, title="Old Saw"))
+        WikiSearchMissFactory(guild=other, query="blade change")
+        html = _landing(client, other.slug)
+        assert "Old Saw" in html
+        assert "Overdue For Review" not in html
+        assert "Searches That Found Nothing" not in html
+        assert "pl-wp-tab__grid--lead" not in html
+
     def describe_on_space_wide():
         def it_shows_them_to_an_admin(client: Client):
             _login(client, "landing_space_admin", fog_role=Member.FogRole.ADMIN)
@@ -248,7 +277,20 @@ def describe_the_lead_panels():
             assert "What members looked for across the whole wiki in the last 30 days" in html
             assert "where is the mop" in html
             # The miss row's controls work the space wide scope: no guild in the links.
-            assert f'<a href="{reverse("hub_wiki_new")}?guild=&amp;title=where%20is%20the%20mop"' in html
+            assert f'<a href="{reverse("hub_wiki_new")}?title=where%20is%20the%20mop"' in html
+            assert '<input type="hidden" name="guild" value="">' in html
+
+        def it_hides_them_and_a_held_page_from_an_admin_previewing_as_a_member(client: Client):
+            _login(client, "landing_space_admin_preview", fog_role=Member.FogRole.ADMIN)
+            _stale(WikiPageFactory(kind=WikiPage.Kind.MACHINE, title="Old Space Machine"))
+            WikiSearchMissFactory(query="where is the mop")
+            WikiPageFactory(title="Held Space Page", is_published=False)
+            _preview_as(client, ROLE_MEMBER)
+            html = _landing(client, "space-wide")
+            assert "Old Space Machine" in html
+            assert "Overdue For Review" not in html
+            assert "Searches That Found Nothing" not in html
+            assert "Held Space Page" not in html
 
         def it_hides_them_from_a_guild_lead(client: Client):
             user = _login(client, "landing_space_lead")
@@ -274,7 +316,7 @@ def describe_the_links_into_a_landing():
         WikiPageFactory(guild=guild, title="Skutt Kiln")
         html = _guild_page(client, guild)
         assert (
-            f'<a href="{reverse("hub_wiki_guild", args=[guild.slug])}" class="pl-wp-tab__search-link">Browse the Ceramics Guild Wiki'
+            f'<a href="{reverse("hub_wiki_guild", args=[guild.slug])}" class="pl-wp-tab__search-link" data-guidance-target="guild.wiki-browse">Browse the Ceramics Guild Wiki'
             in html
         )
         # Not on the landing itself, where it would point at the page it is on.

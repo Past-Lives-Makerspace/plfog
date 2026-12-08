@@ -10766,9 +10766,12 @@ p.pl-qr-discount__note[data-qr-discount-empty] {
        rule that only knew about buttons. .pl-wp-tab__scope-chip and __row-edit are NOT
        mirrored under .pl-wp-screen: they exist only in _guild_wiki_tab.html, which renders
        on the guild page, so a .pl-wp-screen copy of them could never match anything.
-       __miss-onlist is, because _wiki_miss_row.html also renders on /wiki/wanted/. */
+       __miss-onlist is, because _wiki_miss_row.html also renders on /wiki/wanted/.
+       __search-link (#1531) is the way into the guild's wiki landing, a bare link beside
+       + Start A Page, and renders on the guild page only. */
     .pl-wp-screen .pl-wp-tab__miss-onlist,
     .pl-wp-tab .pl-wp-tab__row-edit,
+    .pl-wp-tab .pl-wp-tab__search-link,
     .pl-wp-tab .pl-wp-tab__miss-onlist { display: inline-flex; align-items: center; min-height: 48px; }
 }
 

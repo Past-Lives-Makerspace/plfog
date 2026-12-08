@@ -4,10 +4,12 @@ A member of one guild with a few pages opens ``/wiki/g/<slug>/`` and sees "<Guil
 grouped list the guild page's Wiki tab shows; ``/wiki/g/space-wide/`` shows the pages with no guild
 with the Role Guides group last. Every name here is invented.
 
-``CAPTURE_1531_DIR=<dir>`` also saves full page pictures: the landing at desktop (1280) dark and
-light and at phone (390) dark, and the space wide landing at desktop dark with two role guide pages
-seeded so the Role Guides group shows. Run with ``pytest -m e2e``; the page is read only, so it runs
-on SQLite as well as PostgreSQL.
+``CAPTURE_1531_DIR=<dir>`` also saves the fragment's two guidance shots to the standard frame
+(``tests/e2e/guidance.py``): ``step-1.png``, the guild page's Wiki tab with Browse the Guild Wiki
+ringed, and ``step-2.png``, the landing; then full page pictures: the landing at desktop (1280)
+dark and light and at phone (390) dark, and the space wide landing at desktop dark with two role
+guide pages seeded so the Role Guides group shows. Run with ``pytest -m e2e``; the pages are read
+only, so it runs on SQLite as well as PostgreSQL.
 """
 
 from __future__ import annotations
@@ -19,6 +21,8 @@ from django.contrib.auth.models import User
 from django.urls import reverse
 
 from membership.models import Member, SetupPermission, WikiPage
+from tests.e2e.guidance import shoot
+from tests.features import turn_on
 from tests.membership.factories import (
     GuildFactory,
     GuildMembershipFactory,
@@ -117,17 +121,28 @@ def _seed_space_wide() -> None:
 
 
 def describe_a_guild_wiki_landing():
-    def it_shows_the_guilds_wiki_under_its_name_and_the_space_wide_one_with_role_guides_last(
-        live_server, page, login_via_code
-    ):
+    def it_opens_from_the_guild_tab_and_shows_the_guilds_wiki_under_its_name(live_server, page, login_via_code):
+        turn_on("wiki")  # cosmetic for the landing (#405), but it owns the guild page's Wiki tab
         member = _make_member()
         guild = _seed_guild(member)
         _seed_space_wide()
         login_via_code(MEMBER_EMAIL)
         page.set_viewport_size(DESKTOP)
 
-        page.goto(f"{live_server.url}{reverse('hub_wiki_guild', args=[guild.slug])}")
+        # Step 1: the guild page's Wiki tab, whose Browse the Ceramics Guild Wiki opens the landing.
+        page.goto(f"{live_server.url}{reverse('hub_guild_detail', args=[guild.slug])}?tab=wiki")
+        browse = page.locator('[data-guidance-target="guild.wiki-browse"]')
+        browse.wait_for()
+        assert browse.inner_text().startswith("Browse the Ceramics Guild Wiki")
+        if CAPTURE_DIR:
+            shoot(page, Path(CAPTURE_DIR) / "step-1.png", target="guild.wiki-browse")
+        with page.expect_navigation():
+            browse.click()
+        page.wait_for_url(f"**{reverse('hub_wiki_guild', args=[guild.slug])}")
+
         page.get_by_role("heading", name="Ceramics Guild Wiki", level=1).wait_for()
+        # Not on the landing itself, where the link would point at the page it is on.
+        assert page.locator('[data-guidance-target="guild.wiki-browse"]').count() == 0
         assert page.locator(".pl-wp-breadcrumbs").inner_text().split() == ["Wiki", "/", "Ceramics", "Guild"]
         assert page.locator(".pl-wp-tab__group-title", has_text="Machines").count() == 1
         assert (
@@ -136,7 +151,7 @@ def describe_a_guild_wiki_landing():
             .startswith("7 pages from the Ceramics Guild. Marisol Q. is the guild lead.")
         )
         if CAPTURE_DIR:
-            Path(CAPTURE_DIR).mkdir(parents=True, exist_ok=True)
+            shoot(page, Path(CAPTURE_DIR) / "step-2.png")
             _save(page, "landing-desktop-dark", DESKTOP, "dark")
             _save(page, "landing-desktop-light", DESKTOP, "light")
             _save(page, "landing-phone-dark", PHONE, "dark")

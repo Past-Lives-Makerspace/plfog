@@ -27,6 +27,10 @@ from tests.membership.factories import (
 
 pytestmark = pytest.mark.django_db
 
+# The tab button by its attribute, never ">Wiki</button>": while a fragment names guild.wiki the
+# New! badge renders inside the button and the closing tag no longer follows the label (STANDARDS 8).
+_WIKI_TAB = "@click=\"section = 'wiki'\">Wiki"
+
 
 @pytest.fixture(autouse=True)
 def _wiki_on(db):
@@ -67,19 +71,19 @@ def describe_the_tab_button():
     def it_renders_for_a_signed_in_member(db, client):
         _login(client, "tab_member")
         guild = GuildFactory()
-        assert ">Wiki</button>" in _guild_page(client, guild)
+        assert _WIKI_TAB in _guild_page(client, guild)
 
     def it_is_absent_while_the_wiki_is_off(db, client, _wiki_on):
         hide("wiki")
         _login(client, "tab_flag_off")
         html = _guild_page(client, GuildFactory())
-        assert ">Wiki</button>" not in html
+        assert _WIKI_TAB not in html
         # A stray ?tab mapping on a guild with no pane would blank every pane.
         assert "t === 'wiki'" not in html
 
     def it_is_absent_for_an_anonymous_visitor(db, client):
         html = _guild_page(client, GuildFactory())
-        assert ">Wiki</button>" not in html
+        assert _WIKI_TAB not in html
 
     def it_is_absent_on_the_guest_guilds_surface(db, client, settings):
         """The guilds surface does not resolve wiki URLs, so a tab of links nobody can
@@ -90,7 +94,7 @@ def describe_the_tab_button():
         guild = GuildFactory()
         response = client.get(f"/guilds/{guild.slug}/", HTTP_HOST=host)
         assert response.status_code == 200
-        assert ">Wiki</button>" not in response.content.decode()
+        assert _WIKI_TAB not in response.content.decode()
 
     def it_maps_the_tab_deep_link_only_when_the_tab_exists(db, client):
         _login(client, "tab_deeplink")
