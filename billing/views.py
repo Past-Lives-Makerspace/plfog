@@ -118,6 +118,37 @@ _WEBHOOK_HANDLERS = {
     "customer.subscription.deleted": membership_webhook_handlers.handle_cubby_subscription_changed,
 }
 
+# What a guild's own Stripe account (#1533) may tell plfog: its cubby subscriptions and the Checkouts
+# that start them, each handed the account the event was verified with. Every other event from one
+# is acknowledged and ignored, like the previous account's, and none reaches the fee ledger.
+_GUILD_ACCOUNT_HANDLERS = {
+    "checkout.session.completed": membership_webhook_handlers.handle_cubby_checkout_completed,
+    "checkout.session.expired": membership_webhook_handlers.handle_cubby_checkout_expired,
+    "invoice.paid": membership_webhook_handlers.handle_cubby_invoice_paid,
+    "invoice.payment_failed": membership_webhook_handlers.handle_cubby_invoice_payment_failed,
+    "customer.subscription.updated": membership_webhook_handlers.handle_cubby_subscription_changed,
+    "customer.subscription.deleted": membership_webhook_handlers.handle_cubby_subscription_changed,
+}
+
+
+def _event_dict(event: Any) -> dict[str, Any]:
+    """The event as the handlers read it: a plain dict, whether Stripe's object or a dict already."""
+    return event.to_dict() if hasattr(event, "to_dict") else dict(event)
+
+
+def _handle_guild_account_event(event: Any, event_type: str, account: stripe_utils.Account) -> HttpResponse:
+    """An event from a guild's own account (#1533): its cubby subscriptions only, never the fee ledger."""
+    handler = _GUILD_ACCOUNT_HANDLERS.get(event_type)
+    if handler is None:
+        logger.info("Ignored %s from guild Stripe account %s.", event_type, account.key)
+        return HttpResponse(status=200)
+    try:
+        handler(_event_dict(event), account)
+    except Exception:
+        logger.exception("Webhook handler error for guild account event %s", event_type)
+        return HttpResponse(status=500)
+    return HttpResponse(status=200)
+
 
 @login_required
 def setup_payment_method(request: HttpRequest) -> HttpResponse:
@@ -195,12 +226,17 @@ def remove_payment_method(request: HttpRequest) -> HttpResponse:
 @csrf_exempt
 @require_POST
 def stripe_webhook(request: HttpRequest) -> HttpResponse:
-    """Stripe webhook endpoint — verifies signature and dispatches to handlers."""
+    """Stripe webhook endpoint — verifies signature and dispatches to handlers.
+
+    The signature says which account sent the event (:func:`billing.stripe_utils.verify_webhook_event`):
+    the platform's and the previous account's events go through the handler map; a guild's own
+    account's (#1533) go to the cubby handlers alone, with the account.
+    """
     payload = request.body
     sig_header = request.META.get("HTTP_STRIPE_SIGNATURE", "")
 
     try:
-        event = stripe_utils.construct_webhook_event(payload=payload, sig_header=sig_header)
+        event, account = stripe_utils.verify_webhook_event(payload=payload, sig_header=sig_header)
     except Exception:
         logger.exception("Webhook signature verification failed.")
         return HttpResponse(status=400)
@@ -209,11 +245,13 @@ def stripe_webhook(request: HttpRequest) -> HttpResponse:
         return HttpResponse(status=200)
 
     event_type = event.type if hasattr(event, "type") else event.get("type", "")
+    if account.is_guild:
+        return _handle_guild_account_event(event, event_type, account)
     handler = _WEBHOOK_HANDLERS.get(event_type)
 
     if handler:
         try:
-            event_data = event.to_dict() if hasattr(event, "to_dict") else dict(event)
+            event_data = _event_dict(event)
             handler(event_data)
             # After the handler, so confirming a payment never waits on it; a DB write only (#984).
             stripe_fees.note_event(event_data)

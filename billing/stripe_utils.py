@@ -17,7 +17,7 @@ import logging
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any, ClassVar, TypeVar
 
 import stripe
 from django.core.exceptions import ImproperlyConfigured
@@ -86,6 +86,64 @@ def _get_stripe_client() -> stripe.StripeClient:
 
 
 # ---------------------------------------------------------------------------
+# Accounts (#1533): which Stripe account a call goes to
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Account:
+    """One Stripe account the portal talks to, and the key it talks with.
+
+    ``platform`` is Past Lives' own account in the current mode and ``previous`` the one before the
+    switch (#702), both read from ``BillingSettings``; a guild's own account (``stripe_account_pk``
+    set) comes from a ``billing.StripeAccount`` row (#1533). Every helper below that touches a cubby
+    rental's objects takes an ``account``, and ``None`` means the platform, so a caller that has never
+    heard of guild accounts is unchanged. Stripe ids belong to one account, so an object is only ever
+    read, changed or refunded on the account it was made on.
+    """
+
+    PLATFORM: ClassVar[str] = "platform"
+    PREVIOUS: ClassVar[str] = "previous"
+
+    key: str
+    secret_key: str
+    webhook_secret: str = ""
+    portal_configuration_id: str = ""
+    stripe_account_pk: int | None = None
+
+    @property
+    def is_guild(self) -> bool:
+        """Whether this is a guild's own account rather than Past Lives' platform or previous one."""
+        return self.stripe_account_pk is not None
+
+    def client(self) -> stripe.StripeClient:
+        """A client that talks to this account."""
+        return stripe.StripeClient(self.secret_key)
+
+
+def platform_account() -> Account:
+    """Past Lives' own account in the current mode, with its platform webhook secret.
+
+    Raises:
+        ImproperlyConfigured: No platform secret key is set for the mode.
+    """
+    bs = _billing_settings()
+    return Account(key=Account.PLATFORM, secret_key=_platform_secret_key(), webhook_secret=bs.active_webhook_secret)
+
+
+def guild_accounts() -> list[Account]:
+    """Every linked guild account (#1533): the ones a webhook may come from and a rental may live on."""
+    from billing.models import StripeAccount
+
+    return [row.account() for row in StripeAccount.objects.all()]
+
+
+def _client_for(account: Account | None) -> stripe.StripeClient:
+    """The client for ``account``, or the platform's when ``None``."""
+    return account.client() if account is not None else _get_stripe_client()
+
+
+# ---------------------------------------------------------------------------
 # Previous account (#702): remove this block once PLM FOG closes
 # ---------------------------------------------------------------------------
 # plfog moved to a new Stripe account; payments made before the switch live on the
@@ -95,8 +153,14 @@ def _get_stripe_client() -> stripe.StripeClient:
 # never do, so nothing new is ever made on the previous account.
 
 
-def _on_owning_account(call: Callable[[stripe.StripeClient], _T]) -> _T:
-    """Run ``call`` on the active account, or on the previous one when the active one has no such object."""
+def _on_owning_account(call: Callable[[stripe.StripeClient], _T], *, account: Account | None = None) -> _T:
+    """Run ``call`` on the active account, or on the previous one when the active one has no such object.
+
+    With ``account`` (a guild's own, #1533) the call runs there and nowhere else: a guild's account has
+    no previous account behind it.
+    """
+    if account is not None:
+        return call(account.client())
     try:
         return call(_get_stripe_client())
     except stripe.InvalidRequestError as exc:
@@ -136,12 +200,14 @@ def _previous_account_event(*, payload: bytes, sig_header: str, bs: BillingSetti
 # ---------------------------------------------------------------------------
 
 
-def create_customer(*, email: str, name: str, member_pk: int) -> str:
+def create_customer(*, email: str, name: str, member_pk: int, account: Account | None = None) -> str:
     """Create a Stripe customer and return the customer ID.
 
-    Uses an idempotency key based on member_pk to prevent duplicate customers.
+    Uses an idempotency key based on member_pk to prevent duplicate customers. A customer belongs to
+    one account, so a member renting on a guild's own account (#1533) gets one there too; Stripe
+    scopes idempotency keys per account, so the same key serves.
     """
-    client = _get_stripe_client()
+    client = _client_for(account)
     customer = client.v1.customers.create(
         params={"email": email, "name": name, "metadata": {"member_pk": str(member_pk)}},
         options={"idempotency_key": f"create-customer-member-{member_pk}"},
@@ -354,14 +420,14 @@ def create_class_checkout_session(
     )
 
 
-def expire_checkout_session(*, session_id: str) -> None:
+def expire_checkout_session(*, session_id: str, account: Account | None = None) -> None:
     """Expire an open Checkout Session so its hosted page can no longer take payment.
 
     Called best-effort when a seat hold is released — an open Stripe tab must not
     be able to pay for a booking that no longer exists. Stripe errors propagate;
     callers swallow them (the session's own ``expires_at`` is the backstop).
     """
-    _on_owning_account(lambda client: client.v1.checkout.sessions.expire(session_id))
+    _on_owning_account(lambda client: client.v1.checkout.sessions.expire(session_id), account=account)
 
 
 class CheckoutSessionNotFound(Exception):
@@ -378,7 +444,7 @@ class CheckoutSessionNotFound(Exception):
     """
 
 
-def retrieve_checkout_session(*, session_id: str) -> dict[str, Any]:
+def retrieve_checkout_session(*, session_id: str, account: Account | None = None) -> dict[str, Any]:
     """Retrieve a Checkout Session — the Stripe-verified hold-release check.
 
     Returns dict with 'id', 'url', 'status' (``open`` / ``complete`` / ``expired``),
@@ -391,7 +457,7 @@ def retrieve_checkout_session(*, session_id: str) -> dict[str, Any]:
             failure to answer, so a caller may act on it rather than retrying forever.
     """
     try:
-        session = _on_owning_account(lambda client: client.v1.checkout.sessions.retrieve(session_id))
+        session = _on_owning_account(lambda client: client.v1.checkout.sessions.retrieve(session_id), account=account)
     except stripe.InvalidRequestError as exc:
         # resource_missing is the only InvalidRequestError that means "no such object".
         # The rest (a malformed parameter, a bad API version) are our bug and must keep
@@ -478,19 +544,27 @@ def cancel_payment_intent(*, payment_intent_id: str) -> dict[str, Any]:
     return _intent_dict(_on_owning_account(lambda client: client.v1.payment_intents.cancel(payment_intent_id)))
 
 
-def create_refund(*, payment_intent_id: str, amount_cents: int | None = None, idempotency_key: str) -> dict[str, Any]:
+def create_refund(
+    *,
+    payment_intent_id: str,
+    amount_cents: int | None = None,
+    idempotency_key: str,
+    account: Account | None = None,
+) -> dict[str, Any]:
     """Refund a PaymentIntent — full refund when ``amount_cents`` is ``None``.
 
     Returns dict with 'id' (the Stripe ``re_…`` refund id), 'status', and 'amount'.
     The idempotency_key is REQUIRED so a retried request never double-refunds.
     Stripe errors propagate — the caller (``billing.refunds``) handles them loudly. A payment
-    made on the previous Stripe account is refunded there (#702).
+    made on the previous Stripe account is refunded there (#702), and one on a guild's own
+    account there (#1533, ``account``).
     """
     params: RefundCreateParams = {"payment_intent": payment_intent_id}
     if amount_cents is not None:
         params["amount"] = amount_cents
     refund = _on_owning_account(
-        lambda client: client.v1.refunds.create(params=params, options={"idempotency_key": idempotency_key})
+        lambda client: client.v1.refunds.create(params=params, options={"idempotency_key": idempotency_key}),
+        account=account,
     )
     return {"id": refund.id, "status": refund.status, "amount": refund.amount}
 
@@ -510,10 +584,7 @@ def list_refunds_for_payment_intent(*, payment_intent_id: str) -> list[dict[str,
 def construct_webhook_event(*, payload: bytes, sig_header: str) -> stripe.Event | None:
     """Verify and construct a Stripe webhook event from the raw payload.
 
-    Uses the raw request body to verify the Stripe signature. The signing
-    secrets are read from BillingSettings and tried in order: the platform
-    endpoint's, the Connected accounts endpoint's, then the previous Stripe
-    account endpoint's (#702).
+    :func:`verify_webhook_event` without the account: for a caller that only needs the event.
 
     Returns:
         The event, or ``None`` for a previous account event plfog acknowledges
@@ -523,27 +594,64 @@ def construct_webhook_event(*, payload: bytes, sig_header: str) -> stripe.Event 
         stripe.SignatureVerificationError: If no configured secret matches the signature.
         ImproperlyConfigured: If the platform webhook secret is not set.
     """
+    event, _account = verify_webhook_event(payload=payload, sig_header=sig_header)
+    return event
+
+
+def verify_webhook_event(*, payload: bytes, sig_header: str) -> tuple[stripe.Event | None, Account]:
+    """Verify a webhook delivery against every account's signing secret and say whose it is.
+
+    Uses the raw request body to verify the Stripe signature. The signing secrets are tried in
+    order: the platform endpoint's, the Connected accounts endpoint's (#662), the previous Stripe
+    account endpoint's (#702), then each linked guild account's (#1533). An event the platform or
+    Connected secret verifies is the platform's; one a guild's secret verifies is that guild's,
+    and the webhook view hands it to the cubby handlers alone.
+
+    Returns:
+        The event and the account that signed it. The event is ``None`` for a previous account
+        event plfog acknowledges without handling (see ``_PREVIOUS_ACCOUNT_IGNORED_EVENTS``).
+
+    Raises:
+        stripe.SignatureVerificationError: If no configured secret matches the signature.
+        ImproperlyConfigured: If the platform webhook secret is not set.
+    """
+    secret = _platform_webhook_secret()
+    bs = _billing_settings()
+    platform = Account(key=Account.PLATFORM, secret_key=bs.active_secret_key, webhook_secret=secret)
     try:
-        return stripe.Webhook.construct_event(
-            payload=payload,
-            sig_header=sig_header,
-            secret=_platform_webhook_secret(),
-        )
+        return stripe.Webhook.construct_event(payload=payload, sig_header=sig_header, secret=secret), platform
     except stripe.SignatureVerificationError as platform_error:
-        bs = _billing_settings()
         # Connect events (account.updated for payouts, #662) come from a second Stripe
         # endpoint scoped to Connected accounts, pointed at the same URL with its own secret.
         accounts_secret = bs.active_accounts_webhook_secret
         if accounts_secret:
             try:
-                return stripe.Webhook.construct_event(payload=payload, sig_header=sig_header, secret=accounts_secret)
+                event = stripe.Webhook.construct_event(payload=payload, sig_header=sig_header, secret=accounts_secret)
+                return event, platform
             except stripe.SignatureVerificationError:
                 pass
         # Events about payments made before the switch come from the previous account's endpoint.
         try:
-            return _previous_account_event(payload=payload, sig_header=sig_header, bs=bs)
+            previous_event = _previous_account_event(payload=payload, sig_header=sig_header, bs=bs)
         except stripe.SignatureVerificationError:
-            raise platform_error from None
+            pass
+        else:
+            previous = Account(
+                key=Account.PREVIOUS,
+                secret_key=bs.active_previous_secret_key,
+                webhook_secret=bs.active_previous_webhook_secret,
+            )
+            return previous_event, previous
+        # A guild's own account (#1533) delivers its cubby subscription events to the same URL.
+        for account in guild_accounts():
+            try:
+                event = stripe.Webhook.construct_event(
+                    payload=payload, sig_header=sig_header, secret=account.webhook_secret
+                )
+            except stripe.SignatureVerificationError:
+                continue
+            return event, account
+        raise platform_error from None
 
 
 def verify_platform_credentials(secret_key: str) -> dict[str, Any]:
@@ -701,7 +809,8 @@ def find_transfer_reversal(*, transfer_id: str, refund_pk: int) -> str | None:
 
 
 # ---------------------------------------------------------------------------
-# Cubby rentals (#978): the first recurring billing, a monthly subscription per rental
+# Cubby rentals (#978): the first recurring billing, a monthly subscription per rental.
+# Each helper takes the account the rental lives on (#1533); None is Past Lives' own.
 # ---------------------------------------------------------------------------
 
 
@@ -716,6 +825,7 @@ def create_subscription_checkout_session(
     metadata: dict[str, str],
     idempotency_key: str,
     expires_at: int,
+    account: Account | None = None,
 ) -> dict[str, str]:
     """A hosted Checkout that starts a monthly subscription at ``amount_cents`` for ``customer_id``.
 
@@ -724,11 +834,12 @@ def create_subscription_checkout_session(
     id is read back from the subscription. ``metadata`` rides on the session and, as
     ``subscription_data.metadata``, on the subscription and every invoice it makes
     (``invoice.parent.subscription_details.metadata``). ``description`` names the cubby on the
-    subscription, which is what the Billing Portal lists.
+    subscription, which is what the Billing Portal lists. ``customer_id`` must be a customer of
+    ``account``.
 
     Returns dict with 'id' and 'url'. Stripe errors propagate.
     """
-    client = _get_stripe_client()
+    client = _client_for(account)
     params: SessionCreateParams = {
         "mode": "subscription",
         "customer": customer_id,
@@ -783,13 +894,15 @@ def _subscription_dict(subscription: stripe.Subscription) -> dict[str, Any]:
     }
 
 
-def retrieve_subscription(*, subscription_id: str) -> dict[str, Any]:
+def retrieve_subscription(*, subscription_id: str, account: Account | None = None) -> dict[str, Any]:
     """The subscription as it is now (see :func:`_subscription_dict`). Stripe errors propagate."""
-    client = _get_stripe_client()
+    client = _client_for(account)
     return _subscription_dict(client.v1.subscriptions.retrieve(subscription_id))
 
 
-def move_subscription_card_to_customer(*, customer_id: str, subscription_id: str, payment_method_id: str) -> None:
+def move_subscription_card_to_customer(
+    *, customer_id: str, subscription_id: str, payment_method_id: str, account: Account | None = None
+) -> None:
     """Make the card Checkout saved on the subscription the customer's default, and clear the subscription's own.
 
     A subscription's own ``default_payment_method`` wins over the customer's, and the Billing
@@ -797,17 +910,19 @@ def move_subscription_card_to_customer(*, customer_id: str, subscription_id: str
     the member fixes in the portal pay the next charge. The My Tab card is untouched: My Tab
     charges its own saved card by id, never the customer default.
     """
-    client = _get_stripe_client()
+    client = _client_for(account)
     client.v1.customers.update(customer_id, params={"invoice_settings": {"default_payment_method": payment_method_id}})
     client.v1.subscriptions.update(subscription_id, params={"default_payment_method": ""})
 
 
-def update_subscription_amount(*, subscription_id: str, item_id: str, product_id: str, amount_cents: int) -> None:
+def update_subscription_amount(
+    *, subscription_id: str, item_id: str, product_id: str, amount_cents: int, account: Account | None = None
+) -> None:
     """Charge ``amount_cents`` a month from the next charge on: a new inline price on the same product.
 
     ``proration_behavior="none"``: nothing is charged or credited now. Stripe errors propagate.
     """
-    client = _get_stripe_client()
+    client = _client_for(account)
     params: SubscriptionUpdateParams = {
         "items": [
             {
@@ -825,26 +940,30 @@ def update_subscription_amount(*, subscription_id: str, item_id: str, product_id
     client.v1.subscriptions.update(subscription_id, params=params)
 
 
-def set_subscription_cancel_at_period_end(*, subscription_id: str, cancel: bool) -> None:
+def set_subscription_cancel_at_period_end(
+    *, subscription_id: str, cancel: bool, account: Account | None = None
+) -> None:
     """Stop (``cancel=True``) or resume the subscription at the end of the paid month.
 
     Resuming also clears any ``cancel_at`` date, which a dashboard or portal cancel may have set
     instead of ``cancel_at_period_end``.
     """
-    client = _get_stripe_client()
+    client = _client_for(account)
     params: SubscriptionUpdateParams = {"cancel_at_period_end": True} if cancel else {"cancel_at": ""}
     if not cancel:
         params["cancel_at_period_end"] = False
     client.v1.subscriptions.update(subscription_id, params=params)
 
 
-def cancel_subscription(*, subscription_id: str, idempotency_key: str | None = None) -> None:
+def cancel_subscription(
+    *, subscription_id: str, idempotency_key: str | None = None, account: Account | None = None
+) -> None:
     """End the subscription now. No proration and no refund. Stripe errors propagate.
 
     With ``idempotency_key`` (staff End Rental, ``cubby-end-<rental pk>``, #979) the call says
     ``prorate=false`` and ``invoice_now=false`` out loud and a retry replays Stripe's first answer.
     """
-    client = _get_stripe_client()
+    client = _client_for(account)
     if idempotency_key is None:
         client.v1.subscriptions.cancel(subscription_id)
         return
@@ -852,9 +971,14 @@ def cancel_subscription(*, subscription_id: str, idempotency_key: str | None = N
     client.v1.subscriptions.cancel(subscription_id, params=params, options={"idempotency_key": idempotency_key})
 
 
-def create_payment_method_portal_session(*, customer_id: str, return_url: str) -> str:
-    """A Billing Portal link that opens straight on Update Payment Method and comes back to ``return_url``."""
-    client = _get_stripe_client()
+def create_payment_method_portal_session(*, customer_id: str, return_url: str, account: Account | None = None) -> str:
+    """A Billing Portal link that opens straight on Update Payment Method and comes back to ``return_url``.
+
+    The platform uses the default portal configuration saved in its dashboard; a guild's account
+    (#1533) names the configuration plfog made when the account was linked, so no dashboard step
+    is needed there.
+    """
+    client = _client_for(account)
     params: PortalSessionCreateParams = {
         "customer": customer_id,
         "return_url": return_url,
@@ -863,16 +987,18 @@ def create_payment_method_portal_session(*, customer_id: str, return_url: str) -
             "after_completion": {"type": "redirect", "redirect": {"return_url": return_url}},
         },
     }
+    if account is not None and account.portal_configuration_id:
+        params["configuration"] = account.portal_configuration_id
     return client.v1.billing_portal.sessions.create(params=params).url
 
 
-def invoice_payment_intent(*, invoice_id: str) -> str:
+def invoice_payment_intent(*, invoice_id: str, account: Account | None = None) -> str:
     """The PaymentIntent that paid ``invoice_id``, or "" when none did.
 
     Since API 2025-03-31 an invoice no longer carries ``payment_intent``; its payments are their
     own list, not in the webhook payload. Stripe errors propagate.
     """
-    client = _get_stripe_client()
+    client = _client_for(account)
     payments = client.v1.invoice_payments.list(params={"invoice": invoice_id, "status": "paid"})
     for invoice_payment in payments.data:
         payment_intent = invoice_payment.payment.payment_intent

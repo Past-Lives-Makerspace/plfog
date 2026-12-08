@@ -501,7 +501,8 @@ class RentalsSummary:
 
     Monthly Revenue is what the live rentals bring in each month. Of it, the guild gets its share
     of the Stripe rentals once it has picked who gets paid (``BillingSettings.cubby_guild_percent``),
-    and all of a Paid Another Way rental's amount, which is paid to the guild directly.
+    all of a Paid Another Way rental's amount, which is paid to the guild directly, and all of a
+    rental on the guild's own Stripe account (#1533), which Past Lives never splits.
     """
 
     monthly_cents: int
@@ -529,10 +530,13 @@ class RentalsSummary:
         cubbies = list(Cubby.objects.active().with_renter().filter(unit__guild=guild))
         live = [rental for rental in rentals if rental.is_live]
         stripe_cents = sum(rental.amount_cents for rental in live if not rental.is_assigned)
+        # A rental on the guild's own Stripe account (#1533) is the guild's whole, with no Past Lives split.
+        guild_account_cents = sum(rental.amount_cents for rental in live if rental.on_guild_account)
         outside_cents = sum(rental.amount_cents for rental in live if rental.source == CubbyRental.Source.OUTSIDE)
-        to_guild = outside_cents
-        if guild.cubby_payee_id is not None and stripe_cents:
-            to_guild += split_cents(stripe_cents, _cubby_percents(BillingSettings.load()))["cubby_payee"]
+        to_guild = outside_cents + guild_account_cents
+        split_cents_due = stripe_cents - guild_account_cents
+        if guild.cubby_payee_id is not None and split_cents_due:
+            to_guild += split_cents(split_cents_due, _cubby_percents(BillingSettings.load()))["cubby_payee"]
         return cls(
             monthly_cents=stripe_cents + outside_cents,
             to_guild_cents=to_guild,

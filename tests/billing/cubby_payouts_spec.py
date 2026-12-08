@@ -22,7 +22,14 @@ from django.utils import timezone
 
 from billing import payouts, stripe_fees
 from billing.forms import ReconciliationSettingsForm, TransactionAdjustmentForm
-from billing.models import BillingSettings, Payout, PayoutAccount, ReconciliationSnapshot, TransactionAdjustment
+from billing.models import (
+    BillingSettings,
+    Payout,
+    PayoutAccount,
+    ReconciliationSnapshot,
+    StripeFeeRecord,
+    TransactionAdjustment,
+)
 from billing.notifications import _payout_item
 from billing.payments_panel import PanelWindow
 from billing.reconciliation import (
@@ -33,6 +40,7 @@ from billing.reconciliation import (
     result_from_snapshot,
 )
 from membership.models import CubbyPayment, Member
+from tests.billing.factories import StripeAccountFactory
 from tests.membership.factories import (
     CubbyFactory,
     CubbyPaymentFactory,
@@ -390,3 +398,40 @@ def describe_cancel_subscription_with_a_key():
         client.v1.subscriptions.cancel.assert_called_once_with(
             "sub_cub", params={"prorate": False, "invoice_now": False}, options={"idempotency_key": "cubby-end-9"}
         )
+
+
+def describe_a_payment_on_the_guilds_own_account():
+    """#1533: Past Lives never took the money, so it is in none of Past Lives' books."""
+
+    def _guild_account_payment(pi: str = "pi_guild_acct") -> CubbyPayment:
+        guild = GuildFactory(name="Thornbury Kiln Guild", cubby_payee=_payee())
+        row = StripeAccountFactory(guild=guild)
+        cubby = CubbyFactory(unit=ShelfUnitFactory(guild=guild, name="Glaze Wall"), label="Q8")
+        renter = MemberFactory(full_legal_name="Ottoline Brackwater", preferred_name="")
+        rental = CubbyRentalFactory(cubby=cubby, member=renter, amount_cents=2000, stripe_account=row)
+        return CubbyPaymentFactory(
+            rental=rental,
+            amount_cents=2000,
+            payee=None,
+            stripe_payment_intent_id=pi,
+            paid_at=_now() - timedelta(days=3),
+        )
+
+    def it_makes_no_reconciliation_line():
+        _guild_account_payment()
+        _payment(None, pi="pi_past_lives")
+        result = build_reconciliation(window=_window(), include_voting=False)
+        cubby_lines = [line for line in result.lines if line.source_kind == "cubby"]
+        assert [line.stripe_payment_intent_id for line in cubby_lines] == ["pi_past_lives"]
+
+    def it_gets_no_fee_record_from_the_sync():
+        _guild_account_payment(pi="pi_guild_acct")
+        assert "cubby" in stripe_fees.paid_sources()
+        assert stripe_fees.add_missing_records() == 0
+        assert not StripeFeeRecord.objects.filter(stripe_payment_intent_id="pi_guild_acct").exists()
+
+    def it_is_read_through_the_one_queryset_every_book_uses():
+        guild_payment = _guild_account_payment()
+        past_lives_payment = _payment(None, pi="pi_past_lives")
+        assert list(CubbyPayment.objects.on_past_lives_account()) == [past_lives_payment]
+        assert CubbyPayment.objects.filter(pk=guild_payment.pk).exists()

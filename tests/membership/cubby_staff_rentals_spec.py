@@ -27,6 +27,7 @@ from membership import cubbies, cubby_rentals
 from membership.cubby_exports import RENTALS_CSV_HEADERS, guild_rentals, rental_row
 from membership.cubby_rentals import AmountError, CubbyRentalError, CubbyTakenError, CubbyUnavailableError
 from membership.models import Cubby, CubbyRental, Guild, Member
+from tests.billing.factories import StripeAccountFactory
 from tests.core.events.digest_support import digest_emails
 from tests.membership.factories import (
     CubbyFactory,
@@ -183,7 +184,7 @@ def describe_end_rental():
         rental = CubbyRentalFactory(cubby=_cubby(guild), member=renter, status=Status.PAST_DUE)
         ended = cubby_rentals.end_rental(rental, reason="  Moving you to the bigger cubby.  ")
         mock_cancel.assert_called_once_with(
-            subscription_id=rental.stripe_subscription_id, idempotency_key=f"cubby-end-{rental.pk}"
+            subscription_id=rental.stripe_subscription_id, idempotency_key=f"cubby-end-{rental.pk}", account=None
         )
         assert (ended.status, ended.end_date, ended.end_reason) == (
             Status.ENDED,
@@ -494,3 +495,18 @@ def describe_the_csv_row():
             cubby=_cubby(guild, "Z9"), member=renter, amount_cents=2000, status=Status.PENDING_PAYMENT
         )
         assert [r.cubby.label for r in guild_rentals(guild)] == ["A3"]
+
+
+def describe_the_summary_with_a_guild_account():
+    def it_counts_a_rental_on_the_guilds_own_account_whole_to_the_guild():
+        """#1533: Past Lives splits the rentals on its own account; one on the guild's account is all the guild's."""
+        guild, lead, _staff = _guild()
+        guild.cubby_payee = lead
+        guild.save(update_fields=["cubby_payee"])
+        row = StripeAccountFactory(guild=guild)
+        CubbyRentalFactory(cubby=_cubby(guild, "A1"), amount_cents=2000)
+        CubbyRentalFactory(cubby=_cubby(guild, "A2"), amount_cents=3000, stripe_account=row)
+        summary = cubbies.RentalsSummary.load(guild)
+        # $20 split 85/15 gives the guild $17; the $30 on the guild's own account is all theirs.
+        assert (summary.monthly_cents, summary.to_guild_cents) == (5000, 4700)
+        assert summary.rented_sub == "All paid by card"

@@ -1082,7 +1082,8 @@ def _post_event(event: dict[str, Any]) -> int:
     """POST ``event`` to the real webhook view, with signature checking stubbed out."""
     fake = MagicMock(type=event["type"])
     fake.to_dict.return_value = event
-    with patch.object(stripe_utils, "construct_webhook_event", return_value=fake):
+    platform = stripe_utils.Account(key="platform", secret_key="sk_test_fake")
+    with patch.object(stripe_utils, "verify_webhook_event", return_value=(fake, platform)):
         return Client().post(reverse("billing_stripe_webhook"), data=b"{}", content_type="application/json").status_code
 
 
