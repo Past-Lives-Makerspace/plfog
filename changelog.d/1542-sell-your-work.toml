@@ -1,0 +1,22 @@
+bump = "minor"
+date = "2026-12-08"
+title = "Sell your work from the shelf"
+audience = ["members", "admins", "treasurers"]
+feature = "sell.your-work"
+guidance = "shots"
+changes = [
+  "Members can list pieces they made under Sell Your Work in the sidebar, print a QR label and put it beside the piece on the shelf.",
+  "A shopper scans the label and pays by card. No account needed. All sales are final.",
+  "Before you save a piece, you see about what you get from each sale after Stripe's card fee and Past Lives' share.",
+  "Each sale shows under its piece with your share and when it is paid.",
+  "Admins and Billing Administrators see piece sales on Payments and Reconciliation.",
+]
+
+[[shots]]
+caption = "On New Piece, the line under Price shows about what you get from each sale."
+
+[[shots]]
+caption = "Open Print Label from the ... menu and print the tag for the shelf."
+
+[[shots]]
+caption = "Each sale shows under its piece with your share and when it is paid."
