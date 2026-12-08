@@ -1,0 +1,22 @@
+bump = "minor"
+audience = ["members", "guild-staff"]
+feature = "guild.staff"
+guidance = "shots"
+target = "guild.staff-add-section"
+date = "2026-12-08"
+title = "Guild leads add their own sections to the Guild Staff card"
+changes = [
+  "On Guild Settings, the Staff tab has + Add a section. Name it whatever you like, such as Officers or Work Studies, then drag it into place with the people under it.",
+  "A section's pencil renames it right where it is, and its X removes it. Everyone listed under a removed section stays where they were.",
+  "Someone with two titles can sit under two sections, one title in each.",
+]
+requests = [62]
+
+[[shots]]
+caption = "On the Staff tab, press + Add a section and give it a name."
+
+[[shots]]
+caption = "Drag the section and the people under it into place. The pencil renames a section right where it is."
+
+[[shots]]
+caption = "The guild page's Guild Staff card shows each section with the people under it."

@@ -6,7 +6,7 @@ import pytest
 from django.db import IntegrityError, transaction
 
 from core.events import resolvers
-from membership.models import GuildStaffMembership, GuildStaffOrderStaleError
+from membership.models import GuildStaffHeading, GuildStaffMembership, GuildStaffOrderStaleError
 from tests.membership.factories import GuildFactory, GuildStaffMembershipFactory, MemberFactory, acting_admin
 
 pytestmark = pytest.mark.django_db
@@ -268,13 +268,14 @@ def describe_staff_layout():
     def it_is_empty_with_no_staff():
         assert GuildFactory().staff_layout() == []
 
-    def it_takes_a_single_query_with_no_n_plus_one(django_assert_num_queries):
+    def it_takes_two_queries_rows_and_headings_however_long(django_assert_num_queries):
         guild = GuildFactory()
         for _ in range(3):
             GuildStaffMembershipFactory(guild=guild, member=MemberFactory(), role=Role.ORIENTER)
-        with django_assert_num_queries(1):
-            for row in guild.staff_layout():
-                _ = (row.member.display_name, row.display_title)
+            guild.add_staff_heading("Section")
+        with django_assert_num_queries(2):
+            for item in guild.staff_layout():
+                _ = item.name if item.is_heading else (item.member.display_name, item.display_title)
 
     def it_names_every_row_as_a_token():
         guild = GuildFactory()
@@ -331,8 +332,8 @@ def describe_reorder_staff():
 
     def it_writes_only_the_rows_that_moved(django_assert_num_queries):
         guild, (a, b, c) = _three()
-        # The lock read, the savepoint pair and one bulk update of the two rows that moved.
-        with django_assert_num_queries(4):
+        # The two lock reads (rows, headings), the savepoint pair and one bulk update of the two rows that moved.
+        with django_assert_num_queries(5):
             guild.reorder_staff([f"row:{b.pk}", f"row:{a.pk}", f"row:{c.pk}"])
         assert [row.pk for row in guild.staff_layout()] == [b.pk, a.pk, c.pk]
 
@@ -383,3 +384,76 @@ def describe_position_backfill_migration():
         # Amy's Secretary outranks Zoe's Treasurer, so Amy and both her rows come first.
         assert [positions[row.pk] for row in (secretary, custom, treasurer, orientor)] == [0, 1, 2, 3]
         assert positions[lone.pk] == 0
+
+
+def describe_staff_headings():
+    """Section headings the guild names itself, in one list with its staff rows (#1535)."""
+
+    def it_adds_a_heading_as_typed_at_the_end_of_the_list():
+        guild = GuildFactory()
+        row = GuildStaffMembershipFactory(guild=guild, role=Role.SECRETARY)
+        heading = guild.add_staff_heading("work studies, go crazy")
+        assert heading.name == "work studies, go crazy"
+        assert guild.staff_layout() == [row, heading]
+        assert str(heading) == f"work studies, go crazy on {guild.name}'s Guild Staff card"
+
+    def it_lands_a_new_row_after_the_last_heading():
+        guild = GuildFactory()
+        heading = guild.add_staff_heading("Officers")
+        row = GuildStaffMembershipFactory(guild=guild, role=Role.SECRETARY)
+        assert (heading.position, row.position) == (0, 1)
+        assert guild.staff_layout() == [heading, row]
+
+    def it_interleaves_headings_and_rows_in_the_saved_order():
+        guild = GuildFactory()
+        dana = MemberFactory()
+        secretary = GuildStaffMembershipFactory(guild=guild, member=dana, role=Role.SECRETARY)
+        orientor = GuildStaffMembershipFactory(guild=guild, member=dana, role=Role.ORIENTER)
+        co_lead = GuildStaffMembershipFactory(guild=guild, role=Role.CO_LEAD)
+        officers = guild.add_staff_heading("Officers")
+        studies = guild.add_staff_heading("Work Studies")
+        order = [co_lead, officers, secretary, studies, orientor]
+        guild.reorder_staff([item.staff_token for item in order])
+        assert guild.staff_layout() == order
+        assert guild.staff_order_tokens() == [
+            f"row:{co_lead.pk}",
+            f"heading:{officers.pk}",
+            f"row:{secretary.pk}",
+            f"heading:{studies.pk}",
+            f"row:{orientor.pk}",
+        ]
+
+    def it_refuses_an_order_that_leaves_a_heading_out_and_moves_nothing():
+        guild = GuildFactory()
+        row = GuildStaffMembershipFactory(guild=guild, role=Role.SECRETARY)
+        heading = guild.add_staff_heading("Officers")
+        with pytest.raises(GuildStaffOrderStaleError):
+            guild.reorder_staff([row.staff_token])
+        with pytest.raises(GuildStaffOrderStaleError):
+            guild.reorder_staff([heading.staff_token, row.staff_token, f"heading:{heading.pk + 1}"])
+        assert guild.staff_layout() == [row, heading]
+
+    def it_renames_a_heading_in_place():
+        guild = GuildFactory()
+        heading = guild.add_staff_heading("Officers")
+        heading.rename("Council")
+        heading.refresh_from_db()
+        assert (heading.name, heading.position) == ("Council", 0)
+
+    def it_leaves_every_row_in_place_when_a_heading_is_removed():
+        guild = GuildFactory()
+        first = GuildStaffMembershipFactory(guild=guild, role=Role.SECRETARY)
+        heading = guild.add_staff_heading("Work Studies")
+        second = GuildStaffMembershipFactory(guild=guild, role=Role.ORIENTER)
+        heading.delete()
+        assert guild.staff_layout() == [first, second]
+        assert [row.position for row in guild.staff_layout()] == [0, 2]
+
+    def it_keeps_headings_per_guild_and_off_the_info_staff_lines():
+        guild = GuildFactory()
+        GuildStaffMembershipFactory(guild=guild, role=Role.SECRETARY)
+        guild.add_staff_heading("Officers")
+        GuildFactory().add_staff_heading("Elsewhere")
+        assert [item.name for item in guild.staff_layout() if item.is_heading] == ["Officers"]
+        assert all(not row.is_heading for _member, rows in guild.staff_by_member() for row in rows)
+        assert GuildStaffHeading.objects.count() == 2

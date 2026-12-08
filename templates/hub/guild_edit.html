@@ -774,12 +774,12 @@ confirm modal carries its own POST form, and template content can't nest a form.
       orientation requests. Class review requests go only to the guild lead and the staff switched on as
       Class Reviewer with the switch beside their name, and only the guild lead or an admin can change that switch. The guild lead itself
       is set by an admin, and only an admin can add a Co-Lead. The Guild Staff card on the guild page shows this
-      list in this order: drag anyone anywhere.
+      list in this order: drag anyone anywhere, and add sections named however you like.
     </p>
 
     {% if staff_rows %}
     {% comment %}
-    One row per staff title, in the guild's order (#1535). Each row is a Slideshow row like the
+    One row per staff title and one per section heading, in the guild's order (#1535). Each is a Slideshow row like the
     Leadership Directory editor's: the grip drags it anywhere in the list on desktop, the arrows move
     it on touch, and either saves the whole order at once (static/js/guild_staff.js, through this
     page's save pill). The Class Reviewer switch is the member's, so a member with two rows has two
@@ -787,7 +787,33 @@ confirm modal carries its own POST form, and template content can't nest a form.
     {% endcomment %}
     <div class="pl-staff-list" data-staff-list data-order-url="{% url 'hub_guild_staff_order' guild.pk %}" data-autosave-ignore data-guidance-target="guild.staff-order">
       {% for sm in staff_rows %}
-      <div class="hub-card pl-slideshow-row pl-slide-card pl-staff-row" data-staff-item="row:{{ sm.pk }}">
+      {% if sm.is_heading %}
+      {# A section heading: renamed in place by the pencil (static/js/guild_staff.js), removed by the X after a confirm. #}
+      <div class="hub-card pl-slideshow-row pl-slide-card pl-staff-row pl-staff-row--heading" data-staff-item="{{ sm.staff_token }}"
+           data-rename-url="{% url 'hub_guild_staff_heading_rename' guild.pk sm.pk %}">
+        <div class="pl-slide-summary">
+          <span class="pl-slide-grip" draggable="true" aria-label="Drag to reorder">⠿</span>
+          <span class="pl-slide-summary__main pl-staff-row__main">
+            <span class="pl-slide-summary__title" data-heading-title data-heading-name="{{ sm.pk }}">{{ sm.name }}</span>
+            <span class="hub-form-group pl-staff-row__rename" data-heading-rename-field hidden>
+              <input type="text" maxlength="60" value="{{ sm.name }}" aria-label="Section name">
+            </span>
+          </span>
+          <span class="pl-slide-summary__actions">
+            <button type="button" class="pl-slide-move__btn pl-staff-row__tool" data-heading-rename aria-label="Rename section {{ sm.name }}">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/></svg>
+            </button>
+            <span class="pl-slide-move" role="group" aria-label="Reorder">
+              <button type="button" class="pl-slide-move__btn" data-move="up" aria-label="Move up">↑</button>
+              <button type="button" class="pl-slide-move__btn" data-move="down" aria-label="Move down">↓</button>
+            </span>
+            <button type="button" class="pl-slide-move__btn pl-staff-row__tool pl-staff-row__tool--danger" aria-label="Remove section {{ sm.name }}"
+                    @click="$dispatch('open-confirm', 'del-staff-heading-{{ sm.pk }}')">✕</button>
+          </span>
+        </div>
+      </div>
+      {% else %}
+      <div class="hub-card pl-slideshow-row pl-slide-card pl-staff-row" data-staff-item="{{ sm.staff_token }}">
         <div class="pl-slide-summary">
           <span class="pl-slide-grip" draggable="true" aria-label="Drag to reorder">⠿</span>
           <span class="hub-member-avatar" aria-hidden="true">{{ sm.member.greeting_name|make_list|first|upper }}</span>
@@ -828,6 +854,7 @@ confirm modal carries its own POST form, and template content can't nest a form.
           </span>
         </div>
       </div>
+      {% endif %}
       {% endfor %}
     </div>
     {% else %}
@@ -835,6 +862,8 @@ confirm modal carries its own POST form, and template content can't nest a form.
       No staff yet — only the guild lead and admins manage this guild.
     </p>
     {% endif %}
+    <button type="button" class="hub-btn hub-btn--sm pl-staff-section-add" data-guidance-target="guild.staff-add-section"
+            @click="$dispatch('open-modal', 'staff-section-add')">+ Add a section</button>
 
     <form method="post" action="{% url 'hub_guild_staff_add' guild.pk %}"
           style="display:flex; gap:0.75rem; align-items:flex-end; flex-wrap:wrap; border-top:1px solid var(--hub-border); padding-top:1.25rem;">
@@ -856,12 +885,18 @@ confirm modal carries its own POST form, and template content can't nest a form.
 </div>
 
 {# Confirm modals for staff removal #}
-{% for sm in staff_rows %}
-  {% url 'hub_guild_staff_remove' guild.pk sm.pk as staff_remove_url %}
-  {% with pks=sm.pk|stringformat:"s" %}
+{% for item in staff_rows %}
+  {% with pks=item.pk|stringformat:"s" %}
+  {% if item.is_heading %}
+    {% url 'hub_guild_staff_heading_delete' guild.pk item.pk as heading_remove_url %}
+    {% include "components/confirm_modal.html" with confirm_id="del-staff-heading-"|add:pks confirm_action_url=heading_remove_url confirm_title="Remove this section?" confirm_body_include="hub/partials/_staff_section_remove_body.html" confirm_button_text="Remove Section" %}
+  {% else %}
+    {% url 'hub_guild_staff_remove' guild.pk item.pk as staff_remove_url %}
     {% include "components/confirm_modal.html" with confirm_id="del-staff-"|add:pks confirm_action_url=staff_remove_url confirm_title="Remove staff member?" confirm_message="They'll lose guild-lead access to this guild. You can add them back anytime." %}
+  {% endif %}
   {% endwith %}
 {% endfor %}
+{% include "components/modal.html" with modal_id="staff-section-add" modal_title="Add a Section" modal_size="sm" modal_body_include="hub/partials/_staff_section_add_form.html" %}
 
 {# A boosted navigation held behind a save that failed: Leave resumes it, Stay drops it. #}
 {% include "components/confirm_modal.html" with confirm_id="leave-while-saving" confirm_title="A change did not save" confirm_message="A change could not be saved. Leave anyway, or stay and try again?" confirm_button_text="Leave" confirm_cancel_text="Stay" confirm_button_style="primary" confirm_js="window.dispatchEvent(new CustomEvent('pl-guild-autosave-leave'))" %}

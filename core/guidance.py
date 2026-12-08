@@ -620,6 +620,7 @@ _GUIDANCE_LIST = (
             "Add co-leads, secretaries, treasurers and Orientors. Every staff role carries lead authority.",
             "Switch Class Reviewer on for the staff who review the guild's classes. Review requests go only to the lead and those reviewers.",
             "Drag a row by its grip, or use the arrows on a phone, to set the order the guild page's Guild Staff card shows.",
+            "Press + Add a section to add a heading named however you like, then drag it into place. Its pencil renames it and its X removes it.",
         ),
     ),
     Guidance(
