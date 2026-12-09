@@ -631,6 +631,7 @@ _GUIDANCE_LIST = (
         keywords=("pdf", "document", "file", "photo", "upload"),
         steps=(
             "Open Member Wiki in the sidebar.",
+            "Under Guild Wikis each guild has a card, your guilds first. Press one to open that guild's pages and files.",
             "Press Upload A File to put a PDF, a photo or a document on the wiki. The title fills in from the file name, you pick where it belongs, and it becomes a page of its own.",
             "Pages Waiting For You lists pages with their sections ready and nothing written yet. Tap one to start writing.",
             "In the editor, the Panel menu adds Info, Tip, Warning and Danger boxes. There are buttons for a checklist, a settings box and a divider too.",

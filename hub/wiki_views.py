@@ -93,7 +93,13 @@ from membership.permissions import (
     moderatable_wiki_scopes,
     visible_wiki_pages,
 )
-from membership.wiki_guild import SPACE_WIDE_SLUG, WANTED_CARD_LIMIT, guild_wiki_tab_context, landing_count_line
+from membership.wiki_guild import (
+    SPACE_WIDE_SLUG,
+    WANTED_CARD_LIMIT,
+    guild_wiki_tab_context,
+    landing_count_line,
+    wiki_home_collection,
+)
 from membership.wiki_starters import STARTERS
 
 if TYPE_CHECKING:
@@ -101,10 +107,6 @@ if TYPE_CHECKING:
 
 # How many rows one search group shows before the pager takes over.
 _SEARCH_PAGE_SIZE = 20
-# Home-page section caps — enough to be useful, short enough to scan on a phone.
-_HOME_GUILD_LIMIT = 8
-_HOME_RECENT_LIMIT = 10
-_HOME_MACHINE_LIMIT = 8
 # Pages Waiting For You: enough to offer a choice, few enough to read as an invitation
 # rather than a backlog.
 _HOME_WAITING_LIMIT = 6
@@ -232,51 +234,31 @@ def _carry_params(request: HttpRequest) -> str:
 
 @login_required
 def hub_wiki_home(request: HttpRequest) -> HttpResponse:
-    """``/wiki/`` — search first, then the three lists a member actually browses.
+    """``/wiki/`` — search first, then the guild wikis as a collection to browse into (#1531 part 2).
 
-    The scope and kind chip rows are GET-param navigation rather than a form, so every
-    chip is a plain link and the state survives a body swap. Each "See all" link lands on
-    ``/wiki/search/``, which browses on an empty query — under a ``none()``-on-empty
-    search every one of them would have dead-ended on a blank page.
+    One Guild Wikis card holds a card per guild (space wide first, then the member's guilds,
+    then every other guild with a page) and a quiet chip row for the guilds nobody has written
+    for; each opens that guild's landing. The aside carries Recently Updated, Start A Page,
+    Pages Waiting For You and Your Drafts. The old ``?guild=`` and ``?kind=`` filters redirect
+    (:func:`_home_filter_redirect`), so a saved link still lands on the same pages.
     """
+    filter_redirect = _home_filter_redirect(request)
+    if filter_redirect is not None:
+        return filter_redirect
     member = _editing_member(request)
-    visible = visible_wiki_pages(request)
-    kind = request.GET.get("kind", "")
-    if kind not in WikiPage.Kind.values:
-        kind = ""
-    guild_slug = request.GET.get("guild", "").strip()
-    guild = Guild.objects.filter(slug=guild_slug).first() if guild_slug else None
-    space_wide_only = guild_slug == SPACE_WIDE_SLUG
-
-    filtered = visible.filtered(guild=guild, kind=kind)
-    if space_wide_only:
-        filtered = filtered.space_wide()
-    elif guild_slug and guild is None:
-        filtered = filtered.none()
-
-    # Every card renders page.attribute_line (guild.name) and the updated_by byline, so
-    # without this the home page costs two queries PER ROW and grows with the wiki. The
-    # search screen has always been flat because it chains with_fact_prefetch(); this is
-    # the same call, on the page more members land on.
-    cards = filtered.with_fact_prefetch()
-    joined_guild_ids = list(member.guild_memberships.values_list("guild_id", flat=True)) if member else []
-    your_guild_pages = (
-        list(cards.filter(guild_id__in=joined_guild_ids).order_by("-updated_at")[:_HOME_GUILD_LIMIT])
-        if joined_guild_ids
-        else []
-    )
-    # Written pages only: a seeded stub's "Updated" date is the day a command made it, and
-    # listing it here announced news nobody had written. The stubs get their own card.
-    recent_pages = list(cards.written().order_by("-updated_at")[:_HOME_RECENT_LIMIT])
     can_write = _active_member(request) is not None
+    joined_guild_ids = list(member.guild_memberships.values_list("guild_id", flat=True)) if member else []
     waiting_pages = (
         # Space-wide pages first (nulls_first, because Postgres and SQLite sort a null guild
         # at opposite ends), then each guild's.
         # Official pages are left out: every link here opens the editor, and a member has none
-        # on an Official page. Archived pages are left out because staff see them in `cards`,
-        # and machines because the Machines card below already lists every one.
+        # on an Official page. Archived pages are left out because staff can see them, and
+        # machines because each guild landing's Machines group lists every one.
+        # with_fact_prefetch, because each row names its guild (attribute_line).
         list(
-            cards.unwritten()
+            visible_wiki_pages(request)
+            .with_fact_prefetch()
+            .unwritten()
             .published()
             .not_archived()
             .exclude(kind=WikiPage.Kind.MACHINE)
@@ -286,21 +268,13 @@ def hub_wiki_home(request: HttpRequest) -> HttpResponse:
         if can_write
         else []
     )
-    machine_pages = list(cards.filter(kind=WikiPage.Kind.MACHINE).order_by("title")[:_HOME_MACHINE_LIMIT])
     drafts = list(WikiDraft.objects.for_member(member)[:_HOME_DRAFT_LIMIT]) if member is not None else []
     can_review, open_review_count = _review_link(request)
 
     context = _get_hub_context(request)
+    context.update(wiki_home_collection(request, joined_guild_ids=joined_guild_ids, can_write=can_write))
     context.update(
         {
-            "kind_filter": kind,
-            "guild_filter": guild_slug,
-            "is_filtered": bool(kind or guild_slug),
-            "filter_guilds": Guild.objects.filter(pk__in=visible.values("guild")).order_by("name"),
-            "kind_choices": WikiPage.Kind.choices,
-            "your_guild_pages": your_guild_pages,
-            "recent_pages": recent_pages,
-            "machine_pages": machine_pages,
             "waiting_pages": waiting_pages,
             "drafts": drafts,
             "starters": [{"kind": key, **value} for key, value in STARTERS.items()],
@@ -312,15 +286,33 @@ def hub_wiki_home(request: HttpRequest) -> HttpResponse:
             # a screen nobody arrives at.
             "can_review": can_review,
             "open_review_count": open_review_count,
-            # The printable sticker sheet's only entry point. Without it /wiki/stickers/
-            # is a URL you have to already know, which is the same as not shipping it.
-            # Admin or a guild's lead or staff, the sheet's own gate: the same answer as
-            # can_review (an admin's space-wide scope, else the guilds they run), so no query.
+            # The printable sticker sheet's only entry point, beside the Review queue link since
+            # the Machines card left the home (#1531). Without it /wiki/stickers/ is a URL you
+            # have to already know, which is the same as not shipping it. Admin or a guild's
+            # lead or staff, the sheet's own gate: the same answer as can_review (an admin's
+            # space-wide scope, else the guilds they run), so no query.
             "can_print_stickers": can_review,
-            "has_any_page": visible.exists(),
         }
     )
     return render(request, "hub/wiki_home.html", context)
+
+
+def _home_filter_redirect(request: HttpRequest) -> HttpResponse | None:
+    """Where the home's old filter links go now (#1531 part 2), or None to render the home.
+
+    ``?guild=<slug>`` (``space-wide`` too) opens that guild's landing, dropping any ``kind``;
+    ``?kind=<k>`` opens the search browsing that kind. An unknown slug or kind is dropped,
+    so the redirect lands on the home without it rather than on a page that shows nothing.
+    """
+    guild_slug = request.GET.get("guild", "").strip()
+    kind = request.GET.get("kind", "")
+    if not (guild_slug or "kind" in request.GET):
+        return None
+    if guild_slug == SPACE_WIDE_SLUG or (guild_slug and Guild.objects.filter(slug=guild_slug).exists()):
+        return redirect("hub_wiki_guild", guild_slug)
+    if kind in WikiPage.Kind.values:
+        return redirect(f"{reverse('hub_wiki_search')}?{urlencode({'kind': kind})}")
+    return redirect("hub_wiki_home")
 
 
 @login_required
@@ -353,6 +345,10 @@ def hub_wiki_guild(request: HttpRequest, slug: str) -> HttpResponse:
             "can_write": _active_member(request) is not None,
             # The tab's "Browse the ... Wiki" link points here, so on the landing it is left out.
             "wiki_tab_landing_url": "",
+            # The scoped sticker sheet's entry point, which the home's ?guild= filter carried
+            # until #1531 part 2 turned that filter into a redirect here. The home's gate: anyone
+            # with a wiki scope to moderate (an admin's space wide one, or the guilds they run).
+            "can_print_stickers": _may_print_stickers(request),
         }
     )
     return render(request, "hub/wiki_guild.html", context)
@@ -1792,6 +1788,12 @@ def _review_link(request: HttpRequest) -> tuple[bool, int]:
         .count()
     )
     return True, reports + proposals
+
+
+def _may_print_stickers(request: HttpRequest) -> bool:
+    """The Print Stickers link's gate, the first half of :func:`_review_link` without its counts."""
+    guilds, space_wide = moderatable_wiki_scopes(request)
+    return bool(guilds) or space_wide
 
 
 def _scope_label(guild: Guild | None) -> str:

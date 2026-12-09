@@ -1,4 +1,4 @@
-"""The guild Wiki tab's payload, the guild wiki landing's (#1531), and the monthly lead digest's (spec B).
+"""The guild Wiki tab's payload, the guild wiki landing's and the wiki home's (#1531), and the monthly lead digest's (spec B).
 
 Everything here is a *filtered view of the one global* :class:`~membership.models.WikiPage`
 store. There is no guild-local wiki, no per-guild namespace, and no page that lives "in" a
@@ -32,7 +32,7 @@ from membership.models import (
 # equipment) and a dozen call sites import the orientations one. Do not write a third copy
 # and do not tidy the duplication here.
 from membership.orientations import _absolute_url
-from membership.permissions import can_edit_guild, is_effective_staff, visible_wiki_pages
+from membership.permissions import can_edit_guild, is_effective_staff, sidebar_guilds, visible_wiki_pages
 
 if TYPE_CHECKING:
     from django.http import HttpRequest
@@ -312,6 +312,178 @@ def landing_count_line(guild: Guild | None, page_count: int, file_count: int = 0
     if guild.guild_lead is not None:
         line = f"{line} {guild.guild_lead.short_name} is the guild lead."
     return line
+
+
+# --- The wiki home's collection of guild wikis (#1531 part 2) ----------------------------
+
+# A guild card's newest titles, and the aside's Recently Updated rows.
+HOME_CARD_TITLES = 3
+HOME_RECENT_LIMIT = 8
+
+# The what-is-inside line's nouns ("2 machines, 2 how-tos, 3 files"), one per kind, in the
+# landing's GROUP_ORDER so a card lists its contents in the order the landing shows them.
+_INSIDE_NOUNS: dict[str, tuple[str, str]] = {
+    WikiPage.Kind.MACHINE: ("machine", "machines"),
+    WikiPage.Kind.HOWTO: ("how-to", "how-tos"),
+    WikiPage.Kind.MATERIAL: ("material", "materials"),
+    WikiPage.Kind.GUILD_INFO: ("guild info page", "guild info pages"),
+    WikiPage.Kind.REFERENCE: ("reference page", "reference pages"),
+    WikiPage.Kind.DOCUMENT: ("file", "files"),
+    WikiPage.Kind.PROJECT: ("project", "projects"),
+}
+
+
+def _when(moment: datetime) -> str:
+    """A list row's date: "today", "2 Dec", or "2 Dec 2025" outside this year, in local time."""
+    day = timezone.localtime(moment).date()
+    today = timezone.localdate()
+    if day == today:
+        return "today"
+    return day.strftime("%-d %b" if day.year == today.year else "%-d %b %Y")
+
+
+def _card_count_line(pages: list[WikiPage], guides: list[WikiPage], *, space_wide: bool) -> str:
+    """ "7 pages, 3 files · updated today", or "No pages yet".
+
+    Files are the File or document pages, counted apart as the landing's own line counts them;
+    the space wide card also names its role guides apart, because they are what swelled it. The
+    "updated" date is the newest WRITTEN page's: a seeded stub's date is the day a command made it.
+    """
+    files = sum(1 for page in pages if page.kind == WikiPage.Kind.DOCUMENT)
+    parts = []
+    if len(pages) - files:
+        parts.append(_plural(len(pages) - files, "page", "pages"))
+    if files:
+        parts.append(_plural(files, "file", "files"))
+    if guides:
+        parts.append(_plural(len(guides), "role guide", "role guides"))
+    if not parts:
+        return "No pages yet"
+    line = ", ".join(parts)
+    written = [page.updated_at for page in (*pages, *guides) if page.body_edited_at is not None]
+    if written:
+        line = f"{line} · updated {_when(max(written))}"
+    return f"{SPACE_WIDE_LABEL} · {line}" if space_wide else line
+
+
+def _inside_parts(pages: list[WikiPage], guides: list[WikiPage]) -> list[str]:
+    """What is inside, from the kinds: ["2 machines", "2 how-tos", "3 files"] (and the role guides last).
+
+    A list, so the card keeps each item whole and breaks the line only between items.
+    """
+    parts = []
+    for kind, _label in GROUP_ORDER:
+        count = sum(1 for page in pages if page.kind == kind)
+        if count:
+            parts.append(_plural(count, *_INSIDE_NOUNS[kind]))
+    if guides:
+        parts.append(_plural(len(guides), "role guide", "role guides"))
+    return parts
+
+
+def _newest_titles(pages: list[WikiPage]) -> list[WikiPage]:
+    """The three newest pages, written ones first, then by ``updated_at``, newest first."""
+    ordered = sorted(pages, key=lambda page: page.updated_at, reverse=True)
+    ordered.sort(key=lambda page: page.body_edited_at is None)
+    return ordered[:HOME_CARD_TITLES]
+
+
+def _guild_card(guild: Guild | None, pages: list[WikiPage], *, is_yours: bool, can_write: bool) -> dict[str, Any]:
+    """One card of the Guild Wikis grid: a guild (None for space wide), not a page."""
+    guides = [page for page in pages if page.guide_for]
+    plain = [page for page in pages if not page.guide_for]
+    slug = guild.slug if guild is not None else SPACE_WIDE_SLUG
+    return {
+        "guild": guild,
+        "is_space_wide": guild is None,
+        "is_yours": is_yours,
+        "url": reverse("hub_wiki_guild", args=[slug]),
+        "count_line": _card_count_line(plain, guides, space_wide=guild is None),
+        "titles": _newest_titles(plain),
+        "inside_parts": _inside_parts(plain, guides),
+        "is_empty": not pages,
+        # An empty card offers the first page only to someone who may write one.
+        "new_url": _scoped_url("hub_wiki_new", guild) if can_write else "",
+        "upload_url": _scoped_url("hub_wiki_upload", guild) if can_write else "",
+    }
+
+
+def wiki_home_collection(request: HttpRequest, *, joined_guild_ids: list[int], can_write: bool) -> dict[str, Any]:
+    """The wiki home's Guild Wikis grid, its quiet chip row and its aside's Recently Updated (#1531 part 2).
+
+    Two queries whatever the size of the wiki: one over the visible, unarchived pages (only the
+    fields a card names, with the guild joined), grouped here in Python, and one over the guilds
+    (:func:`~membership.permissions.sidebar_guilds`, so a hidden guild shows on the home exactly
+    when it shows in the sidebar). A third, attachments, runs only when a card names a file's
+    type, and once for every card. The counts agree with the landing's, which lists the same
+    visible, unarchived pages.
+
+    Order: space wide first, then the member's own guilds, then every other guild with a page,
+    each by name. A guild with no page the member is not in becomes a chip under the grid.
+
+    Args:
+        request: The viewing request; carries the ``view_as`` preview the filters honor.
+        joined_guild_ids: The guilds the member belongs to, which come first and say "Your guild".
+        can_write: Whether an empty card may offer to start the first page.
+
+    Returns:
+        ``wiki_guild_cards``, ``wiki_quiet_guilds`` and ``wiki_recent_rows`` for the template.
+    """
+    pages = list(
+        visible_wiki_pages(request)
+        .not_archived()
+        .select_related("guild")
+        .only("title", "slug", "kind", "updated_at", "body_edited_at", "guide_for", "guild__name", "guild__slug")
+    )
+    by_guild: dict[int | None, list[WikiPage]] = {}
+    for page in pages:
+        by_guild.setdefault(page.guild_id, []).append(page)
+
+    joined = set(joined_guild_ids)
+    cards = [_guild_card(None, by_guild.get(None, []), is_yours=False, can_write=can_write)]
+    others: list[dict[str, Any]] = []
+    quiet: list[Guild] = []
+    for guild in sidebar_guilds(request):
+        guild_pages = by_guild.get(guild.pk, [])
+        if guild.pk in joined:
+            cards.append(_guild_card(guild, guild_pages, is_yours=True, can_write=can_write))
+        elif guild_pages:
+            others.append(_guild_card(guild, guild_pages, is_yours=False, can_write=can_write))
+        else:
+            quiet.append(guild)
+    cards += others
+    # A file's type comes from its first attachment: one query for every file a card names, and
+    # none when no card names one. The date stands where a page is not a file.
+    WikiPage.prefetch_document_attachments([page for card in cards for page in card["titles"]])
+    for card in cards:
+        card["titles"] = [
+            {"page": page, "when": page.file_type_label or _when(page.updated_at)} for page in card["titles"]
+        ]
+
+    recent = sorted(
+        (page for page in pages if page.body_edited_at is not None and not page.guide_for),
+        key=lambda page: page.updated_at,
+        reverse=True,
+    )[:HOME_RECENT_LIMIT]
+    return {
+        "wiki_guild_cards": cards,
+        "wiki_quiet_guilds": [
+            {
+                "guild": guild,
+                "label": guild.name.removesuffix(" Guild"),
+                "url": reverse("hub_wiki_guild", args=[guild.slug]),
+            }
+            for guild in quiet
+        ],
+        "wiki_recent_rows": [
+            {
+                "page": page,
+                "scope": page.guild.name if page.guild is not None else SPACE_WIDE_LABEL,
+                "when": _when(page.updated_at),
+            }
+            for page in recent
+        ],
+    }
 
 
 # --- The monthly digest ----------------------------------------------------------------
