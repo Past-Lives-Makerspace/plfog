@@ -54,6 +54,16 @@ urlpatterns = [
     path("cubbies/", cubby_views.hub_cubbies_home, name="hub_cubbies_home"),
     path("guilds/<int:pk>/cubbies/", cubby_views.hub_guild_cubbies, name="hub_guild_cubbies"),
     path("guilds/<int:pk>/cubbies/pricing/", cubby_views.hub_guild_cubbies_pricing, name="hub_guild_cubbies_pricing"),
+    path(
+        "guilds/<int:pk>/cubbies/stripe/link/",
+        cubby_views.hub_guild_stripe_account_link,
+        name="hub_guild_stripe_account_link",
+    ),
+    path(
+        "guilds/<int:pk>/cubbies/stripe/remove/",
+        cubby_views.hub_guild_stripe_account_remove,
+        name="hub_guild_stripe_account_remove",
+    ),
     # --- Rentals (#979): the staff list, Assign a Cubby, End Rental and the CSV; 404 to anyone who does not run the guild ---
     path(
         "guilds/<int:pk>/cubbies/rentals/",
@@ -129,6 +139,11 @@ urlpatterns = [
         "cubbies/rentals/<int:rental_pk>/payment/",
         cubby_rental_views.hub_cubby_rental_portal,
         name="hub_cubby_rental_portal",
+    ),
+    path(
+        "cubbies/rentals/<int:rental_pk>/payment/return/",
+        cubby_rental_views.hub_cubby_rental_portal_return,
+        name="hub_cubby_rental_portal_return",
     ),
     path("guilds/<int:pk>/orientations/", views.guild_orientations, name="hub_guild_orientations"),
     path("guilds/<int:pk>/qr.<str:fmt>/", views.guild_qr_download, name="hub_guild_qr"),

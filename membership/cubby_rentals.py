@@ -26,7 +26,11 @@ monthly Stripe subscription at the amount the member chose:
   call here goes to that account (:func:`_account_of`). A webhook arrives with the account that
   verified it, and :func:`rental_pk_for` finds the rental by subscription id first, then by the
   Checkout's metadata, so a subscription a guild linked (no plfog metadata) mirrors like any other.
-  A payment on a guild's account freezes no payee: Past Lives takes no share of it.
+  A payment on a guild's account freezes no payee: Past Lives takes no share of it. New Rentals Charge
+  On (``Guild.cubby_charge_account``) picks the account a new rental is made on, and the member's
+  customer there is reused from their rentals on it (:func:`_customer_for`). On a guild's account a
+  card is never made the customer's default: the subscription keeps its own, and Manage Payment's
+  return (:func:`adopt_portal_card`) copies the card the member picked onto the subscription alone.
 
 Every change that frees a cubby (a rental ending however it ends, a hold deleted) calls
 :func:`membership.cubby_waitlist.open_for_waitlist` inside it, so the member first in that guild's
@@ -64,6 +68,7 @@ from membership.models import (
 if TYPE_CHECKING:
     from django.db.models import QuerySet
 
+    from billing.models import StripeAccount
     from billing.stripe_utils import Account
 
 logger = logging.getLogger(__name__)
@@ -251,13 +256,57 @@ def live_rentals_for(member: Member, guild: Guild | None = None) -> QuerySet[Cub
 # ── Rent ─────────────────────────────────────────────────────────────────────
 
 
+def _charge_account_row(guild: Guild) -> StripeAccount | None:
+    """The account a new rental of ``guild``'s cubbies charges on (#1533): its own linked account, or None for Past Lives'.
+
+    Raises:
+        CubbyUnavailableError: The switch points at the guild's account and none is linked. Removing an
+            account flips the switch back, so this is a crossed wire, and nobody is charged on the wrong account.
+    """
+    if not guild.new_rentals_on_guild_account:
+        return None
+    row = guild.linked_stripe_account()
+    if row is None:
+        raise CubbyUnavailableError(f"{guild.name}'s cubbies can't be rented right now.")
+    return row
+
+
+def _customer_for(member: Member, account_row: StripeAccount | None) -> str:
+    """The member's Stripe customer on the account the rental charges on.
+
+    Past Lives' is the Tab's customer, so the portal shows one customer. A customer belongs to one
+    account, so on a guild's own account (#1533) it is the one the member's rentals there already
+    carry, else a new one made there.
+    """
+    from billing import stripe_utils
+    from billing.models import Tab
+
+    if account_row is None:
+        tab, _created = Tab.objects.get_or_create(member=member)
+        return tab.get_or_create_stripe_customer()
+    existing = (
+        CubbyRental.objects.filter(member=member, stripe_account=account_row)
+        .exclude(stripe_customer_id="")
+        .order_by("-created_at", "-pk")
+        .values_list("stripe_customer_id", flat=True)
+        .first()
+    )
+    if existing:
+        return str(existing)
+    return stripe_utils.create_customer(
+        email=member.primary_email, name=member.greeting_name, member_pk=member.pk, account=account_row.account()
+    )
+
+
 def start_rental(cubby: Cubby, member: Member, amount_cents: int) -> str:
     """Hold ``cubby`` for ``member`` and open a subscription Checkout; return its URL.
 
-    The member's Stripe customer comes first (the Tab's, so the portal shows one customer). Then,
-    under the guild lock and the cubby row lock: the cubby must be rentable and nobody else may
-    hold it, and the amount is checked against the floor as it is now. The hold is a Pending
-    rental; Stripe is called after the lock is released. A Stripe failure deletes the hold.
+    The account comes first: Past Lives', or the guild's own when New Rentals Charge On says so
+    (#1533), and the member's Stripe customer there (the Tab's on Past Lives', so the portal shows one
+    customer). Then, under the guild lock and the cubby row lock: the cubby must be rentable and
+    nobody else may hold it, and the amount is checked against the floor as it is now. The hold is a
+    Pending rental on that account; Stripe is called after the lock is released. A Stripe failure
+    deletes the hold.
 
     A member who already holds this cubby awaiting payment (a double tap, a second tab) gets that
     same Checkout back while it is open at the same amount; otherwise the old hold is settled
@@ -269,14 +318,14 @@ def start_rental(cubby: Cubby, member: Member, amount_cents: int) -> str:
         AmountError: The amount is outside the floor and the ceiling.
     """
     from billing import stripe_utils
-    from billing.models import Tab
 
-    tab, _created = Tab.objects.get_or_create(member=member)
-    customer_id = tab.get_or_create_stripe_customer()
+    account_row = _charge_account_row(cubby.unit.guild)
+    account = account_row.account() if account_row is not None else None
+    customer_id = _customer_for(member, account_row)
     released = False
     for _attempt in range(2):
         try:
-            rental, own_hold = _hold(cubby, member, amount_cents, customer_id)
+            rental, own_hold = _hold(cubby, member, amount_cents, customer_id, account_row)
         except CubbyRentalError:
             if released:
                 # The member's old hold was released and this rent was refused: the cubby is open (#980).
@@ -309,6 +358,7 @@ def start_rental(cubby: Cubby, member: Member, amount_cents: int) -> str:
                 # Stripe replays the first answer for a key, so a retried call never mints a second Checkout.
                 idempotency_key=f"cubby-checkout-{rental.pk}",
                 expires_at=int((timezone.now() + CHECKOUT_LIFETIME).timestamp()),
+                account=account,
             )
         except Exception:
             _delete_hold(rental, expire_session=False)
@@ -322,9 +372,9 @@ def start_rental(cubby: Cubby, member: Member, amount_cents: int) -> str:
 
 
 def _hold(
-    cubby: Cubby, member: Member, amount_cents: int, customer_id: str
+    cubby: Cubby, member: Member, amount_cents: int, customer_id: str, account_row: StripeAccount | None
 ) -> tuple[CubbyRental | None, CubbyRental | None]:
-    """Under the locks: a new Pending hold, or the member's own existing hold to resume. One is None."""
+    """Under the locks: a new Pending hold on ``account_row`` (None for Past Lives'), or the member's own hold to resume. One is None."""
     with transaction.atomic():
         _lock_guild(cubby.unit.guild_id)
         locked = Cubby.objects.select_for_update(of=("self",)).select_related("unit__guild").get(pk=cubby.pk)
@@ -347,6 +397,7 @@ def _hold(
             amount_cents=amount_cents,
             status=Status.PENDING_PAYMENT,
             stripe_customer_id=customer_id,
+            stripe_account=account_row,
         )
         return rental, None
 
@@ -430,7 +481,10 @@ def settle_subscription(subscription_id: str, account: Account | None = None) ->
     rental_pk = rental_pk_for(subscription_id, snapshot["metadata"])
     if rental_pk is None:
         return "ignored"
-    if snapshot["default_payment_method"] and snapshot["status"] not in _STRIPE_ENDED:
+    # On a guild's own account the card stays on the subscription (#1533): the same customer may pay the
+    # guild's dues from their default card, and a cubby card must never take that over.
+    on_guild_account = account is not None and account.is_guild
+    if snapshot["default_payment_method"] and snapshot["status"] not in _STRIPE_ENDED and not on_guild_account:
         stripe_utils.move_subscription_card_to_customer(
             customer_id=snapshot["customer"],
             subscription_id=snapshot["id"],
@@ -789,6 +843,9 @@ def set_cancelling(rental: CubbyRental, *, cancel: bool) -> CubbyRental:
 def portal_url(rental: CubbyRental) -> str:
     """A Billing Portal link on the member's customer, open on Update Payment Method, back to the tab.
 
+    A rental on a guild's own account (#1533) comes back through ``hub_cubby_rental_portal_return``
+    instead, which hands the card the member picked to :func:`adopt_portal_card` before the tab.
+
     Raises:
         CubbyRentalError: The rental is not billing.
     """
@@ -796,11 +853,44 @@ def portal_url(rental: CubbyRental) -> str:
 
     with transaction.atomic():
         locked = _locked_billing_rental(rental)
+    account = _account_of(locked)
+    if account is None:
+        back = tab_url(locked.cubby.unit.guild)
+    else:
+        back = reverse("hub_cubby_rental_portal_return", args=[locked.pk])
     return stripe_utils.create_payment_method_portal_session(
-        customer_id=locked.stripe_customer_id,
-        return_url=_absolute_url(tab_url(locked.cubby.unit.guild)),
-        account=_account_of(locked),
+        customer_id=locked.stripe_customer_id, return_url=_absolute_url(back), account=account
     )
+
+
+def adopt_portal_card(rental: CubbyRental) -> bool:
+    """Back from Manage Payment on a guild's own account (#1533): the card the member picked goes on the subscription alone.
+
+    The Billing Portal makes the new card the customer's default. On Past Lives' account that is what
+    the subscription charges, since its own card was moved there (:func:`settle_subscription`). On a
+    guild's account the customer may also pay the guild's dues, so plfog never touches the customer's
+    default: the card is copied onto the cubby subscription, whose own card wins over the customer's.
+
+    Returns:
+        Whether a card was set: False for a Past Lives rental, or a customer with no default card.
+
+    Raises:
+        CubbyRentalError: The rental is not billing.
+    """
+    from billing import stripe_utils
+
+    with transaction.atomic():
+        locked = _locked_billing_rental(rental)
+    account = _account_of(locked)
+    if account is None:
+        return False
+    card = stripe_utils.customer_default_payment_method(customer_id=locked.stripe_customer_id, account=account)
+    if not card:
+        return False
+    stripe_utils.set_subscription_card(
+        subscription_id=locked.stripe_subscription_id or "", payment_method_id=card, account=account
+    )
+    return True
 
 
 # ── Holds: the return page, the cancel page and the sweep ────────────────────

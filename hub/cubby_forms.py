@@ -8,13 +8,16 @@ Money is typed in dollars and stored in cents. The price rules are the models' o
 from __future__ import annotations
 
 from decimal import Decimal
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from django import forms
 from django.utils.html import format_html, format_html_join
 from django.utils.safestring import SafeString
 
 from membership.models import Cubby, CubbyRental, Guild, ShelfUnit, cubby_price_problems
+
+if TYPE_CHECKING:
+    from billing.models import StripeAccount
 
 
 class MoneyInput(forms.TextInput):
@@ -289,6 +292,32 @@ class CubbyPricingForm(forms.ModelForm):
         self.fields["suggested"].initial = _dollars(guild.cubby_suggested_cents)
         self.fields["floor"].widget.attrs["x-model"] = "floor"
         self.fields["suggested"].widget.attrs["x-model"] = "suggested"
+        #: The guild's own linked Stripe account (#1533); New Rentals Charge On is offered only once there is one.
+        self.stripe_account = guild.linked_stripe_account()
+        if self.stripe_account is not None:
+            self.fields["cubby_charge_account"] = forms.ChoiceField(
+                label="New Rentals Charge On",
+                choices=Guild.CubbyChargeAccount.choices,
+                initial=guild.cubby_charge_account,
+                widget=forms.RadioSelect(attrs={"x-model": "charge"}),
+                help_text="Rentals already running stay on the account they started on.",
+            )
+
+    @property
+    def charge_hints(self) -> dict[str, str]:
+        """One line under each New Rentals Charge On choice."""
+        name = self.stripe_account.display_name if self.stripe_account is not None else ""
+        return {
+            Guild.CubbyChargeAccount.PAST_LIVES: "Split with the guild payee, as today.",
+            Guild.CubbyChargeAccount.GUILD: f"Charged on {name}. Past Lives takes no share.",
+        }
+
+    @property
+    def charge_value(self) -> str:
+        """Where New Rentals Charge On starts: as posted on a failed save, else as stored."""
+        if self.is_bound and "cubby_charge_account" in self.fields:
+            return str(self.data.get(self.add_prefix("cubby_charge_account"), ""))
+        return cast(Guild, self.instance).cubby_charge_account
 
     def clean(self) -> dict[str, Any]:
         cleaned = cast(dict[str, Any], super().clean())
@@ -302,9 +331,59 @@ class CubbyPricingForm(forms.ModelForm):
         guild = cast(Guild, super().save(commit=False))
         guild.cubby_floor_cents = _cents(self.cleaned_data["floor"])
         guild.cubby_suggested_cents = _cents(self.cleaned_data["suggested"])
+        fields = ["cubby_floor_cents", "cubby_suggested_cents", "cubby_payee"]
+        if "cubby_charge_account" in self.fields:
+            # Only new rentals read it (#1533): a rental keeps the account it started on.
+            guild.cubby_charge_account = self.cleaned_data["cubby_charge_account"]
+            fields.append("cubby_charge_account")
         if commit:
-            guild.save(update_fields=["cubby_floor_cents", "cubby_suggested_cents", "cubby_payee"])
+            guild.save(update_fields=fields)
         return guild
+
+
+class StripeAccountLinkForm(forms.Form):
+    """Link Stripe Account (#1533, admins only): the guild account's live secret key and its webhook signing secret.
+
+    ``link`` hands them to :meth:`billing.models.StripeAccount.link`, which verifies the key with Stripe
+    and makes the account's Billing Portal configuration before saving, and puts any refusal on its field.
+    """
+
+    secret_key = forms.CharField(
+        label="Secret Key",
+        max_length=512,
+        strip=True,
+        widget=forms.PasswordInput(attrs={"placeholder": "sk_live_...", "autocomplete": "off"}),
+        help_text="From the guild's Stripe dashboard, Developers, API keys. Live mode only.",
+        error_messages={"required": "Paste the account's secret key."},
+    )
+    webhook_secret = forms.CharField(
+        label="Webhook Signing Secret",
+        max_length=512,
+        strip=True,
+        widget=forms.PasswordInput(attrs={"placeholder": "whsec_...", "autocomplete": "off"}),
+        help_text="From the webhook endpoint you add in that account, pointed at the URL on the Pricing tab.",
+        error_messages={"required": "Paste the endpoint's signing secret."},
+    )
+
+    def link(self, guild: Guild) -> StripeAccount | None:
+        """Link ``guild``'s account; on a refusal add it here and return None."""
+        import stripe
+        from django.core.exceptions import ValidationError
+
+        from billing.models import StripeAccount
+
+        try:
+            return StripeAccount.link(
+                guild,
+                secret_key=self.cleaned_data["secret_key"],
+                webhook_secret=self.cleaned_data["webhook_secret"],
+            )
+        except ValidationError as refusal:
+            # A keyed refusal lands on its field (secret_key); add_error(None, ...) routes a dict by its keys.
+            self.add_error(None, refusal)
+        except stripe.StripeError:
+            self.add_error(None, "Stripe didn't answer, so nothing was linked. Try again in a minute.")
+        return None
 
 
 class CubbyAssignForm(forms.Form):

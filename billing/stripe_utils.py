@@ -28,6 +28,7 @@ from stripe.params import (
     SubscriptionCancelParams,
     SubscriptionUpdateParams,
 )
+from stripe.params.billing_portal import ConfigurationCreateParams
 from stripe.params.billing_portal import SessionCreateParams as PortalSessionCreateParams
 from stripe.params.checkout import (
     SessionCreateParams,
@@ -990,6 +991,41 @@ def create_payment_method_portal_session(*, customer_id: str, return_url: str, a
     if account is not None and account.portal_configuration_id:
         params["configuration"] = account.portal_configuration_id
     return client.v1.billing_portal.sessions.create(params=params).url
+
+
+def create_portal_configuration(*, account: Account) -> str:
+    """Make the Billing Portal configuration a guild's own account (#1533) opens Manage Payment with; returns its ``bpc_`` id.
+
+    Past Lives' account uses the default configuration saved in its dashboard. A freshly linked guild
+    account has none, so one is made at link time: Update Payment Method and invoice history on, nothing
+    else. Stripe errors propagate.
+    """
+    params: ConfigurationCreateParams = {
+        "features": {"payment_method_update": {"enabled": True}, "invoice_history": {"enabled": True}},
+    }
+    return account.client().v1.billing_portal.configurations.create(params=params).id
+
+
+def set_subscription_card(*, subscription_id: str, payment_method_id: str, account: Account | None = None) -> None:
+    """Make ``payment_method_id`` the card this one subscription charges (#1533).
+
+    The subscription's own card wins over the customer's default, and the customer is left alone: on a
+    guild's own account the same customer may pay the guild's dues from their default card, and a cubby
+    card must never take that over. The reverse of :func:`move_subscription_card_to_customer`, which is
+    Past Lives' own account's way.
+    """
+    client = _client_for(account)
+    params: SubscriptionUpdateParams = {"default_payment_method": payment_method_id}
+    client.v1.subscriptions.update(subscription_id, params=params)
+
+
+def customer_default_payment_method(*, customer_id: str, account: Account | None = None) -> str:
+    """The customer's default card (``invoice_settings.default_payment_method``), or "" with none. Stripe errors propagate."""
+    customer = _client_for(account).v1.customers.retrieve(customer_id)
+    invoice_settings = customer.invoice_settings
+    if invoice_settings is None:
+        return ""
+    return _expandable_id(invoice_settings.default_payment_method)
 
 
 def invoice_payment_intent(*, invoice_id: str, account: Account | None = None) -> str:

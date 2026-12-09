@@ -299,6 +299,16 @@
 .pl-cubby-payee select { width: 100%; max-width: 520px; }
 .pl-cubby-payee__status { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-top: 0.75rem; font-size: 0.875rem; color: var(--hub-text-muted); }
 
+/* Stripe Account (#1533): the linked account, New Rentals Charge On, the webhook URL and Remove. */
+.pl-cubby-account__line { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-top: 0.75rem; font-size: 0.875rem; }
+.pl-cubby-account__choice .pl-form-group { margin: 1.25rem 0 0; }
+.pl-cubby-account .pl-copy-link { margin: 1.25rem 0 0; }
+.pl-cubby-account .pl-copy-link__row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
+.pl-cubby-account .pl-copy-link__row input { flex: 1 1 20rem; max-width: 520px; min-width: 0; }
+.pl-cubby-account__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; margin-top: 1rem; }
+.pl-cubby-account__actions .pl-form-note { margin: 0; }
+.pl-cubby-account__note { margin: 1rem 0 0; }
+
 .pl-cubby-save-row { display: flex; justify-content: flex-end; margin-top: 1.75rem; padding-top: 1.5rem; border-top: 1px solid var(--hub-border); }
 
 /* Rentals tab. */

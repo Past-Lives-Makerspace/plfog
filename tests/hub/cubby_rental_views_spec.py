@@ -24,7 +24,7 @@ from django.utils import timezone
 
 from membership import cubby_rentals
 from membership.models import Cubby, CubbyRental, Member
-from tests.billing.factories import TabFactory
+from tests.billing.factories import StripeAccountFactory, TabFactory
 from tests.membership.factories import (
     CubbyFactory,
     CubbyRentalFactory,
@@ -492,3 +492,36 @@ def describe_staff_cannot_close_a_rented_cubby():
         content = client.get(reverse("hub_cubby_edit", args=[rental.cubby_id])).content.decode()
         assert "pl-cubby-chip--rented" in content
         assert "Edit B3, rented" in content or "Editing B3, rented" in content
+
+
+def describe_the_card_return_on_a_guild_account():
+    """#1533 part 2: back from Manage Payment, the new card goes on the cubby subscription alone."""
+
+    @patch("billing.stripe_utils.set_subscription_card")
+    @patch("billing.stripe_utils.customer_default_payment_method", return_value="pm_new")
+    def it_adopts_the_card_and_lands_on_the_tab(mock_default, mock_set, client: Client):
+        member = _login(client, "fernwick")
+        cubby = _cubby("G4")
+        rental = _rental(member, cubby, stripe_account=StripeAccountFactory(guild=cubby.unit.guild))
+        response = client.get(reverse("hub_cubby_rental_portal_return", args=[rental.pk]))
+        assert response.url == cubby_rentals.tab_url(cubby.unit.guild)
+        mock_set.assert_called_once()
+
+    @patch("billing.stripe_utils.customer_default_payment_method", side_effect=stripe.APIConnectionError("down"))
+    def it_says_so_when_stripe_fails(mock_default, client: Client):
+        member = _login(client, "fernwick")
+        cubby = _cubby("G5")
+        rental = _rental(member, cubby, stripe_account=StripeAccountFactory(guild=cubby.unit.guild))
+        response = client.get(reverse("hub_cubby_rental_portal_return", args=[rental.pk]))
+        assert "We couldn't save your new card for this cubby." in " ".join(_messages(response))
+
+    def it_says_so_when_the_rental_ended(client: Client):
+        member = _login(client, "fernwick")
+        rental = _rental(member, status=CubbyRental.Status.ENDED)
+        response = client.get(reverse("hub_cubby_rental_portal_return", args=[rental.pk]))
+        assert "This rental isn't active any more." in _messages(response)
+
+    def it_is_a_404_for_someone_elses_rental(client: Client):
+        _login(client, "fernwick")
+        other = _rental(_login(Client(), "someone_else"))
+        assert client.get(reverse("hub_cubby_rental_portal_return", args=[other.pk])).status_code == 404
