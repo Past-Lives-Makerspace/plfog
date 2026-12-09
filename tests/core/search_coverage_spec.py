@@ -24,7 +24,9 @@ from hub.view_as import ViewAs, compute_actual_roles
 from hub.views import ADMIN_TOOL_SECTIONS, ToolsPage
 from plfog.changelog import AUDIENCES
 from tests.hub.help_keys_spec import _referenced_keys
-from tests.membership.factories import MembershipPlanFactory
+from classes.factories import ClassOfferingFactory
+from membership.models import AdminCapability, Member
+from tests.membership.factories import GuildFactory, MembershipPlanFactory
 
 #: Every heading on the Settings page and the control its search entry rings. A new section is a new ``<h2>``, which
 #: fails :func:`it_maps_every_settings_heading_to_an_entry` until it is mapped here to an entry that rings it.
@@ -98,12 +100,14 @@ def describe_every_tools_card():
         for _, cards in ADMIN_TOOL_SECTIONS:
             for card in cards:
                 assert card.summary and card.keywords, card.key
-                assert KEY_PATTERN.match(card.target), card.target
+                assert KEY_PATTERN.match(card.target) and KEY_PATTERN.match(card.search_key), card.key
 
     def it_is_an_entry_whenever_its_card_shows(monkeypatch):
         monkeypatch.setattr("hub.views.tools_page", lambda request: _all_flags_page())
         entries = tool_entries(RequestFactory().get("/"))
-        assert [entry.key for entry in entries] == [card.target for card in _all_cards_in_page_order()]
+        cards = _all_cards_in_page_order()
+        assert [entry.key for entry in entries] == [card.search_key for card in cards]
+        assert [entry.target for entry in entries] == [card.target for card in cards]
         by_key = {entry.key: entry for entry in entries}
         assert by_key["tools.guild-settings"].where == "Admin Tools › Ceramics"
         assert by_key["tools.site-settings"].where == "Admin Tools › Webmaster"
@@ -149,3 +153,39 @@ def describe_every_settings_section():
         for heading, key in SETTINGS_SECTIONS.items():
             assert key in rung, f"{heading}: no Settings entry rings {key}"
             assert f'data-guidance-target="{key}"' in html or f'data-help-key="{key}"' in html, heading
+
+
+#: One card tag on the tools page, attributes and all.
+CARD_TAG = re.compile(r'<a class="hub-card pl-tool-card"[^>]*>')
+
+
+@pytest.mark.django_db
+def describe_every_shown_card_carries_its_target():
+    def _assert_each_card_carries_one_target(client: Client) -> None:
+        response = client.get(reverse("hub_admin_tools"))
+        shown = [card for cards in response.context["tool_sections"].values() for card in cards]
+        tags = CARD_TAG.findall(response.content.decode())
+        assert shown and len(tags) == len(shown)
+        assert all(tag.count("data-guidance-target=") == 1 for tag in tags), tags
+        carried = [re.search(r'data-guidance-target="([^"]+)"', tag).group(1) for tag in tags]  # type: ignore[union-attr]
+        assert sorted(carried) == sorted(card.target for card in shown)
+
+    def it_rings_every_card_an_admin_with_the_webmaster_capability_sees(client: Client):
+        MembershipPlanFactory()
+        user = User.objects.create_user(username="webmaster", password="pass")
+        user.member.fog_role = Member.FogRole.ADMIN
+        user.member.save(update_fields=["fog_role"])
+        AdminCapability.objects.create(member=user.member, capability=AdminCapability.Capability.WEBMASTER)
+        client.force_login(user)
+        _assert_each_card_carries_one_target(client)
+
+    def it_rings_every_card_a_guild_lead_who_teaches_sees(client: Client):
+        MembershipPlanFactory()
+        user = User.objects.create_user(username="lead", password="pass")
+        user.member.instructor_slug = "lead"
+        user.member.save(update_fields=["instructor_slug"])
+        GuildFactory(guild_lead=user.member)
+        offering = ClassOfferingFactory()
+        offering.instructors.add(user.member)
+        client.force_login(user)
+        _assert_each_card_carries_one_target(client)

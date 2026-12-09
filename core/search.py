@@ -196,7 +196,7 @@ def tool_entries(request: HttpRequest) -> list[SearchEntry]:
     url = reverse("hub_admin_tools")
     return [
         SearchEntry(
-            key=card.target,
+            key=card.search_key,
             title=card.title,
             where=f"{page.title} › {page.section_name(section)}",
             what=card.summary,

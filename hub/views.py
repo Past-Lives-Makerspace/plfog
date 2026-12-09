@@ -6022,11 +6022,20 @@ class ToolCard(NamedTuple):
     flag: str
     summary: str
     keywords: tuple[str, ...]
+    ring: str = ""
+
+    @property
+    def search_key(self) -> str:
+        """The card's key in the search index (#1477), one per card."""
+        return f"tools.{self.key.replace('_', '-')}"
 
     @property
     def target(self) -> str:
-        """The key the card carries as ``data-guidance-target``, which a search result rings on arrival (#1477)."""
-        return f"tools.{self.key.replace('_', '-')}"
+        """The key the card carries as ``data-guidance-target``, which a search result rings on arrival (#1477).
+
+        ``ring`` when the card already carried one for What's New (an element holds one target), else its search key.
+        """
+        return self.ring or self.search_key
 
 
 # The tools page's sections in page order (#1291, Felix): Admin, Webmaster, the viewer's guild, Classes. A section
@@ -6281,6 +6290,7 @@ ADMIN_TOOL_SECTIONS: tuple[tuple[str, tuple[ToolCard, ...]], ...] = (
                     "new guild",
                     "guild leads",
                 ),
+                "admin.guilds-card",
             ),
             ToolCard(
                 "leadership",
@@ -6451,6 +6461,7 @@ ADMIN_TOOL_SECTIONS: tuple[tuple[str, tuple[ToolCard, ...]], ...] = (
                     "charges",
                     "refunds",
                 ),
+                "billing.payments-card",
             ),
             ToolCard(
                 "registrations",
@@ -6527,6 +6538,7 @@ ADMIN_TOOL_SECTIONS: tuple[tuple[str, tuple[ToolCard, ...]], ...] = (
                     "money",
                     "charges",
                 ),
+                "billing.payments-card",
             ),
             ToolCard(
                 "teach_registrations",

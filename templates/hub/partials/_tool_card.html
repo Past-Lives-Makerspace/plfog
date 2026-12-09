@@ -38,7 +38,7 @@ the table's, which is what the section sorts by. A new card is a ToolCard there 
   <span class="pl-tool-card__desc">Add, edit, and review members and their roles.</span>
 </a>
 {% elif card.key == "guilds" %}
-<a class="hub-card pl-tool-card" href="{% url 'hub_admin_guilds' %}" data-tool-guilds data-guidance-target="admin.guilds-card" data-guidance-target="{{ card.target }}">
+<a class="hub-card pl-tool-card" href="{% url 'hub_admin_guilds' %}" data-tool-guilds data-guidance-target="{{ card.target }}">
   <span class="pl-tool-card__icon">
     <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><path d="M10 21v-6h4v6"/></svg>
   </span>
@@ -151,7 +151,7 @@ the table's, which is what the section sorts by. A new card is a ToolCard there 
   <span class="pl-tool-card__desc">Revenue reports and guild payout summaries, with CSV export.</span>
 </a>
 {% elif card.key == "guild_payments" or card.key == "teach_payments" %}
-<a class="hub-card pl-tool-card" href="{% url 'billing_admin_dashboard' %}?tab=payments" data-tool-scoped-payments data-guidance-target="billing.payments-card" data-guidance-target="{{ card.target }}">
+<a class="hub-card pl-tool-card" href="{% url 'billing_admin_dashboard' %}?tab=payments" data-tool-scoped-payments data-guidance-target="{{ card.target }}">
   <span class="pl-tool-card__icon">
     <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg>
   </span>
