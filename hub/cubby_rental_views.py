@@ -267,3 +267,18 @@ def hub_cubby_rental_portal(request: HttpRequest, rental_pk: int) -> HttpRespons
         messages.error(request, "We couldn't open Stripe right now. Try again in a minute.")
         return redirect(cubby_rentals.tab_url(rental.cubby.unit.guild))
     return redirect(url)
+
+
+@login_required
+@require_GET
+def hub_cubby_rental_portal_return(request: HttpRequest, rental_pk: int) -> HttpResponse:
+    """Back from Manage Payment on a guild's own Stripe account (#1533): the card the member picked goes on the subscription alone."""
+    rental = _rental(request, rental_pk)
+    try:
+        cubby_rentals.adopt_portal_card(rental)
+    except cubby_rentals.CubbyRentalError as refusal:
+        messages.error(request, str(refusal))
+    except stripe.StripeError:
+        logger.exception("Could not move the new card onto cubby rental %s's subscription.", rental.pk)
+        messages.error(request, "We couldn't save your new card for this cubby. Try Manage Payment again in a minute.")
+    return redirect(cubby_rentals.tab_url(rental.cubby.unit.guild))

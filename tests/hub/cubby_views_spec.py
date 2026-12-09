@@ -13,6 +13,7 @@ import json
 from unittest.mock import patch
 
 import pytest
+import stripe
 from django.contrib.auth.models import User
 from PIL import Image
 from django.core.exceptions import ValidationError
@@ -24,7 +25,15 @@ from django.utils import timezone
 from billing.models import BillingSettings
 from hub.cubby_forms import CubbyForm, CubbyPricingForm, MoneyInput, ShapeChips, _dollars
 from membership.models import Cubby, Guild, GuildStaffMembership, Member, ShelfUnit
-from tests.membership.factories import CubbyFactory, GuildFactory, MembershipPlanFactory, ShelfUnitFactory
+from billing.models import StripeAccount
+from tests.billing.factories import StripeAccountFactory
+from tests.membership.factories import (
+    CubbyFactory,
+    CubbyRentalFactory,
+    GuildFactory,
+    MembershipPlanFactory,
+    ShelfUnitFactory,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -655,3 +664,157 @@ def describe_forms():
         form = CubbyForm(_cubby_post(label="S1"), unit=unit)
         assert form.is_valid(), form.errors
         assert form.save().pk is not None
+
+
+# ── The Stripe Account section and New Rentals Charge On (#1533 part 2) ──────
+
+_VERIFIED = {
+    "stripe_account_id": "acct_wheel",
+    "display_name": "Wheelhouse Studio",
+    "charges_enabled": True,
+    "country": "US",
+}
+
+
+def _admin_on(client: Client) -> Guild:
+    _login(client, "stripe_admin", fog_role=Member.FogRole.ADMIN)
+    return GuildFactory(name="Wheelhouse Guild")
+
+
+def _pricing(client: Client, guild: Guild) -> str:
+    return client.get(reverse("hub_guild_cubbies_pricing", args=[guild.pk])).content.decode()
+
+
+def describe_stripe_account_section():
+    def it_offers_an_admin_link_stripe_account_and_no_switch_until_linked(client: Client):
+        guild = _admin_on(client)
+        content = _pricing(client, guild)
+        assert "data-cubby-stripe-account" in content and "data-cubby-stripe-link" in content
+        assert 'id="cubby-stripe-link-title"' in content
+        assert 'name="cubby_charge_account"' not in content
+
+    def it_shows_the_lead_the_account_in_use_and_nothing_to_change_it(client: Client):
+        _lead_member, guild = _lead(client)
+        content = _pricing(client, guild)
+        assert "Past Lives admins can link the guild's own account." in content
+        assert "data-cubby-stripe-link" not in content
+        StripeAccountFactory(guild=guild, display_name="Wheelhouse Studio", stripe_account_id="acct_wheel")
+        content = _pricing(client, guild)
+        assert "Wheelhouse Studio" in content and "acct_wheel" in content
+        assert 'name="cubby_charge_account"' in content
+        assert "data-cubby-stripe-remove" not in content and "cubby-webhook-url" not in content
+
+    def it_shows_an_admin_the_webhook_url_and_remove_once_linked(client: Client):
+        guild = _admin_on(client)
+        StripeAccountFactory(guild=guild)
+        content = _pricing(client, guild)
+        assert "/billing/webhooks/stripe/" in content and "data-cubby-stripe-remove" in content
+        assert "turn off Stripe's own failed payment emails" in content
+        assert "Rentals still bill on this account" not in content
+        CubbyRentalFactory(stripe_account=guild.linked_stripe_account())
+        assert "Rentals still bill on this account" in _pricing(client, guild)
+
+    def it_hides_who_gets_paid_while_new_rentals_charge_on_the_guild(client: Client):
+        guild = _admin_on(client)
+        StripeAccountFactory(guild=guild)
+        guild.cubby_charge_account = Guild.CubbyChargeAccount.GUILD
+        guild.save(update_fields=["cubby_charge_account"])
+        content = _pricing(client, guild)
+        payee = content.split("data-cubby-payee-section", 1)[0].rsplit("<section", 1)[1]
+        assert "x-cloak" in payee
+        assert "charge: &#x27;guild&#x27;" in content or "charge: 'guild'" in content
+
+
+def describe_new_rentals_charge_on_save():
+    def it_saves_the_switch_once_an_account_is_linked(client: Client):
+        lead, guild = _lead(client)
+        StripeAccountFactory(guild=guild)
+        response = client.post(
+            reverse("hub_guild_cubbies_pricing", args=[guild.pk]),
+            {"floor": "15", "suggested": "20", "cubby_payee": "", "cubby_charge_account": "guild"},
+        )
+        assert response.status_code == 302
+        guild.refresh_from_db()
+        assert guild.cubby_charge_account == Guild.CubbyChargeAccount.GUILD
+
+    def it_ignores_a_posted_switch_without_an_account(client: Client):
+        _lead_member, guild = _lead(client)
+        client.post(
+            reverse("hub_guild_cubbies_pricing", args=[guild.pk]),
+            {"floor": "15", "suggested": "20", "cubby_payee": "", "cubby_charge_account": "guild"},
+        )
+        guild.refresh_from_db()
+        assert guild.cubby_charge_account == Guild.CubbyChargeAccount.PAST_LIVES
+
+    def it_keeps_the_posted_switch_on_a_refused_save(client: Client):
+        _lead_member, guild = _lead(client)
+        StripeAccountFactory(guild=guild)
+        response = client.post(
+            reverse("hub_guild_cubbies_pricing", args=[guild.pk]),
+            {"floor": "0.50", "suggested": "1", "cubby_payee": "", "cubby_charge_account": "guild"},
+        )
+        assert response.status_code == 200
+        assert (
+            "charge: &#x27;guild&#x27;" in response.content.decode() or "charge: 'guild'" in response.content.decode()
+        )
+
+
+def describe_link_and_remove():
+    @patch("billing.stripe_utils.create_portal_configuration", return_value="bpc_wheel")
+    @patch("billing.stripe_utils.verify_platform_credentials", return_value=_VERIFIED)
+    def it_links_the_account(mock_verify, mock_portal, client: Client):
+        guild = _admin_on(client)
+        response = client.post(
+            reverse("hub_guild_stripe_account_link", args=[guild.pk]),
+            {"secret_key": "sk_live_wheel", "webhook_secret": "whsec_wheel"},
+        )
+        assert response.url == reverse("hub_guild_cubbies_pricing", args=[guild.pk])
+        row = guild.linked_stripe_account()
+        assert row is not None and (row.stripe_account_id, row.portal_configuration_id) == ("acct_wheel", "bpc_wheel")
+
+    def it_reopens_the_modal_with_the_refusal(client: Client):
+        guild = _admin_on(client)
+        response = client.post(
+            reverse("hub_guild_stripe_account_link", args=[guild.pk]),
+            {"secret_key": "sk_test_wheel", "webhook_secret": "whsec_wheel"},
+        )
+        content = response.content.decode()
+        assert response.status_code == 200
+        assert "starts with sk_live_" in content and "open-modal', 'cubby-stripe-link'" in content
+        response = client.post(reverse("hub_guild_stripe_account_link", args=[guild.pk]), {})
+        assert "Paste the account&#x27;s secret key." in response.content.decode()
+
+    @patch("billing.stripe_utils.verify_platform_credentials", side_effect=stripe.APIConnectionError("down"))
+    def it_says_so_when_stripe_does_not_answer(mock_verify, client: Client):
+        guild = _admin_on(client)
+        response = client.post(
+            reverse("hub_guild_stripe_account_link", args=[guild.pk]),
+            {"secret_key": "sk_live_wheel", "webhook_secret": "whsec_wheel"},
+        )
+        assert "Stripe didn&#x27;t answer, so nothing was linked." in response.content.decode()
+        assert not StripeAccount.all_objects.exists()
+
+    def it_removes_the_account_and_refuses_while_rentals_bill_on_it(client: Client):
+        guild = _admin_on(client)
+        row = StripeAccountFactory(guild=guild)
+        rental = CubbyRentalFactory(stripe_account=row)
+        url = reverse("hub_guild_stripe_account_remove", args=[guild.pk])
+        client.post(url)
+        assert guild.linked_stripe_account() == row
+        CubbyRentalFactory._meta.model.objects.filter(pk=rental.pk).update(status="ended")
+        client.post(url)
+        assert guild.linked_stripe_account() is None
+        assert client.post(url).status_code == 404
+
+    def it_refuses_the_lead(client: Client):
+        _lead_member, guild = _lead(client)
+        row = StripeAccountFactory(guild=guild)
+        assert client.post(reverse("hub_guild_stripe_account_remove", args=[guild.pk])).status_code == 403
+        assert (
+            client.post(
+                reverse("hub_guild_stripe_account_link", args=[guild.pk]),
+                {"secret_key": "sk_live_x", "webhook_secret": "w"},
+            ).status_code
+            == 403
+        )
+        assert guild.linked_stripe_account() == row

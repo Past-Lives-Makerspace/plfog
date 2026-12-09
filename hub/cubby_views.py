@@ -16,6 +16,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import Any
 
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
@@ -26,8 +27,15 @@ from django.views.decorators.http import require_POST
 
 from billing.models import BillingSettings
 from hub.autosave import autosave_saved, wants_autosave
-from hub.cubby_forms import CubbyForm, CubbyPricingForm, GuildCubbiesSettingsForm, ShelfUnitForm
+from hub.cubby_forms import (
+    CubbyForm,
+    CubbyPricingForm,
+    GuildCubbiesSettingsForm,
+    ShelfUnitForm,
+    StripeAccountLinkForm,
+)
 from hub.toast import trigger_toast
+from hub.view_as import fog_admin_required
 from hub.views import _get_hub_context, _get_member
 from membership import cubbies, cubby_waitlist
 from membership.models import Cubby, CubbyRental, Guild, ShelfUnit
@@ -120,22 +128,20 @@ def hub_guild_cubbies(request: HttpRequest, pk: int) -> HttpResponse:
     return _render_layout(request, guild)
 
 
-@login_required
-def hub_guild_cubbies_pricing(request: HttpRequest, pk: int) -> HttpResponse:
-    """The Pricing tab: the guild's monthly minimum and suggestion, and Who gets paid."""
+def _render_pricing(
+    request: HttpRequest,
+    guild: Guild,
+    *,
+    form: CubbyPricingForm | None = None,
+    link_form: StripeAccountLinkForm | None = None,
+) -> HttpResponse:
+    """The Pricing tab, with a refused save or a refused Link Stripe Account reopened where it was."""
     from billing import payouts
 
-    guild = get_object_or_404(Guild, pk=pk)
-    forbidden = _forbidden(request, guild)
-    if forbidden is not None:
-        return forbidden
-    form = CubbyPricingForm(request.POST or None, instance=guild)
-    if request.method == "POST" and form.is_valid():
-        form.save()
-        messages.success(request, "Pricing saved.")
-        return redirect("hub_guild_cubbies_pricing", pk=guild.pk)
+    form = form or CubbyPricingForm(instance=guild)
     payee_status = payouts.payee_status(SimpleNamespace(payee=guild.cubby_payee), _get_member(request))
     settings_obj = BillingSettings.load()
+    account = form.stripe_account
     return render(
         request,
         "hub/cubbies/manage.html",
@@ -147,8 +153,61 @@ def hub_guild_cubbies_pricing(request: HttpRequest, pk: int) -> HttpResponse:
             "split_guild": settings_obj.cubby_guild_percent,
             "split_pl": settings_obj.cubby_pl_percent,
             "payee_names": {str(m.pk): m.staff_label for m in guild.cubby_payee_choices()},
+            # The Stripe Account section (#1533): admins link and remove; the lead and staff see which is in use.
+            "stripe_account": account,
+            "stripe_account_busy": account is not None and account.has_live_rentals,
+            "can_link_stripe": bool(getattr(request.view_as, "is_admin", False)),  # type: ignore[attr-defined]
+            "link_form": link_form or StripeAccountLinkForm(),
+            "open_link_modal": link_form is not None,
+            "webhook_url": f"{settings.MEMBER_BASE_URL.rstrip('/')}{reverse('billing_stripe_webhook')}",
         },
     )
+
+
+@login_required
+def hub_guild_cubbies_pricing(request: HttpRequest, pk: int) -> HttpResponse:
+    """The Pricing tab: the guild's monthly minimum and suggestion, Who gets paid, and New Rentals Charge On."""
+    guild = get_object_or_404(Guild, pk=pk)
+    forbidden = _forbidden(request, guild)
+    if forbidden is not None:
+        return forbidden
+    if request.method != "POST":
+        return _render_pricing(request, guild)
+    form = CubbyPricingForm(request.POST, instance=guild)
+    if form.is_valid():
+        form.save()
+        messages.success(request, "Pricing saved.")
+        return redirect("hub_guild_cubbies_pricing", pk=guild.pk)
+    return _render_pricing(request, guild, form=form)
+
+
+@fog_admin_required
+@require_POST
+def hub_guild_stripe_account_link(request: HttpRequest, pk: int) -> HttpResponse:
+    """Link Stripe Account (#1533, admins only): verify the key, make the portal configuration, save. A refusal reopens the modal."""
+    guild = get_object_or_404(Guild, pk=pk)
+    form = StripeAccountLinkForm(request.POST)
+    if not form.is_valid() or form.link(guild) is None:
+        return _render_pricing(request, guild, link_form=form)
+    messages.success(request, "Stripe account linked. Add the webhook endpoint in its dashboard next.")
+    return redirect("hub_guild_cubbies_pricing", pk=guild.pk)
+
+
+@fog_admin_required
+@require_POST
+def hub_guild_stripe_account_remove(request: HttpRequest, pk: int) -> HttpResponse:
+    """Remove the guild's Stripe account (#1533, admins only, confirmed): refused while a rental still bills on it."""
+    guild = get_object_or_404(Guild, pk=pk)
+    account = guild.linked_stripe_account()
+    if account is None:
+        raise Http404("This guild has no linked Stripe account.")
+    try:
+        account.remove()
+    except ValidationError as refusal:
+        messages.error(request, " ".join(refusal.messages))
+    else:
+        messages.success(request, "Stripe account removed. New rentals charge on Past Lives.")
+    return redirect("hub_guild_cubbies_pricing", pk=guild.pk)
 
 
 @login_required

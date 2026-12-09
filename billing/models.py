@@ -3958,6 +3958,77 @@ class StripeAccount(models.Model):
         """Whether an admin removed it, which blanked its secrets."""
         return self.removed_at is not None
 
+    @property
+    def has_live_rentals(self) -> bool:
+        """Whether a rental still bills on it, which is what refuses Remove."""
+        return self.rentals.live().exists()
+
+    @classmethod
+    def link(cls, guild: Guild, *, secret_key: str, webhook_secret: str) -> StripeAccount:
+        """Link ``guild``'s own account (#1533): verify the key with Stripe, make its Billing Portal configuration, save.
+
+        Live mode only, so the key must be ``sk_live_``. The key is verified before anything is saved
+        (:func:`billing.stripe_utils.verify_platform_credentials`), and the portal configuration is made on
+        the account so a rental's Manage Payment needs no dashboard step. The webhook secret is stored as
+        pasted; the admin then points that account's webhook endpoint at ``/billing/webhooks/stripe/``.
+
+        Raises:
+            ValidationError: Keyed by field: a key that is not ``sk_live_``, a guild with an account linked
+                already, or a key Stripe rejects. Nothing is saved.
+            stripe.StripeError: Stripe could not answer; the caller words it. Nothing is saved.
+        """
+        import stripe
+
+        from billing import stripe_utils
+
+        if not secret_key.startswith("sk_live_"):
+            raise ValidationError(
+                {"secret_key": "A guild's account is live mode only, so its secret key starts with sk_live_."}
+            )
+        if cls.objects.filter(guild=guild).exists():
+            raise ValidationError({"secret_key": f"{guild.name} already has a linked Stripe account. Remove it first."})
+        try:
+            verified = stripe_utils.verify_platform_credentials(secret_key)
+        except stripe.AuthenticationError as exc:
+            raise ValidationError(
+                {"secret_key": "Stripe rejected this key. Check it is the account's live secret key."}
+            ) from exc
+        probe = stripe_utils.Account(key="guild:linking", secret_key=secret_key)
+        configuration_id = stripe_utils.create_portal_configuration(account=probe)
+        return cls.objects.create(
+            guild=guild,
+            stripe_account_id=verified["stripe_account_id"],
+            display_name=verified["display_name"],
+            secret_key=secret_key,
+            webhook_secret=webhook_secret,
+            portal_configuration_id=configuration_id,
+        )
+
+    def remove(self) -> None:
+        """Unlink (#1533): blank the secrets, stamp ``removed_at`` and point new rentals back at Past Lives.
+
+        Refused while a rental still bills on it, since every call that rental makes needs the key. The
+        row stays for the rentals that ended on it. A second remove changes nothing more.
+
+        Raises:
+            ValidationError: A live rental is still on it.
+        """
+        from membership.models import Guild
+
+        with transaction.atomic():
+            locked = StripeAccount.all_objects.select_for_update().get(pk=self.pk)
+            if locked.rentals.live().exists():
+                raise ValidationError("Rentals still bill on this account. End them first, or wait until they end.")
+            if locked.removed_at is None:
+                locked.secret_key = ""
+                locked.webhook_secret = ""
+                locked.removed_at = timezone.now()
+                locked.save(update_fields=["secret_key", "webhook_secret", "removed_at"])
+            Guild.objects.filter(pk=locked.guild_id, cubby_charge_account=Guild.CubbyChargeAccount.GUILD).update(
+                cubby_charge_account=Guild.CubbyChargeAccount.PAST_LIVES
+            )
+        self.refresh_from_db()
+
     def account(self) -> Account:
         """The credentials ``billing.stripe_utils`` talks to this account with.
 

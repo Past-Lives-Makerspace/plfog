@@ -2,10 +2,13 @@
 The Pricing tab (#977, mockup view manage-pricing): the guild's monthly minimum and suggestion with a live
 preview of the amounts members will be offered, then Who gets paid (the guild lead or staff, "No one yet"
 first) and the split bar (#979): the admins' cubby pair and what the picked payee gets on the suggested amount.
+Stripe Account (#1533): which account cubby rentals charge on; admins link one (a modal) and remove it (a confirm),
+the lead and staff only see it. Once linked, New Rentals Charge On picks the account for new rentals, and Who Gets
+Paid hides while it points at the guild's account, since nothing is split there.
 {% endcomment %}
 {% with form=pricing_form %}
 <form method="post" action="{% url 'hub_guild_cubbies_pricing' guild.pk %}" class="hub-card pl-cubby-pricing hub-form-group" data-cubby-pricing
-      x-data="{ floor: '{{ form.floor.value|default_if_none:''|escapejs }}', suggested: '{{ form.suggested.value|default_if_none:''|escapejs }}', payee: '{{ form.cubby_payee.value|default_if_none:''|escapejs }}', names: {}, guildPct: {{ split_guild|stringformat:'s' }}, money(value) { const n = parseFloat(value); return isNaN(n) ? '' : '$' + (n % 1 === 0 ? n : n.toFixed(2)); }, part(pct) { const n = parseFloat(this.suggested); return isNaN(n) ? '' : '$' + (Math.round(n * pct) / 100).toFixed(2); } }">
+      x-data="{ charge: '{{ form.charge_value|escapejs }}', floor: '{{ form.floor.value|default_if_none:''|escapejs }}', suggested: '{{ form.suggested.value|default_if_none:''|escapejs }}', payee: '{{ form.cubby_payee.value|default_if_none:''|escapejs }}', names: {}, guildPct: {{ split_guild|stringformat:'s' }}, money(value) { const n = parseFloat(value); return isNaN(n) ? '' : '$' + (n % 1 === 0 ? n : n.toFixed(2)); }, part(pct) { const n = parseFloat(this.suggested); return isNaN(n) ? '' : '$' + (Math.round(n * pct) / 100).toFixed(2); } }">
   {% csrf_token %}
   <section class="pl-cubby-pricing__section" aria-labelledby="cubby-price-title">
     <h2 class="hub-detail-label" id="cubby-price-title">Guild Price</h2>
@@ -24,7 +27,31 @@ first) and the split bar (#979): the admins' cubby pair and what the picked paye
       </div>
     </div>
   </section>
-  <section class="pl-cubby-pricing__section pl-cubby-payee" aria-labelledby="cubby-payee-title">
+  <section class="pl-cubby-pricing__section pl-cubby-account" aria-labelledby="cubby-account-title" data-cubby-stripe-account>
+    <h2 class="hub-detail-label" id="cubby-account-title">Stripe Account</h2>
+    {% if stripe_account %}
+    <p class="pl-cubby-account__line"><span class="pl-status-badge pl-status-badge--ok">Linked</span><span><strong>{{ stripe_account.display_name }}</strong> ({{ stripe_account.stripe_account_id }}) is the guild's own Stripe account.</span></p>
+    <div class="pl-cubby-account__choice">
+      {% include "components/radio_group.html" with field=form.cubby_charge_account choice_hints=form.charge_hints %}
+    </div>
+    {% if can_link_stripe %}
+    {% include "components/copy_link_field.html" with copy_id="cubby-webhook-url" copy_label="Webhook URL" copy_value=webhook_url %}
+    <p class="pl-cubby-pricing__lead">In that account's Stripe dashboard, add a webhook endpoint at this URL with the Checkout, invoice and subscription events, and turn off Stripe's own failed payment emails so members hear from the portal only.</p>
+    <div class="pl-cubby-account__actions">
+      <button type="button" class="pl-btn pl-btn--danger pl-btn--sm" @click="$dispatch('open-confirm', 'cubby-stripe-remove')" data-cubby-stripe-remove>Remove Account</button>
+      {% if stripe_account_busy %}<p class="pl-form-note">Rentals still bill on this account, so it can't be removed until they end.</p>{% endif %}
+    </div>
+    {% endif %}
+    {% else %}
+    <p class="pl-cubby-pricing__lead">Cubby rentals charge on Past Lives' Stripe account.{% if not can_link_stripe %} Past Lives admins can link the guild's own account.{% endif %}</p>
+    {% if can_link_stripe %}
+    <div class="pl-cubby-account__actions">
+      <button type="button" class="pl-btn pl-btn--secondary" @click="$dispatch('open-modal', 'cubby-stripe-link')" data-cubby-stripe-link>Link Stripe Account</button>
+    </div>
+    {% endif %}
+    {% endif %}
+  </section>
+  <section class="pl-cubby-pricing__section pl-cubby-payee" aria-labelledby="cubby-payee-title" x-show="charge !== 'guild'"{% if form.charge_value == "guild" %} x-cloak{% endif %} data-cubby-payee-section>
     <h2 class="hub-detail-label" id="cubby-payee-title">Who Gets Paid</h2>
     <p class="pl-cubby-pricing__lead">The guild's share of every cubby payment goes to one person on guild staff, paid out with the rest of their Past Lives payouts.</p>
     {% include "components/form_field.html" with field=form.cubby_payee field_tooltip="No one yet keeps the whole payment with Past Lives." %}
@@ -50,6 +77,18 @@ first) and the split bar (#979): the admins' cubby pair and what the picked paye
       <p class="pl-cubby-split__text" x-show="!payee" x-cloak data-cubby-split-none>With no one picked, Past Lives keeps the whole payment. <span>Past Lives admins set this split for every guild.</span></p>
     </div>
   </section>
+  <div class="pl-cubby-pricing__section" x-show="charge === 'guild'"{% if form.charge_value != "guild" %} x-cloak{% endif %} data-cubby-payee-hidden>
+    <p class="pl-cubby-pricing__lead">New rentals pay the guild's own account directly, so Past Lives splits nothing and there is no one to pay out.</p>
+  </div>
   <div class="pl-cubby-save-row"><button type="submit" class="pl-btn pl-btn--primary">Save</button></div>
 </form>
 {% endwith %}
+{% if can_link_stripe %}
+{% if stripe_account %}
+{% url 'hub_guild_stripe_account_remove' guild.pk as stripe_remove_url %}
+{% include "components/confirm_modal.html" with confirm_id="cubby-stripe-remove" confirm_title="Remove This Stripe Account?" confirm_message="Its keys are deleted and new rentals charge on Past Lives. Refused while any rental still bills on it." confirm_action_url=stripe_remove_url confirm_button_text="Remove Account" %}
+{% else %}
+{% include "components/modal.html" with modal_id="cubby-stripe-link" modal_title="Link Stripe Account" modal_size="md" modal_body_include="hub/cubbies/_stripe_link_form.html" %}
+{% if open_link_modal %}<div x-data x-init="$nextTick(() => $dispatch('open-modal', 'cubby-stripe-link'))"></div>{% endif %}
+{% endif %}
+{% endif %}

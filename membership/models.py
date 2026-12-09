@@ -83,6 +83,7 @@ from membership.names import member_label, user_display_name, user_name_or_email
 from membership.space_open import space_note_field, space_open_field
 
 if TYPE_CHECKING:
+    from billing.models import StripeAccount
     from membership.orientations import AudienceCache
     from django.contrib.auth.models import User
     from django.core.files.base import ContentFile
@@ -3274,6 +3275,23 @@ class Guild(HeroCropMixin, models.Model):
             "whole payment with Past Lives; removing that person from the guild's staff clears it."
         ),
     )
+
+    class CubbyChargeAccount(models.TextChoices):
+        """Which Stripe account a new cubby rental is made on (#1533)."""
+
+        PAST_LIVES = "past_lives", "Past Lives"
+        GUILD = "guild", "This guild's account"
+
+    cubby_charge_account = models.CharField(
+        max_length=20,
+        choices=CubbyChargeAccount.choices,
+        default=CubbyChargeAccount.PAST_LIVES,
+        db_default=CubbyChargeAccount.PAST_LIVES,
+        help_text=(
+            "New Rentals Charge On (#1533): Past Lives' Stripe account, split with the cubby payee, or the guild's "
+            "own linked account, which Past Lives never splits. A rental keeps the account it started on."
+        ),
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     deleted_at = models.DateTimeField(
         null=True,
@@ -4084,6 +4102,17 @@ class Guild(HeroCropMixin, models.Model):
             .distinct()
             .order_by("full_legal_name", "pk")
         )
+
+    def linked_stripe_account(self) -> StripeAccount | None:
+        """The guild's own linked Stripe account (#1533), or None while it has none."""
+        from billing.models import StripeAccount
+
+        return StripeAccount.objects.filter(guild=self).first()
+
+    @property
+    def new_rentals_on_guild_account(self) -> bool:
+        """Whether New Rentals Charge On points at the guild's own Stripe account (#1533)."""
+        return self.cubby_charge_account == self.CubbyChargeAccount.GUILD
 
     @property
     def co_leads(self) -> list[Member]:

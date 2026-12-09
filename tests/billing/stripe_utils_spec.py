@@ -734,3 +734,27 @@ def describe_verify_webhook_event():
         StripeAccountFactory(webhook_secret="whsec_this_guild")
         with pytest.raises(stripe.SignatureVerificationError):
             stripe_utils.verify_webhook_event(payload=_PAYLOAD, sig_header=_signed("whsec_nobody", _PAYLOAD))
+
+
+def describe_guild_account_cards():
+    @patch("billing.stripe_utils.stripe.StripeClient")
+    def it_makes_a_portal_configuration_for_card_updates(mock_client_cls):
+        mock_client_cls.return_value.v1.billing_portal.configurations.create.return_value = MagicMock(id="bpc_new")
+        assert stripe_utils.create_portal_configuration(account=_guild_account()) == "bpc_new"
+        params = mock_client_cls.return_value.v1.billing_portal.configurations.create.call_args.kwargs["params"]
+        assert params["features"]["payment_method_update"] == {"enabled": True}
+
+    @patch("billing.stripe_utils.stripe.StripeClient")
+    def it_sets_the_card_on_the_subscription_and_never_the_customer(mock_client_cls):
+        stripe_utils.set_subscription_card(subscription_id="sub_g", payment_method_id="pm_g", account=_guild_account())
+        client = mock_client_cls.return_value
+        client.v1.subscriptions.update.assert_called_once_with("sub_g", params={"default_payment_method": "pm_g"})
+        client.v1.customers.update.assert_not_called()
+
+    @patch("billing.stripe_utils.stripe.StripeClient")
+    def it_reads_the_customers_default_card(mock_client_cls):
+        customers = mock_client_cls.return_value.v1.customers
+        customers.retrieve.return_value = MagicMock(invoice_settings=MagicMock(default_payment_method="pm_def"))
+        assert stripe_utils.customer_default_payment_method(customer_id="cus_g", account=_guild_account()) == "pm_def"
+        customers.retrieve.return_value = MagicMock(invoice_settings=None)
+        assert stripe_utils.customer_default_payment_method(customer_id="cus_g", account=_guild_account()) == ""

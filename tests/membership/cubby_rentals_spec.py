@@ -1262,9 +1262,8 @@ def describe_a_rental_on_the_guilds_own_account():
         rental.refresh_from_db()
         assert (rental.amount_cents, rental.cancel_at_period_end, rental.stripe_account) == (1800, True, row)
         mock_sub.assert_called_once_with(subscription_id="sub_linked", account=account)
-        mock_move.assert_called_once_with(
-            customer_id="cus_quillon", subscription_id="sub_linked", payment_method_id="pm_g", account=account
-        )
+        # The customer may pay the guild's dues from their default card: it is never touched there (#1533 part 2).
+        mock_move.assert_not_called()
 
     @patch("billing.stripe_utils.retrieve_subscription")
     def it_refuses_to_mirror_onto_a_rental_on_another_account(mock_sub):
@@ -1410,3 +1409,90 @@ def describe_a_rental_on_the_guilds_own_account():
             payment_intent_id="pi_g", idempotency_key=f"cubby-refund-in_{lost.pk}", account=account
         )
         assert CubbyPayment.objects.get().payee is None
+
+
+# ── New Rentals Charge On (#1533 part 2) ─────────────────────────────────────
+
+
+def _guild_switched(label: str = "S1", *, on_guild: bool = True) -> tuple[Cubby, Any]:
+    cubby = _cubby(label)
+    guild = cubby.unit.guild
+    row = StripeAccountFactory(guild=guild, secret_key="sk_live_sw", portal_configuration_id="bpc_sw")
+    guild.cubby_charge_account = guild.CubbyChargeAccount.GUILD if on_guild else guild.CubbyChargeAccount.PAST_LIVES
+    guild.save(update_fields=["cubby_charge_account"])
+    return Cubby.objects.select_related("unit__guild").get(pk=cubby.pk), row
+
+
+def describe_new_rentals_charge_on():
+    @patch("billing.stripe_utils.create_subscription_checkout_session", return_value=_SESSION)
+    @patch("billing.stripe_utils.create_customer", return_value="cus_on_guild")
+    def it_opens_the_checkout_on_the_guilds_account_with_a_customer_made_there(mock_customer, mock_checkout):
+        cubby, row = _guild_switched()
+        member = _member()
+        assert cubby_rentals.start_rental(cubby, member, 2000) == _SESSION["url"]
+        hold = CubbyRental.objects.get()
+        assert (hold.stripe_account, hold.stripe_customer_id) == (row, "cus_on_guild")
+        assert mock_customer.call_args.kwargs["account"] == row.account()
+        kwargs = mock_checkout.call_args.kwargs
+        assert (kwargs["customer_id"], kwargs["account"]) == ("cus_on_guild", row.account())
+
+    @patch("billing.stripe_utils.create_subscription_checkout_session", return_value=_SESSION)
+    @patch("billing.stripe_utils.create_customer")
+    def it_reuses_the_members_customer_on_that_account(mock_customer, mock_checkout):
+        cubby, row = _guild_switched()
+        member = _member()
+        CubbyRentalFactory(cubby=_cubby("S9"), member=member, stripe_account=row, stripe_customer_id="cus_already")
+        cubby_rentals.start_rental(cubby, member, 2000)
+        mock_customer.assert_not_called()
+        assert mock_checkout.call_args.kwargs["customer_id"] == "cus_already"
+
+    @patch("billing.stripe_utils.create_subscription_checkout_session", return_value=_SESSION)
+    def it_charges_new_rentals_on_past_lives_after_a_flip_back_and_leaves_running_ones_where_they_are(mock_checkout):
+        cubby, row = _guild_switched(on_guild=False)
+        member = _member()
+        running = CubbyRentalFactory(cubby=_cubby("S8"), member=_member("runner"), stripe_account=row)
+        cubby_rentals.start_rental(cubby, member, 2000)
+        hold = CubbyRental.objects.get(cubby=cubby)
+        assert (hold.stripe_account, hold.stripe_customer_id) == (None, "cus_quillon")
+        assert mock_checkout.call_args.kwargs["account"] is None
+        assert CubbyRental.objects.get(pk=running.pk).stripe_account == row
+
+    def it_refuses_to_rent_when_the_switch_points_at_an_account_that_is_gone():
+        cubby = _cubby("S2")
+        guild = cubby.unit.guild
+        guild.cubby_charge_account = guild.CubbyChargeAccount.GUILD
+        guild.save(update_fields=["cubby_charge_account"])
+        with pytest.raises(CubbyUnavailableError, match="can't be rented right now"):
+            cubby_rentals.start_rental(cubby, _member(), 2000)
+        assert not CubbyRental.objects.exists()
+
+
+def describe_manage_payment_on_a_guild_account():
+    @patch("billing.stripe_utils.create_payment_method_portal_session", return_value="https://portal.example/g")
+    def it_comes_back_through_the_card_return(mock_portal):
+        rental, row = _guild_account_rental()
+        cubby_rentals.portal_url(rental)
+        assert mock_portal.call_args.kwargs["return_url"].endswith(f"/cubbies/rentals/{rental.pk}/payment/return/")
+
+    @patch("billing.stripe_utils.set_subscription_card")
+    @patch("billing.stripe_utils.customer_default_payment_method", return_value="pm_new")
+    def it_puts_the_card_on_the_subscription_alone(mock_default, mock_set):
+        rental, row = _guild_account_rental()
+        assert cubby_rentals.adopt_portal_card(rental) is True
+        mock_default.assert_called_once_with(customer_id="cus_g", account=row.account())
+        mock_set.assert_called_once_with(
+            subscription_id="sub_linked", payment_method_id="pm_new", account=row.account()
+        )
+
+    @patch("billing.stripe_utils.set_subscription_card")
+    @patch("billing.stripe_utils.customer_default_payment_method", return_value="")
+    def it_sets_nothing_without_a_card(mock_default, mock_set):
+        rental, _row = _guild_account_rental()
+        assert cubby_rentals.adopt_portal_card(rental) is False
+        mock_set.assert_not_called()
+
+    @patch("billing.stripe_utils.customer_default_payment_method")
+    def it_leaves_a_past_lives_rental_alone(mock_default):
+        rental = CubbyRentalFactory(cubby=_cubby("S3"))
+        assert cubby_rentals.adopt_portal_card(rental) is False
+        mock_default.assert_not_called()
