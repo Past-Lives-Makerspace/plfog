@@ -608,3 +608,82 @@ def describe_a_post_being_published():
         assert class_posts.file_class_post(offering.class_record_id, day.year, day.month) == "publishing, left alone"
         post.refresh_from_db()
         assert (post.caption, post.deleted_at, bucket.sizes) == (caption, None, puts)
+
+
+@pytest.mark.django_db
+def describe_a_post_published_while_it_redraws():
+    """The auto poster can claim and finish a post in the seconds its slides take to render. The redraw then
+    leaves it posted, and it is never published twice (#1553)."""
+
+    PERMALINK = "https://www.instagram.com/p/Glimmerquay/"
+
+    def _month() -> datetime.date:
+        return (timezone.localdate().replace(day=1) + datetime.timedelta(days=70)).replace(day=1)
+
+    def _publish(day: datetime.date, title: str) -> ClassOffering:
+        offering = ClassOfferingFactory(title=title, price_cents=6000)
+        ClassSessionFactory(class_offering=offering, starts_at=_at(day, 18), ends_at=_at(day, 20))
+        ClassOffering.objects.filter(pk=offering.pk).update(status=ClassOffering.Status.PUBLISHED)
+        return offering
+
+    def _scheduled_today(post: Submission) -> None:
+        Submission.objects.filter(pk=post.pk).update(
+            status=Submission.Status.SCHEDULED, scheduled_for=timezone.localdate()
+        )
+
+    def _published_mid_render(monkeypatch, post: Submission) -> None:
+        real = class_posts._png
+
+        def render_then_publish(image: Any) -> bytes:
+            Submission.objects.filter(pk=post.pk).update(
+                status=Submission.Status.POSTED,
+                publish_status=Submission.PublishStatus.PUBLISHED,
+                posted_at=timezone.now(),
+                instagram_url=PERMALINK,
+            )
+            return real(image)
+
+        monkeypatch.setattr(class_posts, "_png", render_then_publish)
+
+    def _still_posted(post: Submission) -> None:
+        post.refresh_from_db()
+        assert (post.status, post.publish_status, post.instagram_url) == (
+            Submission.Status.POSTED,
+            Submission.PublishStatus.PUBLISHED,
+            PERMALINK,
+        )
+        assert post.deleted_at is None
+        assert not Submission.objects.awaiting_publish(timezone.localdate()).filter(pk=post.pk).exists()
+
+    def it_leaves_a_class_post_posted(bucket, monkeypatch):
+        day = _month().replace(day=10)
+        offering = _publish(day, "Make a Cup!")
+        class_posts.file_class_post(offering.class_record_id, day.year, day.month)
+        post = Submission.objects.get()
+        _scheduled_today(post)
+        _published_mid_render(monkeypatch, post)
+        assert class_posts.file_class_post(offering.class_record_id, day.year, day.month) == "posted already"
+        _still_posted(post)
+
+    def it_leaves_a_catalog_posted(bucket, monkeypatch):
+        month = _month()
+        _publish(month.replace(day=5), "Make a Cup!")
+        class_posts.file_catalog(month.year, month.month)
+        catalog = Submission.objects.get(plan_kind=Submission.PlanKind.CATALOG)
+        _scheduled_today(catalog)
+        _published_mid_render(monkeypatch, catalog)
+        assert class_posts.file_catalog(month.year, month.month) == "posted already"
+        _still_posted(catalog)
+
+    def it_leaves_a_catalog_posted_when_its_cover_no_longer_fits(bucket, monkeypatch):
+        month = _month()
+        offering = _publish(month.replace(day=5), "Make a Cup!")
+        class_posts.file_catalog(month.year, month.month)
+        catalog = Submission.objects.get(plan_kind=Submission.PlanKind.CATALOG)
+        _scheduled_today(catalog)
+        ClassOffering.objects.filter(pk=offering.pk).update(title="Glimmerwick " * 30)
+        _published_mid_render(monkeypatch, catalog)
+        assert class_posts.file_catalog(month.year, month.month) == "posted already"
+        _still_posted(catalog)
+        catalog.refresh_from_db()
+        assert catalog.render_error == ""

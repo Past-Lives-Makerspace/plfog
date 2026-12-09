@@ -819,16 +819,27 @@ class Submission(models.Model):
             ).update(publish_status=Submission.PublishStatus.MISSED)
         )
 
-    def lock_for_redraw(self) -> bool:
-        """Lock the row for a redraw of its files; False when the auto poster is publishing it (#1553).
+    def redraw_refusal(self, seen_status: str, seen_publish_status: str) -> str:
+        """Lock the row for a redraw of its files and say why the redraw must not write, or ``""`` (#1553).
 
-        Call inside a transaction and write the files before it commits: a run's claim
-        (:meth:`claim_for_publishing`) waits on the lock, so it sends the redrawn files, never half of each.
-        Any post marked publishing is refused, an expired hold too, because the run that resumes it reuses
-        the Instagram containers already made from the old files. The next refresh redraws it.
+        ``seen_status`` and ``seen_publish_status`` are what the redraw read before it spent seconds rendering.
+        Call inside a transaction and write before it commits: a publishing run's claim
+        (:meth:`claim_for_publishing`) waits on the lock. Refused: a post already on Instagram (the auto poster
+        may have claimed and finished it while the slides rendered), one being published (an expired hold
+        too, since the run that resumes it reuses the Instagram containers made from the old files), and one
+        that moved since it was read. The next refresh redraws what it should. A redraw that may write saves
+        only the fields it owns, never the status or the publishing fields.
         """
-        status = Submission.objects.select_for_update().values_list("publish_status", flat=True).get(pk=self.pk)
-        return status != Submission.PublishStatus.PUBLISHING
+        status, publish_status = (
+            Submission.objects.select_for_update().values_list("status", "publish_status").get(pk=self.pk)
+        )
+        if status == Submission.Status.POSTED or publish_status == Submission.PublishStatus.PUBLISHED:
+            return "posted already"
+        if publish_status == Submission.PublishStatus.PUBLISHING:
+            return "publishing, left alone"
+        if (status, publish_status) != (seen_status, seen_publish_status):
+            return "changed since, left for the next refresh"
+        return ""
 
     def claim_for_publishing(self, now: datetime.datetime) -> bool:
         """Take the post for this run before anything is sent to Meta: untried, or mid publish with its

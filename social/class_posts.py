@@ -30,8 +30,6 @@ if TYPE_CHECKING:
     from classes.models import ClassOffering, ClassRecord
     from social.models import Submission
 
-#: What a redraw says when it leaves a post alone because the auto poster is sending it (#1553).
-PUBLISHING = "publishing, left alone"
 #: Characters of description that still sit at a readable size on the note; past this, whole sentences are kept.
 NOTE_LIMIT = 420
 #: Instagram's caption limit (social/instagram_limits.py checks the same number).
@@ -409,7 +407,7 @@ def file_class_post(record_id: int, year: int, month: int) -> str:
     """Create, update or take down ``record``'s post for one month; returns what it did, for logs and specs.
 
     A posted post is left alone: it is already on Instagram, and so is one the auto poster is publishing
-    (``Submission.lock_for_redraw``); the next refresh redraws it. A post with no public runs left that month
+    (``Submission.redraw_refusal``); the next refresh redraws it. A redraw writes only the fields it owns. A post with no public runs left that month
     (cancelled, unpublished, moved to another month) comes off the calendar, softly, so it can be restored.
     """
     from classes.models import ClassRecord
@@ -425,8 +423,9 @@ def file_class_post(record_id: int, year: int, month: int) -> str:
         if existing is None:
             return "nothing to do"
         with transaction.atomic():
-            if not existing.lock_for_redraw():  # type: ignore[attr-defined]
-                return PUBLISHING
+            refusal = existing.redraw_refusal(existing.status, existing.publish_status)  # type: ignore[attr-defined]
+            if refusal:
+                return refusal
             existing.delete_softly()  # type: ignore[attr-defined]
         return "taken down"
 
@@ -464,13 +463,17 @@ def file_class_post(record_id: int, year: int, month: int) -> str:
 
     submission = existing
     with transaction.atomic():
-        if not submission.lock_for_redraw():  # type: ignore[attr-defined]
-            return PUBLISHING
+        refusal = submission.redraw_refusal(submission.status, submission.publish_status)  # type: ignore[attr-defined]
+        if refusal:
+            return refusal
         _write_assets(submission, names, images)
         submission.caption = post.caption()  # type: ignore[attr-defined]
         submission.plan_first_starts_on, submission.plan_last_starts_on = post.first_starts_on, post.last_starts_on  # type: ignore[attr-defined]
         submission.plan_registration_closes_at = post.registration_closes_at  # type: ignore[attr-defined]
-        submission.save()  # type: ignore[attr-defined]
+        # Only what the redraw owns: a full save would write the status it read back over a post published since.
+        submission.save(  # type: ignore[attr-defined]
+            update_fields=["caption", "plan_first_starts_on", "plan_last_starts_on", "plan_registration_closes_at"]
+        )
     if not schedule.worth_boosting(post.open_seats) and submission.boost_budget_cents:  # type: ignore[attr-defined]
         submission.set_boost(None, None, None)  # type: ignore[attr-defined]
         return "updated, boost cleared (full)"
@@ -584,8 +587,9 @@ def file_catalog(year: int, month: int, member: object | None = None) -> str:
         if existing is None:
             return "nothing to do"
         with transaction.atomic():
-            if not existing.lock_for_redraw():
-                return PUBLISHING
+            refusal = existing.redraw_refusal(existing.status, existing.publish_status)
+            if refusal:
+                return refusal
             existing.delete_softly()
         return "taken down"
 
@@ -647,13 +651,15 @@ def _redraw_catalog(
     caption_text: str,
     last_close: datetime.datetime | None,
 ) -> str:
-    """Write a filed catalog's new slides in place, unless the auto poster is sending it (#1553).
+    """Write a filed catalog's new slides in place, unless it was published, is being published or moved
+    since it was read (``Submission.redraw_refusal``, #1553). Saves only the fields a redraw owns.
 
     A cover that did not draw keeps the last good slides and only records why, so the team sees what to fix.
     """
     with transaction.atomic():
-        if not existing.lock_for_redraw():
-            return PUBLISHING
+        refusal = existing.redraw_refusal(existing.status, existing.publish_status)
+        if refusal:
+            return refusal
         if render_error:
             existing.render_error = render_error
             existing.save(update_fields=["render_error"])
