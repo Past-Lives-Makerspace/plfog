@@ -1,0 +1,11 @@
+bump = "minor"
+date = "2026-12-09"
+audience = ["admins"]
+guidance = "none"
+title = "Sell Your Work is turned on one member at a time"
+changes = [
+  "Sell Your Work opens only to members an admin turns it on for, from the Sell Your Work switch on their Permissions tab. Admins always have it.",
+  "It still needs Piece sales turned on in Billing Settings. With that off, nobody sees it.",
+  "Only members who have it, and admins, can be added as co-artists on a piece.",
+  "Turning it off for someone keeps their pieces on the shelf, and shoppers can still buy them.",
+]
