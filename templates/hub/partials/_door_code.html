@@ -5,7 +5,8 @@ row above the greeting, 1200px and up) or "card" (a full width card under the qu
 screens). The code is in the HTML for anyone the gate lets through, but hidden on every page load
 behind Tap to reveal: x-cloak until Alpine runs, then x-show. Members get nothing until a code is
 set; admins always get it, with Change (or Set Code) opening the door-code-change modal that
-home.html includes. The card says when the code changed; the chip, one line, leaves that out.
+home.html includes. The card says when the code changed; the chip, one line, leaves that out. Change carries the
+door code setting's search key (#1477, core.settings_search), so a search result rings it on arrival.
 {% endcomment %}
 {% if door_code and door_code.is_shown %}
 {% if variant == "chip" %}
@@ -26,7 +27,7 @@ home.html includes. The card says when the code changed; the chip, one line, lea
     <p class="pl-door-code__empty" data-door-code-empty>No code set yet.</p>
     {% endif %}
     {% if door_code.can_change %}
-    <button type="button" class="pl-door-code__change" @click="$dispatch('open-modal', 'door-code-change')" data-door-code-edit>{% if door_code.code %}Change{% else %}Set Code{% endif %}</button>
+    <button type="button" class="pl-door-code__change" @click="$dispatch('open-modal', 'door-code-change')" data-guidance-target="siteconfiguration.door-code" data-door-code-edit>{% if door_code.code %}Change{% else %}Set Code{% endif %}</button>
     {% endif %}
 </div>
 {% else %}
@@ -37,7 +38,7 @@ home.html includes. The card says when the code changed; the chip, one line, lea
             Door Code
         </span>
         {% if door_code.can_change %}
-        <button type="button" class="pl-door-code__change" @click="$dispatch('open-modal', 'door-code-change')" data-door-code-edit>{% if door_code.code %}Change{% else %}Set Code{% endif %}</button>
+        <button type="button" class="pl-door-code__change" @click="$dispatch('open-modal', 'door-code-change')" data-guidance-target="siteconfiguration.door-code" data-door-code-edit>{% if door_code.code %}Change{% else %}Set Code{% endif %}</button>
         {% endif %}
     </div>
     {% if door_code.code %}

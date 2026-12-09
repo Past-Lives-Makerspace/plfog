@@ -27,6 +27,10 @@
 // registered feature naming the key as its target (core.search.ring_payload). A help key's result
 // rings the control stamped data-help-key="<key>", so the selector takes either attribute; the one
 // key both carry (admin.tools-grid) sits on one element.
+// A setting's result (#1477 part 3) also names its field's widget id as `field`: the row around the widget takes
+// the key first, so the ring circles the label and the control together, and a closed <details> holding it opens.
+// The rows are components/form_field.html's and toggle.html's, the billing and Site Settings forms' own, and the
+// Django admin's (templates/admin/includes/fieldset.html), where templates/admin/base.html loads this file.
 (function () {
   function csrfToken() {
     var meta = document.querySelector('meta[name="csrf-token"]');
@@ -58,6 +62,19 @@
     window.plTour.show({ selector: selector, title: title, body: body });
   }
 
+  var FIELD_ROWS = '.pl-toggle-row, .pl-form-group, .pl-form-row, .field-row, .hub-form-group';
+
+  function markField(field, key) {
+    // A color picker's input is hidden and has no id; its label still names the field.
+    var widget = document.getElementById(field) || document.querySelector('label[for="' + field + '"]');
+    if (!widget) return;
+    var row = widget.closest(FIELD_ROWS) || widget;
+    if (row.hasAttribute('data-guidance-target')) row = widget; // a row that already rings another key keeps it
+    row.setAttribute('data-guidance-target', key);
+    var details = row.closest('details');
+    if (details) details.open = true;
+  }
+
   var consumed = ''; // the ?show= key this page's payload named, until the URL has been stripped of it
 
   function stripShow(key) {
@@ -83,6 +100,7 @@
     data.parentNode.removeChild(data); // once per arrival
     if (!payload || !payload.target) return;
     consumed = payload.target;
+    if (payload.field) markField(payload.field, payload.target);
     if (stripShow(consumed)) consumed = '';
     highlight(payload.target, payload.title, payload.body);
   }

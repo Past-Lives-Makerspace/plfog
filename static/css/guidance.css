@@ -303,6 +303,103 @@
     12% { box-shadow: 0 0 0 3px var(--color-tuscan-yellow), 0 0 0 12px transparent; }
     100% { box-shadow: 0 0 0 3px var(--color-tuscan-yellow), 0 0 0 7px var(--pl-new-ring); }
 }
+/* The tour popover (moved from hub.css for #1477 part 3, unchanged), here so the Django admin's ring
+   (templates/admin/base.html) draws the same popover as the hub's. */
+/* ── Driver.js popover restyle (§6.2) — scoped .driver-popover.pl-tour ── */
+.driver-popover.pl-tour {
+    background: var(--hub-elevated);
+    color: var(--hub-text);
+    border: 1px solid var(--hub-border);
+    border-radius: 12px;
+    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.4);
+    max-width: 20rem;
+    font-family: 'Inter', sans-serif;
+}
+
+.pl-tour .driver-popover-title {
+    font-family: 'Lato', sans-serif;
+    font-weight: 700;
+    color: var(--hub-text);
+}
+
+.pl-tour .driver-popover-description {
+    color: var(--hub-text-muted);
+    font-size: 0.9rem;
+}
+
+.pl-tour .driver-popover-progress-text {
+    color: var(--hub-text-muted);
+    font-size: 0.8rem;
+}
+
+.pl-tour .driver-popover-next-btn {
+    background: var(--color-tuscan-yellow);
+    color: var(--color-navy);
+    text-shadow: none; /* driver's default text-shadow must be reset */
+    border: 1px solid transparent;
+    border-radius: 8px;
+    font-weight: 600;
+    padding: 0.35rem 0.85rem;
+}
+
+.pl-tour .driver-popover-next-btn:hover,
+.pl-tour .driver-popover-next-btn:focus {
+    background: #f5ca6e;
+    color: var(--color-navy);
+}
+
+.pl-tour .driver-popover-prev-btn {
+    background: transparent;
+    border: 1px solid var(--hub-border);
+    color: var(--hub-text);
+    text-shadow: none;
+    border-radius: 8px;
+    padding: 0.35rem 0.85rem;
+}
+
+.pl-tour .driver-popover-prev-btn:hover,
+.pl-tour .driver-popover-prev-btn:focus {
+    background: var(--hub-surface);
+    color: var(--hub-text);
+}
+
+.pl-tour .driver-popover-close-btn {
+    color: var(--hub-text-muted);
+}
+
+.pl-tour .driver-popover-close-btn:hover,
+.pl-tour .driver-popover-close-btn:focus {
+    color: var(--hub-text);
+}
+
+/* Driver arrows are CSS-border triangles — repaint the visible side per side. */
+.pl-tour .driver-popover-arrow-side-left {
+    border-left-color: var(--hub-elevated);
+}
+
+.pl-tour .driver-popover-arrow-side-right {
+    border-right-color: var(--hub-elevated);
+}
+
+.pl-tour .driver-popover-arrow-side-top {
+    border-top-color: var(--hub-elevated);
+}
+
+.pl-tour .driver-popover-arrow-side-bottom {
+    border-bottom-color: var(--hub-elevated);
+}
+
+@media (max-width: 768px) {
+    .driver-popover.pl-tour {
+        max-width: calc(100vw - 2rem);
+    }
+
+    .pl-tour .driver-popover-next-btn,
+    .pl-tour .driver-popover-prev-btn {
+        min-height: 44px;
+    }
+}
+
 .driver-popover.pl-tour--show .driver-popover-footer { display: none; }
 @media (prefers-reduced-motion: reduce) {
     .pl-guidance-showing .driver-active-element { animation: none; }
