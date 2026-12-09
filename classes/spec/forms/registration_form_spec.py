@@ -523,23 +523,26 @@ def describe_the_price_quote():
             assert form.quoted_price_cents() == 10000
 
     def describe_the_price_refresh():
-        def it_wires_the_email_and_the_code_box_alike(offering, settings_obj):
+        def it_wires_the_email_the_code_box_and_use_my_credit_alike(offering, settings_obj):
             form = RegistrationForm(offering=offering, settings_obj=settings_obj, member=_an_active_member())
-            for name in ("email", "discount_code"):
+            for name in ("email", "discount_code", "use_credit"):
                 attrs = form.fields[name].widget.attrs
                 assert attrs["hx-get"] == offering.register_path, name
                 assert attrs["hx-trigger"] == "change", name
-                assert attrs["hx-include"] == "[name=email],[name=discount_code]", name
+                assert attrs["hx-include"] == "[name=email],[name=discount_code],[name=use_credit]", name
                 assert attrs["hx-target"] == attrs["hx-select"] == "#reg-price-summary", name
                 assert attrs["hx-swap"] == "outerHTML", name
-                assert attrs["hx-select-oob"] == "#reg-submit-label", name
+                assert attrs["hx-select-oob"] == "#reg-submit-text,#reg-pay-help", name
 
         def it_also_refreshes_the_questions_block_when_the_class_asks_questions(offering, settings_obj):
             from classes.models import RegistrationQuestion
 
             RegistrationQuestion.objects.create(prompt="Allergies?", sort_order=1)
             form = RegistrationForm(offering=offering, settings_obj=settings_obj)
-            assert form.fields["email"].widget.attrs["hx-select-oob"] == "#reg-submit-label,#custom-questions-block"
+            assert (
+                form.fields["email"].widget.attrs["hx-select-oob"]
+                == "#reg-submit-text,#reg-pay-help,#custom-questions-block"
+            )
 
 
 def describe_the_sold_out_guard_on_a_flexible_class():

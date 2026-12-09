@@ -79,7 +79,7 @@ def describe_str():
     def it_names_the_item_and_the_minutes_on_an_hours_line():
         member = MemberFactory(full_legal_name="Bramble Quist")
         line = _hours(EquipmentFactory(name="Quarrelwood Router"), member, -90, kind=Credit.Kind.SPENT)
-        assert str(line) == f"Quarrelwood Router: {member.display_name} -90 min (Spent on a booking)"
+        assert str(line) == f"Quarrelwood Router: {member.display_name} -90 min (Spent)"
 
     def it_shows_dollars_and_cents_on_a_dollar_line():
         member = MemberFactory(full_legal_name="Bramble Quist")

@@ -336,10 +336,12 @@ def _confirm_paid_registration(registration: Registration, session: dict[str, An
     registration.stripe_session_id = session["id"]  # a Checkout Session always has one
     registration.stripe_payment_id = payment_intent
     amount_total = session.get("amount_total")
-    if isinstance(amount_total, int):
-        registration.amount_paid_cents = amount_total
     try:
         with transaction.atomic():
+            if isinstance(amount_total, int):
+                # The card paid its part; the credit this session planned paid the rest (#1490 part 4).
+                _settle_planned_credit(registration, session, amount_total)
+                registration.amount_paid_cents = amount_total + registration.credit_cents
             registration.save(
                 update_fields=[
                     "status",
@@ -347,6 +349,8 @@ def _confirm_paid_registration(registration: Registration, session: dict[str, An
                     "stripe_session_id",
                     "stripe_payment_id",
                     "amount_paid_cents",
+                    "credit_cents",
+                    "payment_due_cents",
                 ]
             )
     except IntegrityError:
@@ -365,6 +369,26 @@ def _confirm_paid_registration(registration: Registration, session: dict[str, An
             payload={"code": registration.discount_code.code},  # type: ignore[union-attr]  # discount_code_id guard ensures non-None
         )
     return True
+
+
+def _settle_planned_credit(registration: Registration, session: dict[str, Any], amount_total: int) -> None:
+    """Make the row's credit the credit this paid session was planned with (#1490 part 4).
+
+    The row's hold can belong to a different session: a resume re-held credit for a newer one whose
+    older sibling, best effort expired, was the one paid; or the checkout was abandoned, its hold
+    released, and #419's self healing confirm still takes the payment. A hold the session did not
+    plan goes back; credit it planned is taken again, and what the balance no longer holds stays
+    owed (``payment_due_cents``), where the roster's Send Payment Link collects it.
+    """
+    from billing.credit_spend import settle_paid_hold
+
+    metadata = session.get("metadata") or {}
+    if "credit_cents" not in metadata:
+        return  # minted before #1490 part 4, when no checkout spent credit: the row's hold is all there is
+    planned = int(metadata["credit_cents"])
+    member_id = int(metadata["credit_member_id"]) if planned else 0
+    if settle_paid_hold(registration, planned_cents=planned, member_id=member_id):
+        registration.payment_due_cents = amount_total + planned
 
 
 def _record_orphaned_payment(registration: Registration, session: dict[str, Any], *, reason: str) -> None:

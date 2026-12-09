@@ -337,7 +337,7 @@ def describe_the_words():
 
     def it_falls_back_to_the_kind_for_any_other_dollar_line():
         line = Credit.objects.create(unit=Credit.Unit.DOLLARS, amount=-2500, member=_member(), kind=Credit.Kind.SPENT)
-        assert line.words.text == "Spent on a booking"
+        assert line.words.text == "Spent"
         assert line.amount_label == "−$25.00"
 
     def it_names_the_guild_that_gave_hours_and_the_managers_note():
