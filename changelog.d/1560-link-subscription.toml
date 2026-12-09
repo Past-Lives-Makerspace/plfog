@@ -1,0 +1,20 @@
+bump = "minor"
+date = "2026-12-09"
+audience = ["guild-staff", "admins"]
+feature = "guild.cubbies"
+guidance = "shots"
+title = "Link a cubby to a subscription the guild already bills on Stripe"
+changes = [
+  "On an open cubby, guild leads and staff can press Link Existing Subscription once the guild's own Stripe account is linked.",
+  "It lists the live subscriptions on that account, with the member whose email matches already picked. Subscriptions already linked, or that can't be linked, say so.",
+  "Linking makes the cubby that member's at the amount they already pay, even under the minimum. Nothing changes on Stripe and nobody gets an email.",
+]
+
+[[shots]]
+caption = "On an open cubby, press Link Existing Subscription under Already Paying on Stripe?"
+
+[[shots]]
+caption = "Find the subscription that pays for this cubby, open its Actions menu and press Link to, which names the cubby."
+
+[[shots]]
+caption = "Check the member, then press Link Subscription. The cubby is theirs from today."

@@ -994,7 +994,10 @@ def describe_end_for_deleted_account():
         member = _member()
         active = CubbyRentalFactory(member=member, cubby=_cubby("A1"))
         past_due = CubbyRentalFactory(member=member, cubby=_cubby("A2"), status=Status.PAST_DUE)
-        no_sub = CubbyRentalFactory(member=member, cubby=_cubby("A4"), stripe_subscription_id=None)
+        # A Stripe rental that is billing always has its subscription (#1533), so the one without is assigned.
+        no_sub = CubbyRentalFactory(
+            member=member, cubby=_cubby("A4"), source=CubbyRental.Source.OUTSIDE, stripe_subscription_id=None
+        )
         hold = _hold(_cubby("A3"), member)
         ended = CubbyRentalFactory(member=member, cubby=_cubby("A5"), status=Status.ENDED)
 

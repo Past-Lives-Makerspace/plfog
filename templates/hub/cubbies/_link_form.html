@@ -1,0 +1,34 @@
+{% comment %}
+The Link modal body (#1533, mockup views link and link-nomatch): the subscription's customer, amount and next
+charge, the Member picker (inquiryMemberPicker, the matched member filled in), what linking does, then Cancel
+and Link Subscription. Context: link_form (CubbyLinkForm), link_row (LinkRow), cubby, guild.
+{% endcomment %}
+{% with form=link_form row=link_row %}
+<form method="post" action="{% url 'hub_cubby_link' cubby.pk %}" class="pl-cubby-assign hub-form-group" novalidate data-cubby-link-form>
+  {% csrf_token %}
+  {{ form.subscription }}
+  {% for error in form.non_field_errors %}<p class="pl-field-error pl-cubby-assign__error" role="alert">{{ error }}</p>{% endfor %}
+  {% for error in form.subscription.errors %}<p class="pl-field-error pl-cubby-assign__error" role="alert">{{ error }}</p>{% endfor %}
+  <dl class="pl-cubby-link-facts">
+    <div><dt>Customer</dt><dd>{{ row.name }}{% if row.email and row.email != row.name %}<small>{{ row.email }}</small>{% endif %}</dd></div>
+    <div><dt>Amount</dt><dd>{{ row.amount }}</dd></div>
+    <div><dt>Next Charge</dt><dd>{{ row.next_main }}</dd></div>
+  </dl>
+  <div class="pl-member-picker" x-data="inquiryMemberPicker" @input="filter()" @keydown="onKey($event)" data-member-picker>
+    {% if row.state == "matched" %}
+    {% include "components/form_field.html" with field=form.member field_hint="Matched by email. Pick someone else if that's wrong." %}
+    {% else %}
+    {% include "components/form_field.html" with field=form.member field_hint="No single member has this email. Type to find who rents it." %}
+    {% endif %}
+    <ul id="{{ form.MEMBER_LIST_ID }}" class="pl-member-picker__list" role="listbox" aria-label="Members" @click="pick($event)" data-member-picker-list>
+      {% for label, note in form.member_options %}<li id="{{ form.MEMBER_LIST_ID }}-{{ forloop.counter }}" class="pl-member-picker__option" role="option" aria-selected="false" data-member-option="{{ label }}">{{ label }}<small>{{ note }}</small></li>{% endfor %}
+    </ul>
+    <p class="pl-member-picker__none" data-member-picker-none hidden>No members match.</p>
+  </div>
+  <p class="pl-form-note">{{ cubby.label }} becomes theirs today at {{ row.amount }}. The subscription keeps billing on the {{ guild.name }}'s Stripe account as it does now: same card, same date. Nothing changes on Stripe and nobody gets an email.</p>
+  <div class="pl-modal__actions pl-cubby-sheet__actions">
+    <button type="button" class="pl-btn pl-btn--secondary" @click="$dispatch('close-modal', 'cubby-link')">Cancel</button>
+    <button type="submit" class="pl-btn pl-btn--primary" data-cubby-link-submit data-guidance-target="cubbies.link-submit">Link Subscription</button>
+  </div>
+</form>
+{% endwith %}

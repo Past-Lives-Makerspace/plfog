@@ -172,7 +172,10 @@ def describe_subscription_events():
     @patch("billing.stripe_utils.retrieve_subscription")
     def it_ends_the_rental_on_deleted(mock_sub):
         hold = _hold()
-        CubbyRental.objects.filter(pk=hold.pk).update(status=Status.ACTIVE, start_date="2026-10-01")
+        # An Active rental always carries its subscription (#1533's ck_cubbyrental_billing_has_subscription).
+        CubbyRental.objects.filter(pk=hold.pk).update(
+            status=Status.ACTIVE, start_date="2026-10-01", stripe_subscription_id=f"sub_{hold.pk}"
+        )
         mock_sub.return_value = _snapshot(hold, status="canceled")
         webhook_handlers.handle_cubby_subscription_changed(
             _event("customer.subscription.deleted", {"id": f"sub_{hold.pk}", "metadata": _metadata(hold)})

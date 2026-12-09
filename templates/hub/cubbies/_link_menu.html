@@ -1,0 +1,2 @@
+{# A linkable row's Actions menu on Link Existing Subscription (#1533): Link to the cubby opens the modal on it. #}
+<a href="{% querystring link=row.subscription_id %}" class="pl-row-menu__item" role="menuitem" data-cubby-link-pick="{{ row.subscription_id }}" data-guidance-target="cubbies.link-pick">Link to {{ cubby.label }}</a>

@@ -31,6 +31,10 @@ monthly Stripe subscription at the amount the member chose:
   customer there is reused from their rentals on it (:func:`_customer_for`). On a guild's account a
   card is never made the customer's default: the subscription keeps its own, and Manage Payment's
   return (:func:`adopt_portal_card`) copies the card the member picked onto the subscription alone.
+* **Link Existing Subscription (#1533).** :func:`link_subscription` makes one rental mirror a
+  subscription that already bills on the guild's own account, for a member staff pick: Active (or
+  Past Due) from today, no Stripe write, no email. The unique subscription id and
+  ``ck_cubbyrental_billing_has_subscription`` hold one rental to one subscription in the database.
 
 Every change that frees a cubby (a rental ending however it ends, a hold deleted) calls
 :func:`membership.cubby_waitlist.open_for_waitlist` inside it, so the member first in that guild's
@@ -99,6 +103,13 @@ _STATUS_FOR: dict[str, str] = {
     "incomplete_expired": Status.ENDED,
 }
 _STRIPE_ENDED = ("canceled", "incomplete_expired")
+#: What Link Existing Subscription can link (#1533): a status mirrored as Active or Past Due, except
+#: unpaid, which the next mirror cancels (Stripe has given up on the card).
+_LINKABLE_STATUSES = frozenset(
+    stripe_status
+    for stripe_status, status in _STATUS_FOR.items()
+    if status in (Status.ACTIVE, Status.PAST_DUE) and stripe_status != "unpaid"
+)
 
 
 class CubbyRentalError(Exception):
@@ -1073,6 +1084,147 @@ def assign_rental(cubby: Cubby, member: Member, *, source: str, amount_cents: in
         )
     notify_rented(rental)
     notify_staff_rental_started(rental, actor=actor)
+    return rental
+
+
+# ── Staff: Link Existing Subscription (#1533) ────────────────────────────────
+
+
+def link_problem(snapshot: dict[str, Any]) -> str:
+    """Why a guild account subscription cannot become one cubby rental, or "" when it can.
+
+    A rental mirrors one monthly price in dollars on one item at quantity 1, between $1 and $500 (the
+    ``ck_cubbyrental_amount`` range), charged in full to a saved card; under the cubby's minimum is
+    fine. A subscription the portal's own Checkout made settles onto its own rental, never a link. ``snapshot`` is
+    :func:`billing.stripe_utils.retrieve_subscription`'s dict.
+    """
+    if (snapshot["metadata"] or {}).get("kind") == CHECKOUT_KIND:
+        return "The portal made it from a member's checkout, so it settles onto that rental by itself."
+    if snapshot["status"] == "unpaid":
+        return "Stripe stopped retrying its card, so linking would cancel it. Sort out the card on Stripe first."
+    if snapshot["status"] not in _LINKABLE_STATUSES:
+        return "It isn't billing any more."
+    if snapshot["item_count"] != 1 or snapshot["quantity"] != 1:
+        return "It pays for more than one thing. Split it on Stripe first."
+    if snapshot["currency"] != "usd":
+        return f"It charges in {str(snapshot['currency'] or 'another currency').upper()}, not US dollars."
+    if snapshot["interval"] != "month" or snapshot["interval_count"] != 1:
+        return "It doesn't charge once a month."
+    if snapshot["collection_method"] == "send_invoice":
+        return "It's paid by emailed invoice, not a saved card."
+    if snapshot["discounted"]:
+        return "It has a discount, so it charges less than its price. Remove the discount on Stripe first."
+    amount = snapshot["unit_amount"] or 0
+    if not CUBBY_PRICE_MIN_CENTS <= amount <= CUBBY_PRICE_MAX_CENTS:
+        return f"It charges {cubby_dollars(amount)} a month. A cubby is {cubby_dollars(CUBBY_PRICE_MIN_CENTS)} to {cubby_dollars(CUBBY_PRICE_MAX_CENTS)}."
+    return ""
+
+
+def members_by_email(emails: list[str]) -> dict[str, Member]:
+    """The one active member each address belongs to, keyed by the address in lower case.
+
+    A member's addresses are their login account's (verified ones on it, and the account email) and,
+    with no account yet, the address they signed up with. An address two members share, or nobody
+    has, is left out: Link Existing Subscription then shows "No member" and staff pick one.
+    """
+    from allauth.account.models import EmailAddress
+    from django.db.models.functions import Lower
+
+    wanted = {email.strip().lower() for email in emails if email and email.strip()}
+    if not wanted:
+        return {}
+    members = Member.objects.active().without_hidden()
+    pairs: set[tuple[str, int]] = set()
+    pairs.update(
+        EmailAddress.objects.annotate(lowered=Lower("email"))
+        .filter(lowered__in=wanted, verified=True, user__member__in=members)
+        .values_list("lowered", "user__member__pk")
+    )
+    pairs.update(
+        members.filter(user__isnull=False)
+        .annotate(lowered=Lower("user__email"))
+        .filter(lowered__in=wanted)
+        .values_list("lowered", "pk")
+    )
+    pairs.update(
+        members.filter(user__isnull=True)
+        .annotate(lowered=Lower("_pre_signup_email"))
+        .filter(lowered__in=wanted)
+        .values_list("lowered", "pk")
+    )
+    owners: dict[str, set[int]] = {}
+    for email, member_pk in pairs:
+        owners.setdefault(email, set()).add(member_pk)
+    sole = {email: next(iter(pks)) for email, pks in owners.items() if len(pks) == 1}
+    by_pk = members.in_bulk(set(sole.values()))
+    return {email: by_pk[pk] for email, pk in sole.items() if pk in by_pk}
+
+
+def link_subscription(cubby: Cubby, member: Member, subscription_id: str, *, account_row: StripeAccount) -> CubbyRental:
+    """Make ``cubby`` ``member``'s rental, billed by a subscription already live on the guild's own account.
+
+    The subscription is read fresh from that account, never from the page staff saw, and must pass
+    :func:`link_problem`. Then, under the guild lock and the cubby row lock, the cubby must be free
+    and assignable, and the subscription linked to no rental. The rental mirrors the subscription
+    (amount, customer, item, product, period end, cancel flag; Active or Past Due as Stripe says) on
+    ``account_row``, from today, source Stripe. Nothing is written to Stripe and nobody is emailed:
+    the member already pays, and every later webhook finds the rental by its subscription id.
+
+    Raises:
+        CubbyRentalError: The subscription cannot be linked, or is linked already.
+        CubbyTakenError: Someone rents the cubby or is paying for it right now.
+        CubbyUnavailableError: The cubby is archived or out of service, or the account was removed.
+        ValueError: ``account_row`` is not the cubby's guild's.
+        stripe.StripeError: Stripe could not answer; nothing was changed.
+    """
+    from billing import stripe_utils
+
+    if account_row.guild_id != cubby.unit.guild_id:
+        raise ValueError(f"Stripe account {account_row.pk} is not {cubby.unit.guild.name}'s.")
+    snapshot = stripe_utils.retrieve_subscription(subscription_id=subscription_id, account=account_row.account())
+    problem = link_problem(snapshot)
+    if problem:
+        raise CubbyRentalError(problem)
+    from billing.models import StripeAccount
+
+    with transaction.atomic():
+        # The account row before the guild, the order StripeAccount.remove takes them in: a Remove that
+        # checks for live rentals and a link that adds one never pass each other.
+        if (
+            not StripeAccount.all_objects.select_for_update()
+            .filter(pk=account_row.pk, removed_at__isnull=True)
+            .exists()
+        ):
+            raise CubbyUnavailableError(f"{cubby.unit.guild.name}'s Stripe account was just removed.")
+        _lock_guild(cubby.unit.guild_id)
+        locked = Cubby.objects.select_for_update(of=("self",)).select_related("unit__guild").get(pk=cubby.pk)
+        problem = assign_problem(locked)
+        if problem:
+            raise CubbyUnavailableError(problem)
+        live = CubbyRental.objects.live().select_related("member").filter(cubby=locked).first()
+        if live is not None:
+            if live.status == Status.PENDING_PAYMENT:
+                raise CubbyTakenError(BEING_PAID_FOR.format(label=locked.label))
+            raise CubbyTakenError(f"{locked.label} is already rented by {live.member.staff_label}.")
+        linked = CubbyRental.objects.select_related("cubby").filter(stripe_subscription_id=snapshot["id"]).first()
+        if linked is not None:
+            raise CubbyRentalError(f"That subscription is already linked to {linked.cubby.label}.")
+        rental = CubbyRental(
+            cubby=locked,
+            member=member,
+            source=CubbyRental.Source.STRIPE,
+            status=_STATUS_FOR[snapshot["status"]],
+            start_date=timezone.localdate(),
+            stripe_account=account_row,
+        )
+        _apply_snapshot(rental, snapshot)
+        try:
+            with transaction.atomic():
+                rental.save(force_insert=True)
+        except IntegrityError as exc:
+            # Two staff linking the same subscription at once: the unique subscription id lets one through.
+            raise CubbyRentalError("That subscription was just linked to another cubby.") from exc
+    logger.info("Linked subscription %s to cubby rental %s.", snapshot["id"], rental.pk)
     return rental
 
 

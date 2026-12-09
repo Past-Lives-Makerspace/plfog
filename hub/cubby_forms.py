@@ -14,7 +14,7 @@ from django import forms
 from django.utils.html import format_html, format_html_join
 from django.utils.safestring import SafeString
 
-from membership.models import Cubby, CubbyRental, Guild, ShelfUnit, cubby_price_problems
+from membership.models import Cubby, CubbyRental, Guild, Member, ShelfUnit, cubby_price_problems
 
 if TYPE_CHECKING:
     from billing.models import StripeAccount
@@ -386,6 +386,54 @@ class StripeAccountLinkForm(forms.Form):
         return None
 
 
+def _member_picker(guild: Guild) -> tuple[list[tuple[str, str]], dict[str, Member]]:
+    """The staff member picker's rows (label, small line: who rents what here) and its lookup by picked label."""
+    from membership.forms import member_picker_labels, member_picker_lookup
+
+    labels = member_picker_labels(Member.objects.active().without_hidden().order_by("full_legal_name", "pk"))
+    rents = dict(
+        CubbyRental.objects.live()
+        .filter(cubby__unit__guild=guild)
+        .exclude(status=CubbyRental.Status.PENDING_PAYMENT)
+        .values_list("member_id", "cubby__label")
+    )
+    options = [
+        (label, f"Rents {rents[member.pk]}" if member.pk in rents else f"Member #{member.pk}")
+        for label, member in labels.items()
+    ]
+    return options, member_picker_lookup(labels)
+
+
+def _picked_member(lookup: dict[str, Member], posted: str) -> Member:
+    from membership.forms import member_picker_key
+
+    member = lookup.get(member_picker_key(posted))
+    if member is None:
+        raise forms.ValidationError("Pick a member from the list.")
+    return member
+
+
+def _member_field(list_id: str) -> forms.CharField:
+    """The member picker's search box (``inquiryMemberPicker``): typing narrows the list ``list_id``."""
+    return forms.CharField(
+        label="Member",
+        max_length=200,
+        widget=forms.TextInput(
+            attrs={
+                "role": "combobox",
+                "aria-controls": list_id,
+                "aria-expanded": "true",
+                "aria-autocomplete": "list",
+                "autocomplete": "off",
+                "spellcheck": "false",
+                "placeholder": "Type a name",
+                "data-member-picker-input": "",
+            }
+        ),
+        error_messages={"required": "Pick a member from the list."},
+    )
+
+
 class CubbyAssignForm(forms.Form):
     """Assign a Cubby (#979, mockup view assign): a member, one of the guild's open cubbies, and how they pay.
 
@@ -406,23 +454,7 @@ class CubbyAssignForm(forms.Form):
         CubbyRental.Source.OUTSIDE: "Cash or a check to the guild. Recorded here for your totals, never charged.",
     }
 
-    member = forms.CharField(
-        label="Member",
-        max_length=200,
-        widget=forms.TextInput(
-            attrs={
-                "role": "combobox",
-                "aria-controls": MEMBER_LIST_ID,
-                "aria-expanded": "true",
-                "aria-autocomplete": "list",
-                "autocomplete": "off",
-                "spellcheck": "false",
-                "placeholder": "Type a name",
-                "data-member-picker-input": "",
-            }
-        ),
-        error_messages={"required": "Pick a member from the list."},
-    )
+    member = _member_field(MEMBER_LIST_ID)
     cubby = forms.TypedChoiceField(
         label="Cubby",
         coerce=int,
@@ -457,9 +489,6 @@ class CubbyAssignForm(forms.Form):
     )
 
     def __init__(self, *args: Any, guild: Guild, **kwargs: Any) -> None:
-        from membership.forms import member_picker_labels, member_picker_lookup
-        from membership.models import CubbyRental, Member
-
         super().__init__(*args, **kwargs)
         self.guild = guild
         open_cubbies = [
@@ -476,27 +505,11 @@ class CubbyAssignForm(forms.Form):
         for cubby in open_cubbies:
             groups.setdefault(cubby.unit.name, []).append((cubby.pk, f"{cubby.label}, open"))
         cast(forms.TypedChoiceField, self.fields["cubby"]).choices = [("", "Pick a cubby"), *groups.items()]
-        labels = member_picker_labels(Member.objects.active().without_hidden().order_by("full_legal_name", "pk"))
-        rents = dict(
-            CubbyRental.objects.live()
-            .filter(cubby__unit__guild=guild)
-            .exclude(status=CubbyRental.Status.PENDING_PAYMENT)
-            .values_list("member_id", "cubby__label")
-        )
         #: (label, the small line beside it) for each row of the member list.
-        self.member_options = [
-            (label, f"Rents {rents[member.pk]}" if member.pk in rents else f"Member #{member.pk}")
-            for label, member in labels.items()
-        ]
-        self._members_by_label = member_picker_lookup(labels)
+        self.member_options, self._members_by_label = _member_picker(guild)
 
     def clean_member(self) -> Any:
-        from membership.forms import member_picker_key
-
-        member = self._members_by_label.get(member_picker_key(self.cleaned_data["member"]))
-        if member is None:
-            raise forms.ValidationError("Pick a member from the list.")
-        return member
+        return _picked_member(self._members_by_label, self.cleaned_data["member"])
 
     def clean(self) -> dict[str, Any]:
         cleaned = cast(dict[str, Any], super().clean())
@@ -514,6 +527,50 @@ class CubbyAssignForm(forms.Form):
             else:
                 cleaned["amount_cents"] = _cents(amount)
         return cleaned
+
+
+class CubbyLinkForm(forms.Form):
+    """Link Existing Subscription's modal (#1533, mockup view link): the subscription picked, and its member.
+
+    The member is the Assign a Cubby picker, filled with the member matched by email when there is
+    one. The subscription must be one the page listed as linkable;
+    :func:`membership.cubby_rentals.link_subscription` reads it from Stripe again before linking.
+    ``cleaned_data`` carries ``member`` and ``subscription``.
+    """
+
+    MEMBER_LIST_ID = "cubby-link-members"
+
+    subscription = forms.CharField(widget=forms.HiddenInput, max_length=255)
+    member = _member_field(MEMBER_LIST_ID)
+
+    def __init__(self, *args: Any, guild: Guild, linkable: set[str], **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.linkable = linkable
+        self.member_options, self._members_by_label = _member_picker(guild)
+
+    def clean_member(self) -> Any:
+        return _picked_member(self._members_by_label, self.cleaned_data["member"])
+
+    def label_for(self, member: Member | None) -> str:
+        """The picker label naming ``member``, to fill the box with; "" for None or a member the picker leaves out."""
+        from membership.forms import member_picker_key
+
+        if member is None:
+            return ""
+        return next(
+            (
+                label
+                for label, _note in self.member_options
+                if self._members_by_label.get(member_picker_key(label)) == member
+            ),
+            "",
+        )
+
+    def clean_subscription(self) -> str:
+        subscription = str(self.cleaned_data["subscription"])
+        if subscription not in self.linkable:
+            raise forms.ValidationError("That subscription can't be linked any more. Pick another.")
+        return subscription
 
 
 class CubbyEndRentalForm(forms.Form):

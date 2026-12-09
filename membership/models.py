@@ -26296,6 +26296,13 @@ class CubbyRental(models.Model):
                 condition=Q(source="comped", amount_cents=0)
                 | (~Q(source="comped") & Q(amount_cents__gte=100, amount_cents__lte=50000)),
             ),
+            # A Stripe rental that is billing names the one subscription that bills it (#1533); with
+            # the unique stripe_subscription_id, a subscription belongs to exactly one rental ever.
+            models.CheckConstraint(
+                name="ck_cubbyrental_billing_has_subscription",
+                condition=~Q(source="stripe", status__in=["active", "past_due"])
+                | (Q(stripe_subscription_id__isnull=False) & ~Q(stripe_subscription_id="")),
+            ),
         ]
         indexes = [
             models.Index(fields=["created_at"], name="ix_cubbyrental_pending", condition=Q(status="pending_payment")),
