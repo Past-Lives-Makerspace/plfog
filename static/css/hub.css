@@ -10865,6 +10865,7 @@ p.pl-qr-discount__note[data-qr-discount-empty] {
     /* A thumb taps these: each gets a real 44px target. */
     .pl-wp-quietguilds .pl-wp-chip,
     .pl-wp-guildcard__action,
+    a.pl-wp-guildcard__name,
     .pl-wp-recent__title,
     .pl-wp-chip__scope { display: inline-flex; align-items: center; min-height: 44px; }
     .pl-wp-guildcard__foot { flex-wrap: wrap; }

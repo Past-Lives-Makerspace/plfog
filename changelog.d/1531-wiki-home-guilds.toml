@@ -12,7 +12,7 @@ changes = [
 ]
 
 [[shots]]
-caption = "Open Member Wiki. Guild Wikis shows a card for each guild, yours first."
+caption = "Open Member Wiki. Under Guild Wikis the space wide card comes first, then your guilds, then every other guild with pages."
 
 [[shots]]
 caption = "Press a card to open that guild's wiki, with its pages and files grouped by kind."

@@ -394,18 +394,18 @@ def describe_the_wiki_homes_link_to_the_sheet():
     def it_shows_staff_the_way_to_print(client, db, machine_page):
         _login(client, "sticker_admin@example.com", fog_role=Member.FogRole.ADMIN)
         response = client.get(reverse("hub_wiki_home"))
-        assert b"Print stickers" in response.content
+        assert b"Print Stickers" in response.content
 
     def it_shows_a_guild_lead_the_way_to_print(client, db, machine_page):
         user = _login(client, "lead@example.com")
         GuildFactory(name="Metal", guild_lead=user.member)
         response = client.get(reverse("hub_wiki_home"))
-        assert b"Print stickers" in response.content
+        assert b"Print Stickers" in response.content
 
     def it_is_invisible_to_a_plain_member(client, db, machine_page):
         _login(client, "member@example.com")
         response = client.get(reverse("hub_wiki_home"))
-        assert b"Print stickers" not in response.content
+        assert b"Print Stickers" not in response.content
 
 
 def describe_the_sticker_link_on_the_model():
@@ -584,7 +584,22 @@ def describe_the_print_stickers_link():
                 f' rel="noopener" class="pl-btn pl-btn--ghost">Print Stickers</a>'
             ).encode() in response.content
 
-        def it_shows_an_admin_the_space_wide_sheet(client, db):
+        def it_shows_a_lead_no_button_on_another_guilds_landing(client, db):
+            user = _login(client, "lead@example.com")
+            GuildFactory(name="Metal", guild_lead=user.member)
+            other = GuildFactory(name="Wood")
+            response = client.get(reverse("hub_wiki_guild", args=[other.slug]))
+            assert response.status_code == 200
+            assert b"Print Stickers" not in response.content
+
+        def it_shows_a_lead_no_button_on_the_space_wide_landing(client, db):
+            user = _login(client, "lead@example.com")
+            GuildFactory(name="Metal", guild_lead=user.member)
+            response = client.get(reverse("hub_wiki_guild", args=["space-wide"]))
+            assert response.status_code == 200
+            assert b"Print Stickers" not in response.content
+
+        def it_shows_staff_the_space_wide_sheet(client, db):
             _login(client, "sticker_admin@example.com", fog_role=Member.FogRole.ADMIN)
             response = client.get(reverse("hub_wiki_guild", args=["space-wide"]))
             assert f'href="{reverse("hub_wiki_stickers")}?guild=space-wide"'.encode() in response.content

@@ -156,13 +156,14 @@ def describe_the_wiki_home():
         # Nothing scrolls sideways on a phone.
         page.set_viewport_size(PHONE)
         _set_drawer(page, is_open=False)
-        wide = page.evaluate(
-            """() => [...document.querySelectorAll('main *')]
-                .filter((el) => el.getBoundingClientRect().right > window.innerWidth + 1)
-                .map((el) => el.className + ' ' + Math.round(el.getBoundingClientRect().right)).slice(0, 8)"""
+        # Waits out the main column's slide as the drawer closes, then holds: a real overflow
+        # never settles and times out here.
+        page.wait_for_function(
+            """() => document.documentElement.scrollWidth <= window.innerWidth
+                && ![...document.querySelectorAll('main *')]
+                    .some((el) => el.getBoundingClientRect().right > window.innerWidth + 1)""",
+            timeout=5000,
         )
-        assert wide == []
-        assert page.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth")
         _reset(page)
         if CAPTURE_DIR:
             # The full page pictures first: the guidance ring stays on until another shot replaces it.

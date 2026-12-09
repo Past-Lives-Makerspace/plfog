@@ -388,7 +388,7 @@ def _newest_titles(pages: list[WikiPage]) -> list[WikiPage]:
     return ordered[:HOME_CARD_TITLES]
 
 
-def _guild_card(guild: Guild | None, pages: list[WikiPage], *, is_yours: bool, can_write: bool) -> dict[str, Any]:
+def _guild_card(guild: Guild | None, pages: list[WikiPage], *, is_yours: bool) -> dict[str, Any]:
     """One card of the Guild Wikis grid: a guild (None for space wide), not a page."""
     guides = [page for page in pages if page.guide_for]
     plain = [page for page in pages if not page.guide_for]
@@ -402,13 +402,15 @@ def _guild_card(guild: Guild | None, pages: list[WikiPage], *, is_yours: bool, c
         "titles": _newest_titles(plain),
         "inside_parts": _inside_parts(plain, guides),
         "is_empty": not pages,
-        # An empty card offers the first page only to someone who may write one.
-        "new_url": _scoped_url("hub_wiki_new", guild) if can_write else "",
-        "upload_url": _scoped_url("hub_wiki_upload", guild) if can_write else "",
+        # An empty card's two ways in. Only the member's own guild gets an empty card, and owning
+        # a guild here takes the member role, which only an active membership carries: the same
+        # gate writing has (_active_member), so whoever sees these may use them.
+        "new_url": _scoped_url("hub_wiki_new", guild),
+        "upload_url": _scoped_url("hub_wiki_upload", guild),
     }
 
 
-def wiki_home_collection(request: HttpRequest, *, joined_guild_ids: list[int], can_write: bool) -> dict[str, Any]:
+def wiki_home_collection(request: HttpRequest, *, joined_guild_ids: list[int]) -> dict[str, Any]:
     """The wiki home's Guild Wikis grid, its quiet chip row and its aside's Recently Updated (#1531 part 2).
 
     Two queries whatever the size of the wiki: one over the visible, unarchived pages (only the
@@ -424,7 +426,6 @@ def wiki_home_collection(request: HttpRequest, *, joined_guild_ids: list[int], c
     Args:
         request: The viewing request; carries the ``view_as`` preview the filters honor.
         joined_guild_ids: The guilds the member belongs to, which come first and say "Your guild".
-        can_write: Whether an empty card may offer to start the first page.
 
     Returns:
         ``wiki_guild_cards``, ``wiki_quiet_guilds`` and ``wiki_recent_rows`` for the template.
@@ -440,15 +441,17 @@ def wiki_home_collection(request: HttpRequest, *, joined_guild_ids: list[int], c
         by_guild.setdefault(page.guild_id, []).append(page)
 
     joined = set(joined_guild_ids)
-    cards = [_guild_card(None, by_guild.get(None, []), is_yours=False, can_write=can_write)]
+    cards = [_guild_card(None, by_guild.get(None, []), is_yours=False)]
     others: list[dict[str, Any]] = []
     quiet: list[Guild] = []
+    listed: set[int] = set()
     for guild in sidebar_guilds(request):
+        listed.add(guild.pk)
         guild_pages = by_guild.get(guild.pk, [])
         if guild.pk in joined:
-            cards.append(_guild_card(guild, guild_pages, is_yours=True, can_write=can_write))
+            cards.append(_guild_card(guild, guild_pages, is_yours=True))
         elif guild_pages:
-            others.append(_guild_card(guild, guild_pages, is_yours=False, can_write=can_write))
+            others.append(_guild_card(guild, guild_pages, is_yours=False))
         else:
             quiet.append(guild)
     cards += others
@@ -460,8 +463,16 @@ def wiki_home_collection(request: HttpRequest, *, joined_guild_ids: list[int], c
             {"page": page, "when": page.file_type_label or _when(page.updated_at)} for page in card["titles"]
         ]
 
+    # Recently Updated follows the grid's guild rule: a page of a guild the sidebar does not list
+    # (a hidden guild, to anyone but its admins and staff) stays off the home.
     recent = sorted(
-        (page for page in pages if page.body_edited_at is not None and not page.guide_for),
+        (
+            page
+            for page in pages
+            if page.body_edited_at is not None
+            and not page.guide_for
+            and (page.guild_id is None or page.guild_id in listed)
+        ),
         key=lambda page: page.updated_at,
         reverse=True,
     )[:HOME_RECENT_LIMIT]

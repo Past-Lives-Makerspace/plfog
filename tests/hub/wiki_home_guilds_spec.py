@@ -175,6 +175,9 @@ def describe_the_guild_wikis_grid():
             response = _home(client)
             assert "Hidden Guild" not in _card_names(response)
             assert _chip_names(response) == []
+            # Recently Updated follows the same rule, so the page is nowhere on the home.
+            assert response.context["wiki_recent_rows"] == []
+            assert "Secret Page" not in response.content.decode()
 
         def it_shows_for_an_admin(client: Client):
             _login(client, "hidden_admin", fog_role=Member.FogRole.ADMIN)
@@ -302,19 +305,18 @@ def describe_a_guild_card():
                 in html
             )
 
-        def it_offers_only_browse_to_someone_who_cannot_write(client: Client):
-            # Writing takes an active membership (_active_member); the card follows that gate.
-            user = _login(client, "card_empty_reader")
+        def it_never_reaches_someone_who_cannot_write(client: Client):
+            # Writing takes an active membership, and so does the member role a joined guild is
+            # read through: an invited member's guild is a quiet chip, never an empty own card,
+            # so the card's two links only ever reach someone who may use them.
+            user = _login(client, "card_empty_invited", status=Member.Status.INVITED)
             guild = GuildFactory(name="Tech Guild")
             _join(user, guild)
-            with patch("hub.wiki_views._active_member", return_value=None):
-                html = _home(client).content.decode()
-            assert "Nobody has written anything for the Tech Guild yet." in html
+            response = _home(client)
+            html = response.content.decode()
+            assert _chip_names(response) == ["Tech Guild"]
+            assert "Nobody has written anything for the Tech Guild yet." not in html
             assert "+ Start the First Page" not in html
-            assert (
-                f'<a href="{reverse("hub_wiki_guild", args=[guild.slug])}" class="pl-wp-guildcard__action">Browse &rarr;</a>'
-                in html
-            )
 
 
 def describe_the_quiet_chip_row():
@@ -377,6 +379,14 @@ def describe_the_old_home_filters():
         response = client.get(reverse("hub_wiki_home"), {"guild": "space-wide"})
         assert response.status_code == 302
         assert response["Location"] == reverse("hub_wiki_guild", args=["space-wide"])
+
+    def it_drops_a_guild_the_request_may_not_open(client: Client):
+        # A hidden guild's landing is a 404 to a plain member (can_view_guild), so the home drops it.
+        _login(client, "redirect_hidden")
+        hidden = GuildFactory(name="Hidden Guild", is_active=False)
+        response = client.get(reverse("hub_wiki_home"), {"guild": hidden.slug})
+        assert response.status_code == 302
+        assert response["Location"] == reverse("hub_wiki_home")
 
     def it_drops_an_unknown_guild(client: Client):
         _login(client, "redirect_unknown")

@@ -26,12 +26,12 @@ the link instead. A guild with no logo (logo_prefix) shows no image rather than 
 {% if can_review %}
 {% comment %}
 The review queue's entry point, gated exactly as the queue itself is. Same shape as the
-Print stickers link beside it: a moderator-only affordance in the page a moderator already
+Print Stickers link beside it: a moderator-only affordance in the page a moderator already
 opens, because the queue has no other route on a day when nobody has reported anything.
 {% endcomment %}
 <p class="pl-wp-mod__homelink">
-    <a href="{% url 'hub_wiki_review' %}" class="pl-btn pl-btn--sm pl-btn--ghost">Review queue{% if open_review_count %} ({{ open_review_count }}){% endif %}</a>
-    {% if can_print_stickers %}<a href="{% url 'hub_wiki_stickers' %}" target="_blank" data-pl-new-window rel="noopener" class="pl-btn pl-btn--sm pl-btn--ghost">Print stickers</a>{% endif %}
+    <a href="{% url 'hub_wiki_review' %}" class="pl-btn pl-btn--sm pl-btn--ghost">Review Queue{% if open_review_count %} ({{ open_review_count }}){% endif %}</a>
+    {% if can_print_stickers %}<a href="{% url 'hub_wiki_stickers' %}" target="_blank" data-pl-new-window rel="noopener" class="pl-btn pl-btn--sm pl-btn--ghost">Print Stickers</a>{% endif %}
 </p>
 {% endif %}
 
@@ -60,7 +60,7 @@ opens, because the queue has no other route on a day when nobody has reported an
                     </div>
                     <p class="hub-text-muted pl-wp-guildcard__empty">Nobody has written anything for the {{ card.guild.name }} yet.</p>
                     <div class="pl-wp-guildcard__foot">
-                        {% if card.new_url %}<a href="{{ card.new_url }}" class="pl-wp-guildcard__action">+ Start the First Page</a><a href="{{ card.upload_url }}" class="pl-wp-guildcard__action">&#8593; Upload A File</a>{% else %}<a href="{{ card.url }}" class="pl-wp-guildcard__action">Browse &rarr;</a>{% endif %}
+                        <a href="{{ card.new_url }}" class="pl-wp-guildcard__action">+ Start the First Page</a><a href="{{ card.upload_url }}" class="pl-wp-guildcard__action">&#8593; Upload A File</a>
                     </div>
                 </div>
                 {% else %}

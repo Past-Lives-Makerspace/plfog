@@ -272,7 +272,7 @@ def hub_wiki_home(request: HttpRequest) -> HttpResponse:
     can_review, open_review_count = _review_link(request)
 
     context = _get_hub_context(request)
-    context.update(wiki_home_collection(request, joined_guild_ids=joined_guild_ids, can_write=can_write))
+    context.update(wiki_home_collection(request, joined_guild_ids=joined_guild_ids))
     context.update(
         {
             "waiting_pages": waiting_pages,
@@ -302,13 +302,17 @@ def _home_filter_redirect(request: HttpRequest) -> HttpResponse | None:
 
     ``?guild=<slug>`` (``space-wide`` too) opens that guild's landing, dropping any ``kind``;
     ``?kind=<k>`` opens the search browsing that kind. An unknown slug or kind is dropped,
-    so the redirect lands on the home without it rather than on a page that shows nothing.
+    so the redirect lands on the home without it rather than on a page that shows nothing,
+    and so is a guild the request may not open (``can_view_guild``), whose landing is a 404.
     """
     guild_slug = request.GET.get("guild", "").strip()
     kind = request.GET.get("kind", "")
     if not (guild_slug or "kind" in request.GET):
         return None
-    if guild_slug == SPACE_WIDE_SLUG or (guild_slug and Guild.objects.filter(slug=guild_slug).exists()):
+    if guild_slug == SPACE_WIDE_SLUG:
+        return redirect("hub_wiki_guild", guild_slug)
+    guild = Guild.objects.filter(slug=guild_slug).first() if guild_slug else None
+    if guild is not None and can_view_guild(request, guild):
         return redirect("hub_wiki_guild", guild_slug)
     if kind in WikiPage.Kind.values:
         return redirect(f"{reverse('hub_wiki_search')}?{urlencode({'kind': kind})}")
@@ -346,9 +350,10 @@ def hub_wiki_guild(request: HttpRequest, slug: str) -> HttpResponse:
             # The tab's "Browse the ... Wiki" link points here, so on the landing it is left out.
             "wiki_tab_landing_url": "",
             # The scoped sticker sheet's entry point, which the home's ?guild= filter carried
-            # until #1531 part 2 turned that filter into a redirect here. The home's gate: anyone
-            # with a wiki scope to moderate (an admin's space wide one, or the guilds they run).
-            "can_print_stickers": _may_print_stickers(request),
+            # until #1531 part 2 turned that filter into a redirect here. Gated as the landing's
+            # lead panels are (can_edit_guild, or effective staff for space wide), so a lead
+            # of one guild gets no button on another guild's landing.
+            "can_print_stickers": context["wiki_tab_can_verify"],
         }
     )
     return render(request, "hub/wiki_guild.html", context)
@@ -1788,12 +1793,6 @@ def _review_link(request: HttpRequest) -> tuple[bool, int]:
         .count()
     )
     return True, reports + proposals
-
-
-def _may_print_stickers(request: HttpRequest) -> bool:
-    """The Print Stickers link's gate, the first half of :func:`_review_link` without its counts."""
-    guilds, space_wide = moderatable_wiki_scopes(request)
-    return bool(guilds) or space_wide
 
 
 def _scope_label(guild: Guild | None) -> str:

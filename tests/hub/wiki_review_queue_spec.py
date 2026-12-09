@@ -269,7 +269,7 @@ def describe_the_entry_point():
         WikiReportFactory(page=WikiPageFactory(guild=guild))
         body = client.get(reverse("hub_wiki_home")).content
         assert reverse("hub_wiki_review").encode() in body
-        assert b"Review queue (1)" in body
+        assert b"Review Queue (1)" in body
 
     def it_hides_it_from_a_plain_member(client: Client):
         login(client, "entry_member")
@@ -282,13 +282,13 @@ def describe_the_entry_point():
         WikiPageFactory(guild=guild, official=True, is_published=False)
         WikiPageFactory(guild=guild, official=True, is_published=False)
         WikiReportFactory(page=WikiPageFactory(guild=guild))
-        assert b"Review queue (3)" in client.get(reverse("hub_wiki_home")).content
+        assert b"Review Queue (3)" in client.get(reverse("hub_wiki_home")).content
 
     def it_drops_the_count_when_nothing_is_waiting(client: Client):
         login(client, "entry_quiet", fog_role=Member.FogRole.ADMIN)
         body = client.get(reverse("hub_wiki_home")).content
-        assert b"Review queue<" in body or b"Review queue</a>" in body
-        assert b"Review queue (" not in body
+        assert b"Review Queue<" in body or b"Review Queue</a>" in body
+        assert b"Review Queue (" not in body
 
 
 def describe_an_over_long_resolution_note():
