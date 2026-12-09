@@ -128,14 +128,19 @@ def _plan_links(plan: RefilePlan, forced: dict[int, int]) -> None:
         .values_list("class_record_id", "plan_key")
     ) | {(k.record_id, k.key) for k in plan.keys}
     today = timezone.localdate()
+    # One query for every public run, its class and its sessions, read once for all imports.
+    runs = list(
+        ClassOffering.objects.filter(
+            status=ClassOffering.Status.PUBLISHED, is_private=False, class_record__isnull=False
+        )
+        .select_related("class_record")
+        .prefetch_related("sessions")
+    )
     for post in imports:
         title = next((line.strip() for line in post.caption.splitlines() if line.strip()), "").casefold()
         if post.pk in forced:
             candidates = list(ClassRecord.objects.filter(pk=forced[post.pk]))
         else:
-            runs = ClassOffering.objects.filter(
-                status=ClassOffering.Status.PUBLISHED, is_private=False, class_record__isnull=False
-            ).prefetch_related("sessions")
             candidates = []
             for run in runs:
                 starts = sorted(s.starts_at for s in run.sessions.all())
