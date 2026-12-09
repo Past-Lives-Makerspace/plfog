@@ -100,3 +100,52 @@ def describe_a_month_whose_classes_change():
         catalogs = Submission.objects.filter(plan_kind=Submission.PlanKind.CATALOG)
         assert catalogs.get(plan_month=month).render_error == ""
         assert "too long for its line" in catalogs.get(plan_month=later).render_error
+
+
+@pytest.mark.django_db
+def describe_one_refresh_per_class_per_save():
+    """Saving a run and its sessions in one transaction queues a single refresh of its class (#1553)."""
+
+    import datetime
+
+    from django.db import transaction
+    from django.utils import timezone
+
+    from classes.factories import ClassOfferingFactory, ClassSessionFactory
+
+    def it_queues_one_refresh_for_a_run_saved_with_eight_sessions(
+        settings, monkeypatch, django_capture_on_commit_callbacks
+    ):
+        from core import tasks as core_tasks
+
+        settings.SOCIAL_R2_BUCKET_NAME = "plfog-social"
+        settings.R2_ACCOUNT_ID = settings.R2_ACCESS_KEY_ID = settings.R2_SECRET_ACCESS_KEY = "x"
+        enqueued: list[tuple[str, list[object]]] = []
+        monkeypatch.setattr(core_tasks, "_enqueue", lambda task, args, kwargs: enqueued.append((task.name, args)))
+        start = timezone.now() + datetime.timedelta(days=30)
+        with django_capture_on_commit_callbacks(execute=True):
+            with transaction.atomic():
+                offering = ClassOfferingFactory()
+                for week in range(8):
+                    at = start + datetime.timedelta(days=7 * week)
+                    ClassSessionFactory(class_offering=offering, starts_at=at, ends_at=at + datetime.timedelta(hours=2))
+                offering.save()
+        refreshes = [args for name, args in enqueued if name.endswith("refresh_class_posts")]
+        assert refreshes == [[offering.class_record_id]]
+
+    def it_queues_again_in_the_next_transaction(settings, monkeypatch, django_capture_on_commit_callbacks):
+        from core import tasks as core_tasks
+
+        settings.SOCIAL_R2_BUCKET_NAME = "plfog-social"
+        settings.R2_ACCOUNT_ID = settings.R2_ACCESS_KEY_ID = settings.R2_SECRET_ACCESS_KEY = "x"
+        enqueued: list[list[object]] = []
+        monkeypatch.setattr(core_tasks, "_enqueue", lambda task, args, kwargs: enqueued.append(args))
+        with django_capture_on_commit_callbacks(execute=True):
+            offering = ClassOfferingFactory()
+        enqueued.clear()
+        for _ in range(2):
+            with django_capture_on_commit_callbacks(execute=True):
+                with transaction.atomic():
+                    offering.save()
+                    offering.save()
+        assert enqueued.count([offering.class_record_id]) == 2

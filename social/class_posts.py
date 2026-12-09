@@ -17,6 +17,7 @@ import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 
+from django.db import transaction
 from django.utils import timezone
 from PIL import Image, ImageOps
 
@@ -29,6 +30,8 @@ if TYPE_CHECKING:
     from classes.models import ClassOffering, ClassRecord
     from social.models import Submission
 
+#: What a redraw says when it leaves a post alone because the auto poster is sending it (#1553).
+PUBLISHING = "publishing, left alone"
 #: Characters of description that still sit at a readable size on the note; past this, whole sentences are kept.
 NOTE_LIMIT = 420
 #: Instagram's caption limit (social/instagram_limits.py checks the same number).
@@ -405,7 +408,8 @@ def _existing(record: ClassRecord, month_start: datetime.date) -> Submission | N
 def file_class_post(record_id: int, year: int, month: int) -> str:
     """Create, update or take down ``record``'s post for one month; returns what it did, for logs and specs.
 
-    A posted post is left alone: it is already on Instagram. A post with no public runs left that month
+    A posted post is left alone: it is already on Instagram, and so is one the auto poster is publishing
+    (``Submission.lock_for_redraw``); the next refresh redraws it. A post with no public runs left that month
     (cancelled, unpublished, moved to another month) comes off the calendar, softly, so it can be restored.
     """
     from classes.models import ClassRecord
@@ -420,7 +424,10 @@ def file_class_post(record_id: int, year: int, month: int) -> str:
     if post is None:
         if existing is None:
             return "nothing to do"
-        existing.delete_softly()  # type: ignore[attr-defined]
+        with transaction.atomic():
+            if not existing.lock_for_redraw():  # type: ignore[attr-defined]
+                return PUBLISHING
+            existing.delete_softly()  # type: ignore[attr-defined]
         return "taken down"
 
     slides = post.slides()
@@ -456,11 +463,14 @@ def file_class_post(record_id: int, year: int, month: int) -> str:
         return "filed"
 
     submission = existing
-    _write_assets(submission, names, images)
-    submission.caption = post.caption()  # type: ignore[attr-defined]
-    submission.plan_first_starts_on, submission.plan_last_starts_on = post.first_starts_on, post.last_starts_on  # type: ignore[attr-defined]
-    submission.plan_registration_closes_at = post.registration_closes_at  # type: ignore[attr-defined]
-    submission.save()  # type: ignore[attr-defined]
+    with transaction.atomic():
+        if not submission.lock_for_redraw():  # type: ignore[attr-defined]
+            return PUBLISHING
+        _write_assets(submission, names, images)
+        submission.caption = post.caption()  # type: ignore[attr-defined]
+        submission.plan_first_starts_on, submission.plan_last_starts_on = post.first_starts_on, post.last_starts_on  # type: ignore[attr-defined]
+        submission.plan_registration_closes_at = post.registration_closes_at  # type: ignore[attr-defined]
+        submission.save()  # type: ignore[attr-defined]
     if not schedule.worth_boosting(post.open_seats) and submission.boost_budget_cents:  # type: ignore[attr-defined]
         submission.set_boost(None, None, None)  # type: ignore[attr-defined]
         return "updated, boost cleared (full)"
@@ -573,7 +583,10 @@ def file_catalog(year: int, month: int, member: object | None = None) -> str:
     if not entries:
         if existing is None:
             return "nothing to do"
-        existing.delete_softly()
+        with transaction.atomic():
+            if not existing.lock_for_redraw():
+                return PUBLISHING
+            existing.delete_softly()
         return "taken down"
 
     items = []
@@ -603,17 +616,7 @@ def file_catalog(year: int, month: int, member: object | None = None) -> str:
     ideal = schedule.catalog_plan(year, month, last_close)
 
     if existing is not None:
-        if render_error:
-            # Its last good slides stay; only the reason is added, so the team sees what to fix.
-            existing.render_error = render_error
-            existing.save(update_fields=["render_error"])
-            return "cover does not fit"
-        _write_assets(existing, names, images)
-        existing.caption = catalog_caption(month_name)
-        existing.plan_registration_closes_at = last_close
-        existing.render_error = ""
-        existing.save(update_fields=["caption", "plan_registration_closes_at", "render_error"])
-        return "updated"
+        return _redraw_catalog(existing, names, images, render_error, catalog_caption(month_name), last_close)
 
     filer = member or next((lead.instructor for _p, _g, lead in entries if lead.instructor), None)  # type: ignore[attr-defined]
     if filer is None:
@@ -634,6 +637,33 @@ def file_catalog(year: int, month: int, member: object | None = None) -> str:
     plan = schedule.replan(submission.suggested_day, ideal)  # type: ignore[arg-type]
     submission.set_boost(plan.boost_budget_cents, plan.boost_starts_on, plan.boost_ends_on)
     return "filed"
+
+
+def _redraw_catalog(
+    existing: Submission,
+    names: list[str],
+    images: list[bytes],
+    render_error: str,
+    caption_text: str,
+    last_close: datetime.datetime | None,
+) -> str:
+    """Write a filed catalog's new slides in place, unless the auto poster is sending it (#1553).
+
+    A cover that did not draw keeps the last good slides and only records why, so the team sees what to fix.
+    """
+    with transaction.atomic():
+        if not existing.lock_for_redraw():
+            return PUBLISHING
+        if render_error:
+            existing.render_error = render_error
+            existing.save(update_fields=["render_error"])
+            return "cover does not fit"
+        _write_assets(existing, names, images)
+        existing.caption = caption_text
+        existing.plan_registration_closes_at = last_close
+        existing.render_error = ""
+        existing.save(update_fields=["caption", "plan_registration_closes_at", "render_error"])
+    return "updated"
 
 
 # -- After the team edits a class's best square photo ------------------------------------------------

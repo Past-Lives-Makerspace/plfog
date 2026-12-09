@@ -14,7 +14,8 @@ def refresh_class_posts(record_id: int) -> None:
     """Build, update or take down the class's post for every month it has runs in (``social.class_posts``),
     then every month's catalog that could have changed: this class's months and every open catalog.
 
-    Safe to run twice: a second run finds the post the first one filed and updates it in place.
+    Each month's catalog is redrawn once a run. Safe to run twice: a second run finds the post the first one
+    filed and updates it in place. A post the auto poster is publishing is left for the next run.
     """
     from social import uploads
     from social.class_posts import file_catalog, file_class_post, months_for, open_catalog_months

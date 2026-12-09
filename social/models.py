@@ -819,6 +819,17 @@ class Submission(models.Model):
             ).update(publish_status=Submission.PublishStatus.MISSED)
         )
 
+    def lock_for_redraw(self) -> bool:
+        """Lock the row for a redraw of its files; False when the auto poster is publishing it (#1553).
+
+        Call inside a transaction and write the files before it commits: a run's claim
+        (:meth:`claim_for_publishing`) waits on the lock, so it sends the redrawn files, never half of each.
+        Any post marked publishing is refused, an expired hold too, because the run that resumes it reuses
+        the Instagram containers already made from the old files. The next refresh redraws it.
+        """
+        status = Submission.objects.select_for_update().values_list("publish_status", flat=True).get(pk=self.pk)
+        return status != Submission.PublishStatus.PUBLISHING
+
     def claim_for_publishing(self, now: datetime.datetime) -> bool:
         """Take the post for this run before anything is sent to Meta: untried, or mid publish with its
         hold expired (a run that died). Returns False when another run holds it or it left the calendar."""

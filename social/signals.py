@@ -8,13 +8,42 @@ from django.db.models.signals import post_delete, post_save
 from django.dispatch import receiver
 
 
-def _queue(record_id: int | None) -> None:
-    from core.tasks import enqueue_on_commit
-    from social import uploads
-    from social.tasks import refresh_class_posts
+class _RefreshOnCommit:
+    """The on-commit hook that queues one class's refresh, marked with the class so a second save of it in
+    the same transaction finds it already waiting (#1553: one composer save of an 8 session run queued 17)."""
 
-    if record_id and uploads.is_configured():
-        enqueue_on_commit(refresh_class_posts, record_id)
+    def __init__(self, record_id: int) -> None:
+        self.record_id = record_id
+        self.done = False
+
+    def __call__(self) -> None:
+        from core.tasks import enqueue_on_commit
+        from social.tasks import refresh_class_posts
+
+        self.done = True
+        enqueue_on_commit(refresh_class_posts, self.record_id)  # after the commit, this enqueues at once
+
+    def waits_for(self, record_id: int) -> bool:
+        """True while this hook has not run yet and is for ``record_id``."""
+        return not self.done and self.record_id == record_id
+
+
+def _queue(record_id: int | None) -> None:
+    """Queue a refresh of the class once its transaction commits, at most once per class per transaction.
+
+    The hooks waiting on the transaction are Django's own list, which a rollback (of the transaction or of
+    the savepoint the hook was added in) empties, so a refresh is never skipped for a save that stuck.
+    """
+    from django.db import connection, transaction
+
+    from social import uploads
+
+    if not (record_id and uploads.is_configured()):
+        return
+    waiting = (entry[1] for entry in connection.run_on_commit)  # (savepoint ids, hook, robust)
+    if any(isinstance(hook, _RefreshOnCommit) and hook.waits_for(record_id) for hook in waiting):
+        return
+    transaction.on_commit(_RefreshOnCommit(record_id), robust=True)
 
 
 @receiver(post_save, sender="classes.ClassOffering")

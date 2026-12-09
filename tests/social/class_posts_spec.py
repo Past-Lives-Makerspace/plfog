@@ -142,10 +142,15 @@ def describe_filing():
 
     def it_queues_a_refresh_when_a_class_run_is_saved(bucket, django_capture_on_commit_callbacks):
         day = _future_month()
-        offering = _published(day)
+        # Committed, as in production, so its own refresh has run before the save under test (#1553).
+        with django_capture_on_commit_callbacks(execute=True):
+            offering = _published(day)
+        offering.refresh_from_db()
+        offering.price_cents = 6500
         with django_capture_on_commit_callbacks(execute=True):
             offering.save()
-        assert Submission.objects.filter(class_offering__class_record=offering.class_record).count() == 1
+        posts = Submission.objects.filter(class_offering__class_record=offering.class_record)
+        assert posts.count() == 1 and "$65" in posts.get().caption
 
 
 @pytest.mark.django_db
@@ -550,3 +555,56 @@ def describe_a_cover_that_does_not_fit():
             catalog.schedule(timezone.localdate() + datetime.timedelta(days=3), by=MemberFactory())
         catalog.refresh_from_db()
         assert catalog.status == Submission.Status.INBOX
+
+
+@pytest.mark.django_db
+def describe_a_post_being_published():
+    """A redraw never touches the files of a post the auto poster is sending to Instagram (#1545, #1553)."""
+
+    def _month() -> datetime.date:
+        return (timezone.localdate().replace(day=1) + datetime.timedelta(days=70)).replace(day=1)
+
+    def _publish(day: datetime.date, title: str) -> ClassOffering:
+        offering = ClassOfferingFactory(title=title, price_cents=6000)
+        ClassSessionFactory(class_offering=offering, starts_at=_at(day, 18), ends_at=_at(day, 20))
+        ClassOffering.objects.filter(pk=offering.pk).update(status=ClassOffering.Status.PUBLISHED)
+        return offering
+
+    def _publishing(post: Submission) -> None:
+        Submission.objects.filter(pk=post.pk).update(
+            status=Submission.Status.SCHEDULED,
+            scheduled_for=timezone.localdate(),
+            publish_status=Submission.PublishStatus.PUBLISHING,
+            publish_claimed_at=timezone.now(),
+        )
+
+    def it_leaves_a_catalog_alone_while_it_publishes_even_as_its_classes_change(bucket):
+        month = _month()
+        first = _publish(month.replace(day=5), "Make a Cup!")
+        class_posts.file_catalog(month.year, month.month)
+        catalog = Submission.objects.get(plan_kind=Submission.PlanKind.CATALOG)
+        _publishing(catalog)
+        files = list(catalog.assets.order_by("position").values_list("pk", "key", "size_bytes"))
+        puts = dict(bucket.sizes)
+        _publish(month.replace(day=9), "Sushi Set")
+        _publish(month.replace(day=12), "Welding 101")
+        assert class_posts.file_catalog(month.year, month.month) == "publishing, left alone"
+        ClassOffering.objects.filter(pk=first.pk).update(status=ClassOffering.Status.CANCELLED)
+        assert class_posts.file_catalog(month.year, month.month) == "publishing, left alone"
+        catalog.refresh_from_db()
+        assert list(catalog.assets.order_by("position").values_list("pk", "key", "size_bytes")) == files
+        assert bucket.sizes == puts and catalog.deleted_at is None
+
+    def it_leaves_a_class_post_alone_while_it_publishes(bucket):
+        day = _month().replace(day=10)
+        offering = _publish(day, "Make a Cup!")
+        class_posts.file_class_post(offering.class_record_id, day.year, day.month)
+        post = Submission.objects.get()
+        _publishing(post)
+        caption, puts = post.caption, dict(bucket.sizes)
+        ClassOffering.objects.filter(pk=offering.pk).update(price_cents=9900)
+        assert class_posts.file_class_post(offering.class_record_id, day.year, day.month) == "publishing, left alone"
+        ClassOffering.objects.filter(pk=offering.pk).update(status=ClassOffering.Status.CANCELLED)
+        assert class_posts.file_class_post(offering.class_record_id, day.year, day.month) == "publishing, left alone"
+        post.refresh_from_db()
+        assert (post.caption, post.deleted_at, bucket.sizes) == (caption, None, puts)

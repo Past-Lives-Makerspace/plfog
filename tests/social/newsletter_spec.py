@@ -161,7 +161,10 @@ def describe_building():
         monkeypatch.setattr(class_posts, "file_class_post", lambda *a: "skipped")
         monkeypatch.setattr(class_posts, "file_catalog", lambda *a: "skipped")
         month = _month()
-        offering = _publish(month.replace(day=5), "Make a Cup!")
+        # Committed, as in production, so its own refresh has run before the save under test (#1553).
+        with django_capture_on_commit_callbacks(execute=True):
+            offering = _publish(month.replace(day=5), "Make a Cup!")
+        Newsletter.objects.all().delete()
         with django_capture_on_commit_callbacks(execute=True):
             offering.save()
 
