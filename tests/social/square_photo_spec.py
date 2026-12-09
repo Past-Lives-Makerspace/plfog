@@ -345,7 +345,10 @@ def describe_edit_layout_from_the_inbox():
         assert response["Location"].startswith(reverse("social:post", kwargs={"pk": post.pk}) + "?popup=1")
 
     def it_shows_the_clean_title_above_the_framed_slide(post):
-        ClassOffering.objects.filter(pk=post.class_offering_id).update(title="Glimmerwick Torchcraft 1-1, 1-8")
+        day = _day()
+        ClassOffering.objects.filter(pk=post.class_offering_id).update(
+            title=f"Glimmerwick Torchcraft {day.month}-{day.day}"
+        )
         response = signed_in(_manager()).get(reverse("social:layout", kwargs={"pk": post.pk}))
         assert response.context["slide_title"] == "Glimmerwick Torchcraft"
 
@@ -373,6 +376,20 @@ def describe_duplicate():
         record = ClassOffering.objects.get(pk=offering.pk).duplicate().class_record
         record.refresh_from_db()
         assert (record.square_photo, record.square_box) == (None, (1, 0, 3))
+
+    def it_leaves_a_banner_square_behind_when_it_was_drawn_on_another_runs_banner():
+        first = ClassOfferingFactory()
+        rerun = ClassOffering.objects.get(pk=first.pk).duplicate_as_new_run()
+        rerun.image.save("pebblecrest-wide.png", _photo(10, 6), save=True)
+        record = first.class_record
+        assert record.square_banner_run() == rerun
+        record.set_square_photo(None, 2, 0, 6)
+        copy_record = ClassOffering.objects.get(pk=first.pk).duplicate().class_record
+        copy_record.refresh_from_db()
+        assert (copy_record.square_photo, copy_record.square_box) == (None, None)
+        from_banner_run = ClassOffering.objects.get(pk=rerun.pk).duplicate().class_record
+        from_banner_run.refresh_from_db()
+        assert (from_banner_run.square_photo, from_banner_run.square_box) == (None, (2, 0, 6))
 
     def it_leaves_the_square_unchosen_when_the_photo_belongs_to_another_run():
         first = ClassOfferingFactory()

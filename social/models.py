@@ -143,13 +143,15 @@ class SubmissionQuerySet(models.QuerySet["Submission"]):
 
     def awaiting_publish(self, today: datetime.date) -> SubmissionQuerySet:
         """Scheduled posts on or before ``today`` the publishing job may still act on: never tried, or
-        mid publish. A failed or missed one waits for someone to move it (#1545)."""
+        mid publish. A failed or missed one waits for someone to move it (#1545). One whose slides did not
+        redraw (``render_error``, #1551) is never started, since its files are stale; a publish already under
+        way finishes, so a post Meta has half made is never left behind."""
         return (
             self.complete()
+            .filter(status=Submission.Status.SCHEDULED, scheduled_for__lte=today)
             .filter(
-                status=Submission.Status.SCHEDULED,
-                scheduled_for__lte=today,
-                publish_status__in=(Submission.PublishStatus.NONE, Submission.PublishStatus.PUBLISHING),
+                models.Q(publish_status=Submission.PublishStatus.PUBLISHING)
+                | models.Q(publish_status=Submission.PublishStatus.NONE, render_error="")
             )
             .prefetch_related("assets")
             .order_by("scheduled_for", "created_at")
@@ -803,6 +805,9 @@ class Submission(models.Model):
             return "Missed, post by hand"
         if self.publish_status == Submission.PublishStatus.FAILED:
             return f"Didn't post: {self.publish_error}"
+        if self.render_error:
+            # The reason itself is the team's (the post page's Slides line); members see the calendar too.
+            return "Not posting until its slides redraw"
         return ""
 
     def mark_missed(self) -> bool:

@@ -5134,17 +5134,23 @@ class ClassOffering(HeroCropMixin, models.Model):
 
         The square points at the copy's own gallery row holding the same file (the gallery copy shares
         storage keys), so it never reaches back into the source's gallery. A square cut from the banner
-        stays a banner square: the copy carries the same hero. A square cut from another run's photo,
-        which this copy does not have, is left unchosen, as a fresh class's is.
+        stays a banner square only when this run is the one whose banner it was drawn on (the copy carries
+        the same hero). A square cut from another run's photo or banner, which this copy does not have, is
+        left unchosen, as a fresh class's is.
         """
         box = source_record.square_box
         if box is None:
             return
         chosen = source_record.square_photo
-        photo = None
-        if chosen is not None:
-            if chosen.class_offering_id != source_pk:
+        if chosen is None:
+            # A banner square was drawn on the newest run's banner; any other run's hero is another photo.
+            banner_run = source_record.square_banner_run()
+            if banner_run is None or banner_run.pk != source_pk:
                 return
+            photo = None
+        elif chosen.class_offering_id != source_pk:
+            return
+        else:
             photo = ClassImage.objects.filter(class_offering=self, image=chosen.image.name).order_by("pk").first()
             if photo is None:
                 return

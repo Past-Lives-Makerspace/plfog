@@ -450,36 +450,52 @@ def describe_catalog_queries():
 
 @pytest.mark.django_db
 def describe_post_title():
-    """Dates an instructor typed into a class name never reach the post (#1551, AC5)."""
+    """Dates an instructor typed into a class name never reach the post (#1551, AC5); numbers that are not
+    the class's own dates always do."""
 
-    def it_drops_the_dates_in_the_tickets_three_titles():
-        assert class_posts.post_title("Blacksmithing 101 with Glen 1-1, 1-8, 1-15", []) == "Blacksmithing 101 with Glen"
-        assert class_posts.post_title("Glimmer Forge 2-6,2-13, 2-20", []) == "Glimmer Forge"
-        assert class_posts.post_title("Quillon Smithing 3-2, 3-4, 3-9, 3-11", []) == "Quillon Smithing"
-        assert class_posts.post_title("Quillon Smithing 3-2, 3-4", []) == "Quillon Smithing"
+    JAN = [D(2027, 1, 1), D(2027, 1, 8), D(2027, 1, 15)]
 
-    def it_drops_the_portals_old_slash_dates_and_a_lone_date_that_is_the_classs_own():
-        assert class_posts.post_title("Glimmer Glass - 6/5/26", []) == "Glimmer Glass"
+    def it_drops_the_tickets_titles_when_they_are_the_classs_own_dates():
+        assert (
+            class_posts.post_title("Blacksmithing 101 with Glen 1-1, 1-8, 1-15", JAN) == "Blacksmithing 101 with Glen"
+        )
+        feb = [D(2027, 2, 6), D(2027, 2, 13), D(2027, 2, 20)]
+        assert class_posts.post_title("Glimmer Forge 2-6,2-13, 2-20", feb) == "Glimmer Forge"
+        march = [D(2027, 3, 2), D(2027, 3, 4), D(2027, 3, 9), D(2027, 3, 11)]
+        assert class_posts.post_title("Quillon Smithing 3-2, 3-4, 3-9, 3-11", march) == "Quillon Smithing"
+        assert class_posts.post_title("Quillon Smithing 3-2, 3-4", march) == "Quillon Smithing"
+
+    def it_drops_slash_dates_and_a_lone_date_that_are_the_classs_own():
+        assert class_posts.post_title("Glimmer Glass - 6/5/26", [D(2026, 6, 5)]) == "Glimmer Glass"
         assert class_posts.post_title("Glimmer Wheel: 1-9", [D(2031, 1, 9)]) == "Glimmer Wheel"
 
-    def it_keeps_numbers_that_are_not_its_dates():
-        assert (
-            class_posts.post_title("Kids Glimmer Wheel Ages 8-12", [D(2031, 8, 12)]) == "Kids Glimmer Wheel Ages 8-12"
+    def it_keeps_number_pairs_that_are_not_all_its_dates():
+        survivors = [
+            "Kids Wheel Ages 8-12, 13-15",
+            "Youth Clay 6-9 & 10-12",
+            "Glass 5-8 and 9-12",
+            "Kids Glimmer Wheel Ages 8-12",
+            "3D Glimmer Printing 101",
+            "Glimmer Molds 2-Part",
+            "1-8, 1-15",
+        ]
+        for title in survivors:
+            assert class_posts.post_title(title, JAN + [D(2027, 8, 12)]) == title, title
+        # Some of its dates are not enough: every trailing one has to be the class's.
+        assert class_posts.post_title("Glimmer Forge 1-1, 1-8, 1-22", JAN) == "Glimmer Forge 1-1, 1-8, 1-22"
+        assert class_posts.post_title("Blacksmithing 101 with Glen 1-1, 1-8, 1-15", []) == (
+            "Blacksmithing 101 with Glen 1-1, 1-8, 1-15"
         )
-        assert class_posts.post_title("Glimmer Wheel 8-12", [D(2031, 1, 9)]) == "Glimmer Wheel 8-12"
-        assert class_posts.post_title("3D Glimmer Printing 101", []) == "3D Glimmer Printing 101"
-        assert class_posts.post_title("Glimmer Molds 2-Part", []) == "Glimmer Molds 2-Part"
-        assert class_posts.post_title("1-8, 1-15", []) == "1-8, 1-15"
 
     def it_files_the_post_slides_and_caption_under_the_clean_title(bucket):
         day = (timezone.localdate().replace(day=1) + datetime.timedelta(days=70)).replace(day=10)
         offering = _published(day)
-        ClassOffering.objects.filter(pk=offering.pk).update(title="Glimmer Forge 1-1, 1-8, 1-15")
+        ClassOffering.objects.filter(pk=offering.pk).update(title=f"Glimmer Forge {day.month}-{day.day}")
         post = class_posts.class_post(offering.class_record, day.year, day.month)
         assert post is not None and post.title == "Glimmer Forge" and post.slides().title == "Glimmer Forge"
         class_posts.file_class_post(offering.class_record_id, day.year, day.month)
         filed = Submission.objects.get()
-        assert filed.caption.startswith("Glimmer Forge\n") and "1-8" not in filed.caption
+        assert filed.caption.startswith("Glimmer Forge\n") and f"{day.month}-{day.day}" not in filed.caption
         assert [a.original_name for a in filed.assets.order_by("position")] == [
             "glimmer-forge.png",
             "glimmer-forge-2.png",

@@ -18,7 +18,9 @@ def _queue(record_id: int | None) -> None:
 
 
 @receiver(post_save, sender="classes.ClassOffering")
+@receiver(post_delete, sender="classes.ClassOffering")
 def class_run_saved(sender: Any, instance: Any, **kwargs: Any) -> None:
+    """A run saved or deleted: its class's posts, and every open catalog, are redrawn (#1551 for delete)."""
     _queue(instance.class_record_id)
 
 

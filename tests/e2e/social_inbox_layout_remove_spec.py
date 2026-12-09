@@ -96,7 +96,9 @@ def describe_edit_layout_from_the_inbox():
         page.locator(f'[data-social-item="{post.pk}"] [data-social-edit-layout]').click()
         dialog = page.locator("dialog[data-social-dialog]")
         expect(dialog.locator("[data-square-layout]")).to_be_visible()
-        dialog.get_by_role("button", name="Save Layout").click()
-        page.wait_for_url(f"{live_server.url}{reverse('social:inbox')}")
+        # The popup was opened on the Inbox, so the URL already matches: wait for the navigation itself. The
+        # save redraws the slides first, which can take seconds on a slow runner.
+        with page.expect_navigation(url=f"{live_server.url}{reverse('social:inbox')}", timeout=30_000):
+            dialog.get_by_role("button", name="Save Layout").click()
         expect(page.locator(".plt-toast")).to_contain_text("Layout saved.")
         expect(page.locator(f'[data-social-item="{post.pk}"]')).to_be_visible()

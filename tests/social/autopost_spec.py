@@ -680,3 +680,27 @@ def describe_publish_note():
 
     def it_says_a_post_is_going_up():
         assert _post(publish_status=P.PUBLISHING).publish_note == "Posting to Instagram now"
+
+
+def describe_a_post_whose_slides_did_not_draw():
+    """A scheduled catalog whose redraw failed keeps stale slides; the portal never posts them (#1551)."""
+
+    REASON = "Glimmerwick is too long for its line on the catalog cover."
+
+    def it_is_never_published_and_says_why(fake):
+        post = _post(render_error=REASON)
+        assert _run(_at(DAY, 11)) == []
+        fresh = _fresh(post)
+        assert (fresh.status, fresh.publish_status) == (S.SCHEDULED, P.NONE) and fake.calls == []
+        assert fresh.publish_note == "Not posting until its slides redraw" and REASON not in fresh.publish_note
+
+    def it_publishes_once_a_redraw_clears_the_reason(fake):
+        post = _post(render_error=REASON)
+        _run(_at(DAY, 11))
+        Submission.objects.filter(pk=post.pk).update(render_error="")
+        [line] = _run(_at(DAY, 11, 30))
+        assert line.startswith(f"post {post.pk}: published") and _fresh(post).status == S.POSTED
+
+    def it_lets_a_publish_already_under_way_finish(fake):
+        post = _post(render_error=REASON, publish_status=P.PUBLISHING)
+        assert [line.split(": ")[0] for line in _run(_at(DAY, 11))] == [f"post {post.pk}"]

@@ -938,9 +938,17 @@ def describe_post_facts():
         assert side.count("Posted by") == 1
 
     def it_says_why_the_slides_did_not_draw_to_the_team_only(r2):
-        post = make_post(render_error="Glimmerwick is too long for its line on the catalog cover.")
-        _scheduled_member = _plain()
-        assert "data-social-render-error" in signed_in(_manager()).get(_post_url(post)).content.decode()
-        assert "data-social-render-error" in signed_in(_manager()).get(INBOX).content.decode()
-        Submission.objects.filter(pk=post.pk).update(submitted_by=_scheduled_member)
-        assert "too long" not in signed_in(_scheduled_member).get(_post_url(post)).content.decode()
+        reason = "Glimmerwick is too long for its line on the catalog cover."
+        post = _scheduled(render_error=reason)
+        team = signed_in(_manager()).get(_post_url(post)).content.decode()
+        assert "data-social-render-error" in team and reason in team
+        member = signed_in(_plain()).get(_post_url(post))
+        assert member.status_code == 200
+        page = member.content.decode()
+        assert "data-social-render-error" not in page and reason not in page
+        assert "Not posting until its slides redraw" in page
+        calendar = signed_in(_plain()).get(CALENDAR, {"month": post.scheduled_for.strftime("%Y-%m")}).content.decode()
+        assert reason not in calendar
+        waiting = make_post(render_error=reason)
+        inbox = signed_in(_manager()).get(INBOX).content.decode()
+        assert reason in inbox.split(f'data-social-item="{waiting.pk}"')[1].split("</article>")[0]

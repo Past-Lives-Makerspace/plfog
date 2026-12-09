@@ -183,7 +183,7 @@ _DATE = r"\d{1,2}[-/]\d{1,2}(?:[-/]\d{2,4})?"
 _TRAILING_DATES = re.compile(
     rf"(?:\s*[-–:,]\s*|\s+)((?:{_DATE})(?:\s*(?:,|&|and)\s*(?:{_DATE}))*)\s*,?\s*$", re.IGNORECASE
 )
-#: A single "8-12" after "ages" is an age range, never a date.
+#: Numbers right after "ages" are an age range, never dates, even on a day the class meets.
 _AGES = re.compile(r"\bages?\s*$", re.IGNORECASE)
 
 
@@ -191,22 +191,20 @@ def post_title(title: str, days: Iterable[datetime.date]) -> str:
     """The class name without the dates an instructor typed into it (#1551): "Blacksmithing 101 with Glen
     1-1, 1-8, 1-15" posts as "Blacksmithing 101 with Glen", since the slide and caption say the dates already.
 
-    Two or more trailing dates always go. A lone one goes only when it is one of the class's own ``days``,
-    so a name ending in a number pair that is not a date ("Kids Wheel Ages 8-12") keeps it.
+    The trailing numbers go only when every one of them, read as month-day, is one of the class's own
+    ``days`` (its sessions, in Portland time), and they do not follow "ages". Anything else is part of the
+    name and stays: "Kids Wheel Ages 8-12, 13-15", "Youth Clay 6-9 & 10-12".
     """
-    from classes.templatetags.classes_tags import strip_date_suffix
-
-    title = strip_date_suffix(title)
     match = _TRAILING_DATES.search(title)
-    if match is None:
+    if match is None or _AGES.search(title[: match.start()]):
         return title
-    tokens = re.findall(_DATE, match.group(1))
-    head = title[: match.start()]
-    if len(tokens) == 1:
-        month, day = (int(part) for part in re.split(r"[-/]", tokens[0])[:2])
-        if _AGES.search(head) or (month, day) not in {(d.month, d.day) for d in days}:
+    own = {(day.month, day.day) for day in days}
+    for token in re.findall(_DATE, match.group(1)):
+        month, day = (int(part) for part in re.split(r"[-/]", token)[:2])
+        if (month, day) not in own:
             return title
-    return head.rstrip(" -–:,") or title
+    name = title[: match.start()].rstrip(" -–:,")
+    return name if re.search(r"[^\W\d_]", name) else title
 
 
 def price(cents: int) -> str:
@@ -493,6 +491,24 @@ def months_for(record_id: int) -> set[tuple[int, int]]:
 
 
 # -- The monthly catalog ----------------------------------------------------------------------------
+
+
+def open_catalog_months() -> set[tuple[int, int]]:
+    """Every month from this one on whose catalog is filed and not yet posted or declined.
+
+    A refresh redraws them all (#1551), because which classes a month holds can change without any post of
+    the class naming that month: a run deleted, or moved to another month. Redrawing is also what clears a
+    catalog's ``render_error`` once the name that caused it is gone. There are only a few of them.
+    """
+    from social.models import Submission
+
+    first = timezone.localdate().replace(day=1)
+    months = (
+        Submission.objects.filter(plan_kind=Submission.PlanKind.CATALOG, plan_month__gte=first)
+        .exclude(status__in=(Submission.Status.POSTED, Submission.Status.DECLINED))
+        .values_list("plan_month", flat=True)
+    )
+    return {(month.year, month.month) for month in months if month is not None}
 
 
 def guild_label(offering: object) -> str:
