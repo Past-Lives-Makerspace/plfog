@@ -147,7 +147,13 @@ def describe_the_ticket_body():
 
         ticket = _ticket_body(party, party.listing_schedule(), 40)["ticket_class"]
 
-        assert ticket == {"name": "Ticket", "quantity_total": 40, "sales_end": "2026-12-05T01:00:00Z", "free": True}
+        assert ticket == {
+            "name": "Ticket",
+            "quantity_total": 40,
+            "hidden": False,
+            "sales_end": "2026-12-05T01:00:00Z",
+            "free": True,
+        }
 
     @pytest.mark.parametrize(
         ("payer", "included"),
@@ -178,7 +184,11 @@ def describe_a_source_with_a_fixed_capacity():
         assert push_ticket_quantity(party) is True
 
         assert eventbrite.names() == ["update_ticket_class"]
-        assert eventbrite.args("update_ticket_class") == ("ev-9", "tc-9", {"ticket_class": {"quantity_total": 120}})
+        assert eventbrite.args("update_ticket_class") == (
+            "ev-9",
+            "tc-9",
+            {"ticket_class": {"quantity_total": 120, "hidden": False}},
+        )
 
 
 def describe_an_empty_faq():

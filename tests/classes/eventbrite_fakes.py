@@ -14,6 +14,18 @@ from classes.models import ClassOffering
 from core.integrations.eventbrite import EventbriteError
 
 
+def _refuse_zero_quantity(event_id: str, ticket_class_id: str, body: dict[str, Any]) -> None:
+    """Eventbrite refuses a paid ticket whose ``quantity_total`` is 0 as if none were given (400
+    NO_QUANTITY_TOTAL), so the fake does too: a full class that Eventbrite sold nothing of sent 0
+    and failed every sync from 2026-11-25 while the listing stayed on sale."""
+    if body.get("ticket_class", {}).get("quantity_total", None) == 0:
+        raise EventbriteError(
+            f"POST /events/{event_id}/ticket_classes/{ticket_class_id}/: 400 "
+            '{"error":"NO_QUANTITY_TOTAL","error_description":"Non-donation and non-tiered ticket classes '
+            'require a quantity_total.","status_code":400}'
+        )
+
+
 class FakeEventbrite:
     """Records every call; ``fail`` maps a method name to the error it raises."""
 
@@ -55,6 +67,7 @@ class FakeEventbrite:
 
     def update_ticket_class(self, event_id: str, ticket_class_id: str, body: dict[str, Any]) -> dict[str, Any]:
         self._record("update_ticket_class", event_id, ticket_class_id, body)
+        _refuse_zero_quantity(event_id, ticket_class_id, body)
         return {"id": ticket_class_id}
 
     def update_event(self, event_id: str, body: dict[str, Any]) -> dict[str, Any]:

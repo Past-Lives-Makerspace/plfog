@@ -69,6 +69,34 @@ def describe_a_booking_on_this_site():
 
         assert _pushed_quantities(eventbrite) == [3]
 
+    def it_hides_the_ticket_when_the_last_seat_goes_and_eventbrite_sold_none(
+        eventbrite: FakeEventbrite, django_capture_on_commit_callbacks: OnCommit
+    ):
+        """Eventbrite refuses a quantity of 0, so a full class it sold nothing of is hidden instead
+        (Hand Embroidery, 2026-12-12: every sync failed and the listing stayed on sale)."""
+        offering = listed_class(capacity=1)
+        eventbrite.quantity_sold = 0
+
+        with django_capture_on_commit_callbacks(execute=True):
+            RegistrationFactory(class_offering=offering, status=Status.CONFIRMED)
+
+        bodies = [args[2]["ticket_class"] for name, args in eventbrite.calls if name == "update_ticket_class"]
+        assert bodies == [{"quantity_total": 1, "hidden": True}]
+        offering.refresh_from_db()
+        assert offering.eventbrite_sync_state != State.FAILED
+
+    def it_shows_the_ticket_again_when_a_seat_opens(
+        eventbrite: FakeEventbrite, django_capture_on_commit_callbacks: OnCommit
+    ):
+        offering = listed_class(capacity=2)
+        eventbrite.quantity_sold = 0
+
+        with django_capture_on_commit_callbacks(execute=True):
+            RegistrationFactory(class_offering=offering, status=Status.CONFIRMED)
+
+        bodies = [args[2]["ticket_class"] for name, args in eventbrite.calls if name == "update_ticket_class"]
+        assert bodies == [{"quantity_total": 1, "hidden": False}]
+
     def it_pushes_nothing_for_a_waitlist_signup(
         eventbrite: FakeEventbrite, django_capture_on_commit_callbacks: OnCommit
     ):

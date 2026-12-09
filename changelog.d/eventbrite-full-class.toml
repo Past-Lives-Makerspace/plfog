@@ -1,0 +1,10 @@
+bump = "patch"
+date = "2026-12-09"
+audience = ["instructors", "admins"]
+feature = "classes.teach"
+guidance = "none"
+title = "A full class stops selling on Eventbrite"
+changes = [
+  "When a class fills up before anyone buys it on Eventbrite, its Eventbrite ticket is now hidden so nobody can buy a seat that is gone. It shows again if a seat opens.",
+  "Before this, Eventbrite refused the update and the class stayed on sale there.",
+]
