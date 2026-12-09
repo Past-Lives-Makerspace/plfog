@@ -6,7 +6,9 @@ does, the extra words someone might type for it, the text of its steps and the U
 ``?show=<target>`` when the feature names a control, so the arrival rings it (:func:`ring_payload`).
 Part 2 adds each help key with a ``page`` (:class:`core.help_registry.HelpPage`), under its own
 title and short text and ringing its ``data-help-key`` control, and each Admin Tools card the
-viewer's tools page shows (:func:`hub.views.tools_page`), ringing the card.
+viewer's tools page shows (:func:`hub.views.tools_page`), ringing the card. Part 3 adds each setting an admin
+changes (:mod:`core.settings_search`), for admins alone: it opens the portal page and tab that edits it, or its
+Django admin change page, and the arrival rings the row around its field (:func:`settings_entries`).
 
 Who sees an entry mirrors each page's own gate. The viewer's audience keys come from
 :attr:`core.whats_new.WhatsNew.audiences`, which reads ``request.view_as``, so a View As preview
@@ -27,6 +29,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
+
+from django.apps import apps
 
 from core.guidance import GUIDANCE, Guidance
 from core.help_registry import HELP_KEYS
@@ -147,7 +151,8 @@ def _held(request: HttpRequest) -> frozenset[str]:
 class SearchEntry:
     """One result search can offer: what it is called, where it lives, what it does and where it opens.
 
-    ``target`` is the control the arrival rings, ``""`` for none; the URL already carries it.
+    ``target`` is the control the arrival rings, ``""`` for none; the URL already carries it. ``field`` is a
+    setting's widget id (#1477 part 3): ``guidance.js`` puts ``target`` on the row around it before ringing.
     """
 
     key: str
@@ -158,6 +163,7 @@ class SearchEntry:
     text: str
     url: str
     target: str = ""
+    field: str = ""
 
     @classmethod
     def from_guidance(cls, guidance: Guidance, url: str) -> SearchEntry:
@@ -244,6 +250,54 @@ def tool_entries(request: HttpRequest) -> list[SearchEntry]:
     ]
 
 
+def settings_entries(request: HttpRequest) -> list[SearchEntry]:
+    """Every setting an admin may change, for the admin role alone (a View As preview gets none).
+
+    A portal setting opens its page and tab, which every admin reaches, while that page draws its form; one only the
+    Django admin edits needs the admin site and the model admin's change permission, as its change page does.
+    """
+    from django.contrib import admin
+
+    from core.settings_search import indexed_settings
+
+    if not request.view_as.is_admin:  # type: ignore[attr-defined]
+        return []
+    news = whats_new_for(request)
+    drawn: dict[Callable[[], bool], bool] = {}
+    changes: dict[str, bool] = {}
+    entries = []
+    for setting in indexed_settings():
+        editor = setting.editor
+        if editor is None:
+            label = setting.label.rsplit(".", 1)[0]
+            if label not in changes:
+                model_admin = admin.site._registry[apps.get_model(label)]
+                changes[label] = admin.site.has_permission(request) and model_admin.has_change_permission(request)
+            if not changes[label]:
+                continue
+        elif editor.when is not None:
+            if editor.when not in drawn:
+                drawn[editor.when] = editor.when()
+            if not drawn[editor.when]:
+                continue
+        url = news.guidance_url(setting.guidance)
+        if url:
+            entries.append(
+                SearchEntry(
+                    key=setting.key,
+                    title=setting.title,
+                    where=setting.where,
+                    what=setting.what,
+                    keywords=setting.keywords,
+                    text="",
+                    url=show_url(url, setting.key),
+                    target=setting.key,
+                    field=setting.widget,
+                )
+            )
+    return entries
+
+
 def index_for(request: HttpRequest) -> list[SearchEntry]:
     """Every entry the request's viewer may reach, in registry order; empty for anyone What's New is not for."""
     news = whats_new_for(request)
@@ -269,7 +323,7 @@ def index_for(request: HttpRequest) -> list[SearchEntry]:
         url = news.guidance_url(guidance) if offered(guidance) else ""
         if url:
             entries.append(SearchEntry.from_guidance(guidance, url))
-    return entries + tool_entries(request)
+    return entries + tool_entries(request) + settings_entries(request)
 
 
 def ring_payload(request: HttpRequest, key: str) -> dict[str, str] | None:
@@ -291,5 +345,6 @@ def ring_payload(request: HttpRequest, key: str) -> dict[str, str] | None:
             return {"target": key, "title": entry.title, "body": entry.changes[0]}
     for found in index_for(request):
         if found.target == key:
-            return {"target": key, "title": found.title, "body": found.what}
+            payload = {"target": key, "title": found.title, "body": found.what}
+            return {**payload, "field": found.field} if found.field else payload
     return None

@@ -16,6 +16,7 @@ from django.urls import reverse
 from django.utils import timezone
 from playwright.sync_api import expect
 
+from classes.models import ClassSettings
 from core.help_registry import HELP_KEYS
 from membership.models import Member
 from tests.membership.factories import GuildFactory, GuildMembershipFactory, MembershipPlanFactory
@@ -226,6 +227,42 @@ def describe_arrival():
         control = page.locator('[data-guidance-target="tools.manage-members"]')
         expect(control).to_have_class(re.compile(r"\bdriver-active-element\b"))
         assert reverse("hub_admin_tools") in page.url
+
+    def it_lands_on_a_switchs_portal_page_and_rings_its_row(page, live_server, login_via_code, monkeypatch):
+        # Part 3: a settings switch opens the portal page that edits it, and the row around its field is ringed.
+        monkeypatch.setattr("plfog.version.CHANGELOG", [])
+        _admin(_sign_in(page, live_server, login_via_code, "search-switch@example.com"))
+        page.reload()
+        _search(page, "help page")
+        page.locator('[data-search-result="siteconfiguration.help-page-enabled"]').click()
+        expect(page.locator(POPOVER)).to_be_visible()
+        row = page.locator('[data-guidance-target="siteconfiguration.help-page-enabled"]')
+        expect(row).to_have_class(re.compile(r"\bdriver-active-element\b"))
+        expect(row.locator("#id_help_page_enabled")).to_have_count(1)
+        expect(row).to_be_in_viewport()
+        assert reverse("hub_admin_features") in page.url
+
+    def it_lands_on_a_django_admin_change_page_and_rings_the_field(page, live_server, login_via_code, monkeypatch):
+        # A setting only the Django admin edits opens its change page, ringed by the same highlight.
+        monkeypatch.setattr("plfog.version.CHANGELOG", [])
+        settings = ClassSettings.load()
+        _admin(_sign_in(page, live_server, login_via_code, "search-django-admin@example.com"))
+        page.reload()
+        _search(page, "waitlist claim")
+        page.locator('[data-search-result="classsettings.waitlist-claim-window-hours"]').click()
+        expect(page.locator(POPOVER)).to_be_visible()
+        expect(page.locator(f"{POPOVER} .driver-popover-title")).to_have_text("Waitlist claim window hours")
+        row = page.locator('[data-guidance-target="classsettings.waitlist-claim-window-hours"]')
+        expect(row).to_have_class(re.compile(r"\bdriver-active-element\b"))
+        expect(row.locator("#id_waitlist_claim_window_hours")).to_have_count(1)
+        assert reverse("admin:classes_classsettings_change", args=[settings.pk]) in page.url
+
+
+def _admin(member: Member) -> None:
+    """Make the signed in member an admin, who is a Django superuser as every sign in makes them."""
+    member.fog_role = Member.FogRole.ADMIN
+    member.save(update_fields=["fog_role"])
+    member.sync_user_permissions()
 
 
 #: Records, after every handler has run, whether anything cancelled the last keydown.

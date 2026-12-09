@@ -3,23 +3,29 @@ that forgets its index entry, its keywords or its one line fails here.
 
 Four sources: every feature in ``core.guidance.GUIDANCE``; every help key, which either sits on a page (``page``) or
 is listed in ``NO_PAGE``, held to the templates that stamp it; every ``<h2>`` on the Settings page, each mapped to the
-control its entry rings; and every card in ``hub.views.ADMIN_TOOL_SECTIONS``.
+control its entry rings; and every card in ``hub.views.ADMIN_TOOL_SECTIONS``. Part 3 adds a fifth: every field of
+every settings model (``core.settings_search``), indexed or listed in ``NOT_INDEXED`` with the reason, a switch never
+left out, and each one drawn where its entry opens.
 """
 
 from __future__ import annotations
 
 import re
 from types import SimpleNamespace
+from urllib.parse import parse_qs, urlsplit
 from typing import Any
 
 import pytest
+from django.apps import apps
 from django.contrib.auth.models import User
+from django.db import models
 from django.test import Client, RequestFactory
 from django.urls import reverse
 
 from core.guidance import GUIDANCE, PAGE_NAMES, TAB_NAMES
 from core.help_registry import HELP_KEYS, KEY_PATTERN, NO_PAGE
-from core.search import GATES, SearchEntry, help_pages, index_for, tool_entries
+from core.search import GATES, SearchEntry, help_pages, index_for, settings_entries, tool_entries
+from core.settings_search import EDITORS, MODELS, NOT_INDEXED, NOT_MODELS, candidates, indexed_settings
 from hub.view_as import ViewAs, compute_actual_roles
 from hub.views import ADMIN_TOOL_SECTIONS, ToolsPage
 from plfog.changelog import AUDIENCES
@@ -27,6 +33,7 @@ from tests.hub.help_keys_spec import _referenced_keys
 from classes.factories import ClassOfferingFactory
 from membership.models import AdminCapability, Member
 from tests.membership.factories import GuildFactory, MembershipPlanFactory
+from tests.core.search_settings_spec import _admin, _request, _world
 
 #: Every heading on the Settings page and the control its search entry rings. A new section is a new ``<h2>``, which
 #: fails :func:`it_maps_every_settings_heading_to_an_entry` until it is mapped here to an entry that rings it.
@@ -189,3 +196,77 @@ def describe_every_shown_card_carries_its_target():
         offering.instructors.add(user.member)
         client.force_login(user)
         _assert_each_card_carries_one_target(client)
+
+
+def _labels(*fields: tuple[Any, Any]) -> set[str]:
+    return {f"{model._meta.label}.{field.name}" for model, field in fields}
+
+
+def describe_every_setting():
+    def it_names_every_settings_model():
+        named = {
+            model._meta.label for model in apps.get_models() if re.search(r"(Settings|Configuration)$", model.__name__)
+        }
+        assert named == set(MODELS) | set(NOT_MODELS), named ^ (set(MODELS) | set(NOT_MODELS))
+
+    def it_indexes_every_choice_or_lists_why_not():
+        indexed = {setting.label for setting in indexed_settings()}
+        fields = _labels(*candidates())
+        assert not fields - indexed - set(NOT_INDEXED), f"edited nowhere: {sorted(fields - indexed - set(NOT_INDEXED))}"
+        assert set(NOT_INDEXED) <= fields, f"listed but no such choice: {set(NOT_INDEXED) - fields}"
+        assert not indexed & set(NOT_INDEXED)
+
+    def it_indexes_every_switch():
+        switches = _labels(*[(m, f) for m, f in candidates() if isinstance(f, models.BooleanField)])
+        assert switches and not switches & set(NOT_INDEXED)
+        assert switches <= {setting.label for setting in indexed_settings()}
+
+    def it_gives_each_a_title_a_line_keywords_and_a_key_of_its_own():
+        keys = [setting.key for setting in indexed_settings()]
+        assert len(keys) == len(set(keys))
+        assert not set(keys) & (set(GUIDANCE) | set(HELP_KEYS))
+        for setting in indexed_settings():
+            assert KEY_PATTERN.match(setting.key), setting.key
+            assert setting.title and setting.what and setting.keywords, setting.label
+
+    def it_names_a_known_page_and_tab_for_every_editor():
+        for editor in EDITORS:
+            assert editor.url_name in PAGE_NAMES, editor.form
+            assert all(tab in TAB_NAMES for tab in (editor.query or {}).values()), editor.form
+            assert editor.form_fields(), editor.form
+
+
+def _tab_section(html: str, tab: str) -> str:
+    """The part of a page an Alpine ``tab === '<tab>'`` panel holds, else the whole page (a tab drawn on the server)."""
+    marker = f"x-show=\"tab === '{tab}'\""
+    if marker not in html:
+        return html
+    section = html.split(marker, 1)[1]
+    return section.split('x-show="tab ', 1)[0]
+
+
+@pytest.mark.django_db
+def describe_every_setting_is_drawn_where_it_opens():
+    def it_finds_each_widget_on_its_page_and_tab(client: Client):
+        _world()
+        admin = _admin()
+        client.force_login(admin.user)
+        entries = settings_entries(_request(admin))
+        assert {entry.key for entry in entries} == {setting.key for setting in indexed_settings()}
+        pages: dict[str, str] = {}
+        for entry in entries:
+            parts = urlsplit(entry.url)
+            query = parse_qs(parts.query)
+            assert query.pop("show") == [entry.key]
+            page = parts.path + ("?" + "&".join(f"{name}={value[0]}" for name, value in query.items()) if query else "")
+            if page not in pages:
+                response = client.get(page)
+                assert response.status_code == 200, page
+                pages[page] = response.content.decode()
+            html = _tab_section(pages[page], query["tab"][0]) if "tab" in query else pages[page]
+            marks = (
+                [f'id="{entry.field}"', f'for="{entry.field}"']
+                if entry.field
+                else [f'data-guidance-target="{entry.key}"']
+            )
+            assert any(mark in html for mark in marks), f"{entry.key}: {marks[0]} not on {page}"

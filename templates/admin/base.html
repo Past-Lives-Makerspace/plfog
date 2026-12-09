@@ -5,6 +5,8 @@
 {% block extrahead %}
     {{ block.super }}
     <link rel="stylesheet" href="{% static 'css/components.css' %}">
+    {# A search result for a setting only the Django admin edits (#1477) lands here with ?show=<key>: the hub's ring, its styles only on that arrival. #}
+    {% if guidance_show %}<link rel="stylesheet" href="{% static 'css/guidance.css' %}"><link rel="stylesheet" href="{% static 'css/admin-ring.css' %}">{% endif %}
     {% include "includes/google_analytics.html" %}
     {# Unified theme system — one localStorage key ('theme'), works across hub + admin #}
     <script>
@@ -89,4 +91,11 @@
     </a>
     <script defer src="{% static 'js/alpine.min.js' %}"></script>
     {% include "components/toast.html" %}
+    {# The ring as hub/base.html draws it: the payload guidance.js reads once, Driver's asset URLs, pl_tour.js. No search box here, so no key is taken. #}
+    {% if guidance_show %}
+    {{ guidance_show|json_script:"pl-guidance-show" }}
+    <div id="pl-tour-assets" hidden data-environment="{{ ENVIRONMENT }}" data-driver-css="{% static 'css/driver.css' %}" data-driver-js="{% static 'js/driver.min.js' %}"></div>
+    <script src="{% static 'js/pl_tour.js' %}"></script>
+    <script defer src="{% static 'js/guidance.js' %}"></script>
+    {% endif %}
 {% endblock %}

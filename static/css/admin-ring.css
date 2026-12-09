@@ -1,0 +1,23 @@
+/* The ring on a Django admin page (#1477 part 3): templates/admin/base.html loads this beside guidance.css when a
+   search result lands on a setting there. The admin does not load hub.css, so the tokens the popover and the ring read
+   are set here, scoped to those two elements alone, with hub.css's values (its :root and [data-theme="light"]); the
+   rest of the admin keeps its own colors. */
+.driver-popover.pl-tour,
+.pl-guidance-showing .driver-active-element {
+    --color-tuscan-yellow: #EEB44B;
+    --color-navy: #092E4C;
+    --pl-new-ring: color-mix(in srgb, var(--color-tuscan-yellow) 55%, transparent);
+    --hub-surface: #13151d;
+    --hub-elevated: #20242f;
+    --hub-border: rgba(255, 255, 255, 0.08);
+    --hub-text: #F4EFDD;
+    --hub-text-muted: #8b97a8;
+}
+
+[data-theme="light"] .driver-popover.pl-tour {
+    --hub-surface: #e6e9ee;
+    --hub-elevated: #ffffff;
+    --hub-border: #e2e6ec;
+    --hub-text: #1D1E1E;
+    --hub-text-muted: #5b6675;
+}
