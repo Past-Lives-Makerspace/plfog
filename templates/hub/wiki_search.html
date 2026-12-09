@@ -38,7 +38,8 @@ every row is the one _wiki_card.html with a snippet passed in.
 
 {% if guild_filter %}
 <div class="pl-wp-chiprow" role="navigation" aria-label="Scope">
-    <span class="pl-wp-chip pl-wp-chip--active">{% if guild %}{{ guild.name }}{% elif guild_filter == 'space-wide' %}Space wide{% else %}{{ guild_filter }}{% endif %}
+    {# The scope's name opens its wiki landing (#1531); an unknown slug has none and stays text. #}
+    <span class="pl-wp-chip pl-wp-chip--active">{% if guild %}<a href="{% url 'hub_wiki_guild' guild.slug %}" class="pl-wp-chip__scope">{{ guild.name }}</a>{% elif guild_filter == 'space-wide' %}<a href="{% url 'hub_wiki_guild' 'space-wide' %}" class="pl-wp-chip__scope">Space wide</a>{% else %}{{ guild_filter }}{% endif %}
         <a href="?scope=all{% if q %}&q={{ q|urlencode }}{% endif %}{% if kind_filter %}&kind={{ kind_filter|urlencode }}{% endif %}{% if source_filter %}&source={{ source_filter|urlencode }}{% endif %}{% if stale_filter %}&stale=1{% endif %}" class="pl-wp-chip__clear" aria-label="Search everything instead">&#10005;</a>
     </span>
 </div>

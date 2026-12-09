@@ -9941,10 +9941,7 @@ p.pl-qr-discount__note[data-qr-discount-empty] {
     margin-bottom: 0.75rem;
 }
 .pl-wp-home__seeall { font-size: 0.85rem; }
-.pl-wp-home__headlinks { display: flex; align-items: center; gap: 1rem; }
-.pl-wp-home__empty { margin: 0 0 1rem; }
 .pl-wp-section__title { margin-top: 0; margin-bottom: 0.5rem; }
-.pl-wp-machinegrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); gap: 0.75rem; }
 /* Pages Waiting For You: dashed rows, the house shape for "empty, and yours to fill". */
 .pl-wp-waiting__intro { margin: 0 0 0.75rem; font-size: 0.9rem; }
 .pl-wp-waiting__list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.5rem; }
@@ -10543,7 +10540,7 @@ p.pl-qr-discount__note[data-qr-discount-empty] {
     margin-bottom: 0.5rem;
 }
 .pl-wp-mod__tabs { margin-bottom: 1.5rem; }
-.pl-wp-mod__homelink { margin: 0 0 1rem; }
+.pl-wp-mod__homelink { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0 0 1rem; }
 .pl-wp-mod__explainer { margin: -0.75rem 0 1.5rem; }
 
 /* Written empty state. Never a blank region. */
@@ -10815,6 +10812,63 @@ p.pl-qr-discount__note[data-qr-discount-empty] {
     .pl-wp-guildhead__logo { width: 40px; height: 40px; }
     .pl-wp-guildhead__actions { width: 100%; }
     .pl-wp-guildhead__actions .pl-btn { flex: 1; justify-content: center; }
+}
+
+/* ── Member wiki: the home's collection of guild wikis (#1531 part 2) ──────────────────
+   Namespace: pl-wp-guildcard__*, pl-wp-guildgrid, pl-wp-quietguilds__*, pl-wp-recent__*. A guild
+   card is a guild, not a page, so it is not the page card (.pl-wp-card). Space wide spans the
+   grid; an empty card of the member's own is dashed; guilds nobody has written for are one quiet
+   row of chips under the grid; Recently Updated sits in the aside as compact rows. Tokens only. */
+.pl-wp-home__note { font-size: 0.85rem; }
+.pl-wp-guildgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); gap: 1rem; }
+.pl-wp-guildcard { display: flex; flex-direction: column; gap: 0.6rem; min-width: 0; min-height: 48px; margin: 0; padding: 1.1rem 1.25rem; color: var(--hub-text); }
+.pl-wp-guildcard--space { grid-column: 1 / -1; }
+.pl-wp-guildcard--empty { border-style: dashed; border-color: var(--hub-border-strong); }
+.pl-wp-guildcard__head { display: flex; align-items: flex-start; gap: 0.75rem; min-width: 0; }
+.pl-wp-guildcard__logo { width: 36px; height: 36px; flex: 0 0 auto; }
+.pl-wp-guildcard__logo--brand { border-radius: 8px; }
+.pl-wp-guildcard__titles { min-width: 0; flex: 1; }
+.pl-wp-guildcard__namerow { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+.pl-wp-guildcard__name { display: inline-block; font-family: Lato, sans-serif; font-weight: 700; font-size: 1.05rem; color: var(--hub-text); line-height: 1.25; }
+.pl-wp-guildcard__name:hover,
+.pl-wp-guildcard:hover .pl-wp-guildcard__name { color: var(--hub-link); }
+.pl-wp-guildcard__meta { margin: 0.15rem 0 0; font-size: 0.82rem; }
+.pl-wp-guildcard__pages { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.35rem; font-size: 0.9rem; }
+.pl-wp-guildcard__pages li { display: flex; justify-content: space-between; gap: 0.75rem; min-width: 0; }
+.pl-wp-guildcard__page { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pl-wp-guildcard__when { flex: 0 0 auto; font-size: 0.8rem; }
+.pl-wp-guildcard--space .pl-wp-guildcard__pages { display: grid; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); gap: 0.35rem 1.5rem; }
+.pl-wp-guildcard__foot { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; margin-top: auto; padding-top: 0.25rem; font-size: 0.85rem; }
+.pl-wp-guildcard__foot > :last-child { white-space: nowrap; }
+.pl-wp-guildcard--empty .pl-wp-guildcard__foot { flex-wrap: wrap; }
+.pl-wp-guildcard__action { white-space: nowrap; }
+.pl-wp-guildcard__empty { margin: 0; font-size: 0.9rem; }
+/* One "2 how-tos" never breaks inside, at its hyphen or its space; the line breaks between items. */
+.pl-wp-guildcard__inside-item { white-space: nowrap; }
+.pl-wp-quietguilds { margin-top: 1.25rem; }
+.pl-wp-quietguilds__title { margin: 0 0 0.5rem; font-size: 0.85rem; }
+.pl-wp-quietguilds__row { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.pl-wp-quietguilds .pl-wp-chip { min-height: 40px; padding: 0.25rem 0.75rem 0.25rem 0.5rem; font-size: 0.85rem; }
+.pl-wp-quietguilds .pl-wp-chip img { width: 20px; height: 20px; }
+.pl-wp-recent { list-style: none; margin: 0; padding: 0; }
+.pl-wp-recent__row { display: flex; flex-direction: column; gap: 0.1rem; padding: 0.55rem 0; border-bottom: 1px solid var(--hub-border); font-size: 0.9rem; }
+.pl-wp-recent__row:last-child { border-bottom: none; }
+.pl-wp-recent__title { font-weight: 600; color: var(--hub-text); }
+.pl-wp-recent__title:hover { color: var(--hub-link); }
+.pl-wp-recent__meta { font-size: 0.8rem; }
+/* The search page's scope chip names its guild as a link into that guild's landing. */
+.pl-wp-chip__scope { color: inherit; }
+.pl-wp-chip__scope:hover { color: var(--hub-link); }
+@media (max-width: 640px) {
+    .pl-wp-guildgrid { grid-template-columns: 1fr; }
+    .pl-wp-guildcard--space .pl-wp-guildcard__pages { grid-template-columns: 1fr; }
+    /* A thumb taps these: each gets a real 44px target. */
+    .pl-wp-quietguilds .pl-wp-chip,
+    .pl-wp-guildcard__action,
+    a.pl-wp-guildcard__name,
+    .pl-wp-recent__title,
+    .pl-wp-chip__scope { display: inline-flex; align-items: center; min-height: 44px; }
+    .pl-wp-guildcard__foot { flex-wrap: wrap; }
 }
 
 /* Reviewer reassurance line above the class review decision radios. */

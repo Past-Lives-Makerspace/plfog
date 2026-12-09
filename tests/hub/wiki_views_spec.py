@@ -93,7 +93,14 @@ def _preview_as(client: Client, role: str) -> None:
 # its one insert, the same for any number of rows. 32 since SiteConfiguration is read once per request (#1436).
 # 34: the My Tab credit pill (#1490 part 3) and the Piece sales switch (#1484) each read once on every hub page.
 # 35: Upload A File's scope list (#1532), the member's joined guilds, read once for the modal.
-_HOME_QUERY_BUDGET = 35
+# 26 with the home as a collection of guild wikis (#1531 part 2). Gone: Your Guilds, Recently
+# Updated and Machines, three each (the rows plus their facts and attachments prefetches), the
+# scope chip row's guild list and the empty state's exists(), one each: 11. New: the cards' two
+# reads, the visible pages (only the fields a card names, the guild joined) grouped in Python and
+# the guilds (sidebar_guilds). A third, the attachments of the files the cards name, runs only
+# when a card names a file and once for all of them (tests/hub/wiki_home_guilds_spec.py holds it
+# flat). Recently Updated now comes off the same page read. 35 - 11 + 2.
+_HOME_QUERY_BUDGET = 26
 
 
 def describe_the_feature_switch():
@@ -147,69 +154,31 @@ def describe_the_sidebar():
 
 
 def describe_wiki_home():
-    def it_shows_the_empty_state_before_anybody_writes(client: Client):
+    # The home's guild collection (#1531 part 2) has its own file, tests/hub/wiki_home_guilds_spec.py.
+    def it_shows_the_space_wide_card_before_anybody_writes(client: Client):
         _login(client, "home_empty")
         response = client.get(reverse("hub_wiki_home"))
         assert response.status_code == 200
-        assert b"Nothing here yet. Start with the machine you know best." in response.content
+        assert b"pl-wp-guildcard--space" in response.content
+        assert b"No pages yet" in response.content
 
     def it_lists_recently_updated_pages(client: Client):
         _login(client, "home_recent")
         WikiPageFactory(title="Finishing Walnut")
         response = client.get(reverse("hub_wiki_home"))
         assert b"Recently Updated" in response.content
-        assert b"Finishing Walnut" in response.content
+        assert b'class="pl-wp-recent__title">Finishing Walnut</a>' in response.content
 
-    def it_lists_the_members_own_guild_pages(client: Client):
-        user = _login(client, "home_guild")
+    def it_no_longer_carries_the_filter_chips_the_your_guilds_card_or_the_machines_grid(client: Client):
+        user = _login(client, "home_removed")
         guild = GuildFactory(name="Woodworking")
         GuildMembershipFactory(guild=guild, member=user.member)
-        WikiPageFactory(title="Guild Only Page", guild=guild)
-        response = client.get(reverse("hub_wiki_home"))
-        assert b'pl-wp-section__title">Your Guilds' in response.content
-        assert b"Guild Only Page" in response.content
-
-    def it_hides_the_your_guilds_section_for_a_member_in_no_guild(client: Client):
-        _login(client, "home_noguild")
-        WikiPageFactory(title="Anything")
-        response = client.get(reverse("hub_wiki_home"))
-        # The sidebar has its own guild list, so assert on the wiki section heading itself.
-        assert b'pl-wp-section__title">Your Guilds' not in response.content
-
-    def it_lists_machines_in_their_own_section(client: Client):
-        _login(client, "home_machines")
-        WikiPageFactory(title="Table Saw", kind=WikiPage.Kind.MACHINE)
-        response = client.get(reverse("hub_wiki_home"))
-        assert b"Machines" in response.content
-
-    def it_shows_the_empty_filter_state(client: Client):
-        _login(client, "home_filtered")
-        WikiPageFactory(title="Some Page", kind=WikiPage.Kind.HOWTO)
-        response = client.get(reverse("hub_wiki_home"), {"kind": "material"})
-        assert b"Nothing matches those filters." in response.content
-
-    def it_ignores_an_unknown_kind_rather_than_erroring(client: Client):
-        _login(client, "home_badkind")
-        WikiPageFactory(title="Some Page")
-        response = client.get(reverse("hub_wiki_home"), {"kind": "bogus"})
-        assert response.status_code == 200
-        assert b"Some Page" in response.content
-
-    def it_narrows_to_space_wide_pages(client: Client):
-        _login(client, "home_spacewide")
-        guild = GuildFactory(name="Print")
-        WikiPageFactory(title="Guild Scoped", guild=guild)
-        WikiPageFactory(title="Everyone Page", guild=None)
-        response = client.get(reverse("hub_wiki_home"), {"guild": "space-wide"})
-        assert b"Everyone Page" in response.content
-        assert b"Guild Scoped" not in response.content
-
-    def it_treats_an_unknown_guild_slug_as_matching_nothing(client: Client):
-        _login(client, "home_badguild")
-        WikiPageFactory(title="Some Page")
-        response = client.get(reverse("hub_wiki_home"), {"guild": "no-such-guild"})
-        assert response.status_code == 200
-        assert b"Nothing matches those filters." in response.content
+        WikiPageFactory(title="Table Saw", guild=guild, kind=WikiPage.Kind.MACHINE)
+        html = client.get(reverse("hub_wiki_home")).content.decode()
+        assert 'aria-label="Filter by scope"' not in html
+        assert 'aria-label="Filter by kind"' not in html
+        assert 'pl-wp-section__title">Your Guilds' not in html
+        assert 'pl-wp-section__title">Machines' not in html
 
     def describe_the_old_wiki_card():
         def it_is_gone_for_good(client: Client, _wiki_on, settings):
@@ -761,11 +730,11 @@ def describe_the_review_round_fixes():
             guild = GuildFactory(name="Woodworking")
             GuildMembershipFactory(guild=guild, member=user.member)
             WikiPageFactory(title="One", guild=guild, kind=WikiPage.Kind.MACHINE)
-            baseline = len(client.get(reverse("hub_wiki_home")).context["recent_pages"])
+            baseline = len(client.get(reverse("hub_wiki_home")).context["wiki_recent_rows"])
             assert baseline == 1
             with django_assert_num_queries(_HOME_QUERY_BUDGET):
                 response = client.get(reverse("hub_wiki_home"))
-            assert len(response.context["recent_pages"]) == 1
+            assert len(response.context["wiki_recent_rows"]) == 1
             for index in range(12):
                 WikiPageFactory(
                     title=f"Row {index}",
@@ -776,7 +745,7 @@ def describe_the_review_round_fixes():
             with django_assert_num_queries(_HOME_QUERY_BUDGET):
                 response = client.get(reverse("hub_wiki_home"))
             assert response.status_code == 200
-            assert len(response.context["recent_pages"]) > baseline
+            assert len(response.context["wiki_recent_rows"]) > baseline
 
     def describe_the_search_count_line():
         def it_reports_the_real_help_total_past_the_page_cap(client: Client):
