@@ -14,7 +14,66 @@ lazily to keep ``core`` import-clean.
 from __future__ import annotations
 
 import re
-from typing import TypedDict
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, NotRequired, TypedDict
+
+from core.guidance import _a_listed_class, _a_taught_class, _guild_slug, _staffed_guild_pk
+
+if TYPE_CHECKING:
+    from membership.models import Member
+
+
+@dataclass(frozen=True)
+class HelpPage:
+    """The page a help key's control sits on, so top bar search (#1477) lists it and rings it on arrival.
+
+    ``url_name``, ``url_kwargs`` and ``query`` (a tab) place it as :class:`core.guidance.Guidance`
+    places a feature, and ``audiences`` and ``requires`` (a :data:`core.search.GATES` key) decide
+    who is offered it, as a feature's do; nothing defaults open. ``keywords`` are the other words
+    someone might type for it. Search shows the key's own title and short text.
+    """
+
+    url_name: str
+    audiences: tuple[str, ...]
+    keywords: tuple[str, ...]
+    query: dict[str, str] | None = None
+    url_kwargs: Callable[[Member], dict[str, Any]] | None = None
+    requires: str = ""
+
+
+def _on(url_name: str, *keywords: str, audiences: tuple[str, ...] = ("members",), **place: Any) -> HelpPage:
+    """A page every member may open unless ``audiences`` says otherwise."""
+    return HelpPage(url_name=url_name, audiences=audiences, keywords=keywords, **place)
+
+
+def _guild(tab: str | None, *keywords: str) -> HelpPage:
+    """A tab (or the overview) of the viewer's guild page."""
+    return _on("hub_guild_detail", *keywords, url_kwargs=_guild_slug, query={"tab": tab} if tab else None)
+
+
+def _guild_settings(tab: str | None, *keywords: str, url_name: str = "hub_guild_edit") -> HelpPage:
+    """A tab of the settings of a guild the viewer runs."""
+    return _on(
+        url_name,
+        *keywords,
+        audiences=("guild-staff",),
+        url_kwargs=_staffed_guild_pk,
+        query={"tab": tab} if tab else None,
+    )
+
+
+def _settings(tab: str, *keywords: str) -> HelpPage:
+    """A tab of the viewer's own Settings."""
+    return _on("hub_user_settings", *keywords, query={"tab": tab})
+
+
+def _teaching(url_name: str, *keywords: str, **place: Any) -> HelpPage:
+    """A teaching portal page, for instructors."""
+    return _on(url_name, *keywords, audiences=("instructors",), **place)
+
+
+_SENDERS = ("admins", "guild-staff", "instructors")  # who Email Members is for, as admin.email-members has it
 
 
 class HelpKeyEntry(TypedDict):
@@ -25,6 +84,7 @@ class HelpKeyEntry(TypedDict):
     article_slug: str | None  # WikiArticle.slug the key deep-links into; None = annotation-only key
     anchor: str | None  # heading id inside that article ([a-z0-9-]+; convention: key with "." -> "-");
     #   None when article_slug is None
+    page: NotRequired[HelpPage]  # where its control sits, for search (#1477); a key in NO_PAGE has none
 
 
 HELP_KEYS: dict[str, HelpKeyEntry] = {
@@ -35,6 +95,7 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         ),
         "article_slug": "guild-voting",
         "anchor": "voting-rank-guilds",
+        "page": _on("hub_guild_voting", "vote", "ballot", "funding", "rank", "top 3"),
     },
     "orientation.book-slot": {
         "title": "Book an orientation",
@@ -44,6 +105,7 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         ),
         "article_slug": "getting-oriented",
         "anchor": "orientation-book-slot",
+        "page": _guild("orientations", "training", "sign off", "checkout", "book", "certification"),
     },
     "teach.create-class": {
         "title": "Create a class",
@@ -53,6 +115,7 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         ),
         "article_slug": "become-an-instructor",
         "anchor": "teach-create-class",
+        "page": _teaching("classes:teach_overview", "new class", "draft", "host", "class builder"),
     },
     "teach.become-instructor": {
         "title": "Host a class",
@@ -62,6 +125,7 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         ),
         "article_slug": "become-an-instructor",
         "anchor": "teach-become-instructor",
+        "page": _on("classes:teach_why", "teach", "instructor", "host a class", "apply"),
     },
     "guild.manage-staff": {
         "title": "Manage guild staff",
@@ -71,6 +135,7 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         ),
         "article_slug": "guild-staff-roles",
         "anchor": "guild-manage-staff",
+        "page": _guild_settings("staff", "co-lead", "officers", "orientor", "treasurer", "secretary"),
     },
     "calendar.subscribe": {
         "title": "Subscribe to the calendar",
@@ -80,6 +145,7 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         ),
         "article_slug": "community-calendar",
         "anchor": "calendar-subscribe",
+        "page": _on("hub_community_calendar", "ical", "ics", "google calendar", "apple calendar", "sync", "feed"),
     },
     "directory.search-filter": {
         "title": "Search the directory",
@@ -89,6 +155,7 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         ),
         "article_slug": "member-directory",
         "anchor": "directory-search-filter",
+        "page": _on("hub_member_directory", "find a member", "people", "skills", "who knows", "look up"),
     },
     "home.dashboard": {
         "title": "Your home dashboard",
@@ -106,6 +173,7 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         ),
         "article_slug": "guilds-and-guild-pages",
         "anchor": "guild-join-leave",
+        "page": _guild(None, "follow", "join", "leave", "unfollow", "guild role"),
     },
     "orientation.request-custom-time": {
         "title": "Request a custom time",
@@ -115,6 +183,7 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         ),
         "article_slug": "getting-oriented",
         "anchor": "orientation-request-custom-time",
+        "page": _guild("orientations", "propose a time", "custom time", "different time", "training"),
     },
     "orientation.cancel-booking": {
         "title": "Cancel your orientation",
@@ -124,6 +193,7 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         ),
         "article_slug": "getting-oriented",
         "anchor": "orientation-cancel-booking",
+        "page": _guild("orientations", "cancel", "reschedule", "unbook", "training"),
     },
     "orientation.pick-a-time": {
         "title": "Pick a time",
@@ -133,6 +203,7 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         ),
         "article_slug": "getting-oriented",
         "anchor": "orientation-pick-a-time",
+        "page": _guild("orientations", "time slot", "book", "available times", "training"),
     },
     "voting.monthly-cycle": {
         "title": "The monthly voting cycle",
@@ -151,6 +222,7 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         ),
         "article_slug": "guild-voting",
         "anchor": "voting-live-standings",
+        "page": _on("hub_guild_voting", "results", "leaderboard", "standings", "votes"),
     },
     "class.register": {
         "title": "Register for a class",
@@ -160,6 +232,14 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         ),
         "article_slug": "taking-a-class",
         "anchor": "class-register",
+        "page": _on(
+            "classes:public_class_detail",
+            "sign up",
+            "enroll",
+            "buy a ticket",
+            "book a class",
+            url_kwargs=_a_listed_class,
+        ),
     },
     "class.join-waitlist": {
         "title": "Join the waitlist",
@@ -186,6 +266,7 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         ),
         "article_slug": "community-calendar",
         "anchor": "calendar-filter",
+        "page": _on("hub_community_calendar", "hide a calendar", "show a calendar", "filter", "toggle"),
     },
     "event.propose": {
         "title": "Propose an event",
@@ -194,6 +275,7 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         ),
         "article_slug": "propose-an-event",
         "anchor": "event-propose",
+        "page": _on("hub_community_calendar", "suggest an event", "host an event", "add an event", "submit an event"),
     },
     "announcement.propose": {
         "title": "Suggest an announcement",
@@ -212,6 +294,7 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         ),
         "article_slug": "member-directory",
         "anchor": "directory-visibility",
+        "page": _on("hub_member_directory", "privacy", "profile card", "hide me", "listed"),
     },
     "teach.submit-for-review": {
         "title": "Submit a class for review",
@@ -221,6 +304,7 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         ),
         "article_slug": "become-an-instructor",
         "anchor": "teach-submit-for-review",
+        "page": _teaching("classes:teach_class_create", "submit", "review", "publish", "approval"),
     },
     "teach.email-students": {
         "title": "Email your students",
@@ -248,6 +332,7 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         ),
         "article_slug": "members-and-invites",
         "anchor": "admin-invite-member",
+        "page": _on("hub_admin_members", "invite", "add a member", "new account", "onboard", audiences=("admins",)),
     },
     "admin.email-aliases": {
         "title": "Manage sign-in emails",
@@ -266,6 +351,9 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         ),
         "article_slug": "reviewing-classes-admin",
         "anchor": "admin-review-queue",
+        "page": _on(
+            "classes:admin_overview", "approve classes", "pending classes", "review", "queue", audiences=("admins",)
+        ),
     },
     "admin.refund-registration": {
         "title": "Mark a registration refunded",
@@ -311,6 +399,7 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         ),
         "article_slug": "your-guild-page",
         "anchor": "guild-edit-page",
+        "page": _guild_settings(None, "about", "description", "guild name", "edit guild"),
     },
     "guild.photo-gallery": {
         "title": "Guild photo gallery",
@@ -320,6 +409,7 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         ),
         "article_slug": "your-guild-page",
         "anchor": "guild-photo-gallery",
+        "page": _guild_settings("images", "photos", "pictures", "gallery", "upload"),
     },
     "guild.staff-authority": {
         "title": "Staff share full authority",
@@ -365,6 +455,15 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         ),
         "article_slug": "running-orientations",
         "anchor": "orientation-dashboard",
+        "page": _on(
+            "hub_orientations",
+            "bookings",
+            "who booked",
+            "attendance",
+            "training",
+            audiences=("guild-staff", "equipment-managers"),
+            query={"view": "bookings"},
+        ),
     },
     "announcements.compose": {
         "title": "Email Members",
@@ -374,6 +473,7 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         ),
         "article_slug": "guild-announcements",
         "anchor": "announcements-compose",
+        "page": _on("hub_compose", "email", "newsletter", "message members", "send", audiences=_SENDERS),
     },
     "announcements.new": {
         "title": "Start a new email",
@@ -382,6 +482,7 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         ),
         "article_slug": "announcement-composer",
         "anchor": "composer-drafts",
+        "page": _on("hub_announcements", "new email", "compose", "write", "announcement", audiences=_SENDERS),
     },
     "guild.events": {
         "title": "Guild events",
@@ -391,6 +492,7 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         ),
         "article_slug": "guild-events-hours-notes",
         "anchor": "guild-events",
+        "page": _guild_settings("events", "guild event", "calendar", "add an event", "meetup"),
     },
     "guild.studio-hours": {
         "title": "Studio hours",
@@ -400,6 +502,7 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         ),
         "article_slug": "guild-events-hours-notes",
         "anchor": "guild-studio-hours",
+        "page": _guild_settings("studio_hours", "open hours", "open studio", "schedule", "hours"),
     },
     "guild.meeting-notes": {
         "title": "Meeting notes",
@@ -409,6 +512,7 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         ),
         "article_slug": "guild-events-hours-notes",
         "anchor": "guild-meeting-notes",
+        "page": _guild_settings("meeting_notes", "minutes", "notes", "meeting", "agenda"),
     },
     "guild.approve-classes": {
         "title": "Approve guild classes",
@@ -418,6 +522,7 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         ),
         "article_slug": "approving-classes",
         "anchor": "guild-approve-classes",
+        "page": _guild_settings(None, "review classes", "approve", "pending classes", "class review"),
     },
     # ── Annotation-only keys (Spec B / Info View §6.8) ──────────────────────
     # Stamped as data-help-key targets before their article sections exist;
@@ -430,6 +535,7 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         ),
         "article_slug": None,
         "anchor": None,
+        "page": _on("hub_guild_voting", "past results", "history", "previous months", "funding results"),
     },
     "guild.staff-roster": {
         "title": "Who runs this guild",
@@ -438,6 +544,7 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         ),
         "article_slug": None,
         "anchor": None,
+        "page": _guild(None, "leads", "officers", "who runs", "staff", "contacts"),
     },
     "guild.faq": {
         "title": "Guild FAQ",
@@ -447,6 +554,7 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         ),
         "article_slug": None,
         "anchor": None,
+        "page": _guild(None, "questions", "faq", "rules", "help"),
     },
     "guild.manage-faq": {
         "title": "Edit the FAQ",
@@ -456,6 +564,7 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         ),
         "article_slug": None,
         "anchor": None,
+        "page": _guild_settings("content", "faq", "questions", "answers", "edit faq"),
     },
     "guild.manage-links": {
         "title": "Edit guild links",
@@ -464,6 +573,7 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         ),
         "article_slug": None,
         "anchor": None,
+        "page": _guild_settings("links", "links", "website", "social", "urls"),
     },
     "guild.contact-emails": {
         "title": "Custom mailing-list addresses",
@@ -473,6 +583,7 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         ),
         "article_slug": None,
         "anchor": None,
+        "page": _guild_settings("announcements", "mailing list address", "email alias", "contact email", "reply to"),
     },
     "teach.review-pipeline": {
         "title": "Needs your attention",
@@ -482,6 +593,7 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         ),
         "article_slug": None,
         "anchor": None,
+        "page": _teaching("classes:teach_overview", "needs attention", "review status", "pending", "feedback"),
     },
     "teach.class-messages": {
         "title": "Messages",
@@ -491,6 +603,14 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         ),
         "article_slug": "become-an-instructor",
         "anchor": "teach-class-messages",
+        "page": _teaching(
+            "classes:teach_class_detail",
+            "messages",
+            "comments",
+            "reviewer notes",
+            "conversation",
+            url_kwargs=_a_taught_class,
+        ),
     },
     "teach.money-split": {
         "title": "Where the money goes",
@@ -499,6 +619,7 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         ),
         "article_slug": None,
         "anchor": None,
+        "page": _on("classes:teach_why", "pay", "earnings", "revenue split", "how much", "money"),
     },
     "teach.waitlists": {
         "title": "Class waitlists",
@@ -508,6 +629,7 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         ),
         "article_slug": None,
         "anchor": None,
+        "page": _teaching("classes:teach_overview", "waitlist", "full class", "waiting list", "sold out"),
     },
     "teach.class-schedule": {
         "title": "Dates & sessions",
@@ -516,6 +638,7 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         ),
         "article_slug": None,
         "anchor": None,
+        "page": _teaching("classes:teach_class_create", "dates", "sessions", "times", "schedule"),
     },
     "teach.class-pricing": {
         "title": "Pricing & discounts",
@@ -525,6 +648,7 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         ),
         "article_slug": None,
         "anchor": None,
+        "page": _teaching("classes:teach_class_create", "price", "cost", "discount", "fee", "member price"),
     },
     "settings.profile": {
         "title": "Your member profile",
@@ -534,6 +658,7 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         ),
         "article_slug": None,
         "anchor": None,
+        "page": _settings("profile", "bio", "name", "photo", "about me", "pronouns"),
     },
     "settings.contact-methods": {
         "title": "Contact methods",
@@ -542,6 +667,7 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         ),
         "article_slug": None,
         "anchor": None,
+        "page": _settings("profile", "website", "social", "instagram", "links", "contact"),
     },
     "settings.skills": {
         "title": "Your skills",
@@ -550,6 +676,7 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         ),
         "article_slug": None,
         "anchor": None,
+        "page": _settings("profile", "skills", "expertise", "experience", "what I know"),
     },
     "settings.your-guilds": {
         "title": "Your guild updates",
@@ -558,6 +685,7 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         ),
         "article_slug": None,
         "anchor": None,
+        "page": _settings("guilds", "follow a guild", "join a guild", "leave a guild", "guild emails", "guild updates"),
     },
     "settings.email-addresses": {
         "title": "Your sign-in emails",
@@ -567,6 +695,7 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         ),
         "article_slug": None,
         "anchor": None,
+        "page": _settings("account", "email", "sign in email", "login email", "add an email", "primary email"),
     },
     "settings.notifications": {
         "title": "Notification preferences",
@@ -576,6 +705,7 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         ),
         "article_slug": None,
         "anchor": None,
+        "page": _settings("notifications", "unsubscribe", "stop emails", "turn off emails", "alerts", "push"),
     },
     # ── Annotation-only keys (Spec C / guided tours §7) ─────────────────────
     # Stamped as tour step targets per §5.1(c); article_slug=None until their
@@ -588,6 +718,7 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         ),
         "article_slug": None,
         "anchor": None,
+        "page": _on("hub_home", "menu", "navigation", "sidebar"),
     },
     "nav.guilds": {
         "title": "Guilds in the sidebar",
@@ -597,6 +728,7 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         ),
         "article_slug": None,
         "anchor": None,
+        "page": _on("hub_home", "guild list", "my guilds", "menu"),
     },
     "nav.calendar": {
         "title": "Calendar",
@@ -606,12 +738,14 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         ),
         "article_slug": None,
         "anchor": None,
+        "page": _on("hub_home", "events", "calendar", "menu"),
     },
     "nav.help": {
         "title": "The Help page",
         "short_text": ("Short guides to how the makerspace and this app work, plus who to contact and the FAQ."),
         "article_slug": None,
         "anchor": None,
+        "page": _on("hub_home", "help", "support", "guides", "how to"),
     },
     "nav.wiki": {
         "title": "The Wiki",
@@ -621,6 +755,7 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         ),
         "article_slug": None,
         "anchor": None,
+        "page": _on("hub_home", "wiki", "docs", "pages", "menu"),
     },
     "nav.orientations": {
         "title": "Orientations",
@@ -639,6 +774,7 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         ),
         "article_slug": None,
         "anchor": None,
+        "page": _on("hub_home", "knowledge base", "kb", "docs", "manuals"),
     },
     "home.get-started": {
         "title": "Your Get started list",
@@ -648,6 +784,7 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         ),
         "article_slug": None,
         "anchor": None,
+        "page": _on("hub_home", "onboarding", "checklist", "new member", "first steps", "getting started"),
     },
     "guild.edit-tabs": {
         "title": "Guild settings tabs",
@@ -657,6 +794,7 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         ),
         "article_slug": None,
         "anchor": None,
+        "page": _guild_settings(None, "guild settings", "tabs", "sections"),
     },
     "guild.run-orientations": {
         "title": "Orientations tab",
@@ -666,6 +804,7 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         ),
         "article_slug": None,
         "anchor": None,
+        "page": _guild_settings(None, "orientations", "training", "sign off", "run orientations"),
     },
     # The guild staff walkthroughs (#1076): one key per stop that had none.
     "guild.cubbies-settings": {
@@ -673,48 +812,62 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         "short_text": "Turn on the Cubbies tab to show members your shelves and which cubbies are open.",
         "article_slug": None,
         "anchor": None,
+        "page": _guild_settings("cubbies", "cubby", "shelf", "storage", "locker", "rent"),
     },
     "guild.cubbies-manage": {
         "title": "Build shelves and set prices",
         "short_text": "Build your shelves, place each cubby and set what it costs a month.",
         "article_slug": None,
         "anchor": None,
+        "page": _guild_settings("cubbies", "cubby price", "build shelves", "storage rental", "shelves"),
     },
     "guild.reservations-settings": {
         "title": "Reservations tab",
         "short_text": "Show your guild's reservable rooms, spaces and tools on the guild page.",
         "article_slug": None,
         "anchor": None,
+        "page": _guild_settings("reservations", "reserve", "equipment booking", "tool reservation", "booking rules"),
     },
     "guild.reservable-items": {
         "title": "Reservable items",
         "short_text": "Everything members can reserve from your guild. Open an item to set its hours, managers and photos.",
         "article_slug": None,
         "anchor": None,
+        "page": _guild_settings("reservations", "equipment", "tools", "machines", "reservable"),
     },
     "guild.mailing-list": {
         "title": "Your mailing list",
         "short_text": "Members join your list automatically, and you can add custom addresses. Everyone on it gets your guild's emails.",
         "article_slug": None,
         "anchor": None,
+        "page": _guild_settings("announcements", "mailing list", "followers", "subscribers", "email list"),
     },
     "orientation.booking-settings": {
         "title": "Orientation booking",
         "short_text": "Turn booking on, allow custom time requests and set how much notice members must give.",
         "article_slug": None,
         "anchor": None,
+        "page": _guild_settings(
+            None, "booking rules", "custom times", "notice", "training", url_name="hub_guild_orientations"
+        ),
     },
     "orientation.types": {
         "title": "Your orientations",
         "short_text": "Each orientation your guild gives, with its length, seats and price.",
         "article_slug": None,
         "anchor": None,
+        "page": _guild_settings(
+            None, "orientation types", "training", "price", "sign off", url_name="hub_guild_orientations"
+        ),
     },
     "orientation.schedule": {
         "title": "Orientation schedule",
         "short_text": "Who on staff gives orientations and when. Members book from these hours.",
         "article_slug": None,
         "anchor": None,
+        "page": _guild_settings(
+            None, "hours", "times", "schedule", "recurring", "availability", url_name="hub_guild_orientations"
+        ),
     },
     "guild.announcements": {
         "title": "Email Members tab",
@@ -724,12 +877,14 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         ),
         "article_slug": None,
         "anchor": None,
+        "page": _guild_settings("announcements", "email members", "guild email", "newsletter", "announcement"),
     },
     "teach.roster": {
         "title": "Your classes and rosters",
         "short_text": ("Click any class to see who signed up, manage the waitlist, and email your registrants."),
         "article_slug": None,
         "anchor": None,
+        "page": _teaching("classes:teach_overview", "roster", "students", "attendees", "sign ups"),
     },
     # ── Annotation-only keys (auto-navigating guided tours) ─────────────────
     # Tour step targets on the demo path; article_slug=None until a section
@@ -739,12 +894,14 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         "short_text": ("Every class lives here. Filter by guild or date, then open one to see the details."),
         "article_slug": None,
         "anchor": None,
+        "page": _on("classes:public_list", "filter", "category", "search classes", "find a class"),
     },
     "catalog.class-card": {
         "title": "A class card",
         "short_text": "Each card is a class. Click it to read what you will make and to sign up.",
         "article_slug": None,
         "anchor": None,
+        "page": _on("classes:public_list", "class card", "price", "dates", "spots left"),
     },
     "spaces.map": {
         "title": "The spaces map",
@@ -753,12 +910,14 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         ),
         "article_slug": None,
         "anchor": None,
+        "page": _on("hub_spaces", "map", "studios", "floor plan", "where is", "layout"),
     },
     "teach.class-basics": {
         "title": "Title and description",
         "short_text": "Give your class a clear title and describe what members will make and learn.",
         "article_slug": None,
         "anchor": None,
+        "page": _teaching("classes:teach_class_create", "title", "description", "class name", "what you teach"),
     },
     "teach.class-gallery": {
         "title": "Class photos",
@@ -768,18 +927,25 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         ),
         "article_slug": None,
         "anchor": None,
+        "page": _teaching("classes:teach_class_create", "photos", "images", "pictures", "gallery"),
     },
     "teach.roster-table": {
         "title": "Your class roster",
         "short_text": "Everyone who signed up. Open a person's menu to remove them and a seat frees up.",
         "article_slug": None,
         "anchor": None,
+        "page": _teaching(
+            "classes:teach_class_registrations", "roster", "students", "attendees", "export", url_kwargs=_a_taught_class
+        ),
     },
     "teach.roster-waitlist": {
         "title": "The waitlist",
         "short_text": "Promote someone from the waitlist and they take the open seat and get a confirmation.",
         "article_slug": None,
         "anchor": None,
+        "page": _teaching(
+            "classes:teach_class_waitlist", "waitlist", "waiting list", "full class", url_kwargs=_a_taught_class
+        ),
     },
     "guild.welcome-email": {
         "title": "The welcome email",
@@ -788,6 +954,7 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         ),
         "article_slug": None,
         "anchor": None,
+        "page": _guild_settings("welcome_email", "welcome email", "new follower", "greeting", "automatic email"),
     },
     "guild.wishlist": {
         "title": "Your guild wishlist",
@@ -796,24 +963,46 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         ),
         "article_slug": None,
         "anchor": None,
+        "page": _guild_settings(None, "wishlist", "donations", "needs", "supplies"),
     },
     "admin.refunds": {
         "title": "Payments and refunds",
         "short_text": "Every charge is here. Open one to issue a refund; the member gets it back and a receipt.",
         "article_slug": None,
         "anchor": None,
+        "page": _on(
+            "billing_admin_dashboard",
+            "refund",
+            "payments",
+            "charges",
+            "stripe",
+            "money back",
+            audiences=("admins",),
+            query={"tab": "payments"},
+            requires="payments",
+        ),
     },
     "admin.discount-codes": {
         "title": "Discount codes",
         "short_text": "Create discount codes for a class or a promotion, with usage limits and an expiry date, and review the codes instructors request.",
         "article_slug": None,
         "anchor": None,
+        "page": _on("classes:admin_discount_codes", "discount", "promo code", "coupon", "sale", audiences=("admins",)),
     },
     "admin.reconciliation": {
         "title": "Reconciliation",
         "short_text": "Breaks down what each guild, instructor, and orientor is owed so you can reconcile payouts.",
         "article_slug": None,
         "anchor": None,
+        "page": _on(
+            "billing_admin_reports",
+            "reconcile",
+            "payouts",
+            "accounting",
+            "reports",
+            audiences=("admins",),
+            requires="payments",
+        ),
     },
     "teach.class-overview": {
         "title": "Your class home base",
@@ -822,6 +1011,9 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         ),
         "article_slug": None,
         "anchor": None,
+        "page": _teaching(
+            "classes:teach_class_detail", "class page", "home base", "overview", "my class", url_kwargs=_a_taught_class
+        ),
     },
     "teach.class-qr": {
         "title": "Flyer and QR code",
@@ -831,30 +1023,47 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         ),
         "article_slug": None,
         "anchor": None,
+        "page": _teaching(
+            "classes:teach_class_edit", "qr", "flyer", "poster", "print", "share", url_kwargs=_a_taught_class
+        ),
     },
     "guild.thankyou-email": {
         "title": "Orientation thank you email",
         "short_text": "The note that goes out after someone finishes their orientation. Turn it on and make it your own.",
         "article_slug": None,
         "anchor": None,
+        "page": _guild_settings(
+            None, "thank you email", "after orientation", "follow up email", url_name="hub_guild_orientations"
+        ),
     },
     "guild.qr-codes": {
         "title": "Guild flyer and QR",
         "short_text": "Print a flyer or download a QR code that points people at your guild page. Great for the studio wall.",
         "article_slug": None,
         "anchor": None,
+        "page": _guild_settings(None, "qr", "flyer", "poster", "print", "share"),
     },
     "admin.event-review": {
         "title": "Event approvals",
         "short_text": "Member proposed events wait here. Review the details, then approve to publish or send it back with a note.",
         "article_slug": None,
         "anchor": None,
+        "page": _on(
+            "hub_admin_events",
+            "approve events",
+            "pending events",
+            "proposals",
+            "event review",
+            audiences=("admins",),
+            requires="events-approver",
+        ),
     },
     "admin.activity": {
         "title": "Site activity",
         "short_text": "A running feed of what is happening across the site: sign ups, bookings, approvals, and more.",
         "article_slug": None,
         "anchor": None,
+        "page": _on("manage_activity", "activity", "audit log", "history", "changes", audiences=("admins",)),
     },
     "admin.tools-grid": {
         "title": "Your admin tools",
@@ -864,8 +1073,36 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         ),
         "article_slug": None,
         "anchor": None,
+        "page": _on(
+            "hub_admin_tools", "admin", "tools", "staff tools", "management", audiences=("admins", "guild-staff")
+        ),
     },
 }
+
+#: The keys no template stamps on a control (tour steps and articles only), so search has no page to open
+#: for them (#1477). ``tests/core/search_coverage_spec.py`` holds this to the templates: every other key
+#: has a ``page``, so a new key stamped on a page without one fails there.
+NO_PAGE = frozenset(
+    {
+        "admin.email-aliases",
+        "admin.refund-registration",
+        "announcement.propose",
+        "class.join-waitlist",
+        "class.manage-registration",
+        "guild.staff-authority",
+        "home.dashboard",
+        "nav.orientations",
+        "orientation.how-members-book",
+        "orientation.recurring-hours",
+        "orientation.respond-requests",
+        "teach.duplicate-run",
+        "teach.email-students",
+        "voting.monthly-cycle",
+        "voting.send-results",
+        "voting.settings",
+        "voting.take-snapshot",
+    }
+)
 
 # THE key regex — Specs B/C import this instead of restating their own.
 KEY_PATTERN = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*\.[a-z0-9]+(?:-[a-z0-9]+)*$")

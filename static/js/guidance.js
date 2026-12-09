@@ -24,7 +24,9 @@
 // and rings in place. Both hand them to pl_tour.js's one step mode, which does nothing at all
 // when no element carries data-guidance-target="<key>".
 // Top bar search (#1477) opens its results the same way, so the payload may instead be a
-// registered feature naming the key as its target (core.search.ring_payload).
+// registered feature naming the key as its target (core.search.ring_payload). A help key's result
+// rings the control stamped data-help-key="<key>", so the selector takes either attribute; the one
+// key both carry (admin.tools-grid) sits on one element.
 (function () {
   function csrfToken() {
     var meta = document.querySelector('meta[name="csrf-token"]');
@@ -52,7 +54,8 @@
 
   function highlight(key, title, body) {
     if (!window.plTour || !window.plTour.show) return;
-    window.plTour.show({ selector: '[data-guidance-target="' + key + '"]', title: title, body: body });
+    var selector = '[data-guidance-target="' + key + '"], [data-help-key="' + key + '"]';
+    window.plTour.show({ selector: selector, title: title, body: body });
   }
 
   var consumed = ''; // the ?show= key this page's payload named, until the URL has been stripped of it

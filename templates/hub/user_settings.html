@@ -70,7 +70,7 @@
         {% if member.is_instructor %}
         <div class="pl-subtabs" role="tablist" aria-label="Profile sections">
             <button type="button" @click="ptab = 'member'" :class="{ 'vote-tab--active': ptab === 'member' }" class="vote-tab" role="tab">Member</button>
-            <button type="button" @click="ptab = 'instructor'" :class="{ 'vote-tab--active': ptab === 'instructor' }" class="vote-tab" role="tab">Instructor</button>
+            <button type="button" @click="ptab = 'instructor'" :class="{ 'vote-tab--active': ptab === 'instructor' }" class="vote-tab" role="tab" data-guidance-target="account.instructor-profile">Instructor</button>
         </div>
         {% endif %}
         <form method="post" enctype="multipart/form-data" class="hub-form pl-profile-edit" id="profile-form"
@@ -112,7 +112,7 @@
             <div x-show="ptab === 'member'">
 
             {# ── Master directory toggle ── #}
-            <div class="pl-profile-master">
+            <div class="pl-profile-master" data-guidance-target="account.directory">
                 <div class="pl-profile-master__copy">
                     <h2 class="pl-profile-master__title">
                         Member Directory
@@ -167,7 +167,7 @@
             </div>
 
             {# ── Spaces map opt-in (default off; names only ever show to logged-in members) ── #}
-            <div class="pl-profile-master pl-profile-master--map">
+            <div class="pl-profile-master pl-profile-master--map" data-guidance-target="account.spaces-map">
                 <div class="pl-profile-master__copy">
                     <h2 class="pl-profile-master__title">Spaces Map</h2>
                     <p class="pl-profile-master__sub">
@@ -536,7 +536,7 @@
             </div>
 
             {# Open for commissions — saved together with the rest of the profile form #}
-            <div class="pl-profile-section" x-data="{ commissions: {% if profile_form.open_for_commissions.value %}true{% else %}false{% endif %} }">
+            <div class="pl-profile-section" data-guidance-target="account.commissions" x-data="{ commissions: {% if profile_form.open_for_commissions.value %}true{% else %}false{% endif %} }">
                 <h2 class="pl-profile-section__title">Open for Commissions</h2>
                 <div @change="commissions = $event.target.checked">
                     {% include "components/toggle.html" with field=profile_form.open_for_commissions toggle_label="Open for commissions!" toggle_description="Show a badge letting members know you welcome contract work, custom jobs, or consulting." %}
@@ -547,7 +547,7 @@
             </div>
 
             {# Marketing opt-in — private yes/no, never shown on the directory card #}
-            <div class="pl-profile-section">
+            <div class="pl-profile-section" data-guidance-target="account.marketing">
                 <h2 class="pl-profile-section__title">Marketing Opportunities</h2>
                 <p class="hub-text-muted" style="margin-bottom:0.75rem;">
                     Want us to feature your work? Your answer is private — it never appears on your directory card.
@@ -730,7 +730,7 @@
         {% include "hub/partials/_biometric_devices.html" %}
 
         {# --- Danger Zone --- #}
-        <div class="hub-card pl-danger-zone">
+        <div class="hub-card pl-danger-zone" data-guidance-target="account.delete">
             <div class="pl-danger-zone__head">
                 <svg class="pl-danger-zone__icon" width="18" height="18" viewBox="0 0 24 24" fill="none"
                      stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"

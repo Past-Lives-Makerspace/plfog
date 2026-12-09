@@ -32,7 +32,7 @@ from urllib.parse import urlencode, urlsplit
 
 from django.utils import timezone
 
-from core.guidance import GUIDANCE, covers, title_for, url_for
+from core.guidance import GUIDANCE, Guidance, covers, title_for, url_for
 from plfog.changelog import AUDIENCES, SHOT_LEVELS, Shot, shot_key
 
 if TYPE_CHECKING:
@@ -487,21 +487,27 @@ class WhatsNew:
 
         Search (#1477) reads every feature through this, so the index costs one guild lookup.
         """
-        assert self.member is not None
         if feature not in self._urls:
-            guidance = GUIDANCE[feature]
-            resolver = guidance.url_kwargs
-            if resolver is None:
-                self._urls[feature] = guidance.url({})
-            else:
-                if resolver not in self._kwargs:
-                    try:
-                        self._kwargs[resolver] = resolver(self.member)
-                    except ValueError:
-                        self._kwargs[resolver] = None
-                kwargs = self._kwargs[resolver]
-                self._urls[feature] = guidance.url(kwargs) if kwargs is not None else ""
+            self._urls[feature] = self.guidance_url(GUIDANCE[feature])
         return self._urls[feature]
+
+    def guidance_url(self, guidance: Guidance) -> str:
+        """Where ``guidance`` lives for the viewer, or ``""``; its resolver runs once per request.
+
+        Split from :meth:`feature_url` for search's help key pages (#1477), which are shaped as a
+        :class:`Guidance` but are not registered features.
+        """
+        assert self.member is not None
+        resolver = guidance.url_kwargs
+        if resolver is None:
+            return guidance.url({})
+        if resolver not in self._kwargs:
+            try:
+                self._kwargs[resolver] = resolver(self.member)
+            except ValueError:
+                self._kwargs[resolver] = None
+        kwargs = self._kwargs[resolver]
+        return guidance.url(kwargs) if kwargs is not None else ""
 
     def is_unseen(self, entry: Entry) -> bool:
         """Whether the viewer has an unseen entry here: inside the window, not yet looked at, and in their audiences.

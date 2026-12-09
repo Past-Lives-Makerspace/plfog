@@ -1,9 +1,12 @@
 """Search every page, tab and setting from the top bar (#1477): the index one viewer may see.
 
-The index is built from :data:`core.guidance.GUIDANCE`, not kept as a second list: each feature
-is one entry with its title, where it lives, one line of what it does, the extra words someone
-might type for it, the text of its steps and the URL to open, with ``?show=<target>`` when the
-feature names a control, so the arrival rings it (:func:`ring_payload`).
+The index is built from the registries, not kept as a second list: each feature in
+:data:`core.guidance.GUIDANCE` is one entry with its title, where it lives, one line of what it
+does, the extra words someone might type for it, the text of its steps and the URL to open, with
+``?show=<target>`` when the feature names a control, so the arrival rings it (:func:`ring_payload`).
+Part 2 adds each help key with a ``page`` (:class:`core.help_registry.HelpPage`), under its own
+title and short text and ringing its ``data-help-key`` control, and each Admin Tools card the
+viewer's tools page shows (:func:`hub.views.tools_page`), ringing the card.
 
 Who sees an entry mirrors each page's own gate. The viewer's audience keys come from
 :attr:`core.whats_new.WhatsNew.audiences`, which reads ``request.view_as``, so a View As preview
@@ -26,6 +29,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from core.guidance import GUIDANCE, Guidance
+from core.help_registry import HELP_KEYS
 from core.whats_new import can_open, show_url, whats_new_for
 
 if TYPE_CHECKING:
@@ -74,6 +78,14 @@ def _piece_sales(request: HttpRequest) -> bool:
     return has_piece_sales_access(request)
 
 
+def _payee(request: HttpRequest) -> bool:
+    """Settings' Payouts tab's test (``billing.payouts.settings_tab``): a payee while payouts are on."""
+    from billing.payouts import is_payee, payouts_on
+
+    member = whats_new_for(request).member
+    return member is not None and payouts_on() and is_payee(request, member)
+
+
 #: The gates a feature's ``requires`` may name, each the predicate its pages' decorator applies;
 #: imported inside each, so hub and billing load only when a viewer's index is built.
 GATES: dict[str, Callable[[HttpRequest], bool]] = {
@@ -83,7 +95,12 @@ GATES: dict[str, Callable[[HttpRequest], bool]] = {
     "payments": _payments,
     "social-manager": _social_manager,
     "piece-sales": _piece_sales,
+    "payee": _payee,
 }
+
+#: Gates that follow the viewer's own records rather than an authority, so the admin role does not pass them:
+#: an admin who earns nothing has no Payouts tab to open.
+OWN_GATES = frozenset({"payee"})
 
 
 def _held(request: HttpRequest) -> frozenset[str]:
@@ -94,7 +111,10 @@ def _held(request: HttpRequest) -> frozenset[str]:
 
 @dataclass(frozen=True)
 class SearchEntry:
-    """One result search can offer: what it is called, where it lives, what it does and where it opens."""
+    """One result search can offer: what it is called, where it lives, what it does and where it opens.
+
+    ``target`` is the control the arrival rings, ``""`` for none; the URL already carries it.
+    """
 
     key: str
     title: str
@@ -103,10 +123,15 @@ class SearchEntry:
     keywords: tuple[str, ...]
     text: str
     url: str
+    target: str = ""
 
     @classmethod
     def from_guidance(cls, guidance: Guidance, url: str) -> SearchEntry:
-        """The entry for one registered feature, opening ``url`` (already resolved for the viewer)."""
+        """The entry for one feature or help key page, opening ``url`` (already resolved for the viewer).
+
+        A feature whose key is also a help key (Discount Codes) rings that key's control when it names none.
+        """
+        target = guidance.target or (guidance.key if guidance.key in HELP_KEYS else "")
         return cls(
             key=guidance.key,
             title=guidance.title,
@@ -114,7 +139,8 @@ class SearchEntry:
             what=guidance.what,
             keywords=guidance.keywords,
             text=" ".join(guidance.steps),
-            url=show_url(url, guidance.target or ""),
+            url=show_url(url, target),
+            target=target,
         )
 
     def as_json(self) -> dict[str, Any]:
@@ -130,6 +156,60 @@ class SearchEntry:
         }
 
 
+def help_pages() -> list[Guidance]:
+    """Each help key with a page, shaped as a feature so one rule lists both; its own control is its target.
+
+    A key that is also a feature's key is that feature's entry already, so it is not listed twice.
+    """
+    pages = []
+    for key, help_entry in HELP_KEYS.items():
+        if "page" not in help_entry or key in GUIDANCE:
+            continue
+        page = help_entry["page"]
+        pages.append(
+            Guidance(
+                key=key,
+                title=help_entry["title"],
+                url_name=page.url_name,
+                steps=(),
+                audiences=page.audiences,
+                url_kwargs=page.url_kwargs,
+                query=page.query,
+                target=key,
+                keywords=page.keywords,
+                summary=help_entry["short_text"],
+                requires=page.requires,
+            )
+        )
+    return pages
+
+
+def tool_entries(request: HttpRequest) -> list[SearchEntry]:
+    """Every Admin Tools card the viewer's tools page shows, opening that page with the card ringed."""
+    from django.urls import reverse
+
+    from hub.views import tools_page
+
+    page = tools_page(request)
+    if page is None:
+        return []
+    url = reverse("hub_admin_tools")
+    return [
+        SearchEntry(
+            key=card.target,
+            title=card.title,
+            where=f"{page.title} › {page.section_name(section)}",
+            what=card.summary,
+            keywords=card.keywords,
+            text="",
+            url=show_url(url, card.target),
+            target=card.target,
+        )
+        for section, cards in page.sections.items()
+        for card in cards
+    ]
+
+
 def index_for(request: HttpRequest) -> list[SearchEntry]:
     """Every entry the request's viewer may reach, in registry order; empty for anyone What's New is not for."""
     news = whats_new_for(request)
@@ -138,23 +218,24 @@ def index_for(request: HttpRequest) -> list[SearchEntry]:
     view_as = request.view_as  # type: ignore[attr-defined]
     held = _held(request)
     admitted: dict[str, bool] = {}
-    entries = []
-    for guidance in GUIDANCE.values():
-        if view_as.is_admin:
-            pass
-        elif guidance.requires:
+
+    def offered(guidance: Guidance) -> bool:
+        if view_as.is_admin and guidance.requires not in OWN_GATES:
+            return True
+        if guidance.requires:
             if view_as.is_previewing:
-                continue
+                return False
             if guidance.requires not in admitted:
                 admitted[guidance.requires] = GATES[guidance.requires](request)
-            if not admitted[guidance.requires]:
-                continue
-        elif held.isdisjoint(guidance.audiences):
-            continue
-        url = news.feature_url(guidance.key)
+            return admitted[guidance.requires]
+        return not held.isdisjoint(guidance.audiences)
+
+    entries = []
+    for guidance in [*GUIDANCE.values(), *help_pages()]:
+        url = news.guidance_url(guidance) if offered(guidance) else ""
         if url:
             entries.append(SearchEntry.from_guidance(guidance, url))
-    return entries
+    return entries + tool_entries(request)
 
 
 def ring_payload(request: HttpRequest, key: str) -> dict[str, str] | None:
@@ -162,9 +243,9 @@ def ring_payload(request: HttpRequest, key: str) -> dict[str, str] | None:
 
     The newest What's New entry naming ``key`` as its target, when the viewer may open it by
     search's reading of their audiences (an admin may open every entry; a capability holder is not
-    an admin), carries its title and first bullet; else a feature in the viewer's own
-    index (:func:`index_for`) naming ``key`` carries its title and one line. A key for a feature or
-    entry the viewer may not see rings nothing, so ``#pl-guidance-show`` never names it.
+    an admin), carries its title and first bullet; else an entry in the viewer's own index
+    (:func:`index_for`) ringing ``key`` carries its title and one line. A key for anything the
+    viewer may not see rings nothing, so ``#pl-guidance-show`` never names it.
     """
     news = whats_new_for(request)
     if not news.audiences:
@@ -174,8 +255,7 @@ def ring_payload(request: HttpRequest, key: str) -> dict[str, str] | None:
     for entry in news.entries:
         if entry.target == key and (sees_all or can_open(entry, held)):
             return {"target": key, "title": entry.title, "body": entry.changes[0]}
-    reachable = {entry.key for entry in index_for(request)}
-    for guidance in GUIDANCE.values():
-        if guidance.target == key and guidance.key in reachable:
-            return {"target": key, "title": guidance.title, "body": guidance.what}
+    for found in index_for(request):
+        if found.target == key:
+            return {"target": key, "title": found.title, "body": found.what}
     return None
