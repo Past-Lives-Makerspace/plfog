@@ -218,7 +218,7 @@ def apply(result: RefilePlan, *, allow_unlinked: bool = False) -> list[str]:
     Raises:
         RefileRefused: An import with dates ahead is unlinked and ``allow_unlinked`` was not given.
     """
-    from social.models import Submission
+    from social.models import SocialSettings, Submission
     from social.tasks import refresh_every_class
 
     if result.unlinked_ahead and not allow_unlinked:
@@ -233,4 +233,6 @@ def apply(result: RefilePlan, *, allow_unlinked: bool = False) -> list[str]:
             )
         for post_id, _line in result.take_down:
             Submission.objects.get(pk=post_id).delete_softly()
+    # Every post filed before the cadence is keyed and every import linked: refreshes may file by it from now on.
+    SocialSettings.turn_cadence_on()
     return refresh_every_class()

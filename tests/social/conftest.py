@@ -52,3 +52,12 @@ def signed_in(member: Member) -> Client:
     client = Client()
     client.force_login(member.user)
     return client
+
+
+@pytest.fixture(autouse=True)
+def cadence_live(monkeypatch) -> None:
+    """Class post filing by the cadence is on, as production is once ``refile_class_posts --apply`` has run
+    (#1551). The specs of the gate itself put the real check back (``cadence_spec``)."""
+    from social import class_posts
+
+    monkeypatch.setattr(class_posts, "cadence_live", lambda: True)

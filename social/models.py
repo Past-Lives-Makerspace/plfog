@@ -1306,6 +1306,14 @@ class SocialSettings(models.Model):
         default=schedule.DEFAULT_MONTHLY_BOOST_BUDGET_CENTS,
         help_text="What every kind of boost together may spend in a month, in cents.",
     )
+    cadence_live_since = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text=(
+            "When refile_class_posts --apply first ran (#1551). Until then refreshes file no new class posts and "
+            "take none down; they only redraw the ones already filed."
+        ),
+    )
     updated_at = models.DateTimeField(auto_now=True, help_text="When a setting last changed.")
     updated_by = models.ForeignKey(
         "membership.Member",
@@ -1328,6 +1336,17 @@ class SocialSettings(models.Model):
         """The one row, made with the defaults the first time it is read."""
         settings, _ = cls.objects.get_or_create(pk=1)
         return settings
+
+    @classmethod
+    def cadence_is_live(cls) -> bool:
+        """True once the one-off refile has been applied (``cadence_live_since``); read without making the row."""
+        return cls.objects.filter(pk=1, cadence_live_since__isnull=False).exists()
+
+    @classmethod
+    def turn_cadence_on(cls) -> None:
+        """Record that the refile was applied, once: the first time stays."""
+        cls.current()
+        cls.objects.filter(pk=1, cadence_live_since__isnull=True).update(cadence_live_since=timezone.now())
 
     def set_monthly_boost_budget(self, cents: int, *, by: Member) -> None:
         """Change the monthly boost budget, recording who did it."""

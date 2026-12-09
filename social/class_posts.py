@@ -499,6 +499,14 @@ def _covering(live: list[Submission], period: Period) -> Submission | None:
     return next((post for post in live if post.post_key == month_key and post.status in held), None)
 
 
+def cadence_live() -> bool:
+    """Whether refreshes may file and take down class posts by the cadence (#1551): only once the one-off
+    ``refile_class_posts --apply`` has keyed the posts filed before it and linked the imports."""
+    from social.models import SocialSettings
+
+    return SocialSettings.cadence_is_live()
+
+
 def file_post(record_id: int, key: str) -> str:
     """Create, update or take down one of ``record``'s posts, the one ``key`` names; returns what it did.
 
@@ -519,7 +527,12 @@ def file_post(record_id: int, key: str) -> str:
     if left_alone:
         return left_alone
     if period is None:
-        return _take_down(existing, found) if existing is not None else "nothing to do"
+        if existing is None:
+            return "nothing to do"
+        return _take_down(existing, found) if cadence_live() else "cadence not live yet, left alone"
+    if existing is None and not cadence_live():
+        # Before the refile, a new post could land beside an import it has not linked yet.
+        return "cadence not live yet, not filed"
     if existing is None and period.post_on is not None:
         cover = _covering(live, period)
         if cover is not None:
@@ -604,35 +617,52 @@ def _draw(record: ClassRecord, period: Period, existing: Submission | None) -> s
         return "filed"
 
     submission = existing
-    with transaction.atomic():
-        refusal = submission.redraw_refusal(submission.status, submission.publish_status)
-        if refusal:
-            return refusal
-        _write_assets(submission, names, images)
-        submission.caption = post.caption()
-        submission.class_record = record  # a post filed before keys gets its class and key on its next redraw
-        submission.plan_key = period.key
-        submission.plan_month = period.month
-        submission.plan_post_on = period.post_on
-        submission.plan_first_starts_on, submission.plan_last_starts_on = post.first_starts_on, post.last_starts_on
-        submission.plan_registration_closes_at = post.registration_closes_at
-        # Only what the redraw owns: a full save would write the status it read back over a post published since.
-        submission.save(
-            update_fields=[
-                "caption",
-                "class_record",
-                "plan_key",
-                "plan_month",
-                "plan_post_on",
-                "plan_first_starts_on",
-                "plan_last_starts_on",
-                "plan_registration_closes_at",
-            ]
-        )
+    try:
+        with transaction.atomic():
+            refusal = _redraw_in_place(submission, record, period, post, names, images)
+    except IntegrityError:
+        # A post filed before keys whose key another live post of its class already holds (#1570 review).
+        return "another post holds this key"
+    if refusal:
+        return refusal
     if not schedule.worth_boosting(post.open_seats) and submission.boost_budget_cents:
         submission.set_boost(None, None, None)
         return "updated, boost cleared (full)"
     return "updated"
+
+
+def _redraw_in_place(
+    submission: Submission, record: ClassRecord, period: Period, post: ClassPost, names: list[str], images: list[bytes]
+) -> str:
+    """Under the row lock, save the fields a redraw owns, then write the redrawn files; a refusal or ``""``.
+
+    The row goes first, so a key another post holds (IntegrityError) stops the redraw before any file changes.
+    """
+    refusal = submission.redraw_refusal(submission.status, submission.publish_status)
+    if refusal:
+        return refusal
+    submission.caption = post.caption()
+    submission.class_record = record  # a post filed before keys gets its class and key on its next redraw
+    submission.plan_key = period.key
+    submission.plan_month = period.month
+    submission.plan_post_on = period.post_on
+    submission.plan_first_starts_on, submission.plan_last_starts_on = post.first_starts_on, post.last_starts_on
+    submission.plan_registration_closes_at = post.registration_closes_at
+    # Only what the redraw owns: a full save would write the status it read back over a post published since.
+    submission.save(
+        update_fields=[
+            "caption",
+            "class_record",
+            "plan_key",
+            "plan_month",
+            "plan_post_on",
+            "plan_first_starts_on",
+            "plan_last_starts_on",
+            "plan_registration_closes_at",
+        ]
+    )
+    _write_assets(submission, names, images)
+    return ""
 
 
 def _key_months(record: ClassRecord, today: datetime.date) -> dict[str, datetime.date]:

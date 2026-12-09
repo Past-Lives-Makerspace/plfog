@@ -22,6 +22,8 @@ from social.tasks import redraw_post, refresh_class_posts, refresh_every_class
 from tests.social.factories import make_post
 
 SINGLES = Submission.objects.filter(plan_kind=Submission.PlanKind.SINGLE)
+#: The real gate; tests/social/conftest.py turns it on for every other spec, as production is after the refile.
+REAL_CADENCE_LIVE = class_posts.cadence_live
 
 pytestmark = pytest.mark.django_db
 
@@ -347,13 +349,14 @@ def describe_the_daily_refresh():
         _run([_ahead(-20)], "Pebblecrest Glazing")
         private = _run([_ahead(20)], "Lanternfold Wheel")
         ClassOffering.objects.filter(pk=private.pk).update(is_private=True)
-        from types import SimpleNamespace
-
         from social import tasks
 
         refreshed: list[int] = []
-        monkeypatch.setattr(tasks, "refresh_class_posts", SimpleNamespace(call=refreshed.append))
-        assert refresh_every_class() == [f"class {ahead.class_record_id}: refreshed"]
+        monkeypatch.setattr(
+            tasks, "_refresh_class", lambda record_id, *, catalogs=True: refreshed.append(record_id) or set()
+        )
+        lines = refresh_every_class()
+        assert [line for line in lines if line.startswith("class ")] == [f"class {ahead.class_record_id}: refreshed"]
         assert refreshed == [ahead.class_record_id]
 
     def it_says_so_while_the_bucket_is_not_set(settings):
@@ -386,3 +389,114 @@ def describe_reading_a_filed_post_back():
     def it_reads_nothing_for_a_members_own_post():
         post = make_post()
         assert (post.post_key, class_posts.post_for(post)) == ("", None)
+
+
+def describe_before_the_refile_has_run():
+    """The new cadence stays off until ``refile_class_posts --apply`` has run once (#1570 review): until then a
+    refresh files nothing new and takes nothing down; it only redraws a post its period still has."""
+
+    @pytest.fixture
+    def gate_off(monkeypatch) -> None:
+        monkeypatch.setattr(class_posts, "cadence_live", REAL_CADENCE_LIVE)
+
+    def it_files_nothing_beside_an_import_and_takes_no_inbox_post_down(bucket, gate_off):
+        day = _ahead(40).replace(day=10)
+        offering = _single_days([day, day + datetime.timedelta(days=7)], "Springfold Dog Portraits")
+        imported = make_post(
+            plan_kind=Submission.PlanKind.SINGLE,
+            plan_first_starts_on=day,
+            caption="Springfold Dog Portraits",
+            status=S.SCHEDULED,
+            scheduled_for=day - datetime.timedelta(days=10),
+        )
+        legacy = make_post(class_offering=offering, plan_kind=Submission.PlanKind.SINGLE, plan_month=day.replace(day=1))
+        refresh_class_posts.call(offering.class_record_id)
+        assert set(SINGLES.all()) == {imported, legacy}
+        legacy.refresh_from_db()
+        assert legacy.deleted_at is None
+
+    def it_still_redraws_a_post_its_period_has(bucket, gate_off):
+        day = _ahead(40).replace(day=10)
+        offering = _run([day, day + datetime.timedelta(days=1)])
+        legacy = make_post(class_offering=offering, plan_kind=Submission.PlanKind.SINGLE, plan_month=day.replace(day=1))
+        assert class_posts.file_post(offering.class_record_id, legacy.post_key) == "updated"
+
+    def it_turns_on_once_the_refile_is_applied(bucket, gate_off, monkeypatch):
+        from io import StringIO
+
+        from django.core.management import call_command
+
+        from social import tasks
+        from social.models import SocialSettings
+
+        monkeypatch.setattr(tasks, "refresh_every_class", lambda: [])
+        offering = _run([_ahead(40)])
+        assert not class_posts.cadence_live()
+        assert class_posts.file_post(offering.class_record_id, class_posts.keys_for(offering.class_record_id)[0]) == (
+            "cadence not live yet, not filed"
+        )
+        call_command("refile_class_posts", "--apply", stdout=StringIO())
+        assert class_posts.cadence_live() and SocialSettings.current().cadence_live_since is not None
+        refresh_class_posts.call(offering.class_record_id)
+        assert SINGLES.count() == 1
+
+
+def describe_a_run_of_every_class():
+    """One bad class never stops the daily refresh, and each open catalog is drawn once (#1570 review)."""
+
+    def it_logs_a_class_that_breaks_and_goes_on(bucket, monkeypatch):
+        from social import tasks
+
+        broken, fine = _run([_ahead(20)]), _run([_ahead(21)], "Pebblecrest Glazing")
+        done: list[int] = []
+
+        def refresh(record_id: int, *, catalogs: bool = True) -> set[tuple[int, int]]:
+            if record_id == broken.class_record_id:
+                raise OSError("the photo is gone")
+            done.append(record_id)
+            return set()
+
+        monkeypatch.setattr(tasks, "_refresh_class", refresh)
+        lines = refresh_every_class()
+        assert f"class {broken.class_record_id}: failed (OSError: the photo is gone)" in lines
+        assert f"class {fine.class_record_id}: refreshed" in lines and done == [fine.class_record_id]
+
+    def it_draws_each_catalog_once_at_the_end(bucket, monkeypatch):
+
+        month = _ahead(40).replace(day=10)
+        _run([month]), _run([month + datetime.timedelta(days=1)], "Pebblecrest Glazing")
+        drawn: list[tuple[int, int]] = []
+        monkeypatch.setattr(class_posts, "file_catalog", lambda year, m: drawn.append((year, m)) or "updated")
+        refresh_every_class()
+        assert drawn.count((month.year, month.month)) == 1
+
+    def it_logs_a_catalog_that_breaks_and_goes_on(bucket, monkeypatch):
+        month = _ahead(40).replace(day=10)
+        _run([month])
+
+        def broken(year: int, m: int) -> str:
+            raise OSError("the bucket said no")
+
+        monkeypatch.setattr(class_posts, "file_catalog", broken)
+        assert f"catalog {month:%Y-%m}: failed (OSError: the bucket said no)" in refresh_every_class()
+
+
+def describe_a_redraw_another_post_holds_the_key_of():
+    def it_says_so_rather_than_fail(bucket):
+        day = _ahead(40).replace(day=10)
+        offering = _run([day, day + datetime.timedelta(days=1)])
+        key = f"month:{day:%Y-%m}"
+        make_post(
+            class_record=offering.class_record, plan_kind=Submission.PlanKind.SINGLE, plan_key=key, status=S.DECLINED
+        )
+        legacy = make_post(class_offering=offering, plan_kind=Submission.PlanKind.SINGLE, plan_month=day.replace(day=1))
+        assert class_posts.file_post(offering.class_record_id, key) == "another post holds this key"
+        legacy.refresh_from_db()
+        assert legacy.plan_key == ""
+
+
+def describe_a_key_with_nothing_behind_it():
+    def it_does_nothing():
+        offering = _run([_ahead(40)])
+        assert class_posts.file_post(offering.class_record_id, "month:2001-01") == "nothing to do"
+        assert SINGLES.count() == 0

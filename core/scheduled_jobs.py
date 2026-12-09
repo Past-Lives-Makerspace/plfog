@@ -399,6 +399,10 @@ SCHEDULED_JOBS: list[ScheduledJob] = [
         command="refresh_class_posts",
         schedule_label="Daily ~6 AM",
         cadence=Cadence.DAILY,
+        excluded_cadences=_excluding(
+            (Cadence.WEEKLY, Cadence.MONTHLY),
+            "It files each class's next 14-day post as its day comes, so a week or a month apart would skip posts.",
+        ),
     ),
     ScheduledJob(
         key="check_eventbrite_listings",

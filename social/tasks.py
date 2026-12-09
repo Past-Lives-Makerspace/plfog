@@ -10,6 +10,25 @@ from django.utils import timezone
 logger = logging.getLogger(__name__)
 
 
+def _refresh_class(record_id: int, *, catalogs: bool = True) -> set[tuple[int, int]]:
+    """File, redraw or take down every post of one class and rebuild its months' newsletters; with ``catalogs``,
+    redraw its months' catalogs and every open one too. Returns the class's months."""
+    from social.class_posts import file_catalog, file_post, keys_for, months_for, open_catalog_months
+    from social.newsletter import build as build_newsletter
+
+    for key in keys_for(record_id):
+        logger.info("class post %s %s: %s", record_id, key, file_post(record_id, key))
+    record_months = months_for(record_id)
+    for year, month in sorted(record_months):
+        logger.info("newsletter %d-%02d: %s", year, month, build_newsletter(year, month))
+    if catalogs:
+        # Every open catalog too, not only this class's months: a run deleted or moved leaves a month this class
+        # no longer names, and its catalog (perhaps stuck on render_error) must still be redrawn (#1551).
+        for year, month in sorted(record_months | open_catalog_months()):
+            logger.info("catalog %d-%02d: %s", year, month, file_catalog(year, month))
+    return record_months
+
+
 @task
 def refresh_class_posts(record_id: int) -> None:
     """File, redraw or take down every post the class gets (``social.class_posts.keys_for``: one a month for a
@@ -20,20 +39,10 @@ def refresh_class_posts(record_id: int) -> None:
     filed and updates them in place. A post the auto poster is publishing is left for the next run.
     """
     from social import uploads
-    from social.class_posts import file_catalog, file_post, keys_for, months_for, open_catalog_months
-    from social.newsletter import build as build_newsletter
 
     if not uploads.is_configured():
         return
-    for key in keys_for(record_id):
-        logger.info("class post %s %s: %s", record_id, key, file_post(record_id, key))
-    record_months = months_for(record_id)
-    for year, month in sorted(record_months):
-        logger.info("newsletter %d-%02d: %s", year, month, build_newsletter(year, month))
-    # Every open catalog too, not only this class's months: a run deleted or moved leaves a month this class
-    # no longer names, and its catalog (perhaps stuck on render_error) must still be redrawn (#1551).
-    for year, month in sorted(record_months | open_catalog_months()):
-        logger.info("catalog %d-%02d: %s", year, month, file_catalog(year, month))
+    _refresh_class(record_id)
 
 
 @task
@@ -60,13 +69,15 @@ def redraw_post(submission_id: int) -> None:
 
 
 def refresh_every_class() -> list[str]:
-    """Refresh every class with a public run still ahead, then every open catalog: the daily backstop (#1551).
+    """Refresh every class with a public run still ahead, then every catalog they or the calendar hold, each
+    once: the daily backstop (#1551), and the refile's last step.
 
     It rolls the 14-day posts forward as dates pass and redraws anything a missed signal or a refused redraw
-    left stale. Runs the work inline, one class at a time; returns a line per class for the job's log.
+    left stale. One class or catalog that breaks (a missing photo, a refused write) is logged and passed over,
+    so it never stops the rest (#1570 review). Returns a line per class and catalog for the job's log.
     """
     from classes.models import ClassOffering, ClassSession
-    from social import uploads
+    from social import class_posts, uploads
 
     if not uploads.is_configured():
         return ["the social bucket is not set up"]
@@ -76,7 +87,20 @@ def refresh_every_class() -> list[str]:
         class_offering__is_private=False,
     ).values_list("class_offering__class_record_id", flat=True)
     lines = []
+    months: set[tuple[int, int]] = set()
     for record_id in sorted({r for r in ahead if r is not None}):
-        refresh_class_posts.call(record_id)
-        lines.append(f"class {record_id}: refreshed")
+        try:
+            months |= _refresh_class(record_id, catalogs=False)
+        except Exception as error:  # noqa: BLE001  # one class's trouble must never stop the classes after it
+            lines.append(f"class {record_id}: failed ({type(error).__name__}: {error})")
+            logger.warning("class posts for class %s couldn't be refreshed: %s", record_id, type(error).__name__)
+        else:
+            lines.append(f"class {record_id}: refreshed")
+    for year, month in sorted(months | class_posts.open_catalog_months()):
+        try:
+            outcome = class_posts.file_catalog(year, month)
+        except Exception as error:  # noqa: BLE001  # nor one month's catalog the months after it
+            outcome = f"failed ({type(error).__name__}: {error})"
+            logger.warning("the %d-%02d catalog couldn't be redrawn: %s", year, month, type(error).__name__)
+        lines.append(f"catalog {year}-{month:02d}: {outcome}")
     return lines
