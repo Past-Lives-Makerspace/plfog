@@ -148,3 +148,26 @@ def describe_post_times():
         times = schedule.post_times()
         assert [day for day, _ in times][:2] == ["Monday", "Tuesday"]
         assert times[2] == ("Wednesday", datetime.time(12, 0))
+
+
+def describe_repeat_plan():
+    """A class run on single days: a post every 14 days while a date is ahead, each boosted only until the next (#1551)."""
+
+    def it_counts_the_post_days_from_the_first_date_while_one_is_ahead():
+        first = datetime.date(2031, 3, 20)
+        assert schedule.repeat_post_days(first, first + datetime.timedelta(days=28)) == [
+            datetime.date(2031, 3, 10),
+            datetime.date(2031, 3, 24),
+            datetime.date(2031, 4, 7),
+        ]
+        assert schedule.repeat_post_days(first, first) == [datetime.date(2031, 3, 10)]
+
+    def it_boosts_until_the_next_post_the_day_before_the_last_date_or_registration_closing():
+        post_on = datetime.date(2031, 3, 10)
+        far = datetime.date(2031, 5, 1)
+        assert schedule.repeat_plan(post_on, far).boost_ends_on == datetime.date(2031, 3, 23)
+        assert schedule.repeat_plan(post_on, datetime.date(2031, 3, 15)).boost_ends_on == datetime.date(2031, 3, 14)
+        closes = datetime.datetime(2031, 3, 12, 9, 0, tzinfo=schedule.PACIFIC)
+        plan = schedule.repeat_plan(post_on, far, closes)
+        assert (plan.boost_starts_on, plan.boost_ends_on) == (post_on, datetime.date(2031, 3, 11))
+        assert plan.boost_budget_cents == 2 * schedule.SINGLE_CLASS_BOOST_CENTS_PER_DAY

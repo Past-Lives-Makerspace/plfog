@@ -300,6 +300,31 @@ class Submission(models.Model):
         null=True, blank=True, help_text="A single-class post's last run, for its rule."
     )
     plan_month = models.DateField(null=True, blank=True, help_text="A catalog post's month (its 1st), for its rule.")
+    # Which of a class's posts this is (#1551): the class, and the period of its cadence. One live post a key,
+    # declined ones included, so refiling never makes a second copy.
+    class_record = models.ForeignKey(
+        "classes.ClassRecord",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="social_posts",
+        help_text="The class an automatic class post belongs to, across its runs. Blank for any other post.",
+    )
+    plan_key = models.CharField(
+        max_length=40,
+        blank=True,
+        default="",
+        db_default="",
+        help_text=(
+            "Which of its class's posts this is: month:YYYY-MM for a series, every14:YYYY-MM-DD (its post day) "
+            "for a class repeated on single days. Blank for any other post."
+        ),
+    )
+    plan_post_on = models.DateField(
+        null=True,
+        blank=True,
+        help_text="The day a repeated single-day class's post is planned for, 14 days after the one before it.",
+    )
     plan_registration_closes_at = models.DateTimeField(
         null=True,
         blank=True,
@@ -373,10 +398,29 @@ class Submission(models.Model):
                 name="social_sub_live_status",
             ),
         ]
+        constraints = [
+            # One live post per class and period, declined ones included: refiling never makes a second copy
+            # (#1551 AC4). Soft-deleted posts drop out, so a class that comes back can be filed again.
+            models.UniqueConstraint(
+                fields=["class_record", "plan_key"],
+                condition=models.Q(deleted_at__isnull=True) & ~models.Q(plan_key=""),
+                name="social_sub_class_key",
+            ),
+        ]
 
     def __str__(self) -> str:
         who = self.submitted_by.display_name if self.submitted_by else "a former member"
         return f"Submission {self.pk} from {who}"
+
+    @property
+    def post_key(self) -> str:
+        """Which of its class's posts this is: ``plan_key``, or for a class post filed before keys (#1551) the
+        month it was filed under. ``""`` for any other post."""
+        if self.plan_key:
+            return self.plan_key
+        if self.plan_kind == Submission.PlanKind.SINGLE and self.plan_month is not None:
+            return f"month:{self.plan_month:%Y-%m}"
+        return ""
 
     @classmethod
     def start(
@@ -437,6 +481,8 @@ class Submission(models.Model):
 
     def ideal_plan(self) -> PostPlan | None:
         """The rule's own plan for this post, or ``None`` for a post no rule covers."""
+        if self.plan_kind == Submission.PlanKind.SINGLE and self.plan_post_on and self.plan_last_starts_on:
+            return schedule.repeat_plan(self.plan_post_on, self.plan_last_starts_on, self.plan_registration_closes_at)
         if self.plan_kind == Submission.PlanKind.SINGLE and self.plan_first_starts_on:
             return schedule.single_class_plan(
                 self.plan_first_starts_on, self.plan_last_starts_on, self.plan_registration_closes_at

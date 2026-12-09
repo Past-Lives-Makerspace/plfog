@@ -547,7 +547,6 @@ def layout(request: HttpRequest, pk: int) -> HttpResponse:
     )
     # The filter above rules out a missing run or month; the casts say so to the type checker.
     offering = cast("ClassOffering", submission.class_offering)
-    month = cast(datetime.date, submission.plan_month)
     popup, return_to, done_returns = _layout_popup(request)
     here = reverse("social:post", kwargs={"pk": pk})
     post_url = f"{here}?{urlencode({'popup': '1', 'return': return_to})}" if popup else here
@@ -571,7 +570,7 @@ def layout(request: HttpRequest, pk: int) -> HttpResponse:
             except ValueError as problem:
                 error = str(problem)
             else:
-                class_posts.redraw_for_square(record.pk, month)
+                class_posts.redraw_for_square(record.pk, submission.post_key)
                 if not popup or done_returns:
                     messages.success(request, "Layout saved. The slides are redrawn.")
                 if done_returns:
@@ -590,7 +589,7 @@ def layout(request: HttpRequest, pk: int) -> HttpResponse:
         for n, image in enumerate(gallery, start=1)
     ]
     # The framed slide beside the cropper reads as the real one: its dates, instructor and price lines.
-    post = class_posts.class_post(record, month.year, month.month)
+    post = class_posts.post_for(submission)
     slide_facts = (
         [class_posts.when_line(post.runs), f"Class with {post.who}", f"({post.cost})"] if post is not None else []
     )

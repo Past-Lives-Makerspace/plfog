@@ -1,0 +1,13 @@
+bump = "minor"
+audience = ["admins"]
+date = "2026-12-09"
+title = "Class posts: the right number for each class, and none for a full class"
+feature = "social.team"
+guidance = "link"
+target = "social.autopost"
+changes = [
+  "A class sold as a series gets one post a month. A class that runs on single dates gets one post every two weeks while it has dates ahead, each naming the dates still to come.",
+  "A post you declined stays declined. Saving the class no longer files a fresh copy.",
+  "A class post won't go up on Instagram while every date it advertises is full. Its card says \"Not posting: the class is full\", and it posts if a seat opens before its time.",
+  "A post whose publishing failed gets fresh slides before it is tried again.",
+]

@@ -67,6 +67,7 @@ Context: change_requests (PostCards), cards (each {card, caption_form, boost_for
                 · {{ submission.created_at|date:"M j, g:i A" }}
             </p>
             {% if submission.render_error %}<p class="pl-social-late" data-social-render-error>{{ submission.render_error }}</p>{% endif %}
+            {% if item.card.not_posting %}<p class="pl-social-late" data-social-not-posting>{{ item.card.not_posting }}</p>{% endif %}
 
             {% if declined %}
             <form method="post" action="{% url 'social:reopen' submission.pk %}" class="pl-social-item__actions">

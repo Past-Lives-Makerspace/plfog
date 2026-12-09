@@ -154,8 +154,9 @@ def describe_the_post_photo():
     def it_redraws_the_post_now_and_queues_the_rest(bucket, django_capture_on_commit_callbacks):
         offering = _published(_day())
         month = _day().replace(day=1)
+        [key] = class_posts.keys_for(offering.class_record_id)
         with django_capture_on_commit_callbacks(execute=True):
-            outcome = class_posts.redraw_for_square(offering.class_record_id, month)
+            outcome = class_posts.redraw_for_square(offering.class_record_id, key)
         assert outcome == "filed"
         assert Submission.objects.filter(plan_kind=Submission.PlanKind.CATALOG, plan_month=month).exists()
 

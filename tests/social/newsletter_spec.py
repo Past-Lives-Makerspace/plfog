@@ -158,7 +158,7 @@ def describe_building():
     def it_rebuilds_when_a_class_run_is_saved(media, r2, monkeypatch, django_capture_on_commit_callbacks):
         from social import class_posts
 
-        monkeypatch.setattr(class_posts, "file_class_post", lambda *a: "skipped")
+        monkeypatch.setattr(class_posts, "file_post", lambda *a: "skipped")
         monkeypatch.setattr(class_posts, "file_catalog", lambda *a: "skipped")
         month = _month()
         # Committed, as in production, so its own refresh has run before the save under test (#1553).

@@ -389,6 +389,18 @@ SCHEDULED_JOBS: list[ScheduledJob] = [
         cadence=Cadence.ALWAYS,
     ),
     ScheduledJob(
+        key="refresh_class_posts",
+        name="Class posts refresh",
+        description=(
+            "Redraws every class's Instagram posts and every open catalog, files the next 14-day post of a class "
+            "run on single days, and redraws a post whose publishing failed. Never touches a posted, publishing "
+            "or declined post."
+        ),
+        command="refresh_class_posts",
+        schedule_label="Daily ~6 AM",
+        cadence=Cadence.DAILY,
+    ),
+    ScheduledJob(
         key="check_eventbrite_listings",
         name="Eventbrite listing check",
         description=(

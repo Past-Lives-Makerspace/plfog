@@ -22,7 +22,7 @@ carries none of that markup. Only a scheduled post drags. Under the grid the mon
 
 Context: month (social.content_calendar.Month), headers, days, listed (PostCards), today, this_month,
 can_manage, budget (team_views.Budget, the team's only), autopost_on (social.meta.is_configured, #1545), tab, tabs,
-instagram_handle. A scheduled post's publish_note (posting now, missed, or Meta's reason it failed) shows in its info panel,
+instagram_handle. A post's not_posting note (posting now, missed, Meta's reason it failed, or its class is full) shows in its info panel,
 its day's list and the month list.
 {% endcomment %}
 <div class="hub-card pl-social-calpage">
@@ -77,7 +77,7 @@ its day's list and the month list.
                 <span class="pl-social-hover" role="tooltip" id="pl-social-hover-{{ card.submission.pk }}" data-social-hover="{{ card.submission.pk }}">
                     <strong class="pl-social-hover__title">{{ card.submission.headline|default:"No caption"|truncatechars:70 }}</strong>
                     <span class="pl-social-hover__row">{{ card.submission.scheduled_for|date:"D, M j" }}{% if card.submission.status == "scheduled" %} · <span data-social-cal-time>{{ card.submission.post_time|time:"g:i A" }}</span>{% if not card.submission.post_at %} (recommended){% endif %}{% endif %}</span>
-                    <span class="pl-social-hover__row">{% if card.submission.status == "posted" %}Posted{% elif card.submission.publish_note %}<span class="pl-social-late" data-social-publish="{{ card.submission.publish_status }}">{{ card.submission.publish_note }}</span>{% elif can_manage and day.date < today %}<span class="pl-social-late">Not marked posted</span>{% else %}Scheduled{% endif %} · {{ card.slides|length }} slide{{ card.slides|length|pluralize }}</span>
+                    <span class="pl-social-hover__row">{% if card.submission.status == "posted" %}Posted{% elif card.not_posting %}<span class="pl-social-late" data-social-publish="{{ card.submission.publish_status }}">{{ card.not_posting }}</span>{% elif can_manage and day.date < today %}<span class="pl-social-late">Not marked posted</span>{% else %}Scheduled{% endif %} · {{ card.slides|length }} slide{{ card.slides|length|pluralize }}</span>
                     {% if can_manage %}
                     <span class="pl-social-hover__row">From {{ card.submission.submitted_by.display_name|default:"a former member" }}</span>
                     {% if card.submission.is_boosted %}<span class="pl-social-hover__row pl-social-hover__boost">Boosted {{ card.submission.boost_budget_dollars }}{% if card.submission.boost_starts_on %} · {{ card.submission.boost_starts_on|date:"M j" }}–{{ card.submission.boost_ends_on|date:"M j" }}{% endif %}{% if card.submission.boost_per_day_dollars %} · {{ card.submission.boost_per_day_dollars }}{% endif %}</span>{% else %}<span class="pl-social-hover__row">Not boosted</span>{% endif %}
@@ -101,7 +101,7 @@ its day's list and the month list.
             <span class="pl-social-thumb">{% if card.cover.url %}{% if card.cover.is_video %}<video src="{{ card.cover.url }}" muted playsinline preload="metadata"></video>{% else %}<img src="{{ card.cover.url }}" alt="" loading="lazy">{% endif %}{% endif %}</span>
             <span class="pl-social-daysheet__text">
                 <strong>{{ card.submission.headline|default:"No caption"|truncatechars:60 }}</strong>
-                <span>{% if card.submission.status == "scheduled" %}{{ card.submission.post_time|time:"g:i A" }}{% if not card.submission.post_at %} (recommended){% endif %} · {{ card.submission.publish_note|default:"Scheduled" }}{% else %}Posted{% endif %}</span>
+                <span>{% if card.submission.status == "scheduled" %}{{ card.submission.post_time|time:"g:i A" }}{% if not card.submission.post_at %} (recommended){% endif %} · {{ card.not_posting|default:"Scheduled" }}{% else %}Posted{% endif %}</span>
                 {% if can_manage %}<span class="{% if card.submission.is_boosted %}pl-social-hover__boost{% endif %}">{% if card.submission.is_boosted %}Boosted {{ card.submission.boost_budget_dollars }}{% if card.submission.boost_per_day_dollars %} · {{ card.submission.boost_per_day_dollars }}{% endif %}{% else %}Not boosted{% endif %}</span>{% endif %}
             </span>
         </a>
@@ -121,7 +121,7 @@ its day's list and the month list.
                 {% if card.cover.url %}{% if card.cover.is_video %}<video src="{{ card.cover.url }}" muted playsinline preload="metadata"></video>{% else %}<img src="{{ card.cover.url }}" alt="" loading="lazy">{% endif %}{% endif %}
             </a>
             <a href="{% url 'social:post' card.submission.pk %}" hx-boost="false" data-social-cal-open class="pl-social-list__text pl-social-list__open">
-                <span class="pl-social-list__day">{{ card.submission.scheduled_for|date:"l, M j" }}{% if card.submission.status != 'posted' %} · {{ card.submission.post_time|time:"g:i A" }}{% endif %}{% if card.submission.status == 'posted' %} · <span class="pl-social-posted">Posted</span>{% elif card.submission.publish_note %} · <span class="pl-social-late" data-social-list-publish="{{ card.submission.publish_status }}">{{ card.submission.publish_note }}</span>{% elif can_manage and card.submission.scheduled_for < today %} · <span class="pl-social-late">Not marked posted</span>{% endif %}{% if can_manage and card.submission.is_boosted %} <span class="pl-social-boost">Boosted{% if card.submission.boost_budget_dollars %} {{ card.submission.boost_budget_dollars }}{% endif %}{% if card.submission.boost_per_day_dollars %} · {{ card.submission.boost_per_day_dollars }}{% endif %}</span>{% endif %}</span>
+                <span class="pl-social-list__day">{{ card.submission.scheduled_for|date:"l, M j" }}{% if card.submission.status != 'posted' %} · {{ card.submission.post_time|time:"g:i A" }}{% endif %}{% if card.submission.status == 'posted' %} · <span class="pl-social-posted">Posted</span>{% elif card.not_posting %} · <span class="pl-social-late" data-social-list-publish="{{ card.submission.publish_status }}">{{ card.not_posting }}</span>{% elif can_manage and card.submission.scheduled_for < today %} · <span class="pl-social-late">Not marked posted</span>{% endif %}{% if can_manage and card.submission.is_boosted %} <span class="pl-social-boost">Boosted{% if card.submission.boost_budget_dollars %} {{ card.submission.boost_budget_dollars }}{% endif %}{% if card.submission.boost_per_day_dollars %} · {{ card.submission.boost_per_day_dollars }}{% endif %}</span>{% endif %}</span>
                 <span class="pl-social-list__caption">{{ card.submission.caption|truncatechars:110|default:"No caption" }}</span>
             </a>
             <a href="{% url 'social:post' card.submission.pk %}" hx-boost="false" data-social-cal-open class="pl-btn pl-btn--secondary pl-btn--sm">Open</a>

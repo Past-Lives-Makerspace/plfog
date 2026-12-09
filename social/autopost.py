@@ -38,7 +38,7 @@ from typing import TYPE_CHECKING
 from django.conf import settings
 from django.utils import timezone
 
-from social import meta, uploads
+from social import class_posts, meta, uploads
 from social.models import Asset, LostPublishClaim, Submission
 
 if TYPE_CHECKING:
@@ -100,10 +100,9 @@ def run(*, sleep: Callable[[float], None] = time.sleep, monotonic: Callable[[], 
 def _attend(submission: Submission, now: datetime.datetime, clock: _Clock) -> str:
     """Do what one post needs this run, and say what that was."""
     due = submission.due_at
-    if due > now:
-        return "not due yet"
-    if submission.publish_status == Submission.PublishStatus.NONE and now - due > LATE_LIMIT:
-        return "missed, post by hand" if submission.mark_missed() else "moved since"
+    held_back = _hold_back(submission, now, due)
+    if held_back:
+        return held_back
     fresh = submission.publish_status == Submission.PublishStatus.NONE
     if not submission.claim_for_publishing(now):
         return "another run has it"
@@ -131,12 +130,39 @@ def _without_token(text: str) -> str:
     return text.replace(str(settings.META_SYSTEM_USER_TOKEN), "[token]")
 
 
+def _hold_back(submission: Submission, now: datetime.datetime, due: datetime.datetime) -> str:
+    """Why this run leaves the post unclaimed, or ``""`` to go on: not due, missed, or its class is full."""
+    if due > now:
+        return "not due yet"
+    untried = submission.publish_status == Submission.PublishStatus.NONE
+    if untried and now - due > LATE_LIMIT:
+        if not submission.mark_missed():
+            return "moved since"
+        _queue_redraw(submission)
+        return "missed, post by hand"
+    if untried and submission.pk in class_posts.full_post_ids([submission]):
+        # Every run it advertises is full (#1551 AC10): not claimed, so the next run looks again and posts it if
+        # a seat opens before its time; past its time it goes missed like any other.
+        return "class is full, not posting"
+    return ""
+
+
+def _queue_redraw(submission: Submission) -> None:
+    """Redraw the post once this run lets it go (#1551): a refresh that came while it was being published was
+    refused, so its files may be stale, and its next attempt (a fresh one) is built from its files."""
+    from core.tasks import enqueue_on_commit
+    from social.tasks import redraw_post
+
+    enqueue_on_commit(redraw_post, submission.pk)
+
+
 def _let_go(submission: Submission, line: str) -> str:
     """Release the post for the next run (and for staff to move), and say ``line``."""
     try:
         submission.release_publishing()
     except LostPublishClaim:
         return "another run took it over"
+    _queue_redraw(submission)
     return line
 
 
@@ -146,6 +172,7 @@ def _fail(submission: Submission, reason: str) -> str:
         submission.mark_publish_failed(reason)
     except LostPublishClaim:
         return "another run took it over"
+    _queue_redraw(submission)
     return f"failed: {reason}"
 
 
