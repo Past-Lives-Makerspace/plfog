@@ -1,7 +1,7 @@
 """Sell Your Work (#1484): a member's pieces, New Piece, Edit, Hide, Relist, Delete and Print Label.
 
-Every view is behind :func:`hub.view_as.piece_sales_access_required` (an active member, while the
-Piece sales switch is on). A piece is always looked up through ``Piece.objects.for_artist``, so a
+Every view is behind :func:`hub.view_as.piece_sales_access_required` (an admin, or an active member
+holding Sell Your Work, while the Piece sales switch is on). A piece is always looked up through ``Piece.objects.for_artist``, so a
 member who is not one of its artists gets a 404. Print Label and its QR downloads also open for an
 admin (by the actual role), on any piece.
 """

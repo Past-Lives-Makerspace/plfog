@@ -68,7 +68,7 @@ def _social_manager(request: HttpRequest) -> bool:
 
 
 def _piece_sales(request: HttpRequest) -> bool:
-    """Sell Your Work's test (``piece_sales_access_required``): an active member, while Piece sales is on."""
+    """Sell Your Work's test (``piece_sales_access_required``): an admin or a holder, while Piece sales is on."""
     from hub.view_as import has_piece_sales_access
 
     return has_piece_sales_access(request)

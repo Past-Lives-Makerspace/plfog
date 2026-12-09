@@ -23,9 +23,8 @@ from billing.models import BillingSettings, Payout, StripeFeeRecord
 from billing.payouts import artist_sales
 from sell.forms import PieceForm
 from sell.models import Sale
-from tests.membership.factories import MemberFactory
 from tests.sell.conftest import signed_in
-from tests.sell.factories import PieceFactory
+from tests.sell.factories import PieceFactory, SellerFactory
 
 pytestmark = pytest.mark.django_db
 
@@ -58,7 +57,7 @@ def _estimate(html: str) -> dict[str, object]:
 
 def describe_sales_on_sell_your_work():
     def it_shows_each_sale_with_the_viewers_share_and_payout_status(piece_sales_on):
-        creator, partner = MemberFactory(), MemberFactory()
+        creator, partner = SellerFactory(), SellerFactory()
         piece = PieceFactory(created_by=creator, title="Marbled Ember Bowl")
         piece.set_artists([partner], [60, 40])
         waiting = _sale(piece, pi="pi_list_waiting", days_ago=1)
@@ -80,22 +79,22 @@ def describe_sales_on_sell_your_work():
         assert "for $28.00" in sales
 
     def it_shows_no_sales_under_a_piece_that_has_none(piece_sales_on):
-        member = MemberFactory()
+        member = SellerFactory()
         piece = PieceFactory(created_by=member)
         assert f'data-sell-sales="{piece.pk}"' not in signed_in(member).get(LIST).content.decode()
 
     def it_never_lists_another_artists_share():
-        creator, partner = MemberFactory(), MemberFactory()
+        creator, partner = SellerFactory(), SellerFactory()
         piece = PieceFactory(created_by=creator)
         piece.set_artists([partner], [70, 30])
         sale = _sale(piece, pi="pi_list_split")
         _fee(sale)
         [mine] = artist_sales(partner)[piece.pk]
         assert (mine.share_cents, mine.estimated) == (645, False)
-        assert artist_sales(MemberFactory())[piece.pk] == []
+        assert artist_sales(SellerFactory())[piece.pk] == []
 
     def it_costs_the_same_queries_for_one_sale_or_many(piece_sales_on):
-        member = MemberFactory()
+        member = SellerFactory()
         client = signed_in(member)
         piece = PieceFactory(created_by=member, quantity=9)
         _fee(_sale(piece, pi="pi_list_q0"))
@@ -114,7 +113,7 @@ def describe_sales_on_sell_your_work():
 def describe_the_take_home_estimate():
     def it_gives_new_piece_the_card_rate_the_past_lives_percent_and_the_creators_whole_share(piece_sales_on):
         BillingSettings.objects.filter(pk=1).update(piece_artist_percent=85, piece_pl_percent=15)
-        member = MemberFactory()
+        member = SellerFactory()
         html = signed_in(member).get(NEW).content.decode()
         assert 'data-guidance-target="sell.take-home"' in html
         assert "Enter a price to see about what you'd get from each sale." in html
@@ -127,13 +126,13 @@ def describe_the_take_home_estimate():
         }
 
     def it_gives_a_co_artist_on_edit_their_own_share(piece_sales_on):
-        creator, partner = MemberFactory(), MemberFactory()
+        creator, partner = SellerFactory(), SellerFactory()
         piece = PieceFactory(created_by=creator)
         piece.set_artists([partner], [75, 25])
         html = signed_in(partner).get(reverse("sell:edit", kwargs={"pk": piece.pk})).content.decode()
         assert _estimate(html)["share"] == 25
 
     def it_reads_a_share_typed_as_something_else_as_none():
-        member = MemberFactory()
+        member = SellerFactory()
         form = PieceForm(QueryDict(f"share_{member.pk}=lots"), artist=member)
         assert form.estimate()["share"] == 0

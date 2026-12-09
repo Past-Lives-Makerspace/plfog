@@ -14,6 +14,7 @@ from hub.context_processors import _sell_nav
 from membership.models import Member
 from tests.membership.factories import MemberFactory
 from tests.sell.conftest import signed_in, user_of
+from tests.sell.factories import SellerFactory
 
 pytestmark = pytest.mark.django_db
 
@@ -53,8 +54,8 @@ def describe_the_switch():
 
 
 def describe_the_sidebar_entry():
-    def it_shows_for_an_active_member_while_piece_sales_is_on(piece_sales_on):
-        html = signed_in(MemberFactory()).get(reverse("hub_home")).content.decode()
+    def it_shows_for_a_sell_your_work_holder_while_piece_sales_is_on(piece_sales_on):
+        html = signed_in(SellerFactory()).get(reverse("hub_home")).content.decode()
         assert 'data-nav="sell"' in html
         assert f'href="{reverse("sell:pieces")}"' in html
 
@@ -68,11 +69,11 @@ def describe_the_sidebar_entry():
         assert _sell_nav(request) is None
 
     def it_lights_on_every_sell_page(piece_sales_on):
-        html = signed_in(MemberFactory()).get(reverse("sell:new")).content.decode()
+        html = signed_in(SellerFactory()).get(reverse("sell:new")).content.decode()
         assert 'class="hub-sidebar__link active" data-nav="sell"' in html
 
     def it_reads_the_switch_once_per_page(piece_sales_on):
-        client = signed_in(MemberFactory())
+        client = signed_in(SellerFactory())
         client.get(reverse("hub_home"))
         with CaptureQueriesContext(connection) as page:
             client.get(reverse("hub_home"))
