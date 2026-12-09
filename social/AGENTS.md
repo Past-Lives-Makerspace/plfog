@@ -94,6 +94,24 @@ The issue (#1457) is the full design; it ships in parts.
   between 4:5 and 1.91:1 (HEIC, PNG, WebP, every class post) is centre-cropped and converted once, stored
   beside the original as `<key>.ig.jpg` in the private bucket.
 
+## Class posts: cadence and keys (#1551)
+
+- **Which posts a class gets** (`class_posts.periods`): a series run (sessions on more than one day) is
+  posted once a month, key `month:YYYY-MM`; single-day runs of one class are posted every 14 days while a
+  date is ahead (`schedule.repeat_post_days`, counted from the class's first date ever so the days never
+  drift), key `every14:<post day>`, each naming the dates after its day and boosted only until the next goes up.
+- **Never a second copy.** A post's class and key (`Submission.class_record`, `plan_key`) are unique among
+  live posts, declined ones included (`social_sub_class_key`). `class_posts.file_post` leaves a posted,
+  declined or imported (no run) post alone. A post filed before keys is read by its run and month
+  (`Submission.post_key`) and gets its key on its next redraw; a scheduled or declined one filed by month
+  covers that month for a class now posted every 14 days.
+- **A full class never auto posts.** `autopost` checks the seats of every run a class post advertises before
+  it claims it (`class_posts.full_post_ids`); a card says "Not posting: the class is full" (`PostCard.not_posting`).
+- **Redraws after publishing.** A failed, missed or let-go post queues `tasks.redraw_post`; the daily
+  `refresh_class_posts` job refreshes every class with a date ahead and rolls the 14-day posts forward.
+- **The one-off refile:** `refile_class_posts` (dry run unless `--apply`; `social.refile`) keys every
+  filed post, links the Dec 5 imports, takes down Inbox posts the cadence replaced, then refreshes.
+
 ## Traps
 
 - **The social bucket is private and separate.** The media bucket (`R2_BUCKET_NAME`) is served

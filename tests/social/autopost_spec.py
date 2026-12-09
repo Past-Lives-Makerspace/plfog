@@ -704,3 +704,106 @@ def describe_a_post_whose_slides_did_not_draw():
     def it_lets_a_publish_already_under_way_finish(fake):
         post = _post(render_error=REASON, publish_status=P.PUBLISHING)
         assert [line.split(": ")[0] for line in _run(_at(DAY, 11))] == [f"post {post.pk}"]
+
+
+def _class_post(capacity: int) -> tuple[Submission, Any]:
+    """A scheduled class post for DAY whose one advertised run has ``capacity`` seats, none taken."""
+    from classes.factories import ClassOfferingFactory, ClassSessionFactory
+    from classes.models import ClassOffering
+
+    run_day = DAY + datetime.timedelta(days=10)
+    offering = ClassOfferingFactory(capacity=4)
+    ClassSessionFactory(class_offering=offering, starts_at=_at(run_day, 18), ends_at=_at(run_day, 20))
+    ClassOffering.objects.filter(pk=offering.pk).update(status=ClassOffering.Status.PUBLISHED, capacity=capacity)
+    post = _post(
+        plan_kind=Submission.PlanKind.SINGLE,
+        class_record=offering.class_record,
+        plan_key=f"every14:{DAY.isoformat()}",
+        plan_first_starts_on=run_day,
+        plan_last_starts_on=run_day,
+    )
+    return post, offering
+
+
+def describe_a_full_class():
+    """A class post is never published while every run it advertises is full (#1551 AC10; Springy Dog, Dec 9)."""
+
+    def it_leaves_the_post_unclaimed_and_never_calls_meta(fake):
+        post, _offering = _class_post(capacity=0)
+        assert _run(_at(DAY, 11)) == [f"post {post.pk}: class is full, not posting"]
+        fresh = _fresh(post)
+        assert (fresh.status, fresh.publish_status, fake.calls) == (S.SCHEDULED, P.NONE, [])
+
+    def it_posts_once_a_seat_opens_before_its_time(fake):
+        from classes.models import ClassOffering
+
+        post, offering = _class_post(capacity=0)
+        _run(_at(DAY, 11))
+        ClassOffering.objects.filter(pk=offering.pk).update(capacity=1)
+        [line] = _run(_at(DAY, 11, 30))
+        assert line.startswith(f"post {post.pk}: published") and _fresh(post).status == S.POSTED
+
+    def it_goes_missed_once_its_time_is_long_past(fake, django_capture_on_commit_callbacks):
+        post, _offering = _class_post(capacity=0)
+        with django_capture_on_commit_callbacks(execute=False):
+            assert _run(_at(DAY, 14)) == [f"post {post.pk}: missed, post by hand"]
+        assert _fresh(post).publish_status == P.MISSED
+
+    def it_publishes_a_class_post_with_seats_as_any_other(fake):
+        post, _offering = _class_post(capacity=3)
+        [line] = _run(_at(DAY, 11))
+        assert line.startswith(f"post {post.pk}: published")
+
+
+def describe_redraw_after_publishing():
+    """Once a run lets a post go, its slides are redrawn, since a refresh was refused while it held it (#1551)."""
+
+    @pytest.fixture
+    def queued(monkeypatch) -> list[tuple[str, list[object]]]:
+        from core import tasks as core_tasks
+
+        seen: list[tuple[str, list[object]]] = []
+        monkeypatch.setattr(core_tasks, "_enqueue", lambda task, args, kwargs: seen.append((task.name, args)))
+        return seen
+
+    def it_queues_a_redraw_when_a_publish_fails(fake, queued, django_capture_on_commit_callbacks):
+        post = _post()
+        fake.refuse["single"] = meta.MetaError("The aspect ratio is not supported.", transient=False)
+        with django_capture_on_commit_callbacks(execute=True):
+            _run(_at(DAY, 11))
+        assert _fresh(post).publish_status == P.FAILED
+        assert [(name.rsplit(".", 1)[-1], args) for name, args in queued] == [("redraw_post", [post.pk])]
+
+    def it_queues_a_redraw_when_a_publish_is_let_go(fake, queued, django_capture_on_commit_callbacks):
+        post = _post()
+        fake.refuse["single"] = meta.MetaError("Please retry your request later.", transient=True)
+        with django_capture_on_commit_callbacks(execute=True):
+            _run(_at(DAY, 11))
+        assert [(name.rsplit(".", 1)[-1], args) for name, args in queued] == [("redraw_post", [post.pk])]
+
+    def it_queues_a_redraw_when_a_post_is_missed(fake, queued, django_capture_on_commit_callbacks):
+        post = _post()
+        with django_capture_on_commit_callbacks(execute=True):
+            _run(_at(DAY, 14))
+        assert [(name.rsplit(".", 1)[-1], args) for name, args in queued] == [("redraw_post", [post.pk])]
+
+
+def describe_a_class_with_no_public_run():
+    """A class post whose class has no published public run left is never published (#1570 review)."""
+
+    @pytest.mark.parametrize("status", ["cancelled", "draft"])
+    def it_leaves_the_post_unclaimed_and_never_calls_meta(fake, status):
+        from classes.models import ClassOffering
+
+        post, offering = _class_post(capacity=4)
+        ClassOffering.objects.filter(pk=offering.pk).update(status=status)
+        assert _run(_at(DAY, 11)) == [f"post {post.pk}: class has no public dates, not posting"]
+        fresh = _fresh(post)
+        assert (fresh.publish_status, fake.calls) == (P.NONE, [])
+
+    def it_leaves_a_private_one_alone_too(fake):
+        from classes.models import ClassOffering
+
+        post, offering = _class_post(capacity=4)
+        ClassOffering.objects.filter(pk=offering.pk).update(is_private=True)
+        assert _run(_at(DAY, 11)) == [f"post {post.pk}: class has no public dates, not posting"]

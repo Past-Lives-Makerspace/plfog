@@ -17,11 +17,11 @@ import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 from PIL import Image, ImageOps
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 
 from social import schedule
 from social.render.slides import ClassSlides
@@ -250,6 +250,8 @@ class ClassPost:
     #: The month's first public run, the one the post is filed under. Never a private run: a private run is
     #: someone's booked lesson and does not stand for the class (review on #1486).
     lead: ClassOffering | None = None
+    #: A repeated single-day class's post day (#1551); None for a series, planned from its first date.
+    post_on: datetime.date | None = None
 
     @property
     def first_starts_on(self) -> datetime.date:
@@ -290,6 +292,8 @@ class ClassPost:
         return caption(self.title, self.about, when_line(self.runs), self.who, self.cost)
 
     def plan(self) -> schedule.PostPlan:
+        if self.post_on is not None:
+            return schedule.repeat_plan(self.post_on, self.last_starts_on, self.registration_closes_at)
         return schedule.single_class_plan(self.first_starts_on, self.last_starts_on, self.registration_closes_at)
 
 
@@ -311,8 +315,12 @@ def _square_source(record: ClassRecord, lead: object) -> tuple[object, tuple[int
     return (banner_run.image, box) if banner_run is not None else (lead.image, None)  # type: ignore[attr-defined]
 
 
-def class_post(record: ClassRecord, year: int, month: int) -> ClassPost | None:
-    """The post for ``record``'s public runs that start in ``year``/``month``; ``None`` when it has none."""
+#: One public run as a post reads it: its first day (Portland), the run, and its sessions in order.
+RunRow = tuple[datetime.date, "ClassOffering", list[Any]]
+
+
+def _runs_of(record: ClassRecord) -> list[RunRow]:
+    """Every published public run of ``record`` that has a date, past ones too, earliest first."""
     from classes.models import ClassOffering
 
     runs_qs = (
@@ -322,26 +330,25 @@ def class_post(record: ClassRecord, year: int, month: int) -> ClassPost | None:
         .prefetch_related("sessions", "instructor_rows", "also_listed_under__guild")
         .order_by("pk")
     )
-    offerings = []
+    rows: list[RunRow] = []
     for offering in runs_qs:
         sessions = sorted(offering.sessions.all(), key=lambda s: s.starts_at)
-        if not sessions:
-            continue
-        first = timezone.localtime(sessions[0].starts_at).date()
-        if (first.year, first.month) == (year, month):
-            offerings.append((first, offering, sessions))
-    if not offerings:
-        return None
-    offerings.sort(key=lambda row: row[0])
+        if sessions:
+            rows.append((timezone.localtime(sessions[0].starts_at).date(), offering, sessions))
+    return sorted(rows, key=lambda row: (row[0], row[1].pk))
+
+
+def _build(record: ClassRecord, rows: list[RunRow], post_on: datetime.date | None = None) -> ClassPost:
+    """The post for these runs of ``record`` (non-empty, earliest first)."""
     runs = []
-    for _first, _offering, sessions in offerings:
+    for _first, _offering, sessions in rows:
         times = {time_range(s.starts_at, s.ends_at) for s in sessions}
         days = tuple(timezone.localtime(s.starts_at).date() for s in sessions)
         runs.append(Run(days=days, time=times.pop() if len(times) == 1 else ""))
-    lead = offerings[0][1]
-    seats = [offering.spots_remaining for _first, offering, _sessions in offerings]
+    lead = rows[0][1]
+    seats = [offering.spots_remaining for _first, offering, _sessions in rows]
     open_seats = None if any(s is None for s in seats) else sum(s or 0 for s in seats)
-    closes = [offering.registration_closes_at for _first, offering, _sessions in offerings]
+    closes = [offering.registration_closes_at for _first, offering, _sessions in rows]
     photo_field, square = _square_source(record, lead)
     return ClassPost(
         title=post_title(lead.title, (day for run in runs for day in run.days)),
@@ -355,7 +362,74 @@ def class_post(record: ClassRecord, year: int, month: int) -> ClassPost | None:
         open_seats=open_seats,
         registration_closes_at=None if any(c is None for c in closes) else max(closes),  # type: ignore[type-var]
         lead=lead,
+        post_on=post_on,
     )
+
+
+def class_post(record: ClassRecord, year: int, month: int) -> ClassPost | None:
+    """Every public run of ``record`` that starts in ``year``/``month``, as one post (the catalog's view of a
+    class in its month); ``None`` when it has none."""
+    rows = [row for row in _runs_of(record) if (row[0].year, row[0].month) == (year, month)]
+    return _build(record, rows) if rows else None
+
+
+# -- Cadence: which posts a class gets (#1551) -------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Period:
+    """One post a class gets: its key, the month it is filed under, its post day (repeats only) and its runs."""
+
+    key: str
+    month: datetime.date
+    post_on: datetime.date | None
+    rows: tuple[RunRow, ...]
+
+
+def _is_series(row: RunRow) -> bool:
+    """A run with sessions on more than one day (a two-day class, a weekly series)."""
+    return len({timezone.localtime(s.starts_at).date() for s in row[2]}) > 1
+
+
+def periods(record: ClassRecord, today: datetime.date | None = None) -> list[Period]:
+    """The posts ``record`` gets (#1551 AC2, AC3), whether or not they are filed yet.
+
+    A series run is posted once in each month a run of it starts: ``month:YYYY-MM``, naming that month's runs.
+    Single-day runs are posted every ``schedule.REPEAT_EVERY_DAYS`` days (``schedule.repeat_post_days``,
+    counted from the class's first single date ever, so the days never drift): ``every14:<post day>``, naming
+    the dates after its post day that are still ahead of ``today``. A period with no such date is not one.
+    """
+    today = today or timezone.localdate()
+    rows = _runs_of(record)
+    found: list[Period] = []
+    series: dict[datetime.date, list[RunRow]] = {}
+    for row in (row for row in rows if _is_series(row)):
+        series.setdefault(row[0].replace(day=1), []).append(row)
+    for month, month_rows in sorted(series.items()):
+        found.append(Period(f"month:{month:%Y-%m}", month, None, tuple(month_rows)))
+    singles = [row for row in rows if not _is_series(row)]
+    if singles:
+        for day in schedule.repeat_post_days(singles[0][0], singles[-1][0]):
+            ahead = [row for row in singles if row[0] > day and row[0] >= today]
+            if ahead:
+                found.append(Period(f"every14:{day.isoformat()}", ahead[0][0].replace(day=1), day, tuple(ahead)))
+    return found
+
+
+def _current(period: Period, today: datetime.date) -> bool:
+    """A period still worth filing: a series month from this one on, or a repeat whose 14 days are not over."""
+    if period.post_on is None:
+        return period.month >= today.replace(day=1)
+    return period.post_on + datetime.timedelta(days=schedule.REPEAT_EVERY_DAYS - 1) >= today
+
+
+def post_for(submission: Submission) -> ClassPost | None:
+    """The post a filed class post stands for now, read from its class by its key; ``None`` when it has none."""
+    record = _record_of(submission)
+    if record is None:
+        return None
+    period = next((p for p in periods(record) if p.key == submission.post_key), None)  # type: ignore[attr-defined]
+    return _build(record, list(period.rows), period.post_on) if period is not None else None
 
 
 # -- Filing: the post on the Content Calendar --------------------------------------------------------
@@ -391,116 +465,317 @@ def _write_assets(submission: Submission, names: list[str], images: list[bytes])
         extra.delete()
 
 
-def _existing(record: ClassRecord, month_start: datetime.date) -> Submission | None:
+#: Which live post of a key stands for it when two do (filed before keys existed): the furthest along.
+_RANK = {"posted": 0, "scheduled": 1, "inbox": 2, "declined": 3}
+
+
+def _record_of(submission: Submission) -> ClassRecord | None:
+    """The class a class post belongs to: its own link, or for one filed before keys (#1551), its run's class."""
+    if submission.class_record_id is not None:  # type: ignore[attr-defined]
+        return submission.class_record  # type: ignore[attr-defined,no-any-return]
+    offering = submission.class_offering  # type: ignore[attr-defined]
+    return offering.class_record if offering is not None else None
+
+
+def _live_posts(record: ClassRecord) -> list[Submission]:
+    """Every class post of ``record`` that is not soft-deleted, declined included, furthest along first."""
+    from django.db.models import Q
+
     from social.models import Submission
 
-    return (
-        Submission.objects.filter(
-            plan_kind=Submission.PlanKind.SINGLE, plan_month=month_start, class_offering__class_record=record
-        )
-        .exclude(status=Submission.Status.DECLINED)
-        .first()
+    posts = Submission.objects.filter(plan_kind=Submission.PlanKind.SINGLE).filter(
+        Q(class_record=record) | Q(class_record__isnull=True, class_offering__class_record=record)
     )
+    return sorted(posts, key=lambda post: (_RANK.get(post.status, 9), post.pk))
 
 
-def file_class_post(record_id: int, year: int, month: int) -> str:
-    """Create, update or take down ``record``'s post for one month; returns what it did, for logs and specs.
+def _covering(live: list[Submission], period: Period) -> Submission | None:
+    """A post filed before the cadence (#1551) that already stands for this repeat's month: on the calendar,
+    posted or declined. Its month gets no second post on top of it; the next month's repeats are filed."""
+    from social.models import Submission
 
-    A posted post is left alone: it is already on Instagram, and so is one the auto poster is publishing
-    (``Submission.redraw_refusal``); the next refresh redraws it. A redraw writes only the fields it owns. A post with no public runs left that month
-    (cancelled, unpublished, moved to another month) comes off the calendar, softly, so it can be restored.
+    month_key = f"month:{period.month:%Y-%m}"
+    held = (Submission.Status.SCHEDULED, Submission.Status.POSTED, Submission.Status.DECLINED)
+    return next((post for post in live if post.post_key == month_key and post.status in held), None)
+
+
+def cadence_live() -> bool:
+    """Whether refreshes may file and take down class posts by the cadence (#1551): only once the one-off
+    ``refile_class_posts --apply`` has keyed the posts filed before it and linked the imports."""
+    from social.models import SocialSettings
+
+    return SocialSettings.cadence_is_live()
+
+
+def file_post(record_id: int, key: str) -> str:
+    """Create, update or take down one of ``record``'s posts, the one ``key`` names; returns what it did.
+
+    Any live post of the key stops a second copy, declined ones included (#1551 AC4): a declined post is left
+    declined, a posted one is already on Instagram, an imported one (no run, made by hand) keeps its slides.
+    A post being published, or published or moved while its slides rendered, is left for the next refresh
+    (``Submission.redraw_refusal``), and a redraw writes only the fields it owns. A post whose period has
+    gone (its runs cancelled, unpublished or moved) comes off the calendar, softly, so it can be restored.
     """
     from classes.models import ClassRecord
+
+    record = ClassRecord.objects.get(pk=record_id)
+    found = periods(record)
+    period = next((p for p in found if p.key == key), None)
+    live = _live_posts(record)
+    existing = next((post for post in live if post.post_key == key), None)
+    left_alone = _left_alone(existing) if existing is not None else ""
+    if left_alone:
+        return left_alone
+    if period is None:
+        if existing is None:
+            return "nothing to do"
+        if cadence_live() or _month_has_no_public_run(record, existing):
+            # Before the refile the flag holds back only the cadence: a class with no public run left in the
+            # post's month (cancelled, unpublished, made private) comes off the calendar as it always did.
+            return _take_down(existing, found)
+        return "cadence not live yet, left alone"
+    if existing is None and not cadence_live():
+        # Before the refile, a new post could land beside an import it has not linked yet.
+        return "cadence not live yet, not filed"
+    if existing is None and period.post_on is not None:
+        cover = _covering(live, period)
+        if cover is not None:
+            return f"covered by post {cover.pk}"
+    return _draw(record, period, existing)
+
+
+def _month_has_no_public_run(record: ClassRecord, post: Submission) -> bool:
+    """True when ``record`` has no public run starting in the month ``post`` is filed under."""
+    month = post.plan_month
+    return month is not None and class_post(record, month.year, month.month) is None
+
+
+def _left_alone(existing: Submission) -> str:
+    """Why a refresh never touches this post (#1551 AC4), or ``""``: posted, declined, or imported by hand."""
+    from social.models import Submission
+
+    if existing.status == Submission.Status.POSTED:
+        return "posted already"
+    if existing.status == Submission.Status.DECLINED:
+        return "declined, left alone"
+    if existing.class_offering_id is None:
+        return "imported, left as made"
+    return ""
+
+
+def _take_down(existing: Submission, found: list[Period]) -> str:
+    """Take down a post whose period has gone, softly. A scheduled post filed by month before the cadence
+    stays while its month still has repeat dates: it covers them (:func:`_covering`)."""
+    from social.models import Submission
+
+    repeat_months = {p.month for p in found if p.post_on is not None}
+    if existing.status == Submission.Status.SCHEDULED and existing.plan_month in repeat_months:
+        return "covers its month, left alone"
+    with transaction.atomic():
+        refusal = existing.redraw_refusal(existing.status, existing.publish_status)
+        if refusal:
+            return refusal
+        existing.delete_softly()
+    return "taken down"
+
+
+def _draw(record: ClassRecord, period: Period, existing: Submission | None) -> str:
+    """Render ``period``'s post and file it new, or write it over ``existing``."""
     from social.models import FileSpec, Submission
     from social.render.slides import back, front
 
-    record = ClassRecord.objects.get(pk=record_id)
-    month_start = datetime.date(year, month, 1)
-    post, existing = class_post(record, year, month), _existing(record, month_start)
-    if existing is not None and existing.status == Submission.Status.POSTED:  # type: ignore[attr-defined]
-        return "posted already"
-    if post is None:
-        if existing is None:
-            return "nothing to do"
-        with transaction.atomic():
-            refusal = existing.redraw_refusal(existing.status, existing.publish_status)  # type: ignore[attr-defined]
-            if refusal:
-                return refusal
-            existing.delete_softly()  # type: ignore[attr-defined]
-        return "taken down"
-
+    post = _build(record, list(period.rows), period.post_on)
     slides = post.slides()
     images = [_png(front(slides)), _png(back(slides))]
     slug = re.sub(r"[^a-z0-9]+", "-", post.title.lower()).strip("-") or "class"
     names = [f"{slug}.png", f"{slug}-2.png"]
-    ideal = post.plan()
     lead = post.lead
 
     if existing is None:
         member = lead.instructor or next(iter(lead.instructor_list), None)  # type: ignore[union-attr]
         if member is None:
             return "no instructor to file it under"
-        submission = Submission.start(
-            member=member,
-            caption=post.caption(),
-            instagram_handles=[],
-            files=[FileSpec(name, "image/png", len(body)) for name, body in zip(names, images, strict=True)],
-        )
-        _write_assets(submission, names, images)
-        submission.class_offering = lead
-        submission.plan_kind = Submission.PlanKind.SINGLE
-        submission.plan_month = month_start
-        submission.plan_first_starts_on, submission.plan_last_starts_on = post.first_starts_on, post.last_starts_on
-        submission.plan_registration_closes_at = post.registration_closes_at
-        submission.save()
+        try:
+            with transaction.atomic():
+                submission = Submission.start(
+                    member=member,
+                    caption=post.caption(),
+                    instagram_handles=[],
+                    files=[FileSpec(name, "image/png", len(body)) for name, body in zip(names, images, strict=True)],
+                )
+                _write_assets(submission, names, images)
+                submission.class_offering = lead
+                submission.class_record = record
+                submission.plan_kind = Submission.PlanKind.SINGLE
+                submission.plan_key = period.key
+                submission.plan_month = period.month
+                submission.plan_post_on = period.post_on
+                submission.plan_first_starts_on, submission.plan_last_starts_on = (
+                    post.first_starts_on,
+                    post.last_starts_on,
+                )
+                submission.plan_registration_closes_at = post.registration_closes_at
+                submission.save()
+        except IntegrityError:
+            # Another refresh filed this key a moment ago (the unique class and key): it stands.
+            return "filed by another refresh"
         # It waits in the Inbox for the team to look it over (Edit Layout) and press Schedule (Morlock,
         # 2026-12-05); its suggested day and planned boost are already filled in there.
-        day = submission.suggested_day
-        plan = schedule.replan(day, ideal)  # type: ignore[arg-type]
+        plan = schedule.replan(submission.suggested_day, post.plan())  # type: ignore[arg-type]
         if schedule.worth_boosting(post.open_seats):
             submission.set_boost(plan.boost_budget_cents, plan.boost_starts_on, plan.boost_ends_on)
         return "filed"
 
     submission = existing
-    with transaction.atomic():
-        refusal = submission.redraw_refusal(submission.status, submission.publish_status)  # type: ignore[attr-defined]
-        if refusal:
-            return refusal
-        _write_assets(submission, names, images)
-        submission.caption = post.caption()  # type: ignore[attr-defined]
-        submission.plan_first_starts_on, submission.plan_last_starts_on = post.first_starts_on, post.last_starts_on  # type: ignore[attr-defined]
-        submission.plan_registration_closes_at = post.registration_closes_at  # type: ignore[attr-defined]
-        # Only what the redraw owns: a full save would write the status it read back over a post published since.
-        submission.save(  # type: ignore[attr-defined]
-            update_fields=["caption", "plan_first_starts_on", "plan_last_starts_on", "plan_registration_closes_at"]
-        )
-    if not schedule.worth_boosting(post.open_seats) and submission.boost_budget_cents:  # type: ignore[attr-defined]
-        submission.set_boost(None, None, None)  # type: ignore[attr-defined]
+    try:
+        with transaction.atomic():
+            refusal = _redraw_in_place(submission, record, period, post, names, images)
+    except IntegrityError:
+        # A post filed before keys whose key another live post of its class already holds (#1570 review).
+        return "another post holds this key"
+    if refusal:
+        return refusal
+    if not schedule.worth_boosting(post.open_seats) and submission.boost_budget_cents:
+        submission.set_boost(None, None, None)
         return "updated, boost cleared (full)"
     return "updated"
 
 
-def months_for(record_id: int) -> set[tuple[int, int]]:
-    """Every month the record has a run starting in, plus every month it already has an automatic post for."""
-    from classes.models import ClassSession
+def _redraw_in_place(
+    submission: Submission, record: ClassRecord, period: Period, post: ClassPost, names: list[str], images: list[bytes]
+) -> str:
+    """Under the row lock, save the fields a redraw owns, then write the redrawn files; a refusal or ``""``.
+
+    The row goes first, so a key another post holds (IntegrityError) stops the redraw before any file changes.
+    """
+    refusal = submission.redraw_refusal(submission.status, submission.publish_status)
+    if refusal:
+        return refusal
+    submission.caption = post.caption()
+    submission.class_record = record  # a post filed before keys gets its class and key on its next redraw
+    submission.plan_key = period.key
+    submission.plan_month = period.month
+    submission.plan_post_on = period.post_on
+    submission.plan_first_starts_on, submission.plan_last_starts_on = post.first_starts_on, post.last_starts_on
+    submission.plan_registration_closes_at = post.registration_closes_at
+    # Only what the redraw owns: a full save would write the status it read back over a post published since.
+    submission.save(
+        update_fields=[
+            "caption",
+            "class_record",
+            "plan_key",
+            "plan_month",
+            "plan_post_on",
+            "plan_first_starts_on",
+            "plan_last_starts_on",
+            "plan_registration_closes_at",
+        ]
+    )
+    _write_assets(submission, names, images)
+    return ""
+
+
+def _key_months(record: ClassRecord, today: datetime.date) -> dict[str, datetime.date]:
+    """Every key worth filing for ``record`` now, with the month it is filed under: its current periods, and
+    the posts of its that are in the Inbox or on the calendar from this month on (one may be due to come down)."""
     from social.models import Submission
 
-    months = {
-        (local.year, local.month)
-        for local in (
-            timezone.localtime(s.starts_at)
-            for s in ClassSession.objects.filter(class_offering__class_record_id=record_id)
+    keys = {p.key: p.month for p in periods(record, today) if _current(p, today)}
+    first = today.replace(day=1)
+    for post in _live_posts(record):
+        open_ = post.status in (Submission.Status.INBOX, Submission.Status.SCHEDULED)
+        if open_ and post.class_offering_id and post.plan_month is not None and post.plan_month >= first:
+            keys.setdefault(post.post_key, post.plan_month)
+    return keys
+
+
+def keys_for(record_id: int) -> list[str]:
+    """Every key a refresh of ``record`` files, redraws or takes down, in order."""
+    from classes.models import ClassRecord
+
+    record = ClassRecord.objects.filter(pk=record_id).first()
+    return sorted(_key_months(record, timezone.localdate())) if record is not None else []
+
+
+def months_for(record_id: int) -> set[tuple[int, int]]:
+    """Every month a refresh of ``record`` touches: the months its keys are filed under."""
+    from classes.models import ClassRecord
+
+    record = ClassRecord.objects.filter(pk=record_id).first()
+    if record is None:
+        return set()
+    return {(month.year, month.month) for month in _key_months(record, timezone.localdate()).values()}
+
+
+def file_class_post(record_id: int, year: int, month: int) -> str:
+    """File, redraw or take down every post of ``record`` filed under ``year``/``month`` (:func:`file_post`);
+    one outcome, or each key's outcome joined, or "nothing to do"."""
+    from classes.models import ClassRecord
+
+    record = ClassRecord.objects.get(pk=record_id)
+    wanted = datetime.date(year, month, 1)
+    keys = sorted(key for key, filed in _key_months(record, timezone.localdate()).items() if filed == wanted)
+    if not keys:
+        return "nothing to do"
+    return "; ".join(file_post(record_id, key) for key in keys)
+
+
+def _advertised(submissions: Iterable[Submission]) -> tuple[dict[int, list[int]], dict[int, int | None]]:
+    """Each class post's advertised runs (its class's public runs whose first date falls from its first to its
+    last planned date), and every such run's open seats, in three queries. Posts that are not class posts, or
+    whose class is not known (an import not linked yet), are left out."""
+    from classes.models import ClassOffering
+    from social.models import Submission
+
+    posts = [
+        post
+        for post in submissions
+        if post.plan_kind == Submission.PlanKind.SINGLE
+        and post.plan_first_starts_on is not None
+        and (post.class_record_id or post.class_offering_id)
+    ]
+    if not posts:
+        return {}, {}
+    offering_records = dict(
+        ClassOffering.objects.filter(pk__in={p.class_offering_id for p in posts if p.class_offering_id}).values_list(
+            "pk", "class_record_id"
         )
-    }
-    months |= {
-        (d.year, d.month)
-        for d in Submission.objects.filter(
-            plan_kind=Submission.PlanKind.SINGLE, class_offering__class_record_id=record_id, plan_month__isnull=False
-        ).values_list("plan_month", flat=True)
-        if d is not None  # the filter already excludes them; this tells the type checker
-    }
-    today = timezone.localdate()
-    return {(y, m) for y, m in months if (y, m) >= (today.year, today.month)}
+    )
+    record_of = {p.pk: p.class_record_id or offering_records[cast(int, p.class_offering_id)] for p in posts}
+    runs = ClassOffering.objects.filter(
+        class_record_id__in={r for r in record_of.values() if r},
+        status=ClassOffering.Status.PUBLISHED,
+        is_private=False,
+    ).prefetch_related("sessions")
+    seats = runs.spots_remaining_map()
+    firsts: dict[int, list[tuple[datetime.date, int]]] = {}
+    for run in runs:
+        starts = [s.starts_at for s in run.sessions.all()]
+        if starts:
+            firsts.setdefault(run.class_record_id, []).append((timezone.localtime(min(starts)).date(), run.pk))
+    advertised = {}
+    for post in posts:
+        first = cast(datetime.date, post.plan_first_starts_on)  # the filter above keeps only dated posts
+        last = post.plan_last_starts_on or first
+        advertised[post.pk] = [pk for day, pk in firsts.get(record_of[post.pk], []) if first <= day <= last]
+    return advertised, seats
+
+
+def full_post_ids(submissions: Iterable[Submission]) -> set[int]:
+    """The class posts among ``submissions`` whose every advertised run is full (#1551 AC10).
+
+    A run with no seat limit is never full, and a post with no advertised run left is not full: that is
+    :func:`no_public_run_ids`. Posts that are not class posts are never in the set.
+    """
+    advertised, seats = _advertised(submissions)
+    return {pk for pk, runs in advertised.items() if runs and all(seats[run] == 0 for run in runs)}
+
+
+def no_public_run_ids(submissions: Iterable[Submission]) -> set[int]:
+    """The class posts among ``submissions`` with no published public run left on their dates (#1570 review):
+    cancelled, unpublished, made private or moved. The auto poster never publishes one."""
+    advertised, _seats = _advertised(submissions)
+    return {pk for pk, runs in advertised.items() if not runs}
 
 
 # -- The monthly catalog ----------------------------------------------------------------------------
@@ -675,12 +950,12 @@ def _redraw_catalog(
 # -- After the team edits a class's best square photo ------------------------------------------------
 
 
-def redraw_for_square(record_id: int, month: datetime.date) -> str:
-    """Redraw the class's post for ``month`` now, so the team sees it, and queue the rest: its other
-    months and every catalog it appears in (``social.tasks.refresh_class_posts``, safe to run twice)."""
+def redraw_for_square(record_id: int, key: str) -> str:
+    """Redraw the class's post ``key`` now, so the team sees it, and queue the rest: its other posts and
+    every catalog it appears in (``social.tasks.refresh_class_posts``, safe to run twice)."""
     from core.tasks import enqueue_on_commit
     from social.tasks import refresh_class_posts
 
-    outcome = file_class_post(record_id, month.year, month.month)
+    outcome = file_post(record_id, key)
     enqueue_on_commit(refresh_class_posts, record_id)
     return outcome

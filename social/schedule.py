@@ -15,6 +15,8 @@ its boost on its post page.
   sign-ups to the start and is boosted to the day before it.
 - Every class with a seat left is boosted, down to the last one: one or two sign-ups can be what
   makes a class run (Morlock, 2026-12-05). Only a full class is posted unboosted (``worth_boosting``).
+- A class run on single days again and again gets a post every ``REPEAT_EVERY_DAYS`` while a date is
+  still ahead (#1551), each boosted only until the next goes up (``repeat_plan``).
 - The monthly catalog goes up ``CATALOG_LEAD_DAYS`` before the 1st and is boosted at
   ``CATALOG_BOOST_CENTS_PER_DAY`` until the month's last class worth boosting closes registration,
   and never past the day before the next month's catalog goes up, so two catalogs never compete.
@@ -35,6 +37,8 @@ from zoneinfo import ZoneInfo
 PACIFIC = ZoneInfo("America/Los_Angeles")
 
 SINGLE_CLASS_LEAD_DAYS = 10
+#: A class run on single days, again and again, gets a post this often while a date is still ahead (#1551).
+REPEAT_EVERY_DAYS = 14
 SINGLE_CLASS_BOOST_CENTS_PER_DAY = 150
 
 CATALOG_LEAD_DAYS = 7
@@ -122,6 +126,33 @@ def single_class_plan(
         raise ValueError("A class's last run can't start before its first.")
     post_on = first_starts_on - datetime.timedelta(days=SINGLE_CLASS_LEAD_DAYS)
     ends = last - datetime.timedelta(days=1)
+    if registration_closes_at is not None:
+        ends = min(ends, last_boost_day(registration_closes_at))
+    return _plan(post_on, ends, SINGLE_CLASS_BOOST_CENTS_PER_DAY)
+
+
+def repeat_post_days(anchor: datetime.date, last_date: datetime.date) -> list[datetime.date]:
+    """The post days of a class run on single days (#1551): ``SINGLE_CLASS_LEAD_DAYS`` before its first date
+    ``anchor``, then every ``REPEAT_EVERY_DAYS``, while a date up to ``last_date`` is still ahead of the day.
+
+    Counted from the class's first date ever, so the days stay put as its dates pass.
+    """
+    days = []
+    day = anchor - datetime.timedelta(days=SINGLE_CLASS_LEAD_DAYS)
+    while day < last_date:
+        days.append(day)
+        day += datetime.timedelta(days=REPEAT_EVERY_DAYS)
+    return days
+
+
+def repeat_plan(
+    post_on: datetime.date, last_starts_on: datetime.date, registration_closes_at: datetime.datetime | None = None
+) -> PostPlan:
+    """One post of a class run on single days: up on ``post_on``, boosted until the next one goes up (its
+    ``REPEAT_EVERY_DAYS`` window), the day before its last date, or the day registration closes, whichever
+    comes first, so two posts for one class never boost at once.
+    """
+    ends = min(post_on + datetime.timedelta(days=REPEAT_EVERY_DAYS - 1), last_starts_on - datetime.timedelta(days=1))
     if registration_closes_at is not None:
         ends = min(ends, last_boost_day(registration_closes_at))
     return _plan(post_on, ends, SINGLE_CLASS_BOOST_CENTS_PER_DAY)

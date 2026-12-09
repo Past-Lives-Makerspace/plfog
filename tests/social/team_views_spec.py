@@ -952,3 +952,50 @@ def describe_post_facts():
         waiting = make_post(render_error=reason)
         inbox = signed_in(_manager()).get(INBOX).content.decode()
         assert reason in inbox.split(f'data-social-item="{waiting.pk}"')[1].split("</article>")[0]
+
+
+def describe_the_class_is_full_note():
+    """A class post whose every run is full says it won't post, wherever its card shows (#1551 AC10)."""
+
+    def _full_class_post(**fields: object) -> Submission:
+        from classes.factories import ClassOfferingFactory, ClassSessionFactory
+        from classes.models import ClassOffering
+
+        day = _future(20)
+        start = timezone.make_aware(datetime.datetime.combine(day, datetime.time(18)))
+        offering = ClassOfferingFactory(capacity=2)
+        ClassSessionFactory(class_offering=offering, starts_at=start, ends_at=start + datetime.timedelta(hours=2))
+        ClassOffering.objects.filter(pk=offering.pk).update(status=ClassOffering.Status.PUBLISHED, capacity=0)
+        return make_post(
+            plan_kind=Submission.PlanKind.SINGLE,
+            class_record=offering.class_record,
+            plan_key=f"every14:{day.isoformat()}",
+            plan_first_starts_on=day,
+            plan_last_starts_on=day,
+            **fields,
+        )
+
+    NOTE = "Not posting: the class is full"
+
+    def it_shows_on_the_calendar_and_the_post_page(r2):
+        post = _full_class_post(status=S.SCHEDULED, scheduled_for=_future(5))
+        calendar = signed_in(_plain()).get(CALENDAR, {"month": post.scheduled_for.strftime("%Y-%m")}).content.decode()
+        assert calendar.count(NOTE) == 3  # the info panel, the phone day panel and the month's list
+        assert NOTE in signed_in(_manager()).get(_post_url(post)).content.decode()
+
+    def it_shows_on_an_inbox_card(r2):
+        post = _full_class_post()
+        inbox = signed_in(_manager()).get(INBOX).content.decode()
+        card = inbox.split(f'data-social-item="{post.pk}"')[1].split("</article>")[0]
+        assert f"data-social-not-posting>{NOTE}" in card
+
+    def it_gives_way_to_a_publishing_note_and_leaves_a_posted_one_quiet(r2):
+        failing = _full_class_post(
+            status=S.SCHEDULED, scheduled_for=_future(5), publish_status="failed", publish_error="Glimmer refused"
+        )
+        page = signed_in(_manager()).get(_post_url(failing)).content.decode()
+        assert "post: Glimmer refused" in page and NOTE not in page
+        Submission.objects.filter(pk=failing.pk).update(
+            status=S.POSTED, publish_status="published", posted_at=timezone.now()
+        )
+        assert NOTE not in signed_in(_manager()).get(_post_url(failing)).content.decode()

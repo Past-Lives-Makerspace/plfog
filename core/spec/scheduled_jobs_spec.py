@@ -80,12 +80,14 @@ _DISPATCHER_DAILY = {
     "check_needs_attention",
     "prune_task_results",
     "check_eventbrite_listings",
+    "refresh_class_posts",
 }
 _DISPATCHER_WEEKLY = {"post_weekly_calendar_digest", "post_weekly_classes_digest"}
 
 # The frequencies each job cannot run at (#1427), with the reason in the registry.
 _D, _W, _M = Cadence.DAILY, Cadence.WEEKLY, Cadence.MONTHLY
 _EXCLUDED = {
+    "refresh_class_posts": (_W, _M),
     "take_cycle_snapshot": (_W,),
     "send_daily_reminders": (_W, _M),
     "bill_tabs": (_W, _M),

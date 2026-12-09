@@ -42,6 +42,22 @@ class PostCard:
 
     submission: Submission
     slides: tuple[Slide, ...]
+    #: Every run this class post advertises is full (#1551 AC10): the auto poster won't post it for now.
+    class_full: bool = False
+
+    @property
+    def not_posting(self) -> str:
+        """Why the auto poster is holding this post back, for its card; ``""`` when nothing is.
+
+        The publishing note (``Submission.publish_note``) comes first; a class post in the Inbox or on the
+        calendar whose class is full says so, since it won't post while it stays full.
+        """
+        from social.models import Submission
+
+        if self.submission.publish_note:
+            return self.submission.publish_note
+        waiting = self.submission.status in (Submission.Status.INBOX, Submission.Status.SCHEDULED)
+        return "Not posting: the class is full" if self.class_full and waiting else ""
 
     @property
     def caption_html(self) -> SafeString:
@@ -77,14 +93,18 @@ def cards_for(submissions: Iterable[Submission]) -> list[PostCard]:
     (:meth:`SubmissionQuerySet.for_cards`). While the private bucket is not set the cards still
     draw, with no pictures.
     """
+    from social.class_posts import full_post_ids
+
     submissions = list(submissions)
     assets = [asset for submission in submissions for asset in submission.assets.all()]
     ready = uploads.is_configured()
     urls = uploads.view_urls(assets) if ready else {}
+    full = full_post_ids(submissions)
     return [
         PostCard(
             submission=submission,
             slides=tuple(Slide(asset=asset, url=urls[asset.pk] if ready else "") for asset in submission.assets.all()),
+            class_full=submission.pk in full,
         )
         for submission in submissions
     ]

@@ -20,7 +20,7 @@ from classes.factories import ClassOfferingFactory, ClassSessionFactory
 from classes.models import ClassOffering
 from membership.models import AdminCapability, Member
 from social import class_posts, uploads
-from social.models import Submission
+from social.models import SocialSettings, Submission
 from tests.membership.factories import MembershipPlanFactory
 from tests.social.factories import make_post
 
@@ -89,6 +89,7 @@ def describe_edit_layout_from_the_inbox():
         ClassOffering.objects.filter(pk=offering.pk).update(status=ClassOffering.Status.PUBLISHED)
         offering.refresh_from_db()
         offering.class_record.set_square_photo(None, 0, 0, 4)
+        SocialSettings.turn_cadence_on()  # filing by the cadence is on, as once the refile has run (#1551)
         class_posts.file_class_post(offering.class_record_id, day.year, day.month)
         post = Submission.objects.get(plan_kind=Submission.PlanKind.SINGLE)
 
