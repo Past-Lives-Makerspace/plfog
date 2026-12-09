@@ -25,7 +25,7 @@ Context: months ([(first day of month, [PostCard])]), tab, tabs, instagram_handl
             <article class="pl-social-item" data-social-item="{{ card.submission.pk }}">
                 {% include "social/partials/_post_card.html" with card=card %}
                 <p class="pl-social-item__meta" data-social-meta>
-                    Posted {{ card.submission.posted_at|date:"M j, g:i A" }} by <strong>{% if card.submission.posted_by %}{{ card.submission.posted_by.display_name }}{% else %}a former member{% endif %}</strong>
+                    Posted {{ card.submission.posted_at|date:"M j, g:i A" }} by <strong>{% if card.submission.published_by_portal %}the portal{% elif card.submission.posted_by %}{{ card.submission.posted_by.display_name }}{% else %}a former member{% endif %}</strong>
                 </p>
                 <div class="pl-social-item__actions">
                     <a href="{{ card.submission.instagram_url }}" target="_blank" rel="noopener" class="pl-btn pl-btn--secondary pl-btn--sm" data-social-instagram-link>View on Instagram</a>

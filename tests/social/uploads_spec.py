@@ -86,3 +86,84 @@ def describe_confirm():
         stubbed.add_client_error("head_object", service_error_code="AccessDenied", http_status_code=403)
         with pytest.raises(ClientError):
             uploads.confirm(AssetFactory())
+
+
+def _image(size: tuple[int, int], fmt: str) -> bytes:
+    import io
+
+    from PIL import Image
+
+    out = io.BytesIO()
+    Image.new("RGB", size, (200, 90, 40)).save(out, fmt)
+    return out.getvalue()
+
+
+def _opened(body: bytes):
+    import io
+
+    from PIL import Image
+
+    return Image.open(io.BytesIO(body))
+
+
+def describe_instagram_jpeg():
+    def it_leaves_a_jpeg_already_in_instagrams_range_as_it_is():
+        assert uploads.instagram_jpeg(_image((800, 1000), "JPEG"), "image/jpeg") is None
+        assert uploads.instagram_jpeg(_image((1910, 1000), "JPEG"), "image/jpeg") is None
+
+    def it_turns_a_png_into_a_jpeg():
+        made = _opened(uploads.instagram_jpeg(_image((1000, 1000), "PNG"), "image/png"))
+        assert (made.format, made.size) == ("JPEG", (1000, 1000))
+
+    def it_converts_a_file_named_jpeg_that_is_not_one():
+        made = _opened(uploads.instagram_jpeg(_image((100, 100), "PNG"), "image/jpeg"))
+        assert made.format == "JPEG"
+
+    def it_centre_crops_a_phone_portrait_to_four_by_five():
+        made = _opened(uploads.instagram_jpeg(_image((750, 1000), "JPEG"), "image/jpeg"))
+        assert made.size == (750, 938)
+
+    def it_centre_crops_a_panorama_to_one_point_nine_one():
+        made = _opened(uploads.instagram_jpeg(_image((3000, 1000), "PNG"), "image/png"))
+        assert made.size == (1440, 754)
+
+    def it_caps_the_long_edge_at_1440():
+        made = _opened(uploads.instagram_jpeg(_image((2000, 2000), "PNG"), "image/png"))
+        assert made.size == (1440, 1440)
+
+    def it_refuses_a_file_that_is_not_an_image():
+        with pytest.raises(uploads.PhotoUnreadable):
+            uploads.instagram_jpeg(b"not a picture", "image/png")
+
+
+def describe_publish_url():
+    def _body(data: bytes):
+        import io
+
+        from botocore.response import StreamingBody
+
+        return StreamingBody(io.BytesIO(data), len(data))
+
+    def it_signs_a_ready_jpeg_for_an_hour_as_it_is(stubbed):
+        asset = AssetFactory(key="inbox/ok.jpg")
+        body = _image((800, 1000), "JPEG")
+        stubbed.add_response("get_object", {"Body": _body(body)}, {"Bucket": "plfog-social", "Key": "inbox/ok.jpg"})
+        url = uploads.publish_url(asset)
+        assert "/inbox/ok.jpg?" in url and "X-Amz-Expires=3600" in url
+
+    def it_stores_and_signs_an_instagram_ready_copy_of_any_other_photo(stubbed):
+        from botocore.stub import ANY
+
+        asset = AssetFactory(key="inbox/p.png", content_type="image/png")
+        body = _image((1000, 1000), "PNG")
+        stubbed.add_response("get_object", {"Body": _body(body)}, {"Bucket": "plfog-social", "Key": "inbox/p.png"})
+        stubbed.add_response(
+            "put_object",
+            {},
+            {"Bucket": "plfog-social", "Key": "inbox/p.png.ig.jpg", "Body": ANY, "ContentType": "image/jpeg"},
+        )
+        assert "/inbox/p.png.ig.jpg?" in uploads.publish_url(asset)
+
+    def it_signs_a_video_without_reading_it(stubbed):
+        asset = AssetFactory(key="inbox/v.mp4", kind=Asset.Kind.VIDEO, content_type="video/mp4")
+        assert "/inbox/v.mp4?" in uploads.publish_url(asset)

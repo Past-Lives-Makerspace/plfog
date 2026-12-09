@@ -44,7 +44,7 @@ from hub.view_as import (
     social_manager_required,
     social_post_access_required,
 )
-from social import instagram_limits, uploads
+from social import instagram_limits, meta, uploads
 from social.cards import cards_for
 from social.content_calendar import WEEKDAY_HEADERS, Month
 from social.forms import (
@@ -145,6 +145,7 @@ def content_calendar(request: HttpRequest) -> HttpResponse:
     """The Content Calendar: a month of scheduled posts, a thumbnail on each day, then the same posts as a list.
 
     Every member sees it; only the team gets the Boosted badges and can drag a post to another day.
+    While the Meta keys are blank it says auto posting is off (#1545).
     """
     today = timezone.localdate()
     month = Month.parse(request.GET.get("month"), today)
@@ -171,6 +172,7 @@ def content_calendar(request: HttpRequest) -> HttpResponse:
             "this_month": Month.parse(None, today),
             "can_manage": has_social_manager_access(request),
             "budget": _budget(month.first) if has_social_manager_access(request) else None,
+            "autopost_on": meta.is_configured(),
         },
     )
 
