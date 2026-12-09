@@ -1,0 +1,11 @@
+bump = "minor"
+audience = ["admins"]
+date = "2026-12-09"
+feature = "home.search"
+guidance = "link"
+target = "home.search"
+title = "Search finds every site setting"
+changes = [
+  "Admins can search for any setting, like the door code, Eventbrite sync or a guild's late cancel fee, and land on the page that changes it with the setting highlighted.",
+  "A setting that lives only in the Django admin opens there, with its field highlighted the same way.",
+]
