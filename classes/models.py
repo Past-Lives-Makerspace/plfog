@@ -7466,6 +7466,36 @@ class Registration(models.Model):
         db_default="",
         help_text="The Eventbrite attendee (one ticket) this registration is. Unique, so a redelivered order adds nothing.",
     )
+    # Where the person came from before signing up (core.visit_source), so "where do our registrations come
+    # from" is answered here rather than only in Google Analytics (Morlock, 2026-12-08).
+    came_from_source = models.CharField(
+        max_length=100,
+        blank=True,
+        default="",
+        db_default="",
+        help_text="The utm_source on the link they arrived by, e.g. instagram, craigslist, newsletter. Blank if untagged.",
+    )
+    came_from_medium = models.CharField(
+        max_length=100,
+        blank=True,
+        default="",
+        db_default="",
+        help_text="The utm_medium on the link they arrived by, e.g. social, email, classified.",
+    )
+    came_from_campaign = models.CharField(
+        max_length=100,
+        blank=True,
+        default="",
+        db_default="",
+        help_text="The utm_campaign on the link they arrived by, e.g. dec-catalog.",
+    )
+    came_from_site = models.CharField(
+        max_length=253,
+        blank=True,
+        default="",
+        db_default="",
+        help_text="The website that sent them, by name only (google.com), when the link carried no utm_source.",
+    )
 
     objects = RegistrationQuerySet.as_manager()
 

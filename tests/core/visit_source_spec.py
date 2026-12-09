@@ -1,0 +1,110 @@
+"""core.visit_source: where a visitor to the class pages came from, kept for their registration (Morlock, 2026-12-08)."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+from django.contrib.sessions.middleware import SessionMiddleware
+from django.http import HttpResponse
+from django.test import RequestFactory
+
+from core.visit_source import SESSION_KEY, VisitSourceMiddleware, remember, stamp_visit_source
+
+
+def _request(path: str = "/classes/picture-framing/", referrer: str = "", method: str = "get"):
+    extra = {"HTTP_REFERER": referrer} if referrer else {}
+    request = getattr(RequestFactory(), method)(path, **extra)
+    SessionMiddleware(lambda r: HttpResponse()).process_request(request)
+    return request
+
+
+def describe_remember():
+    def it_keeps_the_links_utm_labels():
+        request = _request("/classes/x/?utm_source=craigslist&utm_medium=classified&utm_campaign=dec-catalog")
+        remember(request)
+        assert request.session[SESSION_KEY] == {
+            "source": "craigslist",
+            "medium": "classified",
+            "campaign": "dec-catalog",
+            "site": "",
+        }
+
+    def it_lets_a_later_tagged_link_replace_an_earlier_one():
+        request = _request("/classes/x/?utm_source=instagram")
+        remember(request)
+        request.GET = _request("/classes/x/?utm_source=newsletter").GET
+        remember(request)
+        assert request.session[SESSION_KEY]["source"] == "newsletter"
+
+    def it_keeps_the_sending_sites_name_only_when_the_link_is_untagged():
+        request = _request(referrer="https://www.google.com/search?q=embroidery+class+portland")
+        remember(request)
+        assert request.session[SESSION_KEY] == {"source": "", "medium": "", "campaign": "", "site": "google.com"}
+
+    def it_keeps_the_first_outside_site_of_a_visit():
+        request = _request(referrer="https://reddit.com/r/portland")
+        remember(request)
+        request.META["HTTP_REFERER"] = "https://google.com/"
+        remember(request)
+        assert request.session[SESSION_KEY]["site"] == "reddit.com"
+
+    @pytest.mark.parametrize(
+        "referrer",
+        [
+            "https://checkout.stripe.com/c/pay/cs_1",
+            "https://pastlives.space/",
+            "https://members.pastlives.space/x",
+            "http://testserver/classes/",
+        ],
+    )
+    def it_never_counts_our_own_pages_or_stripe_as_a_source(referrer):
+        request = _request(referrer=referrer)
+        remember(request)
+        assert SESSION_KEY not in request.session
+
+    def it_remembers_nothing_without_a_tag_or_a_sender():
+        request = _request()
+        remember(request)
+        assert SESSION_KEY not in request.session
+
+    def it_cuts_an_overlong_label_to_fit_its_field():
+        request = _request("/classes/x/?utm_source=" + "a" * 300)
+        remember(request)
+        assert len(request.session[SESSION_KEY]["source"]) == 100
+
+
+def describe_the_middleware():
+    def _run(request):
+        VisitSourceMiddleware(lambda r: HttpResponse())(request)
+        return request
+
+    def it_remembers_on_a_class_page_load():
+        assert SESSION_KEY in _run(_request("/classes/x/?utm_source=instagram")).session
+
+    def it_leaves_other_pages_and_form_posts_alone():
+        assert SESSION_KEY not in _run(_request("/members/?utm_source=instagram")).session
+        assert SESSION_KEY not in _run(_request("/classes/x/?utm_source=instagram", method="post")).session
+
+
+def describe_stamp_visit_source():
+    def it_copies_what_was_remembered_onto_the_registration():
+        request = _request("/classes/x/?utm_source=instagram&utm_medium=social")
+        remember(request)
+        registration = SimpleNamespace()
+        stamp_visit_source(request, registration)
+        assert (registration.came_from_source, registration.came_from_medium, registration.came_from_site) == (
+            "instagram",
+            "social",
+            "",
+        )
+
+    def it_leaves_every_field_blank_when_nothing_was_remembered():
+        registration = SimpleNamespace()
+        stamp_visit_source(_request(), registration)
+        assert vars(registration) == {
+            "came_from_source": "",
+            "came_from_medium": "",
+            "came_from_campaign": "",
+            "came_from_site": "",
+        }

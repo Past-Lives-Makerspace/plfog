@@ -154,6 +154,7 @@ from core.htmx import wants_fragment
 from core.integrations.eventbrite import EVENTBRITE_RULE_PARTS, EventbriteClient, EventbriteSync, fee_breakdown
 from core.models import SiteConfiguration
 from core.urls_util import book_absolute_url
+from core.visit_source import stamp_visit_source
 from core.images import image_upload_refusal
 
 logger = logging.getLogger(__name__)
@@ -1304,6 +1305,7 @@ def register(request: HttpRequest, class_slug: str, pk: int) -> HttpResponse:
                 return _convert_waitlist_claim(request, form, existing)
             return _resume_existing_registration(request, existing, form)
 
+        stamp_visit_source(request, form.instance)
         registration, created = _save_registration(form, offering, form.cleaned_data["email"])
         if not created:
             return _resume_existing_registration(request, registration, form)

@@ -369,6 +369,8 @@ MIDDLEWARE = [
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
+    # Remembers where a visitor to the class pages came from, for their registration (core.visit_source).
+    "core.visit_source.VisitSourceMiddleware",
     "core.middleware.ToastFlashMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
     "allauth.account.middleware.AccountMiddleware",
