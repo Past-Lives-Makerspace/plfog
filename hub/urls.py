@@ -679,6 +679,8 @@ urlpatterns = [
     # One guild's wiki inside the wiki (#1531); ``space-wide`` is the pages with no guild.
     path("wiki/g/<slug:slug>/", wiki_views.hub_wiki_guild, name="hub_wiki_guild"),
     path("wiki/new/", wiki_views.hub_wiki_new, name="hub_wiki_new"),
+    # Upload A File (#1532); ``upload`` is in RESERVED_WIKI_SLUGS like every fixed segment.
+    path("wiki/upload/", wiki_views.hub_wiki_upload, name="hub_wiki_upload"),
     path("wiki/new/<slug:kind>/", wiki_views.hub_wiki_create, name="hub_wiki_create"),
     path("wiki/new/<slug:kind>/autosave/", wiki_views.hub_wiki_new_autosave, name="hub_wiki_new_autosave"),
     path("wiki/drafts/", wiki_views.hub_wiki_drafts, name="hub_wiki_drafts"),

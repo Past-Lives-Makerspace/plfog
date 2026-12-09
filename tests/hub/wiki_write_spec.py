@@ -906,7 +906,7 @@ def describe_the_quick_photo():
         attachment = page.attachments.get()
         assert attachment.label == "The right blade"
         assert attachment.uploaded_by == user.member
-        assert "Photo added. Thanks." in response["HX-Trigger"]
+        assert "Added. Thanks." in response["HX-Trigger"]
 
     def it_never_drops_a_green_check(client: Client):
         # The asymmetry with a tip is deliberate: the cheapest contribution is the one with
@@ -936,7 +936,8 @@ def describe_the_quick_photo():
         page.refresh_from_db()
         assert "Riving knife" in page.search_text
 
-    def it_422s_a_document(client: Client):
+    def it_files_a_document_under_the_files(client: Client):
+        # #1532: + Add A Photo Or File takes a document, which lands in the file list.
         _login(client, "photo_pdf")
         page = WikiPageFactory()
         response = client.post(
@@ -946,8 +947,22 @@ def describe_the_quick_photo():
                 "caption": "A document",
             },
         )
+        assert response.status_code == 200
+        assert [item.label for item in response.context["file_attachments"]] == ["A document"]
+        assert response.context["photo_attachments"] == []
+
+    def it_422s_a_type_the_wiki_refuses(client: Client):
+        _login(client, "photo_exe")
+        page = WikiPageFactory()
+        response = client.post(
+            reverse("hub_wiki_quick_photo", args=[page.slug]),
+            {
+                "photo": SimpleUploadedFile("tool.exe", b"MZ", content_type="application/octet-stream"),
+                "caption": "A program",
+            },
+        )
         assert response.status_code == 422
-        assert "not an image" in response["HX-Trigger"]
+        assert "Unsupported file type" in response["HX-Trigger"]
 
     def it_422s_a_missing_caption(client: Client):
         _login(client, "photo_nocaption")

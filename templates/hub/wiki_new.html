@@ -8,7 +8,8 @@ The starter chooser. The grid renders from membership/wiki_starters.py module da
 from hardcoded markup — that is the seam spec D extends with its seventh Safety & Rules card,
 and six hand-written blocks here would force D to edit this template.
 
-Every card carries the incoming ?guild= / ?title= / ?wanted= through unchanged. Spec B renders
+Every card carries the incoming ?guild= / ?title= / ?wanted= through unchanged. A starter with
+upload set ("A file or document", #1532) links to /wiki/upload/ instead of the editor. Spec B renders
 "Start this page" links from four surfaces and each has to survive this one hop, or B's whole
 wanted-page loop silently never completes.
 {% endcomment %}
@@ -18,7 +19,7 @@ wanted-page loop silently never completes.
 {% if can_write %}
 <div class="pl-wp-starter-grid">
     {% for starter in starters %}
-    <a href="{% url 'hub_wiki_create' starter.kind %}{% if carried_params %}?{{ carried_params }}{% endif %}" class="hub-card pl-wp-starter">
+    <a href="{% if starter.upload %}{% url 'hub_wiki_upload' %}{% else %}{% url 'hub_wiki_create' starter.kind %}{% endif %}{% if carried_params %}?{{ carried_params }}{% endif %}" class="hub-card pl-wp-starter">
         <span class="pl-wp-starter__title">{{ starter.label }}</span>
         <span class="hub-text-muted pl-wp-starter__desc">{{ starter.description }}</span>
     </a>

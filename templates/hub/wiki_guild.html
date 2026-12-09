@@ -7,8 +7,9 @@
 {% comment %}
 One guild's wiki inside the wiki (#1531 part 1): /wiki/g/<slug>/, and /wiki/g/space-wide/ for
 the pages with no guild. A wiki header (breadcrumb, the guild's colour logo or the brand mark,
-"<Guild> Wiki", the count line with the lead and a Guild Page link, + New Page with the guild
-prefilled) over the SAME partial the guild page's Wiki tab renders, on the context
+"<Guild> Wiki", the count line with the lead and a Guild Page link, Print Stickers for this scope
+for whoever sees the lead panels (wiki_tab_can_verify), Upload A File and + New Page
+with the guild prefilled; the upload modal itself comes with the tab partial) over the SAME partial the guild page's Wiki tab renders, on the context
 guild_wiki_tab_block builds for both, so the tab and the landing can never disagree.
 
 The logo follows the sidebar's rule: guild.logo_prefix names a file in static/img/guild_logos/,
@@ -28,9 +29,10 @@ and a guild with no prefix shows no image rather than a broken one.
             <p class="hub-text-muted pl-wp-guildhead__sub">{{ landing_count_line }}{% if wiki_tab_guild %} <a href="{% url 'hub_guild_detail' wiki_tab_guild.slug %}">Guild Page &rarr;</a>{% endif %}</p>
         </div>
     </div>
-    {% if can_write %}
+    {% if can_write or can_print_stickers %}
     <span class="pl-wp-guildhead__actions">
-        <a href="{{ wiki_tab_new_url }}" class="pl-btn pl-btn--primary">+ New Page</a>
+        {% if can_print_stickers %}<a href="{% url 'hub_wiki_stickers' %}?guild={{ wiki_tab_scope_slug|urlencode }}" target="_blank" data-pl-new-window rel="noopener" class="pl-btn pl-btn--ghost">Print Stickers</a>{% endif %}
+        {% if can_write %}{% include "hub/partials/_wiki_header_actions.html" with wiki_new_url=wiki_tab_new_url %}{% endif %}
     </span>
     {% endif %}
 </div>

@@ -54,7 +54,7 @@ def describe_the_wiki_home():
         _login(client, "waiting_recent")
         written = WikiPageFactory(title="Finishing Walnut")
         WikiPageFactory(title="Dust Collection", seeded=True)
-        assert _home(client).context["recent_pages"] == [written]
+        assert [row["page"] for row in _home(client).context["wiki_recent_rows"]] == [written]
 
     def it_lists_stubs_waiting_for_a_writer_with_a_link_into_the_editor(client: Client):
         _login(client, "waiting_card")
@@ -92,15 +92,10 @@ def describe_the_wiki_home():
         WikiPageFactory(title="Unwanted Starter", seeded=True, archived=True)
         assert _home(client).context["waiting_pages"] == []
 
-    def it_leaves_out_machine_stubs_which_the_machines_card_lists(client: Client):
+    def it_leaves_out_machine_stubs_which_each_guild_landing_lists(client: Client):
         _login(client, "waiting_machine")
         WikiPageFactory(title="Table Saw", kind=WikiPage.Kind.MACHINE, seeded=True)
         assert _home(client).context["waiting_pages"] == []
-
-    def it_follows_the_filters(client: Client):
-        _login(client, "waiting_filtered")
-        WikiPageFactory(title="A Material", kind=WikiPage.Kind.MATERIAL, seeded=True)
-        assert _home(client, kind="howto").context["waiting_pages"] == []
 
     def it_offers_no_invitation_to_someone_who_cannot_write(client: Client):
         _login(client, "waiting_invited", status=Member.Status.INVITED)
@@ -108,11 +103,6 @@ def describe_the_wiki_home():
         response = _home(client)
         assert response.status_code == 200
         assert response.context["waiting_pages"] == []
-
-    def it_does_not_show_the_empty_filter_state_when_only_stubs_match(client: Client):
-        _login(client, "waiting_only")
-        WikiPageFactory(title="A Material", kind=WikiPage.Kind.MATERIAL, seeded=True)
-        assert b"Nothing matches those filters." not in _home(client, kind="material").content
 
     def it_does_not_add_a_query_per_waiting_page(client: Client):
         _login(client, "waiting_queries")

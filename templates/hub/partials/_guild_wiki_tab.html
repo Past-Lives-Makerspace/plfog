@@ -46,6 +46,7 @@ lost with it.{% endcomment %}
     <span class="pl-wp-tab__search-actions">
         {% comment %}Only on the guild page: the landing carries + New Page in its header, and two buttons for one action on one screen read as a bug.{% endcomment %}
         {% if wiki_tab_landing_url %}<a href="{{ wiki_tab_new_url }}" class="pl-btn pl-btn--primary pl-btn--sm">+ Start A Page</a>{% endif %}
+        {% if wiki_tab_landing_url and wiki_upload_form %}<button type="button" class="pl-btn pl-btn--secondary pl-btn--sm" @click="$dispatch('open-modal', 'wiki-upload')">&#8593; Upload A File</button>{% endif %}
         {% comment %}The way from the guild page into the guild's own wiki landing (#1531). Blank on the landing itself, where it would point at the page it is on.{% endcomment %}
         {% if wiki_tab_landing_url %}<a href="{{ wiki_tab_landing_url }}" class="pl-wp-tab__search-link" data-guidance-target="guild.wiki-browse">Browse the {{ wiki_tab_scope_label }} Wiki &rarr;</a>{% endif %}
     </span>
@@ -75,6 +76,7 @@ lost with it.{% endcomment %}
         <p class="hub-text-muted">Start the first page {% if wiki_tab_guild %}for {{ wiki_tab_guild.name }}{% else %}about the whole space{% endif %}, or ask someone to write one.</p>
         <div class="pl-wp-tab__empty-actions">
             {% if wiki_tab_landing_url %}<a href="{{ wiki_tab_new_url }}" class="pl-btn pl-btn--primary pl-btn--sm">+ Start A Page</a>{% endif %}
+            {% if wiki_tab_landing_url and wiki_upload_form %}<button type="button" class="pl-btn pl-btn--secondary pl-btn--sm" @click="$dispatch('open-modal', 'wiki-upload')">&#8593; Upload A File</button>{% endif %}
             {% if wiki_tab_can_verify %}<a href="{{ wiki_tab_wanted_url }}" class="pl-btn pl-btn--ghost pl-btn--sm">+ Add A Wanted Page</a>{% endif %}
         </div>
         {% comment %}The same guidance target as the search row's link: the two never render together (one needs pages, the other none).{% endcomment %}
@@ -92,7 +94,7 @@ lost with it.{% endcomment %}
         {% for page in wiki_tab_recent %}
         <p class="pl-wp-tab__recent-row">
             <a href="{{ page.get_absolute_url }}">{{ page.title }}</a>
-            <span class="hub-text-muted">{% if page.updated_by %}{{ page.updated_by.display_name }} &middot; {% endif %}{{ page.updated_at|timesince }} ago</span>
+            <span class="hub-text-muted">{% if page.file_type_label %}{{ page.file_type_label }} &middot; {% endif %}{% if page.updated_by %}{{ page.updated_by.display_name }} &middot; {% endif %}{{ page.updated_at|timesince }} ago</span>
         </p>
         {% endfor %}
     </div>
@@ -103,7 +105,7 @@ lost with it.{% endcomment %}
         <h3 class="hub-detail-label pl-wp-tab__panel-title">Overdue For Review
             <span class="pl-help pl-help--right">
                 <span class="pl-help__icon" tabindex="0" role="img" aria-label="How the review clock works">?</span>
-                <span class="pl-help__bubble">Machines every 12 months, how-tos and materials every 24, guild info and reference every 12. Project pages never expire.</span>
+                <span class="pl-help__bubble">Machines every 12 months, how-tos, materials and files every 24, guild info and reference every 12. Project pages never expire.</span>
             </span>
         </h3>
         <p class="hub-text-muted">Past their check-up date. One tap says it's still right.</p>
@@ -169,4 +171,6 @@ lost with it.{% endcomment %}
 {% endif %}
 
 </div>
+{% comment %}Upload A File's modal (#1532), for the buttons above and the landing header's, prefilled with this guild.{% endcomment %}
+{% if wiki_upload_form %}{% include "components/modal.html" with modal_id="wiki-upload" modal_title="Upload A File" modal_body_include="hub/partials/_wiki_upload_form.html" %}{% endif %}
 </div>

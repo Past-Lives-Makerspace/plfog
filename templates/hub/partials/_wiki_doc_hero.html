@@ -1,0 +1,35 @@
+{% comment %}
+A File or document page's file, shown first under the title and status (#1532): a photo inline at
+full width (a tap opens it), a PDF in the browser's own viewer, and for any other type the bar alone.
+The bar names the type, the file, its size and who uploaded it, with one button: Open for what a
+browser shows, Download for what it cannot (a cross origin download attribute would do nothing).
+
+Open and Download link the file's own URL on the default storage, as the attachment cards do; a new
+tab to another host carries no data-pl-new-window (tests/new_window_links_lint_spec.py), and
+Download opts out of hx-boost (FRONTEND.md rule 24).
+{% endcomment %}
+{% with item=doc_hero %}
+<div class="hub-card pl-wp-doc">
+    {% if item.is_image %}
+    <a href="{{ item.file.url }}" target="_blank" rel="noopener" class="pl-wp-doc__photo"><img src="{{ item.file.url }}" alt="{{ page.title }}"></a>
+    {% elif item.is_pdf %}
+    {# The frame gets its src only above the 640px breakpoint, so a phone never downloads a PDF it hides. #}
+    <iframe class="pl-wp-doc__frame" data-src="{{ item.file.url }}" title="{{ page.title }}" x-data x-init="if (!window.matchMedia('(max-width: 640px)').matches) $el.src = $el.dataset.src"></iframe>
+    {% endif %}
+    <div class="pl-wp-doc__bar">
+        <div class="pl-wp-doc__name"><span class="pl-wp-filechip">{{ item.type_label }}</span><span>{{ item.file_name }} &middot; {{ item.size_label }} &middot; uploaded {{ item.created_at|date:"j M Y" }}{% if item.uploaded_by %} by {{ item.uploaded_by.display_name }}{% endif %}</span></div>
+        <div class="pl-wp-doc__actions">
+            {% if item.is_image or item.is_pdf %}
+            <a href="{{ item.file.url }}" target="_blank" rel="noopener" class="pl-btn pl-btn--secondary pl-btn--sm">Open</a>
+            {% else %}
+            <a href="{{ item.file.url }}" hx-boost="false" class="pl-btn pl-btn--primary pl-btn--sm">Download</a>
+            {% endif %}
+        </div>
+    </div>
+</div>
+{% if can_edit and not page.has_written_body %}
+<div class="hub-card pl-wp-doc__about">
+    <p class="hub-text-muted">Nobody has said what this file is for yet. <a href="{% url 'hub_wiki_edit' page.slug %}">Add a line</a> about when to use it, and it will show here.</p>
+</div>
+{% endif %}
+{% endwith %}

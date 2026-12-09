@@ -6,7 +6,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("membership", "0310_guildstaffmembership_position"),
+        ("membership", "0311_merge_guildstaffmembership_position_and_and_size"),
     ]
 
     operations = [

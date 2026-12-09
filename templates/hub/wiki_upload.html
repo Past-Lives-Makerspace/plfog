@@ -1,0 +1,24 @@
+{% extends "hub/base.html" %}
+{% block body_class %}pl-wp-screen{% endblock %}
+{% block title %}Upload A File{% endblock %}
+
+{% block content %}
+{% comment %}
+/wiki/upload/ (#1532): Upload A File as a page. The modal on the wiki home, a guild landing and the
+guild page's Wiki tab posts here, so a refused upload comes back to this page with its errors. A
+member who may not write gets the starter chooser's refusal, as New Page answers them.
+{% endcomment %}
+<nav class="pl-wp-breadcrumbs" aria-label="Breadcrumb"><a href="{% url 'hub_wiki_home' %}">Wiki</a></nav>
+{% include "components/page_header.html" with title="Upload A File" description="A PDF, a photo or a document becomes a wiki page of its own, filed where it belongs." %}
+
+{% if wiki_upload_form %}
+<div class="hub-card pl-wp-upload__card">
+    {% include "hub/partials/_wiki_upload_form.html" with upload_page=True %}
+</div>
+{% else %}
+<div class="hub-card pl-wp-group">
+    <p class="hub-text-muted">Your membership needs to be active to write here.</p>
+    <p><a href="{% url 'hub_user_settings' %}">Open Settings</a></p>
+</div>
+{% endif %}
+{% endblock %}
