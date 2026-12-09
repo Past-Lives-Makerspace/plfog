@@ -154,6 +154,7 @@ from core.htmx import wants_fragment
 from core.integrations.eventbrite import EVENTBRITE_RULE_PARTS, EventbriteClient, EventbriteSync, fee_breakdown
 from core.models import SiteConfiguration
 from core.urls_util import book_absolute_url
+from core.visit_source import stamp_visit_source
 from core.images import image_upload_refusal
 
 logger = logging.getLogger(__name__)
@@ -1304,6 +1305,7 @@ def register(request: HttpRequest, class_slug: str, pk: int) -> HttpResponse:
                 return _convert_waitlist_claim(request, form, existing)
             return _resume_existing_registration(request, existing, form)
 
+        stamp_visit_source(request, form.instance)
         registration, created = _save_registration(form, offering, form.cleaned_data["email"])
         if not created:
             return _resume_existing_registration(request, registration, form)
@@ -1740,7 +1742,16 @@ def _scoped_registrations(request: HttpRequest) -> QuerySet[Registration]:
 
 #: The fields the Registrations search box matches, shared by the page and its CSV export so
 #: the file always holds the rows the list shows (#911).
-REGISTRATION_SEARCH_FIELDS = ["first_name", "last_name", "email", "class_offering__title"]
+REGISTRATION_SEARCH_FIELDS = [
+    "first_name",
+    "last_name",
+    "email",
+    "class_offering__title",
+    # Where they came from (core.visit_source): search "craigslist" to see who came from it.
+    "came_from_source",
+    "came_from_campaign",
+    "came_from_site",
+]
 
 
 def _filter_registrations(request: HttpRequest, qs: QuerySet[Registration]) -> QuerySet[Registration]:

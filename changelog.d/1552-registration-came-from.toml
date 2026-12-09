@@ -1,0 +1,10 @@
+bump = "minor"
+date = "2026-12-08"
+audience = ["admins"]
+feature = "admin.tools"
+guidance = "none"
+title = "Each class registration records where the person came from"
+changes = [
+  "A new class registration records the tracked link the person arrived by (for example Instagram, Craigslist or the newsletter), or the website that sent them, such as google.com.",
+  "Search the Registrations list for a source, such as craigslist, to see who came from it. Registrations made before today stay blank.",
+]

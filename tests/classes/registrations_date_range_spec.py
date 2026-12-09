@@ -325,7 +325,15 @@ def describe_registrations_page():
             body = _body(client.get(reverse("classes:admin_registrations_export"), {"q": "kiln"}))
             assert "kiln@example.com" in page and "kiln@example.com" in body
             assert "other@example.com" not in page and "other@example.com" not in body
-            assert views.REGISTRATION_SEARCH_FIELDS == ["first_name", "last_name", "email", "class_offering__title"]
+            assert views.REGISTRATION_SEARCH_FIELDS == [
+                "first_name",
+                "last_name",
+                "email",
+                "class_offering__title",
+                "came_from_source",
+                "came_from_campaign",
+                "came_from_site",
+            ]
 
         def it_filters_nothing_by_date_when_the_range_has_an_error(admin_user, client):
             _scheduled("nov@example.com", _at(2026, 11, 10))
