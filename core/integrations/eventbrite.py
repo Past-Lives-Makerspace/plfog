@@ -852,11 +852,24 @@ def _quantity_total(client: EventbriteClient, source: ListingSource) -> int:
     return source.ticket_quantity(sold)
 
 
+def _quantity_fields(quantity_total: int) -> dict[str, Any]:
+    """The ticket's quantity as Eventbrite will take it: a full class Eventbrite sold none of is hidden.
+
+    Eventbrite refuses ``quantity_total: 0`` as if none were given (400 NO_QUANTITY_TOTAL), so a class
+    that filled on this site before Eventbrite sold a ticket failed every sync and stayed on sale there
+    (Hand Embroidery, 2026-12-12). It keeps one ticket, hidden, so nobody can buy it; the next push
+    with seats open shows it again.
+    """
+    if quantity_total > 0:
+        return {"quantity_total": quantity_total, "hidden": False}
+    return {"quantity_total": 1, "hidden": True}
+
+
 def _ticket_body(source: ListingSource, schedule: ListingSchedule, quantity_total: int) -> dict[str, Any]:
     price = source.ticket_price_cents
     ticket: dict[str, Any] = {
         "name": source.ticket_name,
-        "quantity_total": quantity_total,
+        **_quantity_fields(quantity_total),
         "sales_end": _utc(schedule.sales_end),
     }
     if price:
@@ -1074,7 +1087,7 @@ def push_ticket_quantity(source: ListingSource) -> bool:
         return False
     client.timeout = QUANTITY_PUSH_TIMEOUT_SECONDS
     try:
-        body = {"ticket_class": {"quantity_total": _quantity_total(client, source)}}
+        body = {"ticket_class": _quantity_fields(_quantity_total(client, source))}
         client.update_ticket_class(source.eventbrite_event_id, source.eventbrite_ticket_class_id, body)
     except Exception as exc:
         # Any failure, not only an API error: this runs after the booking committed, so raising
