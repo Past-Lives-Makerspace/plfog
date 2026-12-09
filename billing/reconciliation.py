@@ -68,6 +68,7 @@ class RecipientKind(str, Enum):
     ORIENTATOR = "orientator"
     MANAGER = "manager"  # an equipment item's picked manager, paid from its reservations (#749)
     CUBBY_PAYEE = "cubby_payee"  # a guild's cubby payee, paid the guild's share of its cubby rent (#979)
+    ARTIST = "artist"  # an artist of a sold piece, paid their share of its net (#1484)
     PL = "pl"
 
     @property
@@ -83,6 +84,7 @@ GROUP_ORDER: tuple[RecipientKind, ...] = (
     RecipientKind.ORIENTATOR,
     RecipientKind.MANAGER,
     RecipientKind.CUBBY_PAYEE,
+    RecipientKind.ARTIST,
     RecipientKind.PL,
 )
 
@@ -92,11 +94,13 @@ GROUP_LABELS: dict[RecipientKind, str] = {
     RecipientKind.ORIENTATOR: "Orientors",
     RecipientKind.MANAGER: "Equipment Managers",
     RecipientKind.CUBBY_PAYEE: "Cubby Payees",
+    RecipientKind.ARTIST: "Artists",
     RecipientKind.PL: "Past Lives",
 }
 
-# The producer recipient kinds' values: each has a percent key of the same name in its split.
-_PRODUCER_KINDS = frozenset({"instructor", "orientator", "manager", "cubby_payee"})
+# The producer recipient kinds' values: each but "artist" has a percent key of the same name in its split; a piece
+# sale's artists split what Past Lives leaves of its net by the shares frozen on the sale (#1484).
+_PRODUCER_KINDS = frozenset({"instructor", "orientator", "manager", "cubby_payee", "artist"})
 
 # A recipient key: (kind_value, recipient_id) — recipient_id is None only for PL.
 RecipientKey = tuple[str, "int | None"]
@@ -156,7 +160,7 @@ class PayoutPart:
 class TransactionLine:
     """One contributing payment, with its per-recipient split resolved."""
 
-    source_kind: str  # "tab" | "class" | "orientation" | "reservation" | "cubby"
+    source_kind: str  # "tab" | "class" | "orientation" | "reservation" | "cubby" | "piece"
     source_pk: int
     date: Any  # datetime
     payer_name: str
@@ -766,6 +770,73 @@ def _cubby_line(
     )
 
 
+def piece_sales() -> Any:
+    """Piece sales with what their lines read: the piece, each artist in listed order, and the recorded fee (#1484)."""
+    from django.db.models import Prefetch
+
+    from sell.models import Sale, SaleArtist
+
+    return (
+        Sale.objects.with_fee()
+        .select_related("piece")
+        .prefetch_related(
+            Prefetch("artist_shares", queryset=SaleArtist.objects.select_related("member").order_by("pk"))
+        )
+    )
+
+
+def _piece_lines(window: PanelWindow) -> list[TransactionLine]:
+    """Piece sales (#1484) in the window, one line per sale, filed under when the card was charged."""
+    return [_piece_line(sale) for sale in piece_sales().filter(sold_at__gte=window.start_dt, sold_at__lt=window.end_dt)]
+
+
+def _piece_line(sale: Any) -> TransactionLine:
+    """One piece sale's line, split net of Stripe's fee (``sell.Sale.split``): Past Lives' frozen percent, each artist the rest.
+
+    ``sale`` comes from :func:`piece_sales`. Its Net is what is split, the price less the fee Stripe
+    charged, so the Past Lives and artist lines sum to it. Until the fee sync reads the fee the split is
+    pending: the lines use the fee estimated at the standard card rate, the note says so, and each artist
+    share is ``LineState.FEE_PENDING`` (Not yet due). All sales are final: nothing is refunded, adjusted
+    or omitted.
+    """
+    from sell.sales import estimated_fee_cents
+
+    pending = sale.stripe_fee_cents is None
+    split = sale.split(estimated_fee_cents(sale.price_cents) if pending else sale.stripe_fee_cents)
+    pl_key: RecipientKey = ("pl", None)
+    shares: dict[RecipientKey, int] = {pl_key: split.past_lives_cents}
+    labels: dict[RecipientKey, str] = {pl_key: PL_LABEL}
+    parts = [f"{PL_LABEL} {sale.past_lives_percent}% {_dollars(split.past_lives_cents)}"]
+    for row, cents in split.artists:
+        key: RecipientKey = ("artist", row.member_id)
+        shares[key] = cents
+        labels[key] = row.member.finance_name
+        parts.append(f"{row.member.finance_name} {_dollars(cents)}")
+    if pending:
+        note = f"Split pending until Stripe's fee is recorded; estimated fee {_dollars(split.fee_cents)}: "
+    else:
+        note = f"Stripe's fee {_dollars(split.fee_cents)} first: "
+    return TransactionLine(
+        source_kind="piece",
+        source_pk=sale.pk,
+        date=sale.sold_at,
+        payer_name="Shopper",
+        item=sale.piece.title,
+        gross_cents=split.price_cents,
+        refunded_cents=0,
+        net_cents=split.net_cents,
+        shares=shares,
+        labels=labels,
+        note=note + ", ".join(parts),
+        stripe_payment_intent_id=sale.stripe_payment_intent_id,
+    )
+
+
+def _dollars(cents: int) -> str:
+    """``cents`` as "$12.34", for a line's note."""
+    return f"${cents / 100:.2f}"
+
+
 class ShareSource:
     """Producer shares for single payments: the one share calculation the payouts code uses (#662).
 
@@ -1000,6 +1071,7 @@ def build_reconciliation(
     lines.extend(_orientation_lines(window, orientation_percents, adjustments))
     lines.extend(_reservation_lines(window, reservation_percents, adjustments))
     lines.extend(_cubby_lines(window, cubby_percents, adjustments))
+    lines.extend(_piece_lines(window))
     lines.sort(key=lambda line: line.date, reverse=True)
     lines = attach_stripe_fees(lines)
 
@@ -1062,7 +1134,7 @@ def _due_earlier_lines(
     cubby_percents: dict[str, Decimal],
     adjustments: dict[AdjustmentKey, TransactionAdjustment],
 ) -> list[TransactionLine]:
-    """Class, orientation, reservation and cubby lines paid before ``window`` whose share may fall due inside it (#985).
+    """Class, orientation, reservation, cubby and piece lines paid before ``window`` whose share may fall due inside it (#985).
 
     The queries narrow by the recorded ``Payout.due_at``, else the base ``run_payouts`` uses
     (``fell_due_between``), or by a give up or a snapshot that placed the share in this window;
@@ -1070,7 +1142,7 @@ def _due_earlier_lines(
     (``_owed_for``). A payment inside a period a
     snapshot froze before #985 is left out: that snapshot already counted its share as owed. An
     old class site signup (#1003) is never owed, so it is left out too.
-    Seven queries for any number of lines.
+    Nine queries for any number of lines.
     """
     from datetime import timedelta
 
@@ -1129,11 +1201,16 @@ def _due_earlier_lines(
         .filter(due("payout"))
         .select_related("rental__cubby__unit__guild", "rental__member", "payee")
     )
+    # A piece sale falls due 48 hours after it sold, too (#1484), and has a row per artist.
+    sales = unique_rows(
+        piece_sales().filter(sold_at__lt=window.start_dt).annotate(due_base=F("sold_at")).filter(due("payouts"))
+    )
     lines = [
         *(_class_line(reg, class_percents, adjustments) for reg in registrations),
         *(_orientation_line(booking, orientation_percents, adjustments) for booking in bookings),
         *(_reservation_line(reservation, reservation_percents, adjustments) for reservation in reservations),
         *(_cubby_line(payment, cubby_percents, adjustments) for payment in cubby_payments),
+        *(_piece_line(sale) for sale in sales),
     ]
     if not lines:
         return []
@@ -1449,7 +1526,8 @@ def _aggregate_lines(
 
 
 def _producer_shares(line: TransactionLine) -> list[tuple[RecipientKey, int]]:
-    """``line``'s producer shares as (key, cents): one orientor, manager or cubby payee, or each instructor (#780)."""
+    """``line``'s producer shares as (key, cents): one orientor, manager or cubby payee, or each instructor (#780) or
+    artist (#1484)."""
     return [(key, cents) for key, cents in line.shares.items() if key[0] in _PRODUCER_KINDS]
 
 

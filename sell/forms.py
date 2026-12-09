@@ -171,6 +171,24 @@ class PieceForm(forms.ModelForm):
             ]
         return [{"pk": self.creator.pk, "name": self.creator.display_name, "share": 100}]
 
+    def estimate(self) -> dict[str, Any]:
+        """What the page needs to show the viewer's take-home before saving (#1484, part 7).
+
+        Stripe's standard card rate, the Billing Settings Past Lives percent (``sell.sales``, the
+        same numbers the Piece sold notice estimates with) and the viewer's share as it stands; the
+        page reads the live price and share inputs over these.
+        """
+        from sell.sales import STRIPE_CARD_FIXED_CENTS, STRIPE_CARD_PERCENT, past_lives_percent
+
+        share = str(next(row["share"] for row in self.share_rows() if row["pk"] == self.artist.pk))
+        return {
+            "member": self.artist.pk,
+            "share": int(share) if share.isdigit() else 0,
+            "fee_percent": float(STRIPE_CARD_PERCENT),
+            "fee_fixed_cents": STRIPE_CARD_FIXED_CENTS,
+            "pl_percent": past_lives_percent(),
+        }
+
     def save(self, commit: bool = True) -> Piece:
         """Save the fields, then the artists and shares when the creator is the one saving."""
         with transaction.atomic():

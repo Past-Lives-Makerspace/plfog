@@ -127,9 +127,29 @@ it. The issue (#1484) is the full design; it ships in seven parts. Words: **Piec
 - **7 day alert:** `payouts.alert_fee_waits` (every payouts run, payouts on or off) stamps
   `Sale.fee_wait_alerted_at` and queues `billing.notifications.alert_piece_fee_waiting` (durable queue,
   `automation.failed` to the Webmasters) once per sale still waiting a week after payment.
-- **Not here (part 7):** piece sale lines on Payments and Reconciliation, the artist recipient group and
-  `PaymentsScope`. `line_payouts`, `mark_paid_by_hand` and `undo_paid_by_hand` already take source kind `"piece"`
-  (`Payout.sale`), and a failed piece transfer already reads "<title> sale" under Payouts Needing Attention.
+- Payments, Reconciliation and the artist's own view are part 7's (below). `line_payouts`, `mark_paid_by_hand`
+  and `undo_paid_by_hand` take source kind `"piece"` (`Payout.sale`), and a failed piece transfer reads "<title>
+  sale" under Payouts Needing Attention.
+
+## Part 7: Payments, Reconciliation, the artist's sales and the take-home
+
+- **Reconciliation** (`billing.reconciliation._piece_line`): one Piece line per sale, payer "Shopper". Gross is the
+  price, Net the split net (price less Stripe's fee), and the shares are Past Lives' frozen percent and each
+  artist's part (`Sale.split`) under the Artists producer group (`RecipientKind.ARTIST`), so they sum to Net and
+  to the grand total. The note spells the split out. Until the fee is read the split is pending: the shares use
+  the fee estimated at the standard card rate, the note says so, and each artist share is `FEE_PENDING` (Not yet
+  due). Earlier sales falling due in the dates join Paid Earlier. Mark paid and Undo take `piece`; a piece line
+  has no Adjust or omit.
+- **Payments** (`payments_panel._piece_rows`): one Piece sale row per sale, Paid, no refund action, "All sales are
+  final" in its action cell, the item linking the public page; the Piece sales chip shows to unscoped viewers.
+- **Who sees it** (`PaymentsScope.restrict("piece")`): admins and Billing Administrators. A Billing Administrator
+  sees every sale and the Artists rows on Reports too (`PaymentsScope.piece_sales`), which opens Reports to one
+  who runs nothing once any piece has sold. Guild leads, staff and instructors see none.
+- **Sell Your Work** lists each sale under its piece (`billing.payouts.artist_sales`): date, price, the viewer's
+  share and its payout status, the Payouts tab's own words; "Waiting on Stripe's fee" with an estimate before.
+- **Take-home** on New Piece and Edit (`PieceForm.estimate`, live under Price): the price less Stripe's card fee
+  at the standard rate, less the Billing Settings Past Lives percent, times the viewer's share.
+- **Set up payouts invite** reads "after a piece sells" for a sale's share (`notifications._invite_timing`).
 
 ## Traps
 

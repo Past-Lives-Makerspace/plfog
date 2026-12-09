@@ -29,7 +29,7 @@ Context: piece (Piece, artist_shares__member prefetched), qr_svg (inline SVG mar
     </div>
 
     <div class="pl-sell-label-actions">
-        <button type="button" class="pl-btn pl-btn--primary" @click="window.print()" data-sell-label-print>Print</button>
+        <button type="button" class="pl-btn pl-btn--primary" @click="window.print()" data-sell-label-print data-guidance-target="sell.print-label">Print</button>
         <a class="pl-btn pl-btn--secondary" href="{% url 'sell:qr' piece.pk 'png' %}" hx-boost="false" data-pl-download data-sell-label-png>Download PNG</a>
         <a class="pl-btn pl-btn--secondary" href="{% url 'sell:qr' piece.pk 'svg' %}" hx-boost="false" data-pl-download data-sell-label-svg>Download SVG</a>
     </div>

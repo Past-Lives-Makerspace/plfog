@@ -1311,7 +1311,7 @@ _NEW_EVENTS: list[EventType] = [
     EventType(
         key=BILLING_PAYOUTS_INVITE,
         label="Set up payouts",
-        description="You earned a share and could get paid through Stripe days after you teach.",
+        description="You earned a share and could get paid through Stripe days after you teach or sell.",
         category="Billing",
         recipient=Recipients.SINGLE_USER,
         channels=(_IN_APP_ON, _EMAIL_ON),

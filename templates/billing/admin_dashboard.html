@@ -198,6 +198,7 @@
       <a href="?tab=payments&source=reservation&status={{ payments_status }}&start={{ payments_start }}&end={{ payments_end }}" class="pl-filter {% if payments_source == 'reservation' %}active{% endif %}">Reservations</a>
       <a href="?tab=payments&source=late_fee&status={{ payments_status }}&start={{ payments_start }}&end={{ payments_end }}" class="pl-filter {% if payments_source == 'late_fee' %}active{% endif %}">Late fees</a>
       <a href="?tab=payments&source=cubby&status={{ payments_status }}&start={{ payments_start }}&end={{ payments_end }}" class="pl-filter {% if payments_source == 'cubby' %}active{% endif %}" data-payments-source="cubby">Cubbies</a>
+      {% if not payments_scoped %}<a href="?tab=payments&source=piece&status={{ payments_status }}&start={{ payments_start }}&end={{ payments_end }}" class="pl-filter {% if payments_source == 'piece' %}active{% endif %}" data-payments-source="piece">Piece sales</a>{% endif %}
     </div>
     <div class="pl-filters">
       <a href="?tab=payments&source={{ payments_source }}&status=all&start={{ payments_start }}&end={{ payments_end }}" class="pl-filter {% if payments_status == 'all' %}active{% endif %}">All</a>

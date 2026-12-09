@@ -210,10 +210,24 @@ def send_payouts_invite(payout: Payout) -> None:
             "item_title": _payout_item(payout),
             "amount": f"${payout.amount_cents / 100:.2f}",
             "setup_url": _member_url(settings_url),
+            **_invite_timing(payout),
         },
         url=settings_url,
         period=f"payouts:invite:{member.pk}",
     )
+
+
+def _invite_timing(payout: Payout) -> dict[str, str]:
+    """When the invite says a share is paid: after a piece sells for an artist (#1484), else after the teaching."""
+    if payout.sale_id is not None:
+        return {
+            "earned_when": "a piece sells",
+            "each_share": "your share of each piece you sell reaches your bank 48 hours after it sells",
+        }
+    return {
+        "earned_when": "you teach",
+        "each_share": "your share of each paid class or orientation reaches your bank 48 hours after it starts",
+    }
 
 
 def notify_admins_reversal_failed(refund: PaymentRefund, reason: str, payout: Payout) -> None:

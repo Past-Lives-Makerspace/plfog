@@ -46,9 +46,14 @@ def _label_piece(request: HttpRequest, pk: int) -> Piece:
 
 @piece_sales_access_required
 def pieces(request: HttpRequest) -> HttpResponse:
-    """The viewer's pieces, newest first, each with its cover, price, quantity left, status and artists' shares."""
-    mine = Piece.objects.for_artist(_member(request)).prefetch_related("photos", "artist_shares__member")
-    return render(request, "sell/pieces.html", {"pieces": mine})
+    """The viewer's pieces, newest first, each with its cover, price, quantity left, status and artists' shares,
+    and under it each sale with the viewer's share and its payout status (#1484, part 7)."""
+    from billing.payouts import artist_sales
+
+    member = _member(request)
+    mine = list(Piece.objects.for_artist(member).prefetch_related("photos", "artist_shares__member"))
+    sales = artist_sales(member)
+    return render(request, "sell/pieces.html", {"pieces": mine, "rows": [(piece, sales[piece.pk]) for piece in mine]})
 
 
 @piece_sales_access_required

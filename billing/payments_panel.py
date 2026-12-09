@@ -30,6 +30,7 @@ SOURCE_LABELS = {
     "reservation": "Reservation",
     "late_fee": "Late fee",
     "cubby": "Cubby",
+    "piece": "Piece sale",
 }
 
 STATUS_LABELS = {
@@ -68,7 +69,7 @@ CSV_HEADERS = [
 class PaymentRow:
     """One ledger row with a source-neutral identity (per the cross-spec contract)."""
 
-    source_kind: str  # "tab" | "class" | "orientation" | "reservation" | "late_fee"
+    source_kind: str  # "tab" | "class" | "orientation" | "reservation" | "late_fee" | "cubby" | "piece"
     source_pk: int
     payer_name: str
     payer_url: str | None  # set only for fog-admin viewers (§5.5 linking rule)
@@ -477,6 +478,32 @@ def _cubby_rows(window: PanelWindow, *, scope: PaymentsScope) -> list[PaymentRow
     return rows
 
 
+def _piece_rows(window: PanelWindow, *, scope: PaymentsScope) -> list[PaymentRow]:
+    """Piece sales (#1484) in the window, dated by when the card was charged; admins and Billing Administrators only.
+
+    A sale exists only for money taken, so every row is Paid. All sales are final: no refund action,
+    and none is ever recorded. The Shopper gave Stripe their email, never the portal, so the payer
+    is "Shopper". The item links to the piece's public page.
+    """
+    from sell.models import Sale
+
+    sales = scope.restrict("piece", Sale.objects.all()).filter(sold_at__gte=window.start_dt, sold_at__lt=window.end_dt)
+    return [
+        PaymentRow(
+            source_kind="piece",
+            source_pk=sale.pk,
+            payer_name="Shopper",
+            payer_url=None,
+            item=sale.piece.title,
+            amount_cents=sale.price_cents,
+            status="paid",
+            date=sale.sold_at,
+            item_url=sale.piece.public_url,
+        )
+        for sale in sales.select_related("piece")
+    ]
+
+
 def build_payments_ledger(
     *,
     window: PanelWindow,
@@ -508,6 +535,8 @@ def build_payments_ledger(
         rows.extend(_late_fee_rows(window, viewer_is_admin=viewer_is_admin, scope=scope))
     if source in ("all", "cubby"):
         rows.extend(_cubby_rows(window, scope=scope))
+    if source in ("all", "piece"):
+        rows.extend(_piece_rows(window, scope=scope))
 
     wanted = _STATUS_FILTERS.get(status)
     if wanted is not None:

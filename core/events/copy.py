@@ -3155,36 +3155,37 @@ _CURATED: dict[str, EventCopy] = {
     # billing.payouts_invite — the first share a payee earns while not set up for payouts
     # (#662). Once per member; the call to action is Settings, Payouts.
     "billing.payouts_invite": EventCopy(
-        placeholders=("member_name", "item_title", "amount", "setup_url"),
+        placeholders=("member_name", "item_title", "amount", "setup_url", "earned_when", "each_share"),
         sample_context={
             "member_name": "Dana Okafor",
             "item_title": "Intro to Wheel Throwing",
             "amount": "$42.00",
             "setup_url": "https://pastlives.example/settings/?tab=payouts",
+            "earned_when": "you teach",
+            "each_share": "your share of each paid class or orientation reaches your bank 48 hours after it starts",
         },
         channels={
             Channel.IN_APP: ChannelCopy(
-                subject="Get paid a few days after you teach",
+                subject="Get paid a few days after {{ earned_when }}",
                 body_text=(
                     "You earned {{ amount }} for {{ item_title }}. Set up payouts and future shares reach "
-                    "your bank 48 hours after you teach."
+                    "your bank 48 hours after {{ earned_when }}."
                 ),
             ),
             Channel.EMAIL: ChannelCopy(
-                subject="Get paid a few days after you teach",
+                subject="Get paid a few days after {{ earned_when }}",
                 body_text=(
                     "Hi {{ member_name }},\n\n"
                     "You earned {{ amount }} for {{ item_title }}. It is paid at the end of the month, as usual.\n\n"
-                    "Set up payouts once, in about five minutes on Stripe's page, and from then on your share "
-                    "of each paid class or orientation reaches your bank 48 hours after it starts.\n\n"
+                    "Set up payouts once, in about five minutes on Stripe's page, and from then on {{ each_share }}.\n\n"
                     "Set up payouts: {{ setup_url }}\n\nPast Lives Makerspace"
                 ),
                 body_html=(
                     "<p>Hi {{ member_name }},</p>"
                     "<p>You earned <strong>{{ amount }}</strong> for {{ item_title }}. "
                     "It is paid at the end of the month, as usual.</p>"
-                    "<p>Set up payouts once, in about five minutes on Stripe's page, and from then on your share "
-                    "of each paid class or orientation reaches your bank 48 hours after it starts.</p>"
+                    "<p>Set up payouts once, in about five minutes on Stripe's page, and from then on "
+                    "{{ each_share }}.</p>"
                     '<p style="text-align:center;margin:24px 0 8px;"><a href="{{ setup_url }}" '
                     'style="display:inline-block;padding:12px 28px;background-color:#EEB44B;color:#092E4C;'
                     'font-size:14px;font-weight:700;text-decoration:none;border-radius:6px;">'
