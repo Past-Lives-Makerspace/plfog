@@ -41,7 +41,7 @@
               <div class="pl-credit-line">
                 {{ form.use_credit }}
                 <span class="pl-credit-line__icon"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12V8H6a2 2 0 0 1 0-4h12v4"/><path d="M4 6v12a2 2 0 0 0 2 2h14v-4"/><path d="M18 12a2 2 0 0 0 0 4h4v-4z"/></svg></span>
-                <span class="pl-credit-line__text">{% if credit_quote.credit_cents %}<b>{{ credit_quote.credit_cents|cents_as_dollars }} credit</b> will come off{% else %}<b>{{ form.credit_balance_cents|cents_as_dollars }} credit</b> not used{% endif %}<a href="{% url 'hub_tab_detail' %}" class="pl-credit-line__link">Your credit is on My Tab &rarr;</a></span>
+                <span class="pl-credit-line__text">{% if credit_quote.credit_cents %}<b>{{ credit_quote.credit_cents|cents_as_dollars }} credit</b> will come off{% else %}<b>{{ form.credit_balance_cents|cents_as_dollars }} credit</b> not used{% endif %}<a href="{% url 'hub_tab_detail' %}" class="pl-credit-line__link">Your Credit Is on My Tab &rarr;</a></span>
                 {% if credit_quote.credit_cents %}<span class="pl-credit-line__amt">&minus;{{ credit_quote.credit_cents|cents_as_dollars }}</span>{% endif %}
               </div>
               <input type="hidden" name="credit_shown_cents" form="reg-form" value="{{ credit_quote.credit_cents }}">
