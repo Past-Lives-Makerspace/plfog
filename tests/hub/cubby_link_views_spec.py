@@ -83,6 +83,8 @@ def _sub(**overrides: Any) -> dict[str, Any]:
         "currency": "usd",
         "interval": "month",
         "interval_count": 1,
+        "discounted": False,
+        "collection_method": "charge_automatically",
         "customer_name": "Odessa Rainwhistle",
         "customer_email": "odessa_r@example.com",
     }

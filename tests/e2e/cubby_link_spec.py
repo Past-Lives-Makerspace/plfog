@@ -59,6 +59,8 @@ def _sub(sub_id: str, name: str, email: str, cents: int, **overrides: Any) -> di
         "currency": "usd",
         "interval": "month",
         "interval_count": 1,
+        "discounted": False,
+        "collection_method": "charge_automatically",
         "customer_name": name,
         "customer_email": email,
         **overrides,

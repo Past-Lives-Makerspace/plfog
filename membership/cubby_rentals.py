@@ -1110,9 +1110,9 @@ def link_problem(snapshot: dict[str, Any]) -> str:
         return f"It charges in {str(snapshot['currency'] or 'another currency').upper()}, not US dollars."
     if snapshot["interval"] != "month" or snapshot["interval_count"] != 1:
         return "It doesn't charge once a month."
-    if snapshot.get("collection_method") == "send_invoice":
+    if snapshot["collection_method"] == "send_invoice":
         return "It's paid by emailed invoice, not a saved card."
-    if snapshot.get("discounted"):
+    if snapshot["discounted"]:
         return "It has a discount, so it charges less than its price. Remove the discount on Stripe first."
     amount = snapshot["unit_amount"] or 0
     if not CUBBY_PRICE_MIN_CENTS <= amount <= CUBBY_PRICE_MAX_CENTS:
