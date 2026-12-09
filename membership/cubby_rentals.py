@@ -1094,9 +1094,12 @@ def link_problem(snapshot: dict[str, Any]) -> str:
     """Why a guild account subscription cannot become one cubby rental, or "" when it can.
 
     A rental mirrors one monthly price in dollars on one item at quantity 1, between $1 and $500 (the
-    ``ck_cubbyrental_amount`` range); under the cubby's minimum is fine. ``snapshot`` is
+    ``ck_cubbyrental_amount`` range), charged in full to a saved card; under the cubby's minimum is
+    fine. A subscription the portal's own Checkout made settles onto its own rental, never a link. ``snapshot`` is
     :func:`billing.stripe_utils.retrieve_subscription`'s dict.
     """
+    if (snapshot["metadata"] or {}).get("kind") == CHECKOUT_KIND:
+        return "The portal made it from a member's checkout, so it settles onto that rental by itself."
     if snapshot["status"] == "unpaid":
         return "Stripe stopped retrying its card, so linking would cancel it. Sort out the card on Stripe first."
     if snapshot["status"] not in _LINKABLE_STATUSES:
@@ -1107,6 +1110,10 @@ def link_problem(snapshot: dict[str, Any]) -> str:
         return f"It charges in {str(snapshot['currency'] or 'another currency').upper()}, not US dollars."
     if snapshot["interval"] != "month" or snapshot["interval_count"] != 1:
         return "It doesn't charge once a month."
+    if snapshot.get("collection_method") == "send_invoice":
+        return "It's paid by emailed invoice, not a saved card."
+    if snapshot.get("discounted"):
+        return "It has a discount, so it charges less than its price. Remove the discount on Stripe first."
     amount = snapshot["unit_amount"] or 0
     if not CUBBY_PRICE_MIN_CENTS <= amount <= CUBBY_PRICE_MAX_CENTS:
         return f"It charges {cubby_dollars(amount)} a month. A cubby is {cubby_dollars(CUBBY_PRICE_MIN_CENTS)} to {cubby_dollars(CUBBY_PRICE_MAX_CENTS)}."
@@ -1126,13 +1133,13 @@ def members_by_email(emails: list[str]) -> dict[str, Member]:
     wanted = {email.strip().lower() for email in emails if email and email.strip()}
     if not wanted:
         return {}
+    members = Member.objects.active().without_hidden()
     pairs: set[tuple[str, int]] = set()
     pairs.update(
         EmailAddress.objects.annotate(lowered=Lower("email"))
-        .filter(lowered__in=wanted, verified=True, user__member__isnull=False)
+        .filter(lowered__in=wanted, verified=True, user__member__in=members)
         .values_list("lowered", "user__member__pk")
     )
-    members = Member.objects.active().without_hidden()
     pairs.update(
         members.filter(user__isnull=False)
         .annotate(lowered=Lower("user__email"))
@@ -1166,7 +1173,7 @@ def link_subscription(cubby: Cubby, member: Member, subscription_id: str, *, acc
     Raises:
         CubbyRentalError: The subscription cannot be linked, or is linked already.
         CubbyTakenError: Someone rents the cubby or is paying for it right now.
-        CubbyUnavailableError: The cubby is archived or out of service.
+        CubbyUnavailableError: The cubby is archived or out of service, or the account was removed.
         ValueError: ``account_row`` is not the cubby's guild's.
         stripe.StripeError: Stripe could not answer; nothing was changed.
     """
@@ -1178,7 +1185,17 @@ def link_subscription(cubby: Cubby, member: Member, subscription_id: str, *, acc
     problem = link_problem(snapshot)
     if problem:
         raise CubbyRentalError(problem)
+    from billing.models import StripeAccount
+
     with transaction.atomic():
+        # The account row before the guild, the order StripeAccount.remove takes them in: a Remove that
+        # checks for live rentals and a link that adds one never pass each other.
+        if (
+            not StripeAccount.all_objects.select_for_update()
+            .filter(pk=account_row.pk, removed_at__isnull=True)
+            .exists()
+        ):
+            raise CubbyUnavailableError(f"{cubby.unit.guild.name}'s Stripe account was just removed.")
         _lock_guild(cubby.unit.guild_id)
         locked = Cubby.objects.select_for_update(of=("self",)).select_related("unit__guild").get(pk=cubby.pk)
         problem = assign_problem(locked)

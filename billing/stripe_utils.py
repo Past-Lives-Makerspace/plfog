@@ -876,7 +876,8 @@ def _subscription_dict(subscription: stripe.Subscription) -> dict[str, Any]:
     first item 'item_id', 'product_id', 'unit_amount' and 'current_period_end' (the period end lives
     on the item since API 2025-03-31). Link Existing Subscription (#1533) also reads 'item_count'
     (2 stands for "more than one"), 'quantity', 'currency', 'interval' and 'interval_count', each
-    None when Stripe left it out, to refuse a subscription that is not one monthly cubby in dollars.
+    None when Stripe left it out, 'discounted' and 'collection_method', to refuse a subscription that
+    is not one monthly cubby in dollars charged in full to a saved card.
     """
     data = subscription.to_dict()
     items = data["items"]
@@ -902,6 +903,8 @@ def _subscription_dict(subscription: stripe.Subscription) -> dict[str, Any]:
         "currency": price.get("currency"),
         "interval": recurring.get("interval"),
         "interval_count": recurring.get("interval_count"),
+        "discounted": bool(data.get("discounts") or data.get("discount")),
+        "collection_method": data.get("collection_method"),
     }
 
 
@@ -912,11 +915,12 @@ LIVE_SUBSCRIPTION_STATUSES = frozenset({"active", "trialing", "past_due", "unpai
 def list_live_subscriptions(*, account: Account) -> list[dict[str, Any]]:
     """Every live subscription on a guild's own account (#1533), newest first. Reads only.
 
-    Each is :func:`_subscription_dict` plus the customer's 'customer_name' and 'customer_email'
+    Stripe's default list leaves cancelled subscriptions out, so an account with years of history is
+    not paged through on every view; the incomplete ones it still sends are dropped here. Each is :func:`_subscription_dict` plus the customer's 'customer_name' and 'customer_email'
     ("" when Stripe has none, or the customer was deleted). Link Existing Subscription lists these;
     nothing here creates, changes or cancels anything on the account. Stripe errors propagate.
     """
-    params: SubscriptionListParams = {"status": "all", "limit": 100, "expand": ["data.customer"]}
+    params: SubscriptionListParams = {"limit": 100, "expand": ["data.customer"]}
     live = []
     for subscription in account.client().v1.subscriptions.list(params=params).auto_paging_iter():
         if subscription.status not in LIVE_SUBSCRIPTION_STATUSES:

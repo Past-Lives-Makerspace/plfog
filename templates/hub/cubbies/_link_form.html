@@ -4,7 +4,7 @@ charge, the Member picker (inquiryMemberPicker, the matched member filled in), w
 and Link Subscription. Context: link_form (CubbyLinkForm), link_row (LinkRow), cubby, guild.
 {% endcomment %}
 {% with form=link_form row=link_row %}
-<form method="post" action="{% url 'hub_cubby_link' cubby.pk %}{% querystring link=None %}" class="pl-cubby-assign hub-form-group" novalidate data-cubby-link-form>
+<form method="post" action="{% url 'hub_cubby_link' cubby.pk %}" class="pl-cubby-assign hub-form-group" novalidate data-cubby-link-form>
   {% csrf_token %}
   {{ form.subscription }}
   {% for error in form.non_field_errors %}<p class="pl-field-error pl-cubby-assign__error" role="alert">{{ error }}</p>{% endfor %}

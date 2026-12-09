@@ -108,6 +108,11 @@ def describe_link_problem():
             ({"unit_amount": 99}, "It charges $0.99 a month. A cubby is $1 to $500."),
             ({"unit_amount": 50001}, "It charges $500.01 a month."),
             ({"unit_amount": None}, "It charges $0 a month."),
+            ({"metadata": {"kind": "cubby_rental", "rental_pk": "9"}}, "The portal made it"),
+            ({"metadata": None}, ""),
+            ({"collection_method": "send_invoice"}, "It's paid by emailed invoice"),
+            ({"collection_method": "charge_automatically"}, ""),
+            ({"discounted": True}, "It has a discount"),
         ],
     )
     def it_links_only_one_monthly_cubby_in_dollars_between_one_and_five_hundred(overrides, problem):
@@ -148,6 +153,20 @@ def describe_members_by_email():
 
     def it_asks_nothing_for_no_addresses():
         assert cubby_rentals.members_by_email(["", "  "]) == {}
+
+    def it_lets_a_lapsed_account_with_the_same_address_leave_the_active_member_matched():
+        active = _person("tamsin_w", "Tamsin Wrenfield", "tamsin.wrenfield@example.com")
+        lapsed = _person("tamsin_old", "Tamsin Wrenfield")
+        lapsed.status = Member.Status.FORMER
+        lapsed.save(update_fields=["status"])
+        EmailAddress.objects.create(user=lapsed.user, email="tamsin.old@example.com", verified=True)
+        EmailAddress.objects.filter(user=active.user).delete()
+        EmailAddress.objects.create(user=active.user, email="tamsin.wrenfield@example.com", verified=True)
+        lapsed.user.email = "tamsin.wrenfield@example.com"
+        lapsed.user.save(update_fields=["email"])
+        assert cubby_rentals.members_by_email(["tamsin.wrenfield@example.com"]) == {
+            "tamsin.wrenfield@example.com": active
+        }
 
     def it_leaves_out_a_member_who_is_not_active():
         lapsed = _person("lapsed_q", "Quill Marrowby", "quill@example.com")
@@ -211,6 +230,17 @@ def describe_link_subscription():
     def it_refuses_a_subscription_link_problem_names_and_makes_nothing():
         with pytest.raises(CubbyRentalError, match="more than one thing"):
             _linked(item_count=2)
+        assert not CubbyRental.objects.exists()
+
+    @patch("billing.stripe_utils.retrieve_subscription", return_value=_sub())
+    def it_refuses_once_the_account_was_removed(_mock_sub):
+        guild = _guild()
+        row = StripeAccountFactory(guild=guild)
+        StripeAccountFactory._meta.model.all_objects.filter(pk=row.pk).update(removed_at=timezone.now())
+        with pytest.raises(CubbyUnavailableError, match="Stripe account was just removed"):
+            cubby_rentals.link_subscription(
+                _cubby(guild), _person("tamsin_w", "Tamsin Wrenfield"), "sub_wrenfield", account_row=row
+            )
         assert not CubbyRental.objects.exists()
 
     def it_refuses_an_account_that_is_not_the_cubbys_guilds():

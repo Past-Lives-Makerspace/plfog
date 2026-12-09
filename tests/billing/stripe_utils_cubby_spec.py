@@ -133,8 +133,19 @@ def describe_retrieve_subscription():
             "currency": "usd",
             "interval": "month",
             "interval_count": 1,
+            "discounted": False,
+            "collection_method": None,
         }
         client.v1.subscriptions.retrieve.assert_called_once_with("sub_cub")
+
+    def it_reads_a_discount_and_how_it_collects(client):
+        client.v1.subscriptions.retrieve.side_effect = [
+            _subscription(discounts=["di_one"], collection_method="send_invoice"),
+            _subscription(discount={"id": "di_old", "object": "discount"}),
+        ]
+        first = stripe_utils.retrieve_subscription(subscription_id="sub_cub")
+        assert (first["discounted"], first["collection_method"]) == (True, "send_invoice")
+        assert stripe_utils.retrieve_subscription(subscription_id="sub_cub")["discounted"] is True
 
     def it_counts_more_than_one_item_and_reads_none_where_stripe_left_a_fact_out(client):
         item = _subscription().to_dict()["items"]["data"][0]
@@ -185,7 +196,7 @@ def describe_list_live_subscriptions():
         customer = {"id": "cus_cub", "object": "customer", "name": "Ilse Thornbury", "email": "ilse@example.com"}
         client.v1.subscriptions.list.return_value = _page(
             _subscription(customer=customer, metadata=None),
-            _subscription(id="sub_gone", status="canceled", customer=customer),
+            _subscription(id="sub_half", status="incomplete", customer=customer),
             _subscription(
                 id="sub_paused", status="paused", customer={"id": "cus_d", "object": "customer", "deleted": True}
             ),
@@ -195,9 +206,7 @@ def describe_list_live_subscriptions():
         account = stripe_utils.Account(key="guild:1", secret_key="sk_live_guild", stripe_account_pk=1)
         listed = stripe_utils.list_live_subscriptions(account=account)
         mock_client_cls.assert_called_once_with("sk_live_guild")
-        client.v1.subscriptions.list.assert_called_once_with(
-            params={"status": "all", "limit": 100, "expand": ["data.customer"]}
-        )
+        client.v1.subscriptions.list.assert_called_once_with(params={"limit": 100, "expand": ["data.customer"]})
         assert [(s["id"], s["customer"], s["customer_name"], s["customer_email"]) for s in listed] == [
             ("sub_cub", "cus_cub", "Ilse Thornbury", "ilse@example.com"),
             ("sub_paused", "cus_d", "", ""),
