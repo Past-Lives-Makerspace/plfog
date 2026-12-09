@@ -5151,9 +5151,8 @@ class ClassOffering(HeroCropMixin, models.Model):
         elif chosen.class_offering_id != source_pk:
             return
         else:
-            photo = ClassImage.objects.filter(class_offering=self, image=chosen.image.name).order_by("pk").first()
-            if photo is None:
-                return
+            # The gallery copy above made a row with this very file, so a miss is a bug and raises.
+            photo = ClassImage.objects.filter(class_offering=self, image=chosen.image.name).order_by("pk")[:1].get()
         record = self.class_record
         record.square_photo = photo
         record.square_crop_x, record.square_crop_y, record.square_crop_size = box

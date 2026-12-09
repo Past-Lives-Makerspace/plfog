@@ -595,6 +595,17 @@ def describe_a_post_being_published():
         assert list(catalog.assets.order_by("position").values_list("pk", "key", "size_bytes")) == files
         assert bucket.sizes == puts and catalog.deleted_at is None
 
+    def it_does_not_take_down_a_catalog_whose_month_emptied_while_it_publishes(bucket):
+        month = _month()
+        only = _publish(month.replace(day=5), "Make a Cup!")
+        class_posts.file_catalog(month.year, month.month)
+        catalog = Submission.objects.get(plan_kind=Submission.PlanKind.CATALOG)
+        _publishing(catalog)
+        ClassOffering.objects.filter(pk=only.pk).update(status=ClassOffering.Status.CANCELLED)
+        assert class_posts.file_catalog(month.year, month.month) == "publishing, left alone"
+        catalog.refresh_from_db()
+        assert catalog.deleted_at is None and catalog.assets.count() == 2
+
     def it_leaves_a_class_post_alone_while_it_publishes(bucket):
         day = _month().replace(day=10)
         offering = _publish(day, "Make a Cup!")
@@ -664,6 +675,30 @@ def describe_a_post_published_while_it_redraws():
         _published_mid_render(monkeypatch, post)
         assert class_posts.file_class_post(offering.class_record_id, day.year, day.month) == "posted already"
         _still_posted(post)
+
+    def it_leaves_a_post_unscheduled_mid_render_for_the_next_refresh(bucket, monkeypatch):
+        day = _month().replace(day=10)
+        offering = _publish(day, "Make a Cup!")
+        class_posts.file_class_post(offering.class_record_id, day.year, day.month)
+        post = Submission.objects.get()
+        _scheduled_today(post)
+        caption = Submission.objects.get(pk=post.pk).caption
+        ClassOffering.objects.filter(pk=offering.pk).update(price_cents=9900)
+        real = class_posts._png
+
+        def render_then_unschedule(image: Any) -> bytes:
+            Submission.objects.filter(pk=post.pk).update(status=Submission.Status.INBOX, scheduled_for=None)
+            return real(image)
+
+        monkeypatch.setattr(class_posts, "_png", render_then_unschedule)
+        outcome = class_posts.file_class_post(offering.class_record_id, day.year, day.month)
+        assert outcome == "changed since, left for the next refresh"
+        post.refresh_from_db()
+        assert (post.status, post.caption) == (Submission.Status.INBOX, caption)
+        monkeypatch.setattr(class_posts, "_png", real)
+        assert class_posts.file_class_post(offering.class_record_id, day.year, day.month) == "updated"
+        post.refresh_from_db()
+        assert "$99" in post.caption
 
     def it_leaves_a_catalog_posted(bucket, monkeypatch):
         month = _month()
