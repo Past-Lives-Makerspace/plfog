@@ -14,6 +14,7 @@ import datetime
 import html
 import io
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 from django.utils import timezone
@@ -176,6 +177,38 @@ def person(names: str) -> str:
     return names.title() if names == names.lower() else names
 
 
+#: One date as instructors type it into a class name: "1-8", "3/4", "6/5/26".
+_DATE = r"\d{1,2}[-/]\d{1,2}(?:[-/]\d{2,4})?"
+#: Dates at the very end of a name, after a space, dash or colon, joined by commas, "&" or "and".
+_TRAILING_DATES = re.compile(
+    rf"(?:\s*[-–:,]\s*|\s+)((?:{_DATE})(?:\s*(?:,|&|and)\s*(?:{_DATE}))*)\s*,?\s*$", re.IGNORECASE
+)
+#: A single "8-12" after "ages" is an age range, never a date.
+_AGES = re.compile(r"\bages?\s*$", re.IGNORECASE)
+
+
+def post_title(title: str, days: Iterable[datetime.date]) -> str:
+    """The class name without the dates an instructor typed into it (#1551): "Blacksmithing 101 with Glen
+    1-1, 1-8, 1-15" posts as "Blacksmithing 101 with Glen", since the slide and caption say the dates already.
+
+    Two or more trailing dates always go. A lone one goes only when it is one of the class's own ``days``,
+    so a name ending in a number pair that is not a date ("Kids Wheel Ages 8-12") keeps it.
+    """
+    from classes.templatetags.classes_tags import strip_date_suffix
+
+    title = strip_date_suffix(title)
+    match = _TRAILING_DATES.search(title)
+    if match is None:
+        return title
+    tokens = re.findall(_DATE, match.group(1))
+    head = title[: match.start()]
+    if len(tokens) == 1:
+        month, day = (int(part) for part in re.split(r"[-/]", tokens[0])[:2])
+        if _AGES.search(head) or (month, day) not in {(d.month, d.day) for d in days}:
+            return title
+    return head.rstrip(" -–:,") or title
+
+
 def price(cents: int) -> str:
     return f"${cents // 100}" if cents % 100 == 0 else f"${cents / 100:.2f}"
 
@@ -312,7 +345,7 @@ def class_post(record: ClassRecord, year: int, month: int) -> ClassPost | None:
     closes = [offering.registration_closes_at for _first, offering, _sessions in offerings]
     photo_field, square = _square_source(record, lead)
     return ClassPost(
-        title=lead.title,
+        title=post_title(lead.title, (day for run in runs for day in run.days)),
         runs=runs,
         photo_field=photo_field,
         focus=_focus(lead.card_object_position),
@@ -503,9 +536,13 @@ def catalog_caption(month_name: str) -> str:
 
 
 def file_catalog(year: int, month: int, member: object | None = None) -> str:
-    """Build or rebuild the month's catalog carousel; a posted one is left alone, an empty month takes it down."""
+    """Build or rebuild the month's catalog carousel; a posted one is left alone, an empty month takes it down.
+
+    A cover whose list cannot fit (``CoverDoesNotFit``) is never drawn: an existing post keeps its last good
+    slides, a new one is filed with its inside pages only, and either carries the reason in ``render_error``.
+    """
     from social.models import FileSpec, Submission
-    from social.render.catalog import CatalogClass, carousel
+    from social.render.catalog import CatalogClass, CoverDoesNotFit, cover, pages
 
     month_start = datetime.date(year, month, 1)
     month_name = month_start.strftime("%B")
@@ -538,17 +575,28 @@ def file_catalog(year: int, month: int, member: object | None = None) -> str:
                 price=f"({post.cost})",
             )
         )
-    images = [_png(image) for image in carousel(month_name, items)]
-    names = ["book.png"] + [f"page-{n}.png" for n in range(1, len(images))]
+    inside = [_png(image) for image in pages(items)]
+    try:
+        images, render_error = [_png(cover(month_name, items)), *inside], ""
+    except CoverDoesNotFit as problem:
+        # Never a cover with text printed over text (#1551): the post says why, and Schedule waits for a fix.
+        images, render_error = inside, str(problem)
+    names = ([] if render_error else ["book.png"]) + [f"page-{n}.png" for n in range(1, len(inside) + 1)]
     boosted = [post.registration_closes_at for post, _g, _l in entries if schedule.worth_boosting(post.open_seats)]
     last_close = max((c for c in boosted if c is not None), default=None)
     ideal = schedule.catalog_plan(year, month, last_close)
 
     if existing is not None:
+        if render_error:
+            # Its last good slides stay; only the reason is added, so the team sees what to fix.
+            existing.render_error = render_error
+            existing.save(update_fields=["render_error"])
+            return "cover does not fit"
         _write_assets(existing, names, images)
         existing.caption = catalog_caption(month_name)
         existing.plan_registration_closes_at = last_close
-        existing.save(update_fields=["caption", "plan_registration_closes_at"])
+        existing.render_error = ""
+        existing.save(update_fields=["caption", "plan_registration_closes_at", "render_error"])
         return "updated"
 
     filer = member or next((lead.instructor for _p, _g, lead in entries if lead.instructor), None)  # type: ignore[attr-defined]
@@ -564,6 +612,7 @@ def file_catalog(year: int, month: int, member: object | None = None) -> str:
     submission.plan_kind = Submission.PlanKind.CATALOG
     submission.plan_month = month_start
     submission.plan_registration_closes_at = last_close
+    submission.render_error = render_error
     submission.save()
     # Like a class post, it waits in the Inbox with its suggested day and planned boost filled in.
     plan = schedule.replan(submission.suggested_day, ideal)  # type: ignore[arg-type]

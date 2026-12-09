@@ -5111,9 +5111,11 @@ class ClassOffering(HeroCropMixin, models.Model):
         The copy is a different class, so it is neither the source's legacy node (the unique
         ``legacy_cms_id`` would refuse the row for an imported class) nor already announced
         on Discord (``channel_announced_at``). An archived or cancelled source copies the
-        same way: :meth:`_reset_lifecycle_for_clone` starts the copy as a plain draft.
+        same way: :meth:`_reset_lifecycle_for_clone` starts the copy as a plain draft. The class's
+        chosen square photo comes across to the copy's new class (:meth:`_carry_square_from`, #1551).
         """
         source_pk = self.pk
+        source_record = self.class_record
         base_slug = f"{self.slug}-copy"
         self.pk = None
         self.title = f"{self.title} (copy)"
@@ -5124,7 +5126,32 @@ class ClassOffering(HeroCropMixin, models.Model):
         self.channel_announced_at = None
         _save_with_unique_slug(self, base_slug, exclude_pk=None, save=self.save)
         self._copy_photos_and_faqs_from(source_pk)
+        self._carry_square_from(source_record, source_pk)
         return self
+
+    def _carry_square_from(self, source_record: "ClassRecord", source_pk: int) -> None:
+        """Give the copy's new class the best square photo the source's class had chosen (#1551).
+
+        The square points at the copy's own gallery row holding the same file (the gallery copy shares
+        storage keys), so it never reaches back into the source's gallery. A square cut from the banner
+        stays a banner square: the copy carries the same hero. A square cut from another run's photo,
+        which this copy does not have, is left unchosen, as a fresh class's is.
+        """
+        box = source_record.square_box
+        if box is None:
+            return
+        chosen = source_record.square_photo
+        photo = None
+        if chosen is not None:
+            if chosen.class_offering_id != source_pk:
+                return
+            photo = ClassImage.objects.filter(class_offering=self, image=chosen.image.name).order_by("pk").first()
+            if photo is None:
+                return
+        record = self.class_record
+        record.square_photo = photo
+        record.square_crop_x, record.square_crop_y, record.square_crop_size = box
+        record.save(update_fields=["square_photo", "square_crop_x", "square_crop_y", "square_crop_size", "updated_at"])
 
     def _reset_lifecycle_for_clone(self) -> None:
         """A clone starts as a fresh draft: no publish stamps and no cancel record ride along."""

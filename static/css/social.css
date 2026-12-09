@@ -647,75 +647,64 @@
     pointer-events: none;
 }
 
-/* The post's side column (popup and post page), redesigned 2026-12-05 (Morlock: "ugly and
-   redundant"): a header with when and how, one row of actions, files folded, the rare changes folded. */
-.pl-social-head {
-    display: flex;
-    flex-direction: column;
+/* The post's side column (popup and post page). Each fact once, as a plain labelled line (#1551): Status,
+   When, Boost, From. A line the team can change carries a Change link that opens its form under it. */
+.pl-social-facts {
+    display: grid;
     gap: 0.5rem;
+    margin: 0;
     padding-bottom: 1rem;
     border-bottom: 1px solid var(--hub-border);
 }
 
-.pl-social-head .pl-social-status {
-    display: flex;
-    flex-direction: column;
-    gap: 0.125rem;
+.pl-social-facts__row {
+    display: grid;
+    grid-template-columns: 4.5rem 1fr;
+    gap: 0.75rem;
+    align-items: baseline;
 }
 
-.pl-social-head__kicker {
-    font-size: 0.75rem;
+.pl-social-facts__row dt {
+    font-size: 0.8125rem;
     font-weight: 600;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
     color: var(--hub-text-muted);
 }
 
-.pl-social-head__when {
-    font-size: 1.375rem;
-    font-weight: 700;
-    line-height: 1.2;
+.pl-social-facts__row dd {
+    margin: 0;
+    font-size: 0.9375rem;
     color: var(--hub-text);
 }
 
-.pl-social-head__chips {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.375rem;
-}
-
-.pl-social-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.25rem;
-    padding: 0.25rem 0.625rem;
-    border-radius: 999px;
-    background: var(--hub-surface);
-    border: 1px solid var(--hub-border);
+.pl-social-facts__change {
+    margin-left: 0.5rem;
+    padding: 0;
+    border: 0;
+    background: none;
+    font: inherit;
     font-size: 0.8125rem;
-    font-weight: 500;
-    color: var(--hub-text);
-}
-
-.pl-social-chip .pl-social-recommended {
-    font-size: inherit;
-}
-
-.pl-social-chip--boost {
-    background: rgba(238, 180, 75, 0.12);
-    border-color: rgba(238, 180, 75, 0.45);
     color: var(--color-tuscan-yellow, #EEB44B);
+    text-decoration: underline;
+    cursor: pointer;
 }
 
-.pl-social-head__from {
-    margin: 0;
-    font-size: 0.8125rem;
-    color: var(--hub-text-muted);
+.pl-social-facts__edit {
+    display: grid;
+    gap: 0.75rem;
+    margin: 0.25rem 0 0.75rem 5.25rem;
 }
 
-.pl-social-head .pl-social-late {
-    margin: 0;
-    font-size: 0.875rem;
+.pl-social-files__all {
+    margin: 0.75rem 0 0;
+}
+
+.pl-social-remove {
+    margin-top: 1.5rem;
+}
+
+.pl-social-item__layout {
+    margin-top: 0.75rem;
+    align-self: flex-start;
 }
 
 .pl-social-actions {
@@ -1167,8 +1156,7 @@
     cursor: pointer;
 }
 
-/* The post time and its (recommended) mark. */
-.pl-social-recommended,
+/* The post time hint. */
 .pl-social-time__hint {
     color: var(--hub-text-muted);
     font-size: 0.875em;
@@ -1450,10 +1438,6 @@ a.pl-social-list__open:hover .pl-social-list__caption { text-decoration: underli
     border-color: rgba(47, 162, 93, 0.5);
 }
 
-.pl-social-chip--done {
-    background: rgba(47, 162, 93, 0.14);
-    border-color: rgba(47, 162, 93, 0.5);
-}
 
 /* Edit Layout: a class's best square photo (templates/social/post_layout.html, static/js/square_cropper.js). */
 .pl-social-crop__title {

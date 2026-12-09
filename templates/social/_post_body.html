@@ -2,6 +2,8 @@
 One post's content, shared by the post page (social/post.html) and the Content Calendar's popup
 (social/post_popup.html). Every form carries next={{ return_to }}: the post page, or in the popup the
 calendar page it was opened from. Context as social/post.html, plus popup, return_to and time_form.
+Each fact shows once, as a plain labelled line (#1551): Status, Slides (a drawing that failed), When,
+Boost (the team's) and From. When and Boost each have a Change that opens their form in place.
 {% endcomment %}
 
     {% if not popup %}<p class="pl-social-back">
@@ -48,48 +50,72 @@ calendar page it was opened from. Context as social/post.html, plus popup, retur
             {% include "social/partials/_post_card.html" with card=card %}
         </div>
 
-        <div class="pl-social-post__side">
-            {# 1. When it goes out, at a glance: day, time, boost. Everything else follows from here. #}
-            <header class="pl-social-head">
-                <p class="pl-social-status" data-social-status="{{ submission.status }}">
-                    {% if submission.status == "posted" %}
-                    <span class="pl-social-head__kicker">Posted</span>
-                    <span class="pl-social-head__when">{{ submission.scheduled_for|default:submission.posted_at|date:"l, F j" }}</span>
-                    {% elif submission.status == "scheduled" %}
-                    <span class="pl-social-head__kicker">Scheduled</span>
-                    <span class="pl-social-head__when">{{ submission.scheduled_for|date:"l, F j" }}</span>
-                    {% else %}
-                    <span class="pl-social-head__when">{{ submission.get_status_display }}</span>
-                    {% endif %}
-                </p>
-                <div class="pl-social-head__chips">
-                    {% if submission.status == "posted" %}
-                    {% if submission.published_by_portal %}
-                    <span class="pl-social-chip pl-social-chip--done" data-social-by-portal>&#10003; Posted {{ submission.posted_at|date:"M j, g:i A" }} by the portal</span>
-                    {% else %}
-                    <span class="pl-social-chip pl-social-chip--done">&#10003; Ticked {{ submission.posted_at|date:"M j, g:i A" }} by {% if submission.posted_by %}{{ submission.posted_by.display_name }}{% else %}a former member{% endif %}</span>
-                    {% endif %}
-                    {% elif submission.status == "scheduled" %}
-                    <span class="pl-social-chip">{{ submission.post_time|time:"g:i A" }}{% if submission.post_time_is_recommended %} <span class="pl-social-recommended" data-social-recommended>· recommended</span>{% endif %}</span>
-                    {% endif %}
-                    {% if can_manage and submission.is_boosted %}<span class="pl-social-chip pl-social-chip--boost">Boosted{% if submission.boost_budget_dollars %} {{ submission.boost_budget_dollars }}{% endif %}{% if submission.boost_starts_on %} · {{ submission.boost_starts_on|date:"M j" }}–{{ submission.boost_ends_on|date:"M j" }}{% endif %}</span>{% endif %}
+        <div class="pl-social-post__side" x-data="{ edit: '' }">
+            {# 1. Each fact once, as plain labelled lines (#1551); a line the team can change opens its form in place. #}
+            <dl class="pl-social-facts" data-social-facts>
+                <div class="pl-social-facts__row">
+                    <dt>Status</dt>
+                    <dd data-social-status="{{ submission.status }}">{% if submission.status == "posted" %}{% if submission.published_by_portal %}<span data-social-by-portal>Posted by the portal</span>{% else %}Posted by {% if submission.posted_by %}{{ submission.posted_by.display_name }}{% else %}a former member{% endif %}{% endif %}{% elif submission.status == "inbox" %}In the Inbox{% else %}{{ submission.get_status_display }}{% endif %}{% if submission.publish_note %}<span class="pl-social-late" data-social-publish="{{ submission.publish_status }}">. {{ submission.publish_note }}</span>{% endif %}{% if submission.status == "scheduled" and can_manage and submission.scheduled_for < today %}<span class="pl-social-late">. The day has passed and it isn't marked posted.</span>{% endif %}</dd>
                 </div>
-                {% if submission.publish_note %}<p class="pl-social-late" data-social-publish="{{ submission.publish_status }}">{{ submission.publish_note }}</p>{% endif %}
-                {% if submission.status == "scheduled" and can_manage and submission.scheduled_for < today %}<p class="pl-social-late">The day has passed and it isn't marked posted.</p>{% endif %}
-                <p class="pl-social-head__from">From {% if submission.submitted_by %}{{ submission.submitted_by.display_name }}{% else %}a former member{% endif %} · sent {{ submission.created_at|date:"M j, g:i A" }}</p>
-            </header>
+                {% if can_manage and submission.render_error %}
+                <div class="pl-social-facts__row">
+                    <dt>Slides</dt>
+                    <dd class="pl-social-late" data-social-render-error>{{ submission.render_error }}</dd>
+                </div>
+                {% endif %}
+                {% if submission.status == "scheduled" or submission.status == "posted" %}
+                <div class="pl-social-facts__row">
+                    <dt>When</dt>
+                    <dd>{% if submission.status == "posted" %}{{ submission.posted_at|default:submission.scheduled_for|date:"l, F j, g:i A" }}{% else %}{{ submission.scheduled_for|date:"l, F j" }} at {{ submission.post_time|time:"g:i A" }}{% if submission.post_time_is_recommended %} <span data-social-recommended>(recommended)</span>{% endif %}{% endif %}{% if time_form or schedule_form %} <button type="button" class="pl-social-facts__change" @click="edit = edit === 'when' ? '' : 'when'" :aria-expanded="edit === 'when'" data-social-change-when>Change</button>{% endif %}</dd>
+                </div>
+                {% endif %}
+                {% if time_form or schedule_form %}
+                <div class="pl-social-facts__edit" x-show="edit === 'when'" x-cloak>
+                    {% if time_form %}
+                    <form method="post" action="{% url 'social:time' submission.pk %}" class="pl-social-manage__row pl-social-time" data-social-time>
+                        {% csrf_token %}<input type="hidden" name="next" value="{{ return_to }}">
+                        <label class="pl-social-manage__label" for="pl-social-at">Time</label>
+                        <input class="pl-input pl-social-time__input" type="time" id="pl-social-at" name="at" value="{{ submission.post_time|time:'H:i' }}">
+                        <button type="submit" class="pl-btn pl-btn--secondary pl-btn--sm">Save Time</button>
+                        {% if not submission.post_time_is_recommended %}<button type="submit" name="at" value="" class="pl-btn pl-btn--ghost pl-btn--sm" data-social-time-reset>Use Recommended ({{ submission.recommended_time|time:"g:i A" }})</button>{% endif %}
+                    </form>
+                    {% endif %}
+                    {% if schedule_form %}
+                    <form method="post" action="{% url 'social:reschedule' submission.pk %}" class="pl-social-manage__row pl-social-schedule" data-social-reschedule>
+                        {% csrf_token %}<input type="hidden" name="next" value="{{ return_to }}">
+                        <label for="pl-social-day" class="pl-social-manage__label">Day</label>
+                        <input class="pl-input" type="date" id="pl-social-day" name="day" value="{{ submission.scheduled_for|date:'Y-m-d' }}" min="{{ today|date:'Y-m-d' }}" required>
+                        <button type="submit" class="pl-btn pl-btn--secondary pl-btn--sm">Move</button>
+                    </form>
+                    {% endif %}
+                </div>
+                {% endif %}
+                {% if boost_form %}
+                <div class="pl-social-facts__row">
+                    <dt>Boost</dt>
+                    <dd data-social-boost-line>{% if submission.is_boosted %}{{ submission.boost_budget_dollars }}{% if submission.boost_starts_on %}, {{ submission.boost_starts_on|date:"M j" }} to {{ submission.boost_ends_on|date:"M j" }}{% endif %}{% else %}None{% endif %} <button type="button" class="pl-social-facts__change" @click="edit = edit === 'boost' ? '' : 'boost'" :aria-expanded="edit === 'boost'" data-social-change-boost>Change</button></dd>
+                </div>
+                <form method="post" action="{% url 'social:boost' submission.pk %}" class="pl-social-facts__edit" x-show="edit === 'boost'" x-cloak data-social-boost>
+                    {% csrf_token %}<input type="hidden" name="next" value="{{ return_to }}">
+                    <p class="pl-social-manage__hint">Team only. Leave blank for none.</p>
+                    {% include "social/partials/_boost_fields.html" with form=boost_form id_prefix="post" %}
+                    <button type="submit" class="pl-btn pl-btn--secondary pl-btn--sm">Save Boost</button>
+                </form>
+                {% endif %}
+                <div class="pl-social-facts__row">
+                    <dt>From</dt>
+                    <dd>{% if submission.submitted_by %}{{ submission.submitted_by.display_name }}{% else %}a former member{% endif %}, sent {{ submission.created_at|date:"M j, g:i A" }}</dd>
+                </div>
+            </dl>
 
             {% if submission.instagram_url %}
             <a href="{{ submission.instagram_url }}" target="_blank" rel="noopener" class="pl-btn pl-btn--secondary pl-btn--sm pl-social-actions__one" data-social-instagram-link>View on Instagram</a>
             {% endif %}
 
-            {# 2. The three things you do to post it, in one row. The caption is in the preview, so no second copy is drawn. #}
+            {# 2. What you do to post it, in one row. The caption is in the preview, so no second copy is drawn. #}
             {% if share %}{{ share|json_script:"pl-social-share-config" }}{% endif %}
             <div class="pl-social-actions" x-data="{% if share %}plSocialShare('pl-social-share-config'){% else %}{ copied: false }{% endif %}">
                 <textarea class="pl-social-copy__text" x-ref="text" readonly tabindex="-1" aria-hidden="true" data-social-copy>{{ submission.caption_to_copy }}</textarea>
-                {% if can_zip %}
-                <a href="{% url 'social:download_all' submission.pk %}" class="pl-btn pl-btn--secondary" hx-boost="false" data-pl-download data-social-download-all>Download All</a>
-                {% endif %}
                 {% if layout_url %}<a href="{{ layout_url }}" class="pl-btn pl-btn--secondary" data-social-edit-layout{% if popup %} data-social-cal-open{% endif %} data-guidance-target="social.edit-layout">Edit Layout</a>{% endif %}
                 <button type="button" class="pl-btn pl-btn--secondary" @click="$refs.text.select(); window.isSecureContext && navigator.clipboard ? navigator.clipboard.writeText($refs.text.value) : document.execCommand('copy'); copied = true" x-text="copied ? 'Copied!' : 'Copy Caption'" data-social-copy-button>Copy Caption</button>
                 {% if share %}
@@ -100,9 +126,23 @@ calendar page it was opened from. Context as social/post.html, plus popup, retur
                 {% endif %}
             </div>
 
-            {# 3. Single files, folded: the zip covers the usual case. #}
+            {% if caption_form %}
+            <details class="pl-social-edit" data-social-edit>
+                <summary>Edit Caption</summary>
+                <form method="post" action="{% url 'social:caption' submission.pk %}">
+                    {% csrf_token %}<input type="hidden" name="next" value="{{ return_to }}">
+                    <input type="hidden" name="prefix" value="{{ caption_form.prefix }}">
+                    {% include "components/form_field.html" with field=caption_form.caption %}
+                    {% include "components/form_field.html" with field=caption_form.instagram_handles %}
+                    <button type="submit" class="pl-btn pl-btn--secondary pl-btn--sm">Save Caption</button>
+                </form>
+            </details>
+            {% endif %}
+
+            {# 3. The files: the zip first, then each one, folded. #}
             <details class="pl-social-files" data-social-downloads>
-                <summary>{{ card.slides|length }} file{{ card.slides|length|pluralize }}, in posting order</summary>
+                <summary>Files ({{ card.slides|length }}, in posting order)</summary>
+                {% if can_zip %}<a href="{% url 'social:download_all' submission.pk %}" class="pl-btn pl-btn--secondary pl-btn--sm pl-social-files__all" hx-boost="false" data-pl-download data-social-download-all>Download All</a>{% endif %}
                 <ol class="pl-social-files-list">
                     {% for slide in card.slides %}
                     <li>
@@ -126,59 +166,13 @@ calendar page it was opened from. Context as social/post.html, plus popup, retur
             </form>
             {% endif %}
 
-            {% if time_form or schedule_form or boost_form or caption_form %}
-            {# 5. Changes the team makes now and then, folded under one heading. #}
-            <details class="pl-social-panel pl-social-manage pl-social-edit" data-social-manage>
-                <summary>Change Time, Day, Boost or Caption</summary>
-
-                {% if time_form %}
-                <form method="post" action="{% url 'social:time' submission.pk %}" class="pl-social-manage__row pl-social-time" data-social-time>
-                    {% csrf_token %}<input type="hidden" name="next" value="{{ return_to }}">
-                    <label class="pl-social-manage__label" for="pl-social-at">Time</label>
-                    <input class="pl-input pl-social-time__input" type="time" id="pl-social-at" name="at" value="{{ submission.post_time|time:'H:i' }}">
-                    <button type="submit" class="pl-btn pl-btn--secondary pl-btn--sm">Save Time</button>
-                    {% if not submission.post_time_is_recommended %}<button type="submit" name="at" value="" class="pl-btn pl-btn--ghost pl-btn--sm" data-social-time-reset>Use Recommended ({{ submission.recommended_time|time:"g:i A" }})</button>{% endif %}
-                </form>
-                {% endif %}
-
-                {% if schedule_form %}
-                <div data-social-reschedule>
-                    <form method="post" action="{% url 'social:reschedule' submission.pk %}" class="pl-social-manage__row pl-social-schedule">
-                        {% csrf_token %}<input type="hidden" name="next" value="{{ return_to }}">
-                        <label for="pl-social-day" class="pl-social-manage__label">Day</label>
-                        <input class="pl-input" type="date" id="pl-social-day" name="day" value="{{ submission.scheduled_for|date:'Y-m-d' }}" min="{{ today|date:'Y-m-d' }}" required>
-                        <button type="submit" class="pl-btn pl-btn--secondary pl-btn--sm">Move</button>
-                    </form>
-                </div>
-                {% endif %}
-
-                {% if boost_form %}
-                <form method="post" action="{% url 'social:boost' submission.pk %}" class="pl-social-manage__block" data-social-boost>
-                    {% csrf_token %}<input type="hidden" name="next" value="{{ return_to }}">
-                    <h3 class="pl-social-manage__label">Boost <span class="pl-social-manage__hint">team only · blank for none</span></h3>
-                    {% include "social/partials/_boost_fields.html" with form=boost_form id_prefix="post" %}
-                    <button type="submit" class="pl-btn pl-btn--secondary pl-btn--sm">Save Boost</button>
-                </form>
-                {% endif %}
-
-                {% if caption_form %}
-                <form method="post" action="{% url 'social:caption' submission.pk %}" class="pl-social-manage__block" data-social-edit>
-                    {% csrf_token %}<input type="hidden" name="next" value="{{ return_to }}">
-                    <h3 class="pl-social-manage__label">Edit Caption</h3>
-                    <input type="hidden" name="prefix" value="{{ caption_form.prefix }}">
-                    {% include "components/form_field.html" with field=caption_form.caption %}
-                    {% include "components/form_field.html" with field=caption_form.instagram_handles %}
-                    <button type="submit" class="pl-btn pl-btn--secondary pl-btn--sm">Save Caption</button>
-                </form>
-                {% endif %}
-
-                {% if schedule_form %}
-                <form method="post" action="{% url 'social:unschedule' submission.pk %}" class="pl-social-manage__foot">
-                    {% csrf_token %}<input type="hidden" name="next" value="{{ return_to }}">
-                    <button type="submit" class="pl-btn pl-btn--ghost pl-btn--sm" data-social-unschedule>Back to Inbox</button>
-                </form>
-                {% endif %}
-            </details>
+            {% if schedule_form %}
+            {# 5. Off the calendar and back to the Inbox, after a confirm (#1551). Inside the popup the confirm stays in it. #}
+            <div class="pl-social-remove">
+                <button type="button" class="pl-btn pl-btn--secondary pl-btn--sm" @click="$dispatch('open-confirm', 'pl-social-remove')" data-social-unschedule>Remove from Calendar</button>
+            </div>
+            {% url 'social:unschedule' submission.pk as unschedule_url %}
+            {% include "components/confirm_modal.html" with confirm_id="pl-social-remove" confirm_title="Remove from the Calendar?" confirm_message="It goes back to the Inbox and won't post. Schedule it again from there." confirm_action_url=unschedule_url confirm_button_text="Remove from Calendar" confirm_next=return_to confirm_in_place=popup %}
             {% endif %}
         </div>
     </div>

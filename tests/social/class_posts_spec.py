@@ -446,3 +446,91 @@ def describe_catalog_queries():
         # Its runs, their sessions, instructors, other listings and those listings' guilds, the seat count and
         # the registration cutoff: seven, however many guilds a class is listed under. It was twelve.
         assert per_class <= 7, f"{per_class} queries per class"
+
+
+@pytest.mark.django_db
+def describe_post_title():
+    """Dates an instructor typed into a class name never reach the post (#1551, AC5)."""
+
+    def it_drops_the_dates_in_the_tickets_three_titles():
+        assert class_posts.post_title("Blacksmithing 101 with Glen 1-1, 1-8, 1-15", []) == "Blacksmithing 101 with Glen"
+        assert class_posts.post_title("Glimmer Forge 2-6,2-13, 2-20", []) == "Glimmer Forge"
+        assert class_posts.post_title("Quillon Smithing 3-2, 3-4, 3-9, 3-11", []) == "Quillon Smithing"
+        assert class_posts.post_title("Quillon Smithing 3-2, 3-4", []) == "Quillon Smithing"
+
+    def it_drops_the_portals_old_slash_dates_and_a_lone_date_that_is_the_classs_own():
+        assert class_posts.post_title("Glimmer Glass - 6/5/26", []) == "Glimmer Glass"
+        assert class_posts.post_title("Glimmer Wheel: 1-9", [D(2031, 1, 9)]) == "Glimmer Wheel"
+
+    def it_keeps_numbers_that_are_not_its_dates():
+        assert (
+            class_posts.post_title("Kids Glimmer Wheel Ages 8-12", [D(2031, 8, 12)]) == "Kids Glimmer Wheel Ages 8-12"
+        )
+        assert class_posts.post_title("Glimmer Wheel 8-12", [D(2031, 1, 9)]) == "Glimmer Wheel 8-12"
+        assert class_posts.post_title("3D Glimmer Printing 101", []) == "3D Glimmer Printing 101"
+        assert class_posts.post_title("Glimmer Molds 2-Part", []) == "Glimmer Molds 2-Part"
+        assert class_posts.post_title("1-8, 1-15", []) == "1-8, 1-15"
+
+    def it_files_the_post_slides_and_caption_under_the_clean_title(bucket):
+        day = (timezone.localdate().replace(day=1) + datetime.timedelta(days=70)).replace(day=10)
+        offering = _published(day)
+        ClassOffering.objects.filter(pk=offering.pk).update(title="Glimmer Forge 1-1, 1-8, 1-15")
+        post = class_posts.class_post(offering.class_record, day.year, day.month)
+        assert post is not None and post.title == "Glimmer Forge" and post.slides().title == "Glimmer Forge"
+        class_posts.file_class_post(offering.class_record_id, day.year, day.month)
+        filed = Submission.objects.get()
+        assert filed.caption.startswith("Glimmer Forge\n") and "1-8" not in filed.caption
+        assert [a.original_name for a in filed.assets.order_by("position")] == [
+            "glimmer-forge.png",
+            "glimmer-forge-2.png",
+        ]
+
+
+@pytest.mark.django_db
+def describe_a_cover_that_does_not_fit():
+    """A catalog cover is never drawn with text over text; the post carries the reason instead (#1551, AC7)."""
+
+    def _month() -> datetime.date:
+        return (timezone.localdate().replace(day=1) + datetime.timedelta(days=70)).replace(day=1)
+
+    def _publish(day: datetime.date, title: str) -> ClassOffering:
+        offering = ClassOfferingFactory(title=title, price_cents=6000)
+        ClassSessionFactory(class_offering=offering, starts_at=_at(day, 18), ends_at=_at(day, 20))
+        ClassOffering.objects.filter(pk=offering.pk).update(status=ClassOffering.Status.PUBLISHED)
+        return offering
+
+    def it_files_a_new_catalog_with_its_pages_only_and_the_reason(bucket):
+        month = _month()
+        _publish(month.replace(day=5), "Glimmerwick " * 30)
+        assert class_posts.file_catalog(month.year, month.month) == "filed"
+        catalog = Submission.objects.get(plan_kind=Submission.PlanKind.CATALOG)
+        assert "too long for its line" in catalog.render_error
+        assert [a.original_name for a in catalog.assets.order_by("position")] == ["page-1.png"]
+
+    def it_keeps_an_existing_catalogs_slides_then_clears_the_reason_once_it_fits(bucket):
+        month = _month()
+        offering = _publish(month.replace(day=5), "Make a Cup!")
+        class_posts.file_catalog(month.year, month.month)
+        catalog = Submission.objects.get(plan_kind=Submission.PlanKind.CATALOG)
+        sizes = dict(bucket.sizes)
+        ClassOffering.objects.filter(pk=offering.pk).update(title="Glimmerwick " * 30)
+        assert class_posts.file_catalog(month.year, month.month) == "cover does not fit"
+        catalog.refresh_from_db()
+        assert catalog.render_error and bucket.sizes == sizes
+        ClassOffering.objects.filter(pk=offering.pk).update(title="Make a Cup!")
+        assert class_posts.file_catalog(month.year, month.month) == "updated"
+        catalog.refresh_from_db()
+        assert catalog.render_error == ""
+
+    def it_cannot_be_scheduled_until_it_draws(bucket):
+        from social.models import SubmissionStatusError
+        from tests.membership.factories import MemberFactory
+
+        month = _month()
+        _publish(month.replace(day=5), "Glimmerwick " * 30)
+        class_posts.file_catalog(month.year, month.month)
+        catalog = Submission.objects.get(plan_kind=Submission.PlanKind.CATALOG)
+        with pytest.raises(SubmissionStatusError, match="didn't draw"):
+            catalog.schedule(timezone.localdate() + datetime.timedelta(days=3), by=MemberFactory())
+        catalog.refresh_from_db()
+        assert catalog.status == Submission.Status.INBOX

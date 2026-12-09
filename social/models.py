@@ -342,6 +342,16 @@ class Submission(models.Model):
     ig_media_id = models.CharField(
         max_length=40, blank=True, default="", db_default="", help_text="The live post's Instagram media id."
     )
+    # A drawing the portal refused to make (#1551): the catalog cover when a class name cannot fit its line.
+    render_error = models.TextField(
+        blank=True,
+        default="",
+        db_default="",
+        help_text=(
+            "Why the portal could not draw this post's slides, for the team. Blank when they drew. "
+            "A post with one can't be scheduled until a redraw clears it."
+        ),
+    )
     created_at = models.DateTimeField(auto_now_add=True, help_text="When it was submitted.")
     deleted_at = models.DateTimeField(
         null=True,
@@ -410,10 +420,12 @@ class Submission(models.Model):
         """Put an Inbox submission on the Content Calendar for ``day``, and record it in the activity feed.
 
         Raises:
-            SubmissionStatusError: It is not in the Inbox.
+            SubmissionStatusError: It is not in the Inbox, or its slides did not draw (``render_error``).
         """
         with transaction.atomic():
             self._lock_in(Submission.Status.INBOX, "scheduled")
+            if Submission.objects.filter(pk=self.pk).values_list("render_error", flat=True).get():
+                raise SubmissionStatusError("Its slides didn't draw, so it can't be scheduled. Fix what it says first.")
             self._check_room(day)
             self.status = Submission.Status.SCHEDULED
             self.scheduled_for = day
@@ -474,6 +486,16 @@ class Submission(models.Model):
             self._lock_in(Submission.Status.SCHEDULED, "timed")
             self.post_at = None if at is None or at == self.recommended_time else at
             self.save(update_fields=["post_at", *self._clear_publish_attempt()])
+
+    @property
+    def has_layout(self) -> bool:
+        """True for a filed class post not yet on Instagram: Edit Layout (``social:layout``) can redraw it."""
+        return (
+            self.plan_kind == Submission.PlanKind.SINGLE
+            and self.class_offering_id is not None
+            and self.plan_month is not None
+            and self.status != Submission.Status.POSTED
+        )
 
     @property
     def headline(self) -> str:

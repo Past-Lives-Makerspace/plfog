@@ -1,0 +1,27 @@
+bump = "minor"
+audience = ["admins"]
+date = "2026-12-08"
+title = "Class posts: Edit Layout in the Inbox, clean titles and a clear Remove"
+feature = "social.team"
+guidance = "shots"
+target = "social.edit-layout"
+changes = [
+  "An Inbox card for a class post has Edit Layout. It opens the same layout popup as the Content Calendar, and saving brings you back to the Inbox.",
+  "Class post titles drop dates an instructor typed into the class name, like 1-1, 1-8, 1-15.",
+  "A scheduled post has Remove from Calendar, and an Inbox card has Remove. Both ask first. Removed Inbox posts wait under Declined.",
+  "The catalog cover fits long class names on their line, shrinking or wrapping them. If a name still can't fit, the post says so and can't be scheduled until it's shortened.",
+  "A duplicated class keeps the square photo the team chose.",
+  "An open post lists its status, day and time, boost and sender once each, as plain lines.",
+]
+
+[[shots]]
+caption = "In the Inbox, press Edit Layout on a class post."
+
+[[shots]]
+caption = "Choose the photo, drag the square, then press Save Layout. You land back in the Inbox."
+
+[[shots]]
+caption = "An open post lists its status, day and time, boost and sender. Press Change beside a line to edit it."
+
+[[shots]]
+caption = "Remove from Calendar asks first, then puts the post back in the Inbox."

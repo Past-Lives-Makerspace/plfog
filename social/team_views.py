@@ -28,7 +28,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from django.contrib import messages
 from django.db import transaction
-from django.http import FileResponse, Http404, HttpResponseRedirect
+from django.http import FileResponse, Http404, HttpResponse, HttpResponseRedirect
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -314,12 +314,7 @@ def post(request: HttpRequest, pk: int) -> HttpResponse:
             ),
             "change": _change_view(submission, card) if manager else None,
             "layout_url": (
-                reverse("social:layout", kwargs={"pk": submission.pk})
-                if manager
-                and submission.plan_kind == Submission.PlanKind.SINGLE
-                and submission.class_offering_id
-                and submission.status != Submission.Status.POSTED
-                else None
+                reverse("social:layout", kwargs={"pk": submission.pk}) if manager and submission.has_layout else None
             ),
             "decline_change_form": DeclineChangeForm() if manager else None,
             "today": timezone.localdate(),
@@ -515,6 +510,18 @@ def edit_caption(request: HttpRequest, pk: int) -> HttpResponse:
     )
 
 
+def _layout_popup(request: HttpRequest) -> tuple[bool, str, bool]:
+    """Edit Layout's popup parameters: in the popup, the page it returns to (this site's only, else ""), and
+    whether a save goes back to that page itself (``done=return``, from an Inbox card, #1551) rather than
+    to the post's popup."""
+    params = request.POST if request.method == "POST" else request.GET
+    popup = params.get("popup") == "1"
+    return_to = params.get("return", "")
+    if not (return_to and url_has_allowed_host_and_scheme(return_to, allowed_hosts={request.get_host()})):
+        return_to = ""
+    return popup, return_to, popup and bool(return_to) and params.get("done") == "return"
+
+
 @social_manager_required
 def layout(request: HttpRequest, pk: int) -> HttpResponse:
     """Edit Layout (Morlock, 2026-12-05): pick the class's best square photo and drag its square.
@@ -524,7 +531,10 @@ def layout(request: HttpRequest, pk: int) -> HttpResponse:
 
     From the Content Calendar it opens inside the post popup (``?popup=1``, and ``popup`` on the form,
     with ``return`` naming the calendar page): a mistake shows in the popup, and a save answers with the
-    post's popup, redrawn, so the calendar never goes away. On its own page it works with toasts.
+    post's popup, redrawn, so the calendar never goes away. From an Inbox card (#1551) it opens in the same
+    popup with ``done=return``, and a save answers 204 with ``X-Social-Go`` naming the Inbox, which the
+    popup's script loads, toast and redrawn card included. On its
+    own page it works with toasts.
     """
     from classes.models import ClassImage
     from social import class_posts
@@ -538,10 +548,7 @@ def layout(request: HttpRequest, pk: int) -> HttpResponse:
     # The filter above rules out a missing run or month; the casts say so to the type checker.
     offering = cast("ClassOffering", submission.class_offering)
     month = cast(datetime.date, submission.plan_month)
-    popup = (request.POST if request.method == "POST" else request.GET).get("popup") == "1"
-    return_to = (request.POST if request.method == "POST" else request.GET).get("return", "")
-    if not (return_to and url_has_allowed_host_and_scheme(return_to, allowed_hosts={request.get_host()})):
-        return_to = ""
+    popup, return_to, done_returns = _layout_popup(request)
     here = reverse("social:post", kwargs={"pk": pk})
     post_url = f"{here}?{urlencode({'popup': '1', 'return': return_to})}" if popup else here
     if submission.status == Submission.Status.POSTED:
@@ -565,8 +572,12 @@ def layout(request: HttpRequest, pk: int) -> HttpResponse:
                 error = str(problem)
             else:
                 class_posts.redraw_for_square(record.pk, month)
-                if not popup:
+                if not popup or done_returns:
                     messages.success(request, "Layout saved. The slides are redrawn.")
+                if done_returns:
+                    # The popup's script sends the browser there; a redirect would be followed by the background
+                    # request itself, which would show the toast to nobody.
+                    return HttpResponse(status=204, headers={"X-Social-Go": return_to})
                 return redirect(post_url)
         if error and not popup:
             messages.error(request, error)
@@ -583,6 +594,7 @@ def layout(request: HttpRequest, pk: int) -> HttpResponse:
     slide_facts = (
         [class_posts.when_line(post.runs), f"Class with {post.who}", f"({post.cost})"] if post is not None else []
     )
+    slide_title = post.title if post is not None else record.title
     box = record.square_box
     chosen = str(record.square_photo_id) if record.square_photo_id else SquarePhotoForm.BANNER
     # The photo the cropper opens on is in the page itself, so it shows before the script runs; a choice
@@ -599,6 +611,8 @@ def layout(request: HttpRequest, pk: int) -> HttpResponse:
             "chosen": chosen,
             "chosen_url": chosen_url,
             "slide_facts": slide_facts,
+            "slide_title": slide_title,
+            "done_returns": done_returns,
             "box": {"x": box[0], "y": box[1], "size": box[2]} if box else None,
             "popup": popup,
             "return_to": return_to,
