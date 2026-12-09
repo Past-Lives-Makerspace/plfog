@@ -9,9 +9,8 @@ from django.urls import reverse
 from core.models import SiteConfiguration
 from membership.models import Member
 from sell.models import Piece
-from tests.membership.factories import MemberFactory
 from tests.sell.conftest import no_member_client, signed_in
-from tests.sell.factories import PieceFactory
+from tests.sell.factories import PieceFactory, SellerFactory
 
 pytestmark = pytest.mark.django_db
 
@@ -26,7 +25,7 @@ def _qr(piece: Piece, fmt: str) -> str:
 
 def _with_co_artist(piece: Piece, name: str = "Marisol Quintero") -> Member:
     """Add a co-artist at an even split, as the creator does on Edit."""
-    co_artist: Member = MemberFactory(preferred_name=name)
+    co_artist: Member = SellerFactory(preferred_name=name)
     piece.set_artists([co_artist])
     return co_artist
 
@@ -43,11 +42,11 @@ def describe_the_piece():
         assert piece.qr_png_bytes().startswith(b"\x89PNG")
 
     def it_names_every_artist_by_their_public_name_never_the_legal_one():
-        piece = PieceFactory(created_by=MemberFactory(preferred_name="Wren", full_legal_name="Quinn Ashdown"))
+        piece = PieceFactory(created_by=SellerFactory(preferred_name="Wren", full_legal_name="Quinn Ashdown"))
         assert piece.artist_names == ["Wren"]
 
     def it_names_every_artist_the_creator_first():
-        piece = PieceFactory(created_by=MemberFactory(preferred_name="Odile Vance"))
+        piece = PieceFactory(created_by=SellerFactory(preferred_name="Odile Vance"))
         _with_co_artist(piece)
         assert piece.artist_names == ["Odile Vance", "Marisol Quintero"]
 
@@ -60,7 +59,7 @@ def describe_the_piece():
 
 def describe_print_label():
     def it_shows_the_qr_title_price_and_every_artist(piece_sales_on):
-        piece = PieceFactory(title="Speckled Moon Mug", created_by=MemberFactory(preferred_name="Odile Vance"))
+        piece = PieceFactory(title="Speckled Moon Mug", created_by=SellerFactory(preferred_name="Odile Vance"))
         _with_co_artist(piece)
         body = signed_in(piece.created_by).get(_label(piece)).content.decode()
         assert f'data-sell-label-qr="{piece.public_url}"' in body
@@ -99,12 +98,12 @@ def describe_print_label():
 
     def it_opens_for_an_admin_on_any_piece(piece_sales_on):
         piece = PieceFactory()
-        admin = MemberFactory(fog_role=Member.FogRole.ADMIN)
+        admin = SellerFactory(fog_role=Member.FogRole.ADMIN)
         assert signed_in(admin).get(_label(piece)).status_code == 200
 
     def it_is_a_404_for_another_member(piece_sales_on):
         piece = PieceFactory()
-        assert signed_in(MemberFactory()).get(_label(piece)).status_code == 404
+        assert signed_in(SellerFactory()).get(_label(piece)).status_code == 404
 
     def it_is_refused_to_an_account_with_no_member(piece_sales_on):
         piece = PieceFactory()
@@ -150,9 +149,9 @@ def describe_qr_downloads():
 
     def it_is_a_404_for_another_member(piece_sales_on):
         piece = PieceFactory()
-        assert signed_in(MemberFactory()).get(_qr(piece, "png")).status_code == 404
+        assert signed_in(SellerFactory()).get(_qr(piece, "png")).status_code == 404
 
     def it_opens_for_an_admin_on_any_piece(piece_sales_on):
         piece = PieceFactory()
-        admin = MemberFactory(fog_role=Member.FogRole.ADMIN)
+        admin = SellerFactory(fog_role=Member.FogRole.ADMIN)
         assert signed_in(admin).get(_qr(piece, "svg")).status_code == 200

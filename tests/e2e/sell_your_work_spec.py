@@ -26,7 +26,7 @@ from django.utils import timezone
 from PIL import Image, ImageDraw
 
 from billing.models import BillingSettings, Payout, StripeFeeRecord
-from membership.models import Member
+from membership.models import AdminCapability, Member
 from sell.models import Piece, PiecePhoto, Sale
 from tests.e2e.guidance import shoot
 from tests.membership.factories import MemberFactory, MembershipPlanFactory
@@ -163,6 +163,7 @@ def _no_sideways_scroll(page) -> None:
 def describe_sell_your_work():
     def it_shows_the_take_home_before_saving_and_each_sale_after(live_server, page, login_via_code, serve_media):
         artist = _sign_in(login_via_code, ARTIST_EMAIL, "Marisol Quintrell")
+        artist.admin_capabilities.create(capability=AdminCapability.Capability.SELL_YOUR_WORK)  # #1557
         teapot = _seed_sales(artist)
         page.set_viewport_size(DESKTOP)
 

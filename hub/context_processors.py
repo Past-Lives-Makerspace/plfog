@@ -416,9 +416,9 @@ def _social_nav(request: HttpRequest) -> dict[str, Any] | None:
 def _sell_nav(request: HttpRequest) -> dict[str, Any] | None:
     """The sidebar's Sell Your Work entry (#1484), or ``None`` for anyone the page refuses.
 
-    The rule is the page's own (``hub.view_as.has_piece_sales_access``): an active member while
-    the Piece sales switch is on. Read lazily from the template, so a page that draws no sidebar
-    never asks. Lights on every ``/sell/`` path.
+    The rule is the page's own (``hub.view_as.has_piece_sales_access``): an admin or an active Sell
+    Your Work holder, while the Piece sales switch is on. Read lazily from the template, so a page
+    that draws no sidebar never asks. Lights on every ``/sell/`` path.
     """
     from django.urls import reverse
 

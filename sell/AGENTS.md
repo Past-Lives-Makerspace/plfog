@@ -9,9 +9,13 @@ it. The issue (#1484) is the full design; it ships in seven parts. Words: **Piec
 - **Switch:** `BillingSettings.piece_sales_enabled`, off by default, on the Billing Settings tab of the
   billing dashboard. Not a Manage Features switch: those start on and gate nothing here.
   `BillingSettings.piece_sales_on()` reads it in one query and never creates the row.
-- **Access:** `hub.view_as.piece_sales_access_required` / `has_piece_sales_access`: an active member while
-  the switch is on. No admin bypass. Anyone else, an account with no member record included, gets a 403.
-  The member test runs first and costs no query.
+- **Access:** `hub.view_as.piece_sales_access_required` / `has_piece_sales_access`: while the switch is on,
+  an admin by the actual role, or an active member holding the **Sell Your Work** permission
+  (`AdminCapability.Capability.SELL_YOUR_WORK`, granted on the member edit page's Permissions tab, #1557).
+  With the switch off nobody gets in, admins included. Anyone else, an account with no member record
+  included, gets a 403. Revoking the permission leaves their pieces up and buyable.
+- **Co-artists:** `PieceForm` offers active holders, admins and anyone already an artist on the piece
+  (so an edit still saves after a co-artist is revoked); a posted pk outside that list fails validation.
 - **Sidebar:** the Sell Your Work entry (`hub.context_processors._sell_nav`, lazy, and
   `hub/partials/_sidebar_sell_link.html`) follows the same rule, so it is gone for everyone while the
   switch is off. Search lists `sell.your-work` through the `piece-sales` gate in `core.search.GATES`.

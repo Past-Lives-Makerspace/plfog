@@ -528,10 +528,10 @@ def has_social_submit_access(request: "HttpRequest") -> bool:
 
 
 def piece_sales_access_required(view_func: _ViewFunc) -> _ViewFunc:
-    """Decorator gating Sell Your Work (#1484): every active member, while the Piece sales switch is on.
+    """Decorator gating Sell Your Work (#1484): admins and Sell Your Work holders, while Piece sales is on.
 
-    The test is :func:`has_piece_sales_access`; anyone else gets a 403. No admin bypass: a piece
-    belongs to the member who lists it, and an admin hides one from the Django admin.
+    The test is :func:`has_piece_sales_access`; anyone else gets a 403. Which pieces a member may
+    change inside it (their own) is each view's own check.
     """
     from functools import wraps
     from typing import Any
@@ -543,24 +543,34 @@ def piece_sales_access_required(view_func: _ViewFunc) -> _ViewFunc:
     def wrapper(request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponseBase:
         if has_piece_sales_access(request):
             return view_func(request, *args, **kwargs)
-        return HttpResponseForbidden("Sell Your Work is for active members, once piece sales are on.")
+        return HttpResponseForbidden(
+            "Sell Your Work is for members it has been turned on for, once piece sales are on."
+        )
 
     return login_required(wrapper)  # type: ignore[return-value]
 
 
 def has_piece_sales_access(request: "HttpRequest") -> bool:
-    """True when the user may list and manage pieces on Sell Your Work (#1484).
+    """True when the user may list and manage pieces on Sell Your Work (#1484, per person since #1557).
 
-    An active member may, while ``BillingSettings.piece_sales_enabled`` is on. The member test
-    comes first and costs no query, so the sidebar asks the switch only for an active member.
+    Only while ``BillingSettings.piece_sales_enabled`` is on, and never for an account with no member
+    record, since a piece belongs to the member who lists it. Then an admin by the actual role may;
+    anyone else must be an active member holding ``SELL_YOUR_WORK``. The tests that cost no query come
+    first, so the sidebar asks the switch only for an admin or an active member, and the grant only
+    while the switch is on.
     """
     from billing.models import BillingSettings
-    from membership.models import Member
+    from membership.models import AdminCapability, Member
 
     member = getattr(request.user, "member", None)
-    if member is None or member.status != Member.Status.ACTIVE:
+    if member is None:
         return False
-    return BillingSettings.piece_sales_on()
+    view_as = getattr(request, "view_as", None)
+    if view_as is not None and view_as.has_actual(ROLE_ADMIN):
+        return BillingSettings.piece_sales_on()
+    if member.status != Member.Status.ACTIVE or not BillingSettings.piece_sales_on():
+        return False
+    return member.has_admin_capability(AdminCapability.Capability.SELL_YOUR_WORK)
 
 
 def social_manager_required(view_func: _ViewFunc) -> _ViewFunc:

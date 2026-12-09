@@ -273,6 +273,19 @@ def describe_the_email():
                 assert f"{base}{reverse(page.url_name)}" in body
         assert html.count("background: #EEB44B") == len(guide.pages)
 
+    def it_points_a_sell_your_work_grant_to_sell_your_work(
+        granter: Member, pell: Member, django_capture_on_commit_callbacks
+    ):
+        # #1557: no Get Set Up card, so the email explains it and links the page itself.
+        with django_capture_on_commit_callbacks(execute=True):
+            pell.sync_admin_capabilities([Cap.SELL_YOUR_WORK], granted_by=granter.user)
+        [email] = _granted_emails()
+        assert email.subject == "You have been granted Sell Your Work"
+        base = settings.MEMBER_BASE_URL.rstrip("/")
+        for body in (_html(email), email.body):
+            assert AdminCapability.DESCRIPTIONS[Cap.SELL_YOUR_WORK] in body.replace("&#x27;", "'")
+            assert f"{base}{reverse('sell:pieces')}" in body
+
     def it_lists_the_get_set_up_steps_and_one_button_for_tour_guide(
         granter: Member, pell: Member, django_capture_on_commit_callbacks
     ):
