@@ -83,6 +83,9 @@ def _capture(page, name: str, *, phone: bool = True, full_page: bool = True) -> 
         for theme in ("light", "dark"):
             page.set_viewport_size(size)
             page.evaluate(
+                "(v) => { if (window.Alpine) Alpine.$data(document.body).sidebarOpen = v; }", frame == "desktop"
+            )
+            page.evaluate(
                 "(light) => light ? document.documentElement.setAttribute('data-theme', 'light')"
                 " : document.documentElement.removeAttribute('data-theme')",
                 theme == "light",
