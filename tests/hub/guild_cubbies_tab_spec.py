@@ -218,7 +218,7 @@ def describe_tools_cards():
         card = content.split("data-tool-guild-cubbies", 1)[1].split("</a>", 1)[0]
         assert reverse("hub_guild_cubbies", args=[guild.pk]) in content.split("data-tool-guild-cubbies", 1)[0][-200:]
         assert "1 open" in card and "1 out of service" in card
-        assert "data-tool-cubbies>" not in content
+        assert "data-tool-cubbies " not in content
 
     def it_leaves_the_counts_off_with_no_cubbies(client: Client):
         lead = _login(client, "tools_lead_empty")

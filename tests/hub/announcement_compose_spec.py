@@ -1584,7 +1584,7 @@ def describe_admin_tools_page():
         _login_lead(client, guild)
         content = client.get(reverse("hub_admin_tools")).content.decode()
         assert (
-            f'<a class="hub-card pl-tool-card" href="{reverse("hub_announcements")}" data-tool-email-members>'
+            f'<a class="hub-card pl-tool-card" href="{reverse("hub_announcements")}" data-tool-email-members '
             in content
         )
         assert f'href="{reverse("hub_orientations")}?view=bookings"' in content
@@ -1595,7 +1595,7 @@ def describe_admin_tools_page():
         _instructor(client)
         content = client.get(reverse("hub_admin_tools")).content.decode()
         assert (
-            f'<a class="hub-card pl-tool-card" href="{reverse("hub_announcements")}" data-tool-email-members>'
+            f'<a class="hub-card pl-tool-card" href="{reverse("hub_announcements")}" data-tool-email-members '
             in content
         )
         assert f'href="{reverse("hub_orientations")}?view=bookings"' not in content  # lead/staff only

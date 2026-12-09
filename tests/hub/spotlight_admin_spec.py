@@ -82,7 +82,7 @@ def describe_the_page():
 
     def it_describes_the_spotlight_card_in_admin_tools(admin_client: Client):
         html = admin_client.get(reverse("hub_admin_tools")).content.decode()
-        card = html.split("data-tool-spotlight>", 1)[1].split("</a>", 1)[0]
+        card = html.split("data-tool-spotlight ", 1)[1].split("</a>", 1)[0]
 
         assert '<span class="pl-tool-card__desc">Short messages that crawl across the top of Home.</span>' in card
 
