@@ -16,9 +16,12 @@ from django.db.models import BLANK_CHOICE_DASH, Q
 from django.forms import BaseInlineFormSet, inlineformset_factory
 from django.forms.formsets import DELETION_FIELD_NAME
 from django.utils import timezone
+from django.utils.functional import cached_property
 from django.utils.html import format_html
 from django.utils.text import slugify
 
+from billing.credit_spend import STRIPE_MIN_CHARGE_CENTS, CreditSpend, plan_spend
+from billing.exceptions import CreditChangedError
 from billing.forms import RefundShareDecisionForm
 from core.html_sanitize import clean_rich_body, clean_rich_html
 from core.integrations.eventbrite import EVENTBRITE_RULES, ListingCheck, fee_breakdown
@@ -95,7 +98,6 @@ if TYPE_CHECKING:
     from membership.models import Member
 
 
-STRIPE_MIN_CHARGE_CENTS = 50  # Stripe's minimum USD charge is $0.50.
 MIN_PAID_PRICE_CENTS = 100  # Floor for every class ($1.00). There is no free option (#368 item 5).
 PRICE_FLOOR_MESSAGE = "Classes cost at least $1.00."
 CLASS_LOCATION_HINT = (
@@ -2468,6 +2470,8 @@ class RegistrationForm(forms.ModelForm):
         required=False,
         label="I have read and agree to the photo release above.",
     )
+    use_credit = forms.BooleanField(required=False, initial=True, label="Use my credit")
+    credit_shown_cents = forms.IntegerField(required=False, min_value=0, widget=forms.HiddenInput)
 
     class Meta:
         model = Registration
@@ -2508,10 +2512,13 @@ class RegistrationForm(forms.ModelForm):
         user: "AbstractBaseUser | AnonymousUser | None" = None,
         custom_answers_initial: dict[int, str] | None = None,
         refresh_params: Mapping[str, str] | None = None,
+        resuming: Registration | None = None,
         **kwargs,
     ) -> None:
         super().__init__(*args, **kwargs)
         self.offering = offering
+        # The unfinished signup this submission goes back to, whose held credit is the member's to spend again.
+        self.resuming = resuming
         self.settings_obj = settings_obj
         # The buyer, who decides whether a Members only code works (#1072): the member passed in,
         # else the signed in user's own. ``user.member`` raises an AttributeError subclass when
@@ -2551,10 +2558,7 @@ class RegistrationForm(forms.ModelForm):
             self.fields["create_account"].required = False
             if not self.is_bound:
                 self.fields["create_account"].initial = True
-        if is_waitlist:
-            # Waitlist signups don't transact money so the discount field is
-            # noise on the form. Drop it so the registrant isn't confused.
-            self.fields.pop("discount_code", None)
+        self._drop_money_fields_not_offered()
         # A non-stacking sale can't be combined with discount codes — drop the
         # code box entirely so the buyer is told up-front on the page, never
         # rejected after submit.
@@ -2574,6 +2578,17 @@ class RegistrationForm(forms.ModelForm):
                 self.fields["discount_code"].initial = applied.code
                 self.auto_applied_discount = applied
 
+    def _drop_money_fields_not_offered(self) -> None:
+        """Drop the discount box on a waitlist signup, and Use my credit wherever there is no member's seat to pay."""
+        if self.is_waitlist:
+            # Waitlist signups don't transact money so the discount field is
+            # noise on the form. Drop it so the registrant isn't confused.
+            self.fields.pop("discount_code", None)
+        if self.is_waitlist or self.member is None:
+            # Credit is a signed in member's own and only pays for a seat (#1490 part 4).
+            self.fields.pop("use_credit")
+            self.fields.pop("credit_shown_cents")
+
     def _wire_price_refresh(self) -> None:
         """Re-fetch the price summary when the email or the code box changes.
 
@@ -2583,7 +2598,7 @@ class RegistrationForm(forms.ModelForm):
         pre-fill server-side until the email is known.
         """
 
-        select_oob = "#reg-submit-label"
+        select_oob = "#reg-submit-text,#reg-pay-help"
         if self._custom_questions:
             select_oob += ",#custom-questions-block"
         url = self.offering.register_path
@@ -2592,15 +2607,20 @@ class RegistrationForm(forms.ModelForm):
         refresh_attrs = {
             "hx-get": url,
             "hx-trigger": "change",
-            "hx-include": "[name=email],[name=discount_code]",
+            "hx-include": "[name=email],[name=discount_code],[name=use_credit]",
             "hx-target": "#reg-price-summary",
             "hx-select": "#reg-price-summary",
             "hx-swap": "outerHTML",
             "hx-select-oob": select_oob,
         }
-        for name in ("email", "discount_code"):
+        for name in ("email", "discount_code", "use_credit"):
             if name in self.fields:
                 self.fields[name].widget.attrs.update(refresh_attrs)
+        if "use_credit" in self.fields:
+            # The box sits in the price summary, outside the form it submits with.
+            self.fields["use_credit"].widget.attrs.update(
+                {"form": "reg-form", "class": "pl-credit-line__check", "aria-label": "Use my credit"}
+            )
 
     @staticmethod
     def _user_already_opted_in(user: "AbstractBaseUser | AnonymousUser | None") -> bool:
@@ -2658,7 +2678,54 @@ class RegistrationForm(forms.ModelForm):
                     "The total comes out to less than $0.50, which we can't charge online. "
                     "Please remove any discount code, or contact the studio if this looks wrong."
                 )
+            if self.credit_spend().credit_cents != self.credit_shown:
+                # The balance moved since the page was drawn (another tab spent or added credit).
+                raise forms.ValidationError(str(CreditChangedError()))
         return data
+
+    @cached_property
+    def credit_balance_cents(self) -> int:
+        """The signed in member's dollar credit, 0 when this form offers none (#1490 part 4).
+
+        Counts what the signup being resumed already holds of it: the hold goes back before it is taken again.
+        """
+        from billing.models import Credit
+
+        if "use_credit" not in self.fields:
+            return 0
+        member = cast("Member", self.member)
+        held = Credit.objects.held_for(member, self.resuming) if self.resuming is not None else 0
+        return Credit.objects.dollar_balance(member) + held
+
+    @property
+    def shows_credit_line(self) -> bool:
+        """Whether the page draws Use my credit: a signed in member holding dollar credit, on a seat that costs money."""
+        return self.credit_balance_cents > 0 and self.quoted_price_cents() > 0
+
+    @property
+    def credit_member(self) -> Member | None:
+        """Whose credit this validated submission spends: the signed in member when Use my credit is ticked."""
+        if "use_credit" in self.fields and self.cleaned_data["use_credit"]:
+            return self.member
+        return None
+
+    @property
+    def credit_shown(self) -> int:
+        """The credit the submitted page showed coming off, in cents; 0 when it showed none."""
+        if "credit_shown_cents" not in self.fields:
+            return 0
+        # ``get``: a tampered value fails its own field and is missing here; that error already refuses the form.
+        return self.cleaned_data.get("credit_shown_cents") or 0
+
+    def credit_spend(self) -> CreditSpend:
+        """How this validated submission's price is paid, read without a lock; the hold re-reads it under one."""
+        balance = self.credit_balance_cents if self.credit_member is not None else 0
+        return plan_spend(self.compute_final_price_cents(), balance)
+
+    def credit_quote(self) -> CreditSpend:
+        """How the price on the page is paid, as the page stands: Use my credit as rendered, ticked by default."""
+        ticked = "use_credit" in self.fields and bool(self["use_credit"].value())
+        return plan_spend(self.quoted_price_cents(), self.credit_balance_cents if ticked else 0)
 
     @property
     def validated_discount(self) -> DiscountCode | None:

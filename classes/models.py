@@ -7412,6 +7412,13 @@ class Registration(models.Model):
         help_text="Discount code used at registration, if any.",
     )
     amount_paid_cents = models.PositiveIntegerField(default=0, help_text="Amount actually paid (after discount).")
+    credit_cents = models.PositiveIntegerField(
+        default=0,
+        help_text=(
+            "The part of amount_paid_cents paid with dollar credit (#1490 part 4); the card paid the rest. "
+            "Held while the signup is PENDING and given back if its checkout is abandoned."
+        ),
+    )
     payment_due_cents = models.PositiveIntegerField(
         default=0,
         help_text=(
@@ -7875,7 +7882,7 @@ class Registration(models.Model):
         standing at the front desk with cash.
 
         Confirms with the balance intact rather than as paid, so the ledger stays honest:
-        no money has moved. ``amount_paid_cents`` is **zeroed** on the way through, because
+        no card money has moved. ``amount_paid_cents`` keeps only the credit the checkout held, because
         on a PENDING row it is not a payment at all — ``classes/views.py`` stamps it with
         the session's price when the Checkout Session is minted. Read as the quote it is,
         it becomes ``payment_due_cents``; read as money, it would silently mark the seat
@@ -7915,7 +7922,8 @@ class Registration(models.Model):
             # checkout the winning path still needs.
             current.expire_checkout_session_best_effort()
             self.payment_due_cents = current.payment_due_cents or current.amount_paid_cents
-            self.amount_paid_cents = 0
+            # Credit held for the checkout stays spent: it is the one part that was paid (#1490 part 4).
+            self.amount_paid_cents = current.credit_cents
             self.status = self.Status.CONFIRMED
             self.confirmed_at = timezone.now()
             self._acting_user = actor
@@ -8051,10 +8059,19 @@ class Registration(models.Model):
         previously_held_a_spot = self.status in (self.Status.CONFIRMED, self.Status.PENDING)
         was_confirmed = self.status == self.Status.CONFIRMED
         was_waitlisted = self.status == self.Status.WAITLISTED
+        was_pending = self.status == self.Status.PENDING
         self.status = self.Status.CANCELLED
         self.cancelled_at = timezone.now()
         self.cancellation_reason = reason
-        self.save(update_fields=["status", "cancelled_at", "cancellation_reason"])
+        with transaction.atomic():
+            update_fields = ["status", "cancelled_at", "cancellation_reason"]
+            if was_pending:
+                # An unfinished checkout's credit was only ever a hold, so it goes back (#1490 part 4).
+                from billing.credit_spend import release_registration_hold
+
+                release_registration_hold(self)
+                update_fields.append("credit_cents")
+            self.save(update_fields=update_fields)
         from classes import activity
 
         activity.log(

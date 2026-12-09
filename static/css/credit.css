@@ -164,3 +164,23 @@
 .pl-tab-section-sub { margin: -0.5rem 0 1rem; font-size: 0.875rem; color: var(--hub-text-muted); }
 .pl-tab-table { margin-top: 1.25rem; }
 .pl-tab-card { margin-top: 1.5rem; }
+
+/* ==========================================================================
+   The credit line: Use my credit where money is taken (#1490 part 4, class checkout first)
+   ========================================================================== */
+.pl-credit-line { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; padding: 0.625rem 0.875rem; margin: 0.25rem 0; border-radius: 10px;
+    background: color-mix(in srgb, var(--color-tuscan-yellow) 10%, transparent); border: 1px solid color-mix(in srgb, var(--color-tuscan-yellow) 35%, transparent); font-size: 0.9rem; }
+.pl-credit-line__check { width: 1rem; height: 1rem; accent-color: var(--color-tuscan-yellow); margin: 0; flex: none; }
+.pl-credit-line__icon { flex: none; display: grid; place-items: center; width: 1.75rem; height: 1.75rem; border-radius: 8px; background: color-mix(in srgb, var(--color-tuscan-yellow) 22%, transparent); color: var(--color-tuscan-yellow); }
+.pl-credit-line__text { flex: 1 1 12rem; min-width: 0; color: var(--hub-text); }
+.pl-credit-line__text b { font-weight: 700; }
+.pl-credit-line__link { display: block; font-size: 0.8125rem; font-weight: 600; color: var(--hub-link); text-decoration: none; }
+.pl-credit-line__amt { font-weight: 700; font-variant-numeric: tabular-nums; color: var(--pl-lifecycle-live); white-space: nowrap; margin-left: auto; }
+
+/* Class checkout's bill: the class, the credit line, what the card pays */
+.pl-reg-summary .pl-credit-line { margin-top: 10px; font-size: 14px; }
+.pl-reg-bill { list-style: none; margin: 10px 0 0; padding: 0; font-size: 14px; font-variant-numeric: tabular-nums; }
+.pl-reg-bill__row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 6px 0; }
+.pl-reg-bill__row--total { padding-top: 12px; border-top: 1px solid rgba(238,180,75,0.3); font-weight: 700; font-size: 15px; }
+.pl-reg-bill__total { font-family: var(--font-heading); font-size: 24px; font-weight: 900; color: var(--hub-text); }
+.pl-reg-bill__after { margin-top: 6px; font-size: 12px; color: var(--text2); }

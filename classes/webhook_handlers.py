@@ -336,10 +336,12 @@ def _confirm_paid_registration(registration: Registration, session: dict[str, An
     registration.stripe_session_id = session["id"]  # a Checkout Session always has one
     registration.stripe_payment_id = payment_intent
     amount_total = session.get("amount_total")
-    if isinstance(amount_total, int):
-        registration.amount_paid_cents = amount_total
     try:
         with transaction.atomic():
+            if isinstance(amount_total, int):
+                # The card paid its part; the credit held for this checkout paid the rest (#1490 part 4).
+                _take_released_credit(registration, session, amount_total)
+                registration.amount_paid_cents = amount_total + registration.credit_cents
             registration.save(
                 update_fields=[
                     "status",
@@ -347,6 +349,8 @@ def _confirm_paid_registration(registration: Registration, session: dict[str, An
                     "stripe_session_id",
                     "stripe_payment_id",
                     "amount_paid_cents",
+                    "credit_cents",
+                    "payment_due_cents",
                 ]
             )
     except IntegrityError:
@@ -365,6 +369,25 @@ def _confirm_paid_registration(registration: Registration, session: dict[str, An
             payload={"code": registration.discount_code.code},  # type: ignore[union-attr]  # discount_code_id guard ensures non-None
         )
     return True
+
+
+def _take_released_credit(registration: Registration, session: dict[str, Any], amount_total: int) -> None:
+    """Take again the credit a checkout planned when its hold was released before the payment landed (#1490 part 4).
+
+    The hold goes back when a checkout is abandoned, and #419's self healing confirm can still take
+    a CANCELLED row's payment afterwards. Whatever the balance no longer holds stays owed on the
+    signup (``payment_due_cents``), where the roster's Send Payment Link collects it.
+    """
+    from billing.credit_spend import retake_for_paid_registration
+
+    metadata = session.get("metadata") or {}
+    # ``get``: sessions minted before #1490 part 4, or that spent no credit, carry no credit keys.
+    planned = int(metadata.get("credit_cents") or 0)
+    if not planned or registration.credit_cents:
+        return
+    taken = retake_for_paid_registration(registration, member_id=int(metadata["credit_member_id"]), cents=planned)
+    if taken < planned:
+        registration.payment_due_cents = amount_total + planned
 
 
 def _record_orphaned_payment(registration: Registration, session: dict[str, Any], *, reason: str) -> None:

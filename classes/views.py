@@ -771,12 +771,15 @@ def _register_prefill(request: HttpRequest) -> tuple[str, dict[int, str], bool, 
     if request.method == "POST":
         bound_email = (request.POST.get("email") or "").strip()
     else:
-        field_initial = _registration_initial_for_user(request.user)
+        field_initial.update(_registration_initial_for_user(request.user))
         bound_email = (request.GET["email"] if "email" in request.GET else field_initial.get("email", "")).strip()
         if bound_email:
             field_initial["email"] = bound_email
         if "discount_code" in request.GET:
             field_initial["discount_code"] = request.GET["discount_code"]
+        # A refresh always carries the email, and an unticked box sends nothing, so on a refresh a missing
+        # use_credit means unticked; a first render starts ticked (#1490 part 4).
+        field_initial["use_credit"] = "use_credit" in request.GET or "email" not in request.GET
     custom_answers_initial, answers_prefilled = prefill_answers(request.user, bound_email)
     return bound_email, custom_answers_initial, answers_prefilled, field_initial
 
@@ -802,7 +805,9 @@ def _stale_claim_link_redirect(request: HttpRequest, offering: ClassOffering) ->
 
 
 def _confirm_free_registration(request: HttpRequest, registration: Registration) -> HttpResponse:
-    """A $0 total: confirm + email immediately, no Stripe round-trip.
+    """Nothing for a card to pay: confirm + email immediately, no Stripe round-trip.
+
+    A $0 total, or one the signup's held credit covers whole (#1490 part 4), which is then what it paid.
 
     Attributes the confirmation to the acting user (registrant) so the audit
     feed records who confirmed, not "System".
@@ -814,7 +819,7 @@ def _confirm_free_registration(request: HttpRequest, registration: Registration)
     )
     registration.status = Registration.Status.CONFIRMED
     registration.confirmed_at = timezone.now()
-    registration.amount_paid_cents = 0
+    registration.amount_paid_cents = registration.credit_cents
     registration.save(update_fields=["status", "confirmed_at", "amount_paid_cents"])
     if registration.discount_code_id:
         _bump_discount_use_count(registration.discount_code_id)
@@ -984,9 +989,12 @@ def _resume_pending_checkout(request: HttpRequest, registration: Registration, f
             + f"?reg={registration.self_serve_token}"
         )
 
-    final_price = form.compute_final_price_cents()
+    # The card part, with the credit as this submission plans it; the open page is still honest only when
+    # it charges that and the row still holds that credit (#1490 part 4).
+    spend = form.credit_spend()
     if session is not None and session["status"] == "open":
-        if session["amount_total"] == final_price and session["url"]:
+        unchanged = session["amount_total"] == spend.card_cents and registration.credit_cents == spend.credit_cents
+        if unchanged and session["url"]:
             return redirect(session["url"])
         try:
             stripe_utils.expire_checkout_session(session_id=registration.stripe_session_id)
@@ -1107,12 +1115,26 @@ def _start_registration_payment(
         A redirect to Stripe's hosted Checkout page, or to the confirmation page
         for a total of $0.
     """
+    from billing.credit_spend import hold_for_registration
+    from billing.exceptions import CreditChangedError
+
     offering = registration.class_offering
     final_price = form.compute_final_price_cents()
     # Captured before the new id overwrites it: it is part of the idempotency key.
     previous_session_id = registration.stripe_session_id
 
-    if final_price == 0:
+    # Credit pays first, held on the row under the member's lock, so the card is asked only for the rest.
+    try:
+        spend = hold_for_registration(
+            registration, form.credit_member, price_cents=final_price, shown_cents=form.credit_shown
+        )
+    except CreditChangedError as error:
+        if rollback_on_failure:
+            registration.delete()
+        messages.error(request, str(error))
+        return redirect(request.get_full_path())
+
+    if spend.card_cents == 0:
         return _confirm_free_registration(request, registration)
 
     # Paid class — kick off Stripe Checkout.
@@ -1141,7 +1163,7 @@ def _start_registration_payment(
 
     try:
         checkout = stripe_utils.create_class_checkout_session(
-            amount_cents=final_price,
+            amount_cents=spend.card_cents,
             product_name=product_name,
             customer_email=registration.email,
             success_url=success_url,
@@ -1150,13 +1172,15 @@ def _start_registration_payment(
                 "registration_id": str(registration.pk),
                 "class_slug": offering.slug,
                 "kind": "class_registration",
+                # What the credit paid and whose, so a payment landing after the hold was released can take it again.
+                **_credit_metadata(form, spend.credit_cents),
             },
             # The key has to change when the session being replaced changes, or Stripe
             # answers a re-mint with the very session we just expired. Keyed on the row,
             # the price and the session it supersedes: two concurrent POSTs replacing the
             # same stale session still share a key, so they share one new session rather
             # than leaving a second payable page open.
-            idempotency_key=f"class-checkout-reg-{registration.pk}-{final_price}-{previous_session_id or 'first'}",
+            idempotency_key=f"class-checkout-reg-{registration.pk}-{spend.card_cents}-{previous_session_id or 'first'}",
         )
     except Exception:
         if rollback_on_failure:
@@ -1164,12 +1188,19 @@ def _start_registration_payment(
         raise
 
     registration.stripe_session_id = checkout["id"]
-    registration.amount_paid_cents = final_price  # provisional; webhook is canonical
+    registration.amount_paid_cents = final_price  # provisional, credit included; webhook is canonical
     # Re-stamped, not assumed: a resumed signup can carry a code the first attempt
     # did not, and the row must name the code whose price it is about to charge.
     registration.discount_code = form.validated_discount
     registration.save(update_fields=["stripe_session_id", "amount_paid_cents", "discount_code"])
     return redirect(checkout["url"])
+
+
+def _credit_metadata(form: RegistrationForm, credit_cents: int) -> dict[str, str]:
+    """The Checkout metadata naming the credit a signup's hold spent, empty when it spent none."""
+    if not credit_cents:
+        return {}
+    return {"credit_cents": str(credit_cents), "credit_member_id": str(cast("Member", form.credit_member).pk)}
 
 
 def _register_run(class_slug: str, pk: int) -> ClassOffering:
@@ -1289,6 +1320,7 @@ def register(request: HttpRequest, class_slug: str, pk: int) -> HttpResponse:
         custom_answers_initial=custom_answers_initial,
         # The price summary's refresh must land on this same page, claim token and all.
         refresh_params={name: request.GET[name] for name in ("waitlist", "waitlist_token") if name in request.GET},
+        resuming=existing if existing is not None and existing.status == Registration.Status.PENDING else None,
     )
 
     if request.method == "POST" and form.is_valid():
@@ -1334,6 +1366,8 @@ def register(request: HttpRequest, class_slug: str, pk: int) -> HttpResponse:
             "site_config": SiteConfiguration.load(),
             # The one price engine, read for the email, toggle and code as the page has them.
             "quoted_price_cents": form.quoted_price_cents(),
+            # Use my credit as the page stands: what comes off and what the card pays (#1490 part 4).
+            "credit_quote": form.credit_quote(),
             "spots_remaining": offering.spots_remaining,
             "is_waitlist": is_waitlist,
             "upcoming_sessions": upcoming_sessions,

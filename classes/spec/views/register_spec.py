@@ -566,8 +566,8 @@ def describe_the_price_quote_at_checkout():
             tag = next(t for t in body.split("<input")[1:] if f'name="{name}"' in t and 'type="hidden"' not in t)
             assert f'hx-get="{paid_offering.register_path}"' in tag, name
             assert 'hx-target="#reg-price-summary"' in tag and 'hx-select="#reg-price-summary"' in tag, name
-            assert 'hx-select-oob="#reg-submit-label"' in tag, name
-            assert 'hx-include="[name=email],[name=discount_code]"' in tag, name
+            assert 'hx-select-oob="#reg-submit-text,#reg-pay-help"' in tag, name
+            assert 'hx-include="[name=email],[name=discount_code],[name=use_credit]"' in tag, name
 
     def it_keeps_the_waitlist_flag_on_the_refresh_url(paid_offering, client, verified_member):
         # A voluntary waitlist page refreshes as a waitlist page, never as a paid form's summary.

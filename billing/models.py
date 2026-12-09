@@ -23,6 +23,7 @@ if TYPE_CHECKING:
 
     from billing.stripe_utils import Account, ChargeSettlement
     from core.models import ActivityLine, SiteActivity
+    from classes.models import Registration
     from membership.models import Equipment, EquipmentReservation, Guild, Member, OrientationBooking  # noqa: F401
 
 
@@ -3383,7 +3384,17 @@ class CreditQuerySet(models.QuerySet["Credit"]):
 
     def recent_for(self, member: Member, limit: int = 10) -> list[Credit]:
         """A member's newest credit lines, with what each one's words read, in one query."""
-        return list(self.filter(member=member).select_related("certificate", "equipment__guild")[:limit])
+        related = ("certificate", "equipment__guild", "registration__class_offering")
+        return list(self.filter(member=member).select_related(*related)[:limit])
+
+    def held_by(self, registration: Registration) -> CreditQuerySet:
+        """The dollar lines a class signup spent (#1490 part 4): its hold while PENDING, its payment once confirmed."""
+        return self.dollars().filter(registration=registration, kind=Credit.Kind.SPENT)
+
+    def held_for(self, member: Member, registration: Registration) -> int:
+        """Cents of ``member``'s credit one signup holds, 0 when none: theirs to spend again on that signup."""
+        total = self.held_by(registration).filter(member=member).aggregate(total=Coalesce(Sum("amount"), 0))["total"]
+        return -int(total)
 
     def balance_for(self, member: Member, equipment: Equipment) -> int:
         """A member's hours credit on one item, in minutes: the sum of their hours lines there, 0 when none."""
@@ -3482,7 +3493,7 @@ class Credit(models.Model):
         GRANTED = "granted", "Given by a manager"
         UNUSED = "unused", "Unused time credited"
         TAKEN_BACK = "taken_back", "Taken back"
-        SPENT = "spent", "Spent on a booking"
+        SPENT = "spent", "Spent"
         RESTORED = "restored", "Given back by a cancel"
         ENDED_EARLY = "ended_early", "Ended early"
         BOUGHT = "bought", "Gift certificate bought"
@@ -3545,6 +3556,15 @@ class Credit(models.Model):
         related_name="credits",
         help_text="The booking that spent or gave back this credit, or whose unused time it is; blank for a plain grant.",
     )
+    registration = models.ForeignKey(
+        "classes.Registration",
+        null=True,
+        blank=True,
+        # CASCADE on purpose: the only Registration delete is a checkout Stripe refused, whose hold never happened.
+        on_delete=models.CASCADE,
+        related_name="credits",
+        help_text="The class signup this dollar credit paid for (#1490 part 4); blank for anything else.",
+    )
     granted_by = models.ForeignKey(
         "membership.Member",
         null=True,
@@ -3606,10 +3626,14 @@ class Credit(models.Model):
     def words(self) -> CreditWords:
         """This member line in plain words for My Tab's Recent Credit (#1490 part 3).
 
-        Reads ``certificate`` and ``equipment.guild``, so a list comes from :meth:`CreditQuerySet.recent_for`.
+        Reads ``certificate``, ``registration.class_offering`` and ``equipment.guild``, so a list comes
+        from :meth:`CreditQuerySet.recent_for`.
         """
         if not self.is_hours:
             certificate = self.certificate
+            registration = self.registration
+            if self.kind == Credit.Kind.SPENT and registration is not None:
+                return CreditWords(text=f"Used on {registration.class_offering.title}")
             if self.kind == Credit.Kind.REDEEMED and certificate is not None:
                 return CreditWords(
                     text=f"{certificate.from_name} sent you a gift certificate",

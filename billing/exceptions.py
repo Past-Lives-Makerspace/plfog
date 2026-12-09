@@ -60,3 +60,10 @@ class GiftCodeTriesExceededError(GiftCodeError):
 
     def __init__(self) -> None:
         super().__init__("Too many codes that did not match. Wait an hour, then try again.")
+
+
+class CreditChangedError(Exception):
+    """Raised when a member's dollar credit moved between the page's read and the spend's lock (#1490 part 4)."""
+
+    def __init__(self) -> None:
+        super().__init__("Your credit just changed. Check the total and try again.")
