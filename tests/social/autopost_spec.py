@@ -786,3 +786,24 @@ def describe_redraw_after_publishing():
         with django_capture_on_commit_callbacks(execute=True):
             _run(_at(DAY, 14))
         assert [(name.rsplit(".", 1)[-1], args) for name, args in queued] == [("redraw_post", [post.pk])]
+
+
+def describe_a_class_with_no_public_run():
+    """A class post whose class has no published public run left is never published (#1570 review)."""
+
+    @pytest.mark.parametrize("status", ["cancelled", "draft"])
+    def it_leaves_the_post_unclaimed_and_never_calls_meta(fake, status):
+        from classes.models import ClassOffering
+
+        post, offering = _class_post(capacity=4)
+        ClassOffering.objects.filter(pk=offering.pk).update(status=status)
+        assert _run(_at(DAY, 11)) == [f"post {post.pk}: class has no public dates, not posting"]
+        fresh = _fresh(post)
+        assert (fresh.publish_status, fake.calls) == (P.NONE, [])
+
+    def it_leaves_a_private_one_alone_too(fake):
+        from classes.models import ClassOffering
+
+        post, offering = _class_post(capacity=4)
+        ClassOffering.objects.filter(pk=offering.pk).update(is_private=True)
+        assert _run(_at(DAY, 11)) == [f"post {post.pk}: class has no public dates, not posting"]

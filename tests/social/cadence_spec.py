@@ -500,3 +500,29 @@ def describe_a_key_with_nothing_behind_it():
         offering = _run([_ahead(40)])
         assert class_posts.file_post(offering.class_record_id, "month:2001-01") == "nothing to do"
         assert SINGLES.count() == 0
+
+
+def describe_a_cancelled_class_before_the_refile():
+    """The flag holds back only the new cadence: a post whose class has no public run left in its month still
+    comes off the calendar as it always did (#1570 review)."""
+
+    @pytest.fixture
+    def gate_off(monkeypatch) -> None:
+        monkeypatch.setattr(class_posts, "cadence_live", REAL_CADENCE_LIVE)
+
+    @pytest.mark.parametrize("status", [ClassOffering.Status.CANCELLED, ClassOffering.Status.DRAFT])
+    def it_takes_the_scheduled_post_down(bucket, gate_off, status):
+        day = _ahead(40).replace(day=10)
+        offering = _run([day])
+        post = make_post(
+            class_offering=offering,
+            plan_kind=Submission.PlanKind.SINGLE,
+            plan_month=day.replace(day=1),
+            plan_first_starts_on=day,
+            status=S.SCHEDULED,
+            scheduled_for=day - datetime.timedelta(days=10),
+        )
+        ClassOffering.objects.filter(pk=offering.pk).update(status=status)
+        refresh_class_posts.call(offering.class_record_id)
+        post.refresh_from_db()
+        assert post.deleted_at is not None

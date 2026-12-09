@@ -140,6 +140,9 @@ def _hold_back(submission: Submission, now: datetime.datetime, due: datetime.dat
             return "moved since"
         _queue_redraw(submission)
         return "missed, post by hand"
+    if untried and submission.pk in class_posts.no_public_run_ids([submission]):
+        # Its class was cancelled, unpublished or made private since it was scheduled (#1570 review).
+        return "class has no public dates, not posting"
     if untried and submission.pk in class_posts.full_post_ids([submission]):
         # Every run it advertises is full (#1551 AC10): not claimed, so the next run looks again and posts it if
         # a seat opens before its time; past its time it goes missed like any other.

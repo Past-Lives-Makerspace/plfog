@@ -529,7 +529,11 @@ def file_post(record_id: int, key: str) -> str:
     if period is None:
         if existing is None:
             return "nothing to do"
-        return _take_down(existing, found) if cadence_live() else "cadence not live yet, left alone"
+        if cadence_live() or _month_has_no_public_run(record, existing):
+            # Before the refile the flag holds back only the cadence: a class with no public run left in the
+            # post's month (cancelled, unpublished, made private) comes off the calendar as it always did.
+            return _take_down(existing, found)
+        return "cadence not live yet, left alone"
     if existing is None and not cadence_live():
         # Before the refile, a new post could land beside an import it has not linked yet.
         return "cadence not live yet, not filed"
@@ -538,6 +542,12 @@ def file_post(record_id: int, key: str) -> str:
         if cover is not None:
             return f"covered by post {cover.pk}"
     return _draw(record, period, existing)
+
+
+def _month_has_no_public_run(record: ClassRecord, post: Submission) -> bool:
+    """True when ``record`` has no public run starting in the month ``post`` is filed under."""
+    month = post.plan_month
+    return month is not None and class_post(record, month.year, month.month) is None
 
 
 def _left_alone(existing: Submission) -> str:
@@ -710,13 +720,10 @@ def file_class_post(record_id: int, year: int, month: int) -> str:
     return "; ".join(file_post(record_id, key) for key in keys)
 
 
-def full_post_ids(submissions: Iterable[Submission]) -> set[int]:
-    """The class posts among ``submissions`` whose every advertised run is full (#1551 AC10), in two queries.
-
-    A post advertises its class's public runs whose first date falls from its first to its last planned date.
-    A run with no seat limit is never full, and a post with no such run left is not full (refiling takes it
-    down). Posts that are not class posts are never in the set.
-    """
+def _advertised(submissions: Iterable[Submission]) -> tuple[dict[int, list[int]], dict[int, int | None]]:
+    """Each class post's advertised runs (its class's public runs whose first date falls from its first to its
+    last planned date), and every such run's open seats, in three queries. Posts that are not class posts, or
+    whose class is not known (an import not linked yet), are left out."""
     from classes.models import ClassOffering
     from social.models import Submission
 
@@ -728,7 +735,7 @@ def full_post_ids(submissions: Iterable[Submission]) -> set[int]:
         and (post.class_record_id or post.class_offering_id)
     ]
     if not posts:
-        return set()
+        return {}, {}
     offering_records = dict(
         ClassOffering.objects.filter(pk__in={p.class_offering_id for p in posts if p.class_offering_id}).values_list(
             "pk", "class_record_id"
@@ -746,14 +753,29 @@ def full_post_ids(submissions: Iterable[Submission]) -> set[int]:
         starts = [s.starts_at for s in run.sessions.all()]
         if starts:
             firsts.setdefault(run.class_record_id, []).append((timezone.localtime(min(starts)).date(), run.pk))
-    full = set()
+    advertised = {}
     for post in posts:
         first = cast(datetime.date, post.plan_first_starts_on)  # the filter above keeps only dated posts
         last = post.plan_last_starts_on or first
-        advertised = [pk for day, pk in firsts.get(record_of[post.pk], []) if first <= day <= last]
-        if advertised and all(seats[pk] == 0 for pk in advertised):
-            full.add(post.pk)
-    return full
+        advertised[post.pk] = [pk for day, pk in firsts.get(record_of[post.pk], []) if first <= day <= last]
+    return advertised, seats
+
+
+def full_post_ids(submissions: Iterable[Submission]) -> set[int]:
+    """The class posts among ``submissions`` whose every advertised run is full (#1551 AC10).
+
+    A run with no seat limit is never full, and a post with no advertised run left is not full: that is
+    :func:`no_public_run_ids`. Posts that are not class posts are never in the set.
+    """
+    advertised, seats = _advertised(submissions)
+    return {pk for pk, runs in advertised.items() if runs and all(seats[run] == 0 for run in runs)}
+
+
+def no_public_run_ids(submissions: Iterable[Submission]) -> set[int]:
+    """The class posts among ``submissions`` with no published public run left on their dates (#1570 review):
+    cancelled, unpublished, made private or moved. The auto poster never publishes one."""
+    advertised, _seats = _advertised(submissions)
+    return {pk for pk, runs in advertised.items() if not runs}
 
 
 # -- The monthly catalog ----------------------------------------------------------------------------
