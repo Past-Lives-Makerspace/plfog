@@ -143,13 +143,15 @@ class SubmissionQuerySet(models.QuerySet["Submission"]):
 
     def awaiting_publish(self, today: datetime.date) -> SubmissionQuerySet:
         """Scheduled posts on or before ``today`` the publishing job may still act on: never tried, or
-        mid publish. A failed or missed one waits for someone to move it (#1545)."""
+        mid publish. A failed or missed one waits for someone to move it (#1545). One whose slides did not
+        redraw (``render_error``, #1551) is never started, since its files are stale; a publish already under
+        way finishes, so a post Meta has half made is never left behind."""
         return (
             self.complete()
+            .filter(status=Submission.Status.SCHEDULED, scheduled_for__lte=today)
             .filter(
-                status=Submission.Status.SCHEDULED,
-                scheduled_for__lte=today,
-                publish_status__in=(Submission.PublishStatus.NONE, Submission.PublishStatus.PUBLISHING),
+                models.Q(publish_status=Submission.PublishStatus.PUBLISHING)
+                | models.Q(publish_status=Submission.PublishStatus.NONE, render_error="")
             )
             .prefetch_related("assets")
             .order_by("scheduled_for", "created_at")
@@ -342,6 +344,16 @@ class Submission(models.Model):
     ig_media_id = models.CharField(
         max_length=40, blank=True, default="", db_default="", help_text="The live post's Instagram media id."
     )
+    # A drawing the portal refused to make (#1551): the catalog cover when a class name cannot fit its line.
+    render_error = models.TextField(
+        blank=True,
+        default="",
+        db_default="",
+        help_text=(
+            "Why the portal could not draw this post's slides, for the team. Blank when they drew. "
+            "A post with one can't be scheduled until a redraw clears it."
+        ),
+    )
     created_at = models.DateTimeField(auto_now_add=True, help_text="When it was submitted.")
     deleted_at = models.DateTimeField(
         null=True,
@@ -410,10 +422,12 @@ class Submission(models.Model):
         """Put an Inbox submission on the Content Calendar for ``day``, and record it in the activity feed.
 
         Raises:
-            SubmissionStatusError: It is not in the Inbox.
+            SubmissionStatusError: It is not in the Inbox, or its slides did not draw (``render_error``).
         """
         with transaction.atomic():
             self._lock_in(Submission.Status.INBOX, "scheduled")
+            if Submission.objects.filter(pk=self.pk).values_list("render_error", flat=True).get():
+                raise SubmissionStatusError("Its slides didn't draw, so it can't be scheduled. Fix what it says first.")
             self._check_room(day)
             self.status = Submission.Status.SCHEDULED
             self.scheduled_for = day
@@ -474,6 +488,16 @@ class Submission(models.Model):
             self._lock_in(Submission.Status.SCHEDULED, "timed")
             self.post_at = None if at is None or at == self.recommended_time else at
             self.save(update_fields=["post_at", *self._clear_publish_attempt()])
+
+    @property
+    def has_layout(self) -> bool:
+        """True for a filed class post not yet on Instagram: Edit Layout (``social:layout``) can redraw it."""
+        return (
+            self.plan_kind == Submission.PlanKind.SINGLE
+            and self.class_offering_id is not None
+            and self.plan_month is not None
+            and self.status != Submission.Status.POSTED
+        )
 
     @property
     def headline(self) -> str:
@@ -781,6 +805,9 @@ class Submission(models.Model):
             return "Missed, post by hand"
         if self.publish_status == Submission.PublishStatus.FAILED:
             return f"Didn't post: {self.publish_error}"
+        if self.render_error:
+            # The reason itself is the team's (the post page's Slides line); members see the calendar too.
+            return "Not posting until its slides redraw"
         return ""
 
     def mark_missed(self) -> bool:
@@ -791,6 +818,28 @@ class Submission(models.Model):
                 pk=self.pk, status=Submission.Status.SCHEDULED, publish_status=Submission.PublishStatus.NONE
             ).update(publish_status=Submission.PublishStatus.MISSED)
         )
+
+    def redraw_refusal(self, seen_status: str, seen_publish_status: str) -> str:
+        """Lock the row for a redraw of its files and say why the redraw must not write, or ``""`` (#1553).
+
+        ``seen_status`` and ``seen_publish_status`` are what the redraw read before it spent seconds rendering.
+        Call inside a transaction and write before it commits: a publishing run's claim
+        (:meth:`claim_for_publishing`) waits on the lock. Refused: a post already on Instagram (the auto poster
+        may have claimed and finished it while the slides rendered), one being published (an expired hold
+        too, since the run that resumes it reuses the Instagram containers made from the old files), and one
+        that moved since it was read. The next refresh redraws what it should. A redraw that may write saves
+        only the fields it owns, never the status or the publishing fields.
+        """
+        status, publish_status = (
+            Submission.objects.select_for_update().values_list("status", "publish_status").get(pk=self.pk)
+        )
+        if status == Submission.Status.POSTED or publish_status == Submission.PublishStatus.PUBLISHED:
+            return "posted already"
+        if publish_status == Submission.PublishStatus.PUBLISHING:
+            return "publishing, left alone"
+        if (status, publish_status) != (seen_status, seen_publish_status):
+            return "changed since, left for the next refresh"
+        return ""
 
     def claim_for_publishing(self, now: datetime.datetime) -> bool:
         """Take the post for this run before anything is sent to Meta: untried, or mid publish with its

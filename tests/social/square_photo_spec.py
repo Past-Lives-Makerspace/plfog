@@ -290,3 +290,117 @@ def describe_edit_layout_in_the_calendar_popup():
         )
         assert response.status_code == 302 and "evil.invalid" not in response["Location"]
         assert list(get_messages(response.wsgi_request)) == []
+
+
+def describe_edit_layout_from_the_inbox():
+    """An Inbox card for a filed class post opens Edit Layout in the calendar's popup, and a save comes back
+    to the Inbox (#1551, AC1)."""
+
+    INBOX = "/social-media/inbox/"
+
+    @pytest.fixture
+    def post(bucket) -> Submission:
+        offering = _published(_day())
+        class_posts.file_class_post(offering.class_record_id, _day().year, _day().month)
+        return Submission.objects.get(plan_kind=Submission.PlanKind.SINGLE)
+
+    def it_puts_edit_layout_on_a_class_posts_card_and_the_popup_on_the_page(post):
+        from tests.social.factories import make_post
+
+        own = make_post(caption="Pebblecrest member post")
+        content = signed_in(_manager()).get(reverse("social:inbox")).content.decode()
+        card = content.split(f'data-social-item="{post.pk}"')[1].split("</article>")[0]
+        layout = reverse("social:layout", kwargs={"pk": post.pk})
+        assert (
+            f'href="{layout}?done=return"' in card
+            and 'hx-boost="false" data-social-cal-open data-social-edit-layout' in card
+        )
+        other = content.split(f'data-social-item="{own.pk}"')[1].split("</article>")[0]
+        assert "data-social-edit-layout" not in other
+        assert "data-social-dialog" in content and "js/square_cropper.js" in content
+
+    def it_carries_done_return_on_the_popups_form(post):
+        response = signed_in(_manager()).get(
+            reverse("social:layout", kwargs={"pk": post.pk}), {"popup": "1", "return": INBOX, "done": "return"}
+        )
+        assert b'name="done" value="return"' in response.content
+        assert b'name="return" value="/social-media/inbox/"' in response.content
+
+    def it_saves_and_goes_back_to_the_inbox_with_a_toast(post):
+        response = signed_in(_manager()).post(
+            reverse("social:layout", kwargs={"pk": post.pk}),
+            {"popup": "1", "return": INBOX, "done": "return", "photo": "banner", "x": "0", "y": "0", "size": "4"},
+        )
+        assert response.status_code == 204 and response["X-Social-Go"] == INBOX
+        assert "Layout saved." in str(list(get_messages(response.wsgi_request))[0])
+        record = post.class_offering.class_record
+        record.refresh_from_db()
+        assert record.square_box == (0, 0, 4)
+
+    def it_goes_back_to_the_post_popup_without_a_return(post):
+        response = signed_in(_manager()).post(
+            reverse("social:layout", kwargs={"pk": post.pk}),
+            {"popup": "1", "done": "return", "photo": "banner", "x": "0", "y": "0", "size": "4"},
+        )
+        assert response["Location"].startswith(reverse("social:post", kwargs={"pk": post.pk}) + "?popup=1")
+
+    def it_shows_the_clean_title_above_the_framed_slide(post):
+        day = _day()
+        ClassOffering.objects.filter(pk=post.class_offering_id).update(
+            title=f"Glimmerwick Torchcraft {day.month}-{day.day}"
+        )
+        response = signed_in(_manager()).get(reverse("social:layout", kwargs={"pk": post.pk}))
+        assert response.context["slide_title"] == "Glimmerwick Torchcraft"
+
+
+def describe_duplicate():
+    """A duplicated class starts with the square photo the team chose for the one it came from (#1551, AC8)."""
+
+    def it_points_the_copys_square_at_the_copys_own_gallery_photo():
+        offering = ClassOfferingFactory()
+        ClassImageFactory(class_offering=offering, image=_photo(10, 6, "red"), sort_order=0)
+        chosen = ClassImageFactory(class_offering=offering, image=_photo(10, 6), sort_order=1)
+        offering.class_record.set_square_photo(chosen, 2, 0, 6)
+        copy = ClassOffering.objects.get(pk=offering.pk).duplicate()
+        record = copy.class_record
+        record.refresh_from_db()
+        assert record.pk != offering.class_record_id
+        assert record.square_box == (2, 0, 6)
+        assert record.square_photo is not None and record.square_photo.class_offering_id == copy.pk
+        assert record.square_photo.image.name == chosen.image.name
+        assert ClassImage.objects.get(pk=chosen.pk).class_offering_id == offering.pk
+
+    def it_keeps_a_square_cut_from_the_banner_on_the_copys_banner():
+        offering = ClassOfferingFactory()
+        offering.class_record.set_square_photo(None, 1, 0, 3)
+        record = ClassOffering.objects.get(pk=offering.pk).duplicate().class_record
+        record.refresh_from_db()
+        assert (record.square_photo, record.square_box) == (None, (1, 0, 3))
+
+    def it_leaves_a_banner_square_behind_when_it_was_drawn_on_another_runs_banner():
+        first = ClassOfferingFactory()
+        rerun = ClassOffering.objects.get(pk=first.pk).duplicate_as_new_run()
+        rerun.image.save("pebblecrest-wide.png", _photo(10, 6), save=True)
+        record = first.class_record
+        assert record.square_banner_run() == rerun
+        record.set_square_photo(None, 2, 0, 6)
+        copy_record = ClassOffering.objects.get(pk=first.pk).duplicate().class_record
+        copy_record.refresh_from_db()
+        assert (copy_record.square_photo, copy_record.square_box) == (None, None)
+        from_banner_run = ClassOffering.objects.get(pk=rerun.pk).duplicate().class_record
+        from_banner_run.refresh_from_db()
+        assert (from_banner_run.square_photo, from_banner_run.square_box) == (None, (2, 0, 6))
+
+    def it_leaves_the_square_unchosen_when_the_photo_belongs_to_another_run():
+        first = ClassOfferingFactory()
+        rerun = ClassOffering.objects.get(pk=first.pk).duplicate_as_new_run()
+        photo = ClassImageFactory(class_offering=rerun, image=_photo(10, 6))
+        first.class_record.set_square_photo(photo, 0, 0, 6)
+        record = ClassOffering.objects.get(pk=first.pk).duplicate().class_record
+        record.refresh_from_db()
+        assert (record.square_photo, record.square_box) == (None, None)
+
+    def it_leaves_a_class_with_no_square_chosen_without_one():
+        record = ClassOffering.objects.get(pk=ClassOfferingFactory().pk).duplicate().class_record
+        record.refresh_from_db()
+        assert record.square_box is None

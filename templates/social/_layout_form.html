@@ -2,13 +2,14 @@
 {% comment %}
 Edit Layout's form (Morlock, 2026-12-05), shared by the full page (social/post_layout.html) and the Content
 Calendar popup (social/post_layout_popup.html). In the popup, static/js/social_calendar.js sends it in the
-background (data-social-popup-form) and shows what comes back, the redrawn post, in the same popup.
+background (data-social-popup-form) and shows what comes back, the redrawn post, in the same popup; opened
+from an Inbox card (done_returns) the save lands back on the Inbox page instead.
 {% endcomment %}
 <form method="post" action="{{ form_action }}" class="pl-social-crop" data-square-layout data-square-script="{% static 'js/square_cropper.js' %}"{% if popup %} data-social-popup-form{% endif %}>
     {% csrf_token %}
-    {% if popup %}<input type="hidden" name="popup" value="1"><input type="hidden" name="return" value="{{ return_to }}">{% endif %}
+    {% if popup %}<input type="hidden" name="popup" value="1"><input type="hidden" name="return" value="{{ return_to }}">{% if done_returns %}<input type="hidden" name="done" value="return">{% endif %}{% endif %}
     {% if error %}<p class="pl-social-crop__error" role="alert" data-square-error>{{ error }}</p>{% endif %}
-    <h2 class="pl-social-crop__title">{{ record.title }}</h2>
+    <h2 class="pl-social-crop__title">{{ slide_title }}</h2>
 
     {% if photos %}
     <fieldset class="pl-social-crop__photos">
@@ -26,7 +27,7 @@ background (data-social-popup-form) and shows what comes back, the redrawn post,
             <img src="{{ chosen_url }}" alt="The chosen photo, with the square to drag" data-square-image>
         </div>
         <div class="pl-social-crop__slide" aria-hidden="true">
-            <p class="pl-social-crop__slide-title">{{ record.title }}</p>
+            <p class="pl-social-crop__slide-title">{{ slide_title }}</p>
             <div class="pl-social-crop__window"><div class="pl-social-crop__preview" data-square-preview></div></div>
             {% for line in slide_facts %}<p class="pl-social-crop__slide-fact">{{ line }}</p>{% endfor %}
             <p class="pl-social-crop__slide-note">How the slide will look</p>

@@ -142,10 +142,15 @@ def describe_filing():
 
     def it_queues_a_refresh_when_a_class_run_is_saved(bucket, django_capture_on_commit_callbacks):
         day = _future_month()
-        offering = _published(day)
+        # Committed, as in production, so its own refresh has run before the save under test (#1553).
+        with django_capture_on_commit_callbacks(execute=True):
+            offering = _published(day)
+        offering.refresh_from_db()
+        offering.price_cents = 6500
         with django_capture_on_commit_callbacks(execute=True):
             offering.save()
-        assert Submission.objects.filter(class_offering__class_record=offering.class_record).count() == 1
+        posts = Submission.objects.filter(class_offering__class_record=offering.class_record)
+        assert posts.count() == 1 and "$65" in posts.get().caption
 
 
 @pytest.mark.django_db
@@ -446,3 +451,274 @@ def describe_catalog_queries():
         # Its runs, their sessions, instructors, other listings and those listings' guilds, the seat count and
         # the registration cutoff: seven, however many guilds a class is listed under. It was twelve.
         assert per_class <= 7, f"{per_class} queries per class"
+
+
+@pytest.mark.django_db
+def describe_post_title():
+    """Dates an instructor typed into a class name never reach the post (#1551, AC5); numbers that are not
+    the class's own dates always do."""
+
+    JAN = [D(2027, 1, 1), D(2027, 1, 8), D(2027, 1, 15)]
+
+    def it_drops_the_tickets_titles_when_they_are_the_classs_own_dates():
+        assert (
+            class_posts.post_title("Blacksmithing 101 with Glen 1-1, 1-8, 1-15", JAN) == "Blacksmithing 101 with Glen"
+        )
+        feb = [D(2027, 2, 6), D(2027, 2, 13), D(2027, 2, 20)]
+        assert class_posts.post_title("Glimmer Forge 2-6,2-13, 2-20", feb) == "Glimmer Forge"
+        march = [D(2027, 3, 2), D(2027, 3, 4), D(2027, 3, 9), D(2027, 3, 11)]
+        assert class_posts.post_title("Quillon Smithing 3-2, 3-4, 3-9, 3-11", march) == "Quillon Smithing"
+        assert class_posts.post_title("Quillon Smithing 3-2, 3-4", march) == "Quillon Smithing"
+
+    def it_drops_slash_dates_and_a_lone_date_that_are_the_classs_own():
+        assert class_posts.post_title("Glimmer Glass - 6/5/26", [D(2026, 6, 5)]) == "Glimmer Glass"
+        assert class_posts.post_title("Glimmer Wheel: 1-9", [D(2031, 1, 9)]) == "Glimmer Wheel"
+
+    def it_keeps_number_pairs_that_are_not_all_its_dates():
+        survivors = [
+            "Kids Wheel Ages 8-12, 13-15",
+            "Youth Clay 6-9 & 10-12",
+            "Glass 5-8 and 9-12",
+            "Kids Glimmer Wheel Ages 8-12",
+            "3D Glimmer Printing 101",
+            "Glimmer Molds 2-Part",
+            "1-8, 1-15",
+        ]
+        for title in survivors:
+            assert class_posts.post_title(title, JAN + [D(2027, 8, 12)]) == title, title
+        # Some of its dates are not enough: every trailing one has to be the class's.
+        assert class_posts.post_title("Glimmer Forge 1-1, 1-8, 1-22", JAN) == "Glimmer Forge 1-1, 1-8, 1-22"
+        assert class_posts.post_title("Blacksmithing 101 with Glen 1-1, 1-8, 1-15", []) == (
+            "Blacksmithing 101 with Glen 1-1, 1-8, 1-15"
+        )
+
+    def it_files_the_post_slides_and_caption_under_the_clean_title(bucket):
+        day = (timezone.localdate().replace(day=1) + datetime.timedelta(days=70)).replace(day=10)
+        offering = _published(day)
+        ClassOffering.objects.filter(pk=offering.pk).update(title=f"Glimmer Forge {day.month}-{day.day}")
+        post = class_posts.class_post(offering.class_record, day.year, day.month)
+        assert post is not None and post.title == "Glimmer Forge" and post.slides().title == "Glimmer Forge"
+        class_posts.file_class_post(offering.class_record_id, day.year, day.month)
+        filed = Submission.objects.get()
+        assert filed.caption.startswith("Glimmer Forge\n") and f"{day.month}-{day.day}" not in filed.caption
+        assert [a.original_name for a in filed.assets.order_by("position")] == [
+            "glimmer-forge.png",
+            "glimmer-forge-2.png",
+        ]
+
+
+@pytest.mark.django_db
+def describe_a_cover_that_does_not_fit():
+    """A catalog cover is never drawn with text over text; the post carries the reason instead (#1551, AC7)."""
+
+    def _month() -> datetime.date:
+        return (timezone.localdate().replace(day=1) + datetime.timedelta(days=70)).replace(day=1)
+
+    def _publish(day: datetime.date, title: str) -> ClassOffering:
+        offering = ClassOfferingFactory(title=title, price_cents=6000)
+        ClassSessionFactory(class_offering=offering, starts_at=_at(day, 18), ends_at=_at(day, 20))
+        ClassOffering.objects.filter(pk=offering.pk).update(status=ClassOffering.Status.PUBLISHED)
+        return offering
+
+    def it_files_a_new_catalog_with_its_pages_only_and_the_reason(bucket):
+        month = _month()
+        _publish(month.replace(day=5), "Glimmerwick " * 30)
+        assert class_posts.file_catalog(month.year, month.month) == "filed"
+        catalog = Submission.objects.get(plan_kind=Submission.PlanKind.CATALOG)
+        assert "too long for its line" in catalog.render_error
+        assert [a.original_name for a in catalog.assets.order_by("position")] == ["page-1.png"]
+
+    def it_keeps_an_existing_catalogs_slides_then_clears_the_reason_once_it_fits(bucket):
+        month = _month()
+        offering = _publish(month.replace(day=5), "Make a Cup!")
+        class_posts.file_catalog(month.year, month.month)
+        catalog = Submission.objects.get(plan_kind=Submission.PlanKind.CATALOG)
+        sizes = dict(bucket.sizes)
+        ClassOffering.objects.filter(pk=offering.pk).update(title="Glimmerwick " * 30)
+        assert class_posts.file_catalog(month.year, month.month) == "cover does not fit"
+        catalog.refresh_from_db()
+        assert catalog.render_error and bucket.sizes == sizes
+        ClassOffering.objects.filter(pk=offering.pk).update(title="Make a Cup!")
+        assert class_posts.file_catalog(month.year, month.month) == "updated"
+        catalog.refresh_from_db()
+        assert catalog.render_error == ""
+
+    def it_cannot_be_scheduled_until_it_draws(bucket):
+        from social.models import SubmissionStatusError
+        from tests.membership.factories import MemberFactory
+
+        month = _month()
+        _publish(month.replace(day=5), "Glimmerwick " * 30)
+        class_posts.file_catalog(month.year, month.month)
+        catalog = Submission.objects.get(plan_kind=Submission.PlanKind.CATALOG)
+        with pytest.raises(SubmissionStatusError, match="didn't draw"):
+            catalog.schedule(timezone.localdate() + datetime.timedelta(days=3), by=MemberFactory())
+        catalog.refresh_from_db()
+        assert catalog.status == Submission.Status.INBOX
+
+
+@pytest.mark.django_db
+def describe_a_post_being_published():
+    """A redraw never touches the files of a post the auto poster is sending to Instagram (#1545, #1553)."""
+
+    def _month() -> datetime.date:
+        return (timezone.localdate().replace(day=1) + datetime.timedelta(days=70)).replace(day=1)
+
+    def _publish(day: datetime.date, title: str) -> ClassOffering:
+        offering = ClassOfferingFactory(title=title, price_cents=6000)
+        ClassSessionFactory(class_offering=offering, starts_at=_at(day, 18), ends_at=_at(day, 20))
+        ClassOffering.objects.filter(pk=offering.pk).update(status=ClassOffering.Status.PUBLISHED)
+        return offering
+
+    def _publishing(post: Submission) -> None:
+        Submission.objects.filter(pk=post.pk).update(
+            status=Submission.Status.SCHEDULED,
+            scheduled_for=timezone.localdate(),
+            publish_status=Submission.PublishStatus.PUBLISHING,
+            publish_claimed_at=timezone.now(),
+        )
+
+    def it_leaves_a_catalog_alone_while_it_publishes_even_as_its_classes_change(bucket):
+        month = _month()
+        first = _publish(month.replace(day=5), "Make a Cup!")
+        class_posts.file_catalog(month.year, month.month)
+        catalog = Submission.objects.get(plan_kind=Submission.PlanKind.CATALOG)
+        _publishing(catalog)
+        files = list(catalog.assets.order_by("position").values_list("pk", "key", "size_bytes"))
+        puts = dict(bucket.sizes)
+        _publish(month.replace(day=9), "Sushi Set")
+        _publish(month.replace(day=12), "Welding 101")
+        assert class_posts.file_catalog(month.year, month.month) == "publishing, left alone"
+        ClassOffering.objects.filter(pk=first.pk).update(status=ClassOffering.Status.CANCELLED)
+        assert class_posts.file_catalog(month.year, month.month) == "publishing, left alone"
+        catalog.refresh_from_db()
+        assert list(catalog.assets.order_by("position").values_list("pk", "key", "size_bytes")) == files
+        assert bucket.sizes == puts and catalog.deleted_at is None
+
+    def it_does_not_take_down_a_catalog_whose_month_emptied_while_it_publishes(bucket):
+        month = _month()
+        only = _publish(month.replace(day=5), "Make a Cup!")
+        class_posts.file_catalog(month.year, month.month)
+        catalog = Submission.objects.get(plan_kind=Submission.PlanKind.CATALOG)
+        _publishing(catalog)
+        ClassOffering.objects.filter(pk=only.pk).update(status=ClassOffering.Status.CANCELLED)
+        assert class_posts.file_catalog(month.year, month.month) == "publishing, left alone"
+        catalog.refresh_from_db()
+        assert catalog.deleted_at is None and catalog.assets.count() == 2
+
+    def it_leaves_a_class_post_alone_while_it_publishes(bucket):
+        day = _month().replace(day=10)
+        offering = _publish(day, "Make a Cup!")
+        class_posts.file_class_post(offering.class_record_id, day.year, day.month)
+        post = Submission.objects.get()
+        _publishing(post)
+        caption, puts = post.caption, dict(bucket.sizes)
+        ClassOffering.objects.filter(pk=offering.pk).update(price_cents=9900)
+        assert class_posts.file_class_post(offering.class_record_id, day.year, day.month) == "publishing, left alone"
+        ClassOffering.objects.filter(pk=offering.pk).update(status=ClassOffering.Status.CANCELLED)
+        assert class_posts.file_class_post(offering.class_record_id, day.year, day.month) == "publishing, left alone"
+        post.refresh_from_db()
+        assert (post.caption, post.deleted_at, bucket.sizes) == (caption, None, puts)
+
+
+@pytest.mark.django_db
+def describe_a_post_published_while_it_redraws():
+    """The auto poster can claim and finish a post in the seconds its slides take to render. The redraw then
+    leaves it posted, and it is never published twice (#1553)."""
+
+    PERMALINK = "https://www.instagram.com/p/Glimmerquay/"
+
+    def _month() -> datetime.date:
+        return (timezone.localdate().replace(day=1) + datetime.timedelta(days=70)).replace(day=1)
+
+    def _publish(day: datetime.date, title: str) -> ClassOffering:
+        offering = ClassOfferingFactory(title=title, price_cents=6000)
+        ClassSessionFactory(class_offering=offering, starts_at=_at(day, 18), ends_at=_at(day, 20))
+        ClassOffering.objects.filter(pk=offering.pk).update(status=ClassOffering.Status.PUBLISHED)
+        return offering
+
+    def _scheduled_today(post: Submission) -> None:
+        Submission.objects.filter(pk=post.pk).update(
+            status=Submission.Status.SCHEDULED, scheduled_for=timezone.localdate()
+        )
+
+    def _published_mid_render(monkeypatch, post: Submission) -> None:
+        real = class_posts._png
+
+        def render_then_publish(image: Any) -> bytes:
+            Submission.objects.filter(pk=post.pk).update(
+                status=Submission.Status.POSTED,
+                publish_status=Submission.PublishStatus.PUBLISHED,
+                posted_at=timezone.now(),
+                instagram_url=PERMALINK,
+            )
+            return real(image)
+
+        monkeypatch.setattr(class_posts, "_png", render_then_publish)
+
+    def _still_posted(post: Submission) -> None:
+        post.refresh_from_db()
+        assert (post.status, post.publish_status, post.instagram_url) == (
+            Submission.Status.POSTED,
+            Submission.PublishStatus.PUBLISHED,
+            PERMALINK,
+        )
+        assert post.deleted_at is None
+        assert not Submission.objects.awaiting_publish(timezone.localdate()).filter(pk=post.pk).exists()
+
+    def it_leaves_a_class_post_posted(bucket, monkeypatch):
+        day = _month().replace(day=10)
+        offering = _publish(day, "Make a Cup!")
+        class_posts.file_class_post(offering.class_record_id, day.year, day.month)
+        post = Submission.objects.get()
+        _scheduled_today(post)
+        _published_mid_render(monkeypatch, post)
+        assert class_posts.file_class_post(offering.class_record_id, day.year, day.month) == "posted already"
+        _still_posted(post)
+
+    def it_leaves_a_post_unscheduled_mid_render_for_the_next_refresh(bucket, monkeypatch):
+        day = _month().replace(day=10)
+        offering = _publish(day, "Make a Cup!")
+        class_posts.file_class_post(offering.class_record_id, day.year, day.month)
+        post = Submission.objects.get()
+        _scheduled_today(post)
+        caption = Submission.objects.get(pk=post.pk).caption
+        ClassOffering.objects.filter(pk=offering.pk).update(price_cents=9900)
+        real = class_posts._png
+
+        def render_then_unschedule(image: Any) -> bytes:
+            Submission.objects.filter(pk=post.pk).update(status=Submission.Status.INBOX, scheduled_for=None)
+            return real(image)
+
+        monkeypatch.setattr(class_posts, "_png", render_then_unschedule)
+        outcome = class_posts.file_class_post(offering.class_record_id, day.year, day.month)
+        assert outcome == "changed since, left for the next refresh"
+        post.refresh_from_db()
+        assert (post.status, post.caption) == (Submission.Status.INBOX, caption)
+        monkeypatch.setattr(class_posts, "_png", real)
+        assert class_posts.file_class_post(offering.class_record_id, day.year, day.month) == "updated"
+        post.refresh_from_db()
+        assert "$99" in post.caption
+
+    def it_leaves_a_catalog_posted(bucket, monkeypatch):
+        month = _month()
+        _publish(month.replace(day=5), "Make a Cup!")
+        class_posts.file_catalog(month.year, month.month)
+        catalog = Submission.objects.get(plan_kind=Submission.PlanKind.CATALOG)
+        _scheduled_today(catalog)
+        _published_mid_render(monkeypatch, catalog)
+        assert class_posts.file_catalog(month.year, month.month) == "posted already"
+        _still_posted(catalog)
+
+    def it_leaves_a_catalog_posted_when_its_cover_no_longer_fits(bucket, monkeypatch):
+        month = _month()
+        offering = _publish(month.replace(day=5), "Make a Cup!")
+        class_posts.file_catalog(month.year, month.month)
+        catalog = Submission.objects.get(plan_kind=Submission.PlanKind.CATALOG)
+        _scheduled_today(catalog)
+        ClassOffering.objects.filter(pk=offering.pk).update(title="Glimmerwick " * 30)
+        _published_mid_render(monkeypatch, catalog)
+        assert class_posts.file_catalog(month.year, month.month) == "posted already"
+        _still_posted(catalog)
+        catalog.refresh_from_db()
+        assert catalog.render_error == ""

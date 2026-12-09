@@ -6,10 +6,20 @@ the approved look was checked by eye against the December slides when the templa
 
 from __future__ import annotations
 
+import pytest
 from PIL import Image
 
 from social.render import slides
-from social.render.catalog import CatalogClass, carousel, cover
+from social.render.catalog import (
+    ART_TOP,
+    MIN_LEADER,
+    CatalogClass,
+    CoverDoesNotFit,
+    CoverRow,
+    carousel,
+    cover,
+    cover_layout,
+)
 from social.render.slides import MEASURE, SS, ClassSlides, back, front
 
 WIDE = Image.new("RGB", (1600, 900), (40, 120, 200))
@@ -99,3 +109,82 @@ def describe_catalog():
     def it_shrinks_a_long_month_title_and_lists_many_classes_in_two_columns():
         image = cover("Septemberish Extraordinary Month", [_item(n, "") for n in range(1, 15)])
         assert image.size == (1080, 1350)
+
+
+def describe_cover_fit():
+    """The cover's list measures every name against its line (#1551, AC7): the January 2027 cover printed long
+    names over their dates and into the next column."""
+
+    JANUARY = [
+        ("Intro to Knife Making with Glen", "Blacksmiths Guild"),
+        ("Quickie Kitty: Sculpt a Scrap Metal Cat", "Metalworkers Guild"),
+        ("Blacksmithing 101 with Glen", "Blacksmiths Guild"),
+        ("Make a Cup!", "Ceramics Guild"),
+        ("Intro to Stained Glass Suncatchers", "Glass Guild"),
+        ("Woodturning: Bowls from Green Wood", "Woodworkers & Art Framers Guilds"),
+        ("Sushi Set", "Ceramics Guild"),
+        ("Welding 101", "Metalworkers Guild"),
+    ]
+
+    def _items(names: list[tuple[str, str]], count: int | None = None) -> list[CatalogClass]:
+        rows = (names * (count or 1))[: count or len(names)]
+        return [
+            CatalogClass(title, guild, f"Jan {n + 1}", WIDE, (50.0, 50.0), "Wed Jan 6", "Quillon", "($60)")
+            for n, (title, guild) in enumerate(rows)
+        ]
+
+    def _assert_nothing_touches(rows: list[CoverRow]) -> None:
+        by_column: dict[tuple[float, float], list[CoverRow]] = {}
+        for row in rows:
+            left, right = row.column
+            for line in row.title:
+                assert left <= line.left and line.right <= right, line
+            end_of_name = (row.guild or row.title[-1]).right
+            assert end_of_name < row.leader[0], row
+            assert row.leader[1] - row.leader[0] >= MIN_LEADER, row
+            assert row.leader[1] < row.date.left and row.date.right <= right, row
+            by_column.setdefault(row.column, []).append(row)
+        columns = sorted(by_column)
+        for before, after in zip(columns, columns[1:], strict=False):
+            assert before[1] < after[0]
+        for column_rows in by_column.values():
+            for above, below in zip(column_rows, column_rows[1:], strict=False):
+                assert above.bottom <= below.title[0].top
+
+    def it_fits_the_january_names_with_their_guilds_in_one_column():
+        _assert_nothing_touches(cover_layout(_items(JANUARY)))
+
+    def it_shrinks_or_wraps_them_in_two_columns_past_twelve_classes():
+        rows = cover_layout(_items(JANUARY, 20))
+        assert len({row.column for row in rows}) == 2
+        _assert_nothing_touches(rows)
+        for row in rows:
+            if row.title[0].text.startswith("Quickie Kitty"):
+                assert len(row.title) == 2 or row.title[0].size < 21, row
+        assert cover("January", _items(JANUARY, 20)).size == (1080, 1350)
+
+    def it_wraps_a_name_too_long_to_shrink_onto_two_lines_and_moves_the_rows_below_down():
+        long = ("Advanced Copper Enameling and Champlevé for Jewelers Who Love Color", "Jewelry Guild")
+        rows = cover_layout(_items([long, ("Sushi Set", "Ceramics Guild")]))
+        _assert_nothing_touches(rows)
+        assert len(rows[0].title) == 2 and rows[1].title[0].top >= rows[0].bottom
+
+    def it_refuses_an_absurdly_long_name_rather_than_draw_over_it():
+        absurd = ("Glimmerwick " * 30, "Glass Guild")
+        with pytest.raises(CoverDoesNotFit, match="too long for its line"):
+            cover_layout(_items([absurd]))
+        with pytest.raises(CoverDoesNotFit):
+            cover("January", _items([absurd]))
+        with pytest.raises(CoverDoesNotFit):
+            cover_layout(_items([("Supercalifragilisticexpialidociousnessly" * 3, "")]))
+
+    def it_refuses_a_list_that_would_run_into_the_building_at_the_foot():
+        long = ("Advanced Copper Enameling and Champlevé for Jewelers Who Love Color", "")
+        with pytest.raises(CoverDoesNotFit, match="runs into the building"):
+            cover_layout(_items([long], 60))
+
+    def it_steps_a_tall_list_down_a_size_so_no_text_meets_the_building():
+        rows = cover_layout(_items(JANUARY, 30))
+        _assert_nothing_touches(rows)
+        assert max(row.bottom for row in rows) < ART_TOP and rows[0].date.size < 21
+        assert cover_layout(_items(JANUARY, 14))[0].date.size == 21

@@ -63,12 +63,17 @@ Parameters (pass via {% include ... with %}):
   message, rendered with the including context (per-row conditional copy, links).
   confirm_warn_message     — optional warn-toned line rendered above the buttons.
 
+  In-place mode (optional, #1551): confirm_in_place — when set, the modal stays where it is
+  included instead of moving to <body>. For a confirm inside a native <dialog> (the social post
+  popup): the dialog sits in the browser's top layer, so a modal moved to <body> would open
+  behind it, and every reload of the dialog's contents would leave one more copy in <body>.
+
   JS mode (optional — when confirm_js is set, Confirm runs that inline JS and closes
   instead of POSTing a form; used when the confirm must act on the page, e.g. flip a
   formset row's hidden DELETE field and requestSubmit() its form):
   confirm_js — inline JS the Confirm button runs.
 {% endcomment %}
-<template x-teleport="body">
+{% if not confirm_in_place %}<template x-teleport="body">{% endif %}
 <div x-data="{ open: false, typed: '', note: '', amount: '{{ confirm_amount_value|default:''|escapejs }}', opener: null }"
      x-show="open"
      x-init="$watch('open', (value) => { if (value) { opener = document.activeElement; $nextTick(() => $el.querySelector('.pl-btn--secondary')?.focus()); } else if (opener) { opener.focus(); opener = null; } })"
@@ -148,4 +153,4 @@ Parameters (pass via {% include ... with %}):
         </div>
     </div>
 </div>
-</template>
+{% if not confirm_in_place %}</template>{% endif %}

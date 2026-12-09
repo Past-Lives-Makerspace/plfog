@@ -11,8 +11,10 @@ The Inbox tab (#1457 part 3, social.team_views.inbox), for Social Media Managers
 complete submission waiting for the team, newest first, each as its preview card with who sent it and
 when. Schedule puts it on the Content Calendar for a day; Boost (optional) beside it sets a budget and a
 schedule for the boost; Edit Caption opens the team's copy of the
-caption and handles; Decline sets it aside under Declined, never deleting it. ?show=declined lists the
-declined ones, each with Move to Inbox.
+caption and handles; Edit Layout (a filed class post, #1551) opens the calendar's layout popup here and a
+save comes back to the Inbox; Remove (after a confirm) sets it aside under Declined, never deleting it.
+A post whose slides did not draw says why (render_error). ?show=declined lists the declined ones, each
+with Move to Inbox.
 
 Change Requests above the list are scheduled posts whose submitter asked for a change, each opening
 the post page to approve or decline it.
@@ -64,6 +66,7 @@ Context: change_requests (PostCards), cards (each {card, caption_form, boost_for
                 From <strong>{% if submission.submitted_by %}{{ submission.submitted_by.display_name }}{% else %}a former member{% endif %}</strong>
                 · {{ submission.created_at|date:"M j, g:i A" }}
             </p>
+            {% if submission.render_error %}<p class="pl-social-late" data-social-render-error>{{ submission.render_error }}</p>{% endif %}
 
             {% if declined %}
             <form method="post" action="{% url 'social:reopen' submission.pk %}" class="pl-social-item__actions">
@@ -85,6 +88,10 @@ Context: change_requests (PostCards), cards (each {card, caption_form, boost_for
                 </details>
             </form>
 
+            {% if submission.has_layout %}
+            <a href="{% url 'social:layout' submission.pk %}?done=return" class="pl-btn pl-btn--secondary pl-btn--sm pl-social-item__layout" hx-boost="false" data-social-cal-open data-social-edit-layout data-guidance-target="social.edit-layout">Edit Layout</a>
+            {% endif %}
+
             <details class="pl-social-edit" data-social-edit>
                 <summary>Edit Caption</summary>
                 <form method="post" action="{% url 'social:caption' submission.pk %}">
@@ -96,10 +103,13 @@ Context: change_requests (PostCards), cards (each {card, caption_form, boost_for
                 </form>
             </details>
 
-            <form method="post" action="{% url 'social:decline' submission.pk %}" class="pl-social-item__actions">
-                {% csrf_token %}
-                <button type="submit" class="pl-btn pl-btn--ghost pl-btn--sm" data-social-decline>Decline</button>
-            </form>
+            <div class="pl-social-item__actions">
+                <button type="button" class="pl-btn pl-btn--ghost pl-btn--sm" @click="$dispatch('open-confirm', 'pl-social-remove-{{ submission.pk }}')" data-social-decline>Remove</button>
+            </div>
+            {% url 'social:decline' submission.pk as decline_url %}
+            {% with pk_text=submission.pk|stringformat:"s" %}
+            {% include "components/confirm_modal.html" with confirm_id="pl-social-remove-"|add:pk_text confirm_title="Remove This Post?" confirm_message="It moves to Declined and won't post. You can move it back to the Inbox from there." confirm_action_url=decline_url confirm_button_text="Remove" %}
+            {% endwith %}
             {% endif %}
         </article>
         {% endwith %}
@@ -107,4 +117,7 @@ Context: change_requests (PostCards), cards (each {card, caption_form, boost_for
     </div>
     {% endif %}
 </div>
+<dialog class="pl-social-dialog" data-social-dialog aria-label="Post"><div data-social-dialog-body></div></dialog>
+{# Edit Layout's square cropper, ready for when the editor opens in the popup (social_calendar.js boots it there). #}
+<script src="{% static 'js/square_cropper.js' %}" defer></script>
 {% endblock %}

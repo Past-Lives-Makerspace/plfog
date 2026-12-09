@@ -14,8 +14,10 @@ import datetime
 import html
 import io
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 
+from django.db import transaction
 from django.utils import timezone
 from PIL import Image, ImageOps
 
@@ -176,6 +178,36 @@ def person(names: str) -> str:
     return names.title() if names == names.lower() else names
 
 
+#: One date as instructors type it into a class name: "1-8", "3/4", "6/5/26".
+_DATE = r"\d{1,2}[-/]\d{1,2}(?:[-/]\d{2,4})?"
+#: Dates at the very end of a name, after a space, dash or colon, joined by commas, "&" or "and".
+_TRAILING_DATES = re.compile(
+    rf"(?:\s*[-–:,]\s*|\s+)((?:{_DATE})(?:\s*(?:,|&|and)\s*(?:{_DATE}))*)\s*,?\s*$", re.IGNORECASE
+)
+#: Numbers right after "ages" are an age range, never dates, even on a day the class meets.
+_AGES = re.compile(r"\bages?\s*$", re.IGNORECASE)
+
+
+def post_title(title: str, days: Iterable[datetime.date]) -> str:
+    """The class name without the dates an instructor typed into it (#1551): "Blacksmithing 101 with Glen
+    1-1, 1-8, 1-15" posts as "Blacksmithing 101 with Glen", since the slide and caption say the dates already.
+
+    The trailing numbers go only when every one of them, read as month-day, is one of the class's own
+    ``days`` (its sessions, in Portland time), and they do not follow "ages". Anything else is part of the
+    name and stays: "Kids Wheel Ages 8-12, 13-15", "Youth Clay 6-9 & 10-12".
+    """
+    match = _TRAILING_DATES.search(title)
+    if match is None or _AGES.search(title[: match.start()]):
+        return title
+    own = {(day.month, day.day) for day in days}
+    for token in re.findall(_DATE, match.group(1)):
+        month, day = (int(part) for part in re.split(r"[-/]", token)[:2])
+        if (month, day) not in own:
+            return title
+    name = title[: match.start()].rstrip(" -–:,")
+    return name if re.search(r"[^\W\d_]", name) else title
+
+
 def price(cents: int) -> str:
     return f"${cents // 100}" if cents % 100 == 0 else f"${cents / 100:.2f}"
 
@@ -312,7 +344,7 @@ def class_post(record: ClassRecord, year: int, month: int) -> ClassPost | None:
     closes = [offering.registration_closes_at for _first, offering, _sessions in offerings]
     photo_field, square = _square_source(record, lead)
     return ClassPost(
-        title=lead.title,
+        title=post_title(lead.title, (day for run in runs for day in run.days)),
         runs=runs,
         photo_field=photo_field,
         focus=_focus(lead.card_object_position),
@@ -374,7 +406,8 @@ def _existing(record: ClassRecord, month_start: datetime.date) -> Submission | N
 def file_class_post(record_id: int, year: int, month: int) -> str:
     """Create, update or take down ``record``'s post for one month; returns what it did, for logs and specs.
 
-    A posted post is left alone: it is already on Instagram. A post with no public runs left that month
+    A posted post is left alone: it is already on Instagram, and so is one the auto poster is publishing
+    (``Submission.redraw_refusal``); the next refresh redraws it. A redraw writes only the fields it owns. A post with no public runs left that month
     (cancelled, unpublished, moved to another month) comes off the calendar, softly, so it can be restored.
     """
     from classes.models import ClassRecord
@@ -389,7 +422,11 @@ def file_class_post(record_id: int, year: int, month: int) -> str:
     if post is None:
         if existing is None:
             return "nothing to do"
-        existing.delete_softly()  # type: ignore[attr-defined]
+        with transaction.atomic():
+            refusal = existing.redraw_refusal(existing.status, existing.publish_status)  # type: ignore[attr-defined]
+            if refusal:
+                return refusal
+            existing.delete_softly()  # type: ignore[attr-defined]
         return "taken down"
 
     slides = post.slides()
@@ -425,11 +462,18 @@ def file_class_post(record_id: int, year: int, month: int) -> str:
         return "filed"
 
     submission = existing
-    _write_assets(submission, names, images)
-    submission.caption = post.caption()  # type: ignore[attr-defined]
-    submission.plan_first_starts_on, submission.plan_last_starts_on = post.first_starts_on, post.last_starts_on  # type: ignore[attr-defined]
-    submission.plan_registration_closes_at = post.registration_closes_at  # type: ignore[attr-defined]
-    submission.save()  # type: ignore[attr-defined]
+    with transaction.atomic():
+        refusal = submission.redraw_refusal(submission.status, submission.publish_status)  # type: ignore[attr-defined]
+        if refusal:
+            return refusal
+        _write_assets(submission, names, images)
+        submission.caption = post.caption()  # type: ignore[attr-defined]
+        submission.plan_first_starts_on, submission.plan_last_starts_on = post.first_starts_on, post.last_starts_on  # type: ignore[attr-defined]
+        submission.plan_registration_closes_at = post.registration_closes_at  # type: ignore[attr-defined]
+        # Only what the redraw owns: a full save would write the status it read back over a post published since.
+        submission.save(  # type: ignore[attr-defined]
+            update_fields=["caption", "plan_first_starts_on", "plan_last_starts_on", "plan_registration_closes_at"]
+        )
     if not schedule.worth_boosting(post.open_seats) and submission.boost_budget_cents:  # type: ignore[attr-defined]
         submission.set_boost(None, None, None)  # type: ignore[attr-defined]
         return "updated, boost cleared (full)"
@@ -460,6 +504,24 @@ def months_for(record_id: int) -> set[tuple[int, int]]:
 
 
 # -- The monthly catalog ----------------------------------------------------------------------------
+
+
+def open_catalog_months() -> set[tuple[int, int]]:
+    """Every month from this one on whose catalog is filed and not yet posted or declined.
+
+    A refresh redraws them all (#1551), because which classes a month holds can change without any post of
+    the class naming that month: a run deleted, or moved to another month. Redrawing is also what clears a
+    catalog's ``render_error`` once the name that caused it is gone. There are only a few of them.
+    """
+    from social.models import Submission
+
+    first = timezone.localdate().replace(day=1)
+    months = (
+        Submission.objects.filter(plan_kind=Submission.PlanKind.CATALOG, plan_month__gte=first)
+        .exclude(status__in=(Submission.Status.POSTED, Submission.Status.DECLINED))
+        .values_list("plan_month", flat=True)
+    )
+    return {(month.year, month.month) for month in months if month is not None}
 
 
 def guild_label(offering: object) -> str:
@@ -503,9 +565,13 @@ def catalog_caption(month_name: str) -> str:
 
 
 def file_catalog(year: int, month: int, member: object | None = None) -> str:
-    """Build or rebuild the month's catalog carousel; a posted one is left alone, an empty month takes it down."""
+    """Build or rebuild the month's catalog carousel; a posted one is left alone, an empty month takes it down.
+
+    A cover whose list cannot fit (``CoverDoesNotFit``) is never drawn: an existing post keeps its last good
+    slides, a new one is filed with its inside pages only, and either carries the reason in ``render_error``.
+    """
     from social.models import FileSpec, Submission
-    from social.render.catalog import CatalogClass, carousel
+    from social.render.catalog import CatalogClass, CoverDoesNotFit, cover, pages
 
     month_start = datetime.date(year, month, 1)
     month_name = month_start.strftime("%B")
@@ -520,7 +586,11 @@ def file_catalog(year: int, month: int, member: object | None = None) -> str:
     if not entries:
         if existing is None:
             return "nothing to do"
-        existing.delete_softly()
+        with transaction.atomic():
+            refusal = existing.redraw_refusal(existing.status, existing.publish_status)
+            if refusal:
+                return refusal
+            existing.delete_softly()
         return "taken down"
 
     items = []
@@ -538,18 +608,19 @@ def file_catalog(year: int, month: int, member: object | None = None) -> str:
                 price=f"({post.cost})",
             )
         )
-    images = [_png(image) for image in carousel(month_name, items)]
-    names = ["book.png"] + [f"page-{n}.png" for n in range(1, len(images))]
+    inside = [_png(image) for image in pages(items)]
+    try:
+        images, render_error = [_png(cover(month_name, items)), *inside], ""
+    except CoverDoesNotFit as problem:
+        # Never a cover with text printed over text (#1551): the post says why, and Schedule waits for a fix.
+        images, render_error = inside, str(problem)
+    names = ([] if render_error else ["book.png"]) + [f"page-{n}.png" for n in range(1, len(inside) + 1)]
     boosted = [post.registration_closes_at for post, _g, _l in entries if schedule.worth_boosting(post.open_seats)]
     last_close = max((c for c in boosted if c is not None), default=None)
     ideal = schedule.catalog_plan(year, month, last_close)
 
     if existing is not None:
-        _write_assets(existing, names, images)
-        existing.caption = catalog_caption(month_name)
-        existing.plan_registration_closes_at = last_close
-        existing.save(update_fields=["caption", "plan_registration_closes_at"])
-        return "updated"
+        return _redraw_catalog(existing, names, images, render_error, catalog_caption(month_name), last_close)
 
     filer = member or next((lead.instructor for _p, _g, lead in entries if lead.instructor), None)  # type: ignore[attr-defined]
     if filer is None:
@@ -564,11 +635,41 @@ def file_catalog(year: int, month: int, member: object | None = None) -> str:
     submission.plan_kind = Submission.PlanKind.CATALOG
     submission.plan_month = month_start
     submission.plan_registration_closes_at = last_close
+    submission.render_error = render_error
     submission.save()
     # Like a class post, it waits in the Inbox with its suggested day and planned boost filled in.
     plan = schedule.replan(submission.suggested_day, ideal)  # type: ignore[arg-type]
     submission.set_boost(plan.boost_budget_cents, plan.boost_starts_on, plan.boost_ends_on)
     return "filed"
+
+
+def _redraw_catalog(
+    existing: Submission,
+    names: list[str],
+    images: list[bytes],
+    render_error: str,
+    caption_text: str,
+    last_close: datetime.datetime | None,
+) -> str:
+    """Write a filed catalog's new slides in place, unless it was published, is being published or moved
+    since it was read (``Submission.redraw_refusal``, #1553). Saves only the fields a redraw owns.
+
+    A cover that did not draw keeps the last good slides and only records why, so the team sees what to fix.
+    """
+    with transaction.atomic():
+        refusal = existing.redraw_refusal(existing.status, existing.publish_status)
+        if refusal:
+            return refusal
+        if render_error:
+            existing.render_error = render_error
+            existing.save(update_fields=["render_error"])
+            return "cover does not fit"
+        _write_assets(existing, names, images)
+        existing.caption = caption_text
+        existing.plan_registration_closes_at = last_close
+        existing.render_error = ""
+        existing.save(update_fields=["caption", "plan_registration_closes_at", "render_error"])
+    return "updated"
 
 
 # -- After the team edits a class's best square photo ------------------------------------------------

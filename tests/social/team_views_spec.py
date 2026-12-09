@@ -395,6 +395,8 @@ TEAM_ONLY = (
     'draggable="true"',
     "Mark as Posted",
     "Back to Inbox",
+    "Remove from Calendar",
+    "data-social-boost-line",
     "Edit Caption",
     "Not marked posted",
 )
@@ -850,3 +852,103 @@ def describe_auto_posting():
         assert "by <strong>the portal</strong>" in content and "a former member" not in content
         page = signed_in(_manager()).get(reverse("social:post", kwargs={"pk": post.pk})).content.decode()
         assert "data-social-by-portal" in page and "by the portal" in page
+
+
+def describe_remove():
+    """Taking a post off the calendar, or out of the Inbox, is one visible button and a confirm (#1551, AC6)."""
+
+    def it_shows_remove_from_calendar_outside_any_fold_with_a_confirm_that_unschedules(r2):
+        post = _scheduled()
+        content = signed_in(_manager()).get(_post_url(post)).content.decode()
+        button = content.index("data-social-unschedule")
+        assert "<details" not in content[content.rindex("</details>") : button]
+        assert "Remove from Calendar</button>" in content
+        assert "open-confirm', 'pl-social-remove'" in content
+        assert f'action="{_post_url(post, "social:unschedule")}"' in content
+        assert 'name="next" value="' + _post_url(post) + '"' in content
+
+    def it_keeps_the_confirm_inside_the_popup_and_sends_you_back_to_the_calendar(r2):
+        post = _scheduled()
+        back = f"{CALENDAR}?month={post.scheduled_for:%Y-%m}"
+        content = signed_in(_manager()).get(_post_url(post), {"popup": "1", "return": back}).content.decode()
+        assert "x-teleport" not in content and "Remove from the Calendar?" in content
+        assert f'name="next" value="{back}"' in content
+        page = signed_in(_manager()).get(_post_url(post)).content.decode()
+        assert '<template x-teleport="body">' in page
+
+    def it_unschedules_back_to_the_inbox(r2):
+        post = _scheduled()
+        response = signed_in(_manager()).post(_post_url(post, "social:unschedule"), {"next": CALENDAR})
+        post.refresh_from_db()
+        assert response.url == CALENDAR and post.status == S.INBOX
+
+    def it_offers_remove_with_a_confirm_on_an_inbox_card_and_declines(r2):
+        post = make_post()
+        content = signed_in(_manager()).get(INBOX).content.decode()
+        card = content.split(f'data-social-item="{post.pk}"')[1].split("</article>")[0]
+        assert f"open-confirm', 'pl-social-remove-{post.pk}'" in card and ">Remove</button>" in card
+        assert "Decline</button>" not in card
+        assert f'action="{_post_url(post, "social:decline")}"' in content and "Remove This Post?" in content
+        response = signed_in(_manager()).post(_post_url(post, "social:decline"))
+        post.refresh_from_db()
+        assert response.status_code == 302 and post.status == S.DECLINED
+
+    def it_offers_no_remove_on_an_inbox_or_posted_post_page(r2):
+        for post in (make_post(), _posted()):
+            assert "Remove from Calendar" not in signed_in(_manager()).get(_post_url(post)).content.decode()
+
+
+def describe_post_facts():
+    """The expanded post view says each fact once, as a plain labelled line, never a pill (#1551, AC9)."""
+
+    def _side(content: str) -> str:
+        return content.split('class="pl-social-post__side"')[1]
+
+    def it_lists_status_when_boost_and_from_once_each_for_the_team(r2):
+        post = _scheduled(files=2, submitted_by=_person("Halvard Ostrember"))
+        post.set_boost(5000, post.scheduled_for, post.scheduled_for)
+        side = _side(signed_in(_manager()).get(_post_url(post)).content.decode())
+        for label in ("Status", "When", "Boost", "From"):
+            assert side.count(f"<dt>{label}</dt>") == 1, label
+        assert side.count(f"{post.scheduled_for:%A, %B} {post.scheduled_for.day}") == 1
+        assert side.count("$50") == 1 and side.count("Halvard Ostrember") == 1
+        assert side.count("(recommended)") == 1
+
+    def it_draws_no_pills_no_folded_manage_panel_and_one_place_to_download(r2):
+        post = _scheduled(files=2)
+        post.set_boost(5000, post.scheduled_for, post.scheduled_for)
+        content = signed_in(_manager()).get(_post_url(post)).content.decode()
+        for gone in ("pl-social-chip", "pl-social-head", "data-social-manage", "Change Time, Day", "Back to Inbox"):
+            assert gone not in content, gone
+        assert content.count("data-social-download-all") == 1
+        downloads = content.split("data-social-downloads")[1].split("</details>")[0]
+        assert "data-social-download-all" in downloads
+        assert "Download the files in order" not in content
+
+    def it_opens_when_and_boost_forms_from_their_own_lines(r2):
+        post = _scheduled()
+        side = _side(signed_in(_manager()).get(_post_url(post)).content.decode())
+        assert "data-social-change-when" in side and "data-social-change-boost" in side
+        assert side.index("data-social-change-when") < side.index("data-social-time") < side.index("data-social-boost")
+
+    def it_says_who_posted_it_on_the_status_line_once(r2):
+        post = _posted(publish_status=Submission.PublishStatus.PUBLISHED)
+        side = _side(signed_in(_manager()).get(_post_url(post)).content.decode())
+        assert side.count("by the portal") == 1 and "data-social-by-portal" in side
+        assert side.count("Posted by") == 1
+
+    def it_says_why_the_slides_did_not_draw_to_the_team_only(r2):
+        reason = "Glimmerwick is too long for its line on the catalog cover."
+        post = _scheduled(render_error=reason)
+        team = signed_in(_manager()).get(_post_url(post)).content.decode()
+        assert "data-social-render-error" in team and reason in team
+        member = signed_in(_plain()).get(_post_url(post))
+        assert member.status_code == 200
+        page = member.content.decode()
+        assert "data-social-render-error" not in page and reason not in page
+        assert "Not posting until its slides redraw" in page
+        calendar = signed_in(_plain()).get(CALENDAR, {"month": post.scheduled_for.strftime("%Y-%m")}).content.decode()
+        assert reason not in calendar
+        waiting = make_post(render_error=reason)
+        inbox = signed_in(_manager()).get(INBOX).content.decode()
+        assert reason in inbox.split(f'data-social-item="{waiting.pk}"')[1].split("</article>")[0]

@@ -11,7 +11,8 @@
  * editor (social.team_views.layout ?popup=1) loads into the same <dialog>. The first time an editor lands
  * this loads static/js/square_cropper.js and boots it on the popup; Save (a form marked
  * data-social-popup-form) is sent in the background and whatever comes back, the redrawn post or the
- * editor with its mistake, replaces the popup's contents. The calendar never leaves the screen.
+ * editor with its mistake, replaces the popup's contents. The calendar never leaves the screen. Opened from an
+ * Inbox card the save answers with X-Social-Go naming the Inbox (#1551), and the browser goes there instead.
  *
  * Loaded once, deferred, from hub/base.html's <head> (FRONTEND.md, Scripts under hx-boost).
  */
@@ -82,9 +83,15 @@
     fetch(form.action, { method: "POST", body: new FormData(form), credentials: "same-origin" })
       .then(function (response) {
         if (!response.ok) throw new Error(String(response.status));
+        // A save that names a whole page to go back to (Edit Layout from an Inbox card, #1551) goes there.
+        var go = response.headers.get("X-Social-Go");
+        if (go) {
+          window.location.assign(go);
+          return null;
+        }
         return response.text();
       })
-      .then(function (html) { show(html, parts); })
+      .then(function (html) { if (html !== null) show(html, parts); })
       .catch(function () {
         if (button) { button.disabled = false; button.textContent = "Save Layout"; }
         var note = document.createElement("p");
