@@ -15,8 +15,9 @@ from django.test import Client
 from django.urls import reverse
 
 from hub.view_as import ROLE_MEMBER, SESSION_ROLE_KEY
-from membership.models import Member
-from tests.membership.factories import GuildFactory, MembershipPlanFactory
+from classes.factories import ClassOfferingFactory
+from membership.models import GuildStaffMembership, Member
+from tests.membership.factories import GuildFactory, GuildStaffMembershipFactory, MembershipPlanFactory
 
 pytestmark = pytest.mark.django_db
 
@@ -62,6 +63,60 @@ def describe_hub_search_index():
         served = _served(client)
         assert "home.door-code" in served
         assert not [key for key in served if key.startswith("admin.")]
+
+    def describe_help_keys_and_tools_cards():
+        def it_serves_a_member_member_help_keys_and_no_staff_help_or_tools_cards(client):
+            _login(client)
+            served = _served(client)
+            assert served["settings.skills"]["url"].endswith("?tab=profile&show=settings.skills")
+            assert not {"admin.invite-member", "guild.edit-page", "announcements.compose"} & set(served)
+            assert not [key for key in served if key.startswith("tools.")]
+
+        def it_serves_an_instructor_the_classes_cards_and_no_admin_ones(client):
+            _login(client, instructor_slug="ada")
+            served = _served(client)
+            assert {"teach.create-class", "tools.classes-announcements"} <= set(served)
+            assert not {"tools.manage-members", "admin.invite-member", "guild.edit-page"} & set(served)
+
+        def it_serves_a_guild_lead_the_guild_cards_and_settings_help_and_no_admin_ones(client):
+            member = _login(client)
+            GuildFactory(guild_lead=member)
+            served = _served(client)
+            assert {"guild.edit-page", "tools.guild-settings"} <= set(served)
+            assert not {"tools.manage-members", "admin.invite-member"} & set(served)
+
+        def it_serves_an_admin_the_admin_cards_and_admin_help(client):
+            _login(client, fog_role=Member.FogRole.ADMIN)
+            served = _served(client)
+            assert {"tools.manage-members", "admin.invite-member"} <= set(served)
+            assert served["tools.manage-members"]["where"] == "Admin Tools › Admin"
+
+        def it_serves_an_admin_previewing_as_a_member_neither(client):
+            _login(client, fog_role=Member.FogRole.ADMIN)
+            session = client.session
+            session[SESSION_ROLE_KEY] = ROLE_MEMBER
+            session.save()
+            served = _served(client)
+            assert "settings.skills" in served
+            assert not {"admin.invite-member", "guild.edit-page"} & set(served)
+            assert not [key for key in served if key.startswith("tools.")]
+
+    def describe_scoped_payments_viewers():
+        def it_serves_a_member_teaching_a_class_no_refund_or_reconciliation_entry(client):
+            member = _login(client)
+            ClassOfferingFactory().instructors.add(member)
+            served = _served(client)
+            assert "billing.payments" in served
+            assert not {"admin.refunds", "admin.reconciliation"} & set(served)
+
+        def it_serves_a_guild_orientor_no_refund_or_reconciliation_entry(client):
+            member = _login(client)
+            GuildStaffMembershipFactory(
+                member=member, guild=GuildFactory(is_active=True), role=GuildStaffMembership.Role.ORIENTER
+            )
+            served = _served(client)
+            assert "billing.payments" in served
+            assert not {"admin.refunds", "admin.reconciliation"} & set(served)
 
     def it_sends_a_signed_out_visitor_to_log_in(client):
         response = client.get(reverse("hub_search_index"))

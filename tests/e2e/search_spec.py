@@ -16,6 +16,7 @@ from django.urls import reverse
 from django.utils import timezone
 from playwright.sync_api import expect
 
+from core.help_registry import HELP_KEYS
 from membership.models import Member
 from tests.membership.factories import GuildFactory, GuildMembershipFactory, MembershipPlanFactory
 
@@ -200,6 +201,31 @@ def describe_arrival():
         control = page.locator('[data-guidance-target="guild.email-polls"]')
         expect(control).to_have_class(re.compile(r"\bdriver-active-element\b"))
         assert f"{reverse('hub_guild_edit', kwargs={'pk': guild.pk})}?tab=announcements" in page.url
+
+    def it_lands_on_a_help_keys_page_and_tab_and_rings_its_control(page, live_server, login_via_code, monkeypatch):
+        # Part 2: a help key is an entry of its own, ringing the control stamped data-help-key.
+        monkeypatch.setattr("plfog.version.CHANGELOG", [])
+        _sign_in(page, live_server, login_via_code, "search-help@example.com")
+        _search(page, "skills")
+        page.locator('[data-search-result="settings.skills"]').click()
+        expect(page.locator(POPOVER)).to_be_visible()
+        expect(page.locator(f"{POPOVER} .driver-popover-title")).to_have_text(HELP_KEYS["settings.skills"]["title"])
+        control = page.locator('[data-help-key="settings.skills"]')
+        expect(control).to_have_class(re.compile(r"\bdriver-active-element\b"))
+        assert f"{reverse('hub_user_settings')}?tab=profile" in page.url
+
+    def it_lands_on_admin_tools_and_rings_the_card(page, live_server, login_via_code, monkeypatch):
+        monkeypatch.setattr("plfog.version.CHANGELOG", [])
+        member = _sign_in(page, live_server, login_via_code, "search-admin@example.com")
+        member.fog_role = Member.FogRole.ADMIN
+        member.save(update_fields=["fog_role"])
+        page.reload()
+        _search(page, "invite members")
+        page.locator('[data-search-result="tools.manage-members"]').click()
+        expect(page.locator(POPOVER)).to_be_visible()
+        control = page.locator('[data-guidance-target="tools.manage-members"]')
+        expect(control).to_have_class(re.compile(r"\bdriver-active-element\b"))
+        assert reverse("hub_admin_tools") in page.url
 
 
 #: Records, after every handler has run, whether anything cancelled the last keydown.

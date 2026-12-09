@@ -478,7 +478,12 @@ def describe_admin_tools_sections():
             assert admin_tool_sections(_flags(set())) == dict.fromkeys(("admin", "webmaster", "guild", "classes"), [])
 
         def it_sorts_ignoring_case(monkeypatch):
-            table = (("tools", (ToolCard("b", "beta", "tool_b"), ToolCard("a", "Alpha", "tool_a"))),)
+            table = (
+                (
+                    "tools",
+                    (ToolCard("b", "beta", "tool_b", "B.", ("b",)), ToolCard("a", "Alpha", "tool_a", "A.", ("a",))),
+                ),
+            )
             monkeypatch.setattr("hub.views.ADMIN_TOOL_SECTIONS", table)
             assert _titles(admin_tool_sections({"tool_a": True, "tool_b": True})) == {"tools": ["Alpha", "beta"]}
 

@@ -1,0 +1,12 @@
+bump = "minor"
+audience = ["members", "guild-staff", "admins"]
+date = "2026-12-09"
+feature = "home.search"
+guidance = "link"
+target = "home.search"
+title = "Search finds every setting, help tip and tool"
+changes = [
+  "Search now finds every section of Settings. Type \"delete account\", \"face id\" or \"commissions\" and it takes you straight there.",
+  "The controls with a help tip are in search too, like Subscribe to the calendar or Your skills, and the control is highlighted when you arrive.",
+  "Guild leads, guild staff and admins also find each card on Guild Tools or Admin Tools.",
+]

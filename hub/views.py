@@ -8,7 +8,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 from decimal import Decimal
-from typing import Any, NamedTuple, cast
+from typing import TYPE_CHECKING, Any, NamedTuple, cast
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from django.utils import timezone as dj_timezone
@@ -149,6 +149,9 @@ from membership.permissions import sidebar_guilds
 from membership.permissions import can_manage_orientations as _can_manage_orientations
 from membership.permissions import editable_meeting_scopes
 from membership.services.account_deletion import delete_own_account
+
+if TYPE_CHECKING:
+    from hub.guild_tools import GuildToolsGuilds
 
 logger = logging.getLogger("hub")
 
@@ -6011,11 +6014,28 @@ class ToolCard(NamedTuple):
 
     The title is the one the card shows and the one its section sorts by, so the two cannot disagree.
     The flag is the view's ``tool_*`` visibility flag; several cards of a section may share one.
+    ``summary`` and ``keywords`` are what top bar search (#1477) shows and matches for the card.
     """
 
     key: str
     title: str
     flag: str
+    summary: str
+    keywords: tuple[str, ...]
+    ring: str = ""
+
+    @property
+    def search_key(self) -> str:
+        """The card's key in the search index (#1477), one per card."""
+        return f"tools.{self.key.replace('_', '-')}"
+
+    @property
+    def target(self) -> str:
+        """The key the card carries as ``data-guidance-target``, which a search result rings on arrival (#1477).
+
+        ``ring`` when the card already carried one for What's New (an element holds one target), else its search key.
+        """
+        return self.ring or self.search_key
 
 
 # The tools page's sections in page order (#1291, Felix): Admin, Webmaster, the viewer's guild, Classes. A section
@@ -6033,62 +6053,517 @@ ADMIN_TOOL_SECTIONS: tuple[tuple[str, tuple[ToolCard, ...]], ...] = (
     (
         "admin",
         (
-            ToolCard("manage_classes", "All Classes", "tool_manage_classes"),
-            ToolCard("cubbies", "Cubbies", "tool_cubbies"),
-            ToolCard("manage_events", "Events", "tool_manage_events"),
-            ToolCard("growth", "Growth", "tool_growth"),
-            ToolCard("holiday_bizarre", "Holiday Bizarre HQ", "tool_holiday_bizarre"),
-            ToolCard("manage_members", "Members", "tool_manage_members"),
-            ToolCard("orientations", "Orientations", "tool_orientations"),
-            ToolCard("payments", "Payments", "tool_payments"),
-            ToolCard("polls", "Polls", "tool_polls"),
-            ToolCard("reports", "Reports", "tool_reports"),
-            ToolCard("slideshow", "Slideshow", "tool_slideshow"),
-            ToolCard("spotlight", "Spotlight", "tool_spotlight"),
-            ToolCard("usage", "Usage", "tool_usage"),
+            ToolCard(
+                "manage_classes",
+                "All Classes",
+                "tool_manage_classes",
+                "Review, approve, and schedule classes across the makerspace.",
+                (
+                    "classes",
+                    "approve classes",
+                    "review",
+                    "schedule",
+                ),
+            ),
+            ToolCard(
+                "cubbies",
+                "Cubbies",
+                "tool_cubbies",
+                "Every guild's rental cubbies: build the shelves and set the price.",
+                (
+                    "cubby",
+                    "shelves",
+                    "storage",
+                    "rent",
+                ),
+            ),
+            ToolCard(
+                "manage_events",
+                "Events",
+                "tool_manage_events",
+                "Every event on the Calendar: review proposals, publish, duplicate and unpublish.",
+                (
+                    "events",
+                    "approve events",
+                    "calendar",
+                    "publish",
+                ),
+            ),
+            ToolCard(
+                "growth",
+                "Growth",
+                "tool_growth",
+                "How the Member Portal has grown since launch: new members, class signups, classes and more.",
+                (
+                    "growth",
+                    "stats",
+                    "trends",
+                    "metrics",
+                    "charts",
+                ),
+            ),
+            ToolCard(
+                "holiday_bizarre",
+                "Holiday Bizarre HQ",
+                "tool_holiday_bizarre",
+                "The organising hub: doors, goals, volunteer shifts, the wine wall and the ledger.",
+                (
+                    "holiday",
+                    "market",
+                    "vendors",
+                    "bazaar",
+                    "booths",
+                ),
+            ),
+            ToolCard(
+                "manage_members",
+                "Members",
+                "tool_manage_members",
+                "Add, edit, and review members and their roles.",
+                (
+                    "members",
+                    "people",
+                    "accounts",
+                    "invite",
+                    "roles",
+                ),
+            ),
+            ToolCard(
+                "orientations",
+                "Orientations",
+                "tool_orientations",
+                "Review and run new-member orientations for your guild.",
+                (
+                    "orientations",
+                    "bookings",
+                    "training",
+                    "sign off",
+                ),
+            ),
+            ToolCard(
+                "payments",
+                "Payments",
+                "tool_payments",
+                "Review payments across the makerspace, with refund history and CSV export.",
+                (
+                    "payments",
+                    "refunds",
+                    "charges",
+                    "stripe",
+                    "money",
+                ),
+            ),
+            ToolCard(
+                "polls",
+                "Polls",
+                "tool_polls",
+                "Ask members one question on Home, close it, and see past results.",
+                (
+                    "polls",
+                    "vote",
+                    "survey",
+                    "results",
+                ),
+            ),
+            ToolCard(
+                "reports",
+                "Reports",
+                "tool_reports",
+                "Revenue reports and guild payout summaries, with CSV export.",
+                (
+                    "reports",
+                    "reconciliation",
+                    "payouts",
+                    "accounting",
+                ),
+            ),
+            ToolCard(
+                "slideshow",
+                "Slideshow",
+                "tool_slideshow",
+                "The wall monitors: screens, slides, and what shows automatically.",
+                (
+                    "slideshow",
+                    "lobby",
+                    "screen",
+                    "kiosk",
+                    "display",
+                ),
+            ),
+            ToolCard(
+                "spotlight",
+                "Spotlight",
+                "tool_spotlight",
+                "Short messages that crawl across the top of Home.",
+                (
+                    "spotlight",
+                    "ticker",
+                    "notices",
+                    "banner",
+                    "discord pings",
+                ),
+            ),
+            ToolCard(
+                "usage",
+                "Usage",
+                "tool_usage",
+                "Which pages each role opens, the least used pages, and the activity log counted by week.",
+                (
+                    "usage",
+                    "page views",
+                    "analytics",
+                    "traffic",
+                ),
+            ),
         ),
     ),
     (
         "webmaster",
         (
-            ToolCard("activity", "Activity Log", "tool_webmaster"),
-            ToolCard("automations", "Automations", "tool_webmaster"),
-            ToolCard("cms", "CMS", "tool_webmaster"),
-            ToolCard("features", "Features", "tool_webmaster"),
-            ToolCard("feedback", "Feedback Inbox", "tool_webmaster"),
-            ToolCard("guilds", "Guilds", "tool_webmaster"),
-            ToolCard("leadership", "Leadership Directory", "tool_webmaster"),
-            ToolCard("locations", "Locations", "tool_webmaster"),
-            ToolCard("member_agreement", "Member Agreement", "tool_webmaster"),
-            ToolCard("notifications", "Notification Settings", "tool_webmaster"),
-            ToolCard("push_test", "Push Notification Test", "tool_webmaster"),
-            ToolCard("site_settings", "Site Settings", "tool_webmaster"),
+            ToolCard(
+                "activity",
+                "Activity Log",
+                "tool_webmaster",
+                "The site-wide feed of what's happening across the makerspace.",
+                (
+                    "activity",
+                    "audit log",
+                    "email log",
+                    "history",
+                ),
+            ),
+            ToolCard(
+                "automations",
+                "Automations",
+                "tool_webmaster",
+                "Every scheduled job: pause it, run it now and look back at what it did.",
+                (
+                    "automations",
+                    "cron",
+                    "jobs",
+                    "scheduled tasks",
+                ),
+            ),
+            ToolCard(
+                "cms",
+                "CMS",
+                "tool_webmaster",
+                "The legacy CMS sync, instructor discount codes and how classes match their instructors.",
+                (
+                    "cms",
+                    "website",
+                    "public pages",
+                    "content",
+                ),
+            ),
+            ToolCard(
+                "features",
+                "Features",
+                "tool_webmaster",
+                "What shows in the sidebar, and the site wide switches such as class registration and late fees.",
+                (
+                    "features",
+                    "switches",
+                    "toggles",
+                    "flags",
+                ),
+            ),
+            ToolCard(
+                "feedback",
+                "Feedback Inbox",
+                "tool_webmaster",
+                "Bug reports and feature requests members sent. Set where each stands and the sender is told.",
+                (
+                    "feedback",
+                    "bug reports",
+                    "requests",
+                    "inbox",
+                ),
+            ),
+            ToolCard(
+                "guilds",
+                "Guilds",
+                "tool_webmaster",
+                "Every guild in one list: whether members can see it, and its New Guild badge.",
+                (
+                    "guilds",
+                    "new guild",
+                    "guild leads",
+                ),
+                "admin.guilds-card",
+            ),
+            ToolCard(
+                "leadership",
+                "Leadership Directory",
+                "tool_webmaster",
+                "The Leadership Directory's tabs, who is on each, in what order, and the words around them.",
+                (
+                    "leadership",
+                    "directory",
+                    "council",
+                    "officers",
+                ),
+            ),
+            ToolCard(
+                "locations",
+                "Locations",
+                "tool_webmaster",
+                "The areas of the building that classes, events, orientations and equipment use.",
+                (
+                    "locations",
+                    "rooms",
+                    "areas",
+                    "places",
+                ),
+            ),
+            ToolCard(
+                "member_agreement",
+                "Member Agreement",
+                "tool_webmaster",
+                "Whether members must accept the agreement before using the portal, its link and its edition.",
+                (
+                    "agreement",
+                    "waiver",
+                    "terms",
+                    "rules",
+                ),
+            ),
+            ToolCard(
+                "notifications",
+                "Notification Settings",
+                "tool_webmaster",
+                "Configure which events notify members, and how.",
+                (
+                    "notifications",
+                    "email templates",
+                    "notices",
+                    "alerts",
+                ),
+            ),
+            ToolCard(
+                "push_test",
+                "Push Notification Test",
+                "tool_webmaster",
+                "Check a member's push devices and send them a test notification.",
+                (
+                    "push",
+                    "test notification",
+                    "phone",
+                    "app",
+                ),
+            ),
+            ToolCard(
+                "site_settings",
+                "Site Settings",
+                "tool_webmaster",
+                "The site's brand, sign in and registration, Calendar feeds, emails and the Discord connection.",
+                (
+                    "site settings",
+                    "branding",
+                    "discord",
+                    "configuration",
+                ),
+            ),
         ),
     ),
     (
         "guild",
         (
-            ToolCard("guild_cubbies", "Cubbies", "tool_guild_cubbies"),
-            ToolCard("announcements", "Email Members", "tool_announcements"),
-            ToolCard("guild_events", "Events", "tool_guild"),
-            ToolCard("guild_settings", "Guild Settings", "tool_guild"),
-            ToolCard("mailing_lists", "Mailing Lists", "tool_mailing_lists"),
-            ToolCard("orientation_bookings", "Orientation Bookings", "tool_orientation_bookings"),
-            ToolCard("guild_orientations", "Orientations", "tool_guild"),
-            ToolCard("guild_payments", "Payments", "tool_guild"),
-            ToolCard("registrations", "Registrations", "tool_registrations"),
-            ToolCard("guild_reports", "Reports", "tool_guild"),
-            ToolCard("guild_reservations", "Reservations", "tool_guild"),
+            ToolCard(
+                "guild_cubbies",
+                "Cubbies",
+                "tool_guild_cubbies",
+                "Build the shelves and set the price for the guild's rental cubbies.",
+                (
+                    "cubby",
+                    "shelves",
+                    "storage",
+                    "rent",
+                ),
+            ),
+            ToolCard(
+                "announcements",
+                "Email Members",
+                "tool_announcements",
+                "Email a class, a guild or everyone, post it to Discord and send an app notification.",
+                (
+                    "email",
+                    "newsletter",
+                    "announcement",
+                    "message members",
+                ),
+            ),
+            ToolCard(
+                "guild_events",
+                "Events",
+                "tool_guild",
+                "Add and edit the guild's events on the calendar.",
+                (
+                    "events",
+                    "guild events",
+                    "calendar",
+                ),
+            ),
+            ToolCard(
+                "guild_settings",
+                "Guild Settings",
+                "tool_guild",
+                "The guild page, meetings, studio hours, staff and the welcome email.",
+                (
+                    "guild settings",
+                    "edit guild",
+                    "about",
+                    "photos",
+                ),
+            ),
+            ToolCard(
+                "mailing_lists",
+                "Mailing Lists",
+                "tool_mailing_lists",
+                "Who your guild's emails reach: its members, plus the addresses you add or import.",
+                (
+                    "mailing list",
+                    "followers",
+                    "subscribers",
+                ),
+            ),
+            ToolCard(
+                "orientation_bookings",
+                "Orientation Bookings",
+                "tool_orientation_bookings",
+                "Every booking for the orientations you run, with CSV export.",
+                (
+                    "orientations",
+                    "bookings",
+                    "training",
+                ),
+            ),
+            ToolCard(
+                "guild_orientations",
+                "Orientations",
+                "tool_guild",
+                "The guild's orientations, who runs them and their hours.",
+                (
+                    "orientations",
+                    "training",
+                    "schedule",
+                    "price",
+                ),
+            ),
+            ToolCard(
+                "guild_payments",
+                "Payments",
+                "tool_guild",
+                "What members paid the guilds you run: classes, orientations, reservations, cubbies and products.",
+                (
+                    "payments",
+                    "money",
+                    "charges",
+                    "refunds",
+                ),
+                "billing.payments-card",
+            ),
+            ToolCard(
+                "registrations",
+                "Registrations",
+                "tool_registrations",
+                "Who signed up for your guild's classes, with a date range and CSV export.",
+                (
+                    "registrations",
+                    "sign ups",
+                    "students",
+                    "roster",
+                ),
+            ),
+            ToolCard(
+                "guild_reports",
+                "Reports",
+                "tool_guild",
+                "Your guild's share of what it collected, with CSV and PDF export.",
+                (
+                    "reports",
+                    "earnings",
+                    "share",
+                    "money",
+                ),
+            ),
+            ToolCard(
+                "guild_reservations",
+                "Reservations",
+                "tool_guild",
+                "The guild's reservable equipment and its Reservations tab on the guild page.",
+                (
+                    "reservations",
+                    "equipment",
+                    "machines",
+                    "booking rules",
+                ),
+            ),
         ),
     ),
     (
         "classes",
         (
-            ToolCard("classes_announcements", "Email Members", "tool_teaching"),
-            ToolCard("my_classes", "My Classes", "tool_teaching_portal"),
-            ToolCard("teach_payments", "Payments", "tool_teaching_payments"),
-            ToolCard("teach_registrations", "Registrations", "tool_teaching_portal"),
-            ToolCard("teach_reports", "Reports", "tool_teaching_payments"),
+            ToolCard(
+                "classes_announcements",
+                "Email Members",
+                "tool_teaching",
+                "Email a class, a guild or everyone, post it to Discord and send an app notification.",
+                (
+                    "email",
+                    "students",
+                    "message",
+                    "past students",
+                ),
+            ),
+            ToolCard(
+                "my_classes",
+                "My Classes",
+                "tool_teaching_portal",
+                "Every class you teach, from draft to past, with its schedule and status.",
+                (
+                    "my classes",
+                    "teaching",
+                    "classes",
+                    "draft",
+                ),
+            ),
+            ToolCard(
+                "teach_payments",
+                "Payments",
+                "tool_teaching_payments",
+                "What students paid for the classes you teach, with CSV export.",
+                (
+                    "payments",
+                    "money",
+                    "charges",
+                ),
+                "billing.payments-card",
+            ),
+            ToolCard(
+                "teach_registrations",
+                "Registrations",
+                "tool_teaching_portal",
+                "Everyone signed up for the classes you teach, grouped by class.",
+                (
+                    "registrations",
+                    "sign ups",
+                    "students",
+                    "roster",
+                ),
+            ),
+            ToolCard(
+                "teach_reports",
+                "Reports",
+                "tool_teaching_payments",
+                "Your share of what your classes collected, with CSV and PDF export.",
+                (
+                    "reports",
+                    "earnings",
+                    "money",
+                    "payout",
+                ),
+            ),
         ),
     ),
 )
@@ -6126,21 +6601,40 @@ def _guild_cubby_counts(guild: Guild) -> dict[str, int]:
     return {"open": counts["total"] - counts["out"], "out": counts["out"], "total": counts["total"]}
 
 
-@login_required
-def hub_admin_tools(request: HttpRequest) -> HttpResponse:
-    """The tools page: Admin Tools for an admin, Guild Tools for anyone else who runs a guild (#921).
+class ToolsPage(NamedTuple):
+    """Who the tools page is for and which cards it shows them (#921, #1291).
 
-    Its cards sit in four sections (#1291, :data:`ADMIN_TOOL_SECTIONS`): Admin, Webmaster (an admin
-    holding the Webmaster capability), one guild the viewer runs (``?guild=<pk>`` picks it,
-    :class:`GuildToolsGuilds`) and Classes; a viewer sees every section they qualify for. Open to
-    whoever :func:`_tools_page_title` names it for (admin, lead or staff, instructor, Billing or
-    Calendar Administrator); each card shows only to whoever can use it, and a section with no card
-    it may open is not rendered. View as aware for actual admins: an admin previewing as a plain
-    member is bounced home, and others with no tool are too.
+    The page and top bar search (#1477) both read it, so a search result lists a card exactly
+    when the page would show it.
+    """
 
-    The guild section's Orientation Bookings (the Orientations page's Bookings tab, scoped to what
-    the viewer runs, with its CSV export) and Registrations (while a guild they run has a class)
-    are already scoped, so nothing site wide is offered that the viewer could not open before.
+    title: str
+    guild_tools: GuildToolsGuilds | None
+    flags: dict[str, bool]
+    is_admin: bool
+
+    @property
+    def sections(self) -> dict[str, list[ToolCard]]:
+        """Each section's shown cards, as :func:`admin_tool_sections` orders them."""
+        return admin_tool_sections(self.flags)
+
+    def section_name(self, section: str) -> str:
+        """What a section is headed on the page: Admin, Webmaster, Classes, or the guild's own name."""
+        if section == "guild":
+            assert self.guild_tools is not None and self.guild_tools.selected is not None
+            return self.guild_tools.selected.name
+        return TOOL_SECTION_NAMES[section]
+
+
+#: The headings ``hub/admin_tools.html`` gives each section but the guild's, which carries the guild's name.
+TOOL_SECTION_NAMES = {"admin": "Admin", "webmaster": "Webmaster", "classes": "Classes"}
+
+
+def tools_page(request: HttpRequest) -> ToolsPage | None:
+    """The tools page for this request, or ``None`` when it has nothing to show the viewer.
+
+    Open to whoever :func:`_tools_page_title` names it for (admin, lead or staff, instructor, Billing
+    or Calendar Administrator); each card's flag says who can use it.
     """
     from classes.models import ClassOffering
     from hub.guild_tools import GUILD_TOOLS_TITLE, GuildToolsGuilds
@@ -6149,7 +6643,7 @@ def hub_admin_tools(request: HttpRequest) -> HttpResponse:
     member = _get_member(request)
     tools_page_title = _tools_page_title(request, member)
     if tools_page_title is None:
-        return redirect("hub_home")
+        return None
     is_admin = _viewing_as_admin(request)
     guild_tools = GuildToolsGuilds.for_request(request) if tools_page_title == GUILD_TOOLS_TITLE else None
     # The billing and Manage Events cards use the has_*_admin_access twins (has_actual-based)
@@ -6211,6 +6705,29 @@ def hub_admin_tools(request: HttpRequest) -> HttpResponse:
         # any class. Not for an admin, whose Admin section already opens both unscoped.
         "tool_teaching_payments": not is_admin and _teaching_member(member) is not None,
     }
+    return ToolsPage(tools_page_title, guild_tools, flags, is_admin)
+
+
+@login_required
+def hub_admin_tools(request: HttpRequest) -> HttpResponse:
+    """The tools page: Admin Tools for an admin, Guild Tools for anyone else who runs a guild (#921).
+
+    Its cards sit in four sections (#1291, :data:`ADMIN_TOOL_SECTIONS`): Admin, Webmaster (an admin
+    holding the Webmaster capability), one guild the viewer runs (``?guild=<pk>`` picks it,
+    :class:`GuildToolsGuilds`) and Classes; a viewer sees every section they qualify for. Open to
+    whoever :func:`_tools_page_title` names it for (admin, lead or staff, instructor, Billing or
+    Calendar Administrator); each card shows only to whoever can use it, and a section with no card
+    it may open is not rendered. View as aware for actual admins: an admin previewing as a plain
+    member is bounced home, and others with no tool are too.
+
+    The guild section's Orientation Bookings (the Orientations page's Bookings tab, scoped to what
+    the viewer runs, with its CSV export) and Registrations (while a guild they run has a class)
+    are already scoped, so nothing site wide is offered that the viewer could not open before.
+    """
+    page = tools_page(request)
+    if page is None:
+        return redirect("hub_home")
+    flags, guild_tools, is_admin = page.flags, page.guild_tools, page.is_admin
     ctx = _get_hub_context(request)
     return render(
         request,
@@ -6218,8 +6735,8 @@ def hub_admin_tools(request: HttpRequest) -> HttpResponse:
         {
             **ctx,
             **flags,
-            "tool_sections": admin_tool_sections(flags),
-            "tools_page_title": tools_page_title,
+            "tool_sections": page.sections,
+            "tools_page_title": page.title,
             **page_setups(request, AdminCapability.ADMIN_ROLE),
             "guild_tools": guild_tools,
             "guild_cubby_counts": _guild_cubby_counts(guild_tools.selected)

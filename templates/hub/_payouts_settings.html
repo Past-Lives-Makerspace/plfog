@@ -4,7 +4,7 @@ not_set_up, needs_info, active, paused. The signup buttons POST to billing_payou
 redirects off site to Stripe, so the forms and the Open Stripe link opt out of hx-boost: a boosted
 request would follow the redirect over XHR and fail on Stripe's origin.{% endcomment %}
 {% with state=payouts_tab.state %}
-<div class="hub-card pl-payouts" data-payouts-state="{{ state }}">
+<div class="hub-card pl-payouts" data-payouts-state="{{ state }}" data-guidance-target="account.payouts">
   {% if state == "not_set_up" %}
     <div class="pl-payouts__head">
       <h2 class="hub-detail-label">Get paid automatically</h2>

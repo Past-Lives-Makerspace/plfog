@@ -93,8 +93,15 @@ PAGE_NAMES = {
     "billing_admin_reports": "Admin Tools › Reconciliation",
     "classes:admin_classes": "Admin Tools › All Classes",
     "classes:admin_discount_codes": "Admin Tools › Discount Codes",
+    "classes:admin_overview": "Admin Tools › Classes",
     "classes:admin_registrations": "Admin Tools › Registrations",
+    "classes:public_class_detail": "Classes › A Class",
     "classes:public_list": "Classes",
+    "classes:teach_class_create": "Teaching › New Class",
+    "classes:teach_class_detail": "Teaching › Your Class",
+    "classes:teach_class_edit": "Teaching › Edit Class",
+    "classes:teach_class_registrations": "Teaching › Your Class › Registrations",
+    "classes:teach_class_waitlist": "Teaching › Your Class › Waitlist",
     "classes:teach_discount_codes": "Teaching › Discount Codes",
     "classes:teach_overview": "Teaching",
     "classes:teach_why": "Host a Class",
@@ -107,6 +114,7 @@ PAGE_NAMES = {
     "hub_announcements": "Email Members",
     "hub_beta_feedback": "Feedback",
     "hub_community_calendar": "Calendar",
+    "hub_event_review_queue": "Events Awaiting Review",
     "hub_compose": "Email Members",
     "hub_equipment_index": "Reservations",
     "hub_guild_detail": "Guild Page",
@@ -117,6 +125,7 @@ PAGE_NAMES = {
     "hub_manage_bookings": "Manage Bookings",
     "hub_member_directory": "Member Directory",
     "hub_orientations": "Orientations",
+    "hub_spaces": "Spaces",
     "hub_user_settings": "Settings",
     "hub_wiki_home": "Member Wiki",
     "manage_activity": "Admin Tools › Activity Log",
@@ -135,24 +144,34 @@ PAGE_NAMES = {
 
 #: What the tab a ``query`` value opens is called on its page.
 TAB_NAMES = {
+    "account": "Account",
     "admin": "Admin",
     "announcements": "Email Members",
     "bookings": "Bookings",
     "cubbies": "Cubbies",
     "discord": "Discord",
+    "content": "FAQ",
     "emails": "Email Log",
+    "events": "Events",
+    "guilds": "Guilds",
+    "images": "Images",
     "kiln": "Kiln Tickets",
+    "links": "Links",
+    "meeting_notes": "Meeting Notes",
     "meetings": "Meetings",
     "newmembers": "New Members",
     "notifications": "Notifications",
     "officers": "Guild Officers",
     "orientations": "Orientations",
     "payments": "Payments",
+    "payouts": "Payouts",
     "polls": "Polls",
     "profile": "Profile",
     "reservations": "Reservations",
     "staff": "Staff",
     "students": "My Past Students",
+    "studio_hours": "Studio Hours",
+    "welcome_email": "Welcome Email",
     "wiki": "Wiki",
 }
 
@@ -204,6 +223,32 @@ def _kiln_guild_slug(member: Member) -> dict[str, Any]:
     return {"slug": settings.KILN_GUILD_SLUG}
 
 
+def _a_taught_class(member: Member) -> dict[str, Any]:
+    """The newest class ``member`` teaches: where search opens a help key on one class's teaching pages (#1477).
+
+    Raises ``ValueError`` when they teach none, so the entry is left out.
+    """
+    from classes.models import ClassOffering
+
+    pk = ClassOffering.objects.for_instructor(member).order_by("-pk").values_list("pk", flat=True).first()
+    if pk is None:
+        raise ValueError(f"Member {member.pk} teaches no class")
+    return {"pk": pk}
+
+
+def _a_listed_class(member: Member) -> dict[str, Any]:
+    """The newest class in the catalog: where search opens a help key on a class's public page (#1477).
+
+    Any member may open one. Raises ``ValueError`` when the catalog is empty.
+    """
+    from classes.models import ClassOffering
+
+    slug = ClassOffering.objects.public().order_by("-pk").values_list("slug", flat=True).first()
+    if slug is None:
+        raise ValueError("No class is listed")
+    return {"slug": slug}
+
+
 def _guild_tab(
     key: str, audiences: tuple[str, ...], title: str, tab: str, steps: tuple[str, ...], **extra: Any
 ) -> Guidance:
@@ -227,6 +272,14 @@ _GUIDANCE_LIST = (
         key="home.whats-new",
         audiences=("members",),
         title="What's New",
+        keywords=(
+            "updates",
+            "changelog",
+            "release notes",
+            "new features",
+            "news",
+        ),
+        summary="See what changed in the portal lately, by role.",
         url_name="hub_home",
         steps=(
             "On Home, press What's New in the header.",
@@ -239,6 +292,14 @@ _GUIDANCE_LIST = (
         key="home.admin",
         audiences=("admins",),
         title="Admin Dashboard",
+        keywords=(
+            "dashboard",
+            "stats",
+            "overview",
+            "health",
+            "csv",
+        ),
+        summary="The admin dashboard: tiles and cards for the period you pick.",
         url_name="hub_home",
         query={"tab": "admin"},
         steps=(
@@ -252,6 +313,14 @@ _GUIDANCE_LIST = (
         key="home.officers",
         audiences=("guild-staff",),
         title="Guild Officers",
+        keywords=(
+            "council",
+            "meeting notes",
+            "officers",
+            "leads",
+            "minutes",
+        ),
+        summary="Council meeting notes and shortcuts for guild officers.",
         url_name="hub_home",
         query={"tab": "officers"},
         steps=(
@@ -291,6 +360,14 @@ _GUIDANCE_LIST = (
         key="home.upcoming",
         audiences=("members",),
         title="Upcoming on Home",
+        keywords=(
+            "coming up",
+            "schedule",
+            "next",
+            "events",
+            "carousel",
+        ),
+        summary="Classes, events, meetings and your orientations coming up.",
         url_name="hub_home",
         steps=(
             "On Home, the Upcoming card rotates through classes, events, guild meetings, studio hours and your orientations.",
@@ -302,6 +379,14 @@ _GUIDANCE_LIST = (
         key="home.spotlight",
         audiences=("members",),
         title="Spotlight Messages",
+        keywords=(
+            "ticker",
+            "notices",
+            "banner",
+            "announcements",
+            "news",
+        ),
+        summary="Short notices that crawl across the top of Home.",
         url_name="hub_home",
         steps=(
             "Spotlight messages crawl across one line at the top of Home. Hover to hold them still and click a link.",
@@ -313,6 +398,13 @@ _GUIDANCE_LIST = (
         key="home.polls",
         audiences=("members",),
         title="Polls",
+        keywords=(
+            "vote",
+            "survey",
+            "poll results",
+            "past polls",
+        ),
+        summary="Vote in an open poll and see past results.",
         url_name="hub_home",
         steps=(
             "While a poll is open, Home shows a Poll card near the bottom. Tap an answer to vote; the results show right away.",
@@ -325,6 +417,14 @@ _GUIDANCE_LIST = (
         key="home.email-polls",
         audiences=("members",),
         title="Polls Sent to You",
+        keywords=(
+            "survey",
+            "questions",
+            "answer",
+            "vote",
+            "questionnaire",
+        ),
+        summary="Answer the polls sent to you and see their results.",
         url_name="polls:mine",
         steps=(
             "A poll someone sends you from Email Members shows under Needs Attention on Home, and comes by email.",
@@ -338,6 +438,14 @@ _GUIDANCE_LIST = (
         key="home.discord-reconnect",
         audiences=("members",),
         title="Reconnect Discord",
+        keywords=(
+            "discord",
+            "server",
+            "rejoin",
+            "roles",
+            "chat",
+        ),
+        summary="Get back on the Past Lives Discord server with your roles.",
         url_name="hub_home",
         target="home.discord-reconnect",
         steps=(
@@ -350,6 +458,13 @@ _GUIDANCE_LIST = (
         key="home.tour-hours",
         audiences=("members",),
         title="Set Your Tour Hours from Home",
+        keywords=(
+            "tour guide",
+            "availability",
+            "tour times",
+            "schedule",
+        ),
+        summary="Set the hours visitors can book a tour with you.",
         url_name="hub_home",
         target="home.tour-hours",
         steps=(
@@ -376,6 +491,13 @@ _GUIDANCE_LIST = (
         key="home.your-guilds",
         audiences=("members",),
         title="Your Guilds",
+        keywords=(
+            "join guild",
+            "leave guild",
+            "follow",
+            "my guilds",
+        ),
+        summary="Join or leave guilds right from Home.",
         url_name="hub_home",
         target="home.guilds-edit",
         steps=(
@@ -388,6 +510,14 @@ _GUIDANCE_LIST = (
         key="home.tour",
         audiences=("members",),
         title="Take the Tour",
+        keywords=(
+            "guided tour",
+            "walkthrough",
+            "intro",
+            "getting started",
+            "show me around",
+        ),
+        summary="A guided walk through the portal for new members.",
         url_name="hub_home",
         tour="member-welcome",
         steps=(
@@ -400,6 +530,13 @@ _GUIDANCE_LIST = (
         key="guild.page",
         audiences=("members",),
         title="Your Guild Page",
+        keywords=(
+            "guild",
+            "overview",
+            "announcements",
+            "group",
+        ),
+        summary="Your guild's announcements, meetings and tabs in one place.",
         url_name="hub_guild_detail",
         url_kwargs=_guild_slug,
         help_key="guild.join-leave",
@@ -414,6 +551,14 @@ _GUIDANCE_LIST = (
         key="guild.share",
         audiences=("members",),
         title="Share a Guild",
+        keywords=(
+            "share",
+            "link",
+            "copy link",
+            "text",
+            "send",
+        ),
+        summary="Send someone a link to a guild's public page.",
         url_name="hub_guild_detail",
         url_kwargs=_guild_slug,
         target="guild.share",
@@ -427,6 +572,13 @@ _GUIDANCE_LIST = (
         key="guild.invite",
         audiences=("guild-staff",),
         title="Invite Members to a Guild",
+        keywords=(
+            "invite",
+            "add members",
+            "recruit",
+            "join",
+        ),
+        summary="Invite members to join your guild.",
         url_name="hub_guild_detail",
         url_kwargs=_guild_slug,
         target="guild.invite",
@@ -447,12 +599,30 @@ _GUIDANCE_LIST = (
             "Your Cubby shows your next charge and lets you change your amount, update your card or cancel.",
             "When every cubby is taken, press Notify Me When One Opens to join the waitlist.",
         ),
+        keywords=(
+            "storage",
+            "shelf",
+            "locker",
+            "rent",
+            "cubby",
+            "waitlist",
+        ),
+        summary="Rent a cubby from your guild and manage your rental.",
     ),
     # Kiln Tickets (#691): the kiln guild's Kiln Tickets tab; a ticket's photos open full screen (#1364).
     Guidance(
         key="guild.kiln-tickets",
         audiences=("members",),
         title="Kiln Tickets",
+        keywords=(
+            "kiln",
+            "firing",
+            "ceramics",
+            "pottery",
+            "glaze",
+            "bisque",
+        ),
+        summary="File a ticket for each piece you want fired.",
         url_name="hub_guild_detail",
         url_kwargs=_kiln_guild_slug,
         query={"tab": "kiln"},
@@ -466,6 +636,14 @@ _GUIDANCE_LIST = (
         key="guild.voting",
         audiences=("members",),
         title="Guild Voting",
+        keywords=(
+            "vote",
+            "ballot",
+            "funding",
+            "rank",
+            "top 3",
+        ),
+        summary="Rank the guilds you want funded each month.",
         url_name="hub_guild_voting",
         help_key="voting.rank-guilds",
         steps=(
@@ -528,12 +706,28 @@ _GUIDANCE_LIST = (
             "Pick a piece of equipment and a time to reserve it. Any orientation it needs is listed on its page.",
             "Each reservation has a conversation with the equipment managers. A New message tag marks a reply you have not read.",
         ),
+        keywords=(
+            "reserve",
+            "book equipment",
+            "machine",
+            "tools",
+            "schedule",
+        ),
+        summary="Reserve a piece of guild equipment for a time.",
     ),
     # Sessions (#1096): Start and Stop on a machine reservation. The Bookings tab carries the member's button.
     Guidance(
         key="guild.machine-sessions",
         audiences=("members",),
         title="Machine Sessions",
+        keywords=(
+            "start session",
+            "stop session",
+            "credit",
+            "qr",
+            "machine time",
+        ),
+        summary="Start and stop a session on a machine you reserved.",
         url_name="hub_equipment_index",
         query={"view": "bookings"},
         steps=(
@@ -553,6 +747,14 @@ _GUIDANCE_LIST = (
             "Press Edit on a page to write. Print, History and the guild tools are in its More menu.",
             "Press Browse the Guild Wiki to open the guild's wiki as a page of its own, with its own search.",
         ),
+        keywords=(
+            "docs",
+            "manual",
+            "pages",
+            "files",
+            "knowledge",
+        ),
+        summary="Your guild's own wiki pages and files.",
     ),
     _guild_tab(
         "guild.meetings",
@@ -565,6 +767,13 @@ _GUIDANCE_LIST = (
             "Guild leads post notes from the guild's edit page. Edit notes on the tab takes them there.",
         ),
         help_key="guild.meeting-notes",
+        keywords=(
+            "minutes",
+            "meeting notes",
+            "agenda",
+            "files",
+        ),
+        summary="Notes, files and links from your guild's meetings.",
     ),
     _guild_tab(
         "guild.polls",
@@ -576,11 +785,26 @@ _GUIDANCE_LIST = (
             "Tap an answer to vote once. The results show right away.",
             "Guild leads, staff and admins post and close the guild's polls from the tab, one open poll at a time.",
         ),
+        keywords=(
+            "vote",
+            "survey",
+            "guild poll",
+            "results",
+        ),
+        summary="Vote in your guild's polls.",
     ),
     Guidance(
         key="guild.email-polls",
         audiences=("guild-staff",),
         title="Send a Poll to Your Guild",
+        keywords=(
+            "survey",
+            "questions",
+            "poll",
+            "email",
+            "send",
+        ),
+        summary="Send a poll to your guild by email.",
         url_name="hub_guild_edit",
         url_kwargs=_staffed_guild_pk,
         query={"tab": "announcements"},
@@ -611,6 +835,15 @@ _GUIDANCE_LIST = (
         key="guild.staff",
         audiences=("guild-staff",),
         title="Guild Staff",
+        keywords=(
+            "co-lead",
+            "officers",
+            "roles",
+            "orientor",
+            "treasurer",
+            "secretary",
+        ),
+        summary="Add co-leads, secretaries, treasurers and Orientors.",
         url_name="hub_guild_edit",
         url_kwargs=_staffed_guild_pk,
         query={"tab": "staff"},
@@ -628,6 +861,7 @@ _GUIDANCE_LIST = (
         key="wiki.home",
         audiences=("members",),
         title="Member Wiki",
+        summary="The member wiki: every guild's pages and files.",
         url_name="hub_wiki_home",
         help_key="nav.wiki",
         keywords=("pdf", "document", "file", "photo", "upload"),
@@ -643,6 +877,14 @@ _GUIDANCE_LIST = (
         key="calendar.events",
         audiences=("members",),
         title="Calendar",
+        keywords=(
+            "events",
+            "rsvp",
+            "schedule",
+            "what's on",
+            "happenings",
+        ),
+        summary="Every event at Past Lives, with RSVPs.",
         url_name="hub_community_calendar",
         help_key="calendar.filter",
         steps=(
@@ -656,6 +898,14 @@ _GUIDANCE_LIST = (
         key="classes.catalog",
         audiences=("members",),
         title="Classes",
+        keywords=(
+            "courses",
+            "workshops",
+            "book a class",
+            "sign up",
+            "learn",
+        ),
+        summary="Browse and book every class you can take.",
         url_name="classes:public_list",
         help_key="class.register",
         steps=(
@@ -668,6 +918,14 @@ _GUIDANCE_LIST = (
         key="classes.teach",
         audiences=("instructors",),
         title="Teaching",
+        keywords=(
+            "instructor",
+            "my classes",
+            "host",
+            "class builder",
+            "draft",
+        ),
+        summary="The classes you host, and the builder to write one.",
         url_name="classes:teach_overview",
         help_key="teach.create-class",
         tour="instructor",
@@ -682,6 +940,13 @@ _GUIDANCE_LIST = (
         key="classes.host",
         audiences=("members",),
         title="Host a Class",
+        keywords=(
+            "teach",
+            "instructor",
+            "become an instructor",
+            "tutorial",
+        ),
+        summary="How hosting a class works, and how to become an instructor.",
         url_name="classes:teach_why",
         target="classes.start-tutorial",
         steps=(
@@ -694,6 +959,14 @@ _GUIDANCE_LIST = (
         key="classes.email-past-students",
         audiences=("instructors",),
         title="Email My Past Students",
+        keywords=(
+            "students",
+            "email",
+            "alumni",
+            "message",
+            "past students",
+        ),
+        summary="Email the people who took your classes.",
         url_name="hub_compose",
         query={"audience": "students"},
         steps=(
@@ -707,6 +980,14 @@ _GUIDANCE_LIST = (
         key="classes.personal-code",
         audiences=("instructors",),
         title="Your Discount Code",
+        keywords=(
+            "discount",
+            "promo code",
+            "coupon",
+            "code",
+            "sale",
+        ),
+        summary="Your own discount code to share with students.",
         url_name="classes:teach_discount_codes",
         steps=(
             "Open Teaching, then My Classes. Your discount code is at the top. Press Copy to share it.",
@@ -719,6 +1000,13 @@ _GUIDANCE_LIST = (
         audiences=("admins", "class-reviewers"),
         requires="class-approver",
         title="Class Review",
+        keywords=(
+            "approve",
+            "pending classes",
+            "review queue",
+            "class review",
+        ),
+        summary="Review, approve and schedule classes waiting on you.",
         url_name="classes:admin_classes",
         url_kwargs=_review_queue,
         help_key="admin.review-queue",
@@ -733,6 +1021,14 @@ _GUIDANCE_LIST = (
         key="admin.tools",
         audiences=("admins", "guild-staff"),
         title="Admin Tools",
+        keywords=(
+            "admin",
+            "tools",
+            "dashboard",
+            "management",
+            "staff tools",
+        ),
+        summary="Every staff and leadership tool you can open.",
         url_name="hub_admin_tools",
         help_key="admin.tools-grid",
         tour="admin",
@@ -747,6 +1043,14 @@ _GUIDANCE_LIST = (
         key="admin.discord-settings",
         audiences=("admins",),
         title="Discord Settings",
+        keywords=(
+            "discord",
+            "role ids",
+            "channels",
+            "server settings",
+            "bot",
+        ),
+        summary="The Discord role ids and channels the portal uses.",
         url_name="hub_admin_site_settings",
         query={"tab": "discord"},
         steps=(
@@ -761,6 +1065,13 @@ _GUIDANCE_LIST = (
         key="admin.activity-log",
         audiences=("admins",),
         title="Activity Log",
+        keywords=(
+            "webhook",
+            "activity",
+            "log",
+            "discord channel",
+        ),
+        summary="Where the portal posts its activity log on Discord.",
         url_name="hub_admin_site_settings",
         query={"tab": "discord"},
         steps=(
@@ -774,6 +1085,14 @@ _GUIDANCE_LIST = (
         key="admin.payment-report",
         audiences=("admins",),
         title="Payment Report",
+        keywords=(
+            "payments",
+            "revenue",
+            "class money",
+            "report",
+            "payout",
+        ),
+        summary="What each class took in and who gets paid.",
         url_name="classes:admin_registrations",
         steps=(
             "Open Registrations from Admin Tools and set the date range.",
@@ -783,8 +1102,16 @@ _GUIDANCE_LIST = (
     Guidance(
         key="admin.reconciliation",
         audiences=("admins",),
-        requires="payments",
+        requires="reconciliation",
         title="Reconciliation",
+        keywords=(
+            "reconcile",
+            "payouts",
+            "money",
+            "accounting",
+            "reports",
+        ),
+        summary="Match what was collected against what was paid out.",
         url_name="billing_admin_reports",
         help_key="admin.reconciliation",
         steps=(
@@ -798,6 +1125,15 @@ _GUIDANCE_LIST = (
         audiences=("admins", "guild-staff", "instructors"),
         requires="payments",
         title="Payments and Reports",
+        keywords=(
+            "payments",
+            "charges",
+            "refunds",
+            "stripe",
+            "money",
+            "transactions",
+        ),
+        summary="Every payment you may see, with refunds.",
         url_name="billing_admin_dashboard",
         query={"tab": "payments"},
         steps=(
@@ -810,7 +1146,16 @@ _GUIDANCE_LIST = (
     Guidance(
         key="admin.email-members",
         audiences=("admins", "guild-staff", "instructors"),
+        requires="composer",
         title="Email Members",
+        keywords=(
+            "email",
+            "newsletter",
+            "announcement",
+            "message members",
+            "mass email",
+        ),
+        summary="Write and send email to members.",
         url_name="hub_announcements",
         help_key="announcements.compose",
         steps=(
@@ -825,6 +1170,15 @@ _GUIDANCE_LIST = (
         key="admin.manage-members",
         audiences=("admins",),
         title="Manage Members",
+        keywords=(
+            "members",
+            "people",
+            "accounts",
+            "users",
+            "invite",
+            "roles",
+        ),
+        summary="Find, edit and invite members.",
         url_name="hub_admin_members",
         steps=(
             "Open Members from Admin Tools and pick a member.",
@@ -836,6 +1190,13 @@ _GUIDANCE_LIST = (
         key="admin.guilds",
         audiences=("admins",),
         title="Guilds",
+        keywords=(
+            "guilds",
+            "new guild",
+            "groups",
+            "guild leads",
+        ),
+        summary="Create and manage every guild.",
         url_name="hub_admin_guilds",
         steps=(
             "Open Guilds from Admin Tools, under Webmaster.",
@@ -848,6 +1209,13 @@ _GUIDANCE_LIST = (
         audiences=("admins",),
         requires="events-approver",
         title="Manage Events",
+        keywords=(
+            "events",
+            "approve events",
+            "calendar",
+            "proposals",
+        ),
+        summary="Review, publish and unpublish every event.",
         url_name="hub_admin_events",
         help_key="admin.event-review",
         steps=(
@@ -860,6 +1228,14 @@ _GUIDANCE_LIST = (
         key="admin.site-activity",
         audiences=("admins",),
         title="Site Activity",
+        keywords=(
+            "activity",
+            "audit log",
+            "history",
+            "changes",
+            "log",
+        ),
+        summary="What happened across the portal, newest first.",
         url_name="manage_activity",
         help_key="admin.activity",
         steps=(
@@ -871,6 +1247,14 @@ _GUIDANCE_LIST = (
         key="admin.email-log",
         audiences=("admins",),
         title="Email Log",
+        keywords=(
+            "emails sent",
+            "delivery",
+            "bounced",
+            "email history",
+            "log",
+        ),
+        summary="Every email the portal sent, and to whom.",
         url_name="manage_activity",
         query={"tab": "emails"},
         help_key="admin.activity",
@@ -885,6 +1269,13 @@ _GUIDANCE_LIST = (
         key="admin.new-members",
         audiences=("admins",),
         title="New Members",
+        keywords=(
+            "new members",
+            "signups",
+            "joined",
+            "growth",
+        ),
+        summary="Members who joined recently.",
         url_name="manage_activity",
         query={"tab": "newmembers"},
         help_key="admin.activity",
@@ -899,6 +1290,14 @@ _GUIDANCE_LIST = (
         key="admin.discount-codes",
         audiences=("admins",),
         title="Discount Codes",
+        keywords=(
+            "discount",
+            "promo code",
+            "coupon",
+            "sale",
+            "codes",
+        ),
+        summary="Create and manage class discount codes.",
         url_name="classes:admin_discount_codes",
         help_key="admin.discount-codes",
         steps=(
@@ -911,6 +1310,15 @@ _GUIDANCE_LIST = (
         key="feedback.requests",
         audiences=("members",),
         title="Feedback",
+        keywords=(
+            "bug",
+            "report a problem",
+            "feature request",
+            "idea",
+            "suggestion",
+            "contact",
+        ),
+        summary="Send a bug report, an idea or feedback, and follow it.",
         url_name="hub_beta_feedback",
         steps=(
             "Open Suggest A Feature or Leave Feedback in the sidebar.",
@@ -923,6 +1331,13 @@ _GUIDANCE_LIST = (
         key="feedback.edit-messages",
         audiences=("members",),
         title="Edit or Delete a Message",
+        keywords=(
+            "edit message",
+            "delete message",
+            "typo",
+            "change",
+        ),
+        summary="Change or delete a message you sent.",
         url_name="hub_beta_feedback",
         target="feedback.edit-messages",
         steps=(
@@ -937,6 +1352,13 @@ _GUIDANCE_LIST = (
         audiences=("members",),
         requires="tour-guide",
         title="Tour Hours",
+        keywords=(
+            "tour guide",
+            "tours",
+            "my tours",
+            "availability",
+        ),
+        summary="Your tours and the hours visitors can book you.",
         url_name="tours:upcoming",
         target="tours.my-hours",
         steps=(
@@ -951,6 +1373,13 @@ _GUIDANCE_LIST = (
         key="tours.confirm-mode",
         audiences=("members",),
         title="Confirming Bookings",
+        keywords=(
+            "confirm tours",
+            "approve tours",
+            "booking mode",
+            "auto accept",
+        ),
+        summary="Choose whether you confirm each tour before it is booked.",
         url_name="hours:my_hours",
         target="tours.confirm-mode",
         steps=(
@@ -965,6 +1394,14 @@ _GUIDANCE_LIST = (
         key="hours.my-hours",
         audiences=("members",),
         title="My Hours",
+        keywords=(
+            "availability",
+            "schedule",
+            "hours",
+            "calendar",
+            "when I'm free",
+        ),
+        summary="Set your hours for tours and orientations.",
         url_name="hours:my_hours",
         steps=(
             "Open My Hours from the Tours page, Edit Hours on a guild's or tool's Orientations, or Your Hours on Manage Bookings.",
@@ -978,6 +1415,13 @@ _GUIDANCE_LIST = (
         audiences=("members",),
         requires="tour-guide",
         title="Tours Calendar and Bookings",
+        keywords=(
+            "tour calendar",
+            "gaps",
+            "coverage",
+            "schedule",
+        ),
+        summary="Every tour and the gaps nobody covers yet.",
         url_name="tours:calendar",
         target="tours.gaps",
         steps=(
@@ -992,6 +1436,13 @@ _GUIDANCE_LIST = (
         audiences=("members",),
         requires="tour-guide",
         title="Tour Follow Up Email",
+        keywords=(
+            "past tours",
+            "follow up",
+            "attended",
+            "no show",
+        ),
+        summary="Tours already given, and how each went.",
         url_name="tours:past",
         steps=(
             "Press Tours in the sidebar, then Past.",
@@ -1005,6 +1456,13 @@ _GUIDANCE_LIST = (
         audiences=("members",),
         requires="tour-guide",
         title="Trade a Tour",
+        keywords=(
+            "swap",
+            "trade",
+            "give away tour",
+            "cover",
+        ),
+        summary="Hand a tour to another guide.",
         url_name="tours:upcoming",
         target="tours.trade",
         steps=(
@@ -1019,6 +1477,13 @@ _GUIDANCE_LIST = (
         audiences=("members",),
         requires="tour-guide",
         title="Add a Tour",
+        keywords=(
+            "new tour",
+            "book a tour",
+            "add tour",
+            "visitor",
+        ),
+        summary="Book a tour for a visitor yourself.",
         url_name="tours:upcoming",
         target="tours.add-tour",
         steps=(
@@ -1031,6 +1496,13 @@ _GUIDANCE_LIST = (
         key="tours.give",
         audiences=("members",),
         title="Give Tours",
+        keywords=(
+            "tour guide",
+            "give tours",
+            "volunteer",
+            "lead tours",
+        ),
+        summary="How to become a tour guide.",
         url_name="tours:give",
         steps=(
             "Press Tours in the sidebar. If you don't give tours yet, it opens Give Tours.",
@@ -1114,6 +1586,13 @@ _GUIDANCE_LIST = (
         audiences=("members",),
         requires="tour-guide",
         title="Get Set Up as a Tour Guide",
+        keywords=(
+            "tour guide",
+            "onboarding",
+            "steps",
+            "badge",
+        ),
+        summary="The steps to get set up as a tour guide.",
         url_name="tours:upcoming",
         target="tours.get-set-up",
         steps=(
@@ -1127,6 +1606,13 @@ _GUIDANCE_LIST = (
         key="tours.priority-hours",
         audiences=("admins",),
         title="Tour Priority Hours",
+        keywords=(
+            "priority",
+            "tour guide",
+            "assign",
+            "hours",
+        ),
+        summary="Give one guide the first pick of tours in set hours.",
         url_name="tours:settings",
         target="tours.priority-hours",
         steps=(
@@ -1140,6 +1626,14 @@ _GUIDANCE_LIST = (
         key="permissions.get-set-up",
         audiences=("members",),
         title="Get Set Up for a New Permission",
+        keywords=(
+            "permission",
+            "onboarding",
+            "badge",
+            "get set up",
+            "new role",
+        ),
+        summary="The steps for a permission you were just given.",
         url_name="hub_member_directory",
         steps=(
             "Given a permission such as Calendar Administrator or Space Manager? The page it opens shows a Get Set Up card at the top.",
@@ -1166,6 +1660,14 @@ _GUIDANCE_LIST = (
         key="account.profile",
         audiences=("members",),
         title="Your Profile",
+        keywords=(
+            "name",
+            "preferred name",
+            "legal name",
+            "display name",
+            "privacy",
+        ),
+        summary="Choose the name other members see.",
         url_name="hub_user_settings",
         query={"tab": "profile"},
         help_key="settings.profile",
@@ -1180,6 +1682,15 @@ _GUIDANCE_LIST = (
         key="account.discord",
         audiences=("members",),
         title="Discord",
+        keywords=(
+            "discord",
+            "connect",
+            "link account",
+            "server",
+            "roles",
+            "chat",
+        ),
+        summary="Connect your Discord account to the Past Lives server.",
         url_name="hub_user_settings",
         query={"tab": "notifications"},
         target="account.discord-reconnect",
@@ -1187,6 +1698,140 @@ _GUIDANCE_LIST = (
             "Open Settings from your profile menu and press Notifications.",
             "Press Connect Discord and approve on Discord. You are put on the Past Lives Discord server with a role for each of your guilds.",
             "Connected but not on the server? Press Reconnect Discord.",
+        ),
+    ),
+    # The Settings sections no help key marks (#1477), so search finds and rings each one.
+    Guidance(
+        key="account.directory",
+        audiences=("members",),
+        title="Member Directory Listing",
+        keywords=("directory", "privacy", "hide me", "listed", "visibility", "who can see"),
+        summary="Choose what other members see when they look you up.",
+        url_name="hub_user_settings",
+        query={"tab": "profile"},
+        target="account.directory",
+        steps=(
+            "Open Settings from your profile menu and press Profile.",
+            "Under Member Directory, choose what other members see when they look you up. Anything off stays private to staff.",
+            "Press Save Profile.",
+        ),
+    ),
+    Guidance(
+        key="account.spaces-map",
+        audiences=("members",),
+        title="Your Name on the Spaces Map",
+        keywords=("map", "studio", "shelf", "show my name", "spaces", "occupied"),
+        summary="Show your name on your studio or shelf on the Spaces map.",
+        url_name="hub_user_settings",
+        query={"tab": "profile"},
+        target="account.spaces-map",
+        steps=(
+            "Open Settings from your profile menu and press Profile.",
+            "Under Spaces Map, switch it on to show your name and a small profile card on your studio or shelf. Off, your space just shows as occupied.",
+            "Press Save Profile.",
+        ),
+    ),
+    Guidance(
+        key="account.commissions",
+        audiences=("members",),
+        title="Open for Commissions",
+        keywords=("commissions", "custom work", "hire me", "contract work", "for hire", "consulting"),
+        summary="Show a badge saying you welcome commissions and custom work.",
+        url_name="hub_user_settings",
+        query={"tab": "profile"},
+        target="account.commissions",
+        steps=(
+            "Open Settings from your profile menu and press Profile.",
+            "Under Open for Commissions, switch on Open for commissions! and add a note about the work you take on.",
+            "Press Save Profile.",
+        ),
+    ),
+    Guidance(
+        key="account.marketing",
+        audiences=("members",),
+        title="Marketing Opportunities",
+        keywords=("feature my work", "marketing", "promote", "publicity", "showcase"),
+        summary="Say whether you would like us to feature your work.",
+        url_name="hub_user_settings",
+        query={"tab": "profile"},
+        target="account.marketing",
+        steps=(
+            "Open Settings from your profile menu and press Profile.",
+            "Under Marketing Opportunities, pick your answer. It is private and never shows on your directory card.",
+            "Press Save Profile.",
+        ),
+    ),
+    Guidance(
+        key="account.instructor-profile",
+        audiences=("instructors",),
+        title="Instructor Profile",
+        keywords=("instructor page", "instructor bio", "teaching profile", "public page", "learners"),
+        summary="What learners see on your public instructor page.",
+        url_name="hub_user_settings",
+        query={"tab": "profile"},
+        target="account.instructor-profile",
+        steps=(
+            "Open Settings from your profile menu and press Profile.",
+            "Press Instructor at the top of your profile and write About me as an instructor.",
+            "Press Save Profile.",
+        ),
+    ),
+    Guidance(
+        key="account.guided-tours",
+        audiences=("members",),
+        title="Guided Tours Setting",
+        keywords=("guided tours", "walkthrough", "tips", "show me around", "popups"),
+        summary="Turn the guided tours offered on your first visits on or off.",
+        url_name="hub_user_settings",
+        query={"tab": "notifications"},
+        target="account.guided-tours",
+        steps=(
+            "Open Settings from your profile menu and press Notifications.",
+            "Under Guided Tours, switch Offer guided tours on or off and press Save.",
+        ),
+    ),
+    Guidance(
+        key="account.payouts",
+        audiences=("members",),
+        requires="payee",
+        title="Payouts",
+        keywords=("get paid", "stripe", "earnings", "bank", "direct deposit", "payout"),
+        summary="Get paid through Stripe, and see what you earned.",
+        url_name="hub_user_settings",
+        query={"tab": "payouts"},
+        target="account.payouts",
+        steps=(
+            "Open Settings from your profile menu and press Payouts. It shows when you teach, run orientations or have earnings.",
+            "Press Set up payouts and finish signing up on Stripe.",
+            "Your earnings lists what you earned.",
+        ),
+    ),
+    Guidance(
+        key="account.devices",
+        audiences=("members",),
+        title="Signed In Devices",
+        keywords=("face id", "fingerprint", "biometric", "phone", "revoke", "sign in"),
+        summary="Phones that sign you in with your face or fingerprint.",
+        url_name="hub_user_settings",
+        query={"tab": "account"},
+        target="account.devices",
+        steps=(
+            "Open Settings from your profile menu and press Account.",
+            "Signed In Devices lists each phone that can sign you in with your face or a fingerprint. Press Revoke to stop one.",
+        ),
+    ),
+    Guidance(
+        key="account.delete",
+        audiences=("members",),
+        title="Delete Your Account",
+        keywords=("delete account", "close account", "remove my data", "danger zone", "cancel account"),
+        summary="Remove your personal info from Past Lives for good.",
+        url_name="hub_user_settings",
+        query={"tab": "account"},
+        target="account.delete",
+        steps=(
+            "Open Settings from your profile menu and press Account.",
+            "Under Danger Zone, press Delete My Account and confirm. It does not cancel a paid subscription managed outside this site.",
         ),
     ),
 )
