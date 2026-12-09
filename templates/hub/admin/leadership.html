@@ -166,7 +166,6 @@ save of that line runs, and a line is never added twice.
       var timers = new WeakMap();
       var chain = Promise.resolve();
       var fresh = 0;
-      var dragRow = null;
 
       return {
         open: openTab,
@@ -180,10 +179,8 @@ save of that line runs, and a line is never added twice.
           root.addEventListener('input', function (e) { self.onInput(e.target); });
           root.addEventListener('change', function (e) { self.onChange(e.target); });
           root.addEventListener('click', function (e) { self.onClick(e); });
-          root.addEventListener('dragstart', function (e) { self.onDragStart(e); });
-          root.addEventListener('dragend', function () { self.onDragEnd(); });
-          root.addEventListener('dragover', function (e) { self.onDragOver(e); });
-          root.addEventListener('drop', function (e) { self.onDrop(e); });
+          // Drag from the grip (desktop; touch uses the arrows): static/js/pl_reorder.js.
+          window.plReorder.drag(root, '[data-listing-id]', function (list) { self.saveOrder(list); });
         },
 
         show(id) {
@@ -455,16 +452,8 @@ save of that line runs, and a line is never added twice.
           });
         },
         movePerson(button) {
-          var row = button.closest('[data-listing-id]');
-          var list = row.parentElement;
-          if (button.dataset.move === 'up') {
-            if (!row.previousElementSibling) return;
-            list.insertBefore(row, row.previousElementSibling);
-          } else {
-            if (!row.nextElementSibling) return;
-            list.insertBefore(row.nextElementSibling, row);
-          }
-          this.saveOrder(list);
+          var list = window.plReorder.move(button, '[data-listing-id]');
+          if (list) this.saveOrder(list);
         },
         saveOrder(list) {
           var self = this;
@@ -511,50 +500,6 @@ save of that line runs, and a line is never added twice.
           else if (target.matches('[data-remove-person]')) this.removePerson(target.closest('[data-listing-id]'));
           else if (target.matches('[data-move]')) this.movePerson(target);
           else this.moveTab(target);
-        },
-
-        // --- Drag from the grip (desktop; touch uses the arrows): the Slideshow reorder script ---
-        onDragStart(e) {
-          var grip = e.target.closest && e.target.closest('.pl-slide-grip');
-          if (!grip) return;
-          dragRow = grip.closest('[data-listing-id]');
-          dragRow.classList.add('pl-slide-card--dragging');
-          e.dataTransfer.effectAllowed = 'move';
-          e.dataTransfer.setData('application/x-leadership-reorder', '1');
-        },
-        onDragEnd() {
-          if (!dragRow) return;
-          dragRow.classList.remove('pl-slide-card--dragging');
-          Array.prototype.forEach.call(dragRow.parentElement.children, function (row) {
-            row.classList.remove('pl-slide-card--drag-over');
-          });
-          dragRow = null;
-        },
-        dropTarget(e) {
-          if (!dragRow) return null;
-          var row = e.target.closest && e.target.closest('[data-listing-id]');
-          if (!row || row === dragRow || row.parentElement !== dragRow.parentElement) return null;
-          return row;
-        },
-        onDragOver(e) {
-          var row = this.dropTarget(e);
-          if (!row) return;
-          e.preventDefault();
-          Array.prototype.forEach.call(row.parentElement.children, function (other) {
-            if (other !== row) other.classList.remove('pl-slide-card--drag-over');
-          });
-          row.classList.add('pl-slide-card--drag-over');
-        },
-        onDrop(e) {
-          var row = this.dropTarget(e);
-          if (!row) return;
-          e.preventDefault();
-          row.classList.remove('pl-slide-card--drag-over');
-          var list = row.parentElement;
-          var rows = Array.prototype.slice.call(list.children);
-          if (rows.indexOf(dragRow) < rows.indexOf(row)) list.insertBefore(dragRow, row.nextElementSibling);
-          else list.insertBefore(dragRow, row);
-          this.saveOrder(list);
         },
       };
     });

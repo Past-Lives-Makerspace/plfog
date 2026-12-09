@@ -4,6 +4,7 @@
 {% block title %}{{ guild.name }} Settings{% endblock %}
 {% block extra_head %}{{ block.super }}
 <link rel="stylesheet" href="{% static 'css/guild-settings.css' %}">
+<link rel="stylesheet" href="{% static 'css/guild-staff.css' %}">
 <link rel="stylesheet" href="{% static 'css/cubbies.css' %}">
 <link rel="stylesheet" href="{% static 'css/permission-setup.css' %}">
 {% endblock %}
@@ -772,45 +773,59 @@ confirm modal carries its own POST form, and template content can't nest a form.
       guild lead except class review: they can edit this page, manage classes, run orientations, and receive
       orientation requests. Class review requests go only to the guild lead and the staff switched on as
       Class Reviewer with the switch beside their name, and only the guild lead or an admin can change that switch. The guild lead itself
-      is set by an admin, and only an admin can add a Co-Lead.
+      is set by an admin, and only an admin can add a Co-Lead. The Guild Staff card on the guild page shows this
+      list in this order: drag anyone anywhere.
     </p>
 
-    {% if staff_by_member %}
-    <div style="display:flex; flex-direction:column; gap:0.5rem; margin-bottom:1.5rem;">
-      {% for member, memberships in staff_by_member %}
-      <div style="display:flex; align-items:center; justify-content:space-between; gap:0.75rem; flex-wrap:wrap; padding:0.5rem 0.75rem; background:rgba(255,255,255,0.02); border-radius:6px;">
-        <span>{{ member.staff_label }}</span>
-        {# Class Reviewer (#816): saves on change over HTMX, outside every autosave form; read only unless lead or admin. #}
-        <div class="pl-staff-reviewer" data-class-reviewer-row="{{ member.pk }}" data-autosave-ignore>
-          <span class="pl-staff-reviewer__label">Class Reviewer</span>
-          <span class="pl-help pl-help--right" tabindex="0" aria-label="What Class Reviewer means">
-            <span class="pl-help__icon" aria-hidden="true">?</span>
-            <span class="pl-help__bubble" role="tooltip">On: they get this guild's class review requests and can approve its classes. Only the guild lead or an admin can change it.</span>
-          </span>
-          <label class="pl-toggle pl-toggle--sm{% if not can_set_class_reviewers %} pl-toggle--disabled{% endif %}">
-            <input type="checkbox" name="on"
-                   aria-label="Class Reviewer: {{ member.staff_label }}"
-                   {% if member.pk in class_reviewer_ids %}checked{% endif %}
-                   {% if can_set_class_reviewers %}
-                   hx-post="{% url 'hub_guild_staff_class_reviewer' guild.pk member.pk %}"
-                   hx-trigger="change"
-                   hx-swap="none"
-                   hx-disabled-elt="this"
-                   hx-on::response-error="this.checked = !this.checked"
-                   hx-on::send-error="this.checked = !this.checked"
-                   {% else %}disabled{% endif %}>
-            <span class="pl-toggle__slider"></span>
-          </label>
-        </div>
-        <div class="pl-badge-group">
-          {% for sm in memberships %}
-          <span class="pl-staff-chip">
+    {% if staff_rows %}
+    {% comment %}
+    One row per staff title, in the guild's order (#1535). Each row is a Slideshow row like the
+    Leadership Directory editor's: the grip drags it anywhere in the list on desktop, the arrows move
+    it on touch, and either saves the whole order at once (static/js/guild_staff.js, through this
+    page's save pill). The Class Reviewer switch is the member's, so a member with two rows has two
+    switches that move together.
+    {% endcomment %}
+    <div class="pl-staff-list" data-staff-list data-order-url="{% url 'hub_guild_staff_order' guild.pk %}" data-autosave-ignore data-guidance-target="guild.staff-order">
+      {% for sm in staff_rows %}
+      <div class="hub-card pl-slideshow-row pl-slide-card pl-staff-row" data-staff-item="row:{{ sm.pk }}">
+        <div class="pl-slide-summary">
+          <span class="pl-slide-grip" draggable="true" aria-label="Drag to reorder">⠿</span>
+          <span class="hub-member-avatar" aria-hidden="true">{{ sm.member.greeting_name|make_list|first|upper }}</span>
+          <span class="pl-slide-summary__main pl-staff-row__main">
+            <span class="pl-slide-summary__title">{{ sm.member.staff_label }}</span>
             <span class="hub-badge">{{ sm.display_title }}</span>
+          </span>
+          <span class="pl-slide-summary__actions">
+            {# Class Reviewer (#816): saves on change over HTMX, outside every autosave form; read only unless lead or admin. #}
+            <span class="pl-staff-reviewer" data-class-reviewer-row="{{ sm.member_id }}" data-autosave-ignore>
+              <span class="pl-staff-reviewer__label">Class Reviewer</span>
+              <span class="pl-help pl-help--right" tabindex="0" aria-label="What Class Reviewer means">
+                <span class="pl-help__icon" aria-hidden="true">?</span>
+                <span class="pl-help__bubble" role="tooltip">On: they get this guild's class review requests and can approve its classes. Only the guild lead or an admin can change it.</span>
+              </span>
+              <label class="pl-toggle pl-toggle--sm{% if not can_set_class_reviewers %} pl-toggle--disabled{% endif %}">
+                <input type="checkbox" name="on"
+                       aria-label="Class Reviewer: {{ sm.member.staff_label }}"
+                       {% if sm.member_id in class_reviewer_ids %}checked{% endif %}
+                       {% if can_set_class_reviewers %}
+                       hx-post="{% url 'hub_guild_staff_class_reviewer' guild.pk sm.member_id %}"
+                       hx-trigger="change"
+                       hx-swap="none"
+                       hx-disabled-elt="this"
+                       hx-on::response-error="this.checked = !this.checked"
+                       hx-on::send-error="this.checked = !this.checked"
+                       {% else %}disabled{% endif %}>
+                <span class="pl-toggle__slider"></span>
+              </label>
+            </span>
+            <span class="pl-slide-move" role="group" aria-label="Reorder">
+              <button type="button" class="pl-slide-move__btn" data-move="up" aria-label="Move up">↑</button>
+              <button type="button" class="pl-slide-move__btn" data-move="down" aria-label="Move down">↓</button>
+            </span>
             <button type="button" class="hub-btn hub-btn--sm hub-btn--danger"
-                    aria-label="Remove {{ sm.display_title }} from {{ member.staff_label }}"
+                    aria-label="Remove {{ sm.display_title }} from {{ sm.member.staff_label }}"
                     @click="$dispatch('open-confirm', 'del-staff-{{ sm.pk }}')">Remove</button>
           </span>
-          {% endfor %}
         </div>
       </div>
       {% endfor %}
@@ -834,20 +849,18 @@ confirm modal carries its own POST form, and template content can't nest a form.
       {% endif %}
       <button type="submit" class="hub-btn hub-btn--sm hub-btn--primary">Add staff member</button>
       <p class="hub-text-muted" style="flex-basis:100%; margin:0.25rem 0 0; font-size:0.8125rem;">
-        Pick a preset role or write your own title.{% if can_set_class_reviewers %} To add someone only as a Class Reviewer, leave both blank and turn Class Reviewer on.{% endif %}
+        Pick a preset role or write your own title.{% if can_set_class_reviewers %} To add someone only as a Class Reviewer, leave both blank and turn Class Reviewer on.{% endif %} A new row lands at the end of the list.
       </p>
     </form>
   </div>
 </div>
 
 {# Confirm modals for staff removal #}
-{% for member, memberships in staff_by_member %}
-  {% for sm in memberships %}
-    {% url 'hub_guild_staff_remove' guild.pk sm.pk as staff_remove_url %}
-    {% with pks=sm.pk|stringformat:"s" %}
-      {% include "components/confirm_modal.html" with confirm_id="del-staff-"|add:pks confirm_action_url=staff_remove_url confirm_title="Remove staff member?" confirm_message="They'll lose guild-lead access to this guild. You can add them back anytime." %}
-    {% endwith %}
-  {% endfor %}
+{% for sm in staff_rows %}
+  {% url 'hub_guild_staff_remove' guild.pk sm.pk as staff_remove_url %}
+  {% with pks=sm.pk|stringformat:"s" %}
+    {% include "components/confirm_modal.html" with confirm_id="del-staff-"|add:pks confirm_action_url=staff_remove_url confirm_title="Remove staff member?" confirm_message="They'll lose guild-lead access to this guild. You can add them back anytime." %}
+  {% endwith %}
 {% endfor %}
 
 {# A boosted navigation held behind a save that failed: Leave resumes it, Stay drops it. #}

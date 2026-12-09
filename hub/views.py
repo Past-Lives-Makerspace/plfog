@@ -1508,7 +1508,7 @@ def _guild_edit_context(
                 instance=guild, prefix="mailing_list", queryset=guild.mailing_list_emails.select_related("user__member")
             )
         ),
-        "staff_by_member": guild.staff_by_member(),
+        "staff_rows": guild.staff_layout(),
         # The Staff tab's Class Reviewer switches (#816): who is on, and whether this viewer may flip them.
         "class_reviewer_ids": guild.class_reviewer_ids(),
         "can_set_class_reviewers": can_set_class_reviewers(request, guild),
@@ -2151,6 +2151,34 @@ def guild_staff_class_reviewer(request: HttpRequest, pk: int, member_pk: int) ->
     else:
         trigger_toast(response, f"{member.staff_label} no longer reviews {guild.name} classes.", "info")
     return response
+
+
+@login_required
+@require_POST
+def guild_staff_order(request: HttpRequest, pk: int) -> HttpResponse:
+    """Save the Guild Staff list's new order at once, from a drag or an arrow on the Staff tab (#1535).
+
+    The same gate as the Staff tab's other actions. A 204 when saved; a list that no longer names
+    every item of the guild exactly once is refused with a 409 and the stale list toast, and nothing
+    moves. Silent: no email, Discord post or activity line.
+    """
+    from hub.forms import GuildStaffOrderForm
+    from membership.models import GuildStaffOrderStaleError
+
+    guild = get_object_or_404(Guild, pk=pk)
+    forbidden = _require_can_edit_guild(request, guild)
+    if forbidden is not None:
+        return forbidden
+    form = GuildStaffOrderForm(request.POST)
+    try:
+        if not form.is_valid():
+            raise GuildStaffOrderStaleError(form.errors["order"][0])
+        guild.reorder_staff(form.cleaned_data["order"])
+    except GuildStaffOrderStaleError as exc:
+        response = HttpResponse(status=409)
+        trigger_toast(response, str(exc), "error")
+        return response
+    return HttpResponse(status=204)
 
 
 def _flash_hidden_times(request: HttpRequest, guild: Guild, previous: Member | None, new_lead: Member | None) -> None:

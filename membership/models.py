@@ -2003,7 +2003,7 @@ class Member(models.Model):
 
         Two queries. ``reviews_classes`` is true for the lead and for staff with Class Reviewer on
         any row, matching :meth:`Guild.reviews_classes`; staff titles read in
-        :meth:`Guild.staff_by_member` order.
+        :meth:`Guild._staff_title_sort_key` order.
         """
         guilds: dict[int, Guild] = {guild.pk: guild for guild in Guild.objects.filter(guild_lead=self)}
         led = set(guilds)
@@ -3688,39 +3688,92 @@ class Guild(HeroCropMixin, models.Model):
     def _staff_title_sort_key(staff: GuildStaffMembership) -> tuple[int, str]:
         """Order a staff row's title: presets first (role-declaration order), then custom titles alphabetically.
 
-        The one definition of a title's rank. :meth:`staff_by_member` orders a person's badges by it, so
-        they read the same way the :meth:`staff_by_role` headings do, and ranks the person by their highest
-        title with it (#1527).
+        The one definition of a title's rank. :meth:`_staff_default_order` orders a person's rows by it,
+        so they read the same way the :meth:`staff_by_role` headings do, and ranks the person by their
+        highest title with it (#1527).
         """
         role_order = {role.value: index for index, role in enumerate(GuildStaffMembership.Role)}
         if staff.role:
             return (role_order[staff.role], "")
         return (len(role_order), staff.custom_title.lower())
 
-    def staff_by_member(self) -> list[tuple[Member, list[GuildStaffMembership]]]:
-        """Each staff member once, with all their staff-title rows, for badge display.
+    @classmethod
+    def _staff_default_order(cls, rows: Iterable[GuildStaffMembership]) -> list[GuildStaffMembership]:
+        """``rows`` in #1529's order, the order a guild that never arranged its staff reads in.
 
-        Members read in role order (#1527): Co-Leads, Secretaries, Treasurers, Orientors, then custom titles
-        alphabetically, each person placed by their highest title through :meth:`_staff_title_sort_key`, and
-        two people of the same rank by legal name, case insensitive. Within a member, rows are ordered
-        presets-first (role-declaration order) then custom titles alphabetically. The guild lead is pinned by
-        the templates that read this, not here. Built from a single ``select_related`` query, so iterating
-        the result hits no extra queries.
+        People in role order (Co-Leads, Secretaries, Treasurers, Orientors, then custom titles
+        alphabetically), each placed by their highest title through :meth:`_staff_title_sort_key`, two
+        people of the same rank by legal name, case insensitive; each person's own rows together, in title
+        order. The tie break of :meth:`staff_layout`, and what migration 0310 wrote as every row's
+        ``position``.
         """
-        members: dict[int, Member] = {}
         rows_by_member: dict[int, list[GuildStaffMembership]] = {}
-        for staff in self.staff_memberships.select_related("member"):
-            members[staff.member_id] = staff.member
-            rows_by_member.setdefault(staff.member_id, []).append(staff)
-        for rows in rows_by_member.values():
-            rows.sort(key=self._staff_title_sort_key)
+        for row in rows:
+            rows_by_member.setdefault(row.member_id, []).append(row)
+        for member_rows in rows_by_member.values():
+            member_rows.sort(key=cls._staff_title_sort_key)
 
         def rank(member_id: int) -> tuple[tuple[int, str], str]:
             # Rows are sorted, so the first one carries the member's highest title.
-            first_title = self._staff_title_sort_key(rows_by_member[member_id][0])
-            return (first_title, (members[member_id].full_legal_name or "").lower())
+            first = rows_by_member[member_id][0]
+            return (cls._staff_title_sort_key(first), (first.member.full_legal_name or "").lower())
 
-        return [(members[member_id], rows_by_member[member_id]) for member_id in sorted(rows_by_member, key=rank)]
+        return [row for member_id in sorted(rows_by_member, key=rank) for row in rows_by_member[member_id]]
+
+    def staff_by_member(self) -> list[tuple[Member, list[GuildStaffMembership]]]:
+        """Each staff member once, with all their staff-title rows, in #1529's order: the ``/info`` Staff lines.
+
+        People and their rows as :meth:`_staff_default_order` puts them, grouped by person. The guild page
+        and Guild Settings read :meth:`staff_layout` instead, the order the guild arranged (#1535). One
+        query, members loaded with their rows.
+        """
+        grouped: dict[int, tuple[Member, list[GuildStaffMembership]]] = {}
+        for row in self._staff_default_order(self.staff_memberships.select_related("member")):
+            grouped.setdefault(row.member_id, (row.member, []))[1].append(row)
+        return list(grouped.values())
+
+    def staff_layout(self) -> list[GuildStaffMembership]:
+        """The Guild Staff card's list as the guild arranged it (#1535): one row per staff title.
+
+        Ordered by ``position``, which Guild Settings > Staff sets by drag or arrow
+        (:meth:`reorder_staff`); rows on the same position (a guild whose staff never moved since
+        migration 0310, or rows written outside :meth:`GuildStaffMembership.save`) fall back to
+        :meth:`_staff_default_order`. A member holding two titles is two rows, each where it was
+        placed. The guild lead is pinned first by whoever reads this, not here. One query, members
+        loaded with their rows.
+        """
+        rows = list(self.staff_memberships.select_related("member"))
+        default = {row.pk: index for index, row in enumerate(self._staff_default_order(rows))}
+        return sorted(rows, key=lambda row: (row.position, default[row.pk]))
+
+    def staff_order_tokens(self) -> list[str]:
+        """Every item of :meth:`staff_layout` as the token the reorder route takes, ``row:<pk>``."""
+        return [f"row:{row.pk}" for row in self.staff_layout()]
+
+    def reorder_staff(self, order: Sequence[str]) -> None:
+        """Put this guild's staff rows at their index in ``order``, a list of ``row:<pk>`` tokens (#1535).
+
+        ``order`` must name every staff row of this guild exactly once, as
+        :meth:`LeadershipTab.reorder_listings` asks of its cards, so two people editing at once can
+        never leave two rows on one place: a row added or removed since the page loaded refuses the
+        whole save and nothing moves. Only rows whose place changed are written, in one
+        ``bulk_update`` inside a transaction. Nothing is announced, logged or sent.
+
+        Raises:
+            GuildStaffOrderStaleError: ``order`` leaves a row out, names one twice, or names one
+                that is not this guild's.
+        """
+        with transaction.atomic():
+            rows = {f"row:{row.pk}": row for row in self.staff_memberships.select_for_update().order_by("pk")}
+            if len(order) != len(set(order)) or set(order) != set(rows):
+                raise GuildStaffOrderStaleError(STAFF_ORDER_STALE)
+            moved = []
+            for index, token in enumerate(order):
+                row = rows[token]
+                if row.position != index:
+                    row.position = index
+                    moved.append(row)
+            GuildStaffMembership.objects.bulk_update(moved, ["position"])
 
     def assign_lead(self, member: Member, *, changed_by: User) -> list[str]:
         """Set ``member`` as this guild's lead (``Guild.guild_lead``), replacing any current lead.
@@ -4288,6 +4341,14 @@ class RetiredGuildOfficer(models.Model):
         return f"Retired Guild Officer: {self.member}"
 
 
+#: The refusal of a staff order that no longer matches the guild (#1535), the house wording of a stale reorder.
+STAFF_ORDER_STALE = "The list changed since this page loaded. Reload it and try again."
+
+
+class GuildStaffOrderStaleError(ValueError):
+    """A Guild Staff reorder that does not name every row of the guild exactly once: the page is out of date."""
+
+
 class GuildStaffMembership(models.Model):
     """A member's leadership role on a guild, beyond the single ``Guild.guild_lead`` FK.
 
@@ -4347,6 +4408,13 @@ class GuildStaffMembership(models.Model):
         ),
     )
     created_at = models.DateTimeField(auto_now_add=True, help_text="When this role was assigned.")
+    position = models.PositiveIntegerField(
+        default=0,
+        help_text=(
+            "Where this row sits on the guild page's Guild Staff card, set by drag or arrow on Guild Settings > "
+            "Staff (#1535). A new row lands last."
+        ),
+    )
 
     class Meta:
         ordering = ["role", "member__full_legal_name"]
@@ -4378,6 +4446,18 @@ class GuildStaffMembership(models.Model):
         return self.custom_title or self.get_role_display()
 
     CLASS_REVIEWER_TITLE: ClassVar[str] = "Class Reviewer"
+
+    def save(self, *args: Any, **kwargs: Any) -> None:
+        """A new row lands last on its guild's Guild Staff card (#1535), whichever path adds it."""
+        if self._state.adding and not self.position:
+            self.position = self.next_position(self.guild_id)
+        super().save(*args, **kwargs)
+
+    @classmethod
+    def next_position(cls, guild_id: int) -> int:
+        """The place after the last item of the guild's Guild Staff list, 0 when it has none."""
+        last = cls.objects.filter(guild_id=guild_id).aggregate(last=Max("position"))["last"]
+        return 0 if last is None else last + 1
 
     @classmethod
     def title_problem(
@@ -19278,7 +19358,7 @@ class EquipmentQuerySet(models.QuerySet["Equipment"]):
 
         The list the equipment page's Staff card and each reservation card's Staff line read.
         Ordered by legal name, case insensitive, on purpose; the guild page's Guild Staff card
-        (:meth:`Guild.staff_by_member`) orders by role since #1527. No hidden member filter, matching
+        (:meth:`Guild.staff_layout`) is in the order the guild arranged since #1535. No hidden member filter, matching
         that card.
         """
         roster = EquipmentStaffMembership.objects.select_related("member").order_by(

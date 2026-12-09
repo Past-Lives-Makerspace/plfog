@@ -72,6 +72,7 @@ from membership.permission_setup import spec_for
 from membership.space_open import SpaceUse
 from membership.models import (
     ANNOUNCEMENT_IMAGE_EXTENSIONS,
+    STAFF_ORDER_STALE,
     ANNOUNCEMENT_IMAGE_INVALID,
     AdminCapability,
     CommunityEvent,
@@ -5238,6 +5239,27 @@ class GuildLeadForm(forms.Form):
         super().__init__(*args, **kwargs)
         if member_queryset is not None:
             cast(forms.ModelChoiceField, self.fields["member"]).queryset = member_queryset
+
+
+#: One item of the Guild Staff list as the reorder route names it: a staff row (#1535).
+_STAFF_ORDER_TOKEN = re.compile(r"^row:\d+$")
+
+
+class GuildStaffOrderForm(forms.Form):
+    """The new order of a guild's Guild Staff list (#1535), every item as a token in a comma separated list.
+
+    Only the shape is checked here; :meth:`Guild.reorder_staff` checks the list names every item of
+    the guild exactly once. Either refusal reads as the same stale list sentence, since both mean
+    the page no longer matches the guild.
+    """
+
+    order = forms.CharField(error_messages={"required": STAFF_ORDER_STALE})
+
+    def clean_order(self) -> list[str]:
+        tokens = self.cleaned_data["order"].split(",")
+        if not all(_STAFF_ORDER_TOKEN.match(token) for token in tokens):
+            raise forms.ValidationError(STAFF_ORDER_STALE)
+        return tokens
 
 
 class GuildStaffAddForm(forms.Form):

@@ -183,6 +183,7 @@ urlpatterns = [
     ),
     path("guilds/<int:pk>/lead/set/", views.guild_lead_set, name="hub_guild_lead_set"),
     path("guilds/<int:pk>/staff/add/", views.guild_staff_add, name="hub_guild_staff_add"),
+    path("guilds/<int:pk>/staff/order/", views.guild_staff_order, name="hub_guild_staff_order"),
     path(
         "guilds/<int:pk>/staff/<int:staff_pk>/remove/",
         views.guild_staff_remove,
