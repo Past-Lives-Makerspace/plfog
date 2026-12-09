@@ -26,6 +26,7 @@ from stripe.params import (
     PaymentIntentRetrieveParams,
     RefundCreateParams,
     SubscriptionCancelParams,
+    SubscriptionListParams,
     SubscriptionUpdateParams,
 )
 from stripe.params.billing_portal import ConfigurationCreateParams
@@ -872,13 +873,17 @@ def _subscription_dict(subscription: stripe.Subscription) -> dict[str, Any]:
 
     'id', 'status', 'customer', 'metadata', 'cancel_at_period_end', 'cancel_at' (unix or None),
     'default_payment_method' ("" when the customer's default pays), 'latest_invoice', and from its
-    one item 'item_id', 'product_id', 'unit_amount' and 'current_period_end' (the period end lives
-    on the item since API 2025-03-31).
+    first item 'item_id', 'product_id', 'unit_amount' and 'current_period_end' (the period end lives
+    on the item since API 2025-03-31). Link Existing Subscription (#1533) also reads 'item_count'
+    (2 stands for "more than one"), 'quantity', 'currency', 'interval' and 'interval_count', each
+    None when Stripe left it out, to refuse a subscription that is not one monthly cubby in dollars.
     """
     data = subscription.to_dict()
-    item = data["items"]["data"][0]
+    items = data["items"]
+    item = items["data"][0]
     price = item["price"]
     product = price["product"]
+    recurring = price.get("recurring") or {}
     return {
         "id": data["id"],
         "status": data["status"],
@@ -892,7 +897,40 @@ def _subscription_dict(subscription: stripe.Subscription) -> dict[str, Any]:
         "product_id": product if isinstance(product, str) else product["id"],
         "unit_amount": price["unit_amount"],
         "current_period_end": item["current_period_end"],
+        "item_count": 2 if len(items["data"]) > 1 or items.get("has_more") else 1,
+        "quantity": item.get("quantity"),
+        "currency": price.get("currency"),
+        "interval": recurring.get("interval"),
+        "interval_count": recurring.get("interval_count"),
     }
+
+
+#: Subscription statuses that still bill or may again: what Link Existing Subscription lists (#1533).
+LIVE_SUBSCRIPTION_STATUSES = frozenset({"active", "trialing", "past_due", "unpaid", "paused"})
+
+
+def list_live_subscriptions(*, account: Account) -> list[dict[str, Any]]:
+    """Every live subscription on a guild's own account (#1533), newest first. Reads only.
+
+    Each is :func:`_subscription_dict` plus the customer's 'customer_name' and 'customer_email'
+    ("" when Stripe has none, or the customer was deleted). Link Existing Subscription lists these;
+    nothing here creates, changes or cancels anything on the account. Stripe errors propagate.
+    """
+    params: SubscriptionListParams = {"status": "all", "limit": 100, "expand": ["data.customer"]}
+    live = []
+    for subscription in account.client().v1.subscriptions.list(params=params).auto_paging_iter():
+        if subscription.status not in LIVE_SUBSCRIPTION_STATUSES:
+            continue
+        customer = subscription.customer
+        deleted = isinstance(customer, str) or bool(getattr(customer, "deleted", False))
+        live.append(
+            {
+                **_subscription_dict(subscription),
+                "customer_name": "" if deleted else (getattr(customer, "name", None) or ""),
+                "customer_email": "" if deleted else (getattr(customer, "email", None) or ""),
+            }
+        )
+    return live
 
 
 def retrieve_subscription(*, subscription_id: str, account: Account | None = None) -> dict[str, Any]:

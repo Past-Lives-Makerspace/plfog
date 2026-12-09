@@ -539,3 +539,36 @@ a.pl-cubby, a.pl-cubby-slot { text-decoration: none; }
 .pl-cubby-rtable tr[id], .pl-cubby-rcard[id] { scroll-margin-top: calc(var(--topbar-height) + 1rem); }
 .pl-cubby-rtable tr:target td { background: var(--pl-cubby-glow); }
 .pl-cubby-rcard:target { border-color: var(--color-tuscan-yellow); }
+
+/* ---- Link Existing Subscription (#1533, mockups/1533-link-subscription.html) ----
+   The open cubby panel's "Already Paying on Stripe?" block, and its own page: the card header (count,
+   chips, search), the house .pl-members-table with an Actions column, stacked into cards on a phone
+   with the "..." pinned top right, and the Link modal's facts. */
+.pl-cubby-link-cta { margin-top: 1.5rem; padding: 1rem 1.25rem; border: 1px solid var(--hub-border); border-radius: 10px; }
+.pl-cubby-link-cta__title { font-size: 1rem; font-weight: 700; color: var(--hub-text); }
+.pl-cubby-link-cta__text { margin-top: 0.5rem; margin-bottom: 1rem; font-size: 0.875rem; line-height: 1.55; color: var(--hub-text-muted); }
+.pl-cubby-link-cta .pl-btn .pl-cubby-ico { width: 16px; height: 16px; margin-right: 0.4rem; }
+.pl-cubby-subs { margin-top: 1.5rem; padding: 1.25rem; }
+.pl-cubby-subs__header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem 1.5rem; margin-bottom: 1rem; }
+.pl-cubby-subs__count { color: var(--hub-text); font-weight: 600; }
+.pl-cubby-subs__filters { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
+.pl-cubby-subs__search { width: 16rem; }
+.pl-cubby-subs__search input { min-height: 36px; }
+.pl-cubby-subs__empty { margin-top: 0.75rem; color: var(--hub-text-muted); }
+.pl-cubby-subs-table small { display: block; margin-top: 0.15rem; font-size: 0.8125rem; color: var(--hub-text-muted); }
+.pl-cubby-subs-table td .hub-pill { margin-right: 0.35rem; }
+.pl-cubby-subs-table__actions { width: 4.5rem; text-align: right; }
+[data-theme="light"] .pl-cubby-subs-table .hub-pill--ok { color: #1f7a52; }
+[data-theme="light"] .pl-cubby-subs-table .hub-pill--warn { color: #8a5a00; }
+.pl-cubby-subs--error { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem; color: var(--hub-text); }
+.pl-cubby-link-facts { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr); gap: 0.75rem; margin-bottom: 1.25rem; padding: 0.875rem 1rem; border-radius: 8px; background: var(--hub-elevated); }
+.pl-cubby-link-facts dt { font-size: 0.75rem; font-weight: 500; letter-spacing: 0.04em; text-transform: uppercase; color: var(--hub-text-muted); }
+.pl-cubby-link-facts dd { margin-top: 0.2rem; color: var(--hub-text); overflow-wrap: anywhere; }
+.pl-cubby-link-facts dd small { display: block; font-size: 0.8125rem; color: var(--hub-text-muted); }
+@media (max-width: 768px) {
+  .pl-cubby-subs { padding: 1rem; }
+  .pl-cubby-subs__search { width: 100%; }
+  .pl-cubby-subs-table tr { position: relative; }
+  .pl-cubby-subs-table td.pl-cubby-subs-table__actions { position: absolute; top: 0.25rem; right: 0.25rem; width: auto; padding: 0; }
+  .pl-cubby-link-facts { grid-template-columns: 1fr; }
+}

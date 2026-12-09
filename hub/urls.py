@@ -81,6 +81,8 @@ urlpatterns = [
         name="hub_guild_cubby_assign",
     ),
     path("cubbies/rentals/<int:rental_pk>/end/", cubby_staff_views.hub_cubby_rental_end, name="hub_cubby_rental_end"),
+    # --- Link Existing Subscription (#1533): an open cubby's page of the guild account's live subscriptions ---
+    path("cubbies/<int:cubby_pk>/link/", cubby_staff_views.hub_cubby_link, name="hub_cubby_link"),
     # --- The cubby waitlist (#980): join and leave from the Cubbies tab, staff Remove from Rentals ---
     path(
         "guilds/<int:pk>/cubbies/waitlist/join/",

@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from typing import TYPE_CHECKING
 
 from django.core.exceptions import ValidationError
@@ -668,10 +668,146 @@ class RentalRow:
         cubby = rental.cubby
         first = self.name.split()[0] if self.name.split() else self.name
         sentence = f"{cubby.label} on the {cubby.unit.name} opens right away"
-        sentence += "." if rental.is_assigned else f" and {first} stops being charged. Nothing is refunded."
+        if rental.is_assigned:
+            sentence += "."
+        elif rental.on_guild_account:
+            # A linked or guild account rental (#1533): End cancels the subscription on the guild's own account.
+            sentence += (
+                f" and {first}'s subscription on the {cubby.unit.guild.name}'s Stripe account is cancelled."
+                " Nothing is refunded."
+            )
+        else:
+            sentence += f" and {first} stops being charged. Nothing is refunded."
         if rental.is_cancelling:
             sentence += f" {first} was already cancelling on {_short_day(rental.current_period_end)}."
         return f"{sentence} We'll email {first} your reason, so check the shelf is clear first."
+
+
+# ── Link Existing Subscription (#1533) ──────────────────────────────────────
+
+#: The Link page's chips, by ``?show=``: Not Linked first, the default.
+LINK_FILTERS: tuple[tuple[str, str], ...] = (("unlinked", "Not Linked"), ("linked", "Linked"), ("all", "All"))
+
+
+@dataclass(frozen=True)
+class LinkRow:
+    """One live subscription on a guild's own Stripe account, as Link Existing Subscription lists it (#1533).
+
+    ``state`` is ``linked`` (a rental holds it), ``blocked`` (:func:`membership.cubby_rentals.link_problem`
+    refuses it), ``matched`` (one member has its customer's email, the default) or ``no_member``.
+    The table row and the phone card read the same words.
+    """
+
+    subscription_id: str
+    name: str
+    email: str
+    amount: str
+    amount_note: str
+    next_main: str
+    next_note: str
+    state: str
+    member_note: str
+    member: Member | None = None
+    linked: CubbyRental | None = None
+
+    @property
+    def is_linkable(self) -> bool:
+        return self.state in ("matched", "no_member")
+
+    @property
+    def state_label(self) -> str:
+        return {"linked": "Linked", "blocked": "Can't link", "matched": "Matched", "no_member": "No member"}[self.state]
+
+    @property
+    def state_tone(self) -> str:
+        """The ``hub-pill--`` tone of its Member cell pill."""
+        return {"linked": "neutral", "blocked": "danger", "matched": "ok", "no_member": "warn"}[self.state]
+
+    @classmethod
+    def build_all(cls, subscriptions: list[dict], *, cubby: Cubby) -> list[LinkRow]:
+        """Rows for ``subscriptions`` (:func:`billing.stripe_utils.list_live_subscriptions`), by customer name.
+
+        Three queries whatever the count: the rentals holding these ids, and the email match.
+        """
+        from membership.cubby_rentals import link_problem, members_by_email
+
+        ids = [snapshot["id"] for snapshot in subscriptions]
+        linked: dict[str, CubbyRental] = {
+            str(rental.stripe_subscription_id): rental
+            for rental in CubbyRental.objects.filter(stripe_subscription_id__in=ids).select_related("cubby", "member")
+        }
+        matches = members_by_email([snapshot["customer_email"] for snapshot in subscriptions])
+        rows = [cls._build(snapshot, cubby, linked, matches, link_problem(snapshot)) for snapshot in subscriptions]
+        return sorted(rows, key=lambda row: (row.name.casefold(), row.subscription_id))
+
+    @classmethod
+    def _build(
+        cls,
+        snapshot: dict,
+        cubby: Cubby,
+        linked: dict[str, CubbyRental],
+        matches: dict[str, Member],
+        problem: str,
+    ) -> LinkRow:
+        email = snapshot["customer_email"]
+        name = snapshot["customer_name"] or email or "No name on Stripe"
+        amount_cents = snapshot["unit_amount"] or 0
+        interval = snapshot["interval"] or "month"
+        amount = f"{cubby_dollars(amount_cents)} a {interval}"
+        amount_note = ""
+        if snapshot["item_count"] != 1:
+            amount_note = "More than one item"
+        elif snapshot["quantity"] not in (None, 1):
+            amount_note = f"Quantity {snapshot['quantity']}"
+        next_main = _short_day(datetime.fromtimestamp(snapshot["current_period_end"], tz=UTC))
+        next_note = {
+            "past_due": "Last charge declined, retrying",
+            "unpaid": "Card declined, no more retries",
+            "paused": "Paused",
+            "trialing": "Trial",
+        }.get(snapshot["status"], "")
+        if snapshot["cancel_at_period_end"] or snapshot["cancel_at"]:
+            next_note = "Cancelling: ends then"
+        rental = linked.get(snapshot["id"])
+        member = None
+        if rental is not None:
+            state = "linked"
+            member_note = f"to {rental.cubby.label}, {rental.member.staff_label}"
+        elif problem:
+            state, member_note = "blocked", problem
+        else:
+            member = matches.get(email.strip().lower()) if email else None
+            if member is not None:
+                state, member_note = "matched", "by email"
+            else:
+                state, member_note = "no_member", "No single member has this email. Pick who rents it when you link."
+            if amount_cents < cubby.floor:
+                amount_note = f"Under the {cubby_dollars(cubby.floor)} minimum, kept as is"
+        return cls(
+            subscription_id=snapshot["id"],
+            name=name,
+            email=email,
+            amount=amount,
+            amount_note=amount_note,
+            next_main=next_main,
+            next_note=next_note,
+            state=state,
+            member_note=member_note,
+            member=member,
+            linked=rental,
+        )
+
+
+def link_rows_shown(rows: list[LinkRow], show: str, query: str) -> list[LinkRow]:
+    """``rows`` under the chip ``show`` (Not Linked, Linked or All) and a name or email search."""
+    if show == "linked":
+        rows = [row for row in rows if row.state == "linked"]
+    elif show != "all":
+        rows = [row for row in rows if row.state != "linked"]
+    needle = " ".join(query.split()).casefold()
+    if needle:
+        rows = [row for row in rows if needle in row.name.casefold() or needle in row.email.casefold()]
+    return rows
 
 
 # ── The staff Waitlist (#980) ────────────────────────────────────────────────

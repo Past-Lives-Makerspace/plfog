@@ -385,7 +385,10 @@ def _cubby_page(
                 return redirect(_layout_url(guild, f"cubby-unit-{unit.pk}"))
     else:
         form = CubbyForm(instance=instance, unit=unit, initial=initial)
-    panel = {"form": form, "unit": unit, "cubby": cubby}
+    panel = {"form": form, "unit": unit, "cubby": cubby, "link_url": ""}
+    if cubby is not None and cubby.state == Cubby.State.OPEN and guild.linked_stripe_account() is not None:
+        # Link Existing Subscription (#1533): only an open cubby, only once the guild's own account is linked.
+        panel["link_url"] = reverse("hub_cubby_link", args=[cubby.pk])
     return _render_layout(request, guild, panel=panel)
 
 

@@ -1,0 +1,81 @@
+{% extends "hub/base.html" %}
+{% load static %}
+{% block title %}Link a Subscription to {{ cubby.label }} · {{ guild.name }}{% endblock %}
+{% block extra_head %}
+<link rel="stylesheet" href="{% static 'css/cubbies.css' %}">
+{% endblock %}
+{% block content %}
+{% comment %}
+Link Existing Subscription (#1533, mockups/1533-link-subscription.html views list, list-linked, list-error,
+link and link-nomatch): an open cubby's own page listing the live subscriptions on its guild's own Stripe
+account. The card header carries the count, the Not Linked / Linked / All chips and the search; then the
+house .pl-members-table with an Actions "..." column (Link to the cubby), stacked into cards on a phone.
+Link to reloads with ?link=<id>, which opens the Link modal on that row; a refused Link renders the
+page again with the modal open. Context: cubby, guild, rows (LinkRow list, None when Stripe did not
+answer), total, filters, show, query, link_form, link_row.
+{% endcomment %}
+{% include "hub/cubbies/_icons.html" %}
+<a href="{% url 'hub_cubby_edit' cubby.pk %}" class="pl-cubby-back" data-cubby-back><svg class="pl-cubby-ico" aria-hidden="true"><use href="#i-chev-left"/></svg>Cubby {{ cubby.label }}</a>
+<div class="pl-cubby-manage-head">
+  <div>
+    <h1 class="hub-page-title">Link a Subscription to {{ cubby.label }}</h1>
+    <p class="pl-cubby-manage-head__lead">Live cubby subscriptions on the {{ guild.name }}'s Stripe account. Pick the one that pays for {{ cubby.label }} and who rents it. Linking reads from Stripe only: the subscription, its card and its charges stay exactly as they are, and nobody gets an email.</p>
+  </div>
+</div>
+
+{% if rows is None %}
+<section class="hub-card pl-cubby-subs pl-cubby-subs--error" role="alert" data-cubby-link-error>
+  <p><strong>Stripe didn't answer.</strong> We couldn't read the {{ guild.name }}'s subscriptions just now, and nothing was changed. Try again in a minute.</p>
+  <a href="{% url 'hub_cubby_link' cubby.pk %}" class="pl-btn pl-btn--secondary pl-btn--sm">Try Again</a>
+</section>
+{% else %}
+<section class="hub-card pl-cubby-subs" aria-label="Subscriptions" x-data data-cubby-link-list>
+  <div class="pl-cubby-subs__header">
+    <p class="pl-cubby-subs__count" data-cubby-link-count>{{ total }} live subscription{{ total|pluralize }}{% for key, label, count in filters %}{% if key == "unlinked" %}, {{ count }} not linked yet{% endif %}{% endfor %}</p>
+    <div class="pl-cubby-subs__filters">
+      <nav class="pl-equip-chips" aria-label="Show">
+        {% for key, label, count in filters %}
+        <a href="{% querystring show=key link=None %}" class="pl-equip-chip{% if key == show %} pl-equip-chip--active{% endif %}"{% if key == show %} aria-current="true"{% endif %} data-cubby-link-filter="{{ key }}">{{ label }} ({{ count }})</a>
+        {% endfor %}
+      </nav>
+      <form method="get" class="hub-form-group pl-cubby-subs__search" role="search">
+        <input type="hidden" name="show" value="{{ show }}">
+        <input type="search" name="q" value="{{ query }}" aria-label="Search by name or email" placeholder="Search name or email" data-cubby-link-search>
+      </form>
+    </div>
+  </div>
+
+  {% if rows %}
+  <table class="pl-members-table pl-cubby-subs-table" data-cubby-link-table>
+    <thead>
+      <tr>
+        <th scope="col">Customer</th>
+        <th scope="col">Amount</th>
+        <th scope="col">Next Charge</th>
+        <th scope="col">Member</th>
+        <th scope="col" class="pl-cubby-subs-table__actions">Actions</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in rows %}
+      <tr data-cubby-link-row="{{ row.subscription_id }}" data-cubby-link-state="{{ row.state }}">
+        <td data-label="Customer">{{ row.name }}{% if row.email and row.email != row.name %}<small>{{ row.email }}</small>{% endif %}</td>
+        <td data-label="Amount">{{ row.amount }}{% if row.amount_note %}<small>{{ row.amount_note }}</small>{% endif %}</td>
+        <td data-label="Next Charge">{{ row.next_main }}{% if row.next_note %}<small>{{ row.next_note }}</small>{% endif %}</td>
+        <td data-label="Member"><span class="hub-pill hub-pill--{{ row.state_tone }}">{{ row.state_label }}</span>{% if row.state == "matched" %} {{ row.member.staff_label }}{% endif %}<small>{{ row.member_note }}</small></td>
+        <td class="pl-cubby-subs-table__actions">{% if row.is_linkable %}{% with menu_label="Actions for "|add:row.name|add:"'s subscription" %}{% include "components/row_actions.html" with menu_include="hub/cubbies/_link_menu.html" %}{% endwith %}{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="pl-cubby-subs__empty" data-cubby-link-empty>{% if query %}No subscription matches "{{ query }}".{% elif show == "linked" %}No subscription is linked yet.{% elif total %}Every live subscription is linked.{% else %}The {{ guild.name }}'s Stripe account has no live subscriptions.{% endif %}</p>
+  {% endif %}
+</section>
+{% endif %}
+
+{% if link_form %}
+{% include "components/modal.html" with modal_id="cubby-link" modal_title="Link This Subscription to "|add:cubby.label|add:"?" modal_size="md" modal_class="pl-cubby-sheet" modal_body_include="hub/cubbies/_link_form.html" %}
+<div x-data x-init="$nextTick(() => $dispatch('open-modal', 'cubby-link'))"></div>
+{% endif %}
+{% endblock %}

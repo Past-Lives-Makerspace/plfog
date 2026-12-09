@@ -36,7 +36,15 @@ def _subscription(**overrides: Any) -> stripe.Subscription:
                     "id": "si_cub",
                     "object": "subscription_item",
                     "current_period_end": 1795000000,
-                    "price": {"id": "price_cub", "object": "price", "product": "prod_cub", "unit_amount": 2200},
+                    "quantity": 1,
+                    "price": {
+                        "id": "price_cub",
+                        "object": "price",
+                        "product": "prod_cub",
+                        "unit_amount": 2200,
+                        "currency": "usd",
+                        "recurring": {"interval": "month", "interval_count": 1},
+                    },
                 }
             ],
         },
@@ -120,8 +128,34 @@ def describe_retrieve_subscription():
             "product_id": "prod_cub",
             "unit_amount": 2200,
             "current_period_end": 1795000000,
+            "item_count": 1,
+            "quantity": 1,
+            "currency": "usd",
+            "interval": "month",
+            "interval_count": 1,
         }
         client.v1.subscriptions.retrieve.assert_called_once_with("sub_cub")
+
+    def it_counts_more_than_one_item_and_reads_none_where_stripe_left_a_fact_out(client):
+        item = _subscription().to_dict()["items"]["data"][0]
+        sub = _subscription(items={"object": "list", "data": [item, {**item, "id": "si_two"}]})
+        client.v1.subscriptions.retrieve.return_value = sub
+        assert stripe_utils.retrieve_subscription(subscription_id="sub_cub")["item_count"] == 2
+        more = _subscription()
+        more["items"]["has_more"] = True
+        bare = _subscription()
+        del bare["items"]["data"][0]["quantity"]
+        del bare["items"]["data"][0]["price"]["currency"]
+        del bare["items"]["data"][0]["price"]["recurring"]
+        client.v1.subscriptions.retrieve.side_effect = [more, bare]
+        assert stripe_utils.retrieve_subscription(subscription_id="sub_cub")["item_count"] == 2
+        result = stripe_utils.retrieve_subscription(subscription_id="sub_cub")
+        assert (result["item_count"], result["quantity"], result["currency"], result["interval"]) == (
+            1,
+            None,
+            None,
+            None,
+        )
 
     def it_reads_expanded_objects_and_empty_ones(client):
         sub = _subscription(
@@ -135,6 +169,44 @@ def describe_retrieve_subscription():
         result = stripe_utils.retrieve_subscription(subscription_id="sub_cub")
         assert (result["customer"], result["default_payment_method"], result["latest_invoice"]) == ("cus_x", "", "in_x")
         assert (result["product_id"], result["metadata"]) == ("prod_x", {})
+
+
+def describe_list_live_subscriptions():
+    """Link Existing Subscription's read of a guild's own account (#1533): it lists and changes nothing."""
+
+    def _page(*subscriptions: stripe.Subscription) -> MagicMock:
+        page = MagicMock()
+        page.auto_paging_iter.return_value = iter(subscriptions)
+        return page
+
+    @patch("billing.stripe_utils.stripe.StripeClient")
+    def it_lists_the_live_ones_with_their_customer_and_writes_nothing(mock_client_cls):
+        client = mock_client_cls.return_value
+        customer = {"id": "cus_cub", "object": "customer", "name": "Ilse Thornbury", "email": "ilse@example.com"}
+        client.v1.subscriptions.list.return_value = _page(
+            _subscription(customer=customer, metadata=None),
+            _subscription(id="sub_gone", status="canceled", customer=customer),
+            _subscription(
+                id="sub_paused", status="paused", customer={"id": "cus_d", "object": "customer", "deleted": True}
+            ),
+            _subscription(id="sub_bare", status="past_due", customer={"id": "cus_b", "object": "customer"}),
+            _subscription(id="sub_flat", status="trialing", customer="cus_flat"),
+        )
+        account = stripe_utils.Account(key="guild:1", secret_key="sk_live_guild", stripe_account_pk=1)
+        listed = stripe_utils.list_live_subscriptions(account=account)
+        mock_client_cls.assert_called_once_with("sk_live_guild")
+        client.v1.subscriptions.list.assert_called_once_with(
+            params={"status": "all", "limit": 100, "expand": ["data.customer"]}
+        )
+        assert [(s["id"], s["customer"], s["customer_name"], s["customer_email"]) for s in listed] == [
+            ("sub_cub", "cus_cub", "Ilse Thornbury", "ilse@example.com"),
+            ("sub_paused", "cus_d", "", ""),
+            ("sub_bare", "cus_b", "", ""),
+            ("sub_flat", "cus_flat", "", ""),
+        ]
+        assert listed[0]["unit_amount"] == 2200 and listed[0]["metadata"] == {}
+        # Read only: listing is the one call it makes on the account.
+        assert [call[0] for call in client.mock_calls if not call[0].startswith("v1.subscriptions.list")] == []
 
 
 def describe_move_subscription_card_to_customer():

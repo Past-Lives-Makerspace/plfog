@@ -1,6 +1,7 @@
 {% comment %}
 A cubby's page panel (#977, mockup view cubby-edit): every field through form_field, errors on the field,
-"Set Its Own Price" revealing Minimum and Suggested (6rem boxes), Archive asking first, Save last.
+"Set Its Own Price" revealing Minimum and Suggested (6rem boxes), Link Existing Subscription on an open
+cubby of a guild with its own Stripe account (#1533, panel.link_url), Archive asking first, Save last.
 Expects panel ({form, unit, cubby}), where cubby is None while adding one on an empty square.
 {% endcomment %}
 {% with form=panel.form cubby=panel.cubby unit=panel.unit %}
@@ -29,6 +30,13 @@ Expects panel ({form, unit, cubby}), where cubby is None while adding one on an 
     {% include "components/form_field.html" with field=form.suggested %}
   </div>
   {% include "components/form_field.html" with field=form.out_of_service %}
+  {% if panel.link_url %}
+  <section class="pl-cubby-link-cta" aria-labelledby="cubby-link-cta-title" data-cubby-link-cta data-guidance-target="cubbies.link-subscription">
+    <h3 class="pl-cubby-link-cta__title" id="cubby-link-cta-title">Already Paying on Stripe?</h3>
+    <p class="pl-cubby-link-cta__text">If a member already pays for this cubby on the {{ unit.guild.name }}'s Stripe account, link that subscription here. Nothing changes on Stripe and nobody gets an email.</p>
+    <a href="{{ panel.link_url }}" class="pl-btn pl-btn--secondary pl-btn--sm" data-cubby-link-open><svg class="pl-cubby-ico" aria-hidden="true"><use href="#i-link"/></svg>Link Existing Subscription</a>
+  </section>
+  {% endif %}
   {% if cubby %}
   <div class="pl-cubby-panel__danger">
     <button type="button" class="pl-btn pl-btn--danger pl-btn--sm" @click="$dispatch('open-confirm', 'cubby-archive')" data-cubby-archive>Archive Cubby</button>

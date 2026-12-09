@@ -1,7 +1,8 @@
 """The staff Cubbies manager's Rentals tab (#979): who rents what, Assign a Cubby, End Rental and the CSV.
 
 Its Waitlist chip (#980, ``?show=waitlist``) lists who waits for a cubby, with Remove
-(``hub/cubby_waitlist_views.py``).
+(``hub/cubby_waitlist_views.py``). Link Existing Subscription (#1533, ``mockups/1533-link-subscription.html``)
+is an open cubby's own page here too: the guild account's live subscriptions, and Link.
 
 Mockup views manage-rentals, rentals-phone, rentals-end and assign in ``mockups/guild-cubbies.html``.
 Every view reads its guild and answers 404 to anyone :func:`membership.permissions.can_manage_cubbies`
@@ -22,14 +23,16 @@ from django.contrib.auth.decorators import login_required
 from django.http import Http404, HttpRequest, HttpResponse, StreamingHttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
-from django.views.decorators.http import require_GET, require_POST
+from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
 from classes.table import prepare_table
-from hub.cubby_forms import CubbyAssignForm, CubbyEndRentalForm
+from billing import stripe_utils
+from hub.cubby_forms import CubbyAssignForm, CubbyEndRentalForm, CubbyLinkForm
 from hub.cubby_views import manage_context
-from hub.views import _get_member
+from hub.views import _get_hub_context, _get_member
 from membership import cubbies, cubby_rentals, cubby_waitlist
 from membership.cubby_exports import stream_rentals_csv
+from billing.models import StripeAccount
 from membership.models import Cubby, CubbyRental, Guild
 from membership.permissions import can_manage_cubbies
 
@@ -156,3 +159,113 @@ def hub_cubby_rental_end(request: HttpRequest, rental_pk: int) -> HttpResponse:
         return redirect(back)
     messages.success(request, f"{rental.cubby.label} is open again. We told {rental.member.staff_label}.")
     return redirect(back)
+
+
+# ── Link Existing Subscription (#1533) ──────────────────────────────────────
+
+_STRIPE_SILENT = "Stripe didn't answer, so nothing was linked. Try again in a minute."
+
+
+def _link_cubby(request: HttpRequest, cubby_pk: int) -> tuple[Cubby, StripeAccount]:
+    """The cubby and its guild's own account, for someone who runs the guild; 404 otherwise."""
+    cubby = get_object_or_404(Cubby.objects.active().with_renter().select_related("unit__guild"), pk=cubby_pk)
+    guild = cubby.unit.guild
+    if not can_manage_cubbies(request, guild):
+        raise Http404("No such cubby among the guilds you run.")
+    account_row = guild.linked_stripe_account()
+    if account_row is None:
+        raise Http404("This guild has no Stripe account of its own linked.")
+    return cubby, account_row
+
+
+def _link_rows(cubby: Cubby, account_row: StripeAccount) -> list[cubbies.LinkRow] | None:
+    """The guild account's live subscriptions as rows, or None when Stripe did not answer."""
+    try:
+        return cubbies.LinkRow.build_all(
+            stripe_utils.list_live_subscriptions(account=account_row.account()), cubby=cubby
+        )
+    except stripe.StripeError:
+        logger.warning("Listing %s's subscriptions failed.", account_row.guild.name, exc_info=True)
+        return None
+
+
+def _link(request: HttpRequest, form: CubbyLinkForm, cubby: Cubby, account_row: StripeAccount) -> bool:
+    """Link what ``form`` names; a refusal lands on the form. Whether it linked."""
+    if not form.is_valid():
+        return False
+    member = form.cleaned_data["member"]
+    try:
+        cubby_rentals.link_subscription(cubby, member, form.cleaned_data["subscription"], account_row=account_row)
+    except cubby_rentals.CubbyRentalError as refusal:
+        form.add_error(None, str(refusal))
+        return False
+    except stripe.StripeError:
+        logger.warning("Linking a subscription to cubby %s failed.", cubby.pk, exc_info=True)
+        form.add_error(None, _STRIPE_SILENT)
+        return False
+    messages.success(
+        request, f"{cubby.label} is linked to {member.staff_label}'s subscription. Nothing changed on Stripe."
+    )
+    return True
+
+
+@login_required
+@require_http_methods(["GET", "POST"])
+def hub_cubby_link(request: HttpRequest, cubby_pk: int) -> HttpResponse:
+    """Link Existing Subscription on an open cubby: list the guild account's live subscriptions, and Link one.
+
+    404 unless the viewer runs the cubby's guild and the guild has its own Stripe account linked. A
+    cubby that is not open goes back to its page. ``?link=<subscription id>`` opens the Link modal on
+    that row, with its matched member filled in; a refused Link renders the page again with the
+    modal open and the answers kept. Only reads from Stripe: the link itself writes nothing there.
+    """
+    cubby, account_row = _link_cubby(request, cubby_pk)
+    guild = cubby.unit.guild
+    if cubby.state != Cubby.State.OPEN:
+        messages.error(request, f"{cubby.label} isn't open, so no subscription can be linked to it.")
+        return redirect("hub_cubby_edit", cubby_pk=cubby.pk)
+    rows = _link_rows(cubby, account_row)
+    linkable = {row.subscription_id: row for row in rows or [] if row.is_linkable}
+    form: CubbyLinkForm | None = None
+    if request.method == "POST" and rows is not None:
+        form = CubbyLinkForm(request.POST, guild=guild, linkable=set(linkable))
+        if _link(request, form, cubby, account_row):
+            return redirect("hub_cubby_edit", cubby_pk=cubby.pk)
+    elif request.GET.get("link", "") in linkable:
+        row = linkable[request.GET["link"]]
+        form = CubbyLinkForm(guild=guild, linkable=set(linkable))
+        form.initial = {"subscription": row.subscription_id, "member": form.label_for(row.member)}
+    link_row = linkable.get(str(form["subscription"].value() or "")) if form is not None else None
+    if form is not None and link_row is None:
+        # Linked from another tab, or gone from Stripe, since the page was drawn: say so above the list.
+        messages.error(request, "That subscription can't be linked any more. Pick another.")
+    return _render_link(request, cubby, rows, form if link_row is not None else None, link_row)
+
+
+def _render_link(
+    request: HttpRequest,
+    cubby: Cubby,
+    rows: list[cubbies.LinkRow] | None,
+    form: CubbyLinkForm | None,
+    link_row: cubbies.LinkRow | None,
+) -> HttpResponse:
+    show = request.GET.get("show", "")
+    show = show if show in {key for key, _label in cubbies.LINK_FILTERS} else "unlinked"
+    query = request.GET.get("q", "").strip()
+    every = rows or []
+    linked_count = sum(1 for row in every if row.state == "linked")
+    counts = {"unlinked": len(every) - linked_count, "linked": linked_count, "all": len(every)}
+    context: dict[str, Any] = {
+        **_get_hub_context(request),
+        "guild": cubby.unit.guild,
+        "cubby": cubby,
+        "rows": None if rows is None else cubbies.link_rows_shown(rows, show, query),
+        "total": len(every),
+        "filters": [(key, label, counts[key]) for key, label in cubbies.LINK_FILTERS],
+        "show": show,
+        "query": query,
+        "link_form": form,
+        "link_row": link_row,
+    }
+    # A refused Link renders at 200: a boosted 4xx becomes a fresh GET (hub_boot.js) and loses what was picked.
+    return render(request, "hub/cubbies/link.html", context)
