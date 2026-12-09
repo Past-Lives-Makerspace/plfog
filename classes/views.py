@@ -1742,7 +1742,16 @@ def _scoped_registrations(request: HttpRequest) -> QuerySet[Registration]:
 
 #: The fields the Registrations search box matches, shared by the page and its CSV export so
 #: the file always holds the rows the list shows (#911).
-REGISTRATION_SEARCH_FIELDS = ["first_name", "last_name", "email", "class_offering__title"]
+REGISTRATION_SEARCH_FIELDS = [
+    "first_name",
+    "last_name",
+    "email",
+    "class_offering__title",
+    # Where they came from (core.visit_source): search "craigslist" to see who came from it.
+    "came_from_source",
+    "came_from_campaign",
+    "came_from_site",
+]
 
 
 def _filter_registrations(request: HttpRequest, qs: QuerySet[Registration]) -> QuerySet[Registration]:

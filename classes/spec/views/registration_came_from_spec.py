@@ -62,3 +62,19 @@ def it_records_the_sending_site_for_an_untagged_visit(mock_checkout, client):
 
     registration = Registration.objects.get(class_offering=run)
     assert (registration.came_from_source, registration.came_from_site) == ("", "reddit.com")
+
+
+def it_finds_registrations_by_where_they_came_from_in_the_registrations_search(admin_user, client):
+    from django.urls import reverse
+
+    from classes.factories import RegistrationFactory
+
+    run = _run()
+    RegistrationFactory(class_offering=run, email="from-craigslist@example.com", came_from_source="craigslist")
+    RegistrationFactory(class_offering=run, email="from-google@example.com", came_from_site="google.com")
+    client.force_login(admin_user)
+
+    html = client.get(reverse("classes:admin_registrations"), {"q": "craigslist"}).content.decode()
+
+    assert "from-craigslist@example.com" in html
+    assert "from-google@example.com" not in html
