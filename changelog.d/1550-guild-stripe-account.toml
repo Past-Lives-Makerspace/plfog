@@ -1,0 +1,18 @@
+bump = "minor"
+date = "2026-12-09"
+audience = ["admins", "guild-staff"]
+feature = "guild.cubbies"
+guidance = "shots"
+title = "A guild's cubby rentals can charge on its own Stripe account"
+changes = [
+  "Admins can link a guild's own Stripe account from the Pricing tab of its Cubbies manager. The key is checked with Stripe before it is saved.",
+  "Once an account is linked, guild leads and staff pick where new rentals charge: Past Lives, or the guild's account. Rentals already running stay where they started.",
+  "On the guild's account Past Lives takes no share, so Who Gets Paid is hidden.",
+  "After linking, add the webhook URL shown on the Pricing tab in that account's Stripe dashboard, and turn off Stripe's own failed payment emails so members hear from the portal only.",
+]
+
+[[shots]]
+caption = "On the Pricing tab, an admin presses Link Stripe Account and pastes the account's secret key and webhook signing secret."
+
+[[shots]]
+caption = "Pick where new rentals charge under New Rentals Charge On, copy the Webhook URL into that account's Stripe dashboard, and turn off Stripe's failed payment emails there."
