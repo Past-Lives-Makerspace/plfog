@@ -15,8 +15,9 @@ from django.test import Client
 from django.urls import reverse
 
 from hub.view_as import ROLE_MEMBER, SESSION_ROLE_KEY
-from membership.models import Member
-from tests.membership.factories import GuildFactory, MembershipPlanFactory
+from classes.factories import ClassOfferingFactory
+from membership.models import GuildStaffMembership, Member
+from tests.membership.factories import GuildFactory, GuildStaffMembershipFactory, MembershipPlanFactory
 
 pytestmark = pytest.mark.django_db
 
@@ -99,6 +100,23 @@ def describe_hub_search_index():
             assert "settings.skills" in served
             assert not {"admin.invite-member", "guild.edit-page"} & set(served)
             assert not [key for key in served if key.startswith("tools.")]
+
+    def describe_scoped_payments_viewers():
+        def it_serves_a_member_teaching_a_class_no_refund_or_reconciliation_entry(client):
+            member = _login(client)
+            ClassOfferingFactory().instructors.add(member)
+            served = _served(client)
+            assert "billing.payments" in served
+            assert not {"admin.refunds", "admin.reconciliation"} & set(served)
+
+        def it_serves_a_guild_orientor_no_refund_or_reconciliation_entry(client):
+            member = _login(client)
+            GuildStaffMembershipFactory(
+                member=member, guild=GuildFactory(is_active=True), role=GuildStaffMembership.Role.ORIENTER
+            )
+            served = _served(client)
+            assert "billing.payments" in served
+            assert not {"admin.refunds", "admin.reconciliation"} & set(served)
 
     def it_sends_a_signed_out_visitor_to_log_in(client):
         response = client.get(reverse("hub_search_index"))

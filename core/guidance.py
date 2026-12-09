@@ -114,6 +114,7 @@ PAGE_NAMES = {
     "hub_announcements": "Email Members",
     "hub_beta_feedback": "Feedback",
     "hub_community_calendar": "Calendar",
+    "hub_event_review_queue": "Events Awaiting Review",
     "hub_compose": "Email Members",
     "hub_equipment_index": "Reservations",
     "hub_guild_detail": "Guild Page",
@@ -1101,7 +1102,7 @@ _GUIDANCE_LIST = (
     Guidance(
         key="admin.reconciliation",
         audiences=("admins",),
-        requires="payments",
+        requires="reconciliation",
         title="Reconciliation",
         keywords=(
             "reconcile",
@@ -1145,6 +1146,7 @@ _GUIDANCE_LIST = (
     Guidance(
         key="admin.email-members",
         audiences=("admins", "guild-staff", "instructors"),
+        requires="composer",
         title="Email Members",
         keywords=(
             "email",

@@ -86,6 +86,36 @@ def _payee(request: HttpRequest) -> bool:
     return member is not None and payouts_on() and is_payee(request, member)
 
 
+def _refund_authority(request: HttpRequest) -> bool:
+    """The Refund button's test on Payments (``viewer_has_refund_authority``): refund authority over every payment."""
+    from billing.scope import PaymentsScope
+    from hub.view_as import has_refund_authority
+
+    return has_refund_authority(request) and PaymentsScope.for_request(request).everything
+
+
+def _reconciliation(request: HttpRequest) -> bool:
+    """Reconciliation's own table (``not reconciliation_scoped``): the unscoped Reports, an actual admin's alone."""
+    from billing.scope import PaymentsScope
+
+    return PaymentsScope.for_request(request, reports=True).everything
+
+
+def _event_reviewer(request: HttpRequest) -> bool:
+    """Events Awaiting Review's test: guild leadership reviewing its own proposals; site wide reviewers go to Manage Events."""
+    from hub.views import _reviewer_guild_scope
+
+    scope = _reviewer_guild_scope(request)
+    return scope.can_review and not scope.is_admin
+
+
+def _composer(request: HttpRequest) -> bool:
+    """Email Members' test (``_can_compose``): an admin, active guild staff, an instructor or anyone teaching a class."""
+    from hub.views import _can_compose, _get_member
+
+    return _can_compose(request, _get_member(request))
+
+
 #: The gates a feature's ``requires`` may name, each the predicate its pages' decorator applies;
 #: imported inside each, so hub and billing load only when a viewer's index is built.
 GATES: dict[str, Callable[[HttpRequest], bool]] = {
@@ -96,11 +126,15 @@ GATES: dict[str, Callable[[HttpRequest], bool]] = {
     "social-manager": _social_manager,
     "piece-sales": _piece_sales,
     "payee": _payee,
+    "refund-authority": _refund_authority,
+    "reconciliation": _reconciliation,
+    "event-reviewer": _event_reviewer,
+    "composer": _composer,
 }
 
-#: Gates that follow the viewer's own records rather than an authority, so the admin role does not pass them:
-#: an admin who earns nothing has no Payouts tab to open.
-OWN_GATES = frozenset({"payee"})
+#: Gates the admin role does not pass by itself: Payouts follows the viewer's own earnings (an admin who earns
+#: nothing has no Payouts tab), and an admin opening Events Awaiting Review is sent to Manage Events instead.
+OWN_GATES = frozenset({"payee", "event-reviewer"})
 
 
 def _held(request: HttpRequest) -> frozenset[str]:

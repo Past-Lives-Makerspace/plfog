@@ -473,7 +473,9 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         ),
         "article_slug": "guild-announcements",
         "anchor": "announcements-compose",
-        "page": _on("hub_compose", "email", "newsletter", "message members", "send", audiences=_SENDERS),
+        "page": _on(
+            "hub_compose", "email", "newsletter", "message members", "send", audiences=_SENDERS, requires="composer"
+        ),
     },
     "announcements.new": {
         "title": "Start a new email",
@@ -482,7 +484,15 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         ),
         "article_slug": "announcement-composer",
         "anchor": "composer-drafts",
-        "page": _on("hub_announcements", "new email", "compose", "write", "announcement", audiences=_SENDERS),
+        "page": _on(
+            "hub_announcements",
+            "new email",
+            "compose",
+            "write",
+            "announcement",
+            audiences=_SENDERS,
+            requires="composer",
+        ),
     },
     "guild.events": {
         "title": "Guild events",
@@ -979,7 +989,7 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
             "money back",
             audiences=("admins",),
             query={"tab": "payments"},
-            requires="payments",
+            requires="refund-authority",
         ),
     },
     "admin.discount-codes": {
@@ -1001,7 +1011,7 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
             "accounting",
             "reports",
             audiences=("admins",),
-            requires="payments",
+            requires="reconciliation",
         ),
     },
     "teach.class-overview": {
@@ -1049,13 +1059,13 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         "article_slug": None,
         "anchor": None,
         "page": _on(
-            "hub_admin_events",
+            "hub_event_review_queue",
             "approve events",
             "pending events",
             "proposals",
             "event review",
-            audiences=("admins",),
-            requires="events-approver",
+            audiences=("guild-staff",),
+            requires="event-reviewer",
         ),
     },
     "admin.activity": {

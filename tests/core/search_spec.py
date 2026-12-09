@@ -18,9 +18,14 @@ from core.help_registry import HELP_KEYS
 from core.search import GATES, SearchEntry, index_for, ring_payload
 from hub.view_as import ROLE_GUEST, ROLE_MEMBER, ViewAs, compute_actual_roles
 from hub.views import ADMIN_TOOL_SECTIONS
-from membership.models import AdminCapability, Member
+from membership.models import AdminCapability, GuildStaffMembership, Member
 from classes.factories import ClassOfferingFactory
-from tests.membership.factories import GuildFactory, GuildMembershipFactory, MembershipPlanFactory
+from tests.membership.factories import (
+    GuildFactory,
+    GuildMembershipFactory,
+    GuildStaffMembershipFactory,
+    MembershipPlanFactory,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -186,13 +191,22 @@ def describe_ring_payload():
 
 
 #: Admin role pages: their views are fog admin (or Django staff, which is the admin role) only.
-ADMIN_ONLY = {"admin.manage-members", "admin.site-activity", "admin.discord-settings", "admin.guilds", "home.admin"}
+ADMIN_ONLY = {
+    "admin.manage-members",
+    "admin.site-activity",
+    "admin.discord-settings",
+    "admin.guilds",
+    "home.admin",
+    "admin.reconciliation",
+}
 
 #: The entries a permission opens, by the capability that opens them (each page's own decorator).
 BY_CAPABILITY = {
     AdminCapability.Capability.CLASS_APPROVER: {"classes.review"},
     AdminCapability.Capability.EVENTS_APPROVER: {"admin.events"},
-    AdminCapability.Capability.BILLING_APPROVER: {"billing.payments", "admin.reconciliation"},
+    AdminCapability.Capability.BILLING_APPROVER: {
+        "billing.payments"
+    },  # Reconciliation is unscoped Reports, admins only
     AdminCapability.Capability.TOUR_GUIDE: TOUR_PAGES,
 }
 
@@ -372,3 +386,61 @@ def describe_ring_payload_for_help_keys_and_cards():
         monkeypatch.setattr("plfog.version.CHANGELOG", [])
         payload = ring_payload(_request(_member(fog_role=Member.FogRole.ADMIN)), "tools.manage-members")
         assert payload is not None and payload["title"] == "Members"
+
+
+#: The help keys and feature whose control only refund authority, unscoped Reconciliation or an admin sees.
+MONEY_CONTROLS = {"admin.refunds", "admin.reconciliation"}
+
+
+def _teaching_member() -> Member:
+    member = _member("teacher")
+    ClassOfferingFactory().instructors.add(member)
+    return member
+
+
+def _orientor() -> Member:
+    member = _member("orientor")
+    GuildStaffMembershipFactory(
+        member=member, guild=GuildFactory(is_active=True), role=GuildStaffMembership.Role.ORIENTER
+    )
+    return member
+
+
+def describe_controls_follow_their_own_gate():
+    @pytest.mark.parametrize("make", [_teaching_member, _orientor], ids=["teaching-member", "orientor"])
+    def it_keeps_refunds_and_reconciliation_from_a_scoped_payments_viewer(make, monkeypatch):
+        monkeypatch.setattr("plfog.version.CHANGELOG", [])
+        member = make()
+        keys = _keys(member)
+        assert "billing.payments" in keys  # their scoped Payments page is still theirs
+        assert not keys & MONEY_CONTROLS
+        for key in MONEY_CONTROLS:
+            assert ring_payload(_request(member), key) is None, key
+
+    def it_gives_an_admin_refunds_and_reconciliation_ringing_their_controls(monkeypatch):
+        monkeypatch.setattr("plfog.version.CHANGELOG", [])
+        entries = _entries(_member(fog_role=Member.FogRole.ADMIN))
+        assert entries["admin.refunds"].url.endswith("?tab=payments&show=admin.refunds")
+        assert entries["admin.reconciliation"].url.endswith("?show=admin.reconciliation")
+
+    def it_gives_refunds_to_a_billing_administrator_with_refund_authority_only():
+        member = _member()
+        AdminCapability.objects.create(member=member, capability=AdminCapability.Capability.BILLING_APPROVER)
+        assert "admin.refunds" not in _keys(member)
+        AdminCapability.objects.create(member=member, capability=AdminCapability.Capability.REFUNDS)
+        keys = _keys(member)
+        assert "admin.refunds" in keys and "admin.reconciliation" not in keys
+
+    def it_offers_events_awaiting_review_to_guild_leadership_and_not_to_an_admin():
+        lead = _member()
+        GuildFactory(guild_lead=lead)
+        assert "admin.event-review" in _keys(lead)
+        assert "admin.event-review" not in _keys(_member("admin", fog_role=Member.FogRole.ADMIN))
+        assert "admin.event-review" not in _keys(_member("plain"))
+
+    def it_offers_email_members_to_an_orientor_who_may_compose():
+        assert "admin.email-members" in _keys(_orientor())
+
+    def it_keeps_email_members_from_a_member_who_cannot_compose():
+        keys = _keys(_member())
+        assert not keys & {"admin.email-members", "announcements.compose", "announcements.new"}
