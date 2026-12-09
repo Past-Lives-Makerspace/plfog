@@ -11,7 +11,14 @@ from django.utils import timezone
 
 from billing.exceptions import CreditChangedError
 from billing.models import Credit
-from classes.factories import CategoryFactory, ClassOfferingFactory, ClassSessionFactory, InstructorFactory
+from classes.factories import (
+    CategoryFactory,
+    ClassOfferingFactory,
+    ClassSessionFactory,
+    DiscountCodeFactory,
+    InstructorFactory,
+    RegistrationFactory,
+)
 from classes.models import ClassOffering, Registration
 from membership.models import Member
 
@@ -154,7 +161,7 @@ def describe_paying_with_credit_and_card():
         client.post(offering.register_path, data=data)
 
         assert mock_checkout.call_args.kwargs["amount_cents"] == 10000
-        assert "credit_cents" not in mock_checkout.call_args.kwargs["metadata"]
+        assert mock_checkout.call_args.kwargs["metadata"]["credit_cents"] == "0"
         assert Credit.objects.dollar_balance(member) == 4000
 
     @patch(_CHECKOUT)
@@ -253,3 +260,62 @@ def describe_coming_back_to_an_unfinished_checkout():
         pending.refresh_from_db()
         assert pending.credit_cents == 0
         assert Credit.objects.dollar_balance(member) == 4000
+
+
+def describe_claiming_a_waitlist_seat_with_credit():
+    @pytest.fixture
+    def waiting(offering, member) -> Registration:
+        _give(member, 4000)
+        registration: Registration = RegistrationFactory(
+            class_offering=offering, email="member@example.com", status=Registration.Status.WAITLISTED
+        )
+        return registration
+
+    def _claim_url(offering: ClassOffering, waiting: Registration) -> str:
+        return f"{offering.register_path}?waitlist_token={waiting.self_serve_token}"
+
+    @patch(_CHECKOUT)
+    def it_gives_the_credit_back_when_stripe_refuses_the_claim(mock_checkout, offering, client, member, waiting):
+        mock_checkout.side_effect = RuntimeError("stripe down")
+
+        with pytest.raises(RuntimeError):
+            client.post(_claim_url(offering, waiting), data=_post_data())
+
+        waiting.refresh_from_db()
+        assert (waiting.status, waiting.credit_cents) == (Registration.Status.WAITLISTED, 0)
+        assert Credit.objects.dollar_balance(member) == 4000
+
+    @patch(_CHECKOUT)
+    def it_puts_the_claimant_back_on_the_waitlist_when_the_credit_changed(
+        mock_checkout, offering, client, member, waiting
+    ):
+        with patch("billing.credit_spend.hold_for_registration", side_effect=CreditChangedError):
+            response = client.post(_claim_url(offering, waiting), data=_post_data())
+
+        assert response.status_code == 302
+        mock_checkout.assert_not_called()
+        waiting.refresh_from_db()
+        assert waiting.status == Registration.Status.WAITLISTED
+
+
+def describe_a_code_typed_on_coming_back():
+    @patch(_CHECKOUT)
+    def it_records_and_counts_the_code_when_credit_then_covers_the_class(mock_checkout, offering, client, member):
+        mock_checkout.return_value = _checkout()
+        _give(member, 8000)
+        client.post(offering.register_path, data=_post_data(credit_shown_cents="8000"))
+        code = DiscountCodeFactory(code="HALF", discount_pct=50, use_count=0)
+        open_session = {"payment_status": "unpaid", "status": "open", "amount_total": 2000, "url": _checkout()["url"]}
+
+        with (
+            patch("billing.stripe_utils.retrieve_checkout_session", return_value=open_session),
+            patch("billing.stripe_utils.expire_checkout_session"),
+        ):
+            client.post(offering.register_path, data=_post_data(credit_shown_cents="5000", discount_code="HALF"))
+
+        registration = Registration.objects.get(class_offering=offering)
+        assert registration.status == Registration.Status.CONFIRMED
+        assert registration.discount_code == code
+        code.refresh_from_db()
+        assert code.use_count == 1
+        assert Credit.objects.dollar_balance(member) == 3000

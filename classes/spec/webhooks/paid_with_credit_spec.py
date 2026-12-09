@@ -97,12 +97,47 @@ def describe_the_payment_webhook():
         assert Credit.objects.dollar_balance(member) == 4000
 
 
+def describe_a_superseded_session_paid():
+    def it_gives_back_a_hold_the_paid_session_did_not_plan(held, member):
+        # Session A charged the whole price to the card; a resume then held $40 for session B,
+        # A's expiry failed, and A is the one paid.
+        session = {**_session(member, credit_cents="0"), "amount_total": 10000}
+
+        apply_paid_class_session(held.pk, session)
+
+        held.refresh_from_db()
+        assert (held.amount_paid_cents, held.credit_cents) == (10000, 0)
+        assert Credit.objects.dollar_balance(member) == 4000
+
+    def it_takes_the_credit_the_paid_session_planned_beyond_the_hold(member):
+        offering = ClassOfferingFactory(status=ClassOffering.Status.PUBLISHED, price_cents=10000)
+        registration: Registration = RegistrationFactory(
+            class_offering=offering, status=Registration.Status.PENDING, stripe_session_id="cs_credit"
+        )
+        hold_for_registration(registration, member, price_cents=10000, shown_cents=4000)
+        Credit.objects.create(unit=Credit.Unit.DOLLARS, amount=1000, member=member, kind=Credit.Kind.REDEEMED)
+        session = {**_session(member, credit_cents="5000", credit_member_id=str(member.pk)), "amount_total": 5000}
+
+        apply_paid_class_session(registration.pk, session)
+
+        registration.refresh_from_db()
+        assert (registration.amount_paid_cents, registration.credit_cents) == (10000, 5000)
+        assert Credit.objects.dollar_balance(member) == 0
+
+
 def describe_ending_an_unfinished_checkout():
     def it_gives_the_held_credit_back_when_the_checkout_is_abandoned(held, member):
         assert held.release_hold(reason=EXPIRED_HOLD_CANCEL_REASON)
 
         held.refresh_from_db()
         assert (held.status, held.credit_cents) == (Registration.Status.CANCELLED, 0)
+        assert Credit.objects.dollar_balance(member) == 4000
+
+    def it_gives_the_held_credit_back_when_a_pending_signup_is_marked_refunded(held, member):
+        held.mark_refunded(reason="never paid")
+
+        held.refresh_from_db()
+        assert (held.status, held.credit_cents) == (Registration.Status.REFUNDED, 0)
         assert Credit.objects.dollar_balance(member) == 4000
 
     def it_keeps_the_credit_a_confirmed_seat_paid_with_when_it_is_cancelled(held, member):

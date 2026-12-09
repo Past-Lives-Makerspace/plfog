@@ -1003,7 +1003,13 @@ def _resume_pending_checkout(request: HttpRequest, registration: Registration, f
             # session's own expiry is the backstop, and the new session is what the
             # registrant is being sent to.
             logger.exception("Could not expire the stale Checkout session for registration %s.", registration.pk)
-    return _start_registration_payment(request, form, registration, rollback_on_failure=False)
+    from billing.exceptions import CreditChangedError
+
+    try:
+        return _start_registration_payment(request, form, registration, rollback_on_failure=False)
+    except CreditChangedError as error:
+        messages.error(request, str(error))
+        return redirect(request.get_full_path())
 
 
 def _save_registration(form: RegistrationForm, offering: ClassOffering, email: str) -> tuple[Registration, bool]:
@@ -1071,18 +1077,25 @@ def _convert_waitlist_claim(request: HttpRequest, form: RegistrationForm, regist
     _remember_registration(request, registration)
     registration.status = Registration.Status.PENDING
     registration.save(update_fields=["status"])
+    from billing.exceptions import CreditChangedError
+
     try:
         return _start_registration_payment(request, form, registration, rollback_on_failure=False)
+    except CreditChangedError as error:
+        # The balance moved under the lock: back in the queue, nothing held, and the page redrawn.
+        registration.return_to_waitlist()
+        messages.error(request, str(error))
+        return redirect(request.get_full_path())
     except Exception:
         # Stripe refused. Put them back in the queue rather than leaving a PENDING row
         # holding a seat nobody paid for and nothing reaps yet; the claim link still
         # works from WAITLISTED, so the next click can try again. Only while the row is
         # still PENDING: a free class confirms inside that call, and a failure in the
-        # confirmation fan-out must not un-confirm a seat that was granted.
+        # confirmation fan-out must not un-confirm a seat that was granted. Any credit the
+        # row held goes back with it (#1490 part 4).
         registration.refresh_from_db()
         if registration.status == Registration.Status.PENDING:
-            registration.status = Registration.Status.WAITLISTED
-            registration.save(update_fields=["status"])
+            registration.return_to_waitlist()
         raise
 
 
@@ -1122,6 +1135,10 @@ def _start_registration_payment(
     final_price = form.compute_final_price_cents()
     # Captured before the new id overwrites it: it is part of the idempotency key.
     previous_session_id = registration.stripe_session_id
+    # Re-stamped, not assumed, before either ending: a resumed signup can carry a code the first
+    # attempt did not, and the row must name the code whose price it charges or confirms.
+    registration.discount_code = form.validated_discount
+    registration.save(update_fields=["discount_code"])
 
     # Credit pays first, held on the row under the member's lock, so the card is asked only for the rest.
     try:
@@ -1129,8 +1146,9 @@ def _start_registration_payment(
             registration, form.credit_member, price_cents=final_price, shown_cents=form.credit_shown
         )
     except CreditChangedError as error:
-        if rollback_on_failure:
-            registration.delete()
+        if not rollback_on_failure:
+            raise  # a row that existed before this request: its caller decides where it goes
+        registration.delete()
         messages.error(request, str(error))
         return redirect(request.get_full_path())
 
@@ -1189,17 +1207,18 @@ def _start_registration_payment(
 
     registration.stripe_session_id = checkout["id"]
     registration.amount_paid_cents = final_price  # provisional, credit included; webhook is canonical
-    # Re-stamped, not assumed: a resumed signup can carry a code the first attempt
-    # did not, and the row must name the code whose price it is about to charge.
-    registration.discount_code = form.validated_discount
-    registration.save(update_fields=["stripe_session_id", "amount_paid_cents", "discount_code"])
+    registration.save(update_fields=["stripe_session_id", "amount_paid_cents"])
     return redirect(checkout["url"])
 
 
 def _credit_metadata(form: RegistrationForm, credit_cents: int) -> dict[str, str]:
-    """The Checkout metadata naming the credit a signup's hold spent, empty when it spent none."""
+    """The Checkout metadata naming the credit this session was planned with ("0" for none) and whose it is.
+
+    The payment webhook settles the row's hold against it, since a resume may have changed the hold
+    after this session was minted.
+    """
     if not credit_cents:
-        return {}
+        return {"credit_cents": "0"}
     return {"credit_cents": str(credit_cents), "credit_member_id": str(cast("Member", form.credit_member).pk)}
 
 

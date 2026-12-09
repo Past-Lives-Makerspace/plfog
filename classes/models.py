@@ -7977,6 +7977,18 @@ class Registration(models.Model):
             self.cancel(reason=reason)
         return True
 
+    def return_to_waitlist(self) -> None:
+        """Put a claimed seat whose checkout never opened back in the queue, giving back any credit it held.
+
+        The claim link still works from WAITLISTED, so the next click can try again (#1490 part 4).
+        """
+        from billing.credit_spend import release_registration_hold
+
+        with transaction.atomic():
+            release_registration_hold(self)
+            self.status = self.Status.WAITLISTED
+            self.save(update_fields=["status", "credit_cents"])
+
     def mark_paid(self, actor: "User | None", note: str = "") -> None:
         """Settle an unpaid promoted registration by hand (cash, comped, check).
 
@@ -8124,10 +8136,19 @@ class Registration(models.Model):
         attributes the admin rather than "System".
         """
         previously_held_a_spot = self.status in (self.Status.CONFIRMED, self.Status.PENDING)
+        was_pending = self.status == self.Status.PENDING
         self._acting_user = actor
         self.status = self.Status.REFUNDED
         self.cancellation_reason = reason
-        self.save(update_fields=["status", "cancellation_reason"])
+        with transaction.atomic():
+            update_fields = ["status", "cancellation_reason"]
+            if was_pending:
+                # An unfinished checkout's credit was only ever a hold, so it goes back (#1490 part 4).
+                from billing.credit_spend import release_registration_hold
+
+                release_registration_hold(self)
+                update_fields.append("credit_cents")
+            self.save(update_fields=update_fields)
         if previously_held_a_spot and promote_waitlist:
             self.class_offering.promote_next_from_waitlist()
 

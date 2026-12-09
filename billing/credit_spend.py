@@ -123,6 +123,22 @@ def release_registration_hold(registration: Registration) -> int:
     return released
 
 
+def settle_paid_hold(registration: Registration, *, planned_cents: int, member_id: int) -> int:
+    """Make a paid signup's credit what its paid session was planned with; returns the cents still owed.
+
+    The row's hold may not be that session's: a resume re-held credit for a newer session, or the
+    checkout was abandoned and its hold released, before an older session was paid. A hold the
+    session did not plan goes back, and credit it planned is taken again (``member_id``'s). Call
+    inside the confirm's transaction.
+    """
+    if registration.credit_cents == planned_cents:
+        return 0
+    release_registration_hold(registration)
+    if not planned_cents:
+        return 0
+    return planned_cents - retake_for_paid_registration(registration, member_id=member_id, cents=planned_cents)
+
+
 def retake_for_paid_registration(registration: Registration, *, member_id: int, cents: int) -> int:
     """Take credit again for a checkout paid after its hold was released; returns the cents taken.
 
