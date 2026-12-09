@@ -3732,48 +3732,72 @@ class Guild(HeroCropMixin, models.Model):
             grouped.setdefault(row.member_id, (row.member, []))[1].append(row)
         return list(grouped.values())
 
-    def staff_layout(self) -> list[GuildStaffMembership]:
-        """The Guild Staff card's list as the guild arranged it (#1535): one row per staff title.
+    def staff_layout(self) -> list[GuildStaffMembership | GuildStaffHeading]:
+        """The Guild Staff card's list as the guild arranged it (#1535): rows and the section headings between them.
 
-        Ordered by ``position``, which Guild Settings > Staff sets by drag or arrow
-        (:meth:`reorder_staff`); rows on the same position (a guild whose staff never moved since
-        migration 0310, or rows written outside :meth:`GuildStaffMembership.save`) fall back to
-        :meth:`_staff_default_order`. A member holding two titles is two rows, each where it was
-        placed. The guild lead is pinned first by whoever reads this, not here. One query, members
-        loaded with their rows.
+        One row per staff title and the headings the guild added, in one ``position`` order that
+        Guild Settings > Staff sets by drag or arrow (:meth:`reorder_staff`). Rows on the same
+        position (a guild whose staff never moved since migration 0310, or rows written outside
+        :meth:`GuildStaffMembership.save`) fall back to :meth:`_staff_default_order`. A member
+        holding two titles is two rows, each where it was placed; rows above the first heading have
+        none. The guild lead is pinned first by whoever reads this, not here. Two queries, rows with
+        their members and headings, however long.
         """
         rows = list(self.staff_memberships.select_related("member"))
         default = {row.pk: index for index, row in enumerate(self._staff_default_order(rows))}
-        return sorted(rows, key=lambda row: (row.position, default[row.pk]))
+        items: list[GuildStaffMembership | GuildStaffHeading] = [*rows, *self.staff_headings.all()]
+
+        def place(item: GuildStaffMembership | GuildStaffHeading) -> tuple[int, int, int]:
+            if isinstance(item, GuildStaffHeading):
+                return (item.position, 1, item.pk)
+            return (item.position, 0, default[item.pk])
+
+        return sorted(items, key=place)
 
     def staff_order_tokens(self) -> list[str]:
-        """Every item of :meth:`staff_layout` as the token the reorder route takes, ``row:<pk>``."""
-        return [f"row:{row.pk}" for row in self.staff_layout()]
+        """Every item of :meth:`staff_layout` as the token the reorder route takes, ``row:<pk>`` or ``heading:<pk>``."""
+        return [item.staff_token for item in self.staff_layout()]
+
+    def add_staff_heading(self, name: str) -> GuildStaffHeading:
+        """Add a section heading named ``name``, exactly as typed, at the end of the Guild Staff list (#1535).
+
+        A label on the card and nowhere else: nothing is announced, logged or sent.
+        """
+        return GuildStaffHeading.objects.create(guild=self, name=name)
 
     def reorder_staff(self, order: Sequence[str]) -> None:
-        """Put this guild's staff rows at their index in ``order``, a list of ``row:<pk>`` tokens (#1535).
+        """Put this guild's staff rows and headings at their index in ``order``, ``row:<pk>`` and ``heading:<pk>`` tokens (#1535).
 
-        ``order`` must name every staff row of this guild exactly once, as
+        ``order`` must name every staff row and heading of this guild exactly once, as
         :meth:`LeadershipTab.reorder_listings` asks of its cards, so two people editing at once can
-        never leave two rows on one place: a row added or removed since the page loaded refuses the
-        whole save and nothing moves. Only rows whose place changed are written, in one
-        ``bulk_update`` inside a transaction. Nothing is announced, logged or sent.
+        never leave two items on one place: a row or heading added or removed since the page loaded
+        refuses the whole save and nothing moves. Only items whose place changed are written, in one
+        ``bulk_update`` per model inside a transaction. Nothing is announced, logged or sent.
 
         Raises:
-            GuildStaffOrderStaleError: ``order`` leaves a row out, names one twice, or names one
+            GuildStaffOrderStaleError: ``order`` leaves an item out, names one twice, or names one
                 that is not this guild's.
         """
         with transaction.atomic():
-            rows = {f"row:{row.pk}": row for row in self.staff_memberships.select_for_update().order_by("pk")}
-            if len(order) != len(set(order)) or set(order) != set(rows):
+            rows = {row.staff_token: row for row in self.staff_memberships.select_for_update().order_by("pk")}
+            headings = {
+                heading.staff_token: heading for heading in self.staff_headings.select_for_update().order_by("pk")
+            }
+            items: dict[str, GuildStaffMembership | GuildStaffHeading] = {**rows, **headings}
+            if len(order) != len(set(order)) or set(order) != set(items):
                 raise GuildStaffOrderStaleError(STAFF_ORDER_STALE)
-            moved = []
+            moved_rows: list[GuildStaffMembership] = []
+            moved_headings: list[GuildStaffHeading] = []
             for index, token in enumerate(order):
-                row = rows[token]
-                if row.position != index:
-                    row.position = index
-                    moved.append(row)
-            GuildStaffMembership.objects.bulk_update(moved, ["position"])
+                item = items[token]
+                if item.position != index:
+                    item.position = index
+                    if isinstance(item, GuildStaffHeading):
+                        moved_headings.append(item)
+                    else:
+                        moved_rows.append(item)
+            GuildStaffMembership.objects.bulk_update(moved_rows, ["position"])
+            GuildStaffHeading.objects.bulk_update(moved_headings, ["position"])
 
     def assign_lead(self, member: Member, *, changed_by: User) -> list[str]:
         """Set ``member`` as this guild's lead (``Guild.guild_lead``), replacing any current lead.
@@ -4453,10 +4477,28 @@ class GuildStaffMembership(models.Model):
             self.position = self.next_position(self.guild_id)
         super().save(*args, **kwargs)
 
+    #: A staff row is not a section heading (:class:`GuildStaffHeading`); the card's template asks.
+    is_heading: ClassVar[bool] = False
+
+    @property
+    def staff_token(self) -> str:
+        """This row in the reorder route's order, ``row:<pk>``."""
+        return f"row:{self.pk}"
+
     @classmethod
     def next_position(cls, guild_id: int) -> int:
-        """The place after the last item of the guild's Guild Staff list, 0 when it has none."""
-        last = cls.objects.filter(guild_id=guild_id).aggregate(last=Max("position"))["last"]
+        """The place after the last item of the guild's Guild Staff list, rows and headings, 0 when it has none."""
+        last = max(
+            (
+                value
+                for value in (
+                    cls.objects.filter(guild_id=guild_id).aggregate(last=Max("position"))["last"],
+                    GuildStaffHeading.objects.filter(guild_id=guild_id).aggregate(last=Max("position"))["last"],
+                )
+                if value is not None
+            ),
+            default=None,
+        )
         return 0 if last is None else last + 1
 
     @classmethod
@@ -4536,6 +4578,54 @@ class GuildStaffMembership(models.Model):
 
     def __str__(self) -> str:
         return f"{self.member.display_name} — {self.display_title} of {self.guild.name}"
+
+
+class GuildStaffHeading(models.Model):
+    """A section heading a guild added to its Guild Staff card (#1535), named however the guild likes.
+
+    It shares one ``position`` space with the guild's :class:`GuildStaffMembership` rows, so the
+    card reads as one list (:meth:`Guild.staff_layout`) and the rows after a heading sit under it.
+    No rule decides who goes under which heading, and removing one leaves every row where it was.
+    A label on the card and nowhere else: it grants nothing and is announced nowhere.
+    """
+
+    guild = models.ForeignKey(
+        Guild,
+        on_delete=models.CASCADE,
+        related_name="staff_headings",
+        help_text="The guild whose Guild Staff card shows this heading.",
+    )
+    name = models.CharField(max_length=60, help_text="The heading as the guild typed it, shown exactly so.")
+    position = models.PositiveIntegerField(
+        default=0,
+        help_text="Where this heading sits in the guild's Guild Staff list, beside its staff rows. A new heading lands last.",
+    )
+    created_at = models.DateTimeField(auto_now_add=True, help_text="When the heading was added.")
+
+    #: The card's template tells a heading from a staff row by this.
+    is_heading: ClassVar[bool] = True
+
+    class Meta:
+        ordering = ["position", "pk"]
+
+    def __str__(self) -> str:
+        return f"{self.name} on {self.guild.name}'s Guild Staff card"
+
+    @property
+    def staff_token(self) -> str:
+        """This heading in the reorder route's order, ``heading:<pk>``."""
+        return f"heading:{self.pk}"
+
+    def save(self, *args: Any, **kwargs: Any) -> None:
+        """A new heading lands last on its guild's Guild Staff list."""
+        if self._state.adding and not self.position:
+            self.position = GuildStaffMembership.next_position(self.guild_id)
+        super().save(*args, **kwargs)
+
+    def rename(self, name: str) -> None:
+        """Call this heading ``name``, exactly as typed. The form has already refused a blank one."""
+        self.name = name
+        self.save(update_fields=["name"])
 
 
 class GuildStaffOnboardingEvent(models.Model):

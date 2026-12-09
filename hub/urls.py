@@ -184,6 +184,17 @@ urlpatterns = [
     path("guilds/<int:pk>/lead/set/", views.guild_lead_set, name="hub_guild_lead_set"),
     path("guilds/<int:pk>/staff/add/", views.guild_staff_add, name="hub_guild_staff_add"),
     path("guilds/<int:pk>/staff/order/", views.guild_staff_order, name="hub_guild_staff_order"),
+    path("guilds/<int:pk>/staff/sections/add/", views.guild_staff_heading_add, name="hub_guild_staff_heading_add"),
+    path(
+        "guilds/<int:pk>/staff/sections/<int:heading_pk>/rename/",
+        views.guild_staff_heading_rename,
+        name="hub_guild_staff_heading_rename",
+    ),
+    path(
+        "guilds/<int:pk>/staff/sections/<int:heading_pk>/remove/",
+        views.guild_staff_heading_delete,
+        name="hub_guild_staff_heading_delete",
+    ),
     path(
         "guilds/<int:pk>/staff/<int:staff_pk>/remove/",
         views.guild_staff_remove,

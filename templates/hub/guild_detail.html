@@ -266,7 +266,7 @@
     </div>
 
     <aside aria-label="Guild details">
-        {# One row per staff title, in the order the guild arranged on Guild Settings > Staff (#1535); the lead stays first. #}
+        {# One row per staff title and the section headings the guild added, in the order it arranged on Guild Settings > Staff (#1535); the lead stays first. #}
         {% with staff_rows=guild.staff_layout %}
         {% if guild.guild_lead or staff_rows %}
         <div class="hub-card" data-help-key="guild.staff-roster">
@@ -282,6 +282,9 @@
             </div>
             {% endif %}
             {% for sm in staff_rows %}
+              {% if sm.is_heading %}
+              <h4 class="pl-staff-heading" data-staff-card-heading="{{ sm.pk }}">{{ sm.name }}</h4>
+              {% else %}
               <div class="hub-member-row pl-staff-card-row" data-staff-card-row="{{ sm.pk }}">
                   <div class="hub-member-avatar">{{ sm.member.greeting_name|make_list|first|upper }}</div>
                   <div class="hub-member-info">
@@ -289,6 +292,7 @@
                       <span class="hub-badge">{{ sm.display_title }}</span>
                   </div>
               </div>
+              {% endif %}
             {% endfor %}
         </div>
         {% endif %}

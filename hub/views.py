@@ -1472,6 +1472,7 @@ def _guild_edit_context(
         GuildMailingListFormSet,
         GuildReservationsSettingsForm,
         GuildStaffAddForm,
+        GuildStaffHeadingForm,
         GuildVisibilityForm,
         GuildWelcomeEmailForm,
         StudioHoursFormSet,
@@ -1509,6 +1510,8 @@ def _guild_edit_context(
             )
         ),
         "staff_rows": guild.staff_layout(),
+        # Its own ids: the page's main form already has an id_name (the guild's name).
+        "staff_heading_form": GuildStaffHeadingForm(auto_id="id_section_%s"),
         # The Staff tab's Class Reviewer switches (#816): who is on, and whether this viewer may flip them.
         "class_reviewer_ids": guild.class_reviewer_ids(),
         "can_set_class_reviewers": can_set_class_reviewers(request, guild),
@@ -2179,6 +2182,67 @@ def guild_staff_order(request: HttpRequest, pk: int) -> HttpResponse:
         trigger_toast(response, str(exc), "error")
         return response
     return HttpResponse(status=204)
+
+
+def _staff_tab(guild: Guild) -> HttpResponse:
+    """Back to Guild Settings > Staff."""
+    return redirect(f"{reverse('hub_guild_edit', args=[guild.pk])}?tab=staff")
+
+
+@login_required
+@require_POST
+def guild_staff_heading_add(request: HttpRequest, pk: int) -> HttpResponse:
+    """+ Add a section on the Staff tab (#1535): a heading named as typed, last in the list; a blank name adds nothing."""
+    from hub.forms import GuildStaffHeadingForm
+
+    guild = get_object_or_404(Guild, pk=pk)
+    forbidden = _require_can_edit_guild(request, guild)
+    if forbidden is not None:
+        return forbidden
+    form = GuildStaffHeadingForm(request.POST)
+    if form.is_valid():
+        heading = guild.add_staff_heading(form.cleaned_data["name"])
+        messages.success(request, f"Added the section {heading.name}. Drag it where it belongs.")
+    else:
+        messages.error(request, str(form.errors["name"][0]))
+    return _staff_tab(guild)
+
+
+@login_required
+@require_POST
+def guild_staff_heading_rename(request: HttpRequest, pk: int, heading_pk: int) -> HttpResponse:
+    """Rename a section in place on the Staff tab (#1535): JSON ``{"name": ...}``, or 422 with the toast for a blank one."""
+    from hub.forms import GuildStaffHeadingForm
+    from membership.models import GuildStaffHeading
+
+    guild = get_object_or_404(Guild, pk=pk)
+    forbidden = _require_can_edit_guild(request, guild)
+    if forbidden is not None:
+        return forbidden
+    heading = get_object_or_404(GuildStaffHeading, pk=heading_pk, guild=guild)
+    form = GuildStaffHeadingForm(request.POST)
+    if not form.is_valid():
+        response = JsonResponse({"errors": form.errors}, status=422)
+        trigger_toast(response, str(form.errors["name"][0]), "error")
+        return response
+    heading.rename(form.cleaned_data["name"])
+    return JsonResponse({"name": heading.name})
+
+
+@login_required
+@require_POST
+def guild_staff_heading_delete(request: HttpRequest, pk: int, heading_pk: int) -> HttpResponse:
+    """Remove a section from the confirm on the Staff tab (#1535); every row stays where it was."""
+    from membership.models import GuildStaffHeading
+
+    guild = get_object_or_404(Guild, pk=pk)
+    forbidden = _require_can_edit_guild(request, guild)
+    if forbidden is not None:
+        return forbidden
+    heading = get_object_or_404(GuildStaffHeading, pk=heading_pk, guild=guild)
+    heading.delete()
+    messages.success(request, f"Removed the section {heading.name}. Everyone listed under it stays where they were.")
+    return _staff_tab(guild)
 
 
 def _flash_hidden_times(request: HttpRequest, guild: Guild, previous: Member | None, new_lead: Member | None) -> None:

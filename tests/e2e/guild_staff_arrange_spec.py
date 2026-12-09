@@ -98,3 +98,53 @@ def describe_guild_staff_arrange():
         assert _order(guild) == [secretary.pk, treasurer.pk, orientor.pk, added.pk]
         # The page reloads itself and then shows the row it did not know about.
         expect(_row(page, added)).to_be_visible(timeout=10000)
+
+    def it_adds_a_section_renames_it_in_place_and_drags_a_row_under_it(live_server, page, login_via_code):
+        guild, (secretary, treasurer, orientor) = _seed()
+        _sign_in_as_lead(login_via_code, guild)
+        _open_staff_tab(page, live_server, guild)
+
+        # + Add a section: the modal's one field; the heading lands last.
+        page.get_by_role("button", name="+ Add a section").click()
+        add_form = page.locator("[data-staff-section-add]")
+        add_form.get_by_label("Name").fill("Studies")
+        add_form.get_by_role("button", name="Add Section").click()
+        expect(page.locator('[data-staff-item^="heading:"]')).to_be_visible()
+        page.wait_for_function(ALPINE_READY)
+        heading = guild.staff_headings.get()
+        assert guild.staff_order_tokens()[-1] == f"heading:{heading.pk}"
+
+        # The pencil renames it in place: Esc puts the old name back, Enter saves.
+        row = page.locator(f'[data-staff-item="heading:{heading.pk}"]')
+        field = row.get_by_label("Section name")
+        row.locator("[data-heading-rename]").click()
+        field.fill("Nonsense")
+        field.press("Escape")
+        expect(row.locator("[data-heading-title]")).to_have_text("Studies")
+        row.locator("[data-heading-rename]").click()
+        field.fill("Work Studies")
+        field.press("Enter")
+        page.wait_for_function(SAVED_PAST, arg=1)
+        heading.refresh_from_db()
+        assert heading.name == "Work Studies"
+
+        # Dana's Secretary row dragged onto the heading lands under it.
+        _row(page, secretary).locator(".pl-slide-grip").drag_to(row)
+        page.wait_for_function(SAVED_PAST, arg=2)
+        assert guild.staff_order_tokens() == [
+            f"row:{treasurer.pk}",
+            f"row:{orientor.pk}",
+            f"heading:{heading.pk}",
+            f"row:{secretary.pk}",
+        ]
+
+        page.goto(f"{live_server.url}{reverse('hub_guild_detail', args=[guild.slug])}")
+        card = page.locator("[data-help-key='guild.staff-roster']")
+        expect(card.locator("h4.pl-staff-heading")).to_have_text("Work Studies")
+        html = card.inner_html()
+        assert html.index(f'data-staff-card-heading="{heading.pk}"') < html.index(
+            f'data-staff-card-row="{secretary.pk}"'
+        )
+        assert html.index(f'data-staff-card-row="{orientor.pk}"') < html.index(
+            f'data-staff-card-heading="{heading.pk}"'
+        )

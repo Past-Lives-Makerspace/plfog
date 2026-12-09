@@ -1,0 +1,13 @@
+{% comment %}
++ Add a section on Guild Settings > Staff (#1535): the modal's body. One field, the name as the
+guild wants it; the new heading lands last in the list and is dragged from there. A plain POST that
+comes back to the Staff tab with a message; a blank name adds nothing and says so.
+{% endcomment %}
+<form method="post" action="{% url 'hub_guild_staff_heading_add' guild.pk %}" data-staff-section-add>
+  {% csrf_token %}
+  {% include "components/form_field.html" with field=staff_heading_form.name %}
+  <div class="pl-modal__actions">
+    <button type="submit" class="pl-btn pl-btn--primary">Add Section</button>
+    <button type="button" class="pl-btn pl-btn--secondary" @click="$dispatch('close-modal', 'staff-section-add')">Cancel</button>
+  </div>
+</form>

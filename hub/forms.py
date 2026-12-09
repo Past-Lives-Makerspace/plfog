@@ -5241,8 +5241,22 @@ class GuildLeadForm(forms.Form):
             cast(forms.ModelChoiceField, self.fields["member"]).queryset = member_queryset
 
 
-#: One item of the Guild Staff list as the reorder route names it: a staff row (#1535).
-_STAFF_ORDER_TOKEN = re.compile(r"^row:\d+$")
+#: One item of the Guild Staff list as the reorder route names it: a staff row or a heading (#1535).
+_STAFF_ORDER_TOKEN = re.compile(r"^(row|heading):\d+$")
+
+#: The refusal of a blank section name on Guild Settings > Staff (#1535).
+STAFF_HEADING_BLANK = "Give the section a name."
+
+
+class GuildStaffHeadingForm(forms.Form):
+    """A section heading's name on the Guild Staff card (#1535): any text up to 60 characters, kept as typed."""
+
+    name = forms.CharField(
+        label="Name",
+        max_length=60,
+        help_text="Up to 60 characters. It shows on the Guild Staff card exactly as you type it, at the end of the list; drag it from there.",
+        error_messages={"required": STAFF_HEADING_BLANK},
+    )
 
 
 class GuildStaffOrderForm(forms.Form):

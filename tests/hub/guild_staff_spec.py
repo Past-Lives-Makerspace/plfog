@@ -634,6 +634,7 @@ def describe_staff_list_query_counts():
         guild = GuildFactory(guild_lead=lead.member)
         for _ in range(2):
             GuildStaffMembershipFactory(guild=guild, member=MemberFactory(), role=Role.ORIENTER)
+            guild.add_staff_heading("Section")  # type: ignore[attr-defined]
         client.login(username="qc_lead", password="pass")
         page = reverse("hub_guild_detail", args=[guild.slug])
         tab = reverse("hub_guild_edit", args=[guild.pk])
@@ -641,4 +642,112 @@ def describe_staff_list_query_counts():
         before = (_queries(client, page), _queries(client, tab))
         for _ in range(4):
             GuildStaffMembershipFactory(guild=guild, member=MemberFactory(), role=Role.ORIENTER)
+            guild.add_staff_heading("Section")  # type: ignore[attr-defined]
         assert (_queries(client, page), _queries(client, tab)) == before
+
+
+def describe_staff_sections():
+    """+ Add a section, rename in place and remove on the Staff tab, and the card that shows them (#1535)."""
+
+    def _lead_guild(username: str) -> object:
+        lead = _member_user(username)
+        return GuildFactory(guild_lead=lead.member)
+
+    def it_adds_a_section_last_and_the_guild_page_shows_it_with_its_rows(client: Client):
+        guild = _lead_guild("sec_add")
+        row = GuildStaffMembershipFactory(guild=guild, member=MemberFactory(full_legal_name="Ann"), role=Role.SECRETARY)
+        client.login(username="sec_add", password="pass")
+        response = client.post(
+            reverse("hub_guild_staff_heading_add", args=[guild.pk]), {"name": "Work Studies"}, follow=True
+        )
+        assert response.redirect_chain[-1][0].endswith("?tab=staff")
+        assert "Added the section Work Studies." in response.content.decode()
+        heading = guild.staff_headings.get()  # type: ignore[attr-defined]
+        assert guild.staff_layout() == [row, heading]  # type: ignore[attr-defined]
+        assert f'data-staff-item="heading:{heading.pk}"' in response.content.decode()
+        guild.reorder_staff([heading.staff_token, row.staff_token])  # type: ignore[attr-defined]
+        content = client.get(reverse("hub_guild_detail", args=[guild.slug])).content.decode()  # type: ignore[attr-defined]
+        assert content.index(f'data-staff-card-heading="{heading.pk}"') < content.index(
+            f'data-staff-card-row="{row.pk}"'
+        )
+        assert ">Work Studies</h4>" in content
+
+    def it_refuses_a_blank_name_and_adds_nothing(client: Client):
+        guild = _lead_guild("sec_blank")
+        client.login(username="sec_blank", password="pass")
+        response = client.post(reverse("hub_guild_staff_heading_add", args=[guild.pk]), {"name": "   "}, follow=True)
+        assert "Give the section a name." in response.content.decode()
+        assert not guild.staff_headings.exists()  # type: ignore[attr-defined]
+
+    def it_renames_a_section_and_answers_with_the_name(client: Client):
+        guild = _lead_guild("sec_rename")
+        heading = guild.add_staff_heading("Officers")  # type: ignore[attr-defined]
+        client.login(username="sec_rename", password="pass")
+        url = reverse("hub_guild_staff_heading_rename", args=[guild.pk, heading.pk])  # type: ignore[attr-defined]
+        response = client.post(url, {"name": "Council"})
+        assert response.json() == {"name": "Council"}
+        heading.refresh_from_db()
+        assert heading.name == "Council"
+
+    def it_refuses_a_blank_rename_with_a_422_and_the_toast(client: Client):
+        import json
+
+        guild = _lead_guild("sec_rename_blank")
+        heading = guild.add_staff_heading("Officers")  # type: ignore[attr-defined]
+        client.login(username="sec_rename_blank", password="pass")
+        url = reverse("hub_guild_staff_heading_rename", args=[guild.pk, heading.pk])  # type: ignore[attr-defined]
+        response = client.post(url, {"name": ""})
+        assert response.status_code == 422
+        assert json.loads(response["HX-Trigger"])["showToast"]["message"] == "Give the section a name."
+        heading.refresh_from_db()
+        assert heading.name == "Officers"
+
+    def it_removes_a_section_and_keeps_every_row(client: Client):
+        guild = _lead_guild("sec_remove")
+        row = GuildStaffMembershipFactory(guild=guild, role=Role.SECRETARY)
+        heading = guild.add_staff_heading("Officers")  # type: ignore[attr-defined]
+        client.login(username="sec_remove", password="pass")
+        response = client.post(
+            reverse("hub_guild_staff_heading_delete", args=[guild.pk, heading.pk]),
+            follow=True,  # type: ignore[attr-defined]
+        )
+        assert "Removed the section Officers." in response.content.decode()
+        assert guild.staff_layout() == [row]  # type: ignore[attr-defined]
+
+    def it_saves_an_order_with_headings(client: Client):
+        guild = _lead_guild("sec_order")
+        row = GuildStaffMembershipFactory(guild=guild, role=Role.SECRETARY)
+        heading = guild.add_staff_heading("Officers")  # type: ignore[attr-defined]
+        client.login(username="sec_order", password="pass")
+        response = client.post(
+            reverse("hub_guild_staff_order", args=[guild.pk]),  # type: ignore[attr-defined]
+            {"order": f"heading:{heading.pk},row:{row.pk}"},
+        )
+        assert response.status_code == 204
+        assert guild.staff_layout() == [heading, row]  # type: ignore[attr-defined]
+
+    def it_refuses_every_section_action_to_someone_who_cannot_edit_the_guild(client: Client):
+        guild = _lead_guild("sec_gate_lead")
+        heading = guild.add_staff_heading("Officers")  # type: ignore[attr-defined]
+        _member_user("sec_gate_outsider")
+        client.login(username="sec_gate_outsider", password="pass")
+        for name, args in (
+            ("hub_guild_staff_heading_add", [guild.pk]),  # type: ignore[attr-defined]
+            ("hub_guild_staff_heading_rename", [guild.pk, heading.pk]),  # type: ignore[attr-defined]
+            ("hub_guild_staff_heading_delete", [guild.pk, heading.pk]),  # type: ignore[attr-defined]
+        ):
+            response = client.post(reverse(name, args=args), {"name": "Taken"})
+            assert (response.status_code, response.content) == (403, b"Forbidden")
+        heading.refresh_from_db()
+        assert heading.name == "Officers"
+        assert guild.staff_headings.count() == 1  # type: ignore[attr-defined]
+
+    def it_404s_a_section_of_another_guild(client: Client):
+        guild = _lead_guild("sec_other")
+        stranger = GuildFactory().add_staff_heading("Elsewhere")
+        client.login(username="sec_other", password="pass")
+        for name in ("hub_guild_staff_heading_rename", "hub_guild_staff_heading_delete"):
+            response = client.post(reverse(name, args=[guild.pk, stranger.pk]), {"name": "Mine"})  # type: ignore[attr-defined]
+            assert response.status_code == 404
+        stranger.refresh_from_db()
+        assert stranger.name == "Elsewhere"

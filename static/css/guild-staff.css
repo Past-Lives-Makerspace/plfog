@@ -47,3 +47,63 @@
     }
 }
 
+
+/* A section heading the guild added to its card, rendered exactly as typed. */
+.pl-staff-heading {
+    margin: 0.75rem 0 0;
+    padding: 0.75rem 0 0.25rem;
+    border-top: 1px solid var(--hub-border, rgba(127, 127, 127, 0.25));
+    font-family: Lato, sans-serif;
+    font-weight: 700;
+    font-size: 0.9375rem;
+    color: var(--hub-text, inherit);
+    overflow-wrap: anywhere;
+}
+
+/* The Staff tab's heading rows: an inset tint, and the heading in the card's heading face. */
+.pl-staff-row--heading {
+    background: var(--hub-surface);
+}
+
+.pl-staff-row--heading .pl-slide-summary__title {
+    font-family: Lato, sans-serif;
+    font-weight: 700;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+/* Rename in place: the heading becomes a field sized to a name (Rule 28), themed by .hub-form-group. */
+.pl-staff-row__rename {
+    margin: 0;
+}
+
+.pl-staff-row__rename input {
+    width: 16rem;
+    max-width: 100%;
+    padding: 0.3rem 0.5rem;
+    font-size: 0.9375rem;
+}
+
+/* The pencil and the X wear the arrows' button chrome; the X turns red on hover. */
+.pl-staff-row__tool {
+    font-size: 0.95rem;
+}
+
+.pl-staff-row__tool--danger:hover {
+    color: var(--color-error, #c0392b);
+    border-color: var(--color-error, #c0392b);
+}
+
+/* + Add a section under the list, clear of the add form below it. */
+.pl-staff-section-add {
+    margin-bottom: 1.5rem;
+}
+
+/* The Remove section confirm's message. */
+.pl-staff-heading-confirm {
+    margin: 0 0 1.5rem;
+}
+
+.pl-staff-row__rename[hidden] {
+    display: none;
+}
