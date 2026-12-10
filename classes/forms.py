@@ -22,8 +22,9 @@ from django.utils.html import format_html
 from django.utils.text import slugify
 
 from billing.credit_spend import STRIPE_MIN_CHARGE_CENTS, CreditSpend, plan_spend
-from billing.exceptions import CreditChangedError
+from billing.exceptions import CreditChangedError, GiftCodeNotFoundError, GiftCodeTriesExceededError
 from billing.forms import RefundShareDecisionForm
+from billing.gift_certificates import CHECKOUT_MISS_MESSAGE, is_selling, lookup_code
 from core.html_sanitize import clean_rich_body, clean_rich_html
 from core.integrations.eventbrite import EVENTBRITE_RULES, ListingCheck, fee_breakdown
 from core.widgets import PageContentEditorWidget, RichBodyEditorWidget, RichTextEditorWidget
@@ -95,6 +96,7 @@ if TYPE_CHECKING:
 
     from django.utils.safestring import SafeString
 
+    from billing.models import GiftCertificate
     from classes.models import RegistrationQuerySet
     from membership.models import Member
 
@@ -2473,6 +2475,9 @@ class RegistrationForm(forms.ModelForm):
     )
     use_credit = forms.BooleanField(required=False, initial=True, label="Use my credit")
     credit_shown_cents = forms.IntegerField(required=False, min_value=0, widget=forms.HiddenInput)
+    # The gift code the page applied and what it showed coming off the code (#1490 part 4c).
+    gift_code = forms.CharField(max_length=40, required=False, widget=forms.HiddenInput)
+    gift_shown_cents = forms.IntegerField(required=False, min_value=0, widget=forms.HiddenInput)
 
     class Meta:
         model = Registration
@@ -2514,6 +2519,7 @@ class RegistrationForm(forms.ModelForm):
         custom_answers_initial: dict[int, str] | None = None,
         refresh_params: Mapping[str, str] | None = None,
         resuming: Registration | None = None,
+        gift_rate_key: str = "",
         **kwargs,
     ) -> None:
         super().__init__(*args, **kwargs)
@@ -2527,6 +2533,8 @@ class RegistrationForm(forms.ModelForm):
         if member is None and user is not None and user.is_authenticated:
             member = getattr(user, "member", None)
         self.member = member
+        # Who a gift code miss counts against: the member, else the guest's address (#1490 part 4c).
+        self._gift_rate_key = str(member.pk) if member is not None else f"ip:{gift_rate_key}"
         self.client_ip = client_ip
         self.is_waitlist = is_waitlist
         # The page's own query (``waitlist``, ``waitlist_token``), kept on the refresh URL so the
@@ -2589,6 +2597,10 @@ class RegistrationForm(forms.ModelForm):
             # Credit is a signed in member's own and only pays for a seat (#1490 part 4).
             self.fields.pop("use_credit")
             self.fields.pop("credit_shown_cents")
+        if self.is_waitlist or not is_selling():
+            # A gift code pays for a seat, and only while the Gift certificates switch is on (#1490 part 4c).
+            self.fields.pop("gift_code")
+            self.fields.pop("gift_shown_cents")
 
     def _wire_price_refresh(self) -> None:
         """Re-fetch the price summary when the email or the code box changes.
@@ -2605,10 +2617,13 @@ class RegistrationForm(forms.ModelForm):
         url = self.offering.register_path
         if self._refresh_params:
             url += "?" + urlencode(self._refresh_params)
+        # The gift code's Apply and Remove code refresh the same way (templates/classes/public/_gift_code.html).
+        self.refresh_url = url
+        self.refresh_oob = select_oob
         refresh_attrs = {
             "hx-get": url,
             "hx-trigger": "change",
-            "hx-include": "[name=email],[name=discount_code],[name=use_credit]",
+            "hx-include": "[name=email],[name=discount_code],[name=use_credit],[name=gift_code][form=reg-form]",
             "hx-target": "#reg-price-summary",
             "hx-select": "#reg-price-summary",
             "hx-swap": "outerHTML",
@@ -2679,8 +2694,9 @@ class RegistrationForm(forms.ModelForm):
                     "The total comes out to less than $0.50, which we can't charge online. "
                     "Please remove any discount code, or contact the studio if this looks wrong."
                 )
-            if self.credit_spend().credit_cents != self.credit_shown:
-                # The balance moved since the page was drawn (another tab spent or added credit).
+            spend = self.credit_spend()
+            if spend.member_cents != self.credit_shown or spend.code_cents != self.gift_shown:
+                # A balance moved since the page was drawn (another tab spent the code or the credit).
                 raise forms.ValidationError(str(CreditChangedError()))
         return data
 
@@ -2721,12 +2737,68 @@ class RegistrationForm(forms.ModelForm):
     def credit_spend(self) -> CreditSpend:
         """How this validated submission's price is paid, read without a lock; the hold re-reads it under one."""
         balance = self.credit_balance_cents if self.credit_member is not None else 0
-        return plan_spend(self.compute_final_price_cents(), balance)
+        return plan_spend(self.compute_final_price_cents(), balance, self.gift_code_balance_cents)
 
     def credit_quote(self) -> CreditSpend:
-        """How the price on the page is paid, as the page stands: Use my credit as rendered, ticked by default."""
+        """How the price on the page is paid, as the page stands: the code first, then Use my credit as rendered."""
         ticked = "use_credit" in self.fields and bool(self["use_credit"].value())
-        return plan_spend(self.quoted_price_cents(), self.credit_balance_cents if ticked else 0)
+        balance = self.credit_balance_cents if ticked else 0
+        return plan_spend(self.quoted_price_cents(), balance, self.gift_code_balance_cents)
+
+    @property
+    def offers_gift_code(self) -> bool:
+        """Whether the page draws Have a gift code?: the switch is on and the seat costs money (#1490 part 4c)."""
+        return "gift_code" in self.fields and self.quoted_price_cents() > 0
+
+    @property
+    def shows_bill(self) -> bool:
+        """Whether the price summary is the itemized bill: there is member credit or a gift code to take off."""
+        return self.shows_credit_line or self.offers_gift_code
+
+    @cached_property
+    def _gift_lookup(self) -> tuple[GiftCertificate | None, str]:
+        """The certificate the page's gift code names, or why there is none; one lookup, so one counted miss, per request."""
+        if "gift_code" not in self.fields:
+            return None, ""
+        typed = str(self["gift_code"].value() or "").strip()
+        if not typed:
+            return None, ""
+        try:
+            return lookup_code(self._gift_rate_key, typed), ""
+        except GiftCodeTriesExceededError as refusal:
+            return None, str(refusal)
+        except GiftCodeNotFoundError:
+            return None, CHECKOUT_MISS_MESSAGE
+
+    @cached_property
+    def gift_code_balance_cents(self) -> int:
+        """What the applied code holds for this signup, 0 with none: counting what the signup being resumed holds of it."""
+        from billing.models import Credit
+
+        certificate = self._gift_lookup[0]
+        if certificate is None:
+            return 0
+        held = Credit.objects.code_held_for(certificate, self.resuming) if self.resuming is not None else 0
+        return Credit.objects.code_balance(certificate) + held
+
+    @property
+    def gift_certificate(self) -> GiftCertificate | None:
+        """The applied code's certificate while it still holds something to spend."""
+        return self._gift_lookup[0] if self.gift_code_balance_cents > 0 else None
+
+    @property
+    def gift_code_error(self) -> str:
+        """What the code field says under it: one message for any code that does not pay, a used up one included."""
+        certificate, error = self._gift_lookup
+        return CHECKOUT_MISS_MESSAGE if certificate is not None and self.gift_certificate is None else error
+
+    @property
+    def gift_shown(self) -> int:
+        """The code's part the submitted page showed coming off, in cents; 0 when it showed none."""
+        if "gift_shown_cents" not in self.fields:
+            return 0
+        # ``get``: a tampered value fails its own field and is missing here; that error already refuses the form.
+        return self.cleaned_data.get("gift_shown_cents") or 0
 
     @property
     def validated_discount(self) -> DiscountCode | None:

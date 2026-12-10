@@ -34,19 +34,23 @@
         {% endif %}
         <div class="reg-summary pl-reg-summary">
           <div>{{ offering.title|strip_date_suffix }}</div>
-          {# The quote for the email, code and Use my credit as they stand; swapped whole by the HTMX refresh those inputs carry. #}
+          {# The quote for the email, code, Use my credit and gift code as they stand; swapped whole by the HTMX refresh those inputs carry. #}
           <div id="reg-price-summary">
-            {% if form.shows_credit_line %}
+            {% if form.shows_bill %}
               <ul class="pl-reg-bill"><li class="pl-reg-bill__row"><span>Class</span><span>{% if offering.sale_is_active %}<span class="reg-was">{{ offering.price_cents|cents_as_dollars }}</span> {% endif %}{{ quoted_price_cents|cents_as_dollars }}</span></li></ul>
+              {% if form.shows_credit_line %}
               <div class="pl-credit-line">
                 {{ form.use_credit }}
                 <span class="pl-credit-line__icon"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12V8H6a2 2 0 0 1 0-4h12v4"/><path d="M4 6v12a2 2 0 0 0 2 2h14v-4"/><path d="M18 12a2 2 0 0 0 0 4h4v-4z"/></svg></span>
-                <span class="pl-credit-line__text">{% if credit_quote.credit_cents %}<b>{{ credit_quote.credit_cents|cents_as_dollars }} credit</b> will come off{% else %}<b>{{ form.credit_balance_cents|cents_as_dollars }} credit</b> not used{% endif %}<a href="{% url 'hub_tab_detail' %}" class="pl-credit-line__link">Your Credit Is on My Tab &rarr;</a></span>
-                {% if credit_quote.credit_cents %}<span class="pl-credit-line__amt">&minus;{{ credit_quote.credit_cents|cents_as_dollars }}</span>{% endif %}
+                <span class="pl-credit-line__text">{% if credit_quote.member_cents %}<b>{{ credit_quote.member_cents|cents_as_dollars }} credit</b> will come off{% else %}<b>{{ form.credit_balance_cents|cents_as_dollars }} credit</b> not used{% endif %}<a href="{% url 'hub_tab_detail' %}" class="pl-credit-line__link">Your Credit Is on My Tab &rarr;</a></span>
+                {% if credit_quote.member_cents %}<span class="pl-credit-line__amt">&minus;{{ credit_quote.member_cents|cents_as_dollars }}</span>{% endif %}
               </div>
-              <input type="hidden" name="credit_shown_cents" form="reg-form" value="{{ credit_quote.credit_cents }}">
+              <input type="hidden" name="credit_shown_cents" form="reg-form" value="{{ credit_quote.member_cents }}">
+              {% endif %}
+              {% if form.offers_gift_code %}{% include "classes/public/_gift_code.html" %}{% endif %}
               <ul class="pl-reg-bill"><li class="pl-reg-bill__row pl-reg-bill__row--total"><span>{% if credit_quote.covers %}Nothing to pay{% else %}Your card pays{% endif %}</span><span class="pl-reg-bill__total">{{ credit_quote.card_cents|cents_as_dollars }}</span></li></ul>
-              {% if credit_quote.credit_cents and credit_quote.left_cents %}<p class="pl-reg-bill__after">{{ credit_quote.left_cents|cents_as_dollars }} credit stays on My Tab.</p>{% endif %}
+              {% if credit_quote.member_cents and credit_quote.left_cents %}<p class="pl-reg-bill__after">{{ credit_quote.left_cents|cents_as_dollars }} credit stays on My Tab.</p>{% endif %}
+              {% if credit_quote.code_cents %}<p class="pl-reg-bill__after">{% if credit_quote.code_left_cents %}{{ credit_quote.code_left_cents|cents_as_dollars }} stays on the code for next time.{% else %}The code is used up by this class.{% endif %}</p>{% endif %}
             {% elif offering.sale_is_active %}
               <div class="total"><span class="reg-was">{{ offering.price_cents|cents_as_price }}</span> {{ quoted_price_cents|cents_as_price }}</div>
               <div class="reg-sale-badge">{{ offering.sale_savings_display }}</div>
@@ -171,9 +175,9 @@
             {% comment %}Free-vs-paid stays keyed on price_cents — a paid class on sale is
             still a paid class (validation guarantees sale_price_cents > 0 here).{% endcomment %}
             {# Credit covering the whole price confirms with no card (#1490 part 4). #}
-            <span id="reg-submit-text">{% if offering.price_cents == 0 or credit_quote.covers %}Confirm Registration{% elif form.shows_credit_line %}Next: <span id="reg-submit-label">{{ credit_quote.card_cents|cents_as_dollars }}</span>{% else %}Next: <span id="reg-submit-label">{{ quoted_price_cents|cents_as_price }}</span>{% endif %}</span>
+            <span id="reg-submit-text">{% if offering.price_cents == 0 or credit_quote.covers %}Confirm Registration{% elif form.shows_bill %}Next: <span id="reg-submit-label">{{ credit_quote.card_cents|cents_as_dollars }}</span>{% else %}Next: <span id="reg-submit-label">{{ quoted_price_cents|cents_as_price }}</span>{% endif %}</span>
           </button>
-          <div class="reg-help" id="reg-pay-help" style="text-align:center">{% if credit_quote.covers %}No card needed: your credit pays for this class.{% else %}Payment is processed securely by Stripe. We never see your card details.{% endif %}</div>
+          <div class="reg-help" id="reg-pay-help" style="text-align:center">{% if credit_quote.covers and not credit_quote.member_cents %}No card needed: your gift code pays for this class.{% elif credit_quote.covers %}No card needed: your credit pays for this class.{% else %}Payment is processed securely by Stripe. We never see your card details.{% endif %}</div>
         </form>
       </div>
     </div>

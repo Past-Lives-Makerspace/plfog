@@ -3408,6 +3408,11 @@ class CreditQuerySet(models.QuerySet["Credit"]):
         total = self.held_by(registration).filter(member=member).aggregate(total=Coalesce(Sum("amount"), 0))["total"]
         return -int(total)
 
+    def code_held_for(self, certificate: GiftCertificate, registration: Registration) -> int:
+        """Cents of a gift code one signup holds, 0 when none: the code's to spend again on that signup (#1490 part 4c)."""
+        lines = self.held_by(registration).filter(certificate=certificate, member__isnull=True)
+        return -int(lines.aggregate(total=Coalesce(Sum("amount"), 0))["total"])
+
     def balance_for(self, member: Member, equipment: Equipment) -> int:
         """A member's hours credit on one item, in minutes: the sum of their hours lines there, 0 when none."""
         total = (

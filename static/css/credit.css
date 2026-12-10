@@ -185,6 +185,18 @@
 .pl-reg-bill__total { font-family: var(--font-heading); font-size: 24px; font-weight: 900; color: var(--hub-text); }
 .pl-reg-bill__after { margin-top: 6px; font-size: 12px; color: var(--text2); }
 
+/* A gift code at class checkout (#1490 part 4c): Have a gift code?, the code field, and the applied line's Remove code */
+.pl-credit-code-entry { margin-top: 10px; }
+.cp-page .pl-credit-code-entry.reg-field { margin-bottom: 0; }
+.pl-credit-code-entry__toggle { background: none; border: 0; padding: 4px 0; font: inherit; font-size: 13px; font-weight: 600; color: var(--hub-link); cursor: pointer; }
+.pl-credit-code-entry__row { display: flex; gap: 8px; align-items: stretch; margin-top: 6px; }
+.cp-page .pl-credit-code-entry__row input.pl-credit-code { flex: 1 1 auto; min-width: 0; max-width: none; font-size: 1rem !important; letter-spacing: 0.06em; }
+.pl-credit-code-entry__row .pl-btn { flex: none; }
+.pl-credit-code-entry__hint { margin: 6px 0 0; font-size: 12px; color: var(--text2); }
+.pl-credit-code-entry__error { margin: 6px 0 0; font-size: 13px; color: var(--red, #c0392b); }
+.pl-credit-line__remove { display: block; background: none; border: 0; padding: 0; font: inherit; font-size: 0.8125rem; font-weight: 600; color: var(--hub-link); cursor: pointer; }
+.pl-credit-line__code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 0.08em; }
+
 /* ==========================================================================
    The refund modal on a signup credit paid part of (#1490 part 4b): where each part goes back
    ========================================================================== */

@@ -13,15 +13,17 @@ it, because the spend never happened. Once the row confirms they are its payment
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from django.db import transaction
 from django.db.models import Min, Sum
+from django.db.models.functions import Coalesce
 
 from billing.exceptions import CreditChangedError, RefundNotPossibleError
 from billing.models import Credit
 
 if TYPE_CHECKING:
+    from billing.models import GiftCertificate
     from classes.models import Registration
     from membership.models import Member
 
@@ -31,11 +33,22 @@ STRIPE_MIN_CHARGE_CENTS = 50
 
 @dataclass(frozen=True)
 class CreditSpend:
-    """How one price is paid: ``credit_cents`` from a balance of ``balance_cents``, the rest by card."""
+    """How one price is paid: a gift code's part, then the member's credit, then the card.
+
+    ``credit_cents`` is all the credit (code and member), ``code_cents`` the code's share of it
+    from a code holding ``code_balance_cents``, and the member pays the rest of it from ``balance_cents``.
+    """
 
     price_cents: int
     balance_cents: int
     credit_cents: int
+    code_balance_cents: int = 0
+    code_cents: int = 0
+
+    @property
+    def member_cents(self) -> int:
+        """What the member's own credit pays."""
+        return self.credit_cents - self.code_cents
 
     @property
     def card_cents(self) -> int:
@@ -44,8 +57,13 @@ class CreditSpend:
 
     @property
     def left_cents(self) -> int:
-        """The credit still on the balance after this spend."""
-        return self.balance_cents - self.credit_cents
+        """The member's credit still on their balance after this spend."""
+        return self.balance_cents - self.member_cents
+
+    @property
+    def code_left_cents(self) -> int:
+        """What stays on the gift code after this spend."""
+        return self.code_balance_cents - self.code_cents
 
     @property
     def covers(self) -> bool:
@@ -53,16 +71,23 @@ class CreditSpend:
         return self.credit_cents > 0 and self.card_cents == 0
 
 
-def plan_spend(price_cents: int, balance_cents: int) -> CreditSpend:
-    """Credit first, the card the rest, and never a card part Stripe would refuse.
+def plan_spend(price_cents: int, balance_cents: int, code_balance_cents: int = 0) -> CreditSpend:
+    """A gift code first, the member's credit next, the card the rest, and never a card part Stripe would refuse.
 
-    A card part between 1 and 49 cents uses that much less credit so the card pays $0.50;
-    a balance that covers the whole price covers it.
+    A card part between 1 and 49 cents uses that much less credit so the card pays $0.50, taken
+    off the member's part before the code's; credit that covers the whole price covers it.
     """
-    credit = max(0, min(balance_cents, price_cents))
+    code_balance = max(0, code_balance_cents)
+    credit = max(0, min(max(0, balance_cents) + code_balance, price_cents))
     if 0 < price_cents - credit < STRIPE_MIN_CHARGE_CENTS:
         credit = max(0, price_cents - STRIPE_MIN_CHARGE_CENTS)
-    return CreditSpend(price_cents=price_cents, balance_cents=max(0, balance_cents), credit_cents=credit)
+    return CreditSpend(
+        price_cents=price_cents,
+        balance_cents=max(0, balance_cents),
+        credit_cents=credit,
+        code_balance_cents=code_balance,
+        code_cents=min(code_balance, credit),
+    )
 
 
 def _lock_members(*member_ids: int | None) -> None:
@@ -73,41 +98,60 @@ def _lock_members(*member_ids: int | None) -> None:
     list(Member.objects.select_for_update().filter(pk__in=ids).order_by("pk").values_list("pk", flat=True))
 
 
-def hold_for_registration(
-    registration: Registration, member: Member | None, *, price_cents: int, shown_cents: int
-) -> CreditSpend:
-    """Hold ``member``'s credit against a PENDING class signup, replacing any hold it already has.
+def _lock_certificates(*certificate_ids: int | None) -> None:
+    """Take the row locks on these gift certificates, in pk order; always before any member's (#1490 part 4c)."""
+    from billing.models import GiftCertificate
 
-    The old hold goes back and the balance is read again inside the lock, so a re-mint at a new
-    price or a changed choice spends exactly what this submission planned. ``member`` is None when
-    the signup uses no credit. ``shown_cents`` is the credit the page showed: when the balance under
-    the lock plans a different amount, nothing moves.
+    ids = sorted({pk for pk in certificate_ids if pk is not None})
+    list(GiftCertificate.objects.select_for_update().filter(pk__in=ids).order_by("pk").values_list("pk", flat=True))
+
+
+def hold_for_registration(
+    registration: Registration,
+    member: Member | None,
+    *,
+    price_cents: int,
+    shown_cents: int,
+    certificate: GiftCertificate | None = None,
+    code_shown_cents: int = 0,
+) -> CreditSpend:
+    """Hold a gift code's and ``member``'s credit against a PENDING class signup, replacing any hold it has.
+
+    The code pays first, then the member's credit. The old hold goes back and both balances are
+    read again inside the locks (the certificate's row, then the member's), so a re-mint at a new
+    price or a changed choice spends exactly what this submission planned, and two checkouts on one
+    code cannot both spend it. ``member`` is None when the signup uses no member credit and
+    ``certificate`` None when it uses no code. ``shown_cents`` and ``code_shown_cents`` are what the
+    page showed coming off each: when the balances under the locks plan anything else, nothing moves.
 
     Raises:
         CreditChangedError: If the credit this would spend differs from what the page showed.
     """
-    if member is None and not registration.credit_cents:
+    if member is None and certificate is None and not registration.credit_cents:
         # Nothing to spend and nothing held: no lock, no write.
         spend = plan_spend(price_cents, 0)
-        if spend.credit_cents != shown_cents:
+        if spend.credit_cents != shown_cents + code_shown_cents:
             raise CreditChangedError
         return spend
     with transaction.atomic():
-        held = list(Credit.objects.held_by(registration).values_list("member_id", flat=True))
-        _lock_members(member.pk if member is not None else None, *held)
+        held = list(Credit.objects.held_by(registration).values_list("member_id", "certificate_id"))
+        _lock_certificates(certificate.pk if certificate is not None else None, *(code for _, code in held))
+        _lock_members(member.pk if member is not None else None, *(owner for owner, _ in held))
         Credit.objects.held_by(registration).delete()
         balance = Credit.objects.dollar_balance(member) if member is not None else 0
-        spend = plan_spend(price_cents, balance)
-        if spend.credit_cents != shown_cents:
+        code_balance = Credit.objects.code_balance(certificate) if certificate is not None else 0
+        spend = plan_spend(price_cents, balance, code_balance)
+        if spend.member_cents != shown_cents or spend.code_cents != code_shown_cents:
             raise CreditChangedError
-        if spend.credit_cents:
-            Credit.objects.create(
-                unit=Credit.Unit.DOLLARS,
-                amount=-spend.credit_cents,
-                member=member,
-                kind=Credit.Kind.SPENT,
-                registration=registration,
+        lines = [
+            _dollar_line(registration, -cents, Credit.Kind.SPENT, member_id, certificate_id)
+            for cents, member_id, certificate_id in (
+                (spend.code_cents, None, certificate.pk if certificate is not None else None),
+                (spend.member_cents, member.pk if member is not None else None, None),
             )
+            if cents
+        ]
+        Credit.objects.bulk_create(lines)
         registration.credit_cents = spend.credit_cents
         registration.save(update_fields=["credit_cents"])
     return spend
@@ -124,40 +168,63 @@ def release_registration_hold(registration: Registration) -> int:
     return released
 
 
-def settle_paid_hold(registration: Registration, *, planned_cents: int, member_id: int) -> int:
+def settle_paid_hold(
+    registration: Registration,
+    *,
+    planned_cents: int,
+    member_id: int,
+    code_cents: int = 0,
+    certificate_id: int | None = None,
+) -> int:
     """Make a paid signup's credit what its paid session was planned with; returns the cents still owed.
 
     The row's hold may not be that session's: a resume re-held credit for a newer session, or the
     checkout was abandoned and its hold released, before an older session was paid. A hold the
-    session did not plan goes back, and credit it planned is taken again (``member_id``'s). Call
-    inside the confirm's transaction.
+    session did not plan goes back, and credit it planned is taken again: ``code_cents`` from
+    ``certificate_id``'s code first, then ``planned_cents`` of ``member_id``'s. Call inside the
+    confirm's transaction.
     """
-    if registration.credit_cents == planned_cents:
+    held_code = -int(
+        Credit.objects.held_by(registration)
+        .filter(member__isnull=True)
+        .aggregate(total=Coalesce(Sum("amount"), 0))["total"]
+    )
+    if registration.credit_cents == planned_cents + code_cents and held_code == code_cents:
         return 0
     release_registration_hold(registration)
-    if not planned_cents:
-        return 0
-    return planned_cents - retake_for_paid_registration(registration, member_id=member_id, cents=planned_cents)
+    owed = 0
+    if code_cents:
+        owed += code_cents - retake_for_paid_registration(registration, certificate_id=certificate_id, cents=code_cents)
+    if planned_cents:
+        owed += planned_cents - retake_for_paid_registration(registration, member_id=member_id, cents=planned_cents)
+    return owed
 
 
-def retake_for_paid_registration(registration: Registration, *, member_id: int, cents: int) -> int:
+def retake_for_paid_registration(
+    registration: Registration, *, cents: int, member_id: int | None = None, certificate_id: int | None = None
+) -> int:
     """Take credit again for a checkout paid after its hold was released; returns the cents taken.
 
-    The card already paid its part, so this takes what the balance still holds, up to ``cents``,
-    and never refuses: whatever it cannot take stays owed on the signup. Call inside the confirm's
-    transaction.
+    From ``member_id``'s balance, or ``certificate_id``'s code when that is given. The card already
+    paid its part, so this takes what the balance still holds, up to ``cents``, and never refuses:
+    whatever it cannot take stays owed on the signup. Adds to the row's ``credit_cents``. Call
+    inside the confirm's transaction.
     """
+    from billing.models import GiftCertificate
     from membership.models import Member
 
-    _lock_members(member_id)
-    member = Member.objects.get(pk=member_id)
-    taken = min(cents, Credit.objects.dollar_balance(member))
-    if taken > 0:
-        Credit.objects.create(
-            unit=Credit.Unit.DOLLARS, amount=-taken, member=member, kind=Credit.Kind.SPENT, registration=registration
-        )
-    registration.credit_cents = max(0, taken)
-    return registration.credit_cents
+    if certificate_id is not None:
+        _lock_certificates(certificate_id)
+        balance = Credit.objects.code_balance(GiftCertificate.objects.get(pk=certificate_id))
+        member_id = None
+    else:
+        _lock_members(member_id)
+        balance = Credit.objects.dollar_balance(Member.objects.get(pk=cast("int", member_id)))
+    taken = max(0, min(cents, balance))
+    if taken:
+        _dollar_line(registration, -taken, Credit.Kind.SPENT, member_id, certificate_id).save()
+    registration.credit_cents += taken
+    return taken
 
 
 @dataclass(frozen=True)

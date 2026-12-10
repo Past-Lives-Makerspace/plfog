@@ -387,8 +387,14 @@ def _settle_planned_credit(registration: Registration, session: dict[str, Any], 
         return  # minted before #1490 part 4, when no checkout spent credit: the row's hold is all there is
     planned = int(metadata["credit_cents"])
     member_id = int(metadata["credit_member_id"]) if planned else 0
-    if settle_paid_hold(registration, planned_cents=planned, member_id=member_id):
-        registration.payment_due_cents = amount_total + planned
+    # A gift code's part, planned first, from the code itself (#1490 part 4c).
+    code_cents = int(metadata["gift_cents"]) if "gift_cents" in metadata else 0
+    certificate_id = int(metadata["gift_certificate_id"]) if code_cents else None
+    owed = settle_paid_hold(
+        registration, planned_cents=planned, member_id=member_id, code_cents=code_cents, certificate_id=certificate_id
+    )
+    if owed:
+        registration.payment_due_cents = amount_total + planned + code_cents
 
 
 def _record_orphaned_payment(registration: Registration, session: dict[str, Any], *, reason: str) -> None:
