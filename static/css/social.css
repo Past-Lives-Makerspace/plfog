@@ -890,6 +890,26 @@
     aspect-ratio: 4 / 5;
 }
 
+/* The Class Calendar (Morlock, 2026-12-09): a day holds every class meeting on it, so its tiles wrap onto
+   more rows of two; a full class is dimmed and struck, as a posted post is checked. */
+.pl-social-thumb--full img {
+    opacity: 0.45;
+    filter: grayscale(0.6);
+}
+
+.pl-social-thumb__full {
+    position: absolute;
+    inset: auto 0 0 0;
+    padding: 1px 0;
+    background: rgba(0, 0, 0, 0.7);
+    color: #fff;
+    font-size: 0.55rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-align: center;
+    text-transform: uppercase;
+}
+
 /* An empty slot: drawn faintly so a day reads as two places, and a drop target for the team. */
 .pl-social-month__slot {
     aspect-ratio: 4 / 5;

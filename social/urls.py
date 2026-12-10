@@ -16,6 +16,7 @@ urlpatterns = [
     # The team's tabs (#1457, part 3).
     path("inbox/", team_views.inbox, name="inbox"),
     path("calendar/", team_views.content_calendar, name="calendar"),
+    path("classes-calendar/", team_views.class_calendar, name="class_calendar"),
     path("archive/", team_views.archive, name="archive"),
     path("settings/", team_views.settings, name="settings"),
     path("newsletter/", team_views.newsletter, name="newsletter"),

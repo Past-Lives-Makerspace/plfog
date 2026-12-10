@@ -1,0 +1,103 @@
+{% extends "hub/base.html" %}
+{% load static %}
+{% block title %}Social Media: Class Calendar{% endblock %}
+{% block extra_head %}
+<link rel="stylesheet" href="{% static 'css/calendar.css' %}">
+<link rel="stylesheet" href="{% static 'css/social.css' %}">
+{% endblock %}
+
+{% block content %}
+{% comment %}
+The Class Calendar tab (Morlock, 2026-12-09; social.team_views.class_calendar), beside the Content Calendar
+and drawn with its grid and tiles: every session of a published public class on the day it meets, its photo
+in a 4:5 tile (the catalog card's photo, ClassOffering.card_photo_url). A day holds as many tiles as classes
+meet on it, two to a row. A full class is dimmed with a Full band. Hovering or focusing a tile opens its info
+panel (title, day and time, instructor, seats); a tile opens the class's public page in a new tab. Read only,
+for everyone who sees the Content Calendar. Phones get the Content Calendar's dots and tapped-day list.
+
+Context: month (social.content_calendar.Month), headers, days (each day's cards are social.class_calendar.ClassTile),
+listed (the month's tiles), selected_day, today, this_month, tab, tabs, instagram_handle. ?month=YYYY-MM.
+{% endcomment %}
+<div class="hub-card pl-social-calpage">
+    {% include "social/partials/_top.html" with description="Every class on the day it meets. Plan posts around what is running." new_key="social.team" %}
+
+    <div class="pl-calendar-nav" data-social-month="{{ month.key }}">
+        <a class="pl-calendar-nav__btn" href="?month={{ month.previous.key }}" aria-label="Previous month" data-social-month-prev>
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+        </a>
+        <span class="pl-calendar-nav__label">{{ month.first|date:"F Y" }}{% if month.key != this_month.key %} · <a href="{% url 'social:class_calendar' %}" class="pl-social-toolbar__link">This Month</a>{% endif %}</span>
+        <a class="pl-calendar-nav__btn" href="?month={{ month.next.key }}" aria-label="Next month" data-social-month-next>
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+        </a>
+    </div>
+
+    <div class="pl-social-cal" x-data="{ sel: '{{ selected_day|date:'Y-m-d' }}' }">
+    <div class="pl-calendar-grid pl-calendar-grid--month pl-social-month" data-class-calendar>
+        {% for header in headers %}<div class="pl-calendar-grid__week-header" data-short="{{ header|slice:":1" }}"><span class="pl-social-wd--long">{{ header }}</span></div>{% endfor %}
+        {% for day in days %}
+        <div class="pl-calendar-grid__day{% if day.is_today %} pl-calendar-grid__day--today{% endif %}{% if not day.in_month %} pl-calendar-grid__day--faded{% endif %}" data-class-day="{{ day.date|date:'Y-m-d' }}" @click="if (window.matchMedia('(max-width: 700px)').matches) sel = '{{ day.date|date:'Y-m-d' }}'" :data-selected="sel === '{{ day.date|date:'Y-m-d' }}'">
+            <div class="pl-calendar-grid__day-header">
+                <span class="pl-calendar-grid__day-num{% if day.is_today %} pl-calendar-grid__day-num--today{% endif %}">{{ day.date|date:"j" }}</span><span class="pl-social-day__dots" aria-hidden="true">{% for tile in day.cards|slice:":3" %}<i class="pl-social-dot{% if tile.is_full %} pl-social-dot--posted{% endif %}"></i>{% endfor %}</span>
+            </div>
+            <div class="pl-social-month__posts{% if day.date|date:'w' == '0' or day.date|date:'w' == '6' %} pl-social-month__posts--end{% endif %}">
+                {% for tile in day.cards %}
+                <span class="pl-social-month__post" tabindex="-1" data-class-slot>
+                <a href="{{ tile.offering.public_url }}" target="_blank" rel="noopener" hx-boost="false" class="pl-social-thumb{% if tile.is_full %} pl-social-thumb--full{% endif %}" aria-describedby="pl-class-hover-{{ tile.session.pk }}" data-class-session="{{ tile.session.pk }}">
+                    {% if tile.offering.card_photo_url %}<img src="{{ tile.offering.card_photo_url }}" alt="{{ tile.offering.title }}" loading="lazy" style="object-position: {{ tile.offering.card_object_position }}">{% else %}<span class="pl-social-thumb__none">{{ tile.starts|time:"gA"|lower }}</span>{% endif %}
+                    {% if tile.is_full %}<span class="pl-social-thumb__full" data-class-full="{{ tile.session.pk }}">Full</span>{% endif %}
+                </a>
+                <span class="pl-social-hover" role="tooltip" id="pl-class-hover-{{ tile.session.pk }}" data-class-hover="{{ tile.session.pk }}">
+                    <strong class="pl-social-hover__title">{{ tile.offering.title|truncatechars:70 }}</strong>
+                    <span class="pl-social-hover__row">{{ tile.starts|date:"D, M j" }} · {{ tile.starts|time:"g:i A" }}–{{ tile.ends|time:"g:i A" }}</span>
+                    {% if tile.offering.instructor_names %}<span class="pl-social-hover__row">With {{ tile.offering.instructor_names }}</span>{% endif %}
+                    {% if tile.seats %}<span class="pl-social-hover__row">{% if tile.is_full %}<span class="pl-social-late">Full</span>{% else %}{{ tile.seats }}{% endif %}</span>{% endif %}
+                </span>
+                </span>
+                {% endfor %}
+                {% if day.cards|length < 2 %}<span class="pl-social-month__slot" aria-hidden="true"></span>{% endif %}{% if not day.cards %}<span class="pl-social-month__slot" aria-hidden="true"></span>{% endif %}
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+
+    {% comment %}Phones (social.css, 700px and narrower): the grid shows dots, and the tapped day's classes list here.{% endcomment %}
+    {% for day in days %}{% if day.in_month %}
+    <section class="pl-social-daysheet" x-show="sel === '{{ day.date|date:'Y-m-d' }}'" x-cloak data-class-daysheet="{{ day.date|date:'Y-m-d' }}">
+        <h3 class="pl-social-daysheet__title">{{ day.date|date:"l, F j" }}</h3>
+        {% for tile in day.cards %}
+        <a href="{{ tile.offering.public_url }}" target="_blank" rel="noopener" hx-boost="false" class="pl-social-daysheet__post">
+            <span class="pl-social-thumb{% if tile.is_full %} pl-social-thumb--full{% endif %}">{% if tile.offering.card_photo_url %}<img src="{{ tile.offering.card_photo_url }}" alt="" loading="lazy" style="object-position: {{ tile.offering.card_object_position }}">{% endif %}</span>
+            <span class="pl-social-daysheet__text">
+                <strong>{{ tile.offering.title|truncatechars:60 }}</strong>
+                <span>{{ tile.starts|time:"g:i A" }}–{{ tile.ends|time:"g:i A" }}{% if tile.seats %} · {{ tile.seats }}{% endif %}</span>
+                {% if tile.offering.instructor_names %}<span>With {{ tile.offering.instructor_names }}</span>{% endif %}
+            </span>
+        </a>
+        {% empty %}
+        <p class="hub-text-muted pl-social-daysheet__empty">No classes.</p>
+        {% endfor %}
+    </section>
+    {% endif %}{% endfor %}
+    </div>
+
+    <h2 class="pl-social-toolbar__title pl-social-list__title pl-social-month-list">{{ month.first|date:"F" }}'s Classes</h2>
+    {% if listed %}
+    <ul class="pl-social-list pl-social-month-list" data-class-list>
+        {% for tile in listed %}
+        <li class="pl-social-list__row" data-class-list-session="{{ tile.session.pk }}">
+            <a href="{{ tile.offering.public_url }}" target="_blank" rel="noopener" hx-boost="false" class="pl-social-thumb pl-social-thumb--sm{% if tile.is_full %} pl-social-thumb--full{% endif %}">
+                {% if tile.offering.card_photo_url %}<img src="{{ tile.offering.card_photo_url }}" alt="" loading="lazy" style="object-position: {{ tile.offering.card_object_position }}">{% endif %}
+            </a>
+            <a href="{{ tile.offering.public_url }}" target="_blank" rel="noopener" hx-boost="false" class="pl-social-list__text pl-social-list__open">
+                <span class="pl-social-list__day">{{ tile.starts|date:"l, M j" }} · {{ tile.starts|time:"g:i A" }}{% if tile.is_full %} · <span class="pl-social-late">Full</span>{% elif tile.seats %} · {{ tile.seats }}{% endif %}</span>
+                <span class="pl-social-list__caption">{{ tile.offering.title }}{% if tile.offering.instructor_names %} · with {{ tile.offering.instructor_names }}{% endif %}</span>
+            </a>
+            <a href="{{ tile.offering.public_url }}" target="_blank" rel="noopener" hx-boost="false" class="pl-btn pl-btn--secondary pl-btn--sm">Open</a>
+        </li>
+        {% endfor %}
+    </ul>
+    {% else %}
+    <p class="hub-text-muted pl-social-empty" data-class-empty>No classes meet in {{ month.first|date:"F" }}.</p>
+    {% endif %}
+</div>
+{% endblock %}

@@ -46,6 +46,7 @@ from hub.view_as import (
 )
 from social import instagram_limits, meta, uploads
 from social.cards import cards_for
+from social.class_calendar import tiles_between as class_calendar_tiles
 from social.content_calendar import WEEKDAY_HEADERS, Month
 from social.forms import (
     SquarePhotoForm,
@@ -173,6 +174,37 @@ def content_calendar(request: HttpRequest) -> HttpResponse:
             "can_manage": has_social_manager_access(request),
             "budget": _budget(month.first) if has_social_manager_access(request) else None,
             "autopost_on": meta.is_configured(),
+        },
+    )
+
+
+@social_calendar_access_required
+def class_calendar(request: HttpRequest) -> HttpResponse:
+    """The Class Calendar (Morlock, 2026-12-09): the Content Calendar's month grid with every public class
+    session on the day it meets, then the month's sessions as a list.
+
+    Read only for everyone who sees the Content Calendar. A day holds every class meeting on it.
+    """
+    today = timezone.localdate()
+    month = Month.parse(request.GET.get("month"), today)
+    tiles = class_calendar_tiles(month.grid_first, month.grid_last)
+    in_month = [tile for tile in tiles if tile.day.month == month.first.month]
+    if today.year == month.first.year and today.month == month.first.month:
+        selected_day = today
+    else:
+        selected_day = min((tile.day for tile in in_month), default=month.first)
+    return render(
+        request,
+        "social/class_calendar.html",
+        {
+            **social_tabs(request, "classes"),
+            "month": month,
+            "headers": WEEKDAY_HEADERS,
+            "days": month.days(tiles, today, day_of=lambda tile: tile.day),
+            "listed": in_month,
+            "selected_day": selected_day,
+            "today": today,
+            "this_month": Month.parse(None, today),
         },
     )
 
