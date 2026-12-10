@@ -638,6 +638,10 @@ class TourPriorityHours(models.Model):
 CONFIRM_BEFORE_HOURS = 24
 #: ... and within this many hours of being made, whichever comes first (#1409).
 CONFIRM_WITHIN_HOURS = 48
+#: A request's guide always has at least this many hours to answer it (#1592).
+ANSWER_WITHIN_HOURS = 24
+#: How far ahead the website offers a Confirm First guide's tour nobody confirmed yet (#1592): time to answer, then the 24 hours.
+CONFIRM_FIRST_NOTICE_HOURS = ANSWER_WITHIN_HOURS + CONFIRM_BEFORE_HOURS
 #: How long a visitor's bookings skip a guide who let their request lapse (#1409).
 LAPSE_SKIP_DAYS = 30
 
@@ -915,6 +919,8 @@ class TourBooking(models.Model):
 
     #: The statuses that take seats on the tour.
     HOLDS_SEATS: ClassVar[tuple[str, ...]] = (Status.BOOKED, Status.ATTENDED, Status.PENDING)
+    #: A party its guide already confirmed (#1592): a new visitor on that tour is booked at once, never a request.
+    CONFIRMED_PARTY: ClassVar[tuple[str, ...]] = (Status.BOOKED, Status.ATTENDED)
     #: The statuses the Upcoming tab lists and a visitor may still cancel (#1166).
     UPCOMING: ClassVar[tuple[str, ...]] = (Status.BOOKED, Status.PENDING)
     #: The tours that get the Tour Follow Up email (#1345): attended, or started and not marked. Never a no show or a cancel.

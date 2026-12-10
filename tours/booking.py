@@ -186,8 +186,9 @@ def book_tour(
     That is the same guide unless another booking claimed the time first, in which case the
     visitor joins that tour. ``source`` records how: the tours website, or the front desk kiosk (#950), which books under
     the same notice and horizon. On the website, a guide who confirms first (#1166) gets a request
-    instead: it holds its seats like a booking until they confirm or decline it. The kiosk always
-    books at once, since the visitor is standing at the front desk.
+    instead: it holds its seats like a booking until they confirm or decline it. A tour that already
+    holds a Booked or Attended party books at once (#1592): its guide already said they can make it.
+    The kiosk always books at once, since the visitor is standing at the front desk.
 
     The booking links to ``user`` when the visitor is signed in, else to the account the email
     already belongs to (the account itself is left as it is). With neither it stands with no
@@ -203,8 +204,9 @@ def book_tour(
     guide is skipped: a time only they give is unavailable, and one another guide gives goes to them.
     A request is stamped ``requested_at`` and its hand off is queued for its confirm by time.
 
-    The website never offers a Confirm First guide's tour under 24 hours away (#1409, Felix:
-    :func:`tours.availability.open_tours`), so no request is made with no time to answer.
+    The website never offers a Confirm First guide's tour nobody confirmed under 48 hours away
+    (#1592: :func:`tours.availability.open_tours`), so every request leaves its guide at least 24
+    hours to answer before its confirm by time.
 
     Raises:
         TourUnavailableError: no tour of that guide's is bookable at that start now.
@@ -223,7 +225,7 @@ def book_tour(
             raise TourAlreadyBookedError(ALREADY_BOOKED_MESSAGE)
         if tour.seats_left < visitor.party_size:
             raise TourFullError(tour.seats_left)
-        request = not kiosk and TourGuideSettings.confirms_first(tour.guide)
+        request = not kiosk and not tour.has_confirmed_party and TourGuideSettings.confirms_first(tour.guide)
         booking = TourBooking.objects.create(
             guide=tour.guide,
             starts_at=tour.starts_at,
@@ -499,8 +501,8 @@ def _move(
     guide who let their request lapse in the last 30 days (#1409); staff (an accepted proposal) move
     it to the guide they picked, refused when another guide's booked tour overlaps it.
 
-    A visitor's move onto a tour whose guide confirms first (#1408) becomes a request, as a new
-    website booking does in :func:`book_tour`: it holds its seats, the guide gets the request email,
+    A visitor's move onto a tour whose guide confirms first (#1408) and that holds no Booked or
+    Attended party (#1592) becomes a request, as a new website booking does in :func:`book_tour`: it holds its seats, the guide gets the request email,
     the guide it left hears it moved away, and its hand off is queued for the confirm by time,
     counted from the move (``requested_at``, #1409). The visitor gets the moved email with the
     invite, as for any move (#1510). A request the visitor moves onto a Confirm Automatically
@@ -518,7 +520,7 @@ def _move(
         raise TourUnavailableError(SAME_TIME_MESSAGE)
     if tour.seats_left < locked.party_size:
         raise TourFullError(tour.seats_left)
-    request = not staff and TourGuideSettings.confirms_first(tour.guide)
+    request = not staff and not tour.has_confirmed_party and TourGuideSettings.confirms_first(tour.guide)
     previous_guide, previous_starts_at = locked.guide, locked.starts_at
     locked.guide = tour.guide
     locked.starts_at = tour.starts_at
@@ -800,23 +802,43 @@ def confirm_tour_request(booking: TourBooking, *, actor: User, now: datetime | N
     out when they booked. Only a No preference request (#1255), whose visitor was told it waited on a
     guide, still sends them the confirmed email with the invite.
 
+    Every other request still waiting on the same guide's tour at that start is confirmed with it
+    (#1592), each as its own confirm: the guide can make the tour, so none of them is left to lapse.
+    The waiting party is locked before the row, in pk order, as :func:`decline_tour_request` locks it.
+
     Raises:
         TourLockedError: the request was cancelled, already answered, or its tour has started.
     """
     moment = now or timezone.now()
     with transaction.atomic():
         group = _lock_group(booking)
+        party = _lock_waiting_party(booking) if not group else []
         locked = _locked_request(booking, moment)
         others = _other_pending(group, locked)
         if others:
             _take_shared_request(locked, others, actor=actor, now=moment)
         gather_notes(group, locked)
-        locked.status = TourBooking.Status.BOOKED
-        locked.request_group = None
-        locked.save(update_fields=["status", "request_group"])
-        log_tour_change(locked, signals.CONFIRMED, actor=actor)
-        _after_commit(locked, signals.CONFIRMED, actor=actor, tell_visitor=bool(group))
+        _book_request(locked, actor=actor, tell_visitor=bool(group))
+        together = [
+            row
+            for row in party
+            if row.pk != locked.pk
+            and row.is_request
+            and row.guide_id == locked.guide_id
+            and row.starts_at == locked.starts_at
+        ]
+        for row in together:
+            _book_request(row, actor=actor, tell_visitor=False)
     return locked
+
+
+def _book_request(locked: TourBooking, *, actor: User, tell_visitor: bool) -> None:
+    """Book one locked request its guide confirmed (#1166), inside the caller's transaction: the row, its activity line, its notices."""
+    locked.status = TourBooking.Status.BOOKED
+    locked.request_group = None
+    locked.save(update_fields=["status", "request_group"])
+    log_tour_change(locked, signals.CONFIRMED, actor=actor)
+    _after_commit(locked, signals.CONFIRMED, actor=actor, tell_visitor=tell_visitor)
 
 
 def _take_shared_request(locked: TourBooking, others: list[TourBooking], *, actor: User, now: datetime) -> None:
