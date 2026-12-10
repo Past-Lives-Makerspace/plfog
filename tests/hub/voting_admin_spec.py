@@ -391,8 +391,10 @@ def describe_voting_tabs():
         assert resp.context["active_tab"] == "overview"
         assert "At A Glance" in content
         assert reverse("hub_admin_voting_settings") in content
+        assert "css/voting-admin" in content  # lays out the tab row, as on the admin tabs
 
     def it_hides_the_tab_nav_from_plain_members(member_client):
         content = member_client.get(reverse("hub_guild_voting")).content.decode()
         assert "At A Glance" not in content
+        assert "css/voting-admin" not in content
         assert reverse("hub_admin_voting_settings") not in content

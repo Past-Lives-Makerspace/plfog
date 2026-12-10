@@ -2,6 +2,11 @@
 {% load static hub_tags tab_picker %}
 {% block title %}Guild Voting{% endblock %}
 
+{% block extra_head %}
+{# The admin tab row (_voting_tabs.html) is laid out by voting-admin.css. #}
+{% if request.view_as.is_admin %}<link rel="stylesheet" href="{% static 'css/voting-admin.css' %}">{% endif %}
+{% endblock %}
+
 {% block content %}
 {% include "components/page_header.html" with title="Guild Voting" new_key="guild.voting" %}
 {% include "hub/admin/_voting_tabs.html" %}
