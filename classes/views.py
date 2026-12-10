@@ -54,6 +54,8 @@ from django.views.decorators.http import require_http_methods, require_POST
 if TYPE_CHECKING:
     from django.contrib.auth.models import AbstractUser, User
 
+    from billing.credit_spend import CreditSpend
+    from billing.models import GiftCertificate
     from classes.forms import PaymentRefundForm, RegistrationMoveForm
     from core.integrations.eventbrite import ListingCheck
     from membership.models import Member
@@ -149,6 +151,7 @@ from classes.models import (
     flexible_window_has_ended,
     readiness_items,
 )
+from core.abuse_limits import client_rate_key
 from core.files import delete_if_unreferenced
 from core.htmx import wants_fragment
 from core.integrations.eventbrite import EVENTBRITE_RULE_PARTS, EventbriteClient, EventbriteSync, fee_breakdown
@@ -777,6 +780,9 @@ def _register_prefill(request: HttpRequest) -> tuple[str, dict[int, str], bool, 
             field_initial["email"] = bound_email
         if "discount_code" in request.GET:
             field_initial["discount_code"] = request.GET["discount_code"]
+        if "gift_code" in request.GET:
+            # Apply sends the typed code and every other refresh the applied one (#1490 part 4c).
+            field_initial["gift_code"] = request.GET["gift_code"]
         # A refresh always carries the email, and an unticked box sends nothing, so on a refresh a missing
         # use_credit means unticked; a first render starts ticked (#1490 part 4).
         field_initial["use_credit"] = "use_credit" in request.GET or "email" not in request.GET
@@ -1143,7 +1149,12 @@ def _start_registration_payment(
     # Credit pays first, held on the row under the member's lock, so the card is asked only for the rest.
     try:
         spend = hold_for_registration(
-            registration, form.credit_member, price_cents=final_price, shown_cents=form.credit_shown
+            registration,
+            form.credit_member,
+            price_cents=final_price,
+            shown_cents=form.credit_shown,
+            certificate=form.gift_certificate,
+            code_shown_cents=form.gift_shown,
         )
     except CreditChangedError as error:
         if not rollback_on_failure:
@@ -1191,7 +1202,7 @@ def _start_registration_payment(
                 "class_slug": offering.slug,
                 "kind": "class_registration",
                 # What the credit paid and whose, so a payment landing after the hold was released can take it again.
-                **_credit_metadata(form, spend.credit_cents),
+                **_credit_metadata(form, spend),
             },
             # The key has to change when the session being replaced changes, or Stripe
             # answers a re-mint with the very session we just expired. Keyed on the row,
@@ -1211,15 +1222,20 @@ def _start_registration_payment(
     return redirect(checkout["url"])
 
 
-def _credit_metadata(form: RegistrationForm, credit_cents: int) -> dict[str, str]:
+def _credit_metadata(form: RegistrationForm, spend: CreditSpend) -> dict[str, str]:
     """The Checkout metadata naming the credit this session was planned with ("0" for none) and whose it is.
 
-    The payment webhook settles the row's hold against it, since a resume may have changed the hold
-    after this session was minted.
+    ``credit_cents`` is the member's part; a gift code's part rides as ``gift_cents`` and the code's
+    certificate (#1490 part 4c). The payment webhook settles the row's hold against them, since a
+    resume may have changed the hold after this session was minted.
     """
-    if not credit_cents:
-        return {"credit_cents": "0"}
-    return {"credit_cents": str(credit_cents), "credit_member_id": str(cast("Member", form.credit_member).pk)}
+    metadata = {"credit_cents": str(spend.member_cents)}
+    if spend.member_cents:
+        metadata["credit_member_id"] = str(cast("Member", form.credit_member).pk)
+    if spend.code_cents:
+        metadata["gift_cents"] = str(spend.code_cents)
+        metadata["gift_certificate_id"] = str(cast("GiftCertificate", form.gift_certificate).pk)
+    return metadata
 
 
 def _register_run(class_slug: str, pk: int) -> ClassOffering:
@@ -1340,6 +1356,7 @@ def register(request: HttpRequest, class_slug: str, pk: int) -> HttpResponse:
         # The price summary's refresh must land on this same page, claim token and all.
         refresh_params={name: request.GET[name] for name in ("waitlist", "waitlist_token") if name in request.GET},
         resuming=existing if existing is not None and existing.status == Registration.Status.PENDING else None,
+        gift_rate_key=client_rate_key(request),
     )
 
     if request.method == "POST" and form.is_valid():
@@ -6037,6 +6054,8 @@ def _render_refund_form(
     the variant from the registration's state, not from a host parameter. An
     Eventbrite ticket gets its own variant; ``refused`` is why Eventbrite said no.
     """
+    from classes.forms import REFUND_SEND_BACK_HINTS
+
     failed_refund = None
     if registration.refund_state == "failed":
         from billing.models import PaymentRefund
@@ -6051,6 +6070,7 @@ def _render_refund_form(
             "failed_refund": failed_refund,
             "first_session_at": registration.class_offering.earliest_session_at,
             "refused": refused,
+            "send_back_hints": REFUND_SEND_BACK_HINTS,
         },
     )
 
@@ -6095,6 +6115,7 @@ def admin_registration_refund(request: HttpRequest, pk: int) -> HttpResponse:
             reason=form.cleaned_data["reason"],
             actor=request.user,  # type: ignore[arg-type]
             share_decision=form.chosen_share_decision,
+            all_as_credit=form.all_as_credit,
         )
     except RefundError as exc:
         registration.refresh_from_db()

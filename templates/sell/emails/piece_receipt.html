@@ -1,0 +1,11 @@
+{% extends "membership/emails/notification_shell.html" %}{# sell.piece_receipt (#1584): the Shopper's receipt, once per sale, from sell.notices.notify_sold; context from sell.notices.receipt_context. #}{% block content %}
+<h1 style="margin: 0 0 14px; font-size: 24px; line-height: 1.25; color: #092E4C;">{{ headline }}</h1>
+<p style="margin: 0 0 20px;">You bought <strong style="color: #092E4C;">{{ piece.title }}</strong> by {{ artists }}, made at Past Lives Makerspace.</p>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin: 0 0 22px; border: 1px solid #e3e7ec; border-radius: 10px;">
+  <tr><td style="padding: 12px 16px; font-size: 14px; color: #5B6B77;">{{ piece.title }}</td><td style="padding: 12px 16px; font-size: 14px; color: #092E4C; text-align: right; white-space: nowrap;">{{ price }}</td></tr>
+  <tr><td style="padding: 12px 16px; font-size: 14px; color: #5B6B77; border-top: 1px solid #e3e7ec;">Artists</td><td style="padding: 12px 16px; font-size: 14px; color: #092E4C; text-align: right; border-top: 1px solid #e3e7ec;">{{ artists }}</td></tr>
+  <tr><td style="padding: 12px 16px; font-size: 14px; color: #5B6B77; border-top: 1px solid #e3e7ec;">Date</td><td style="padding: 12px 16px; font-size: 14px; color: #092E4C; text-align: right; white-space: nowrap; border-top: 1px solid #e3e7ec;">{{ sold_on|date:"F j, Y" }}</td></tr>
+  <tr><td style="padding: 12px 16px; font-size: 16px; font-weight: 700; color: #092E4C; border-top: 2px solid #e3e7ec;">Paid by card</td><td style="padding: 12px 16px; font-size: 16px; font-weight: 700; color: #092E4C; text-align: right; white-space: nowrap; border-top: 2px solid #e3e7ec;">{{ price }}</td></tr>
+</table>
+<p style="margin: 0; font-size: 14px; color: #5B6B77;">Thank you for supporting our members' work. Keep this email as your receipt.</p>
+{% endblock %}{% block footer %}{% include "membership/emails/_footer_guest.html" %}{% endblock %}

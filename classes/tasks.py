@@ -157,7 +157,7 @@ def refund_self_cancelled_payment(registration_id: int) -> None:
 
 
 def _refund_what_is_left(registration: Registration, *, reason: str) -> None:
-    """Refund everything left on one signup's Stripe payment, safely rerunnable.
+    """Refund everything left on one signup's payment, card and credit, safely rerunnable.
 
     A signup with nothing left to refund is skipped, and so is one with a refund still PENDING
     at Stripe, which is money already on its way. A refund Stripe refuses stays as its FAILED
@@ -168,7 +168,7 @@ def _refund_what_is_left(registration: Registration, *, reason: str) -> None:
     from billing.models import PaymentRefund
     from billing.refunds import alert_refund_failed
 
-    if not registration.refund_payment_intent_id or registration.refundable_cents <= 0:
+    if not registration.took_payment or registration.refundable_here_cents <= 0:
         return
     if registration.refunds.filter(status=PaymentRefund.Status.PENDING).exists():
         return

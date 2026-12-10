@@ -24,6 +24,7 @@ from billing.models import Credit
 from classes.factories import RegistrationFactory
 from classes.models import Registration
 from membership.models import Member
+from tests.membership.factories import MembershipPlanFactory
 
 pytestmark = pytest.mark.django_db
 
@@ -196,6 +197,7 @@ def describe_two_tabs_spending_one_balance():
     @pytest.mark.postgres_only
     @pytest.mark.django_db(transaction=True)
     def it_lets_one_spend_it_and_tells_the_other_it_changed():
+        MembershipPlanFactory()  # a transactional spec runs after a flush, which took the migrations' seeded plan
         member = _member("racer")
         _give(member, 4000)
         registrations = [_pending(), _pending()]

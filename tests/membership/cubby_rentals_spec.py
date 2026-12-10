@@ -95,6 +95,11 @@ def _snapshot(rental: CubbyRental, **overrides: Any) -> dict[str, Any]:
         "product_id": "prod_cub",
         "unit_amount": rental.amount_cents,
         "current_period_end": _PERIOD_END,
+        "item_count": 1,
+        "quantity": 1,
+        "currency": "usd",
+        "interval": "month",
+        "interval_count": 1,
     }
     snapshot.update(overrides)
     return snapshot
@@ -649,6 +654,32 @@ def describe_settle_subscription():
             assert cubby_rentals.settle_subscription(f"sub_{lost.pk}") == "refunded"
             mock_refund.assert_called_once()
 
+        @pytest.mark.parametrize("overrides", [{"unit_amount": 60000}, {"quantity": 2}, {"currency": "eur"}])
+        @patch(
+            "billing.stripe_utils.create_refund", return_value={"id": "re_cub", "status": "succeeded", "amount": 4400}
+        )
+        @patch("billing.stripe_utils.invoice_payment_intent", return_value="pi_cub")
+        @patch("billing.stripe_utils.cancel_subscription")
+        @patch("billing.stripe_utils.retrieve_subscription")
+        def it_refunds_in_full_when_the_subscription_is_one_no_rental_can_mirror(
+            mock_sub, mock_cancel, mock_pi, mock_refund, overrides
+        ):
+            """#1577: the cubby is free, but nothing safe says what to rent it at, so the member gets their money back."""
+            cubby, member = _cubby(), _member()
+            lost = _lost(cubby, member)
+            mock_sub.return_value = _snapshot(lost, **overrides)
+
+            assert cubby_rentals.settle_subscription(f"sub_{lost.pk}") == "refunded"
+
+            rental = CubbyRental.objects.get(pk=lost.pk)
+            assert (rental.status, rental.start_date, rental.amount_cents) == (Status.ENDED, None, cubby.floor)
+            assert (rental.stripe_subscription_item_id, rental.stripe_product_id) == ("", "")
+            mock_cancel.assert_called_once_with(subscription_id=f"sub_{lost.pk}", account=None)
+            payment = CubbyPayment.objects.get(stripe_invoice_id=f"in_{lost.pk}")
+            assert (payment.stripe_refund_id, payment.amount_cents) == ("re_cub", 4400)
+            assert _subjects() == ["You've been refunded for B3"]
+            assert not CubbyRental.objects.live().filter(cubby=cubby).exists()
+
         @patch("billing.stripe_utils.create_refund")
         @patch("billing.stripe_utils.invoice_payment_intent", return_value="")
         @patch("billing.stripe_utils.cancel_subscription")
@@ -805,9 +836,12 @@ def describe_record_payment_failed():
 
 def describe_change_amount():
     @patch("billing.stripe_utils.update_subscription_amount")
-    def it_reprices_the_subscription_item_on_its_product_from_the_next_charge(mock_update):
+    @patch("billing.stripe_utils.retrieve_subscription")
+    def it_reprices_the_subscription_item_on_its_product_from_the_next_charge(mock_sub, mock_update):
         rental = CubbyRentalFactory(cubby=_cubby())
+        mock_sub.return_value = _snapshot(rental)
         changed = cubby_rentals.change_amount(rental, 2500)
+        mock_sub.assert_called_once_with(subscription_id=rental.stripe_subscription_id, account=None)
         mock_update.assert_called_once_with(
             subscription_id=rental.stripe_subscription_id,
             item_id=rental.stripe_subscription_item_id,
@@ -833,6 +867,19 @@ def describe_change_amount():
         rental = CubbyRentalFactory(cubby=_cubby(), status=status)
         with pytest.raises(CubbyRentalError, match="isn't active any more"):
             cubby_rentals.change_amount(rental, 2500)
+
+    @pytest.mark.parametrize("overrides", [{"quantity": 2}, {"currency": "eur"}, {"interval": "year"}])
+    @patch("billing.stripe_utils.update_subscription_amount")
+    @patch("billing.stripe_utils.retrieve_subscription")
+    def it_refuses_a_subscription_changed_on_stripe_into_one_it_cannot_mirror(mock_sub, mock_update, overrides):
+        """#1577: repricing quantity 2 at a monthly dollar price would charge twice what the rental shows."""
+        rental = CubbyRentalFactory(cubby=_cubby())
+        mock_sub.return_value = _snapshot(rental, **overrides)
+        with pytest.raises(CubbyRentalError, match="was changed on Stripe, so its amount can't be changed here"):
+            cubby_rentals.change_amount(rental, 2500)
+        mock_update.assert_not_called()
+        rental.refresh_from_db()
+        assert rental.amount_cents == 2200
 
 
 def describe_set_cancelling():
@@ -1316,9 +1363,12 @@ def describe_a_rental_on_the_guilds_own_account():
         assert mock_sub.call_count == 1
 
     @patch("billing.stripe_utils.update_subscription_amount")
-    def it_changes_the_amount_on_the_guilds_account(mock_update):
+    @patch("billing.stripe_utils.retrieve_subscription")
+    def it_changes_the_amount_on_the_guilds_account(mock_sub, mock_update):
         rental, row = _guild_account_rental()
+        mock_sub.return_value = _snapshot(rental)
         cubby_rentals.change_amount(rental, 2500)
+        mock_sub.assert_called_once_with(subscription_id="sub_linked", account=row.account())
         mock_update.assert_called_once_with(
             subscription_id="sub_linked",
             item_id=rental.stripe_subscription_item_id,

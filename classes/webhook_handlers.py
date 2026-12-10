@@ -387,8 +387,14 @@ def _settle_planned_credit(registration: Registration, session: dict[str, Any], 
         return  # minted before #1490 part 4, when no checkout spent credit: the row's hold is all there is
     planned = int(metadata["credit_cents"])
     member_id = int(metadata["credit_member_id"]) if planned else 0
-    if settle_paid_hold(registration, planned_cents=planned, member_id=member_id):
-        registration.payment_due_cents = amount_total + planned
+    # A gift code's part, planned first, from the code itself (#1490 part 4c).
+    code_cents = int(metadata["gift_cents"]) if "gift_cents" in metadata else 0
+    certificate_id = int(metadata["gift_certificate_id"]) if code_cents else None
+    owed = settle_paid_hold(
+        registration, planned_cents=planned, member_id=member_id, code_cents=code_cents, certificate_id=certificate_id
+    )
+    if owed:
+        registration.payment_due_cents = amount_total + planned + code_cents
 
 
 def _record_orphaned_payment(registration: Registration, session: dict[str, Any], *, reason: str) -> None:
@@ -499,9 +505,10 @@ def _handle_class_payment_link(session: dict[str, Any]) -> None:
                 },
             )
         else:
-            code_not_yet_counted = registration.amount_paid_cents == 0
+            # What was already paid (kept credit, or a first card payment) stays; the link adds to it (#1490 part 4).
+            code_not_yet_counted = registration.amount_paid_cents <= registration.credit_cents
             if isinstance(amount_total, int):
-                registration.amount_paid_cents = amount_total
+                registration.amount_paid_cents += amount_total
             registration.stripe_session_id = session.get("id", registration.stripe_session_id)
             registration.stripe_payment_id = payment_intent
             registration.save(update_fields=["amount_paid_cents", "stripe_session_id", "stripe_payment_id"])

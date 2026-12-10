@@ -529,6 +529,7 @@ def describe_retrieve_checkout_session():
         session.payment_status = "unpaid"
         session.payment_intent = None
         session.amount_total = 9000
+        session.customer_details = None
         client.v1.checkout.sessions.retrieve.return_value = session
         mock_get.return_value = client
 
@@ -539,6 +540,21 @@ def describe_retrieve_checkout_session():
         assert result["payment_status"] == "unpaid"
         assert result["payment_intent"] == ""
         assert result["amount_total"] == 9000
+        assert result["customer_details"] == {}
+
+    @patch("billing.stripe_utils._get_stripe_client")
+    def it_returns_the_name_and_email_the_payer_gave_checkout(mock_get):
+        client = _mock_client()
+        session = MagicMock()
+        session.payment_intent = "pi_1"
+        session.customer_details.name = "Sam Rivera"
+        session.customer_details.email = None
+        client.v1.checkout.sessions.retrieve.return_value = session
+        mock_get.return_value = client
+
+        result = stripe_utils.retrieve_checkout_session(session_id="cs_live_2")
+
+        assert result["customer_details"] == {"name": "Sam Rivera", "email": ""}
 
     @patch("billing.stripe_utils._get_stripe_client")
     def it_raises_checkout_session_not_found_when_stripe_says_resource_missing(mock_get):

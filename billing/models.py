@@ -1502,6 +1502,13 @@ class PaymentRefund(models.Model):
         ),
     )
     amount_cents = models.PositiveIntegerField(help_text="Amount of THIS refund, in cents.")
+    credit_cents = models.PositiveIntegerField(
+        default=0,
+        help_text=(
+            "The part of amount_cents given back as dollar credit, not to the card (#1490 part 4). "
+            "It is back on the credit when the row is written, so only the rest goes to Stripe."
+        ),
+    )
     status = models.CharField(
         max_length=20,
         choices=Status.choices,
@@ -1619,6 +1626,11 @@ class PaymentRefund(models.Model):
 
     def __str__(self) -> str:
         return f"${self.amount_cents / 100:.2f} refund for {self.source_object} ({self.get_status_display()})"
+
+    @property
+    def card_cents(self) -> int:
+        """The part of this refund that goes back to the card through Stripe."""
+        return self.amount_cents - self.credit_cents
 
     @property
     def source_object(self) -> Any:
@@ -3396,6 +3408,11 @@ class CreditQuerySet(models.QuerySet["Credit"]):
         total = self.held_by(registration).filter(member=member).aggregate(total=Coalesce(Sum("amount"), 0))["total"]
         return -int(total)
 
+    def code_held_for(self, certificate: GiftCertificate, registration: Registration) -> int:
+        """Cents of a gift code one signup holds, 0 when none: the code's to spend again on that signup (#1490 part 4c)."""
+        lines = self.held_by(registration).filter(certificate=certificate, member__isnull=True)
+        return -int(lines.aggregate(total=Coalesce(Sum("amount"), 0))["total"])
+
     def balance_for(self, member: Member, equipment: Equipment) -> int:
         """A member's hours credit on one item, in minutes: the sum of their hours lines there, 0 when none."""
         total = (
@@ -3498,6 +3515,7 @@ class Credit(models.Model):
         ENDED_EARLY = "ended_early", "Ended early"
         BOUGHT = "bought", "Gift certificate bought"
         REDEEMED = "redeemed", "Gift certificate redeemed"
+        REFUNDED = "refunded", "Refunded as credit"
 
     #: The kinds that add hours credit on purpose; Who Has Credit shows the newest one's note and date.
     GRANT_KINDS: ClassVar[tuple[str, ...]] = (Kind.GRANTED, Kind.UNUSED, Kind.ENDED_EARLY)
@@ -3632,8 +3650,8 @@ class Credit(models.Model):
         if not self.is_hours:
             certificate = self.certificate
             registration = self.registration
-            if self.kind == Credit.Kind.SPENT and registration is not None:
-                return CreditWords(text=f"Used on {registration.class_offering.title}")
+            if registration is not None and self.kind in _CLASS_WORDS:
+                return CreditWords(text=_CLASS_WORDS[self.kind].format(title=registration.class_offering.title))
             if self.kind == Credit.Kind.REDEEMED and certificate is not None:
                 return CreditWords(
                     text=f"{certificate.from_name} sent you a gift certificate",
@@ -3682,6 +3700,14 @@ class Credit(models.Model):
         if self.is_hours:
             return f"{reverse('hub_equipment_manage', args=[cast('Equipment', self.equipment).slug])}?tab=reservations"
         return reverse("hub_admin_member_edit", args=[self.member_id])
+
+
+#: A class signup's dollar lines in plain words: spent on it, or given back by its refund (#1490 part 4).
+_CLASS_WORDS: dict[str, str] = {
+    Credit.Kind.SPENT: "Used on {title}",
+    Credit.Kind.RESTORED: "Back from {title}",
+    Credit.Kind.REFUNDED: "Refunded from {title} as credit",
+}
 
 
 #: Each hours kind in plain words; a manager's note follows after a colon.

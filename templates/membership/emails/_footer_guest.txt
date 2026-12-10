@@ -1,0 +1,9 @@
+{# The text footer for an email to someone who may have no account (#1584): no account claim, no preferences link. #}
+{% load site_urls %}{% google_play_url as play_url %}{% app_store_url as ios_url %}—
+Past Lives Makerspace — {% member_base_url %}{% if play_url and ios_url %}
+Get the Past Lives app for iPhone or Android.{% elif play_url %}
+Get the Past Lives app on Google Play. iOS coming soon.{% elif ios_url %}
+Get the Past Lives app on the App Store.{% endif %}{% if play_url %}
+Get it on Google Play: {{ play_url }}{% endif %}{% if ios_url %}
+Download on the App Store: {{ ios_url }}{% endif %}
+You're getting this email because you bought something from Past Lives Makerspace.

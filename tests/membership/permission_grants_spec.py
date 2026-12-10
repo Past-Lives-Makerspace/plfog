@@ -285,6 +285,8 @@ def describe_the_email():
         for body in (_html(email), email.body):
             assert AdminCapability.DESCRIPTIONS[Cap.SELL_YOUR_WORK] in body.replace("&#x27;", "'")
             assert f"{base}{reverse('sell:pieces')}" in body
+            # #1579: the Take the Walkthrough button beside it starts the Sell Your Work tour.
+            assert f"{base}{reverse('sell:pieces')}?tour=sell-your-work" in body
 
     def it_lists_the_get_set_up_steps_and_one_button_for_tour_guide(
         granter: Member, pell: Member, django_capture_on_commit_callbacks

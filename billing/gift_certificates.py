@@ -265,6 +265,8 @@ _MISS_SCOPE = "gift_code_miss"
 #: Codes that match nothing a member may type in an hour and in a day before being refused.
 MISS_HOURLY_LIMIT = 10
 MISS_DAILY_LIMIT = 30
+#: What class checkout says for any code that does not pay: no match, or nothing left on it (#1490 part 4c).
+CHECKOUT_MISS_MESSAGE = "That code did not work. Check it against the gift email and try again."
 
 
 def normalize_code(typed: str) -> str:
@@ -292,18 +294,30 @@ def find_code(member: Member, typed: str) -> GiftCertificate:
         GiftCodeTriesExceededError: If the member typed too many codes that matched nothing.
         GiftCodeNotFoundError: If no issued certificate holds the code.
     """
+    return lookup_code(str(member.pk), typed)
+
+
+def lookup_code(rate_key: str, typed: str) -> GiftCertificate:
+    """The issued certificate a typed code names, counting a miss against ``rate_key``'s cap.
+
+    ``rate_key`` is whoever is typing: a member's pk, or ``"ip:"`` and the address
+    :func:`core.abuse_limits.client_rate_key` picks for a guest at class checkout (#1490 part 4c).
+
+    Raises:
+        GiftCodeTriesExceededError: If this typist typed too many codes that matched nothing.
+        GiftCodeNotFoundError: If no issued certificate holds the code.
+    """
     from billing.exceptions import GiftCodeNotFoundError, GiftCodeTriesExceededError
     from billing.models import GiftCertificate
     from core.abuse_limits import keyed_within_limits, record_keyed_attempt
 
-    key = str(member.pk)
     limits = {"hourly_limit": MISS_HOURLY_LIMIT, "daily_limit": MISS_DAILY_LIMIT}
-    if not keyed_within_limits(_MISS_SCOPE, key, **limits):
+    if not keyed_within_limits(_MISS_SCOPE, rate_key, **limits):
         raise GiftCodeTriesExceededError
     certificate = GiftCertificate.objects.filter(code=normalize_code(typed), issued_at__isnull=False).first()
     if certificate is None:
-        record_keyed_attempt(_MISS_SCOPE, key, **limits)
-        logger.info("Gift code miss for member %s", member.pk)
+        record_keyed_attempt(_MISS_SCOPE, rate_key, **limits)
+        logger.info("Gift code miss for %s", rate_key)
         raise GiftCodeNotFoundError
     return certificate
 

@@ -45,8 +45,13 @@ class FakeStripe:
         self.cancels: list[str] = []
         self.created: list[dict[str, Any]] = []
 
-    def hold(self, piece: Piece, name: str, *, amount_cents: int | None = None) -> str:
-        """A completed Checkout ``cs_<name>`` for ``piece`` holding ``pi_<name>``; returns the session id."""
+    def hold(
+        self, piece: Piece, name: str, *, amount_cents: int | None = None, buyer: dict[str, str] | None = None
+    ) -> str:
+        """A completed Checkout ``cs_<name>`` for ``piece`` holding ``pi_<name>``; returns the session id.
+
+        ``buyer`` is the ``customer_details`` (name, email) the Shopper gave Checkout; None leaves it null.
+        """
         amount = piece.price_cents if amount_cents is None else amount_cents
         self.intents[f"pi_{name}"] = {
             "id": f"pi_{name}",
@@ -63,6 +68,7 @@ class FakeStripe:
             "payment_intent": f"pi_{name}",
             "amount_total": amount,
             "metadata": {"kind": "piece_sale", "piece_id": str(piece.pk)},
+            "customer_details": buyer,
         }
         return f"cs_{name}"
 

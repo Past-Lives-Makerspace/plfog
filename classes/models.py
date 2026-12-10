@@ -64,6 +64,7 @@ if TYPE_CHECKING:
     from django.contrib.auth.models import AbstractBaseUser, AnonymousUser, User
     from django.core.files.uploadedfile import UploadedFile
 
+    from billing.credit_spend import RefundSplit
     from billing.models import PaymentRefund
     from core.integrations.eventbrite import ListingCheck, ListingInsight, ListingSchedule
     from core.integrations.google_calendar import GoogleCalendarClient
@@ -3184,10 +3185,11 @@ class ClassOffering(HeroCropMixin, models.Model):
                 status__in=CAPACITY_CONSUMING_REGISTRATION_STATUSES,
                 amount_paid_cents__gt=0,
             )
-            refundable = list(
-                paid.filter(source=RegistrationSource.SITE).exclude(stripe_payment_id="").values_list("pk", flat=True)
-            )
-            left_for_refunders = paid.count() - len(refundable)
+            refundable = list(paid.filter(TOOK_PAYMENT, source=RegistrationSource.SITE).values_list("pk", flat=True))
+            # Money paid by hand is never refunded automatically, so its row stays the refunders' to settle.
+            left_for_refunders = paid.exclude(
+                TOOK_PAYMENT & Q(hand_paid_cents=0, source=RegistrationSource.SITE)
+            ).count()
             if left_for_refunders:
                 locked._notify_refund_authority(
                     actor=None, cancelled_by=MINIMUM_SIGNUPS_CANCELLED_BY, paid_count=left_for_refunders
@@ -7152,6 +7154,9 @@ EXPIRED_HOLD_CANCEL_REASON = "The checkout for this signup expired before it was
 FAILED_PAYMENT_CANCEL_REASON = "The delayed payment for this signup did not go through."
 
 
+#: :attr:`Registration.took_payment` as a filter: a Stripe payment, or credit spent on a signup past PENDING.
+TOOK_PAYMENT = ~Q(stripe_payment_id="") | (Q(credit_cents__gt=0) & ~Q(status=RegistrationStatus.PENDING))
+
 #: The ``payload["source"]`` the old class site's signup import stamped on each signup's
 #: ``registration_created`` activity row (#1003, ``RegistrationQuerySet.with_pre_cms``).
 LEGACY_SIGNUP_SOURCE = "classes.pastlives.space"
@@ -7417,6 +7422,13 @@ class Registration(models.Model):
         help_text=(
             "The part of amount_paid_cents paid with dollar credit (#1490 part 4); the card paid the rest. "
             "Held while the signup is PENDING and given back if its checkout is abandoned."
+        ),
+    )
+    hand_paid_cents = models.PositiveIntegerField(
+        default=0,
+        help_text=(
+            "The part of amount_paid_cents staff marked paid by hand (cash, check), never through Stripe. "
+            "No refund here sends it back; the refunders return it by hand (#1490 part 4b)."
         ),
     )
     payment_due_cents = models.PositiveIntegerField(
@@ -8014,10 +8026,11 @@ class Registration(models.Model):
             current = type(self)._default_manager.select_for_update().get(pk=self.pk)
             if not current.is_unpaid:
                 raise RegistrationStateError("This registration has no outstanding balance.")
-            code_not_yet_counted = current.amount_paid_cents == 0
+            code_not_yet_counted = current.amount_paid_cents <= current.credit_cents
             self.payment_due_cents = current.payment_due_cents
+            self.hand_paid_cents = current.hand_paid_cents + current.payment_due_cents - current.amount_paid_cents
             self.amount_paid_cents = current.payment_due_cents
-            self.save(update_fields=["amount_paid_cents"])
+            self.save(update_fields=["amount_paid_cents", "hand_paid_cents"])
             activity.log(
                 CmsActivity.Kind.REGISTRATION_MARKED_PAID,
                 class_offering=self.class_offering,
@@ -8156,14 +8169,81 @@ class Registration(models.Model):
 
     @property
     def amount_refunded_cents(self) -> int:
-        """Sum of succeeded refunds against this registration's payment.
+        """Sum of succeeded refunds against this registration's payment, plus every refund's credit part.
 
-        Iterates ``refunds.all()`` (not an aggregate) so a ``prefetch_related``
-        caller pays no extra query per row.
+        A credit part is back on the credit the moment its refund row is written (#1490 part 4b), so
+        it counts even while the card part is pending or failed. Iterates ``refunds.all()`` (not an
+        aggregate) so a ``prefetch_related`` caller pays no extra query per row.
         """
         from billing.models import PaymentRefund
 
-        return sum(r.amount_cents for r in self.refunds.all() if r.status == PaymentRefund.Status.SUCCEEDED)
+        return sum(
+            r.amount_cents if r.status == PaymentRefund.Status.SUCCEEDED else r.credit_cents for r in self.refunds.all()
+        )
+
+    @property
+    def took_payment(self) -> bool:
+        """Whether this signup was paid for, by card (a Stripe payment) or with credit (#1490 part 4b).
+
+        A PENDING signup's credit is only a hold, never a payment.
+        """
+        return bool(self.stripe_payment_id) or (self.credit_cents > 0 and self.status != self.Status.PENDING)
+
+    @property
+    def card_paid_cents(self) -> int:
+        """The part of ``amount_paid_cents`` the card paid; credit paid the rest (#1490 part 4)."""
+        return self.amount_paid_cents - self.credit_cents
+
+    @property
+    def credit_left_cents(self) -> int:
+        """The credit this signup paid that no refund has given back yet, within what is left to refund."""
+        returned = sum(r.credit_cents for r in self.refunds.all())
+        return max(0, min(self.credit_cents - returned, self.refundable_cents))
+
+    @property
+    def card_left_cents(self) -> int:
+        """What is left to refund to the card: never more than Stripe charged less what Stripe gave back.
+
+        Stripe charged what was paid less the credit and less anything staff marked paid by hand.
+        """
+        from billing.models import PaymentRefund
+
+        charged = self.amount_paid_cents - self.credit_cents - self.hand_paid_cents if self.stripe_payment_id else 0
+        sent = sum(r.card_cents for r in self.refunds.all() if r.status == PaymentRefund.Status.SUCCEEDED)
+        return max(0, min(self.refundable_cents - self.credit_left_cents, charged - sent))
+
+    @property
+    def refundable_here_cents(self) -> int:
+        """What a refund here can send back: the credit still to give back and what Stripe can still return.
+
+        Money paid by hand is left out: it was never refunded automatically and stays with the refunders.
+        """
+        return self.credit_left_cents + self.card_left_cents
+
+    @property
+    def offers_all_as_credit(self) -> bool:
+        """Whether the refund modal offers All as credit: credit paid part of it, a card part is left, someone holds credit."""
+        from billing.credit_spend import refund_home
+
+        return bool(self.credit_cents) and self.card_left_cents > 0 and refund_home(self) is not None
+
+    def refund_split(self, amount_cents: int, *, all_as_credit: bool) -> "RefundSplit":
+        """How a refund of ``amount_cents`` splits between the card and credit (:func:`billing.credit_spend.plan_refund`).
+
+        Raises:
+            RefundNotPossibleError: If ``all_as_credit`` and nobody holds credit for this signup.
+        """
+        from billing.credit_spend import plan_refund, refund_home
+        from billing.exceptions import RefundNotPossibleError
+
+        if all_as_credit and refund_home(self) is None:
+            raise RefundNotPossibleError("Nobody holds credit for this signup, so it can only go back to the card.")
+        return plan_refund(
+            amount_cents,
+            card_left=self.card_left_cents,
+            credit_left=self.credit_left_cents,
+            all_as_credit=all_as_credit,
+        )
 
     @property
     def net_paid_cents(self) -> int:
@@ -8318,12 +8398,12 @@ class Registration(models.Model):
     def self_cancel_refund_cents(self) -> int:
         """What the registrant's own cancel would refund right now: everything left on the payment, or 0.
 
-        0 inside 48 hours, and 0 with no Stripe payment to refund against: paid means a
-        ``stripe_payment_id``, never ``amount_paid_cents``, which an expired checkout leaves set.
+        0 inside 48 hours, and 0 when nothing was paid: paid means :attr:`took_payment`, never
+        ``amount_paid_cents``, which an expired checkout leaves set.
         """
-        if not self.refund_payment_intent_id or self.self_cancel_is_late:
+        if not self.took_payment or self.self_cancel_is_late:
             return 0
-        return max(0, self.refundable_cents)
+        return self.refundable_here_cents
 
     @property
     def self_cancel_refund_owed(self) -> bool:
@@ -8390,7 +8470,7 @@ class Registration(models.Model):
         """
         if self.amount_refunded_cents:
             return self.amount_refunded_cents
-        if self.stripe_payment_id:
+        if self.took_payment:
             return 0
         if self.payment_due_cents and self.amount_paid_cents >= self.payment_due_cents:
             return 0
@@ -8520,7 +8600,7 @@ class Registration(models.Model):
     def _put_back(self, charge: RegistrationRestoreCharge, price: int) -> None:
         """Confirm this row again for :meth:`restore`, settling a never paid quote by ``charge``."""
         fields = ["status", "confirmed_at", "cancelled_at", "cancellation_reason"]
-        if charge != self.RestoreCharge.KEPT and not self.stripe_payment_id:
+        if charge != self.RestoreCharge.KEPT and not self.took_payment:
             # On a signup that never paid, amount_paid_cents is the checkout's quote, not money
             # (see confirm_pending_payment); left in place it would read as paid.
             self.payment_due_cents = price if charge == self.RestoreCharge.PAYMENT_LINK else 0

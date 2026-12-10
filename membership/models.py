@@ -4974,7 +4974,10 @@ class AdminCapability(models.Model):
             DESCRIPTIONS[Capability.SELL_YOUR_WORK],
             "Open Sell Your Work in the sidebar, then New Piece. Add photos, a price and how many you have, "
             "press Save, then print the label from the ... menu and put it beside the piece on the shelf.",
-            (GuidePage("Sell Your Work", "sell:pieces"),),
+            (
+                GuidePage("Sell Your Work", "sell:pieces"),
+                GuidePage("Take the Walkthrough", "sell:pieces", "?tour=sell-your-work"),
+            ),
         ),
         INSTRUCTOR: PermissionGuide(
             "Instructor",
@@ -23484,8 +23487,7 @@ class WikiPage(StaffRequestMixin, models.Model):
         Raises:
             WikiError: If the page is archived.
         """
-        if self.archived_at is not None:
-            raise WikiError("This page is archived. Ask an admin to restore it before editing.")
+        self.refuse_if_archived()
         from core.models import SiteActivity
 
         revision = WikiRevision.objects.create(
@@ -23519,6 +23521,42 @@ class WikiPage(StaffRequestMixin, models.Model):
         self.save()
         SiteActivity.log(SiteActivity.Kind.WIKI_PAGE_EDITED, actor=editor.user, target=self)
         return revision
+
+    def refuse_if_archived(self) -> None:
+        """Refuse any change to an archived page, with the copy an editor reads.
+
+        Raises:
+            WikiError: If the page is archived.
+        """
+        if self.archived_at is not None:
+            raise WikiError("This page is archived. Ask an admin to restore it before editing.")
+
+    @staticmethod
+    def store_body_image(upload: UploadedFile) -> str:
+        """Store one photo for a page body and return the URL its ``<img src>`` takes.
+
+        The one storage step behind the editor's image button and the API's image upload
+        (#1567): the upload size limit, the gallery normalising, and a content-addressed key
+        under ``wiki/body/``, which is a prefix the wiki sanitizer lets through.
+
+        Raises:
+            WikiError: The file is over ``MAX_UPLOAD_IMAGE_BYTES``, or Pillow cannot read it.
+        """
+        from django.core.files.storage import default_storage
+        from PIL import UnidentifiedImageError
+
+        from core.images import normalize_image, store_content_addressed
+
+        max_bytes = settings.MAX_UPLOAD_IMAGE_BYTES
+        if upload.size is None or upload.size > max_bytes:
+            raise WikiError(f"Photo must be {max_bytes / (1024 * 1024):.0f} MB or smaller.")
+        try:
+            normalized = normalize_image(upload, max_long_edge=settings.IMAGE_MAX_LONG_EDGE_GALLERY)
+        except (UnidentifiedImageError, OSError, ValueError) as exc:
+            # Pillow could not read the bytes: a plain message rather than a 500, because a
+            # member holding a phone cannot act on a stack trace.
+            raise WikiError("That does not look like a photo.") from exc
+        return default_storage.url(store_content_addressed(normalized.read(), prefix="wiki/body/"))
 
     @property
     def revision_count(self) -> int:

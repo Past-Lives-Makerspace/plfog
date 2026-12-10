@@ -73,6 +73,11 @@ def _teaching(url_name: str, *keywords: str, **place: Any) -> HelpPage:
     return _on(url_name, *keywords, audiences=("instructors",), **place)
 
 
+def _selling(url_name: str, *keywords: str) -> HelpPage:
+    """A Sell Your Work page, behind its own gate as the ``sell.your-work`` feature is (#1579)."""
+    return _on(url_name, *keywords, requires="piece-sales")
+
+
 _SENDERS = ("admins", "guild-staff", "instructors")  # who Email Members is for, as admin.email-members has it
 
 
@@ -1086,6 +1091,49 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         "page": _on(
             "hub_admin_tools", "admin", "tools", "staff tools", "management", audiences=("admins", "guild-staff")
         ),
+    },
+    # The Sell Your Work walkthrough's stops (#1579), one key per control it points at.
+    "sell.new-piece": {
+        "title": "New Piece",
+        "short_text": "List a piece you made to sell from the shelf. Every piece you list shows on this page.",
+        "article_slug": None,
+        "anchor": None,
+        "page": _selling("sell:pieces", "list a piece", "new piece", "sell", "my pieces"),
+    },
+    "sell.photos": {
+        "title": "Piece photos",
+        "short_text": "Add one or more photos of the piece. The first one is the cover shoppers see.",
+        "article_slug": None,
+        "anchor": None,
+        "page": _selling("sell:new", "photo", "picture", "cover", "image"),
+    },
+    "sell.details": {
+        "title": "Title and description",
+        "short_text": "Name the piece and tell shoppers about it. They read this after they scan its label.",
+        "article_slug": None,
+        "anchor": None,
+        "page": _selling("sell:new", "title", "description", "name the piece"),
+    },
+    "sell.price": {
+        "title": "Price and what you get",
+        "short_text": "Set your price. The lowest price is $1. The line under it shows what you get from each sale.",
+        "article_slug": None,
+        "anchor": None,
+        "page": _selling("sell:new", "price", "take home", "fees", "what you get"),
+    },
+    "sell.co-artists": {
+        "title": "Co-artists and shares",
+        "short_text": "Add members who made the piece with you and split each sale between you, adding up to 100%.",
+        "article_slug": None,
+        "anchor": None,
+        "page": _selling("sell:new", "co-artist", "share", "split", "collaborator"),
+    },
+    "sell.save": {
+        "title": "Save a piece",
+        "short_text": "Save lists the piece. Print its label from the ... menu on Sell Your Work.",
+        "article_slug": None,
+        "anchor": None,
+        "page": _selling("sell:new", "save", "list it", "publish piece"),
     },
 }
 

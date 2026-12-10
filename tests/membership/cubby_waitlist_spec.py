@@ -106,6 +106,11 @@ def _snapshot(rental: CubbyRental, **overrides: Any) -> dict[str, Any]:
         "product_id": "prod_cub",
         "unit_amount": rental.amount_cents,
         "current_period_end": _PERIOD_END,
+        "item_count": 1,
+        "quantity": 1,
+        "currency": "usd",
+        "interval": "month",
+        "interval_count": 1,
     }
     snapshot.update(overrides)
     return snapshot

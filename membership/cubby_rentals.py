@@ -9,7 +9,9 @@ monthly Stripe subscription at the amount the member chose:
   :func:`release_stale_holds` sweep, which always asks Stripe first).
 * **Stripe is the truth.** Every webhook re-reads the subscription and :func:`settle_subscription`
   mirrors it onto the row under ``select_for_update``, so the order events arrive in never
-  matters. Ended is final: nothing brings an ended rental back.
+  matters. Ended is final: nothing brings an ended rental back. A subscription changed on Stripe
+  into something a rental cannot mirror (:func:`mirror_problem`: two items, quantity 2, another
+  currency, not monthly, outside $1 to $500) keeps the rental's price and tells staff (#1577).
 * **Money.** ``invoice.paid`` records one :class:`~membership.models.CubbyPayment` per invoice
   (the unique invoice id makes a retry a no-op), with the guild's payee frozen at that moment.
 * **Nobody pays for a cubby they did not get.** A paid Checkout whose hold is gone takes the
@@ -42,11 +44,13 @@ waitlist hears once the change commits (#980).
 
 Notifications go out after the change commits, each exactly once through its emit ``period``. The
 renter hears about their own rental; the guild's lead and staff hear about a new rental, a Past
-Due one (the 8 AM digest drops it once it is paid) and an ended one, whose shelf needs clearing.
+Due one (the 8 AM digest drops it once it is paid), an ended one, whose shelf needs clearing, and
+one whose subscription was changed on Stripe into something the rental cannot follow (#1577).
 """
 
 from __future__ import annotations
 
+import hashlib
 import logging
 from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
@@ -509,22 +513,32 @@ def settle_subscription(subscription_id: str, account: Account | None = None) ->
     return _mirror(snapshot, rental_pk, account)
 
 
-def _apply_snapshot(rental: CubbyRental, snapshot: dict[str, Any]) -> None:
-    """Copy the subscription's ids, amount, cancel flag and period end onto ``rental`` (unsaved)."""
+def _apply_snapshot(rental: CubbyRental, snapshot: dict[str, Any], *, price: bool = True) -> None:
+    """Copy the subscription's ids, amount, cancel flag and period end onto ``rental`` (unsaved).
+
+    ``price=False`` leaves the amount, item and product as they are: a subscription changed on
+    Stripe into something a rental cannot mirror (:func:`mirror_problem`, #1577).
+    """
     rental.stripe_subscription_id = snapshot["id"]
     rental.stripe_customer_id = snapshot["customer"] or rental.stripe_customer_id
-    rental.stripe_subscription_item_id = snapshot["item_id"]
-    rental.stripe_product_id = snapshot["product_id"]
-    rental.amount_cents = snapshot["unit_amount"]
+    if price:
+        rental.stripe_subscription_item_id = snapshot["item_id"]
+        rental.stripe_product_id = snapshot["product_id"]
+        rental.amount_cents = snapshot["unit_amount"]
     # A dashboard or portal cancel may set cancel_at rather than cancel_at_period_end.
     rental.cancel_at_period_end = bool(snapshot["cancel_at_period_end"] or snapshot["cancel_at"])
     rental.current_period_end = datetime.fromtimestamp(snapshot["current_period_end"], tz=UTC)
 
 
 def _mirror(snapshot: dict[str, Any], rental_pk: int, account: Account | None) -> str:
-    """Mirror ``snapshot`` onto rental ``rental_pk`` under its row lock, then notify and clean up."""
+    """Mirror ``snapshot`` onto rental ``rental_pk`` under its row lock, then notify and clean up.
+
+    A subscription changed on Stripe into something a rental cannot mirror (#1577) keeps the rental's
+    amount, item and product, still follows everything else, and tells the guild's staff once.
+    """
     status = _STATUS_FOR[snapshot["status"]]
-    became_active = ended = refund = False
+    follows_price = not mirror_problem(snapshot)
+    became_active = ended = refund = out_of_step = False
     with transaction.atomic():
         rental = _locked_rental(pk=rental_pk)
         assert rental is not None  # checked or recreated by settle_subscription; rentals are never deleted once paid
@@ -534,21 +548,9 @@ def _mirror(snapshot: dict[str, Any], rental_pk: int, account: Account | None) -
             # now (an earlier attempt may already have cancelled it), its payment goes back.
             refund = rental.start_date is None
         else:
-            _apply_snapshot(rental, snapshot)
-            if status == Status.ENDED:
-                ended = True
-                rental.status = Status.ENDED
-                rental.end_date = timezone.localdate()
-                # Its cubby is open once this commits; a retried webhook finds it Ended above and opens nothing (#980).
-                open_for_waitlist(rental.cubby)
-            elif status != Status.PENDING_PAYMENT:
-                if rental.status == Status.PENDING_PAYMENT:
-                    became_active = True
-                    rental.start_date = timezone.localdate()
-                if status == Status.ACTIVE:
-                    rental.payment_failed_at = None
-                    rental.next_payment_attempt = None
-                rental.status = status
+            _apply_snapshot(rental, snapshot, price=follows_price)
+            became_active, ended = _move_status(rental, status)
+            out_of_step = not follows_price and rental.status != Status.ENDED
             rental.save()
     if refund:
         return "refunded" if _refund_first_payment(rental, snapshot, account) else "settled"
@@ -561,7 +563,29 @@ def _mirror(snapshot: dict[str, Any], rental_pk: int, account: Account | None) -
     if ended and rental.start_date is not None:
         notify_ended(rental)
         notify_staff_ended(rental)
+    if out_of_step:
+        notify_staff_unfollowable(rental, snapshot)
     return "settled"
+
+
+def _move_status(rental: CubbyRental, status: str) -> tuple[bool, bool]:
+    """Move a live ``rental`` (locked, unsaved) to the mirrored ``status``. Returns (became active, ended)."""
+    if status == Status.ENDED:
+        rental.status = Status.ENDED
+        rental.end_date = timezone.localdate()
+        # Its cubby is open once this commits; a retried webhook finds it Ended and opens nothing (#980).
+        open_for_waitlist(rental.cubby)
+        return False, True
+    if status == Status.PENDING_PAYMENT:
+        return False, False
+    became_active = rental.status == Status.PENDING_PAYMENT
+    if became_active:
+        rental.start_date = timezone.localdate()
+    if status == Status.ACTIVE:
+        rental.payment_failed_at = None
+        rental.next_payment_attempt = None
+    rental.status = status
+    return became_active, False
 
 
 def _recover_lost_hold(snapshot: dict[str, Any], rental_pk: int, account: Account | None) -> str:
@@ -570,6 +594,9 @@ def _recover_lost_hold(snapshot: dict[str, Any], rental_pk: int, account: Accoun
     The rental is made again under its old pk, on the account the subscription lives on, so every
     later invoice and webhook finds it. When the cubby is archived, out of service or held by
     someone else, it is made Ended and the subscription is cancelled and its first payment refunded.
+    So is a subscription no rental can mirror (:func:`mirror_problem`, #1577): nothing records what
+    its Checkout chose, so there is no safe amount to rent at; the record keeps the cubby's floor,
+    and the refund is what Stripe charged.
 
     Returns ``"exists"`` when a concurrent call already made it, else ``"recovered"``, ``"refunded"``
     or ``"settled"`` (not free, and nothing paid to refund yet).
@@ -584,14 +611,17 @@ def _recover_lost_hold(snapshot: dict[str, Any], rental_pk: int, account: Accoun
             return "exists"
         taken = CubbyRental.objects.live().filter(cubby=locked).exists()
         closed = locked.is_archived or locked.unit.is_archived or locked.out_of_service
-        free = not taken and not closed and member.deleted_at is None
+        unfollowable = bool(mirror_problem(snapshot))
+        free = not taken and not closed and member.deleted_at is None and not unfollowable
         rental = CubbyRental(
             pk=rental_pk,
             cubby=locked,
             member=member,
             stripe_account_id=account.stripe_account_pk if account is not None else None,
         )
-        _apply_snapshot(rental, snapshot)
+        _apply_snapshot(rental, snapshot, price=not unfollowable)
+        if unfollowable:
+            rental.amount_cents = locked.floor
         if free:
             # Made as a hold again and mirrored like any other below, which activates it and tells the member.
             rental.status = Status.PENDING_PAYMENT
@@ -798,11 +828,13 @@ def change_amount(rental: CubbyRental, amount_cents: int) -> CubbyRental:
     """Charge ``amount_cents`` a month from the next charge on. Nothing is charged or credited now.
 
     Keeping the current amount is always allowed, even below a floor raised since; any other
-    amount follows the floor as it is now.
+    amount follows the floor as it is now. The subscription is read first: one changed on Stripe
+    into something the rental cannot mirror (:func:`mirror_problem`, #1577) is never repriced, since
+    a monthly dollar price on its item could charge twice the amount, fail, or restart its cycle.
 
     Raises:
         AmountError: The new amount is outside the floor and the ceiling.
-        CubbyRentalError: The rental is not billing.
+        CubbyRentalError: The rental is not billing, or its subscription was changed on Stripe.
     """
     from billing import stripe_utils
 
@@ -813,6 +845,13 @@ def change_amount(rental: CubbyRental, amount_cents: int) -> CubbyRental:
         problem = amount_problem(locked.cubby, amount_cents)
         if problem:
             raise AmountError(problem)
+    snapshot = stripe_utils.retrieve_subscription(
+        subscription_id=locked.stripe_subscription_id or "", account=_account_of(locked)
+    )
+    if mirror_problem(snapshot):
+        raise CubbyRentalError(
+            "This cubby's subscription was changed on Stripe, so its amount can't be changed here. Ask the guild."
+        )
     stripe_utils.update_subscription_amount(
         subscription_id=locked.stripe_subscription_id or "",
         item_id=locked.stripe_subscription_item_id,
@@ -1090,12 +1129,45 @@ def assign_rental(cubby: Cubby, member: Member, *, source: str, amount_cents: in
 # ── Staff: Link Existing Subscription (#1533) ────────────────────────────────
 
 
+#: The price facts a staff notice fingerprints (#1577): a change to any of them is a new change to tell staff about.
+_SHAPE_KEYS = (
+    "item_id",
+    "product_id",
+    "item_count",
+    "quantity",
+    "currency",
+    "interval",
+    "interval_count",
+    "unit_amount",
+)
+
+
+def mirror_problem(snapshot: dict[str, Any]) -> str:
+    """Why a rental cannot mirror ``snapshot``'s price, or "" when it can: the one definition (#1577).
+
+    A rental mirrors one monthly price in dollars on one item at quantity 1, between $1 and $500 (the
+    ``ck_cubbyrental_amount`` range); under the cubby's minimum is fine. Link Existing Subscription
+    refuses anything else (:func:`link_problem`), and a subscription changed on Stripe into anything
+    else keeps its rental's price (:func:`_mirror`). ``snapshot`` is
+    :func:`billing.stripe_utils.retrieve_subscription`'s dict.
+    """
+    if snapshot["item_count"] != 1 or snapshot["quantity"] != 1:
+        return "It pays for more than one thing. Split it on Stripe first."
+    if snapshot["currency"] != "usd":
+        return f"It charges in {str(snapshot['currency'] or 'another currency').upper()}, not US dollars."
+    if snapshot["interval"] != "month" or snapshot["interval_count"] != 1:
+        return "It doesn't charge once a month."
+    amount = snapshot["unit_amount"] or 0
+    if not CUBBY_PRICE_MIN_CENTS <= amount <= CUBBY_PRICE_MAX_CENTS:
+        return f"It charges {cubby_dollars(amount)} a month. A cubby is {cubby_dollars(CUBBY_PRICE_MIN_CENTS)} to {cubby_dollars(CUBBY_PRICE_MAX_CENTS)}."
+    return ""
+
+
 def link_problem(snapshot: dict[str, Any]) -> str:
     """Why a guild account subscription cannot become one cubby rental, or "" when it can.
 
-    A rental mirrors one monthly price in dollars on one item at quantity 1, between $1 and $500 (the
-    ``ck_cubbyrental_amount`` range), charged in full to a saved card; under the cubby's minimum is
-    fine. A subscription the portal's own Checkout made settles onto its own rental, never a link. ``snapshot`` is
+    One a rental can mirror (:func:`mirror_problem`), charged in full to a saved card. A subscription
+    the portal's own Checkout made settles onto its own rental, never a link. ``snapshot`` is
     :func:`billing.stripe_utils.retrieve_subscription`'s dict.
     """
     if (snapshot["metadata"] or {}).get("kind") == CHECKOUT_KIND:
@@ -1104,19 +1176,12 @@ def link_problem(snapshot: dict[str, Any]) -> str:
         return "Stripe stopped retrying its card, so linking would cancel it. Sort out the card on Stripe first."
     if snapshot["status"] not in _LINKABLE_STATUSES:
         return "It isn't billing any more."
-    if snapshot["item_count"] != 1 or snapshot["quantity"] != 1:
-        return "It pays for more than one thing. Split it on Stripe first."
-    if snapshot["currency"] != "usd":
-        return f"It charges in {str(snapshot['currency'] or 'another currency').upper()}, not US dollars."
-    if snapshot["interval"] != "month" or snapshot["interval_count"] != 1:
-        return "It doesn't charge once a month."
+    if problem := mirror_problem(snapshot):
+        return problem
     if snapshot["collection_method"] == "send_invoice":
         return "It's paid by emailed invoice, not a saved card."
     if snapshot["discounted"]:
         return "It has a discount, so it charges less than its price. Remove the discount on Stripe first."
-    amount = snapshot["unit_amount"] or 0
-    if not CUBBY_PRICE_MIN_CENTS <= amount <= CUBBY_PRICE_MAX_CENTS:
-        return f"It charges {cubby_dollars(amount)} a month. A cubby is {cubby_dollars(CUBBY_PRICE_MIN_CENTS)} to {cubby_dollars(CUBBY_PRICE_MAX_CENTS)}."
     return ""
 
 
@@ -1488,3 +1553,14 @@ def notify_staff_past_due(rental: CubbyRental, invoice: dict[str, Any]) -> None:
 def notify_staff_ended(rental: CubbyRental) -> None:
     """``cubbies.staff_rental_ended``: a rental ended however it ended, so its shelf needs clearing."""
     _emit_staff(rental, "cubbies.staff_rental_ended", period=f"cubby_rental:{rental.pk}:staff_ended", show="ended")
+
+
+def notify_staff_unfollowable(rental: CubbyRental, snapshot: dict[str, Any]) -> None:
+    """``cubbies.rental_unfollowable`` (#1577): its subscription was changed on Stripe into something it can't mirror.
+
+    The period fingerprints the subscription's shape, so a retried webhook (or the other webhooks one
+    edit fires) tells nobody again, while a later, different change tells again.
+    """
+    shape = "|".join(str(snapshot[key]) for key in _SHAPE_KEYS)
+    fingerprint = hashlib.sha256(shape.encode()).hexdigest()[:16]
+    _emit_staff(rental, "cubbies.rental_unfollowable", period=f"cubby_unfollowable:{rental.pk}:{fingerprint}")
