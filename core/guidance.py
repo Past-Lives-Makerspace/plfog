@@ -143,6 +143,7 @@ PAGE_NAMES = {
     "social:inbox": "Social Media › Inbox",
     "social:settings": "Social Media › Settings",
     "sell:pieces": "Sell Your Work",
+    "sell:new": "Sell Your Work › New Piece",
     "social:newsletter": "Social Media › Newsletter",
     "tours:calendar": "Tours › Calendar",
     "tours:give": "Give Tours",
@@ -1561,6 +1562,7 @@ _GUIDANCE_LIST = (
         summary="List pieces you made to sell from the shelf, with photos, a price and how many you have.",
         title="Sell Your Work",
         url_name="sell:pieces",
+        tour="sell-your-work",
         steps=(
             "Press Sell Your Work in the sidebar, then New Piece.",
             "Add one or more photos (the first is the cover), a title, a short description, a price of at least $1 and how many you have. Add any members who made it with you. Under the price you see about what you get from each sale.",

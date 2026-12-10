@@ -4974,7 +4974,10 @@ class AdminCapability(models.Model):
             DESCRIPTIONS[Capability.SELL_YOUR_WORK],
             "Open Sell Your Work in the sidebar, then New Piece. Add photos, a price and how many you have, "
             "press Save, then print the label from the ... menu and put it beside the piece on the shelf.",
-            (GuidePage("Sell Your Work", "sell:pieces"),),
+            (
+                GuidePage("Sell Your Work", "sell:pieces"),
+                GuidePage("Take the Walkthrough", "sell:pieces", "?tour=sell-your-work"),
+            ),
         ),
         INSTRUCTOR: PermissionGuide(
             "Instructor",

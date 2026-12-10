@@ -24,7 +24,7 @@ Context: form (sell.forms.PieceForm), piece (None on New Piece).
 <div class="hub-card">
     <form method="post" {% if not piece %}enctype="multipart/form-data" {% endif %}novalidate data-pl-busy-submit data-sell-form>
         {% csrf_token %}
-        <div class="pl-form-group">
+        <div class="pl-form-group" data-help-key="sell.photos">
             <p class="pl-form-label">Photos
                 <span class="pl-help">
                     <span class="pl-help__icon" tabindex="0" role="img" aria-label="Photos: JPG, PNG or a phone photo (HEIC), up to 10 MB each. The first photo is the cover.">?</span>
@@ -47,8 +47,12 @@ Context: form (sell.forms.PieceForm), piece (None on New Piece).
             {% endif %}
             {% endif %}
         </div>
+        {# The Sell Your Work walkthrough (#1579, core/tours.py) points at these wrappers. #}
+        <div data-help-key="sell.details">
         {% include "components/form_field.html" with field=form.title %}
         {% include "components/form_field.html" with field=form.description %}
+        </div>
+        <div data-help-key="sell.price">
         {% include "components/form_field.html" with field=form.price %}
         {{ form.estimate|json_script:"sell-estimate" }}
         {# The viewer's take-home from one sale, live as they type the price or change their share (#1484 part 7): the price, less Stripe's card fee at the standard rate, less Past Lives' percent, times their share. #}
@@ -58,6 +62,7 @@ Context: form (sell.forms.PieceForm), piece (None on New Piece).
             <span x-show="cents === null">Enter a price to see about what you'd get from each sale.</span>
             <span x-show="cents !== null" x-cloak>You'd get about <strong x-text="money(cents)" data-sell-estimate-amount></strong> from each sale: the price, less about <span x-text="money(fee)"></span> for Stripe's card fee<span x-show="cfg.pl_percent > 0">, less Past Lives' <span x-text="cfg.pl_percent"></span>%</span><span x-show="share < 100">, then your <span x-text="share"></span>% share</span>.</span>
         </p>
+        </div>
         {% include "components/form_field.html" with field=form.quantity %}
         {% if form.can_change_artists %}
         {{ form.share_rows|json_script:"sell-share-rows" }}
@@ -66,7 +71,7 @@ Context: form (sell.forms.PieceForm), piece (None on New Piece).
         (the remainder to the creator, as Piece.even_split does), and the total turns to an error state when
         the shares do not add up to 100. Each share posts as share_<member pk>.
         {% endcomment %}
-        <div x-data="{ rows: JSON.parse(document.getElementById('sell-share-rows').textContent), get total() { return this.rows.reduce((sum, row) => sum + (parseInt(row.share, 10) || 0), 0) }, resplit(select) { const picked = Array.from(select.selectedOptions).map((option) => ({ pk: Number(option.value), name: option.text.trim(), share: 0 })); this.rows = [this.rows[0], ...picked]; const base = Math.floor(100 / this.rows.length); this.rows.forEach((row, index) => { row.share = index === 0 ? 100 - base * (this.rows.length - 1) : base }) } }" @change="if ($event.target.name === 'co_artists') resplit($event.target)" class="pl-sell-artists" data-sell-artists>
+        <div x-data="{ rows: JSON.parse(document.getElementById('sell-share-rows').textContent), get total() { return this.rows.reduce((sum, row) => sum + (parseInt(row.share, 10) || 0), 0) }, resplit(select) { const picked = Array.from(select.selectedOptions).map((option) => ({ pk: Number(option.value), name: option.text.trim(), share: 0 })); this.rows = [this.rows[0], ...picked]; const base = Math.floor(100 / this.rows.length); this.rows.forEach((row, index) => { row.share = index === 0 ? 100 - base * (this.rows.length - 1) : base }) } }" @change="if ($event.target.name === 'co_artists') resplit($event.target)" class="pl-sell-artists" data-sell-artists data-help-key="sell.co-artists">
             {% include "components/form_field.html" with field=form.co_artists %}
             <div class="pl-form-group" data-sell-shares>
                 <p class="pl-form-label">Shares
@@ -103,7 +108,7 @@ Context: form (sell.forms.PieceForm), piece (None on New Piece).
         </div>
         {% endif %}
         {% include "components/form_field.html" with field=form.thank_you_line %}
-        <button type="submit" class="pl-btn pl-btn--primary pl-btn--spaced" data-pl-busy data-sell-save>Save</button>
+        <button type="submit" class="pl-btn pl-btn--primary pl-btn--spaced" data-pl-busy data-sell-save data-help-key="sell.save">Save</button>
     </form>
 </div>
 {% include "components/busy_submit.html" %}

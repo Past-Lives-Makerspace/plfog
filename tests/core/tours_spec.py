@@ -77,7 +77,7 @@ def _get(url: str, member: Member):
 
 
 def describe_TOURS():
-    def it_registers_the_four_role_tours_and_the_guild_staff_walkthroughs():
+    def it_registers_the_role_tours_and_the_walkthroughs():
         assert set(TOURS) == {
             "member-welcome",
             "guild-lead",
@@ -87,6 +87,7 @@ def describe_TOURS():
             "guild-reservations",
             "guild-email-members",
             "guild-orientations",
+            "sell-your-work",
         }
 
     def it_offers_only_the_member_tour_as_a_banner():

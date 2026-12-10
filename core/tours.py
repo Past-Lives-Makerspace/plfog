@@ -105,6 +105,22 @@ def _admin_audience(member: Member) -> bool:
     return member.is_fog_admin or member.admin_capabilities.exists()
 
 
+def _piece_seller(member: Member) -> bool:
+    # The member-level twin of hub.view_as.has_piece_sales_access (#1579): while the Piece sales
+    # switch is on, an admin by the actual role (an active fog admin or a superuser), or an
+    # active member holding Sell Your Work. A tour audience has no request, so the role is read
+    # from the member, as hub.view_as.actual_roles reads it.
+    from billing.models import BillingSettings
+    from membership.models import AdminCapability, Member
+
+    active = member.status == Member.Status.ACTIVE
+    if (active and member.is_fog_admin) or (member.user is not None and member.user.is_superuser):
+        return BillingSettings.piece_sales_on()
+    if not active or not BillingSettings.piece_sales_on():
+        return False
+    return member.has_admin_capability(AdminCapability.Capability.SELL_YOUR_WORK)
+
+
 def _first_staffed_guild_pk(member: Member) -> dict[str, Any]:
     # Any guild the member leads/staffs works: the tour targets the tab strip,
     # identical on every guild. An admin may staff no guild of their own, so
@@ -648,6 +664,52 @@ TOURS: dict[str, Tour] = {
                 title="Your Admin Home",
                 body="Every staff tool lives on this page, in its section. That is the lap.",
                 navigate="hub_admin_tools",
+            ),
+        ),
+    ),
+    # Sell Your Work (#1579): started from the grant email's Take the Walkthrough button or What's
+    # New, never offered on its own. Every stop is on the list or New Piece, so a seller with no
+    # pieces yet sees all of it; Print Label and a sale need a piece, so the last stop names them.
+    "sell-your-work": Tour(
+        key="sell-your-work",
+        auto_offer=False,
+        title="Sell Your Work Walkthrough",
+        entry_url_name="sell:pieces",
+        audience=_piece_seller,
+        steps=(
+            TourStep(
+                target='[data-help-key="sell.new-piece"]',
+                title="Your Pieces",
+                body="Every piece you list shows on this page, with its sales under it. New Piece starts a listing.",
+            ),
+            TourStep(
+                target='[data-help-key="sell.photos"]',
+                title="Add Photos",
+                body="Add one or more photos of the piece. The first one is the cover shoppers see.",
+                navigate="sell:new",
+            ),
+            TourStep(
+                target='[data-help-key="sell.details"]',
+                title="Title and Description",
+                body="Name the piece and tell shoppers about it. They read this after they scan its label.",
+            ),
+            TourStep(
+                target='[data-help-key="sell.price"]',
+                title="Set Your Price",
+                body="Set a price of at least $1. The line under it shows about what you get from each sale.",
+            ),
+            TourStep(
+                target='[data-help-key="sell.co-artists"]',
+                title="Made It Together",
+                body="Add any members who made it with you and split each sale between you. The shares add up to 100%.",
+            ),
+            TourStep(
+                target='[data-help-key="sell.save"]',
+                title="Save, Then Print",
+                body=(
+                    "Save lists the piece. Print its label from the ... menu on Sell Your Work, "
+                    "and each sale shows under the piece."
+                ),
             ),
         ),
     ),

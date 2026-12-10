@@ -3,7 +3,7 @@ date = "2026-12-08"
 title = "Sell your work from the shelf"
 audience = ["members", "admins", "treasurers"]
 feature = "sell.your-work"
-guidance = "shots"
+guidance = "tour"
 changes = [
   "Members can list pieces they made under Sell Your Work in the sidebar, print a QR label and put it beside the piece on the shelf.",
   "A shopper scans the label and pays by card. No account needed. All sales are final.",
