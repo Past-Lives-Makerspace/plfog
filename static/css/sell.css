@@ -240,6 +240,11 @@
     font-family: "Lato", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
 
+/* The tag owns its spacing, so it reads the same on the print sheet, which has no hub reset. */
+.pl-sell-label p {
+    margin: 0;
+}
+
 .pl-sell-label__qr {
     width: 1.2in;
     height: 1.2in;
@@ -347,5 +352,54 @@
         border-color: #000;
         print-color-adjust: exact;
         -webkit-print-color-adjust: exact;
+    }
+}
+
+/* Print Label's print sheet (templates/sell/public/label_sheet.html, #1585): the tag alone on white, forced
+   light like the flyers, with a bar under it that the print leaves out (the @media print rule above). */
+.pl-sell-sheet {
+    margin: 0;
+    background: #fff;
+    color: #111;
+    font-family: "Lato", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+.pl-sell-sheet__page {
+    padding: 0.5in;
+}
+
+.pl-sell-sheet__bar {
+    margin-top: 1.5rem;
+}
+
+.pl-sell-sheet__print {
+    min-height: 44px;
+    padding: 0.625rem 1.25rem;
+    border: 0;
+    border-radius: 6px;
+    background: #eeb44b;
+    color: #092e4c;
+    font: inherit;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.pl-sell-sheet__print:hover {
+    background: #e0a63a;
+}
+
+.pl-sell-sheet__hint {
+    margin: 0.5rem 0 0;
+    font-size: 0.875rem;
+    color: #444;
+}
+
+@media (max-width: 640px) {
+    .pl-sell-sheet__page {
+        padding: 16px;
+    }
+
+    .pl-sell-sheet__print {
+        width: 100%;
     }
 }

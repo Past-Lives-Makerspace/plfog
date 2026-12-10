@@ -136,3 +136,15 @@ def describe_the_take_home_estimate():
         member = SellerFactory()
         form = PieceForm(QueryDict(f"share_{member.pk}=lots"), artist=member)
         assert form.estimate()["share"] == 0
+
+
+def describe_the_artists_on_each_row():
+    def it_lists_the_largest_share_first(piece_sales_on):
+        """#1585: the primary artist leads, even when someone else listed the piece."""
+        creator = SellerFactory(preferred_name="Odile Vance")
+        partner = SellerFactory(preferred_name="Marisol Quintero")
+        piece = PieceFactory(created_by=creator)
+        piece.set_artists([partner], [30, 70])
+        html = signed_in(creator).get(LIST).content.decode()
+        row = html.split(f'data-sell-artists="{piece.pk}"')[1].split("</span></span>")[0]
+        assert row.index("Marisol Quintero 70%") < row.index("Odile Vance 30%")

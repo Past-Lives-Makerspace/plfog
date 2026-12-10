@@ -392,7 +392,7 @@ def describe_shares():
         piece.set_artists([partner])
         data = _fields(co_artists=[partner.pk], **{f"share_{creator.pk}": "25", f"share_{partner.pk}": "75"})
         assert signed_in(creator).post(_url("edit", piece), data).status_code == 302
-        assert [row.share_percent for row in piece.shares] == [25, 75]
+        assert [(row.member, row.share_percent) for row in piece.shares] == [(partner, 75), (creator, 25)]
 
     def it_refuses_a_co_artist_raising_their_own_share(piece_sales_on):
         creator, partner = SellerFactory(), SellerFactory()
