@@ -14,7 +14,7 @@ Refund once the failed one is resolved.
     <p class="pl-refund-context__payer">{{ registration.first_name }} {{ registration.last_name }}</p>
     <p class="pl-refund-context__meta">{{ registration.class_offering.title }}</p>
 </div>
-<p style="margin:0 0 0.25rem;">Retry the failed refund of <strong>{{ failed_refund.amount_cents|cents_as_dollars }}</strong>{% if failed_refund.attempt > 1 %} <span class="pl-refund-history__meta">(attempt {{ failed_refund.attempt }})</span>{% endif %}.</p>
+<p style="margin:0 0 0.25rem;">Retry the failed refund of <strong>{{ failed_refund.card_cents|cents_as_dollars }}</strong>{% if failed_refund.attempt > 1 %} <span class="pl-refund-history__meta">(attempt {{ failed_refund.attempt }})</span>{% endif %}.</p>
 <p class="pl-refund-failure">{{ failed_refund.failure_reason|default:"Stripe did not give a reason." }}</p>
 <form class="pl-refund-form"
       hx-post="{% url 'billing_payment_refund_retry' failed_refund.pk %}"

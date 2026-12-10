@@ -100,6 +100,16 @@ def describe_the_refund_modal():
         assert "credit" not in content.lower().split("pl-refund-context", 1)[1].split("</div>", 1)[0]
         assert "This sends money back to the payer's card. A full refund" in content
 
+    def it_retries_only_the_card_part_of_a_failed_refund(admin_user, client):
+        registration = _paid(_member(), card=4500, credit=4000)
+        PaymentRefund.objects.create(
+            registration=registration, amount_cents=8500, credit_cents=4000, status=PaymentRefund.Status.FAILED
+        )
+        client.force_login(admin_user)
+        content = _form(client, registration)
+
+        assert "Retry the failed refund of <strong>$45.00</strong>" in content
+
 
 def describe_refunding_from_the_modal():
     def it_sends_all_of_it_to_credit_when_the_admin_picks_all_as_credit(admin_user, client):
