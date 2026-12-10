@@ -45,8 +45,12 @@ def describe_the_sell_your_work_walkthrough():
             if index == 1:
                 expect(page).to_have_url(re.compile(re.escape(reverse("sell:new"))))
             next_btn = popover.locator(".driver-popover-next-btn")
-            if index == len(STOPS) - 1:
-                expect(next_btn).to_have_text("Done")
-                expect(popover).to_contain_text("label from the ... menu")
-            next_btn.click()
+            if index < len(STOPS) - 1:
+                next_btn.click()
+                continue
+            expect(next_btn).to_have_text("Done")
+            expect(popover).to_contain_text("label from the ... menu")
+            # Done saves the finished state in the background; wait for it, or teardown's flush races that write.
+            with page.expect_response(lambda r: r.request.method == "POST" and "/tours/sell-your-work/state/" in r.url):
+                next_btn.click()
         expect(popover).to_be_hidden()
