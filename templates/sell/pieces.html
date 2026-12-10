@@ -14,7 +14,7 @@ Under a piece that sold, each sale with the viewer's share and its payout status
 Context: pieces (Piece rows with photos prefetched), rows ((piece, its billing.payouts.ArtistSale list) pairs).
 {% endcomment %}
 {% url 'sell:new' as new_url %}
-{% include "components/page_header.html" with title="Sell Your Work" description="List pieces you made to sell from the shelf." new_key="sell.your-work" action_url=new_url action_label="+ New Piece" action_class="pl-btn pl-btn--primary" %}
+{% include "components/page_header.html" with title="Sell Your Work" description="List pieces you made to sell from the shelf." new_key="sell.your-work" action_url=new_url action_label="+ New Piece" action_class="pl-btn pl-btn--primary" action_help_key="sell.new-piece" %}
 
 <div class="hub-card">
     {% if pieces %}
