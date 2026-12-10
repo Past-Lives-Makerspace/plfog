@@ -101,6 +101,7 @@ def describe_ACTIVITY_LOG_KINDS():
             kinds.GIFT_CERTIFICATE_BOUGHT,
             kinds.CREDIT_GIVEN,
             kinds.GIFT_CERTIFICATE_REDEEMED,
+            kinds.PIECE_SOLD,
         } == ACTIVITY_LOG_KINDS
         assert kinds.LOGIN not in ACTIVITY_LOG_KINDS
 

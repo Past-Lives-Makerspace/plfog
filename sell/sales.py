@@ -131,7 +131,19 @@ def _charge_or_release(piece: Piece | None, payment_intent: str) -> dict[str, An
     return intent
 
 
-def settle(piece_id: int, *, payment_intent: str, session_id: str) -> Outcome:
+def buyer_of(session: dict[str, Any]) -> tuple[str, str]:
+    """The name and email the Shopper gave a piece Checkout, each "" when Stripe has none (#1584).
+
+    Reads ``customer_details`` as both the webhook's session and :func:`billing.stripe_utils.retrieve_checkout_session`
+    carry it; Stripe leaves it null on a session the Shopper never finished.
+    """
+    details = session.get("customer_details") or {}
+    return details.get("name") or "", details.get("email") or ""
+
+
+def settle(
+    piece_id: int, *, payment_intent: str, session_id: str, buyer_name: str = "", buyer_email: str = ""
+) -> Outcome:
     """Charge or release one completed piece Checkout, once, under the piece's row lock.
 
     - A sale already on ``payment_intent``: :attr:`Outcome.BOUGHT`, nothing else happens.
@@ -140,6 +152,8 @@ def settle(piece_id: int, *, payment_intent: str, session_id: str) -> Outcome:
     - Already released: :attr:`Outcome.JUST_SOLD`.
     - Already charged with no sale (a charge whose commit was lost): recorded, never refunded.
     - Anything else (not paid yet): :attr:`Outcome.PENDING`.
+
+    ``buyer_name`` and ``buyer_email`` are what the Shopper gave Checkout (:func:`buyer_of`), kept on the sale.
 
     Stripe is called while the row is locked, as confirming an orientation hold does, so a second
     Shopper for the last copy waits for the first and then finds none left.
@@ -173,7 +187,14 @@ def settle(piece_id: int, *, payment_intent: str, session_id: str) -> Outcome:
             logger.error(
                 "Piece sale: PaymentIntent %s was charged for piece %s with none left.", payment_intent, piece_id
             )
-        Sale.record(piece, payment_intent=payment_intent, session_id=session_id, amount_cents=intent["amount_received"])
+        Sale.record(
+            piece,
+            payment_intent=payment_intent,
+            session_id=session_id,
+            amount_cents=intent["amount_received"],
+            buyer_name=buyer_name,
+            buyer_email=buyer_email,
+        )
     return Outcome.BOUGHT
 
 
@@ -198,8 +219,15 @@ def settle_landed(piece: Piece, session_id: str) -> Outcome:
         return Outcome.PENDING
     if session["status"] != "complete" or not session["payment_intent"]:
         return Outcome.PENDING
+    buyer_name, buyer_email = buyer_of(session)
     try:
-        return settle(piece.pk, payment_intent=session["payment_intent"], session_id=session["id"])
+        return settle(
+            piece.pk,
+            payment_intent=session["payment_intent"],
+            session_id=session["id"],
+            buyer_name=buyer_name,
+            buyer_email=buyer_email,
+        )
     except SettleUnavailable:
         logger.exception("Piece sale return page: could not settle session %s.", session_id)
         return Outcome.PENDING

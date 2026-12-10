@@ -23,6 +23,7 @@ from sell.notices import notify_sold
 if TYPE_CHECKING:
     from django.core.files.uploadedfile import UploadedFile
 
+    from core.models import ActivityLine, SiteActivity
     from membership.models import Member
 
 #: The lowest price a piece may carry.
@@ -512,6 +513,17 @@ class Sale(models.Model):
         blank=True,
         help_text="When the Webmasters were told this sale's Stripe fee was still unread a week after payment.",
     )
+    buyer_name = models.CharField(
+        max_length=255,
+        blank=True,
+        default="",
+        help_text="The name the Shopper gave Stripe Checkout, or blank when Stripe had none.",
+    )
+    buyer_email = models.EmailField(
+        blank=True,
+        default="",
+        help_text="The email the Shopper gave Stripe Checkout, where their receipt is sent. Blank sends none.",
+    )
 
     objects = SaleQuerySet.as_manager()
 
@@ -525,6 +537,55 @@ class Sale(models.Model):
     def price_cents(self) -> int:
         """What the Shopper was charged, in cents."""
         return int(self.price * 100)
+
+    @property
+    def price_display(self) -> str:
+        """The price as a line names it: "$28.00"."""
+        return f"${self.price:,.2f}"
+
+    @property
+    def artist_names(self) -> str:
+        """The sale's artists by preferred name (:attr:`Member.activity_log_name`), first listed first: "Wren and Ada".
+
+        Reads ``artist_shares`` with their members, so prefetch both for many sales.
+        """
+        from membership.models import join_names
+
+        return join_names([row.member.activity_log_name for row in self.artist_shares.all()])
+
+    @property
+    def buyer_label(self) -> str:
+        """Who bought it, by the name Stripe Checkout collected, else "A shopper"."""
+        return self.buyer_name.strip() or "A shopper"
+
+    @property
+    def buyer_first_name(self) -> str:
+        """The first word of :attr:`buyer_label`, so the Discord activity log never carries a legal name (#1330)."""
+        return self.buyer_label.split()[0] if self.buyer_name.strip() else self.buyer_label
+
+    def _sold_line(self, buyer: str) -> ActivityLine:
+        from core.models import ActivityLine
+
+        return ActivityLine(
+            headline=f"{buyer} bought {self.piece.title} from {self.artist_names} for {self.price_display}",
+            actor_unnamed=True,
+        )
+
+    def describe_activity(self, activity: SiteActivity) -> ActivityLine:
+        """The Activity Feed's line (#1584): "Sam Rivera bought Moss Wall from Wren and Ada for $28.00"."""
+        return self._sold_line(self.buyer_label)
+
+    def describe_activity_log(self, activity: SiteActivity) -> ActivityLine:
+        """:meth:`describe_activity` for the Discord activity log: the buyer by first name only (#1330)."""
+        return self._sold_line(self.buyer_first_name)
+
+    @property
+    def activity_url(self) -> str:
+        """The admin Payments tab narrowed to piece sales on this sale's day, where its row is."""
+        from django.urls import reverse
+
+        day = timezone.localtime(self.sold_at).date().isoformat()
+        return f"{reverse('billing_admin_dashboard')}?tab=payments&source=piece&start={day}&end={day}"
 
     @property
     def stripe_payment_id(self) -> str:
@@ -548,14 +609,25 @@ class Sale(models.Model):
         )
 
     @classmethod
-    def record(cls, piece: Piece, *, payment_intent: str, session_id: str, amount_cents: int) -> Sale:
+    def record(
+        cls,
+        piece: Piece,
+        *,
+        payment_intent: str,
+        session_id: str,
+        amount_cents: int,
+        buyer_name: str = "",
+        buyer_email: str = "",
+    ) -> Sale:
         """Record the sale of one copy of the row locked ``piece``: the sale, the Past Lives percent and
-        its artists' shares as they stand now, and one fewer left (never below 0). The caller holds the
-        lock and has the money.
+        its artists' shares as they stand now, the Shopper Stripe named, and one fewer left (never
+        below 0). The caller holds the lock and has the money.
 
+        It writes the sale's one ``piece_sold`` activity row, which posts to the activity log (#1584).
         Once the sale commits, :func:`sell.notices.notify_sold` tells its artists and the Billing
-        Administrators (part 5); a rolled back sale tells nobody."""
+        Administrators (part 5) and sends the Shopper a receipt; a rolled back sale tells nobody."""
         from billing.models import BillingSettings
+        from core.models import SiteActivity
 
         sale = cls.objects.create(
             piece=piece,
@@ -563,6 +635,8 @@ class Sale(models.Model):
             stripe_payment_intent_id=payment_intent,
             stripe_session_id=session_id,
             past_lives_percent=BillingSettings.load().piece_pl_percent,
+            buyer_name=buyer_name,
+            buyer_email=buyer_email,
         )
         SaleArtist.objects.bulk_create(
             SaleArtist(sale=sale, member_id=row.member_id, share_percent=row.share_percent)
@@ -570,6 +644,7 @@ class Sale(models.Model):
         )
         piece.quantity = max(piece.quantity - 1, 0)
         piece.save(update_fields=["quantity", "updated_at"])
+        SiteActivity.log(SiteActivity.Kind.PIECE_SOLD, target=sale)
         enqueue_on_commit(notify_sold, sale.pk)
         return sale
 

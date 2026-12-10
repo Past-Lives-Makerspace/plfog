@@ -328,6 +328,7 @@ def describe_retrieve_checkout_session_for_a_subscription():
                 "subscription": "sub_cub",
                 "invoice": {"id": "in_cub", "object": "invoice"},
                 "metadata": {"kind": "cubby_rental"},
+                "customer_details": None,
             },
             "sk_test",
         )
@@ -351,6 +352,7 @@ def describe_retrieve_checkout_session_for_a_subscription():
                 "subscription": None,
                 "invoice": None,
                 "metadata": None,
+                "customer_details": None,
             },
             "sk_test",
         )

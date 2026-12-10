@@ -2304,6 +2304,8 @@ class SiteActivity(models.Model):
         GIFT_CERTIFICATE_BOUGHT = "gift_certificate_bought", "Gift certificate bought"
         CREDIT_GIVEN = "credit_given", "Credit given"
         GIFT_CERTIFICATE_REDEEMED = "gift_certificate_redeemed", "Gift certificate redeemed"
+        # A Shopper bought a member's piece (#1584), written by sell.models.Sale.record; posts to the activity log.
+        PIECE_SOLD = "piece_sold", "Piece sold"
 
     actor = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -2565,6 +2567,7 @@ SITE_ACTIVITY_CATEGORIES: dict[str, tuple[str, tuple[SiteActivity.Kind, ...]]] =
             _Kind.GIFT_CERTIFICATE_BOUGHT,
             _Kind.CREDIT_GIVEN,
             _Kind.GIFT_CERTIFICATE_REDEEMED,
+            _Kind.PIECE_SOLD,
         ),
     ),
     "guilds": (
@@ -2659,6 +2662,7 @@ ACTIVITY_LOG_KINDS: frozenset[SiteActivity.Kind] = frozenset(
         _Kind.GIFT_CERTIFICATE_BOUGHT,
         _Kind.CREDIT_GIVEN,
         _Kind.GIFT_CERTIFICATE_REDEEMED,
+        _Kind.PIECE_SOLD,
     }
 )
 del _Kind

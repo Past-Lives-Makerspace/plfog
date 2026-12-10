@@ -1,0 +1,11 @@
+{% autoescape off %}{{ headline }}
+
+You bought {{ piece.title }} by {{ artists }}, made at Past Lives Makerspace.
+
+  {{ piece.title }}: {{ price }}
+  Artists: {{ artists }}
+  Date: {{ sold_on|date:"F j, Y" }}
+  Paid by card: {{ price }}
+
+Thank you for supporting our members' work. Keep this email as your receipt.
+{% include "membership/emails/_footer.txt" %}{% endautoescape %}
