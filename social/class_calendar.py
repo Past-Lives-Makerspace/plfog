@@ -60,7 +60,8 @@ class ClassTile:
 def tiles_between(first: datetime.date, last: datetime.date) -> list[ClassTile]:
     """Every session of a published public class meeting from ``first`` to ``last`` (Portland days), by start.
 
-    Seats come from one batched count (``spots_remaining_map``), not a count per class.
+    Seats come from one batched count (``spots_remaining_map``), not a count per class, and each tile's
+    link reads its class record from the same query (review on #1571: it was one query a tile).
     """
     from classes.models import ClassOffering, ClassSession
 
@@ -70,10 +71,10 @@ def tiles_between(first: datetime.date, last: datetime.date) -> list[ClassTile]:
     sessions = list(
         ClassSession.objects.public()
         .filter(starts_at__gte=start, starts_at__lt=end)
-        .select_related("class_offering__category")
+        .select_related("class_offering__category", "class_offering__class_record")
         .prefetch_related("class_offering__instructor_rows")
         .order_by("starts_at", "pk")
     )
     offering_ids = {session.class_offering_id for session in sessions}
     spots = ClassOffering.objects.filter(pk__in=offering_ids).spots_remaining_map()
-    return [ClassTile(session=session, spots_left=spots.get(session.class_offering_id)) for session in sessions]
+    return [ClassTile(session=session, spots_left=spots[session.class_offering_id]) for session in sessions]

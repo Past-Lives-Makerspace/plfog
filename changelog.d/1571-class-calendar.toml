@@ -3,8 +3,15 @@ audience = ["members", "admins"]
 date = "2026-12-09"
 title = "A Class Calendar beside the Content Calendar"
 feature = "social.team"
+guidance = "shots"
 changes = [
   "The Social Media tab has a Class Calendar next to the Content Calendar. It shows every public class on the day it meets, with its photo, in the same month grid.",
   "A busy day shows all of its classes, not just two. Hovering over one shows its time and how many seats are left, and a full class is dimmed.",
   "Under the grid, the month's classes are listed in order, each opening its class page.",
 ]
+
+[[shots]]
+caption = "In Social Media, press Class Calendar, next to Content Calendar."
+
+[[shots]]
+caption = "Each class sits on the day it meets. Hover over one to see its time and seats left. A full class is dimmed."

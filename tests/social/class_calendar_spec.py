@@ -6,7 +6,9 @@ import datetime
 from typing import Any
 
 import pytest
+from django.db import connection
 from django.test import Client
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
@@ -131,3 +133,17 @@ def describe_the_page():
 
     def it_turns_away_a_signed_out_visitor():
         assert Client().get(PAGE).status_code == 302
+
+
+def describe_the_page_cost():
+    """Review on #1571: each tile's link read its class record with a query of its own."""
+
+    def it_reads_class_records_in_one_query_however_many_classes_there_are():
+        day = _day()
+        for hour in (9, 10, 12, 14, 16):
+            _class(day, hour)
+        client = signed_in(_member())
+        with CaptureQueriesContext(connection) as seen:
+            assert client.get(PAGE, _month(day)).status_code == 200
+        reads = [query for query in seen.captured_queries if 'FROM "classes_classrecord"' in query["sql"]]
+        assert len(reads) <= 1
