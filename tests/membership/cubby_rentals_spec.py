@@ -654,6 +654,32 @@ def describe_settle_subscription():
             assert cubby_rentals.settle_subscription(f"sub_{lost.pk}") == "refunded"
             mock_refund.assert_called_once()
 
+        @pytest.mark.parametrize("overrides", [{"unit_amount": 60000}, {"quantity": 2}, {"currency": "eur"}])
+        @patch(
+            "billing.stripe_utils.create_refund", return_value={"id": "re_cub", "status": "succeeded", "amount": 4400}
+        )
+        @patch("billing.stripe_utils.invoice_payment_intent", return_value="pi_cub")
+        @patch("billing.stripe_utils.cancel_subscription")
+        @patch("billing.stripe_utils.retrieve_subscription")
+        def it_refunds_in_full_when_the_subscription_is_one_no_rental_can_mirror(
+            mock_sub, mock_cancel, mock_pi, mock_refund, overrides
+        ):
+            """#1577: the cubby is free, but nothing safe says what to rent it at, so the member gets their money back."""
+            cubby, member = _cubby(), _member()
+            lost = _lost(cubby, member)
+            mock_sub.return_value = _snapshot(lost, **overrides)
+
+            assert cubby_rentals.settle_subscription(f"sub_{lost.pk}") == "refunded"
+
+            rental = CubbyRental.objects.get(pk=lost.pk)
+            assert (rental.status, rental.start_date, rental.amount_cents) == (Status.ENDED, None, cubby.floor)
+            assert (rental.stripe_subscription_item_id, rental.stripe_product_id) == ("", "")
+            mock_cancel.assert_called_once_with(subscription_id=f"sub_{lost.pk}", account=None)
+            payment = CubbyPayment.objects.get(stripe_invoice_id=f"in_{lost.pk}")
+            assert (payment.stripe_refund_id, payment.amount_cents) == ("re_cub", 4400)
+            assert _subjects() == ["You've been refunded for B3"]
+            assert not CubbyRental.objects.live().filter(cubby=cubby).exists()
+
         @patch("billing.stripe_utils.create_refund")
         @patch("billing.stripe_utils.invoice_payment_intent", return_value="")
         @patch("billing.stripe_utils.cancel_subscription")

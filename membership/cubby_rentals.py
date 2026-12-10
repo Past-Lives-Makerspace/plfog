@@ -594,6 +594,9 @@ def _recover_lost_hold(snapshot: dict[str, Any], rental_pk: int, account: Accoun
     The rental is made again under its old pk, on the account the subscription lives on, so every
     later invoice and webhook finds it. When the cubby is archived, out of service or held by
     someone else, it is made Ended and the subscription is cancelled and its first payment refunded.
+    So is a subscription no rental can mirror (:func:`mirror_problem`, #1577): nothing records what
+    its Checkout chose, so there is no safe amount to rent at; the record keeps the cubby's floor,
+    and the refund is what Stripe charged.
 
     Returns ``"exists"`` when a concurrent call already made it, else ``"recovered"``, ``"refunded"``
     or ``"settled"`` (not free, and nothing paid to refund yet).
@@ -608,14 +611,17 @@ def _recover_lost_hold(snapshot: dict[str, Any], rental_pk: int, account: Accoun
             return "exists"
         taken = CubbyRental.objects.live().filter(cubby=locked).exists()
         closed = locked.is_archived or locked.unit.is_archived or locked.out_of_service
-        free = not taken and not closed and member.deleted_at is None
+        unfollowable = bool(mirror_problem(snapshot))
+        free = not taken and not closed and member.deleted_at is None and not unfollowable
         rental = CubbyRental(
             pk=rental_pk,
             cubby=locked,
             member=member,
             stripe_account_id=account.stripe_account_pk if account is not None else None,
         )
-        _apply_snapshot(rental, snapshot)
+        _apply_snapshot(rental, snapshot, price=not unfollowable)
+        if unfollowable:
+            rental.amount_cents = locked.floor
         if free:
             # Made as a hold again and mirrored like any other below, which activates it and tells the member.
             rental.status = Status.PENDING_PAYMENT
