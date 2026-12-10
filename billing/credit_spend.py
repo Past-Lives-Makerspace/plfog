@@ -17,7 +17,6 @@ from typing import TYPE_CHECKING, cast
 
 from django.db import transaction
 from django.db.models import Min, Sum
-from django.db.models.functions import Coalesce
 
 from billing.exceptions import CreditChangedError, RefundNotPossibleError
 from billing.models import Credit
@@ -184,12 +183,16 @@ def settle_paid_hold(
     ``certificate_id``'s code first, then ``planned_cents`` of ``member_id``'s. Call inside the
     confirm's transaction.
     """
-    held_code = -int(
+    # The code part held, by code: a resume may hold the same cents on another code than the session planned.
+    held_codes = dict(
         Credit.objects.held_by(registration)
         .filter(member__isnull=True)
-        .aggregate(total=Coalesce(Sum("amount"), 0))["total"]
+        .order_by()
+        .values_list("certificate_id")
+        .annotate(total=Sum("amount"))
     )
-    if registration.credit_cents == planned_cents + code_cents and held_code == code_cents:
+    planned_codes = {certificate_id: -code_cents} if code_cents else {}
+    if registration.credit_cents == planned_cents + code_cents and held_codes == planned_codes:
         return 0
     release_registration_hold(registration)
     owed = 0

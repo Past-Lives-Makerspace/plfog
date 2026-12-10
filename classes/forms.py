@@ -2612,14 +2612,15 @@ class RegistrationForm(forms.ModelForm):
         """
 
         select_oob = "#reg-submit-text,#reg-pay-help"
+        # The gift code's controls send no answers, so they never redraw the questions (#1490 part 4c).
+        self.refresh_oob = select_oob
         if self._custom_questions:
             select_oob += ",#custom-questions-block"
         url = self.offering.register_path
         if self._refresh_params:
             url += "?" + urlencode(self._refresh_params)
-        # The gift code's Apply and Remove code refresh the same way (templates/classes/public/_gift_code.html).
+        # The gift code's toggle, Apply and Remove code refresh the same way (templates/classes/public/_gift_code.html).
         self.refresh_url = url
-        self.refresh_oob = select_oob
         # One refresh at a time, the newest kept: an email blur and a gift code press must not swap out of order.
         self.refresh_sync = "closest .detail-body:replace"
         refresh_attrs = {

@@ -14,7 +14,7 @@ from billing.exceptions import GiftCodeTriesExceededError
 from billing.gift_certificates import MISS_HOURLY_LIMIT, find_code
 from billing.models import BillingSettings, Credit, GiftCertificate
 from classes.factories import CategoryFactory, ClassOfferingFactory, ClassSessionFactory, InstructorFactory
-from classes.models import ClassOffering, Registration
+from classes.models import ClassOffering, Registration, RegistrationQuestion
 from membership.models import Member
 
 pytestmark = pytest.mark.django_db
@@ -162,6 +162,21 @@ def describe_applying_a_code():
         ]
         for body in bodies:
             assert body.count("<div") == body.count("</div>")
+
+    def it_never_redraws_the_questions_from_a_gift_code_control(selling, offering, client):
+        # The controls send no answers, so redrawing the questions would blank what a guest typed.
+        RegistrationQuestion.objects.create(prompt="Any experience with clay?")
+        _code()
+        pages = [
+            client.get(offering.register_path).content.decode(),
+            client.get(offering.register_path, {"email": "sam.okafor@example.com", "gift_open": "1"}).content.decode(),
+            _apply(client, offering, "PL-7KQ4-M2XD"),
+        ]
+        for page in pages:
+            summary = _summary(page)
+            assert 'hx-select-oob="#reg-submit-text,#reg-pay-help"' in summary
+            assert "custom-questions-block" not in summary
+        assert 'hx-select-oob="#reg-submit-text,#reg-pay-help,#custom-questions-block"' in pages[0]
 
     def it_drops_the_code_when_remove_code_refreshes_without_it(selling, offering, client):
         _code()

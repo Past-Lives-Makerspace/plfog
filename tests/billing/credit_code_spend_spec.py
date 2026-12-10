@@ -149,6 +149,20 @@ def describe_settling_a_paid_code_checkout():
 
         assert owed == 0 and Credit.objects.code_balance(certificate) == 0
 
+    def it_moves_a_hold_on_another_code_back_to_the_code_the_paid_session_planned():
+        # A resume re-held the same cents on code Y; the older session, planned on code X, is the one paid.
+        planned, other = _code(5000), _code(5000, code="PL-9RTW-4HJN")
+        registration = _pending()
+        hold_for_registration(
+            registration, None, price_cents=8500, shown_cents=0, certificate=other, code_shown_cents=5000
+        )
+
+        owed = settle_paid_hold(registration, planned_cents=0, member_id=0, code_cents=5000, certificate_id=planned.pk)
+
+        assert owed == 0 and registration.credit_cents == 5000
+        assert Credit.objects.code_balance(planned) == 0
+        assert Credit.objects.code_balance(other) == 5000
+
     def it_takes_the_code_again_then_the_member_when_the_hold_was_released():
         member, certificate = _member(), _code(5000)
         _give(member, 1000)
