@@ -45,8 +45,8 @@ and fills the content block instead (the cubby emails, #978).
         <div style="color: #33424F; font-size: 15px; line-height: 1.6;">{% block content %}{{ body_html|safe }}{% endblock %}</div>
     </td>
     </tr>
-    <!-- Footer -->
-    {% include "membership/emails/_footer.html" %}
+    <!-- Footer -->{# An email to someone who may have no account fills this block with _footer_guest.html (#1584). #}
+    {% block footer %}{% include "membership/emails/_footer.html" %}{% endblock %}
 </table>
 </td>
 </tr>

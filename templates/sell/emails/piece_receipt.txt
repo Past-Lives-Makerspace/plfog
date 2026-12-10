@@ -8,4 +8,4 @@ You bought {{ piece.title }} by {{ artists }}, made at Past Lives Makerspace.
   Paid by card: {{ price }}
 
 Thank you for supporting our members' work. Keep this email as your receipt.
-{% include "membership/emails/_footer.txt" %}{% endautoescape %}
+{% include "membership/emails/_footer_guest.txt" %}{% endautoescape %}

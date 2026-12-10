@@ -187,6 +187,18 @@ def describe_the_receipt():
         assert "Thank you for your purchase</h1>" in html
         assert "Wren and Ada" in html
 
+    def it_makes_no_account_claim_in_the_footer_a_shopper_reads():
+        sale = _sale(buyer_name="Sam Rivera", buyer_email=SAM["email"])
+        notices.notify_sold.call(sale.pk)
+        [receipt] = _receipts()
+        html = receipt.alternatives[0][0]
+        for body in (receipt.body, html):
+            assert "account" not in body
+            assert "Manage your email preferences" not in body
+            assert "You're getting this email because you bought something from Past Lives Makerspace." in body
+        artist = _receipts("wren@example.com")[0]
+        assert "because you have a Past Lives Makerspace account" in artist.alternatives[0][0]
+
     def it_dates_the_receipt_by_the_sale():
         sale = _sale(buyer_name="Sam Rivera", buyer_email=SAM["email"])
         notices.notify_sold.call(sale.pk)
