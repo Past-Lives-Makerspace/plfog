@@ -8,6 +8,7 @@ Names are factory strings no changelog could contain (STANDARDS.md section 8).
 
 from __future__ import annotations
 
+import dataclasses
 import datetime
 import io
 from typing import Any
@@ -130,6 +131,39 @@ def describe_the_post_photo():
         record.square_crop_size = 9
         post = class_posts.class_post(record, _day().year, _day().month)
         assert post is not None and post.photo().size == (4, 4)
+
+    def it_keeps_a_large_photo_no_bigger_than_any_picture_needs():
+        # A month's newsletter and catalog hold every class's photo at once (2026-12-10, out of memory).
+        offering = _published(_day())
+        image = ClassImageFactory(class_offering=offering, image=_photo(1600, 1067))
+        offering.class_record.set_square_photo(image, 0, 0, 1067)
+        post = class_posts.class_post(offering.class_record, _day().year, _day().month)
+        assert post is not None and post.photo().size == (class_posts.PHOTO_SHORT_SIDE,) * 2
+        post = dataclasses.replace(post, square=None)
+        assert post.photo().size == (1248, class_posts.PHOTO_SHORT_SIDE)
+
+    def it_cuts_the_same_square_from_a_banner_decoded_at_half_its_size():
+        buffer = io.BytesIO()
+        two_tone = Image.new("RGB", (2400, 1800), "red")
+        two_tone.paste((0, 0, 255), (1200, 0, 2400, 1800))
+        two_tone.save(buffer, format="JPEG")
+        banner = SimpleUploadedFile("pebblecrest.jpg", buffer.getvalue(), content_type="image/jpeg")
+        offering = _published(_day(), image=banner)
+        offering.class_record.set_square_photo(None, 700, 0, 1700)
+        post = class_posts.class_post(offering.class_record, _day().year, _day().month)
+        assert post is not None
+        cut = post.photo()
+        assert cut.size == (class_posts.PHOTO_SHORT_SIDE,) * 2
+        # The square starts 500px left of the seam: 500 of its 1700px (245 of 832) are red, the rest blue.
+        assert cut.getpixel((40, 400))[0] > 200 and cut.getpixel((40, 400))[2] < 60
+        assert cut.getpixel((600, 400))[2] > 200 and cut.getpixel((600, 400))[0] < 60
+        assert cut.getpixel((236, 400))[2] < 60 and cut.getpixel((254, 400))[2] > 200
+
+    def it_never_decodes_a_small_square_below_the_bound():
+        offering = _published(_day(), image=_photo(2400, 1800))
+        offering.class_record.set_square_photo(None, 0, 0, 700)
+        post = class_posts.class_post(offering.class_record, _day().year, _day().month)
+        assert post is not None and post.photo().size == (700, 700)
 
     def it_takes_the_photo_from_the_gallery_or_the_newest_banner():
         offering = _published(_day())

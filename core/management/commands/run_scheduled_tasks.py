@@ -21,6 +21,10 @@ a later tick in the window retries it (#933): on each tick of the hour after the
 (``ALERT_UTC_HOUR``), the jobs whose window it was alert if they failed and never recovered.
 The alert ledger lets one through per job per Pacific day, so the repeat ticks send nothing.
 
+A tick that finds migrations unapplied runs nothing: Render builds this cron from ``main`` beside the
+web service, whose deploy applies them, so for a few ticks new code meets the old schema and every job
+touching a new column fails with "column does not exist" (2026-12-07, 2026-12-09).
+
 Each tick reports to its Healthchecks check (``core/healthchecks.py``). A job that raises is
 caught here so the rest still run, and the command exits 0 either way, so a tick with any
 failed job reports as failed, its log naming each failed job with its traceback.
@@ -36,7 +40,7 @@ from django.core.management import call_command
 from django.core.management.base import BaseCommand
 from django.utils import timezone
 
-from core.healthchecks import HealthcheckRun, report_to_healthchecks
+from core.healthchecks import HealthcheckRun, report_to_healthchecks, skip_for_unapplied_migrations
 from core.models import ScheduledJobState
 from core.scheduled_jobs import (
     SCHEDULED_JOBS,
@@ -77,6 +81,10 @@ class Command(BaseCommand):
     help = "Dispatch all scheduled background tasks. Safe to run every 15 minutes."
 
     def handle(self, *args: Any, **options: Any) -> None:
+        skipped = skip_for_unapplied_migrations()
+        if skipped:
+            self.stdout.write(self.style.WARNING(skipped))
+            return
         with report_to_healthchecks() as healthcheck:
             self._dispatch(healthcheck)
 

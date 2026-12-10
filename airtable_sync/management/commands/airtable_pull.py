@@ -42,9 +42,13 @@ class Command(BaseCommand):
         parser.add_argument("--dry-run", action="store_true", help="Show what would happen without making changes.")  # type: ignore[attr-defined]
 
     def handle(self, *args: object, **options: object) -> None:
-        from core.healthchecks import report_to_healthchecks
+        from core.healthchecks import report_to_healthchecks, skip_for_unapplied_migrations
         from core.scheduled_jobs import Trigger, is_enabled, record_run
 
+        skipped = skip_for_unapplied_migrations()
+        if skipped:
+            self.stdout.write(self.style.WARNING(skipped))
+            return
         with report_to_healthchecks() as healthcheck:
             # This runs from its own Render cron, so its enable-gate + run-recording live here
             # (not in the dispatcher). Absence of a state row means enabled.

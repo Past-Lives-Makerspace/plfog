@@ -250,3 +250,19 @@ def describe_healthchecks_reporting():
         ScheduledJobStateFactory(task_key="airtable_pull", enabled=False)
         call_command("airtable_pull")
         assert _last_ping(hc) == (ping_url, "airtable_pull is paused; skipped.")
+
+
+@pytest.mark.django_db
+def describe_airtable_pull_during_a_deploy():
+    def it_pulls_nothing_while_migrations_are_unapplied(capsys):
+        with (
+            patch(
+                "core.healthchecks.skip_for_unapplied_migrations",
+                return_value="Skipped: 1 migration(s) not applied yet (membership.9999_new)",
+            ),
+            patch.object(Command, "_pull") as pull,
+        ):
+            call_command("airtable_pull")
+        assert not pull.called
+        assert not ScheduledTaskRun.objects.exists()
+        assert "membership.9999_new" in capsys.readouterr().out

@@ -353,7 +353,7 @@ def describe_the_daily_refresh():
 
         refreshed: list[int] = []
         monkeypatch.setattr(
-            tasks, "_refresh_class", lambda record_id, *, catalogs=True: refreshed.append(record_id) or set()
+            tasks, "_refresh_class", lambda record_id, *, month_wide=True: refreshed.append(record_id) or set()
         )
         lines = refresh_every_class()
         assert [line for line in lines if line.startswith("class ")] == [f"class {ahead.class_record_id}: refreshed"]
@@ -450,7 +450,7 @@ def describe_a_run_of_every_class():
         broken, fine = _run([_ahead(20)]), _run([_ahead(21)], "Pebblecrest Glazing")
         done: list[int] = []
 
-        def refresh(record_id: int, *, catalogs: bool = True) -> set[tuple[int, int]]:
+        def refresh(record_id: int, *, month_wide: bool = True) -> set[tuple[int, int]]:
             if record_id == broken.class_record_id:
                 raise OSError("the photo is gone")
             done.append(record_id)
@@ -469,6 +469,32 @@ def describe_a_run_of_every_class():
         monkeypatch.setattr(class_posts, "file_catalog", lambda year, m: drawn.append((year, m)) or "updated")
         refresh_every_class()
         assert drawn.count((month.year, month.month)) == 1
+
+    def it_builds_each_months_newsletter_once_after_every_class(bucket, monkeypatch):
+        # Per class, every newsletter of its months loaded every photo again and ran out of memory (2026-12-10).
+        from social import newsletter
+
+        month = _ahead(40).replace(day=10)
+        _run([month]), _run([month + datetime.timedelta(days=1)], "Pebblecrest Glazing")
+        built: list[tuple[int, int]] = []
+        monkeypatch.setattr(newsletter, "build", lambda year, m: built.append((year, m)) or "built")
+        lines = refresh_every_class()
+        assert built.count((month.year, month.month)) == 1
+        assert f"newsletter {month:%Y-%m}: built" in lines
+
+    def it_logs_a_newsletter_that_breaks_and_goes_on(bucket, monkeypatch):
+        from social import newsletter
+
+        month = _ahead(40).replace(day=10)
+        _run([month])
+
+        def broken(year: int, m: int) -> str:
+            raise OSError("the bucket said no")
+
+        monkeypatch.setattr(newsletter, "build", broken)
+        lines = refresh_every_class()
+        assert f"newsletter {month:%Y-%m}: failed (OSError: the bucket said no)" in lines
+        assert any(line.startswith(f"catalog {month:%Y-%m}:") for line in lines)
 
     def it_logs_a_catalog_that_breaks_and_goes_on(bucket, monkeypatch):
         month = _ahead(40).replace(day=10)
