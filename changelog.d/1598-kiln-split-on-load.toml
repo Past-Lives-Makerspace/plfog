@@ -1,0 +1,18 @@
+bump = "minor"
+date = "2026-12-10"
+audience = ["guild-staff"]
+feature = "guild.kiln-tickets"
+target = "kiln.going-in"
+guidance = "shots"
+title = "Load part of a kiln ticket"
+changes = [
+  "On Load the Kiln, tick a ticket with more than one piece and change Going in to the number that fit.",
+  "Those pieces go in the kiln. The rest stay in the queue as a new ticket, with the same answers and photos, at the front of the line.",
+  "The maker sees both tickets on My Tickets. Nobody is notified.",
+]
+
+[[shots]]
+caption = "On Load the Kiln, tick the ticket and set Going in to the number that fit."
+
+[[shots]]
+caption = "Tap Confirm loaded. The rest wait in the queue as a new ticket."
