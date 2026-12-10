@@ -3336,6 +3336,12 @@ _CURATED: dict[str, EventCopy] = {
                 "{{ member_name }}'s rental of cubby {{ cubby_label }} on the {{ unit_name }} has ended."
                 "{{ reason_line }} Clear the shelf so the next member can move in.",
             ),
+            (
+                "cubbies.rental_unfollowable",
+                "{{ cubby_label }}'s subscription changed on Stripe",
+                "{{ cubby_label }}'s subscription was changed on Stripe to something the portal can't follow. "
+                "Change it back on Stripe, or end the rental.",
+            ),
         )
     },
 }

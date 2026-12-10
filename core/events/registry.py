@@ -579,6 +579,7 @@ CUBBIES_RENTAL_REFUNDED = "cubbies.rental_refunded"  # someone got the cubby fir
 CUBBIES_RENTAL_STARTED = "cubbies.rental_started"  # staff: a member rented one of the guild's cubbies (#979)
 CUBBIES_RENTAL_PAST_DUE = "cubbies.rental_past_due"  # staff: a cubby rental's monthly charge failed (#979)
 CUBBIES_STAFF_RENTAL_ENDED = "cubbies.staff_rental_ended"  # staff: a cubby rental ended; clear the shelf (#979)
+CUBBIES_RENTAL_UNFOLLOWABLE = "cubbies.rental_unfollowable"  # staff: a cubby subscription changed on Stripe beyond what the rental mirrors (#1577)
 CUBBIES_WAITLIST_OPENED = "cubbies.waitlist_opened"  # a cubby opened in a guild whose waitlist you're first on (#980)
 TOUR_CALENDAR_BUSY = "tour.calendar_busy"  # your Google Calendar now shows you busy during a booked tour (#951)
 TOUR_CALENDAR_BROKEN = "tour.calendar_broken"  # Google stopped accepting your calendar connection (#951)
@@ -1891,6 +1892,17 @@ _NEW_EVENTS: list[EventType] = [
         key=CUBBIES_STAFF_RENTAL_ENDED,
         label="A cubby rental ended",
         description="A rental of one of your guild's cubbies ended, so its shelf needs clearing.",
+        category="Guilds",
+        recipient=Recipients.GUILD_LEADERSHIP,
+        channels=(_IN_APP_ON, _EMAIL_ON),
+        activity_kind=None,
+    ),
+    # #1577: a cubby's subscription was changed on Stripe into something its rental can't mirror,
+    # so the rental keeps its price until staff change it back or end the rental. Once per change.
+    EventType(
+        key=CUBBIES_RENTAL_UNFOLLOWABLE,
+        label="A cubby subscription changed on Stripe",
+        description="A subscription for one of your guild's cubbies was changed on Stripe to something the portal can't follow.",
         category="Guilds",
         recipient=Recipients.GUILD_LEADERSHIP,
         channels=(_IN_APP_ON, _EMAIL_ON),

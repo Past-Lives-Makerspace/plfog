@@ -82,6 +82,11 @@ def _snapshot(rental: CubbyRental, status: str = "active") -> dict[str, Any]:
         "product_id": "prod_b3",
         "unit_amount": 2200,
         "current_period_end": 1795000000,
+        "item_count": 1,
+        "quantity": 1,
+        "currency": "usd",
+        "interval": "month",
+        "interval_count": 1,
     }
 
 
@@ -224,6 +229,39 @@ def describe_a_signed_delivery():
         assert response.status_code == 200
         assert CubbyPayment.objects.get().rental == hold
 
+    @patch("billing.stripe_utils.retrieve_subscription")
+    def it_answers_200_to_a_subscription_changed_beyond_what_the_rental_mirrors(mock_sub, client: Client):
+        """#1577: $600 a month breaks ck_cubbyrental_amount; the rental keeps $22 and Stripe stops retrying."""
+        settings = BillingSettings.load()
+        settings.test_mode = False
+        settings.connect_platform_secret_key = "sk_live_cubby"
+        settings.connect_platform_webhook_secret = _WEBHOOK_SECRET
+        settings.save()
+        hold = _hold()
+        CubbyRental.objects.filter(pk=hold.pk).update(
+            status=Status.ACTIVE, start_date="2026-10-01", stripe_subscription_id=f"sub_{hold.pk}"
+        )
+        mock_sub.return_value = {**_snapshot(hold), "unit_amount": 60000}
+        payload = json.dumps(
+            {
+                "id": "evt_1577",
+                "object": "event",
+                "type": "customer.subscription.updated",
+                "data": {"object": {"id": f"sub_{hold.pk}", "metadata": _metadata(hold)}},
+            }
+        ).encode()
+
+        response = client.post(
+            "/billing/webhooks/stripe/",
+            data=payload,
+            content_type="application/json",
+            HTTP_STRIPE_SIGNATURE=_signed(payload),
+        )
+
+        assert response.status_code == 200
+        hold.refresh_from_db()
+        assert (hold.status, hold.amount_cents) == (Status.ACTIVE, 2200)
+
 
 # ── A guild's own Stripe account (#1533) ──────────────────────────────────────
 
@@ -300,6 +338,24 @@ def describe_a_guild_accounts_delivery():
         assert rental.status == Status.PAST_DUE
         mock_sub.assert_called_once_with(subscription_id="sub_linked", account=account)
         mock_note.assert_not_called()
+
+    @patch("billing.stripe_utils.retrieve_subscription")
+    def it_answers_200_to_a_linked_subscription_changed_to_two_of_them(mock_sub, client: Client):
+        """#1577: quantity 2 on the guild's own account keeps the rental's price and still mirrors Past Due."""
+        _platform()
+        rental = _linked_rental()
+        mock_sub.return_value = {
+            **_snapshot(rental, status="past_due"),
+            "id": "sub_linked",
+            "metadata": {},
+            "quantity": 2,
+        }
+
+        response = _post(client, _GUILD_SECRET, "customer.subscription.updated", {"id": "sub_linked", "metadata": {}})
+
+        assert response.status_code == 200
+        rental.refresh_from_db()
+        assert (rental.status, rental.amount_cents) == (Status.PAST_DUE, 2200)
 
     @patch("billing.stripe_utils.invoice_payment_intent", return_value="pi_guild")
     @patch("billing.stripe_utils.retrieve_subscription")
