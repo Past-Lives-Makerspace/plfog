@@ -19,7 +19,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
-from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.views import redirect_to_login
@@ -1559,10 +1558,6 @@ def hub_wiki_image_upload(request: HttpRequest, slug: str) -> HttpResponse:
     ``<img>`` through. Quill's default base64 paste is refused by that same allowlist, so
     a pasted image is dropped rather than bloating the body column.
     """
-    from PIL import UnidentifiedImageError
-
-    from core.images import normalize_image, store_content_addressed
-
     page = _page_or_none(slug)
     if page is None:
         raise Http404("No such wiki page.")
@@ -1571,19 +1566,10 @@ def hub_wiki_image_upload(request: HttpRequest, slug: str) -> HttpResponse:
     upload = request.FILES.get("image")
     if upload is None:
         return JsonResponse({"error": "No file provided."}, status=400)
-    max_bytes = settings.MAX_UPLOAD_IMAGE_BYTES
-    if upload.size is None or upload.size > max_bytes:
-        return JsonResponse({"error": f"Photo must be {max_bytes / (1024 * 1024):.0f} MB or smaller."}, status=400)
     try:
-        normalized = normalize_image(upload, max_long_edge=settings.IMAGE_MAX_LONG_EDGE_GALLERY)
-    except (UnidentifiedImageError, OSError, ValueError):
-        # Pillow could not read the bytes. The editor gets a plain message rather than a
-        # 500, because a member holding a phone cannot act on a stack trace.
-        return JsonResponse({"error": "That does not look like a photo."}, status=400)
-    from django.core.files.storage import default_storage
-
-    stored = store_content_addressed(normalized.read(), prefix="wiki/body/")
-    return JsonResponse({"url": default_storage.url(stored)})
+        return JsonResponse({"url": WikiPage.store_body_image(upload)})
+    except WikiError as exc:
+        return JsonResponse({"error": str(exc)}, status=400)
 
 
 @login_required

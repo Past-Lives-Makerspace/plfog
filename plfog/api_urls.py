@@ -9,6 +9,7 @@ from membership.api_views import (
     GuildViewSet,
     MembershipPlanViewSet,
     MemberViewSet,
+    WikiPageViewSet,
 )
 
 router = DefaultRouter()
@@ -19,5 +20,6 @@ router.register("announcements", GuildAnnouncementViewSet, basename="announcemen
 router.register("plans", MembershipPlanViewSet, basename="plan")
 router.register("feedback", FeedbackRequestViewSet, basename="feedback")
 router.register("spotlight", SpotlightViewSet, basename="spotlight")
+router.register("wiki", WikiPageViewSet, basename="wiki")
 
 urlpatterns = router.urls
