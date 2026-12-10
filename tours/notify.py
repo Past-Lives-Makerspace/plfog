@@ -89,6 +89,7 @@ REMINDER_BEFORE = timedelta(hours=24)
 FOLLOW_UP_TRIGGER = "tour.follow_up"
 #: The Email Log's trigger for Sorry we missed you! (#1596).
 MISSED_YOU_TRIGGER = "tour.missed_you"
+#: The subject of Sorry we missed you! (#1596), Felix's words.
 MISSED_YOU_SUBJECT = "Sorry we missed you!"
 #: Where the follow up's newsletter button goes (Morlock: the site's footer signup, not /news).
 NEWSLETTER_URL = "https://www.pastlives.space/#footer-sections"
