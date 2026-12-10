@@ -1,5 +1,6 @@
 bump = "patch"
 audience = ["members"]
+feature = "tours.confirm-mode"
 date = "2026-12-10"
 title = "A tour you join stays booked"
 changes = [
