@@ -199,10 +199,14 @@ def describe_confirming_one_request_of_several_on_a_tour():
         theirs = TourBookingFactory(
             guide=other, starts_at=FOUR, status=TourBooking.Status.PENDING, requested_at=EARLY, visitor_email=SAM
         )
-        mine = book_tour(guide=first, starts_at=FIVE, visitor=_visitor("pat@example.com"), now=EARLY)
+        # Built directly: the website would never offer Gina's tour at a start Mel's request claims (#1312).
+        mine = TourBookingFactory(
+            guide=first, starts_at=FOUR, status=TourBooking.Status.PENDING, requested_at=EARLY, visitor_email="p@x.org"
+        )
         confirm_tour_request(mine, actor=first.user, now=EARLY)
+        mine.refresh_from_db()
         theirs.refresh_from_db()
-        assert theirs.is_request
+        assert mine.status == TourBooking.Status.BOOKED and theirs.is_request
 
 
 def describe_what_the_website_offers():
