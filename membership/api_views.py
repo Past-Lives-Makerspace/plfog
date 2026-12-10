@@ -172,6 +172,10 @@ class MembershipPlanViewSet(viewsets.ModelViewSet):
 #: What a token whose account has no member hears on a wiki write: a page needs an author.
 NO_AUTHOR = "This token's account has no member to author the page."
 
+#: Fields a page is filed under once and an edit never moves, as in the editor's Edit form.
+FIXED_ON_EDIT = ("kind", "guild")
+FIXED_ON_EDIT_REFUSAL = "{field} cannot be changed through the API. Send only title, body and note."
+
 
 def _author(request: Request) -> Member:
     """The token's member, who a write is saved as; a superuser with no member is refused."""
@@ -248,9 +252,16 @@ class WikiPageViewSet(viewsets.ReadOnlyModelViewSet):
         return self._answer(page, status.HTTP_201_CREATED)
 
     def partial_update(self, request: Request, pk: str | None = None) -> Response:
-        """Change ``title`` and/or ``body``, with an optional history ``note``; a revision is written."""
+        """Change ``title`` and/or ``body``, with an optional history ``note``; a revision is written.
+
+        ``kind`` or ``guild`` in the request is a 400 naming the field rather than a silent
+        no-op: the editor's Edit form offers neither.
+        """
         page = self.get_object()
         author = _author(request)
+        fixed = [field for field in FIXED_ON_EDIT if field in request.data]
+        if fixed:
+            raise ValidationError({field: [FIXED_ON_EDIT_REFUSAL.format(field=field)] for field in fixed})
         data = _cleaned(WikiPageApiEditForm(request.data, page=page))
         try:
             with transaction.atomic():
@@ -269,10 +280,15 @@ class WikiPageViewSet(viewsets.ReadOnlyModelViewSet):
     @action(detail=True, methods=["post"])
     def image(self, request: Request, pk: str | None = None) -> Response:
         """Store the ``image`` file as the editor's image button does and answer the ``src`` a body takes."""
-        self.get_object()
+        page = self.get_object()
         upload = request.FILES.get("image")
         if upload is None:
             raise ValidationError({"image": ["No file provided."]})
+        try:
+            # Refused before anything is stored, as an edit of an archived page is refused.
+            page.refuse_if_archived()
+        except WikiError as refusal:
+            raise ValidationError({"detail": str(refusal)}) from refusal
         try:
             src = WikiPage.store_body_image(upload)
         except WikiError as refusal:

@@ -15,7 +15,7 @@ from rest_framework.authtoken.models import Token
 from rest_framework.test import APIClient
 
 from core.models import SiteActivity
-from membership.api_views import NO_AUTHOR
+from membership.api_views import FIXED_ON_EDIT_REFUSAL, NO_AUTHOR
 from membership.models import Member, WikiError, WikiPage, WikiRevision
 from tests.membership.factories import GuildFactory, WikiPageFactory, tiny_png_bytes
 
@@ -299,6 +299,27 @@ def describe_partial_update():
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert "title" in response.json()
 
+    def it_refuses_kind_and_guild_by_name_and_changes_nothing(admin_client):
+        page = WikiPageFactory(title="Filed", kind=WikiPage.Kind.HOWTO)
+        guild = GuildFactory()
+        response = admin_client.patch(
+            _detail(page), {"title": "Moved", "kind": "material", "guild": guild.pk}, format="json"
+        )
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.json() == {
+            "kind": [FIXED_ON_EDIT_REFUSAL.format(field="kind")],
+            "guild": [FIXED_ON_EDIT_REFUSAL.format(field="guild")],
+        }
+        page.refresh_from_db()
+        assert (page.title, page.kind, page.guild) == ("Filed", WikiPage.Kind.HOWTO, None)
+        assert not page.revisions.exists()
+
+    def it_refuses_a_guild_sent_alone(admin_client):
+        page = WikiPageFactory()
+        response = admin_client.patch(_detail(page), {"guild": None}, format="json")
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert set(response.json()) == {"guild"}
+
     def it_takes_a_multipart_patch(admin_client):
         page = WikiPageFactory(title="Form", body="<p>Kept</p>")
         response = admin_client.patch(_detail(page), {"note": "Form post"}, format="multipart")
@@ -337,6 +358,16 @@ def describe_image_upload():
         response = admin_client.post(_image_url(WikiPageFactory()), {"image": bogus}, format="multipart")
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert response.json()["image"] == ["That does not look like a photo."]
+
+    def it_refuses_an_archived_page_as_an_edit_does_and_stores_nothing(admin_client, monkeypatch):
+        page = WikiPageFactory(archived=True)
+        stored = []
+        monkeypatch.setattr(WikiPage, "store_body_image", staticmethod(lambda upload: stored.append(upload)))
+        response = admin_client.post(_image_url(page), {"image": _png()}, format="multipart")
+        edit = admin_client.patch(_detail(page), {"title": "Back"}, format="json")
+        assert response.status_code == edit.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.json() == edit.json()
+        assert stored == []
 
     def it_404s_an_unknown_page(admin_client):
         response = admin_client.post(f"{URL}999999/image/", {"image": _png()}, format="multipart")

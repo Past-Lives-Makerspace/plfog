@@ -23484,8 +23484,7 @@ class WikiPage(StaffRequestMixin, models.Model):
         Raises:
             WikiError: If the page is archived.
         """
-        if self.archived_at is not None:
-            raise WikiError("This page is archived. Ask an admin to restore it before editing.")
+        self.refuse_if_archived()
         from core.models import SiteActivity
 
         revision = WikiRevision.objects.create(
@@ -23519,6 +23518,15 @@ class WikiPage(StaffRequestMixin, models.Model):
         self.save()
         SiteActivity.log(SiteActivity.Kind.WIKI_PAGE_EDITED, actor=editor.user, target=self)
         return revision
+
+    def refuse_if_archived(self) -> None:
+        """Refuse any change to an archived page, with the copy an editor reads.
+
+        Raises:
+            WikiError: If the page is archived.
+        """
+        if self.archived_at is not None:
+            raise WikiError("This page is archived. Ask an admin to restore it before editing.")
 
     @staticmethod
     def store_body_image(upload: UploadedFile) -> str:
