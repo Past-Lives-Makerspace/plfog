@@ -138,13 +138,6 @@ def describe_the_wrong_piece_help():
         assert f'{WRONG_PIECE} <a href="mailto:shelf@pastlives.space"' in html
         assert "Speckled Moon Mug" not in html
 
-    def it_shows_the_same_help_for_a_hidden_piece():
-        piece = PieceFactory(is_hidden=True)
-        response = _get(_path(piece))
-        assert response.status_code == 404
-        assert WRONG_PIECE in response.content.decode()
-        assert "Speckled Moon Mug" not in response.content.decode()
-
     def it_shows_the_same_help_for_an_address_no_piece_has():
         response = _get(f"/p/{uuid.uuid4()}/")
         assert response.status_code == 404
@@ -164,6 +157,54 @@ def describe_the_wrong_piece_help():
 
     def it_is_noindex():
         assert '<meta name="robots" content="noindex">' in _get("/p/not-a-real-id/").content.decode()
+
+
+def describe_a_hidden_piece():
+    """#1585: a hidden piece's QR says it is no longer for sale, not Wrong Piece."""
+
+    def it_says_it_is_no_longer_for_sale_with_the_support_email():
+        SiteConfiguration.load()
+        SiteConfiguration.objects.update(org_support_email="shelf@pastlives.space")
+        response = _get(_path(PieceFactory(is_hidden=True)))
+        html = response.content.decode()
+        assert response.status_code == 404
+        assert "<title>No Longer for Sale" in html
+        assert "This piece is no longer for sale.</h1>" in html
+        assert 'If you think this is a mistake, email <a href="mailto:shelf@pastlives.space"' in html
+        assert "data-piece-not-for-sale" in html
+
+    def it_gives_away_nothing_else_of_the_piece():
+        html = _get(_path(PieceFactory(is_hidden=True))).content.decode()
+        assert "Speckled Moon Mug" not in html
+        assert WRONG_PIECE not in html
+
+    def it_drops_the_email_line_when_no_support_email_is_set():
+        SiteConfiguration.load()
+        SiteConfiguration.objects.update(org_support_email="")
+        html = _get(_path(PieceFactory(is_hidden=True))).content.decode()
+        assert "This piece is no longer for sale.</h1>" in html
+        assert "mailto:" not in html
+
+    def it_keeps_wrong_piece_for_no_this_isnt_it():
+        html = _get(_path(PieceFactory(is_hidden=True)), wrong="1").content.decode()
+        assert "Wrong Piece?</h1>" in html
+
+
+def describe_the_artist_order():
+    """#1585: the artist with the largest share is named first, the creator first among equal shares."""
+
+    def it_names_a_co_artist_with_the_larger_share_first():
+        piece = _two_artist_piece()
+        PieceArtist.objects.filter(piece=piece, member=piece.created_by).update(share_percent=30)
+        PieceArtist.objects.filter(piece=piece).exclude(member=piece.created_by).update(share_percent=70)
+        html = _get(_path(piece)).content.decode()
+        assert "Your purchase goes to Ada Byron and Wren" in html
+        assert html.index("Ada Byron</span>") < html.index("Wren</span>")
+
+    def it_names_the_creator_first_among_equal_shares():
+        piece = _two_artist_piece()
+        PieceArtist.objects.filter(piece=piece).update(share_percent=50)
+        assert "Your purchase goes to Wren and Ada Byron" in _get(_path(piece)).content.decode()
 
 
 def describe_the_hosts():
@@ -190,8 +231,10 @@ def describe_on_public_page():
         piece = PieceFactory(quantity=0)
         assert Piece.objects.on_public_page(str(piece.uuid)) == piece
 
-    def it_finds_nothing_for_a_hidden_piece_an_unknown_uuid_or_a_malformed_one():
+    def it_finds_a_hidden_piece_so_its_page_can_say_so():
         hidden = PieceFactory(is_hidden=True)
-        assert Piece.objects.on_public_page(str(hidden.uuid)) is None
+        assert Piece.objects.on_public_page(str(hidden.uuid)) == hidden
+
+    def it_finds_nothing_for_an_unknown_uuid_or_a_malformed_one():
         assert Piece.objects.on_public_page(str(uuid.uuid4())) is None
         assert Piece.objects.on_public_page("nope") is None

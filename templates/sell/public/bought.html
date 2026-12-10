@@ -14,6 +14,8 @@
     <p class="pl-piece__lead">You bought {{ piece.title }} from {{ piece.public_artist_names }}. You can take it with you.</p>
     <p class="pl-piece__final">All sales are final.</p>
     {% if piece.thank_you_line %}<p class="pl-piece__thanks">{{ piece.thank_you_line }}</p>{% endif %}
+    {# The mission line (#1585) reuses the public site's own description (classes/base_public.html meta description). #}
+    <p class="pl-piece__final" data-piece-mission>Thank you for supporting Past Lives Makerspace, Portland's community workshop for creators, builders, and makers.</p>
     {% elif outcome == "just_sold" %}
     <h1 class="pl-piece__title">This piece just sold.</h1>
     <p class="pl-piece__lead">Your card was not charged.</p>

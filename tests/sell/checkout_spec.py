@@ -194,11 +194,13 @@ def describe_the_checkout_endpoint():
         assert _buy(piece)["Location"] == f"/p/{piece.uuid}/"
         assert stripe.created == []
 
-    def it_shows_the_wrong_piece_help_for_a_hidden_piece_or_an_unknown_address(piece_sales_on, stripe):
+    def it_says_a_hidden_piece_is_no_longer_for_sale_and_an_unknown_address_is_the_wrong_piece(piece_sales_on, stripe):
         hidden = _buy(_piece(is_hidden=True))
         assert hidden.status_code == 404
-        assert "Wrong Piece?" in hidden.content.decode()
-        assert _buy("not-a-uuid").status_code == 404
+        assert "This piece is no longer for sale." in hidden.content.decode()
+        unknown = _buy("not-a-uuid")
+        assert unknown.status_code == 404
+        assert "Wrong Piece?" in unknown.content.decode()
         assert stripe.created == []
 
     def it_takes_a_post_only(piece_sales_on, stripe):
@@ -427,6 +429,21 @@ def describe_the_return_page():
         _webhook(stripe, session)
         assert stripe.captures == ["pi_a"]
         assert Sale.objects.count() == 1
+
+    def it_thanks_the_shopper_with_one_line_on_past_lives(stripe):
+        """#1585: the line reuses the public site's own description of Past Lives."""
+        piece = _piece()
+        html = _return(piece, stripe.hold(piece, "a")).content.decode()
+        mission = "Thank you for supporting Past Lives Makerspace, Portland's community workshop for creators, builders, and makers."
+        assert html.count("data-piece-mission") == 1
+        assert mission.replace("'", "&#x27;") in html or mission in html
+
+    def it_leaves_the_mission_line_off_while_confirming(stripe):
+        piece = _piece()
+        session = stripe.hold(piece, "a")
+        with patch(f"{STRIPE}.retrieve_checkout_session", side_effect=RuntimeError("down")):
+            html = _return(piece, session).content.decode()
+        assert "data-piece-mission" not in html
 
     def it_thanks_the_shopper_again_on_a_reload(stripe):
         piece = _piece()

@@ -1,0 +1,10 @@
+{# One piece's shelf tag, 3.5 by 2 inches (#1484 part 2), on Print Label and its print sheet (#1585). Context: piece (artist_shares__member prefetched), qr_svg, brand_support_email. #}
+<div class="pl-sell-label" data-sell-label-tag>
+    <div class="pl-sell-label__qr" data-sell-label-qr="{{ piece.public_url }}" role="img" aria-label="QR code for {{ piece.title }}">{{ qr_svg|safe }}</div>
+    <div class="pl-sell-label__text">
+        <p class="pl-sell-label__title">{{ piece.title }}</p>
+        <p class="pl-sell-label__price" data-sell-label-price>${{ piece.price }}</p>
+        <p class="pl-sell-label__artists" data-sell-label-artists>by {{ piece.artist_names|join:", " }}</p>
+    </div>
+    <p class="pl-sell-label__fine" data-sell-label-fine>Wrong piece? Look for the QR code right next to the item{% if brand_support_email %}, or email {{ brand_support_email }}{% endif %}.</p>
+</div>

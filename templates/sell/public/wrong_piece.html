@@ -1,16 +1,21 @@
 {% extends "classes/base_public.html" %}
 {% load static %}
 
-{% block title %}Wrong Piece?{% endblock %}
+{% block title %}{% if no_longer_for_sale %}No Longer for Sale{% else %}Wrong Piece?{% endif %}{% endblock %}
 {% block robots %}<meta name="robots" content="noindex">{% endblock %}
 {% block classes_extra_head %}<link rel="stylesheet" href="{% static 'css/sell-public.css' %}">{% endblock %}
 
 {% block portal_content %}
-{# One page for No, this isn't it, a hidden piece and an address no piece has (#1484), so a hidden piece gives nothing away. #}
-<article class="pl-piece pl-piece--wrong" data-wrong-piece>
+{# One page for No, this isn't it and an address no piece has (#1484); a hidden piece's QR says it is no longer for sale (#1585, no_longer_for_sale). #}
+<article class="pl-piece pl-piece--wrong" data-wrong-piece{% if no_longer_for_sale %} data-piece-not-for-sale{% endif %}>
   <section class="pl-piece__card">
+    {% if no_longer_for_sale %}
+    <h1 class="pl-piece__title">This piece is no longer for sale.</h1>
+    {% if brand_support_email %}<p class="pl-piece__lead">If you think this is a mistake, email <a href="mailto:{{ brand_support_email }}" hx-boost="false">{{ brand_support_email }}</a>.</p>{% endif %}
+    {% else %}
     <h1 class="pl-piece__title">Wrong Piece?</h1>
     <p class="pl-piece__lead">Look for the QR code right next to the item{% if brand_support_email %}, or email <a href="mailto:{{ brand_support_email }}" hx-boost="false">{{ brand_support_email }}</a>{% endif %}.</p>
+    {% endif %}
   </section>
 </article>
 {% endblock %}
