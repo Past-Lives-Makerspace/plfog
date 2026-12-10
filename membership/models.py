@@ -23520,6 +23520,33 @@ class WikiPage(StaffRequestMixin, models.Model):
         SiteActivity.log(SiteActivity.Kind.WIKI_PAGE_EDITED, actor=editor.user, target=self)
         return revision
 
+    @staticmethod
+    def store_body_image(upload: UploadedFile) -> str:
+        """Store one photo for a page body and return the URL its ``<img src>`` takes.
+
+        The one storage step behind the editor's image button and the API's image upload
+        (#1567): the upload size limit, the gallery normalising, and a content-addressed key
+        under ``wiki/body/``, which is a prefix the wiki sanitizer lets through.
+
+        Raises:
+            WikiError: The file is over ``MAX_UPLOAD_IMAGE_BYTES``, or Pillow cannot read it.
+        """
+        from django.core.files.storage import default_storage
+        from PIL import UnidentifiedImageError
+
+        from core.images import normalize_image, store_content_addressed
+
+        max_bytes = settings.MAX_UPLOAD_IMAGE_BYTES
+        if upload.size is None or upload.size > max_bytes:
+            raise WikiError(f"Photo must be {max_bytes / (1024 * 1024):.0f} MB or smaller.")
+        try:
+            normalized = normalize_image(upload, max_long_edge=settings.IMAGE_MAX_LONG_EDGE_GALLERY)
+        except (UnidentifiedImageError, OSError, ValueError) as exc:
+            # Pillow could not read the bytes: a plain message rather than a 500, because a
+            # member holding a phone cannot act on a stack trace.
+            raise WikiError("That does not look like a photo.") from exc
+        return default_storage.url(store_content_addressed(normalized.read(), prefix="wiki/body/"))
+
     @property
     def revision_count(self) -> int:
         """How many versions are saved, for the byline's "12 versions saved"."""

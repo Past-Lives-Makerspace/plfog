@@ -215,6 +215,10 @@ A leader who may run a booking (`hub._require_can_manage_booking`) moves a reque
 
 `membership/needs_attention.py` holds `RULES`. The daily `check_needs_attention` job opens a `GuildNeedsAttention` row per guild and broken rule, and emits `guild.needs_attention` (bell only) to the guild's leadership under the period `guild:{pk}:{rule}:{row pk}`, then `...:reminder` to anyone still in the guild's leadership whose first item is 30 days old (reading their earlier item); someone who left has their open item read. One guild that raises is logged and skipped, and the run ends with one `NeedsAttentionCheckError` naming them. A fixed guild closes its row and marks the items read by their link (`Notification.objects.mark_read_for`), so two rules must link to different places. Guild Settings saves run `clear_fixed` at once.
 
+## Member Wiki in the FOG API (#1567)
+
+`/api/v1/wiki/` (`api_views.WikiPageViewSet`, fog admins only, reads included) lists pages (`?guild=<id>`, `?kind=`, archived left out), reads one with its `body`, creates through `hub.forms.WikiPageCreateForm` and `WikiPage.objects.create_page`, and edits through `hub.forms.WikiPageApiEditForm` (a field left out keeps its saved value; the body is never re-cleaned unless sent) and `WikiPage.apply_edit`, each write in `transaction.atomic` and saved as the token's member (a token with no member gets a 403). Bodies are cleaned by `sanitize_wiki_submission`, the editor's seam. `POST <pk>/image/` and the editor's image button both store through `WikiPage.store_body_image` (the upload size limit, gallery normalising, `wiki/body/`) and answer the `src` a body keeps. No delete, archive, revert, facts or held proposals.
+
 ## Vote Calculator
 
 `membership/vote_calculator.py` — `calculate_results(votes, paying_voter_count, pool_override)` returns a dict with per-guild allocations. Called by `FundingSnapshot.take()`.

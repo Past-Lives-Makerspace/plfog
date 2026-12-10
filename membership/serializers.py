@@ -10,6 +10,7 @@ from membership.models import (
     GuildAnnouncement,
     Member,
     MembershipPlan,
+    WikiPage,
 )
 
 
@@ -205,3 +206,26 @@ class GuildAnnouncementSerializer(serializers.ModelSerializer):
             "published_at",
             "updated_at",
         ]
+
+
+class WikiPageSerializer(serializers.ModelSerializer):
+    """One Member Wiki page as ``/api/v1/wiki/`` lists it (#1567); ``url`` is the page's own address."""
+
+    url = serializers.SerializerMethodField()
+
+    class Meta:
+        model = WikiPage
+        fields: ClassVar = ["id", "slug", "title", "kind", "guild", "status", "url", "updated_at"]
+        read_only_fields: ClassVar = fields
+
+    def get_url(self, page: WikiPage) -> str:
+        """The reading page's full address, so a script can link straight to it."""
+        return self.context["request"].build_absolute_uri(page.get_absolute_url())
+
+
+class WikiPageDetailSerializer(WikiPageSerializer):
+    """One page with its stored body HTML, for a read and for the answer to a write."""
+
+    class Meta(WikiPageSerializer.Meta):
+        fields: ClassVar = [*WikiPageSerializer.Meta.fields, "body"]
+        read_only_fields: ClassVar = fields

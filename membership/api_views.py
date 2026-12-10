@@ -3,15 +3,28 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 from allauth.account.models import EmailAddress
+from django.db import transaction
 from django.db.models import Prefetch
-from rest_framework import serializers, viewsets
+from rest_framework import serializers, status, viewsets
 from rest_framework.decorators import action
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.request import Request
 from rest_framework.response import Response
 
 from api.permissions import IsFogAdmin, IsFogAdminOrReadOnly, MayPublishWithoutAnnouncing
-from membership.models import CommunityEvent, Guild, GuildAnnouncement, InvalidEventTransition, Member, MembershipPlan
+from core.api_views import _cleaned
+from hub.forms import WikiPageApiEditForm, WikiPageCreateForm
+from membership.models import (
+    CommunityEvent,
+    Guild,
+    GuildAnnouncement,
+    InvalidEventTransition,
+    Member,
+    MembershipPlan,
+    WikiError,
+    WikiPage,
+    WikiPageQuerySet,
+)
 from membership.serializers import (
     CommunityEventSerializer,
     GuildAnnouncementSerializer,
@@ -19,6 +32,8 @@ from membership.serializers import (
     MemberSerializer,
     MembershipPlanSerializer,
     MemberWriteSerializer,
+    WikiPageDetailSerializer,
+    WikiPageSerializer,
 )
 
 if TYPE_CHECKING:
@@ -152,3 +167,114 @@ class MembershipPlanViewSet(viewsets.ModelViewSet):
     permission_classes: ClassVar = [IsFogAdmin]
     serializer_class = MembershipPlanSerializer
     queryset = MembershipPlan.objects.all().order_by("monthly_price")
+
+
+#: What a token whose account has no member hears on a wiki write: a page needs an author.
+NO_AUTHOR = "This token's account has no member to author the page."
+
+
+def _author(request: Request) -> Member:
+    """The token's member, who a write is saved as; a superuser with no member is refused."""
+    try:
+        return cast("User", request.user).member
+    except Member.DoesNotExist as exc:
+        raise PermissionDenied(NO_AUTHOR) from exc
+
+
+class WikiPageViewSet(viewsets.ReadOnlyModelViewSet):
+    """``/api/v1/wiki/``: list, read, create and edit Member Wiki pages, for fog admins only (#1567).
+
+    Every write goes through the editor's own form and model methods, so a page made here
+    matches one saved in the editor: ``POST`` runs :class:`hub.forms.WikiPageCreateForm`
+    then :meth:`WikiPageQuerySet.create_page` (first revision, ``WIKI_PAGE_CREATED`` activity),
+    ``PATCH`` runs :class:`hub.forms.WikiPageApiEditForm` then :meth:`WikiPage.apply_edit`
+    (a revision of the page before the edit). Bodies are cleaned by ``sanitize_wiki_submission``
+    as the editor's are: HTML through ``sanitize_wiki_html``, anything else stored as plain
+    text, never converted from Markdown. ``POST <pk>/image/`` stores one photo through
+    :meth:`WikiPage.store_body_image`, the editor's image button, and answers its ``src``.
+    Writes are saved as the token's member. Admins publish directly: no held proposals.
+    """
+
+    permission_classes: ClassVar = [IsFogAdmin]
+    http_method_names: ClassVar = ["get", "post", "patch", "head", "options"]
+
+    def get_queryset(self) -> WikiPageQuerySet:
+        """Newest edit first. The list leaves archived pages out and reads ``?guild=`` and ``?kind=``."""
+        queryset = WikiPage.objects.order_by("-updated_at", "pk")
+        if self.action != "list":
+            return queryset
+        queryset = queryset.not_archived()
+        params = self.request.query_params
+        guild = params.get("guild")
+        if guild:
+            if not guild.isdigit():
+                raise ValidationError({"guild": f"Unknown guild {guild!r}. Use a guild id."})
+            queryset = queryset.filter(guild_id=int(guild))
+        kind = params.get("kind")
+        if kind:
+            if kind not in WikiPage.Kind.values:
+                raise ValidationError(
+                    {"kind": f"Unknown kind {kind!r}. Use one of: {', '.join(WikiPage.Kind.values)}."}
+                )
+            queryset = queryset.filter(kind=kind)
+        return queryset
+
+    def get_serializer_class(self) -> type[serializers.BaseSerializer]:
+        if self.action == "list":
+            return WikiPageSerializer
+        return WikiPageDetailSerializer
+
+    def _answer(self, page: WikiPage, code: int) -> Response:
+        """The page as saved now, in the read shape."""
+        return Response(WikiPageDetailSerializer(page, context=self.get_serializer_context()).data, status=code)
+
+    def create(self, request: Request) -> Response:
+        """Create a page from ``title``, ``kind``, ``guild`` (blank is space wide) and ``body`` HTML."""
+        author = _author(request)
+        form = WikiPageCreateForm(request.data, scope_guilds=list(Guild.objects.order_by("name")))
+        data = _cleaned(form)
+        try:
+            with transaction.atomic():
+                page = WikiPage.objects.create_page(
+                    title=data["title"],
+                    kind=data["kind"],
+                    author=author,
+                    guild=data["guild"],
+                    body=data["body"],
+                )
+        except WikiError as refusal:
+            # A live page with this title already exists in this scope: the editor's message.
+            raise ValidationError({"title": [str(refusal)]}) from refusal
+        return self._answer(page, status.HTTP_201_CREATED)
+
+    def partial_update(self, request: Request, pk: str | None = None) -> Response:
+        """Change ``title`` and/or ``body``, with an optional history ``note``; a revision is written."""
+        page = self.get_object()
+        author = _author(request)
+        data = _cleaned(WikiPageApiEditForm(request.data, page=page))
+        try:
+            with transaction.atomic():
+                page.apply_edit(
+                    editor=author,
+                    # What the editor computes for an admin: every page but an Official one.
+                    editor_may_verify=page.status != WikiPage.Status.OFFICIAL,
+                    title=data["title"],
+                    body=data["body"],
+                    note=data["note"],
+                )
+        except WikiError as refusal:
+            raise ValidationError({"detail": str(refusal)}) from refusal
+        return self._answer(page, status.HTTP_200_OK)
+
+    @action(detail=True, methods=["post"])
+    def image(self, request: Request, pk: str | None = None) -> Response:
+        """Store the ``image`` file as the editor's image button does and answer the ``src`` a body takes."""
+        self.get_object()
+        upload = request.FILES.get("image")
+        if upload is None:
+            raise ValidationError({"image": ["No file provided."]})
+        try:
+            src = WikiPage.store_body_image(upload)
+        except WikiError as refusal:
+            raise ValidationError({"image": [str(refusal)]}) from refusal
+        return Response({"src": src}, status=status.HTTP_201_CREATED)

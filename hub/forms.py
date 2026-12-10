@@ -8723,6 +8723,35 @@ class WikiPageForm(forms.Form):
         return sanitize_wiki_submission(cast(str, self.cleaned_data["body"]))
 
 
+class WikiPageApiEditForm(WikiPageForm):
+    """The FOG API's ``PATCH /api/v1/wiki/<pk>/`` (#1567): the Edit form's checks, one field at a time.
+
+    A field left out of the request keeps the page's saved value. The body is the one that
+    matters: re-cleaning a saved body would turn an older Markdown page into escaped text, so
+    an omitted body is handed back exactly as stored. ``note`` is the history line
+    :meth:`WikiPage.apply_edit` records.
+    """
+
+    note = forms.CharField(
+        max_length=200,
+        required=False,
+        help_text="A short line for the page's history, e.g. 'Diagrams added'.",
+    )
+
+    def __init__(self, data: dict[str, Any] | QueryDict, *, page: WikiPage) -> None:
+        self._page = page
+        self._body_sent = "body" in data
+        merged = data.copy()
+        merged.setdefault("title", page.title)
+        super().__init__(merged, page=page)
+
+    def clean_body(self) -> str:
+        """The sent body cleaned as the editor cleans it, or the saved body when none was sent."""
+        if not self._body_sent:
+            return self._page.body
+        return super().clean_body()
+
+
 class IgnorableRowFormMixin:
     """A list-editor row the formset is going to discard, and must therefore not judge.
 
