@@ -734,6 +734,32 @@ def describe_paid_seats_the_cancel_cannot_refund():
         assert notices[0].kwargs["context"]["paid_count"] == "1"
         assert notices[0].kwargs["context"]["class_title"] == offering.title
 
+    def it_leaves_money_paid_by_hand_to_them_and_gives_back_the_credit(mock_create, sweep):
+        from django.contrib.auth.models import User
+
+        from billing.models import Credit
+        from classes.models import MINIMUM_SIGNUPS_CANCELLED_BY
+
+        offering = _closed_class(minimum=5, confirmed=0)
+        member = User.objects.create_user(username="cash-and-credit").member
+        mixed = _paid(
+            offering,
+            stripe_payment_id="",
+            amount_paid_cents=3500,
+            credit_cents=1500,
+            hand_paid_cents=2000,
+            member=member,
+        )
+        Credit.objects.create(
+            unit=Credit.Unit.DOLLARS, amount=-1500, member=member, kind=Credit.Kind.SPENT, registration=mixed
+        )
+        with patch.object(ClassOffering, "_notify_refund_authority") as notify:
+            sweep(timezone.now())
+        notify.assert_called_once_with(actor=None, cancelled_by=MINIMUM_SIGNUPS_CANCELLED_BY, paid_count=1)
+        refund = mixed.refunds.get()
+        assert (refund.amount_cents, refund.credit_cents) == (1500, 1500)
+        mock_create.assert_not_called()
+
     def it_says_nothing_when_every_paid_seat_was_refunded(mock_create, sweep):
         _closed_class(minimum=5, confirmed=2)
         with patch.object(ClassOffering, "_notify_refund_authority") as notify:

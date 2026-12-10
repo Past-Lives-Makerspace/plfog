@@ -225,6 +225,20 @@ def describe_issuing_a_refund():
         assert Credit.objects.dollar_balance(member) == 8500
         assert _returned(registration, Credit.Kind.REFUNDED) == [(4500, member.pk, None)]
 
+    def it_never_asks_stripe_for_more_than_it_charged(mock_create):
+        # The webhook took back $25 of a planned $40; staff took the $15 shortfall in cash.
+        registration = _paid(card=6000, credit=2500, member=_member())
+        Registration.objects.filter(pk=registration.pk).update(hand_paid_cents=1500)
+        registration.refresh_from_db()
+
+        refund = issue_refund(registration)
+
+        assert mock_create.call_args.kwargs["amount_cents"] == 4500
+        assert (refund.status, refund.amount_cents, refund.credit_cents) == (PaymentRefund.Status.SUCCEEDED, 7000, 2500)
+        registration.refresh_from_db()
+        assert (registration.refundable_cents, registration.refundable_here_cents) == (1500, 0)
+        assert registration.status == Registration.Status.CONFIRMED
+
     def it_refunds_a_signup_paid_wholly_with_credit(mock_create):
         member = _member()
         registration = _paid(card=0, credit=3500, member=member)
@@ -243,13 +257,18 @@ def describe_issuing_a_refund():
             issue_refund(_paid(credit=0), all_as_credit=True)
         assert not PaymentRefund.objects.exists()
 
-    def it_refuses_a_card_part_with_no_stripe_payment_behind_it(mock_create):
-        registration = _paid(card=0, credit=3500, member=_member())
-        Registration.objects.filter(pk=registration.pk).update(amount_paid_cents=5000)  # 15.00 marked paid by hand
+    def it_refunds_only_the_credit_when_the_rest_was_paid_by_hand(mock_create):
+        member = _member()
+        registration = _paid(card=0, credit=3500, member=member)
+        Registration.objects.filter(pk=registration.pk).update(amount_paid_cents=5000, hand_paid_cents=1500)
 
-        with pytest.raises(RefundNotPossibleError, match="No Stripe payment on file."):
-            issue_refund(registration)
-        assert not PaymentRefund.objects.exists()
+        refund = issue_refund(Registration.objects.get(pk=registration.pk))
+
+        mock_create.assert_not_called()
+        assert (refund.amount_cents, refund.credit_cents) == (3500, 3500)
+        assert Credit.objects.dollar_balance(member) == 3500
+        with pytest.raises(AlreadyRefundedError):
+            issue_refund(Registration.objects.get(pk=registration.pk))
 
     def it_never_refunds_a_pending_checkouts_hold(mock_create):
         registration = _paid(member=_member())

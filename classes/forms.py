@@ -3376,7 +3376,7 @@ class PaymentRefundForm(RefundShareDecisionForm):
 
     def __init__(self, *args: Any, registration: Registration, **kwargs: Any) -> None:
         self.registration = registration
-        refundable = (Decimal(registration.refundable_cents) / 100).quantize(Decimal("0.01"))
+        refundable = (Decimal(self.refund_cap_cents) / 100).quantize(Decimal("0.01"))
         kwargs.setdefault("initial", {})
         kwargs["initial"].setdefault("amount", refundable)
         super().__init__(*args, **kwargs)
@@ -3396,13 +3396,19 @@ class PaymentRefundForm(RefundShareDecisionForm):
         self._add_share_decision(registration)  # #662: the required choice once the share was sent
 
     def clean_amount(self) -> Decimal:
-        refundable = Decimal(self.registration.refundable_cents) / 100
+        refundable = Decimal(self.refund_cap_cents) / 100
         if self.registration.is_eventbrite:
             return refundable
         amount: Decimal = self.cleaned_data["amount"]
         if not Decimal("0.01") <= amount <= refundable:
             raise ValidationError(f"Enter an amount between $0.01 and ${refundable:.2f}.")
         return amount
+
+    @property
+    def refund_cap_cents(self) -> int:
+        """The most this modal refunds: money paid by hand is left out on a signup that took payment (#1490 part 4b)."""
+        registration = self.registration
+        return registration.refundable_here_cents if registration.took_payment else registration.refundable_cents
 
     @property
     def amount_cents(self) -> int:

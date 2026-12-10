@@ -80,6 +80,44 @@ def describe_a_registrants_own_cancel():
         registration = _credit_only(_member(), starts_in=timedelta(hours=30))
         assert registration.self_cancel_refund_cents == 0
 
+    def it_gives_back_the_credit_and_leaves_cash_paid_by_hand_alone(django_capture_on_commit_callbacks):
+        member = _member()
+        offering = ClassOfferingFactory(status=ClassOffering.Status.PUBLISHED)
+        starts = timezone.now() + timedelta(days=5)
+        ClassSessionFactory(class_offering=offering, starts_at=starts, ends_at=starts + timedelta(hours=2))
+        Credit.objects.create(unit=Credit.Unit.DOLLARS, amount=1500, member=member, kind=Credit.Kind.REDEEMED)
+        registration = RegistrationFactory(
+            class_offering=offering,
+            member=member,
+            status=Registration.Status.PENDING,
+            amount_paid_cents=3500,
+            credit_cents=1500,
+            stripe_payment_id="",
+        )
+        Credit.objects.create(
+            unit=Credit.Unit.DOLLARS, amount=-1500, member=member, kind=Credit.Kind.SPENT, registration=registration
+        )
+        with patch("billing.stripe_utils.expire_checkout_session"):
+            registration.confirm_pending_payment(actor=None)
+        registration.refresh_from_db()
+        registration.mark_paid(actor=None)  # the other $20.00 in cash
+        registration.refresh_from_db()
+        assert (registration.amount_paid_cents, registration.hand_paid_cents) == (3500, 2000)
+        assert registration.self_cancel_refund_cents == 1500
+
+        with (
+            patch("billing.stripe_utils.create_refund") as stripe_refund,
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            assert registration.cancel_by_registrant(actor=None) == 1500
+
+        stripe_refund.assert_not_called()
+        refund = registration.refunds.get()
+        assert (refund.amount_cents, refund.credit_cents, refund.status) == (1500, 1500, PaymentRefund.Status.SUCCEEDED)
+        assert Credit.objects.dollar_balance(member) == 1500
+        registration.refresh_from_db()
+        assert (registration.status, registration.refundable_cents) == (Registration.Status.CANCELLED, 2000)
+
 
 def describe_restore():
     def it_keeps_a_credit_payment_standing():

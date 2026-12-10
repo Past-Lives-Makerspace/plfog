@@ -168,7 +168,7 @@ def _refund_what_is_left(registration: Registration, *, reason: str) -> None:
     from billing.models import PaymentRefund
     from billing.refunds import alert_refund_failed
 
-    if not registration.took_payment or registration.refundable_cents <= 0:
+    if not registration.took_payment or registration.refundable_here_cents <= 0:
         return
     if registration.refunds.filter(status=PaymentRefund.Status.PENDING).exists():
         return

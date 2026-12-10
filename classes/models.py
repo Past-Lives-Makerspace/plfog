@@ -3186,7 +3186,10 @@ class ClassOffering(HeroCropMixin, models.Model):
                 amount_paid_cents__gt=0,
             )
             refundable = list(paid.filter(TOOK_PAYMENT, source=RegistrationSource.SITE).values_list("pk", flat=True))
-            left_for_refunders = paid.count() - len(refundable)
+            # Money paid by hand is never refunded automatically, so its row stays the refunders' to settle.
+            left_for_refunders = paid.exclude(
+                TOOK_PAYMENT & Q(hand_paid_cents=0, source=RegistrationSource.SITE)
+            ).count()
             if left_for_refunders:
                 locked._notify_refund_authority(
                     actor=None, cancelled_by=MINIMUM_SIGNUPS_CANCELLED_BY, paid_count=left_for_refunders
@@ -7421,6 +7424,13 @@ class Registration(models.Model):
             "Held while the signup is PENDING and given back if its checkout is abandoned."
         ),
     )
+    hand_paid_cents = models.PositiveIntegerField(
+        default=0,
+        help_text=(
+            "The part of amount_paid_cents staff marked paid by hand (cash, check), never through Stripe. "
+            "No refund here sends it back; the refunders return it by hand (#1490 part 4b)."
+        ),
+    )
     payment_due_cents = models.PositiveIntegerField(
         default=0,
         help_text=(
@@ -8018,8 +8028,9 @@ class Registration(models.Model):
                 raise RegistrationStateError("This registration has no outstanding balance.")
             code_not_yet_counted = current.amount_paid_cents == 0
             self.payment_due_cents = current.payment_due_cents
+            self.hand_paid_cents = current.hand_paid_cents + current.payment_due_cents - current.amount_paid_cents
             self.amount_paid_cents = current.payment_due_cents
-            self.save(update_fields=["amount_paid_cents"])
+            self.save(update_fields=["amount_paid_cents", "hand_paid_cents"])
             activity.log(
                 CmsActivity.Kind.REGISTRATION_MARKED_PAID,
                 class_offering=self.class_offering,
@@ -8191,8 +8202,23 @@ class Registration(models.Model):
 
     @property
     def card_left_cents(self) -> int:
-        """What is left to refund to the card: the refundable remainder less the credit still to give back."""
-        return self.refundable_cents - self.credit_left_cents
+        """What is left to refund to the card: never more than Stripe charged less what Stripe gave back.
+
+        Stripe charged what was paid less the credit and less anything staff marked paid by hand.
+        """
+        from billing.models import PaymentRefund
+
+        charged = self.amount_paid_cents - self.credit_cents - self.hand_paid_cents if self.stripe_payment_id else 0
+        sent = sum(r.card_cents for r in self.refunds.all() if r.status == PaymentRefund.Status.SUCCEEDED)
+        return max(0, min(self.refundable_cents - self.credit_left_cents, charged - sent))
+
+    @property
+    def refundable_here_cents(self) -> int:
+        """What a refund here can send back: the credit still to give back and what Stripe can still return.
+
+        Money paid by hand is left out: it was never refunded automatically and stays with the refunders.
+        """
+        return self.credit_left_cents + self.card_left_cents
 
     @property
     def offers_all_as_credit(self) -> bool:
@@ -8377,7 +8403,7 @@ class Registration(models.Model):
         """
         if not self.took_payment or self.self_cancel_is_late:
             return 0
-        return max(0, self.refundable_cents)
+        return self.refundable_here_cents
 
     @property
     def self_cancel_refund_owed(self) -> bool:

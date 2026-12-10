@@ -97,7 +97,7 @@ def _check_refundable(source: RefundableSource, amount_cents: int | None) -> Non
     """
     if not _took_payment(source):
         raise RefundNotPossibleError("No Stripe payment on file.")
-    refundable = source.refundable_cents
+    refundable = _refundable(source)
     if refundable <= 0:
         # Negative happens when a Stripe-dashboard over-refund was reconciled in;
         # either way there is no refundable remainder.
@@ -111,6 +111,13 @@ def _took_payment(source: RefundableSource) -> bool:
     from classes.models import Registration
 
     return source.took_payment if isinstance(source, Registration) else bool(source.refund_payment_intent_id)
+
+
+def _refundable(source: RefundableSource) -> int:
+    """What a refund here can send back: a class signup leaves out money staff marked paid by hand (#1490 part 4b)."""
+    from classes.models import Registration
+
+    return source.refundable_here_cents if isinstance(source, Registration) else source.refundable_cents
 
 
 def _credit_part(source: RefundableSource, amount_cents: int, *, all_as_credit: bool) -> int:
@@ -157,10 +164,8 @@ def issue_refund(
     with transaction.atomic():
         locked = _locked(source)
         _check_refundable(locked, amount_cents)
-        amount = amount_cents if amount_cents is not None else locked.refundable_cents
+        amount = amount_cents if amount_cents is not None else _refundable(locked)
         credit = _credit_part(locked, amount, all_as_credit=all_as_credit)
-        if amount > credit and not locked.refund_payment_intent_id:
-            raise RefundNotPossibleError("No Stripe payment on file.")
         refund = PaymentRefund.objects.create(
             **{source_field_name(locked): locked},
             amount_cents=amount,
