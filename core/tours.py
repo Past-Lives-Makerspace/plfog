@@ -696,7 +696,7 @@ TOURS: dict[str, Tour] = {
             TourStep(
                 target='[data-help-key="sell.price"]',
                 title="Set Your Price",
-                body="Set a price of at least $1. The line under it shows about what you get from each sale.",
+                body="Set your price. The lowest price is $1. The line under it shows what you get from each sale.",
             ),
             TourStep(
                 target='[data-help-key="sell.co-artists"]',

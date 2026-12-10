@@ -1116,7 +1116,7 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
     },
     "sell.price": {
         "title": "Price and what you get",
-        "short_text": "Set a price of at least $1. The line under it shows about what you get from each sale.",
+        "short_text": "Set your price. The lowest price is $1. The line under it shows what you get from each sale.",
         "article_slug": None,
         "anchor": None,
         "page": _selling("sell:new", "price", "take home", "fees", "what you get"),
