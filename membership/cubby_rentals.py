@@ -828,11 +828,13 @@ def change_amount(rental: CubbyRental, amount_cents: int) -> CubbyRental:
     """Charge ``amount_cents`` a month from the next charge on. Nothing is charged or credited now.
 
     Keeping the current amount is always allowed, even below a floor raised since; any other
-    amount follows the floor as it is now.
+    amount follows the floor as it is now. The subscription is read first: one changed on Stripe
+    into something the rental cannot mirror (:func:`mirror_problem`, #1577) is never repriced, since
+    a monthly dollar price on its item could charge twice the amount, fail, or restart its cycle.
 
     Raises:
         AmountError: The new amount is outside the floor and the ceiling.
-        CubbyRentalError: The rental is not billing.
+        CubbyRentalError: The rental is not billing, or its subscription was changed on Stripe.
     """
     from billing import stripe_utils
 
@@ -843,6 +845,13 @@ def change_amount(rental: CubbyRental, amount_cents: int) -> CubbyRental:
         problem = amount_problem(locked.cubby, amount_cents)
         if problem:
             raise AmountError(problem)
+    snapshot = stripe_utils.retrieve_subscription(
+        subscription_id=locked.stripe_subscription_id or "", account=_account_of(locked)
+    )
+    if mirror_problem(snapshot):
+        raise CubbyRentalError(
+            "This cubby's subscription was changed on Stripe, so its amount can't be changed here. Ask the guild."
+        )
     stripe_utils.update_subscription_amount(
         subscription_id=locked.stripe_subscription_id or "",
         item_id=locked.stripe_subscription_item_id,
