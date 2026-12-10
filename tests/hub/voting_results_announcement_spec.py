@@ -1,6 +1,6 @@
 """The Voting page's Draft results email control and the composer it opens.
 
-The Overview banner and a snapshot's history page offer one POST form, Draft results email,
+A snapshot's history page offers one POST form, Draft results email,
 that opens (or reopens) the month's results announcement in the composer. The composer shows
 the "<cycle> Voting Results" title on every surface, previews the email chart and the Discord
 bars, and queues the site send for the background job. Assertions anchor on markup (form
@@ -9,7 +9,6 @@ actions, ``data-`` attributes, ids) because the changelog renders on every hub p
 
 from __future__ import annotations
 
-from datetime import timedelta
 from decimal import Decimal
 
 import pytest
@@ -89,40 +88,6 @@ def _compose_post(draft: AnnouncementDraft, **overrides: str) -> dict[str, str]:
     }
     data.update(overrides)
     return data
-
-
-def describe_the_overview_banner():
-    def it_offers_a_draft_announcement_form_for_the_pending_snapshot(admin_client):
-        snapshot = _snapshot()
-        html = admin_client.get(reverse("hub_admin_voting_overview")).content.decode()
-        assert f'data-results-banner="{snapshot.pk}"' in html
-        assert f'<form method="post" action="{_draft_url(snapshot)}" data-results-draft-form>' in html
-        assert "send-results" not in html
-        assert "resend-results" not in html
-        assert "open-confirm" not in html
-
-    def it_renders_no_banner_when_nothing_is_pending(admin_client):
-        FundingSnapshotFactory(results={})
-        html = admin_client.get(reverse("hub_admin_voting_overview")).content.decode()
-        assert "data-results-banner" not in html
-
-    def it_says_the_announcement_is_sending_while_it_is_queued(admin_client):
-        snapshot = _snapshot()
-        snapshot.draft_results_announcement(_admin_user()).queue_send()
-        html = admin_client.get(reverse("hub_admin_voting_overview")).content.decode()
-        assert f'data-results-banner="{snapshot.pk}"' in html
-        assert 'data-results-state="sending"' in html
-        assert "data-results-draft-form" not in html
-
-    def it_moves_on_to_the_next_pending_snapshot_once_sent(admin_client):
-        august = _snapshot("August 2026")
-        september = _snapshot()
-        FundingSnapshot.objects.filter(pk=august.pk).update(snapshot_at=timezone.now() - timedelta(days=30))
-        draft = september.draft_results_announcement(_admin_user())
-        draft.send()
-        html = admin_client.get(reverse("hub_admin_voting_overview")).content.decode()
-        assert f'data-results-banner="{august.pk}"' in html
-        assert f'data-results-banner="{september.pk}"' not in html
 
 
 def describe_the_history_page():
@@ -651,10 +616,10 @@ def describe_a_results_announcement_the_queue_gave_up_on():
         )
         return draft
 
-    def it_says_why_on_the_banner_and_offers_the_draft_again(admin_client):
+    def it_says_why_on_the_history_page_and_offers_the_draft_again(admin_client):
         snapshot = _snapshot()
         _given_up(snapshot)
-        html = admin_client.get(reverse("hub_admin_voting_overview")).content.decode()
+        html = admin_client.get(reverse("hub_admin_voting_history_detail", args=[snapshot.pk])).content.decode()
         assert (
             '<span class="pl-results-send__status" data-results-state="failed">The results email could not '
             "be sent: provider down.</span>"

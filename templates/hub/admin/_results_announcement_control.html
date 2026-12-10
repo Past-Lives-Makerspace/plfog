@@ -1,4 +1,4 @@
-{# One snapshot's results control (Overview banner and snapshot page): sent date, sending line, or Draft results email. Expects: snapshot. #}
+{# One snapshot's results control (snapshot page): sent date, sending line, or Draft results email. Expects: snapshot. #}
 <div class="pl-results-send" data-results-control="{{ snapshot.pk }}">
   {% if snapshot.results_sent_at %}
     <span class="pl-results-send__status" data-results-state="sent">Results sent {{ snapshot.results_sent_at|date:"M j, g:i a" }}</span>
