@@ -1,4 +1,4 @@
-{% load classes_tags %}
+{% load classes_tags static %}
 {% comment %}
 Shared refund modal body — one partial, three hosts (billing dashboard,
 CMS registration detail, teach portal). Served by
@@ -52,27 +52,49 @@ Refund once the failed one is resolved.
     </div>
 </form>
 {% else %}
+{% if registration.credit_cents %}<link rel="stylesheet" href="{% static 'css/credit.css' %}">{% endif %}
 <div class="pl-refund-context">
     <p class="pl-refund-context__payer">{{ registration.first_name }} {{ registration.last_name }}</p>
     <p class="pl-refund-context__meta">
         {{ registration.class_offering.title }} ·
-        Paid {{ registration.amount_paid_cents|cents_as_dollars }}{% if registration.confirmed_at %} on {{ registration.confirmed_at|date:"M j" }}{% endif %}{% if first_session_at %} · Class starts {{ first_session_at|date:"M j" }}{% endif %}
+        Paid {{ registration.amount_paid_cents|cents_as_dollars }}{% if registration.confirmed_at %} on {{ registration.confirmed_at|date:"M j" }}{% endif %}{% if registration.credit_cents %}{% if registration.card_paid_cents %} ({{ registration.card_paid_cents|cents_as_dollars }} card, {{ registration.credit_cents|cents_as_dollars }} credit){% else %}, all with credit{% endif %}{% endif %}{% if first_session_at %} · Class starts {{ first_session_at|date:"M j" }}{% endif %}
     </p>
     {% if registration.amount_refunded_cents %}
     <p class="pl-refund-context__meta">{{ registration.amount_refunded_cents|cents_as_dollars }} already refunded</p>
     {% endif %}
 </div>
 <form class="pl-refund-form"
-      x-data="{ amt: '{{ form.amount.value|default_if_none:'' }}' }"
+      x-data="{ amt: '{{ form.amount.value|default_if_none:'' }}', send: '{{ form.send_back.value|default:'how_paid' }}', cardLeft: {{ registration.card_left_cents }}, creditLeft: {{ registration.credit_left_cents }},
+                cardPart() { var a = Math.round(parseFloat(this.amt) * 100), t = this.cardLeft + this.creditLeft, c; if (isNaN(a) || a <= 0) return 0; if (this.send === 'credit') return 0; c = Math.floor((2 * a * this.cardLeft + t) / (2 * t)); c = Math.max(a - this.creditLeft, Math.min(c, this.cardLeft)); if (c > 0 && c < 50) { if (Math.min(a, this.cardLeft) >= 50) c = 50; else if (a <= this.creditLeft) c = 0; } return c; },
+                creditPart() { var a = Math.round(parseFloat(this.amt) * 100); return (isNaN(a) || a <= 0) ? 0 : a - this.cardPart(); },
+                money(c) { return '$' + (c / 100).toFixed(2); } }"
       @input="if ($event.target.name === 'amount') amt = $event.target.value"
+      @change="if ($event.target.name === 'send_back') send = $event.target.value"
       hx-post="{% url 'classes:admin_registration_refund' registration.pk %}"
       hx-target="#refund-modal-body"
       hx-swap="innerHTML">
     {% csrf_token %}
     {% include "components/form_field.html" with field=form.amount %}
+    {% if form.send_back %}
+    {# #1490 part 4b: credit paid part of it, so the admin picks where the money goes; the split is the server's rule (billing.credit_spend.plan_refund). #}
+    <div data-refund-send-back>
+        {% include "components/radio_group.html" with field=form.send_back choice_hints=send_back_hints %}
+        <ul class="pl-refund-split" data-refund-split>
+            <li class="pl-refund-split__row"><span>To their card</span><b x-text="money(cardPart())"></b></li>
+            <li class="pl-refund-split__row"><span>To their credit</span><b x-text="money(creditPart())"></b></li>
+        </ul>
+    </div>
+    {% endif %}
     {% include "components/form_field.html" with field=form.reason %}
     {% if form.sent_payout %}{% include "components/radio_group.html" with field=form.share_decision %}{% endif %}
+    {% if form.send_back %}
+    <p class="pl-refund-consequence" x-show="send !== 'credit'">This sends money back to the payer's card and puts the credit part back on their credit. A full refund frees their seat and promotes the waitlist.</p>
+    <p class="pl-refund-consequence" x-show="send === 'credit'" x-cloak>This puts the whole amount on their credit; their card gets nothing back. A full refund frees their seat and promotes the waitlist.</p>
+    {% elif registration.credit_cents and not registration.card_left_cents %}
+    <p class="pl-refund-consequence">This puts the money back on their credit; no card was charged. A full refund frees their seat and promotes the waitlist.</p>
+    {% else %}
     <p class="pl-refund-consequence">This sends money back to the payer's card. A full refund frees their seat and promotes the waitlist.</p>
+    {% endif %}
     <div class="pl-modal__actions">
         <button type="button" class="pl-btn pl-btn--secondary" @click="$dispatch('close-modal', 'refund-modal')">Cancel</button>
         <button type="submit" class="pl-btn pl-btn--danger">

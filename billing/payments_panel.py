@@ -297,7 +297,7 @@ def _class_rows(window: PanelWindow, *, viewer_is_admin: bool, scope: PaymentsSc
                 # confirmed_at is non-null here — the queryset filters on it above.
                 date=cast(datetime, registration.confirmed_at),
                 refund_rows=refunds,
-                can_refund=bool(registration.stripe_payment_id) and registration.refundable_cents > 0,
+                can_refund=registration.took_payment and registration.refundable_cents > 0,
                 pending_age=pending_age,
                 pre_cms=registration.is_pre_cms,
             )

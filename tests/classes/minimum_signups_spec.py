@@ -413,6 +413,23 @@ def describe_cancelling_at_the_close():
             assert registration.status == Registration.Status.REFUNDED
         assert not PaymentRefund.objects.filter(registration__in=[eventbrite, free]).exists()
 
+    def it_gives_back_a_signup_paid_wholly_with_credit(mock_create, sweep):
+        from django.contrib.auth.models import User
+
+        from billing.models import Credit
+
+        offering = _closed_class(minimum=5, confirmed=0)
+        member = User.objects.create_user(username="credit-payer").member
+        credit_only = _paid(offering, stripe_payment_id="", credit_cents=5000, member=member)
+        Credit.objects.create(
+            unit=Credit.Unit.DOLLARS, amount=-5000, member=member, kind=Credit.Kind.SPENT, registration=credit_only
+        )
+        sweep(timezone.now())
+        refund = credit_only.refunds.get()
+        assert (refund.status, refund.credit_cents) == (PaymentRefund.Status.SUCCEEDED, 5000)
+        assert Credit.objects.filter(registration=credit_only, kind=Credit.Kind.RESTORED).get().amount == 5000
+        mock_create.assert_not_called()
+
     def it_does_not_send_the_manual_refund_notice(mock_create, sweep):
         offering = _closed_class(minimum=4, confirmed=1)
         sweep(timezone.now())

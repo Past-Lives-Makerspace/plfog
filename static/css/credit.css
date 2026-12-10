@@ -184,3 +184,11 @@
 .pl-reg-bill__row--total { padding-top: 12px; border-top: 1px solid rgba(238,180,75,0.3); font-weight: 700; font-size: 15px; }
 .pl-reg-bill__total { font-family: var(--font-heading); font-size: 24px; font-weight: 900; color: var(--hub-text); }
 .pl-reg-bill__after { margin-top: 6px; font-size: 12px; color: var(--text2); }
+
+/* ==========================================================================
+   The refund modal on a signup credit paid part of (#1490 part 4b): where each part goes back
+   ========================================================================== */
+.pl-refund-split { list-style: none; margin: 0.25rem 0 0.75rem; padding: 0.75rem 0.875rem; border-radius: 10px; border: 1px solid var(--hub-border); font-size: 0.9rem; font-variant-numeric: tabular-nums; }
+.pl-refund-split__row { display: flex; justify-content: space-between; gap: 1rem; padding: 0.2rem 0; }
+.pl-refund-split__row span:first-child { color: var(--hub-text-muted); }
+.pl-refund-split__row b { color: var(--hub-text); }
