@@ -1273,8 +1273,6 @@ As an admin, the Guild Voting page grows a tab bar: **Overview** (the same ballo
 
 The read-only dashboard for the current cycle: members with votes, active members, participation rate, paying voters, and the funding pool. The pool is the larger of paying voters times $10 and the pool floor from Settings.
 
-When a snapshot exists whose results have not gone out yet, a "Results are in" banner sits at the top with **Review numbers** and **Draft results email** buttons. While the results email is sending, the banner says so in place of the button.
-
 ![At a Glance: this cycle's turnout, pool, and live leaders.](/static/help/voting-admin/01-at-a-glance.png)
 
 ### The Automatic Month-End Snapshot
@@ -1296,7 +1294,7 @@ The commit always captures the full, unfiltered live state; the analyzer's filte
 
 ### Send the Results Email {#voting-send-results}
 
-1. Click **Draft results email** on the At a Glance banner or on the snapshot's history page. Email Members opens with the results email already written: a short message with the turnout, the pool and a link to the results page. It is set to go to every active member who has signed in, by email, push and the app, and to post in #general-chat with an @everyone ping.
+1. Click **Draft results email** on the snapshot's history page (Funding History). Email Members opens with the results email already written: a short message with the turnout, the pool and a link to the results page. It is set to go to every active member who has signed in, by email, push and the app, and to post in #general-chat with an @everyone ping.
 2. Check the numbers and edit the message as you like. The title is the month and "Voting Results", for example "September 2026 Voting Results". Under your message, the email shows a bar chart of how the pool was split and the Discord post shows one bar per guild. Those numbers come straight from the snapshot, so they can't be mistyped.
 3. Open **Preview & send** to see the email with its chart and the Discord post exactly as they will go out. You can send yourself a test first.
 4. Click **Send email**. It sends in the background and reaches everyone within 15 minutes. The banner says it is sending, then moves on once it has gone, and the snapshot's history page shows when the results were sent.

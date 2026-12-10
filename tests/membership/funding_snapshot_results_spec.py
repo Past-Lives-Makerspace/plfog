@@ -157,25 +157,6 @@ def describe_results_pending():
         FundingSnapshot.objects.filter(pk=snap.pk).update(results_send_requested_at=timezone.now())
         snap.refresh_from_db()
         assert snap.results_pending is True
-        assert FundingSnapshot.most_recent_pending() == snap
-
-
-def describe_most_recent_pending():
-    def it_returns_the_newest_pending_with_allocation_skipping_sent_and_legacy():
-        _voter("v1@x.com")
-        first = FundingSnapshot.take()
-        _voter("v2@x.com")
-        second = FundingSnapshot.take()
-        assert first is not None and second is not None
-        # A legacy (no-allocation) row that is also unsent must be skipped.
-        FundingSnapshot.objects.create(cycle_label="Legacy", contributor_count=0, funding_pool=Decimal("0"), results={})
-
-        assert FundingSnapshot.most_recent_pending() == second
-        second.send_results()
-        assert FundingSnapshot.most_recent_pending() == first
-
-    def it_returns_none_when_nothing_is_pending():
-        assert FundingSnapshot.most_recent_pending() is None
 
 
 def describe_send_results():

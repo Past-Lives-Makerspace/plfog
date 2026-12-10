@@ -1,0 +1,5 @@
+bump = "patch"
+audience = "internal"
+changes = [
+  "The Voting page no longer shows a Results are in banner for an old month. Draft results email stays on each snapshot's Funding History page.",
+]
