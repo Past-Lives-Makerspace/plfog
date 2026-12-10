@@ -18,7 +18,7 @@ no duplicate row, no duplicate receipt.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol, cast
 
 import stripe
 from django.db import transaction
@@ -35,6 +35,8 @@ from billing.models import LateCancellationFee, PaymentRefund
 
 if TYPE_CHECKING:
     from django.contrib.auth.models import User
+
+    from classes.models import Registration
 
 
 class RefundableSource(Protocol):
@@ -93,15 +95,38 @@ def _check_refundable(source: RefundableSource, amount_cents: int | None) -> Non
     unretryable. PENDING/WAITLISTED rows never took money, so they fail the
     refundable check naturally.
     """
-    if not source.refund_payment_intent_id:
+    if not _took_payment(source):
         raise RefundNotPossibleError("No Stripe payment on file.")
-    refundable = source.refundable_cents
+    refundable = _refundable(source)
     if refundable <= 0:
         # Negative happens when a Stripe-dashboard over-refund was reconciled in;
         # either way there is no refundable remainder.
         raise AlreadyRefundedError("Nothing left to refund. The payment is already fully or over refunded.")
     if amount_cents is not None and not 0 < amount_cents <= refundable:
         raise InvalidRefundAmountError(f"Refund amount must be between 1 and {refundable} cents.")
+
+
+def _took_payment(source: RefundableSource) -> bool:
+    """Whether ``source`` holds money to send back: a class signup may have paid with credit and no card."""
+    from classes.models import Registration
+
+    return source.took_payment if isinstance(source, Registration) else bool(source.refund_payment_intent_id)
+
+
+def _refundable(source: RefundableSource) -> int:
+    """What a refund here can send back: a class signup leaves out money staff marked paid by hand (#1490 part 4b)."""
+    from classes.models import Registration
+
+    return source.refundable_here_cents if isinstance(source, Registration) else source.refundable_cents
+
+
+def _credit_part(source: RefundableSource, amount_cents: int, *, all_as_credit: bool) -> int:
+    """How much of a refund of ``amount_cents`` goes back as credit: only a class signup holds any (#1490 part 4)."""
+    from classes.models import Registration
+
+    if not isinstance(source, Registration):
+        return 0
+    return source.refund_split(amount_cents, all_as_credit=all_as_credit).credit_cents
 
 
 def issue_refund(
@@ -111,8 +136,13 @@ def issue_refund(
     reason: str = "",
     actor: User | None = None,
     share_decision: str = "",
+    all_as_credit: bool = False,
 ) -> PaymentRefund:
     """Issue a Stripe refund for ``source`` — full when ``amount_cents`` is ``None``.
+
+    A class signup paid partly or wholly with credit gets its credit part back as credit, written
+    under the same row lock, and only the card part goes to Stripe; ``all_as_credit`` sends the whole
+    amount to credit (#1490 part 4b). A refund with no card part succeeds without calling Stripe.
 
     ``share_decision`` is the admin's answer when the payment's producer share was already
     sent through Stripe (``PaymentRefund.ShareDecision``, #662): the refund form requires it
@@ -134,16 +164,26 @@ def issue_refund(
     with transaction.atomic():
         locked = _locked(source)
         _check_refundable(locked, amount_cents)
+        amount = amount_cents if amount_cents is not None else _refundable(locked)
+        credit = _credit_part(locked, amount, all_as_credit=all_as_credit)
         refund = PaymentRefund.objects.create(
             **{source_field_name(locked): locked},
-            amount_cents=amount_cents if amount_cents is not None else locked.refundable_cents,
+            amount_cents=amount,
+            credit_cents=credit,
             status=PaymentRefund.Status.PENDING,
             source=PaymentRefund.Source.IN_APP,
             reason=reason,
             initiated_by=actor,
             share_decision=share_decision,
         )
-        error = _call_stripe(refund, locked)
+        if credit:
+            from billing.credit_spend import give_back
+
+            give_back(cast("Registration", locked), credit)  # only a class signup has a credit part
+        if refund.card_cents:
+            error = _call_stripe(refund, locked)
+        else:
+            _mark_succeeded(refund)
     if error is not None:
         raise error
     return refund
@@ -260,7 +300,7 @@ def _call_stripe(refund: PaymentRefund, source: RefundableSource) -> RefundError
     try:
         result = stripe_utils.create_refund(
             payment_intent_id=source.refund_payment_intent_id,
-            amount_cents=refund.amount_cents,
+            amount_cents=refund.card_cents,
             idempotency_key=f"pay-refund-{refund.pk}-a{refund.attempt}",
         )
     except stripe.StripeError as exc:

@@ -16,8 +16,9 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from django.db import transaction
+from django.db.models import Min, Sum
 
-from billing.exceptions import CreditChangedError
+from billing.exceptions import CreditChangedError, RefundNotPossibleError
 from billing.models import Credit
 
 if TYPE_CHECKING:
@@ -157,3 +158,101 @@ def retake_for_paid_registration(registration: Registration, *, member_id: int, 
         )
     registration.credit_cents = max(0, taken)
     return registration.credit_cents
+
+
+@dataclass(frozen=True)
+class RefundSplit:
+    """Where one refund goes: ``credit_cents`` back to credit, the rest to the card."""
+
+    amount_cents: int
+    credit_cents: int
+
+    @property
+    def card_cents(self) -> int:
+        """What goes back to the card through Stripe."""
+        return self.amount_cents - self.credit_cents
+
+
+def plan_refund(amount_cents: int, *, card_left: int, credit_left: int, all_as_credit: bool) -> RefundSplit:
+    """Split a refund the way the payment was made, or all to credit (#1490 part 4b).
+
+    How it was paid: the card gets its share of what is left, ``amount * card_left / (card_left +
+    credit_left)`` rounded half up to the cent, and credit the rest, so the parts always sum to the
+    amount and neither passes what that side has left. A card part of 1 to 49 cents, which Stripe would
+    refuse as a charge, goes up to 50 cents when the card and the amount have that much, and otherwise
+    to 0 with credit taking it. With no credit left this is a plain card refund, as before credit.
+    """
+    if all_as_credit:
+        return RefundSplit(amount_cents=amount_cents, credit_cents=amount_cents)
+    total = card_left + credit_left
+    card = (2 * amount_cents * card_left + total) // (2 * total)
+    card = max(amount_cents - credit_left, min(card, card_left))
+    if 0 < card < STRIPE_MIN_CHARGE_CENTS:
+        if min(amount_cents, card_left) >= STRIPE_MIN_CHARGE_CENTS:
+            card = STRIPE_MIN_CHARGE_CENTS
+        elif amount_cents <= credit_left:
+            card = 0
+    return RefundSplit(amount_cents=amount_cents, credit_cents=amount_cents - card)
+
+
+def refund_home(registration: Registration) -> tuple[int | None, int | None] | None:
+    """Who holds money refunded as credit beyond what the signup spent: its spender, its member, or its code.
+
+    Returns ``(member_id, certificate_id)`` with one of the two set, or None when there is nobody, a guest who paid with no code, so All as credit is not offered.
+    """
+    spent = list(Credit.objects.held_by(registration).order_by("pk").values_list("member_id", "certificate_id"))
+    member_id = next((member for member, _ in spent if member is not None), registration.member_id)
+    if member_id is not None:
+        return (member_id, None)
+    certificate_id = next((certificate for _, certificate in spent if certificate is not None), None)
+    return (None, certificate_id) if certificate_id is not None else None
+
+
+def give_back(registration: Registration, cents: int) -> None:
+    """Return ``cents`` of a refund as credit: first to whoever spent it, then the rest to :func:`refund_home`.
+
+    The ledger is append only: each owner (a member, or a gift code) gets a RESTORED line for the
+    credit they spent and have not had back, and anything beyond that, the card part of an All as
+    credit refund, is one REFUNDED line. Call inside the refund's transaction, under its lock on the
+    registration row, so two refunds never return the same credit.
+
+    Raises:
+        RefundNotPossibleError: If credit beyond what was spent has nobody to hold it.
+    """
+    owners = (
+        Credit.objects.dollars()
+        .filter(registration=registration, kind__in=(Credit.Kind.SPENT, Credit.Kind.RESTORED))
+        .order_by()
+        .values("member_id", "certificate_id")
+        .annotate(net=Sum("amount"), first=Min("pk"))
+        .order_by("first")
+    )
+    lines = []
+    left = cents
+    for owner in owners:
+        part = min(left, -owner["net"])
+        if part > 0:
+            lines.append(
+                _dollar_line(registration, part, Credit.Kind.RESTORED, owner["member_id"], owner["certificate_id"])
+            )
+            left -= part
+    if left:
+        home = refund_home(registration)
+        if home is None:
+            raise RefundNotPossibleError("Nobody holds credit for this signup, so it can only go back to the card.")
+        lines.append(_dollar_line(registration, left, Credit.Kind.REFUNDED, *home))
+    Credit.objects.bulk_create(lines)
+
+
+def _dollar_line(
+    registration: Registration, cents: int, kind: str, member_id: int | None, certificate_id: int | None
+) -> Credit:
+    """One unsaved dollar line of ``kind`` for ``registration``, owned by the member or the code."""
+    return Credit(
+        unit=Credit.Unit.DOLLARS,
+        amount=cents,
+        kind=kind,
+        registration=registration,
+        member_id=member_id,
+        certificate_id=certificate_id,
+    )

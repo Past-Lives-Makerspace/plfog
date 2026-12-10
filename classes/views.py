@@ -6037,6 +6037,8 @@ def _render_refund_form(
     the variant from the registration's state, not from a host parameter. An
     Eventbrite ticket gets its own variant; ``refused`` is why Eventbrite said no.
     """
+    from classes.forms import REFUND_SEND_BACK_HINTS
+
     failed_refund = None
     if registration.refund_state == "failed":
         from billing.models import PaymentRefund
@@ -6051,6 +6053,7 @@ def _render_refund_form(
             "failed_refund": failed_refund,
             "first_session_at": registration.class_offering.earliest_session_at,
             "refused": refused,
+            "send_back_hints": REFUND_SEND_BACK_HINTS,
         },
     )
 
@@ -6095,6 +6098,7 @@ def admin_registration_refund(request: HttpRequest, pk: int) -> HttpResponse:
             reason=form.cleaned_data["reason"],
             actor=request.user,  # type: ignore[arg-type]
             share_decision=form.chosen_share_decision,
+            all_as_credit=form.all_as_credit,
         )
     except RefundError as exc:
         registration.refresh_from_db()

@@ -413,6 +413,23 @@ def describe_cancelling_at_the_close():
             assert registration.status == Registration.Status.REFUNDED
         assert not PaymentRefund.objects.filter(registration__in=[eventbrite, free]).exists()
 
+    def it_gives_back_a_signup_paid_wholly_with_credit(mock_create, sweep):
+        from django.contrib.auth.models import User
+
+        from billing.models import Credit
+
+        offering = _closed_class(minimum=5, confirmed=0)
+        member = User.objects.create_user(username="credit-payer").member
+        credit_only = _paid(offering, stripe_payment_id="", credit_cents=5000, member=member)
+        Credit.objects.create(
+            unit=Credit.Unit.DOLLARS, amount=-5000, member=member, kind=Credit.Kind.SPENT, registration=credit_only
+        )
+        sweep(timezone.now())
+        refund = credit_only.refunds.get()
+        assert (refund.status, refund.credit_cents) == (PaymentRefund.Status.SUCCEEDED, 5000)
+        assert Credit.objects.filter(registration=credit_only, kind=Credit.Kind.RESTORED).get().amount == 5000
+        mock_create.assert_not_called()
+
     def it_does_not_send_the_manual_refund_notice(mock_create, sweep):
         offering = _closed_class(minimum=4, confirmed=1)
         sweep(timezone.now())
@@ -716,6 +733,32 @@ def describe_paid_seats_the_cancel_cannot_refund():
         assert len(notices) == 1
         assert notices[0].kwargs["context"]["paid_count"] == "1"
         assert notices[0].kwargs["context"]["class_title"] == offering.title
+
+    def it_leaves_money_paid_by_hand_to_them_and_gives_back_the_credit(mock_create, sweep):
+        from django.contrib.auth.models import User
+
+        from billing.models import Credit
+        from classes.models import MINIMUM_SIGNUPS_CANCELLED_BY
+
+        offering = _closed_class(minimum=5, confirmed=0)
+        member = User.objects.create_user(username="cash-and-credit").member
+        mixed = _paid(
+            offering,
+            stripe_payment_id="",
+            amount_paid_cents=3500,
+            credit_cents=1500,
+            hand_paid_cents=2000,
+            member=member,
+        )
+        Credit.objects.create(
+            unit=Credit.Unit.DOLLARS, amount=-1500, member=member, kind=Credit.Kind.SPENT, registration=mixed
+        )
+        with patch.object(ClassOffering, "_notify_refund_authority") as notify:
+            sweep(timezone.now())
+        notify.assert_called_once_with(actor=None, cancelled_by=MINIMUM_SIGNUPS_CANCELLED_BY, paid_count=1)
+        refund = mixed.refunds.get()
+        assert (refund.amount_cents, refund.credit_cents) == (1500, 1500)
+        mock_create.assert_not_called()
 
     def it_says_nothing_when_every_paid_seat_was_refunded(mock_create, sweep):
         _closed_class(minimum=5, confirmed=2)

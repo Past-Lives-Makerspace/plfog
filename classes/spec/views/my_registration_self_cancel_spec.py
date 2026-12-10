@@ -70,6 +70,10 @@ def describe_self_cancel_confirm_copy():
         assert LATE in html
         assert "refunded $" not in html
 
+    def it_says_a_late_cancel_of_a_signup_paid_with_credit_is_not_refunded(client):
+        html = _page(client, _signup(timedelta(hours=30), stripe_payment_id="", credit_cents=37500))
+        assert LATE in html
+
     def it_says_nothing_about_money_on_an_unpaid_signup(client):
         html = _page(client, _signup(timedelta(hours=30), stripe_payment_id="", amount_paid_cents=6500))
         assert LATE not in html

@@ -12,6 +12,7 @@ from urllib.parse import urlencode
 from django import forms
 from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
+from django.db import models
 from django.db.models import BLANK_CHOICE_DASH, Q
 from django.forms import BaseInlineFormSet, inlineformset_factory
 from django.forms.formsets import DELETION_FIELD_NAME
@@ -3348,6 +3349,20 @@ class TeachWelcomeEmailForm(forms.ModelForm):
         return super().save(commit=commit)
 
 
+class RefundSendBack(models.TextChoices):
+    """Where the refund modal sends money back on a signup credit paid part of (#1490 part 4b)."""
+
+    HOW_PAID = "how_paid", "How it was paid"
+    CREDIT = "credit", "All as credit"
+
+
+#: The one line under each Send it back choice.
+REFUND_SEND_BACK_HINTS: dict[str, str] = {
+    RefundSendBack.HOW_PAID: "Card back to the card, credit back to their credit.",
+    RefundSendBack.CREDIT: "The whole amount goes to their credit on My Tab. Nothing goes to the card.",
+}
+
+
 class PaymentRefundForm(RefundShareDecisionForm):
     """Validates the refund modal — amount bounds live here, not in the view.
 
@@ -3361,7 +3376,7 @@ class PaymentRefundForm(RefundShareDecisionForm):
 
     def __init__(self, *args: Any, registration: Registration, **kwargs: Any) -> None:
         self.registration = registration
-        refundable = (Decimal(registration.refundable_cents) / 100).quantize(Decimal("0.01"))
+        refundable = (Decimal(self.refund_cap_cents) / 100).quantize(Decimal("0.01"))
         kwargs.setdefault("initial", {})
         kwargs["initial"].setdefault("amount", refundable)
         super().__init__(*args, **kwargs)
@@ -3371,10 +3386,17 @@ class PaymentRefundForm(RefundShareDecisionForm):
         self.fields["reason"].help_text = "Internal note. The payer never sees this."
         # Eventbrite refunds a whole ticket, so its form posts no amount.
         self.fields["amount"].required = not registration.is_eventbrite
+        if registration.offers_all_as_credit:
+            self.fields["send_back"] = forms.ChoiceField(
+                choices=RefundSendBack.choices,
+                initial=RefundSendBack.HOW_PAID,
+                widget=forms.RadioSelect,
+                label="Send it back",
+            )
         self._add_share_decision(registration)  # #662: the required choice once the share was sent
 
     def clean_amount(self) -> Decimal:
-        refundable = Decimal(self.registration.refundable_cents) / 100
+        refundable = Decimal(self.refund_cap_cents) / 100
         if self.registration.is_eventbrite:
             return refundable
         amount: Decimal = self.cleaned_data["amount"]
@@ -3383,6 +3405,17 @@ class PaymentRefundForm(RefundShareDecisionForm):
         return amount
 
     @property
+    def refund_cap_cents(self) -> int:
+        """The most this modal refunds: money paid by hand is left out on a signup that took payment (#1490 part 4b)."""
+        registration = self.registration
+        return registration.refundable_here_cents if registration.took_payment else registration.refundable_cents
+
+    @property
     def amount_cents(self) -> int:
         """The validated refund amount in cents — what ``issue_refund`` takes."""
         return int(self.cleaned_data["amount"] * 100)
+
+    @property
+    def all_as_credit(self) -> bool:
+        """True when the admin chose All as credit; a form that does not offer the choice never is."""
+        return "send_back" in self.fields and self.cleaned_data["send_back"] == RefundSendBack.CREDIT
