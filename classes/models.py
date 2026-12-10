@@ -8026,7 +8026,7 @@ class Registration(models.Model):
             current = type(self)._default_manager.select_for_update().get(pk=self.pk)
             if not current.is_unpaid:
                 raise RegistrationStateError("This registration has no outstanding balance.")
-            code_not_yet_counted = current.amount_paid_cents == 0
+            code_not_yet_counted = current.amount_paid_cents <= current.credit_cents
             self.payment_due_cents = current.payment_due_cents
             self.hand_paid_cents = current.hand_paid_cents + current.payment_due_cents - current.amount_paid_cents
             self.amount_paid_cents = current.payment_due_cents

@@ -119,6 +119,46 @@ def describe_a_registrants_own_cancel():
         assert (registration.status, registration.refundable_cents) == (Registration.Status.CANCELLED, 2000)
 
 
+def describe_a_payment_link_after_a_staff_confirm():
+    def it_keeps_the_credit_in_what_was_paid_and_refunds_both_parts_in_full():
+        from classes.webhook_handlers import _handle_class_payment_link
+
+        member = _member()
+        Credit.objects.create(unit=Credit.Unit.DOLLARS, amount=1500, member=member, kind=Credit.Kind.REDEEMED)
+        registration = RegistrationFactory(
+            member=member,
+            status=Registration.Status.PENDING,
+            amount_paid_cents=3500,
+            credit_cents=1500,
+            stripe_payment_id="",
+        )
+        Credit.objects.create(
+            unit=Credit.Unit.DOLLARS, amount=-1500, member=member, kind=Credit.Kind.SPENT, registration=registration
+        )
+        with patch("billing.stripe_utils.expire_checkout_session"):
+            registration.confirm_pending_payment(actor=None)
+        _handle_class_payment_link(
+            {
+                "id": "cs_link",
+                "payment_intent": "pi_link",
+                "payment_status": "paid",
+                "amount_total": 2000,
+                "metadata": {"kind": "class_payment_link", "registration_id": str(registration.pk)},
+            }
+        )
+        registration.refresh_from_db()
+        assert (registration.amount_paid_cents, registration.balance_due_cents) == (3500, 0)
+
+        with patch(
+            "billing.stripe_utils.create_refund", return_value={"id": "re_link", "status": "succeeded", "amount": 2000}
+        ) as stripe_refund:
+            refund = registration.issue_refund()
+
+        assert stripe_refund.call_args.kwargs["amount_cents"] == 2000
+        assert (refund.amount_cents, refund.credit_cents) == (3500, 1500)
+        assert Credit.objects.dollar_balance(member) == 1500
+
+
 def describe_restore():
     def it_keeps_a_credit_payment_standing():
         registration = _credit_only(_member(), status=Registration.Status.CANCELLED)
