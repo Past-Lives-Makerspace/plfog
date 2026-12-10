@@ -40,8 +40,9 @@ from tours.models import TourBooking, TourGuideSettings
 
 pytestmark = pytest.mark.django_db
 
-# 2030-01-07 is a Monday; tours run Tuesday the 8th, 4:00 and 5:00 PM.
-NOW = local(date(2030, 1, 7), 9)
+# NOW is Sunday 2030-01-06, 55 hours before Tuesday the 8th's tours at 4:00 and 5:00 PM: past the 48 hours a
+# Confirm First guide's tour needs on the website (#1592).
+NOW = local(date(2030, 1, 6), 9)
 TUESDAY = date(2030, 1, 8)
 FOUR = local(TUESDAY, 16)
 FIVE = local(TUESDAY, 17)

@@ -57,7 +57,7 @@ from hours.follow import lock_person
 from membership.models import Member
 from tours.calendar_sync import overlaps
 from tours.models import (
-    CONFIRM_BEFORE_HOURS,
+    CONFIRM_FIRST_NOTICE_HOURS,
     FacilityTourSettings,
     TourBooking,
     TourGuideSettings,
@@ -71,7 +71,8 @@ from tours.models import (
 class OpenTour:
     """One tour: a guide, a start and end (both UTC), and its seats.
 
-    ``hours_id`` is the :class:`~tours.models.TourHours` row that yields it.
+    ``hours_id`` is the :class:`~tours.models.TourHours` row that yields it. ``has_confirmed_party``
+    (#1592): a Booked or Attended party is on it, so its guide already said they can make it.
     """
 
     guide: Member
@@ -80,6 +81,7 @@ class OpenTour:
     ends_at: datetime
     seats: int
     seats_taken: int
+    has_confirmed_party: bool = False
 
     @property
     def seats_left(self) -> int:
@@ -153,7 +155,7 @@ def _offered(
 
 @dataclass(frozen=True)
 class _WebsiteRules:
-    """What binds a website visitor beyond the window: each guide's own notice (#1312), and no zero window request (#1409).
+    """What binds a website visitor beyond the window: each guide's own notice (#1312), and a day to answer a request (#1409, #1592).
 
     Empty for staff and the kiosk, whom neither binds.
     """
@@ -173,28 +175,33 @@ class _WebsiteRules:
         earliest = {guide_id: now + timedelta(minutes=minutes) for guide_id, minutes in notices.items()}
         return cls(now=now, earliest=earliest, confirm_first=first)
 
-    def too_soon(self, guide_id: int, starts_at: datetime) -> bool:
+    def too_soon(self, guide_id: int, starts_at: datetime, *, confirmed: bool) -> bool:
         """Whether a website visitor may not book this guide's tour at ``starts_at`` now.
 
-        Inside the guide's own notice, or (#1409, Felix) a Confirm First guide's tour whose confirm by
-        time would already have come: nobody could answer it, so it is not offered. Another guide's
-        tour at that time, which no such rule binds, still is.
+        Inside the guide's own notice, or (#1592) a Confirm First guide's tour nobody confirmed yet
+        that starts under 48 hours from now: its request would leave the guide under 24 hours to
+        answer before the confirm by time. A tour with a ``confirmed`` party books at once, so only
+        the notice binds it. Another guide's tour at that time, which no such rule binds, still shows.
         """
         if starts_at < self.earliest.get(guide_id, starts_at):
             return True
-        return guide_id in self.confirm_first and starts_at - timedelta(hours=CONFIRM_BEFORE_HOURS) <= self.now
+        if confirmed or guide_id not in self.confirm_first:
+            return False
+        return starts_at - timedelta(hours=CONFIRM_FIRST_NOTICE_HOURS) < self.now
 
 
 @dataclass(frozen=True)
 class _Booked:
-    """What the bookings over a range hold: seats per tour, and each booked tour's span.
+    """What the bookings over a range hold: seats per tour, each booked tour's span, and the tours with a confirmed party.
 
-    Both are keyed ``(guide id, UTC start)``. A tour with a booking holding seats is claimed (#1312):
+    All keyed ``(guide id, UTC start)``. A tour with a booking holding seats is claimed (#1312):
     from then on it is the tour at its time, and no other guide's tour overlapping it is offered.
+    ``confirmed`` are the tours holding a Booked or Attended party (#1592), not only requests.
     """
 
     taken: dict[tuple[int, datetime], int]
     spans: dict[tuple[int, datetime], datetime]
+    confirmed: set[tuple[int, datetime]]
 
     def blocks(self, tour: OpenTour) -> bool:
         """Whether another guide's booked tour overlaps ``tour``, even partly (4:00 against 4:30).
@@ -234,12 +241,16 @@ def _booked(first: datetime, before: datetime, moving: Moving) -> _Booked:
     rows = rows.exclude(pk__in=_moving_pks(moving))
     taken: dict[tuple[int, datetime], int] = {}
     spans: dict[tuple[int, datetime], datetime] = {}
-    for guide_id, starts_at, ends_at, party_size in rows.values_list("guide_id", "starts_at", "ends_at", "party_size"):
+    confirmed: set[tuple[int, datetime]] = set()
+    values = rows.values_list("guide_id", "starts_at", "ends_at", "party_size", "status")
+    for guide_id, starts_at, ends_at, party_size, status in values:
         # Keyed in UTC (#948): a local start in the repeated fall back hour never equals the same instant read back.
         key = (guide_id, starts_at.astimezone(UTC))
         taken[key] = taken.get(key, 0) + party_size
         spans[key] = max(spans.get(key, ends_at.astimezone(UTC)), ends_at.astimezone(UTC))
-    return _Booked(taken=taken, spans=spans)
+        if status in TourBooking.CONFIRMED_PARTY:
+            confirmed.add(key)
+    return _Booked(taken=taken, spans=spans, confirmed=confirmed)
 
 
 def upcoming_tours_by_guide(now: datetime, *, moving: Moving = None) -> dict[int, int]:
@@ -315,7 +326,8 @@ def open_tours(
     Each offered guide's hours are carved into tours of the row's length; any tour over the guide's
     busy time (:func:`hours.busy.busy_spans`: their orientations, classes and days off), any
     tour past the booking horizon or already started, and on the website any tour inside its guide's
-    own minimum notice (#1312) drop out. Guides' hours may
+    own minimum notice (#1312), or a Confirm First guide's tour nobody confirmed under 48 hours away
+    (#1592), drop out. Guides' hours may
     overlap (#1312), but only one tour runs at a time: once a tour has a booking, every other
     guide's tour overlapping it, even partly, drops out. Visitors then see each time once
     (:func:`_one_per_time`): the booked tour, or for a time nobody has booked, the tour of a guide
@@ -380,7 +392,7 @@ def open_tours(
                 key = (row.guide_id, starts_at)
                 # A guide's rows never overlap through the editor; one written another way must not
                 # offer the same tour twice.
-                too_soon = rules.too_soon(row.guide_id, starts_at)
+                too_soon = rules.too_soon(row.guide_id, starts_at, confirmed=key in booked.confirmed)
                 if key in seen or too_soon or not _offered(window, starts_at, ends_at, busy[row.guide_id]):
                     continue
                 seen.add(key)
@@ -391,6 +403,7 @@ def open_tours(
                     ends_at=ends_at,
                     seats=row.seats,
                     seats_taken=booked.taken.get(key, 0),
+                    has_confirmed_party=key in booked.confirmed,
                 )
                 if not booked.blocks(tour):
                     offered.append((row, tour))
