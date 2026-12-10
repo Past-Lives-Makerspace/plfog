@@ -2620,6 +2620,8 @@ class RegistrationForm(forms.ModelForm):
         # The gift code's Apply and Remove code refresh the same way (templates/classes/public/_gift_code.html).
         self.refresh_url = url
         self.refresh_oob = select_oob
+        # One refresh at a time, the newest kept: an email blur and a gift code press must not swap out of order.
+        self.refresh_sync = "closest .detail-body:replace"
         refresh_attrs = {
             "hx-get": url,
             "hx-trigger": "change",
@@ -2628,6 +2630,7 @@ class RegistrationForm(forms.ModelForm):
             "hx-select": "#reg-price-summary",
             "hx-swap": "outerHTML",
             "hx-select-oob": select_oob,
+            "hx-sync": self.refresh_sync,
         }
         for name in ("email", "discount_code", "use_credit"):
             if name in self.fields:

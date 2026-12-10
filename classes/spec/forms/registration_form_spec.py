@@ -536,6 +536,7 @@ def describe_the_price_quote():
                 assert attrs["hx-target"] == attrs["hx-select"] == "#reg-price-summary", name
                 assert attrs["hx-swap"] == "outerHTML", name
                 assert attrs["hx-select-oob"] == "#reg-submit-text,#reg-pay-help", name
+                assert attrs["hx-sync"] == "closest .detail-body:replace", name
 
         def it_also_refreshes_the_questions_block_when_the_class_asks_questions(offering, settings_obj):
             from classes.models import RegistrationQuestion

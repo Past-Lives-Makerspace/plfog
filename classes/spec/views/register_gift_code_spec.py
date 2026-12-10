@@ -113,7 +113,14 @@ def describe_the_gift_certificates_switch():
         summary = _summary(client.get(offering.register_path).content.decode())
         assert "Have a gift code?" in summary
         assert "Your card pays" in summary and '<span class="pl-reg-bill__total">$100.00</span>' in summary
-        assert 'name="gift_code" type="text"' in summary
+        assert """hx-vals='{"gift_open": "1"}'""" in summary and 'name="gift_code" type="text"' not in summary
+
+    def it_opens_the_code_field_when_have_a_gift_code_is_pressed(selling, offering, client):
+        query = {"email": "sam.okafor@example.com", "gift_open": "1"}
+        summary = _summary(client.get(offering.register_path, query).content.decode())
+        assert "Have a gift code?" not in summary and "Gift certificate code" in summary
+        assert 'name="gift_code" type="text"' in summary and "autofocus" in summary
+        assert "It is in the gift email. Capitals and dashes do not matter." in summary
 
 
 def describe_applying_a_code():
@@ -144,6 +151,17 @@ def describe_applying_a_code():
         applied = _summary(_apply(client, offering, "PL-7KQ4-M2XD"))
         for part in (entry, applied):
             assert 'hx-target="#reg-price-summary"' in part and 'hx-select="#reg-price-summary"' in part
+
+    def it_keeps_the_page_markup_whole_in_every_state(selling, offering, client):
+        _code()
+        bodies = [
+            client.get(offering.register_path).content.decode(),
+            client.get(offering.register_path, {"email": "sam.okafor@example.com", "gift_open": "1"}).content.decode(),
+            _apply(client, offering, "PL-7KQ4-M2XD"),
+            _apply(client, offering, "PL-AAAA-BBBB"),
+        ]
+        for body in bodies:
+            assert body.count("<div") == body.count("</div>")
 
     def it_drops_the_code_when_remove_code_refreshes_without_it(selling, offering, client):
         _code()
