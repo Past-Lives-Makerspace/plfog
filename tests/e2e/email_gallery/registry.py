@@ -925,6 +925,22 @@ STRUCTURAL_EMAILS: list[GalleryEmail] = [
         html_template="sell/emails/piece_sold.html",
         context_builder="piece_sold_context",
     ),
+    GalleryEmail(
+        key="piece_receipt",
+        name="Your receipt (piece)",
+        section="Billing",
+        renderer=Renderer.SHELL_TEMPLATE,
+        trigger_note=(
+            "Sent once per sale to the Shopper who bought a piece from its QR code (#1584), at the email they gave "
+            "Stripe Checkout: the piece, its artists, the date and the price paid. No email given, no receipt."
+        ),
+        edit_pointer=_tpl("sell/emails", "piece_receipt"),
+        audience="The Shopper who bought the piece.",
+        event_keys=frozenset({"sell.piece_receipt"}),
+        text_template="sell/emails/piece_receipt.txt",
+        html_template="sell/emails/piece_receipt.html",
+        context_builder="piece_receipt_context",
+    ),
     # --- Facility tours (#948) -----------------------------------------------
     GalleryEmail(
         key="tour_visitor_confirmed",
