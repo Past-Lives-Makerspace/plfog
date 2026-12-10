@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-import base64
-import json
+from urllib.parse import parse_qsl, urlparse
 
 import pytest
 
@@ -47,15 +46,29 @@ def describe_client():
 
 
 def describe_presign():
-    def it_signs_an_upload_capped_at_the_assets_limit_and_type(r2):
-        asset = AssetFactory(kind=Asset.Kind.VIDEO, content_type="video/mp4", key="inbox/abc.mp4")
+    def _query(url: str) -> dict[str, str]:
+        return dict(parse_qsl(urlparse(url).query))
+
+    def it_signs_a_put_of_exactly_the_declared_file(r2):
+        asset = AssetFactory(kind=Asset.Kind.VIDEO, content_type="video/mp4", key="inbox/abc.mp4", size_bytes=9_475_450)
         signed = uploads.presign(asset)
-        assert signed["url"].startswith("https://")
-        assert signed["fields"]["key"] == "inbox/abc.mp4"
-        assert signed["fields"]["Content-Type"] == "video/mp4"
-        policy = json.loads(base64.b64decode(signed["fields"]["policy"]))
-        assert ["content-length-range", 1, MAX_VIDEO_BYTES] in policy["conditions"]
-        assert {"Content-Type": "video/mp4"} in policy["conditions"]
+        assert signed["method"] == "PUT"
+        assert signed["headers"] == {"Content-Type": "video/mp4"}
+        assert urlparse(signed["url"]).path == "/plfog-social/inbox/abc.mp4"
+        # The size and the type are in the signature, so R2 refuses a body of any other size or type.
+        assert _query(signed["url"])["X-Amz-SignedHeaders"] == "content-length;content-type;host"
+
+    def it_never_hands_the_browser_a_presigned_post(r2):
+        # R2 answers a presigned POST with 501 NotImplemented and no CORS header, so the browser
+        # reports a connection error and nothing uploads (#1575). A local S3 stand-in accepts it.
+        signed = uploads.presign(AssetFactory())
+        assert "fields" not in signed
+        assert "X-Amz-Signature" in _query(signed["url"])
+
+    def it_refuses_to_sign_a_file_over_instagrams_limit(r2):
+        asset = AssetFactory(kind=Asset.Kind.VIDEO, content_type="video/mp4", size_bytes=MAX_VIDEO_BYTES + 1)
+        with pytest.raises(uploads.UploadMismatch, match="larger than"):
+            uploads.presign(asset)
 
 
 def describe_confirm():

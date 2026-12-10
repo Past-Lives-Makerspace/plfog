@@ -102,11 +102,11 @@
 
   function uploadTo(form, entry) {
     return new Promise(function (resolve, reject) {
-      var data = new FormData();
-      Object.keys(form.fields).forEach(function (name) { data.append(name, form.fields[name]); });
-      data.append("file", entry.file);
+      // A signed PUT of the file itself (#1575): R2 has no presigned POST. The signature fixes the
+      // size and the Content-Type, so the headers sent must be exactly the ones the server signed.
       var xhr = new XMLHttpRequest();
-      xhr.open("POST", form.url);
+      xhr.open(form.method, form.url);
+      Object.keys(form.headers).forEach(function (name) { xhr.setRequestHeader(name, form.headers[name]); });
       xhr.upload.onprogress = function (event) {
         if (event.lengthComputable) entry.progress = Math.round((event.loaded / event.total) * 100);
       };
@@ -115,7 +115,7 @@
         else reject(new Error("'" + entry.name + "' didn't upload. Press Submit to try again."));
       };
       xhr.onerror = function () { reject(new Error("'" + entry.name + "' didn't upload. Check your connection and press Submit again.")); };
-      xhr.send(data);
+      xhr.send(entry.file);
     });
   }
 

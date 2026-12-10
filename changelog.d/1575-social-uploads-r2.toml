@@ -1,0 +1,7 @@
+bump = "patch"
+audience = ["members"]
+date = "2026-12-09"
+title = "Photos and videos upload from Submit a Post"
+changes = [
+  "Files you choose on Social Media → Submit a Post now upload. Before this fix, every upload stopped with \"didn't upload. Check your connection\".",
+]

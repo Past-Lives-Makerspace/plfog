@@ -6,6 +6,8 @@ Names are factory strings no changelog could contain (STANDARDS.md section 8).
 
 from __future__ import annotations
 
+from urllib.parse import urlparse
+
 import json
 
 import pytest
@@ -143,8 +145,12 @@ def describe_start():
         body = response.json()
         assert body["submission"] == submission.pk
         assert [form["asset"] for form in body["uploads"]] == [photo.pk, video.pk]
-        assert [form["fields"]["key"] for form in body["uploads"]] == [photo.key, video.key]
-        assert all(form["url"].startswith("https://") for form in body["uploads"])
+        assert [urlparse(form["url"]).path for form in body["uploads"]] == [
+            f"/plfog-social/{photo.key}",
+            f"/plfog-social/{video.key}",
+        ]
+        assert [form["method"] for form in body["uploads"]] == ["PUT", "PUT"]
+        assert [form["headers"]["Content-Type"] for form in body["uploads"]] == [photo.content_type, video.content_type]
 
     def it_answers_503_and_writes_nothing_while_the_bucket_is_not_set(dark):
         response = _post(signed_in(_member()), START, {"caption": "", "instagram_handles": "", "chosen_files": [PHOTO]})

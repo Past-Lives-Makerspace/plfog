@@ -1,8 +1,9 @@
 """Direct browser uploads to the private social bucket (#1457).
 
-The browser sends each file straight to R2 with a signed form (a "presigned POST"), so a 300 MB
-video never passes through gunicorn. The signature carries the limits: R2 itself refuses a body
-larger than the file's Instagram limit or of a different type, whatever the browser claims.
+The browser sends each file straight to R2 with a signed link (a "presigned PUT"), so a 300 MB
+video never passes through gunicorn. The signature carries the declared size and type: R2 itself
+refuses a body of any other size or type, whatever the browser claims, and nothing over the file's
+Instagram limit is ever signed.
 After the browser reports success, :func:`confirm` asks the bucket whether the file is really
 there and how big it is before the asset counts as uploaded.
 
@@ -119,22 +120,31 @@ def client() -> Any:
 
 
 def presign(asset: Asset) -> dict[str, Any]:
-    """A signed form the browser posts the file to, capped at the asset's size and type.
+    """A signed link the browser PUTs the file to, good for exactly the declared size and type.
+
+    The size and the type are signed headers, so R2 refuses a body of any other size or type. Never
+    a presigned POST: R2 answers one with 501 NotImplemented and no CORS header, which the browser
+    reports as a connection error (#1575).
 
     Returns:
-        ``{"url": ..., "fields": {...}}``: post the fields, then the file as ``file``, to the url.
+        ``{"url": ..., "method": "PUT", "headers": {...}}``: send the file as the body, with these headers.
+
+    Raises:
+        UploadMismatch: The declared size is over the file's Instagram limit.
     """
-    signed: dict[str, Any] = client().generate_presigned_post(
-        Bucket=bucket_name(),
-        Key=asset.key,
-        Fields={"Content-Type": asset.content_type},
-        Conditions=[
-            {"Content-Type": asset.content_type},
-            ["content-length-range", 1, asset.max_bytes],
-        ],
+    if asset.size_bytes > asset.max_bytes:
+        raise UploadMismatch(f"'{asset.original_name}' is larger than Instagram accepts.")
+    url: str = client().generate_presigned_url(
+        "put_object",
+        Params={
+            "Bucket": bucket_name(),
+            "Key": asset.key,
+            "ContentType": asset.content_type,
+            "ContentLength": asset.size_bytes,
+        },
         ExpiresIn=UPLOAD_EXPIRES_SECONDS,
     )
-    return signed
+    return {"url": url, "method": "PUT", "headers": {"Content-Type": asset.content_type}}
 
 
 def confirm(asset: Asset) -> None:
