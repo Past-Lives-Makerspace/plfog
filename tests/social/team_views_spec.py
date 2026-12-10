@@ -137,13 +137,13 @@ def describe_the_gates():
 def describe_the_tabs():
     def it_shows_each_viewer_their_tabs(r2):
         expected = {
-            _plain(): ["submit", "calendar"],
-            _manager(): ["submit", "inbox", "calendar", "archive", "settings"],
-            _admin(): ["submit", "inbox", "calendar", "archive", "settings"],
+            _plain(): ["submit", "calendar", "classes"],
+            _manager(): ["submit", "inbox", "calendar", "classes", "archive", "settings"],
+            _admin(): ["submit", "inbox", "calendar", "classes", "archive", "settings"],
         }
         for who, tabs in expected.items():
             content = signed_in(who).get(CALENDAR).content.decode()
-            keys = ("submit", "inbox", "calendar", "archive", "settings")
+            keys = ("submit", "inbox", "calendar", "classes", "archive", "settings")
             shown = [tab for tab in keys if f'data-social-tab="{tab}"' in content]
             assert shown == tabs
             assert 'data-social-tab="calendar">Content Calendar</a>' in content

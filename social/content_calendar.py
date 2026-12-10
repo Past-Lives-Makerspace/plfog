@@ -9,7 +9,7 @@ import calendar
 import datetime
 from collections import defaultdict
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Callable
 
 if TYPE_CHECKING:
     from social.cards import PostCard
@@ -18,14 +18,19 @@ if TYPE_CHECKING:
 WEEKDAY_HEADERS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 
 
+def _scheduled_for(card: PostCard) -> datetime.date | None:
+    """A post card's day: the day it is scheduled for."""
+    return card.submission.scheduled_for
+
+
 @dataclass(frozen=True)
 class CalendarDay:
-    """One square of the grid and the posts scheduled on it."""
+    """One square of the grid and what falls on it: posts on the Content Calendar, class sessions on the Class Calendar."""
 
     date: datetime.date
     in_month: bool
     is_today: bool
-    cards: list[PostCard] = field(default_factory=list)
+    cards: list[Any] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -68,11 +73,20 @@ class Month:
         last = self.next.first - datetime.timedelta(days=1)
         return last + datetime.timedelta(days=6 - last.weekday())
 
-    def days(self, cards: list[PostCard], today: datetime.date) -> list[CalendarDay]:
-        """Every square of the grid, each with the cards scheduled on its day, in the order given."""
-        by_day: dict[datetime.date, list[PostCard]] = defaultdict(list)
+    def days(
+        self,
+        cards: list[PostCard] | list[Any],
+        today: datetime.date,
+        day_of: Callable[[Any], datetime.date | None] = _scheduled_for,
+    ) -> list[CalendarDay]:
+        """Every square of the grid, each with the cards on its day, in the order given.
+
+        ``day_of`` names a card's day: a post's scheduled day by default; the Class Calendar
+        passes a session's Portland day (``social.class_calendar``).
+        """
+        by_day: dict[datetime.date | None, list[Any]] = defaultdict(list)
         for card in cards:
-            by_day[card.submission.scheduled_for].append(card)  # type: ignore[index]
+            by_day[day_of(card)].append(card)
         squares = []
         day = self.grid_first
         while day <= self.grid_last:
