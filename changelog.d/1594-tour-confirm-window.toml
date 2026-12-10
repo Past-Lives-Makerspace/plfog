@@ -1,0 +1,9 @@
+bump = "patch"
+audience = ["members"]
+date = "2026-12-10"
+title = "A tour you join stays booked"
+changes = [
+  "A tour a guide already confirmed now books new visitors at once, so nobody joining it waits for an answer.",
+  "A guide who confirms bookings first now always has at least a day to answer, so a visitor's tour is no longer cancelled minutes after they book it.",
+  "When that guide confirms one visitor, everyone else waiting on the same tour is confirmed with them.",
+]
