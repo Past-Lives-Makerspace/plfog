@@ -499,10 +499,10 @@ def _handle_class_payment_link(session: dict[str, Any]) -> None:
                 },
             )
         else:
-            # Credit a staff confirm kept is already in amount_paid_cents; the card pays the rest (#1490 part 4).
+            # What was already paid (kept credit, or a first card payment) stays; the link adds to it (#1490 part 4).
             code_not_yet_counted = registration.amount_paid_cents <= registration.credit_cents
             if isinstance(amount_total, int):
-                registration.amount_paid_cents = amount_total + registration.credit_cents
+                registration.amount_paid_cents += amount_total
             registration.stripe_session_id = session.get("id", registration.stripe_session_id)
             registration.stripe_payment_id = payment_intent
             registration.save(update_fields=["amount_paid_cents", "stripe_session_id", "stripe_payment_id"])

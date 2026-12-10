@@ -158,6 +158,29 @@ def describe_a_payment_link_after_a_staff_confirm():
         assert (refund.amount_cents, refund.credit_cents) == (3500, 1500)
         assert Credit.objects.dollar_balance(member) == 1500
 
+    def it_adds_to_a_card_payment_whose_credit_was_retaken_short():
+        from classes.webhook_handlers import _handle_class_payment_link
+
+        # $35: the card paid $20, $15 of credit was planned and only $5 retaken, so $10 stayed due.
+        registration = RegistrationFactory(
+            status=Registration.Status.CONFIRMED,
+            amount_paid_cents=2500,
+            credit_cents=500,
+            payment_due_cents=3500,
+            stripe_payment_id="pi_first",
+        )
+        _handle_class_payment_link(
+            {
+                "id": "cs_rest",
+                "payment_intent": "pi_rest",
+                "payment_status": "paid",
+                "amount_total": 1000,
+                "metadata": {"kind": "class_payment_link", "registration_id": str(registration.pk)},
+            }
+        )
+        registration.refresh_from_db()
+        assert (registration.amount_paid_cents, registration.balance_due_cents) == (3500, 0)
+
 
 def describe_restore():
     def it_keeps_a_credit_payment_standing():
