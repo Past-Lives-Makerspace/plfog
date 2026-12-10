@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 
 from django.template.loader import render_to_string
 
+from classes.marketing import came_from, came_from_lines
 from core import email as core_email
 from django.urls import reverse
 from django.utils import timezone
@@ -192,6 +193,9 @@ def emit_instructor_new_registration(registration: "Registration") -> None:
         "class_url": offering.public_url,
         "manage_url": manage_url,
         "amount_paid": f"{registration.amount_paid_cents / 100:.2f}",
+        # The piece of marketing that brought them; the running total stays in the Admins' copy, since
+        # it counts every class's sign-ups.
+        "came_from": came_from(registration),
         "spots_filled": offering.seats_taken,
         "capacity": offering.capacity,
         "minimum_signups": offering.minimum_signups if offering.minimum_signups_at_stake else None,
@@ -239,7 +243,8 @@ def send_admin_registration_notification(registration: "Registration") -> None:
         f'registered for "{offering.title}" (instructor: {offering.staff_instructor_names or "N/A"}).\n\n'
         f"Status: {registration.get_status_display()}\n"
         f"Paid: ${registration.amount_paid_cents / 100:.2f}\n"
-        f"Capacity: {offering.seats_taken}/{offering.capacity}\n"
+        + "".join(f"{line}\n" for line in came_from_lines(registration))
+        + f"Capacity: {offering.seats_taken}/{offering.capacity}\n"
         f"{minimum_line}\n"
         f"View the class: {class_url}"
     )

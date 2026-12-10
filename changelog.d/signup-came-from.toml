@@ -1,0 +1,8 @@
+bump = "minor"
+audience = ["instructors", "admins"]
+date = "2026-12-10"
+title = "Sign-up emails say where each person came from"
+changes = [
+  "When someone signs up for a class, the instructor's email and the Admins' email now say which piece of marketing brought them, like the December class catalog email or a Past Lives Makerspace Instagram post.",
+  "The Admins' copy also says how many sign-ups that piece has brought so far, and what they paid.",
+]
