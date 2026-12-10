@@ -15,6 +15,7 @@ import hashlib
 import secrets
 from datetime import UTC, date, datetime, time, timedelta
 from typing import TYPE_CHECKING, Any, ClassVar, Self
+from zoneinfo import ZoneInfo
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
@@ -63,6 +64,10 @@ DEFAULT_CLOSED_MESSAGE = "We are not booking tours right now. Please check back 
 TOUR_ADDRESS = "Past Lives Makerspace, 2808 SE 9th Ave, Portland, OR 97202"
 #: Who the Tour Follow Up email also goes to, on the To line beside the guest (#1345, Morlock): Reply All reaches her.
 DEFAULT_FOLLOW_UP_ALSO_TO = "sushuma@pastlives.space"
+
+#: Only a no show whose tour ended at or after this moment gets Sorry we missed you! (#1596): the
+#: day it shipped, so the No shows marked before (Nov 22) and any older tour marked later get nothing.
+MISSED_YOU_SINCE = datetime(2026, 12, 10, tzinfo=ZoneInfo("America/Los_Angeles"))
 
 
 #: ``datetime.date`` under a name ``TourHours.date`` (the field) does not shadow in the class body.
@@ -925,6 +930,8 @@ class TourBooking(models.Model):
     UPCOMING: ClassVar[tuple[str, ...]] = (Status.BOOKED, Status.PENDING)
     #: The tours that get the Tour Follow Up email (#1345): attended, or started and not marked. Never a no show or a cancel.
     FOLLOW_UP_STATUSES: ClassVar[tuple[str, ...]] = (Status.BOOKED, Status.ATTENDED)
+    #: How long after a no show's tour ends the Sorry we missed you! email goes (#1596).
+    MISSED_YOU_AFTER: ClassVar[timedelta] = timedelta(hours=24)
     #: A valid tour booking for the Mailchimp series tags (#1396): booked, attended or no show, never pending or cancelled.
     COUNTS_AS_TOUR: ClassVar[tuple[str, ...]] = (Status.BOOKED, Status.ATTENDED, Status.NO_SHOW)
 
@@ -1168,6 +1175,14 @@ class TourBooking(models.Model):
             "row asks a guide to send it by hand, and a send that lands clears this."
         ),
     )
+    missed_you_sent_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text=(
+            "When the Sorry we missed you! email went to this visitor, marked No show (#1596). Empty until it is "
+            "sent; it goes once."
+        ),
+    )
     requested_at = models.DateTimeField(
         null=True,
         blank=True,
@@ -1375,6 +1390,49 @@ class TourBooking(models.Model):
             follow_up_sent_at=None, follow_up_sent_by=None, follow_up_automatic=False
         )
         self.follow_up_sent_at, self.follow_up_sent_by, self.follow_up_automatic = None, None, False
+
+    @property
+    def missed_you_at(self) -> datetime:
+        """When a no show's Sorry we missed you! email is due (#1596): the tour's end plus :attr:`MISSED_YOU_AFTER`."""
+        return self.ends_at + self.MISSED_YOU_AFTER
+
+    @property
+    def owes_missed_you(self) -> bool:
+        """Whether Sorry we missed you! is still owed (#1596): a no show with an email, not yet sent, and new enough.
+
+        Only tours that ended at or after :data:`MISSED_YOU_SINCE`; a walk in with no email gets nothing.
+        """
+        return (
+            self.status == self.Status.NO_SHOW
+            and bool(self.visitor_email)
+            and self.missed_you_sent_at is None
+            and self.ends_at >= MISSED_YOU_SINCE
+        )
+
+    def claim_missed_you(self, at: datetime) -> bool:
+        """Take this no show's one Sorry we missed you! email (#1596): False when it is not owed any more.
+
+        One conditional UPDATE on :attr:`owes_missed_you`'s terms read from the row, so a second queued
+        run, a re-mark or a booking switched back to Attended before the send sends nothing.
+        """
+        claimed = (
+            TourBooking.objects.filter(
+                pk=self.pk,
+                status=self.Status.NO_SHOW,
+                missed_you_sent_at__isnull=True,
+                ends_at__gte=MISSED_YOU_SINCE,
+            )
+            .exclude(visitor_email="")
+            .update(missed_you_sent_at=at)
+        )
+        if claimed:
+            self.missed_you_sent_at = at
+        return bool(claimed)
+
+    def release_missed_you(self, at: datetime) -> None:
+        """Hand back the claim made ``at`` when its send did not land (#1596); never undoes a later send."""
+        TourBooking.objects.filter(pk=self.pk, missed_you_sent_at=at).update(missed_you_sent_at=None)
+        self.missed_you_sent_at = None
 
     @property
     def kiosk_name(self) -> str:
