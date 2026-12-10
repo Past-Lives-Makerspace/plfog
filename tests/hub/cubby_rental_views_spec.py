@@ -263,9 +263,19 @@ def describe_your_cubby_buttons():
             assert 'id="change-' in content or "x-model" in content
 
         @patch("billing.stripe_utils.update_subscription_amount")
-        def it_saves_and_says_when_the_new_amount_starts(mock_update, client: Client):
+        @patch("billing.stripe_utils.retrieve_subscription")
+        def it_saves_and_says_when_the_new_amount_starts(mock_sub, mock_update, client: Client):
             member = _login(client, "change_save")
             rental = _rental(member)
+            # Change Amount reads the subscription's shape first (#1577): one monthly dollar item.
+            mock_sub.return_value = {
+                "item_count": 1,
+                "quantity": 1,
+                "currency": "usd",
+                "interval": "month",
+                "interval_count": 1,
+                "unit_amount": rental.amount_cents,
+            }
             response = client.post(reverse("hub_cubby_rental_amount", args=[rental.pk]), {"choice": "extra"}, **_HX)
             assert response.status_code == 204
             assert _messages(response) == ["New amount starts Fri, Nov 27."]

@@ -113,6 +113,7 @@ _BRAND_NEW_KEYS = {
     "cubbies.rental_started",
     "cubbies.rental_past_due",
     "cubbies.staff_rental_ended",
+    "cubbies.rental_unfollowable",
     "cubbies.waitlist_opened",
     "guild_staff.welcome",
     "guild.invited",

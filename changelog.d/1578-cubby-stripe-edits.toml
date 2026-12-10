@@ -1,0 +1,9 @@
+bump = "patch"
+date = "2026-12-10"
+audience = ["guild-staff", "admins"]
+feature = "guild.cubbies"
+title = "A cubby subscription edited on Stripe no longer knocks its rental out of step"
+changes = [
+  "If someone changes a cubby subscription on Stripe into something the portal can't follow, such as a second item or an amount over $500, the rental keeps its price and still follows the subscription's status.",
+  "The guild's lead and staff get one notice saying which cubby, so they can change it back on Stripe or end the rental.",
+]

@@ -214,6 +214,11 @@ def describe_end_rental():
             "product_id": "prod",
             "unit_amount": rental.amount_cents,
             "current_period_end": _PERIOD_END,
+            "item_count": 1,
+            "quantity": 1,
+            "currency": "usd",
+            "interval": "month",
+            "interval_count": 1,
         }
         with patch("billing.stripe_utils.retrieve_subscription", return_value=snapshot):
             assert cubby_rentals.settle_subscription(rental.stripe_subscription_id) == "settled"
@@ -274,6 +279,11 @@ def describe_staff_notices_from_stripe():
             "product_id": "prod",
             "unit_amount": rental.amount_cents,
             "current_period_end": _PERIOD_END,
+            "item_count": 1,
+            "quantity": 1,
+            "currency": "usd",
+            "interval": "month",
+            "interval_count": 1,
         }
 
     def it_tells_the_staff_about_a_new_rental_and_an_ended_one():
@@ -361,6 +371,108 @@ def describe_staff_notices_from_stripe():
         cubby_rentals.end_for_deleted_account(renter)
         assert len(_staff_notices("cubbies.staff_rental_ended")) == 2
         assert "Your rental of A3 has ended" not in [m.subject for m in mail.outbox]
+
+
+def describe_a_subscription_the_rental_cannot_follow():
+    """#1577: a subscription changed on Stripe into a shape no rental mirrors keeps the rental's price and tells staff once."""
+
+    _UNFOLLOWABLE = "cubbies.rental_unfollowable"
+    _NEW_PERIOD_END = int(datetime(2026, 12, 27, 18, 0, tzinfo=UTC).timestamp())
+
+    def _snapshot(rental: CubbyRental, **overrides: Any) -> dict[str, Any]:
+        snapshot: dict[str, Any] = {
+            "id": rental.stripe_subscription_id,
+            "status": "active",
+            "customer": rental.stripe_customer_id,
+            "metadata": {"kind": "cubby_rental", "rental_pk": str(rental.pk), "cubby_pk": str(rental.cubby_id)},
+            "cancel_at_period_end": False,
+            "cancel_at": None,
+            "default_payment_method": "",
+            "latest_invoice": "",
+            "item_id": "si_edited",
+            "product_id": "prod_edited",
+            "unit_amount": rental.amount_cents,
+            "current_period_end": _NEW_PERIOD_END,
+            "item_count": 1,
+            "quantity": 1,
+            "currency": "usd",
+            "interval": "month",
+            "interval_count": 1,
+        }
+        snapshot.update(overrides)
+        return snapshot
+
+    def _settle(rental: CubbyRental, snapshot: dict[str, Any]) -> str:
+        with patch("billing.stripe_utils.retrieve_subscription", return_value=snapshot):
+            return cubby_rentals.settle_subscription(rental.stripe_subscription_id)
+
+    def _rental() -> CubbyRental:
+        guild, _lead, _staff = _guild()
+        return CubbyRentalFactory(cubby=_cubby(guild, "B2"), member=_person("pip_renter", "Pip Laddersmith"))
+
+    @pytest.mark.parametrize(
+        "overrides",
+        [
+            {"unit_amount": 50001},
+            {"unit_amount": 99},
+            {"unit_amount": None},
+            {"item_count": 2},
+            {"quantity": 2},
+            {"currency": "eur"},
+            {"interval": "year"},
+            {"interval_count": 3},
+        ],
+    )
+    def it_keeps_the_price_follows_the_rest_and_tells_the_lead_and_staff(overrides):
+        rental = _rental()
+        kept = (rental.amount_cents, rental.stripe_subscription_item_id, rental.stripe_product_id)
+        snapshot = _snapshot(rental, status="past_due", cancel_at_period_end=True, **overrides)
+
+        assert _settle(rental, snapshot) == "settled"
+
+        rental.refresh_from_db()
+        assert (rental.amount_cents, rental.stripe_subscription_item_id, rental.stripe_product_id) == kept
+        assert rental.status == Status.PAST_DUE
+        assert rental.cancel_at_period_end is True
+        assert rental.current_period_end == datetime.fromtimestamp(_NEW_PERIOD_END, tz=UTC)
+        notices = _staff_notices(_UNFOLLOWABLE)
+        assert {notice.user.username for notice in notices} == {"hollis_lead", "marigold_staff"}
+        assert notices[0].title == "B2's subscription changed on Stripe"
+        assert notices[0].body == (
+            "B2's subscription was changed on Stripe to something the portal can't follow. "
+            "Change it back on Stripe, or end the rental."
+        )
+        assert notices[0].url == f"/guilds/{rental.cubby.unit.guild_id}/cubbies/rentals/?show=all#rental-{rental.pk}"
+        assert [m.subject for m in mail.outbox].count("B2's subscription changed on Stripe") == 2
+
+    def it_tells_once_per_change_and_again_for_a_different_one():
+        rental = _rental()
+        doubled = _snapshot(rental, quantity=2)
+        _settle(rental, doubled)
+        _settle(rental, doubled)  # Stripe retrying, or the next event the same edit fired
+        assert len(_staff_notices(_UNFOLLOWABLE)) == 2
+        _settle(rental, _snapshot(rental, quantity=3))
+        assert len(_staff_notices(_UNFOLLOWABLE)) == 4
+
+    def it_mirrors_as_before_once_changed_back_into_shape():
+        rental = _rental()
+        _settle(rental, _snapshot(rental, unit_amount=60000))
+        _settle(rental, _snapshot(rental, unit_amount=3000))
+        rental.refresh_from_db()
+        assert (rental.amount_cents, rental.stripe_subscription_item_id, rental.stripe_product_id) == (
+            3000,
+            "si_edited",
+            "prod_edited",
+        )
+        assert len(_staff_notices(_UNFOLLOWABLE)) == 2
+
+    def it_says_nothing_of_the_shape_when_the_same_change_ends_the_rental():
+        rental = _rental()
+        _settle(rental, _snapshot(rental, status="canceled", unit_amount=60000))
+        rental.refresh_from_db()
+        assert (rental.status, rental.amount_cents) == (Status.ENDED, 2200)
+        assert _staff_notices(_UNFOLLOWABLE) == []
+        assert len(_staff_notices("cubbies.staff_rental_ended")) == 2
 
 
 def describe_rentals_tab_read_models():
