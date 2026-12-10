@@ -28,7 +28,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from core.models import UserProfile
-from core.tasks import enqueue_at_on_commit
+from core.tasks import enqueue_at_on_commit, enqueue_on_commit
 from core.services.guest_account import find_user_for_email
 from membership.models import AdminCapability, Member
 from membership.permission_setup import SetupState
@@ -1278,8 +1278,9 @@ def mark_tour_outcome(
     booking is linked to an account whose stamp is still empty; an earlier stamp is never
     overwritten. No show never stamps; correcting attended to no show clears the stamp only when
     it is this tour's own (equal to its start).
-    Nobody is emailed. A new mark, first or changed, logs its row (#1410) naming ``actor``, who
-    marked it; marking a tour what it already is logs nothing more.
+    A new mark, first or changed, logs its row (#1410) naming ``actor``, who marked it; marking a
+    tour what it already is logs nothing more. A new No show mark queues Sorry we missed you! (#1596)
+    for the tour's end plus 24 hours, or at once when that has passed (:func:`_queue_missed_you`).
 
     Raises:
         ValueError: ``outcome`` is not attended or no show.
@@ -1300,6 +1301,8 @@ def mark_tour_outcome(
         locked.save(update_fields=["status"])
         if changed:
             log_tour_change(locked, outcome, actor=actor)
+            if locked.owes_missed_you:
+                _queue_missed_you(locked, moment)
         if locked.user is not None:
             if outcome == TourBooking.Status.ATTENDED:
                 _stamp_completed_tour(locked.user, locked.starts_at)
@@ -1310,6 +1313,21 @@ def mark_tour_outcome(
             # whoever marked it; the guide's toast waits for their next visit or this response.
             SetupState.evaluate(locked.guide, AdminCapability.Capability.TOUR_GUIDE)
     return locked
+
+
+def _queue_missed_you(booking: TourBooking, moment: datetime) -> None:
+    """Queue a no show's Sorry we missed you! (#1596) once this transaction commits.
+
+    For the tour's end plus :attr:`TourBooking.MISSED_YOU_AFTER`; marked later than that, at once. The
+    task re-checks the booking when it runs, so a switch back to Attended in the meantime sends nothing.
+    """
+    from tours.tasks import send_missed_you_email
+
+    due = booking.missed_you_at
+    if due > moment:
+        enqueue_at_on_commit(send_missed_you_email, due, booking.pk)
+    else:
+        enqueue_on_commit(send_missed_you_email, booking.pk)
 
 
 def _stamp_completed_tour(user: User, toured_at: datetime) -> None:

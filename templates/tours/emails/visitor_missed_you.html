@@ -1,0 +1,10 @@
+{% extends "tours/emails/_base.html" %}
+{% block content %}
+{# Sorry we missed you! (#1596): Felix's approved words, to a visitor marked No show, 24 hours after the tour. #}
+<p style="margin: 0 0 8px; font-size: 14px; color: #55697a;">Hi {{ greeting_name }},</p>
+<p style="margin: 0 0 16px; font-size: 18px; font-weight: 700; color: #33424f;">Sorry we missed you!</p>
+<p style="margin: 0 0 8px; font-size: 14px; color: #33424f; line-height: 1.6;">We were looking forward to showing you around Past Lives Makerspace on {{ when }}. If something came up, no worries. Tours are free and we would love to have you visit another time.</p>
+<div style="text-align: center; margin: 24px 0 0;">
+    <a href="{{ book_url }}" style="display: inline-block; padding: 12px 32px; background-color: #0d4876; color: #FFFFFF; font-size: 14px; font-weight: 700; text-decoration: none; border-radius: 6px;">Book Another Time</a>
+</div>
+{% endblock %}

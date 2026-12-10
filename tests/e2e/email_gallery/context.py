@@ -1212,6 +1212,15 @@ def tour_visitor_lapsed_context(data: SampleData) -> dict[str, Any]:
     return _tour_visitor(data, "Your Past Lives tour on {when} is cancelled", status=TourBooking.Status.CANCELLED)
 
 
+def tour_visitor_missed_you_context(data: SampleData) -> dict[str, Any]:
+    """Mirrors ``tours.notify.send_missed_you`` (#1596): a visitor marked No show."""
+    from tours.models import TourBooking
+    from tours.notify import MISSED_YOU_SUBJECT, visitor_context
+
+    booking = _tour_booking(data, status=TourBooking.Status.NO_SHOW)
+    return {"subject": MISSED_YOU_SUBJECT, "template_context": visitor_context(booking)}
+
+
 def tour_visitor_note_context(data: SampleData) -> dict[str, Any]:
     """Mirrors ``tours.notify.send_visitor_note``: a guide's note emailed to the visitor (#1274)."""
     context = _tour_visitor(data, "A message about your Past Lives tour on {when}")
