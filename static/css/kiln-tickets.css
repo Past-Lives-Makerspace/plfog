@@ -200,6 +200,13 @@
 .pl-kiln-tile__who { font-weight: 700; font-size: 0.9rem; }
 .pl-kiln-tile__size { font-weight: 600; font-size: 0.9rem; font-variant-numeric: tabular-nums; }
 .pl-kiln-tile__glaze { color: var(--hub-text-muted); line-height: 1.35; }
+/* Going in (#1595): a ticked tile of two or more pieces says how many go in this firing. */
+.pl-kiln-tile__going { display: none; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.5rem; margin: 0.35rem 0 0.15rem; font-weight: 600; cursor: default; }
+.pl-kiln-tile__going-words, .pl-kiln-tile__going-count { white-space: nowrap; }
+.pl-kiln-tile__going-count { display: inline-flex; align-items: center; gap: 0.4rem; }
+.pl-kiln-tile:has(input[name="tickets"]:checked) .pl-kiln-tile__going { display: flex; }
+.pl-kiln-tile__going-input { width: 4rem; min-height: 40px; padding: 0.25rem 0.4rem; border: 1px solid var(--hub-input-border); border-radius: 8px; background: var(--hub-input-bg); color: var(--text); font: inherit; font-variant-numeric: tabular-nums; text-align: center; }
+.pl-kiln-tile__going-input:focus-visible { outline: 2px solid var(--hub-blue); outline-offset: 1px; }
 .pl-kiln-tile__foot { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; margin-top: 0.3rem; font-size: 0.75rem; color: var(--hub-text-muted); }
 .pl-kiln-tile__foot a { color: var(--hub-link); font-weight: 600; text-decoration: none; padding: 0.35rem 0; }
 .pl-kiln-tile__state { display: none; align-items: center; gap: 0.3rem; font-weight: 700; color: var(--hub-text); }

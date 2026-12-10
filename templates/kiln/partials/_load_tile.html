@@ -22,6 +22,14 @@ firing type is disabled. The magnifier on the photo opens the photo viewer on th
     <span class="pl-kiln-tile__body">
         <span class="pl-kiln-tile__who">{{ ticket.maker_name }}{% if ticket.maker_type == "student" %} · {{ ticket.get_maker_type_display }}{% endif %}</span>
         <span class="pl-kiln-tile__size">{{ ticket.size_label|default:"Size not given" }}</span>
+        {% if ticket.piece_count > 1 %}{% with count=ticket.piece_count %}
+        {# Going in (#1595): shown while ticked; a tap on its words or the box never toggles the tile, Enter never submits. #}
+        <span class="pl-kiln-tile__going" data-kiln-going data-guidance-target="kiln.going-in" @click="if ($event.target.tagName !== 'INPUT') $event.preventDefault()">
+            <span class="pl-kiln-tile__going-words" aria-hidden="true">Going in:</span>
+            <span class="pl-kiln-tile__going-count"><input type="number" class="pl-kiln-tile__going-input" name="pieces-{{ ticket.pk }}" value="{{ count }}" min="1" max="{{ count }}" step="1" inputmode="numeric" aria-label="Pieces of ticket {{ ticket.pk }} going in, 1 to {{ count }}" @keydown.enter.prevent><span aria-hidden="true">of {{ count }}</span></span>
+            <input type="hidden" name="pieces-of-{{ ticket.pk }}" value="{{ count }}">
+        </span>
+        {% endwith %}{% endif %}
         <span class="pl-kiln-tile__glaze">{% if ticket.glaze_names %}{{ ticket.glaze_names }}{% else %}{{ ticket.get_firing_type_display }}{% if ticket.clay_label %} · {{ ticket.clay_label }}{% endif %}{% endif %}</span>
         <span class="pl-kiln-tile__foot"><span class="pl-kiln-tile__age">{{ ticket.waiting_label }}</span><span class="pl-kiln-tile__state"><svg class="pl-kiln-ico" aria-hidden="true"><use href="#kiln-i-check"/></svg>Loaded</span><a href="{% url 'kiln:detail' ticket.pk %}">Details</a></span>
     </span>

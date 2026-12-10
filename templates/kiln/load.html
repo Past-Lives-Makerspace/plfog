@@ -18,8 +18,9 @@
 Load the Kiln (#691). Choose the firing, tick the tiles going in, Confirm loaded. Alpine only
 filters the tiles, keeps the other type's tiles unticked and disabled, and counts the ticks; the
 server decides what goes in (kiln.services.load_kiln) and says in the toast what it left out.
+A ticked tile of 2+ pieces posts its Going in number (#1595); novalidate lets the server toast a bad one.
 {% endcomment %}
-<form method="post" action="{% url 'kiln:load' %}" data-kiln-load
+<form method="post" action="{% url 'kiln:load' %}" data-kiln-load novalidate
       x-data="{ firing: '{{ firing_type|escapejs }}', show: '{{ firing_type|escapejs }}', flaggedOnly: false, count: 0,
                 recount() { this.count = this.$root.querySelectorAll('input[name=tickets]:checked').length },
                 pick(type) { this.firing = type; this.show = type; this.$root.querySelectorAll('[data-tile]').forEach((tile) => { if (tile.dataset.type !== type) { tile.querySelector('input').checked = false } }); this.recount() } }"

@@ -14,11 +14,12 @@ from decimal import Decimal
 from typing import TYPE_CHECKING, Any, ClassVar, TypeVar
 
 from django.conf import settings
+from django.core.files.base import ContentFile
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import IntegrityError, models, transaction
 from django.utils import timezone
 
-from core.files import delete_files_after_commit
+from core.files import delete_files_after_commit, delete_files_now
 from core.images import normalize_image
 
 if TYPE_CHECKING:
@@ -695,10 +696,76 @@ class KilnTicket(models.Model):
         file. The firing the piece was in stays; it simply has one ticket fewer
         (``KilnTicket.firing`` and ``KilnReply.firing`` protect the firing, not the ticket).
         """
-        files: list[FieldFile] = [file for photo in self.photos.all() for file in (photo.image, photo.tile)]
-        files += [file for reply in self.replies.all() for file in reply.photo_files]
+        files = self.photo_files + [file for reply in self.replies.all() for file in reply.photo_files]
         self.delete()
         delete_files_after_commit(files)
+
+    @property
+    def photo_files(self) -> list[FieldFile]:
+        """Every stored file of the ticket's photos, the gallery copy and the tile of each."""
+        return [file for photo in self.photos.all() for file in (photo.image, photo.tile)]
+
+    def split_off(self, going_in: int) -> KilnTicket:
+        """Keep ``going_in`` pieces on this ticket and move the rest to a new ticket in the queue (#1595).
+
+        The crew loads part of a ticket when the kiln is full. This ticket keeps its number,
+        photos, messages and flags and drops to ``going_in`` pieces. The new ticket is an
+        ordinary one: the same maker, every answer (the Cone 6 confirmations and studio
+        glazes included), copies of the photos in their order with the same cover, the open
+        flags, and this ticket's ``submitted_at``, so it waits at the front of the line.
+
+        One transaction: a failure leaves neither ticket changed. Each photo is copied into a
+        file of its own, so deleting one ticket never removes the other's photos. Copies written
+        before a failure are removed at once; the caller removes
+        the new ticket's files (:attr:`photo_files`) if its transaction rolls back later.
+
+        Args:
+            going_in: Pieces going in the kiln, at least 1 and fewer than :attr:`piece_count`.
+
+        Returns:
+            The new ticket holding the pieces left over.
+
+        Raises:
+            ValueError: ``going_in`` does not leave at least one piece on each ticket.
+        """
+        if not 1 <= going_in < self.piece_count:
+            raise ValueError(f"Ticket {self.pk} has {self.piece_count} pieces; cannot load {going_in} of them.")
+        rest = KilnTicket(
+            **{field.attname: getattr(self, field.attname) for field in self._meta.concrete_fields},
+        )
+        rest.pk = None
+        rest.status = self.Status.SUBMITTED
+        rest.quantity = self.piece_count - going_in
+        rest.firing = None
+        rest.fired_at = None
+        with transaction.atomic():
+            rest.save()
+            rest.studio_glazes.set(self.studio_glazes.all())
+            KilnFlag.objects.bulk_create(
+                KilnFlag(ticket=rest, kind=flag.kind, note=flag.note, answer=flag.answer, added_by_id=flag.added_by_id)
+                for flag in self.open_flags()
+            )
+            self._copy_photos_to(rest)
+            self.quantity = going_in
+            self.save(update_fields=["quantity", "updated_at"])
+        return rest
+
+    def _copy_photos_to(self, other: KilnTicket) -> None:
+        """Copy every photo onto ``other`` as new files; on a failure, remove the files already written."""
+        written: list[FieldFile] = []
+        try:
+            for photo in self.photos.all():
+                copy = KilnTicketPhoto(ticket=other, is_cover=photo.is_cover, sort_order=photo.sort_order)
+                for source, target, name in (
+                    (photo.image, copy.image, "photo.jpg"),
+                    (photo.tile, copy.tile, "tile.jpg"),
+                ):
+                    _copy_file(source, target, name)
+                    written.append(target)
+                copy.save()
+        except BaseException:
+            delete_files_now(written)
+            raise
 
 
 def store_photo(image: FieldFile, tile: FieldFile, upload: UploadedFile) -> None:
@@ -710,6 +777,13 @@ def store_photo(image: FieldFile, tile: FieldFile, upload: UploadedFile) -> None
     """
     image.save("photo.jpg", normalize_image(upload, max_long_edge=settings.IMAGE_MAX_LONG_EDGE_GALLERY), save=False)
     tile.save("tile.jpg", normalize_image(upload, max_long_edge=TILE_LONG_EDGE), save=False)
+
+
+def _copy_file(source: FieldFile, target: FieldFile, name: str) -> None:
+    """Write ``source``'s bytes into ``target`` as a new stored file (the row is left unsaved)."""
+    with source.open("rb"):
+        content = source.read()
+    target.save(name, ContentFile(content), save=False)
 
 
 def _yes_no(value: bool | None) -> str:
