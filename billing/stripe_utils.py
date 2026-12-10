@@ -451,7 +451,8 @@ def retrieve_checkout_session(*, session_id: str, account: Account | None = None
 
     Returns dict with 'id', 'url', 'status' (``open`` / ``complete`` / ``expired``),
     'payment_status' (``paid`` / ``unpaid`` / ``no_payment_required``),
-    'payment_intent', and 'amount_total'. Stripe errors propagate — callers
+    'payment_intent', 'amount_total', and 'customer_details' (the payer's 'name' and 'email',
+    #1584). Stripe errors propagate — callers
     treat an unreachable Stripe as "unknown" and keep the hold.
 
     Raises:
@@ -477,7 +478,15 @@ def retrieve_checkout_session(*, session_id: str, account: Account | None = None
         "subscription": _expandable_id(session.subscription),
         "invoice": _expandable_id(session.invoice),
         "metadata": session.metadata.to_dict() if session.metadata else {},
+        "customer_details": _customer_details(session.customer_details),
     }
+
+
+def _customer_details(details: Any) -> dict[str, str]:
+    """The name and email the payer gave Checkout, in the webhook's ``customer_details`` shape; {} with none."""
+    if not details:
+        return {}
+    return {"name": details.name or "", "email": details.email or ""}
 
 
 def _expandable_id(value: Any) -> str:

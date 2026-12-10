@@ -1484,6 +1484,26 @@ def piece_sold_context(data: SampleData) -> dict[str, Any]:
     return {"subject": notices.subject(sale), "template_context": notices.email_context(row, notices.estimate(row))}
 
 
+def piece_receipt_context(data: SampleData) -> dict[str, Any]:
+    """Mirrors ``sell.notices.notify_sold``'s receipt: the sample member's mug, sold for $28 to a Shopper."""
+    from decimal import Decimal
+
+    from sell import notices
+    from sell.models import Sale, SaleArtist
+    from tests.sell.factories import PieceFactory
+
+    piece = PieceFactory(created_by=data.member, title="Speckled Moon Mug", price=Decimal("28.00"))
+    sale = Sale.objects.create(
+        piece=piece,
+        price=Decimal("28.00"),
+        stripe_payment_intent_id="pi_gallery_piece_receipt",
+        buyer_name="Sam Shopper",
+        buyer_email="sam.shopper@example.com",
+    )
+    SaleArtist.objects.create(sale=sale, member=data.member, share_percent=100)
+    return {"subject": notices.receipt_subject(sale), "template_context": notices.receipt_context(sale)}
+
+
 def cubby_waitlist_opened_context(data: SampleData) -> dict[str, Any]:
     """Mirrors ``membership.cubby_waitlist.notify_opened``: B3 on the Glaze Wall opened, and the sample member was first in line."""
     from membership import cubby_waitlist

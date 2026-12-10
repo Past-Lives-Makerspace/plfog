@@ -121,6 +121,7 @@ _BRAND_NEW_KEYS = {
     "council.notes_posted",
     "sell.piece_sold",
     "sell.piece_sold_admin",
+    "sell.piece_receipt",
     "permission.granted",
     "polls.email_poll_live",
     "polls.email_poll_reminder",
@@ -199,6 +200,8 @@ def describe_event_registry():
                 # A gift certificate's code and receipt go by email_to; either person may have no account (#1490).
                 "billing.gift_certificate",
                 "billing.gift_certificate_receipt",
+                # A piece's receipt goes by email_to the address the Shopper gave Stripe Checkout (#1584).
+                "sell.piece_receipt",
                 # A facility tour visitor's emails go by email_to; most visitors have no account (#948).
                 "tour.visitor_update",
                 "voting.discord_reminder",

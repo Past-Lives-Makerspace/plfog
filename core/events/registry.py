@@ -595,6 +595,7 @@ POLLS_EMAIL_POLL_REMINDER = "polls.email_poll_reminder"  # a poll you have not a
 COUNCIL_NOTES_POSTED = "council.notes_posted"  # an officer posted Council Meeting notes on Home (#1359)
 SELL_PIECE_SOLD = "sell.piece_sold"  # a Shopper bought a piece you sell: the price and your estimated share (#1484)
 SELL_PIECE_SOLD_ADMIN = "sell.piece_sold_admin"  # Billing Administrators: a piece sold (#1484)
+SELL_PIECE_RECEIPT = "sell.piece_receipt"  # the Shopper's receipt for a piece they bought (#1584)
 
 # event.reminder keeps Discord OFF (the bell is enough; per-offset channel posts would
 # clutter the guild channel) but declares it so a lead can flip it on later; happening-now
@@ -2029,6 +2030,18 @@ _NEW_EVENTS: list[EventType] = [
         category="Billing",
         recipient=Recipients.BILLING_APPROVERS,
         channels=(_IN_APP_ON,),
+        activity_kind=None,
+    ),
+    # sell.piece_receipt (#1584): the Shopper's receipt, once per sale, from sell.notices.notify_sold to the
+    # email they gave Stripe Checkout, with the sell/emails/piece_receipt.{txt,html} body. A Shopper may have
+    # no account, so it goes by email_to with no bell, as a gift certificate's receipt does.
+    EventType(
+        key=SELL_PIECE_RECEIPT,
+        label="Piece receipt",
+        description="The Shopper's receipt for a piece they bought: the piece, the price and its artists.",
+        category="Sell Your Work",
+        recipient=Recipients.REGISTRANT,
+        channels=(),
         activity_kind=None,
     ),
 ]

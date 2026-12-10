@@ -43,3 +43,4 @@ def describe_site_activity_categories():
         _label, money = SITE_ACTIVITY_CATEGORIES["money"]
         assert SiteActivity.Kind.LATE_FEE_CHARGED in money
         assert SiteActivity.Kind.RECONCILIATION_SNAPSHOT_TAKEN in money
+        assert SiteActivity.Kind.PIECE_SOLD in money

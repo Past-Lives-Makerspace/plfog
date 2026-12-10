@@ -5,7 +5,8 @@ taken is ever announced: a released hold (the last copy went to someone else) re
 tells nobody. Each artist gets ``sell.piece_sold`` by bell, email and push: the piece, the price,
 and about what their share is and when it is paid. Both are estimates, because Stripe's fee is
 known only after the sale (:func:`sell.sales.estimated_share_cents`). The Billing Administrators
-get ``sell.piece_sold_admin`` on the bell.
+get ``sell.piece_sold_admin`` on the bell. The Shopper gets ``sell.piece_receipt`` by email at the
+address they gave Stripe Checkout (#1584): the piece, the price, its artists and a thank you.
 """
 
 from __future__ import annotations
@@ -102,15 +103,31 @@ def email_context(row: SaleArtist, guess: Estimate) -> dict[str, Any]:
     }
 
 
+def receipt_subject(sale: Sale) -> str:
+    return f"Your receipt from Past Lives: {sale.piece.title}"
+
+
+def receipt_context(sale: Sale) -> dict[str, Any]:
+    """What ``sell/emails/piece_receipt.{txt,html}`` reads."""
+    return {
+        "headline": "Thank you for your purchase",
+        "piece": sale.piece,
+        "artists": sale.artist_names,
+        "price": sale.price_display,
+        "sold_on": timezone.localtime(sale.sold_at),
+    }
+
+
 @task
 def notify_sold(sale_id: int) -> None:
-    """``sell.piece_sold`` to each artist of the sale, and ``sell.piece_sold_admin`` to the Billing Administrators.
+    """``sell.piece_sold`` to each artist of the sale, ``sell.piece_sold_admin`` to the Billing Administrators,
+    and ``sell.piece_receipt`` to the Shopper when Stripe gave an email.
 
     Safe to run twice: every emit's period is the sale's own, so the delivery ledger drops a second send.
     An artist with no account gets nothing (``Recipients.SINGLE_USER`` needs a user with an email).
     """
     from core.events import emit
-    from core.events.registry import SELL_PIECE_SOLD, SELL_PIECE_SOLD_ADMIN
+    from core.events.registry import SELL_PIECE_RECEIPT, SELL_PIECE_SOLD, SELL_PIECE_SOLD_ADMIN
     from core.events.senders import emit_with_email_shell
     from sell.models import Sale, SaleArtist
 
@@ -152,3 +169,17 @@ def notify_sold(sale_id: int) -> None:
         period=period,
         log_activity=False,
     )
+    if sale.buyer_email:
+        emit_with_email_shell(
+            SELL_PIECE_RECEIPT,
+            target=sale,
+            context={"member": None},
+            subject=receipt_subject(sale),
+            text_template="sell/emails/piece_receipt.txt",
+            html_template="sell/emails/piece_receipt.html",
+            template_context=receipt_context(sale),
+            email_to=sale.buyer_email,
+            period=f"sale:{sale.pk}:receipt",
+            recipient_user_ids=set(),
+            log_activity=False,
+        )
