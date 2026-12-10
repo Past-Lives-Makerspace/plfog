@@ -93,9 +93,10 @@ def label_sheet(request: HttpRequest, token: str) -> HttpResponse:
     """A piece's shelf tag alone on a page that opens the print dialog (#1585): Print Label's **Print**.
 
     On the public host, so the app shells open it in the phone's own browser, which prints or saves a
-    PDF. Hidden pieces too: an artist may print a tag before relisting. Shows only what the tag carries.
+    PDF. Shows only what the tag carries. A hidden piece says it is no longer for sale, as its page
+    does, so the sheet never shows what the page hides; an artist relists it before printing.
     """
-    piece = Piece.objects.on_return_page(token)
-    if piece is None:
-        return render(request, WRONG_PIECE_TEMPLATE, NAV, status=404)
+    piece = Piece.objects.on_public_page(token)
+    if piece is None or piece.is_hidden:
+        return _not_for_sale(request, piece)
     return render(request, "sell/public/label_sheet.html", {"piece": piece, "qr_svg": piece.qr_svg()})

@@ -97,6 +97,12 @@ def describe_print_label():
         body = signed_in(piece.created_by).get(_label(piece)).content.decode()
         assert "data-sell-label-fine>Wrong piece? Look for the QR code right next to the item.</p>" in body
 
+    def it_offers_no_print_for_a_hidden_piece_and_says_to_relist_it(piece_sales_on):
+        piece = PieceFactory(is_hidden=True)
+        body = signed_in(piece.created_by).get(_label(piece)).content.decode()
+        assert "data-sell-label-print" not in body
+        assert "This piece is hidden. Relist it to print its tag." in body
+
     def it_offers_print_and_both_downloads_outside_hx_boost(piece_sales_on):
         piece = PieceFactory()
         body = signed_in(piece.created_by).get(_label(piece)).content.decode()
@@ -202,8 +208,14 @@ def describe_the_print_sheet():
         assert "data-sell-sheet-print" in body
         assert '<meta name="robots" content="noindex">' in body
 
-    def it_prints_a_hidden_piece_for_an_artist_who_will_relist_it():
-        assert _sheet(str(PieceFactory(is_hidden=True).uuid)).status_code == 200
+    def it_says_a_hidden_piece_is_no_longer_for_sale_and_shows_none_of_it():
+        piece = PieceFactory(title="Speckled Moon Mug", is_hidden=True)
+        response = _sheet(str(piece.uuid))
+        body = response.content.decode()
+        assert response.status_code == 404
+        assert "no longer for sale" in body
+        assert "Speckled Moon Mug" not in body
+        assert piece.qr_svg() not in body
 
     def it_shows_the_wrong_piece_help_for_an_address_no_piece_has():
         response = _sheet("not-a-uuid")
