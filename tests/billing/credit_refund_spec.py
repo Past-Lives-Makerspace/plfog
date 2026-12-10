@@ -22,6 +22,7 @@ from billing.refunds import issue_refund, retry_refund
 from classes.factories import RegistrationFactory
 from classes.models import Registration
 from membership.models import Member
+from tests.membership.factories import MembershipPlanFactory
 
 pytestmark = pytest.mark.django_db
 
@@ -298,6 +299,7 @@ def describe_two_refunds_of_one_signup():
     @pytest.mark.postgres_only
     @pytest.mark.django_db(transaction=True)
     def it_returns_the_credit_once():
+        MembershipPlanFactory()  # a transactional spec runs after a flush, which took the migrations' seeded plan
         member = _member("racer")
         registration = _paid(card=0, credit=4000, member=member)
         start = threading.Barrier(2)
