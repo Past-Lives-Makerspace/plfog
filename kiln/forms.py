@@ -299,6 +299,30 @@ class LoadKilnForm(ToastForm):
         },
     )
 
+    def clean(self) -> dict[str, Any]:
+        """Read each ticked tile's Going in number (#1595) into ``going_in``: ticket pk to pieces.
+
+        A tile of two or more pieces posts ``pieces-<pk>`` with the count it showed in
+        ``pieces-of-<pk>``; a one-piece tile posts neither and goes in whole. A number outside
+        1 to the count shown refuses the whole load. Whether it is still fewer than the
+        ticket's pieces (the maker may have lowered them since) is decided under the row lock
+        by :func:`kiln.services.load_kiln`.
+        """
+        cleaned = self.cleaned_data
+        going_in: dict[int, int] = {}
+        for pk in cleaned.get("tickets", []):  # absent when the ticked numbers were refused
+            raw = self.data.get(f"pieces-{pk}")
+            if raw is None:
+                continue
+            shown = str(self.data.get(f"pieces-of-{pk}", ""))
+            count = str(raw).strip()
+            if not (shown.isdigit() and count.isdigit() and 1 <= int(count) <= int(shown)):
+                most = shown if shown.isdigit() else "its pieces"
+                raise forms.ValidationError(f"Going in for ticket {pk} must be a number from 1 to {most}.")
+            going_in[pk] = int(count)
+        cleaned["going_in"] = going_in
+        return cleaned
+
 
 class DeleteTicketForm(ToastForm):
     """Delete ticket: the crew's note to the maker, required unless the ticket is the deleter's own.
