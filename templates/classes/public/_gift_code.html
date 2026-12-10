@@ -1,0 +1,24 @@
+{# #1490 part 4c: a gift code pays first. Apply and Remove code re-fetch the price summary only, so nothing typed in the form is redrawn. #}
+{% load classes_tags %}
+{% if form.gift_certificate %}
+<div class="pl-credit-line">
+  <span class="pl-credit-line__icon"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 12 20 22 4 22 4 12"/><rect x="2" y="7" width="20" height="5"/><line x1="12" y1="22" x2="12" y2="7"/><path d="M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7z"/><path d="M12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z"/></svg></span>
+  <span class="pl-credit-line__text"><b>{{ credit_quote.code_cents|cents_as_dollars }} gift code</b> will come off <span class="pl-credit-line__code">{{ form.gift_certificate.code }}</span><button type="button" class="pl-credit-line__remove" hx-get="{{ form.refresh_url }}" hx-include="[name=email],[name=discount_code],[name=use_credit]" hx-target="#reg-price-summary" hx-select="#reg-price-summary" hx-swap="outerHTML" hx-select-oob="{{ form.refresh_oob }}" hx-sync="{{ form.refresh_sync }}">Remove code</button></span>
+  <span class="pl-credit-line__amt">&minus;{{ credit_quote.code_cents|cents_as_dollars }}</span>
+</div>
+<input type="hidden" name="gift_code" form="reg-form" value="{{ form.gift_certificate.code }}">
+<input type="hidden" name="gift_shown_cents" form="reg-form" value="{{ credit_quote.code_cents }}">
+{% else %}
+{% if form.gift_code_error or request.GET.gift_open %}
+<div class="pl-credit-code-entry reg-field">
+  <label for="gift-code">Gift certificate code</label>
+  <div class="pl-credit-code-entry__row" hx-get="{{ form.refresh_url }}" hx-trigger="click from:find button, keydown[key=='Enter'] from:find input" hx-include="[name=email],[name=discount_code],[name=use_credit],#gift-code" hx-target="#reg-price-summary" hx-select="#reg-price-summary" hx-swap="outerHTML" hx-select-oob="{{ form.refresh_oob }}" hx-sync="{{ form.refresh_sync }}">
+    <input id="gift-code" name="gift_code" type="text" class="pl-credit-code" value="{{ form.gift_code.value|default:'' }}" autocomplete="off" aria-describedby="gift-code-hint"{% if not form.gift_code_error %} autofocus{% endif %}>
+    <button type="button" class="pl-btn pl-btn--secondary">Apply</button>
+  </div>
+  {% if form.gift_code_error %}<p class="pl-credit-code-entry__error" id="gift-code-hint" role="alert">{{ form.gift_code_error }}</p>{% else %}<p class="pl-credit-code-entry__hint" id="gift-code-hint">It is in the gift email. Capitals and dashes do not matter.</p>{% endif %}
+</div>
+{% else %}
+<div class="pl-credit-code-entry"><button type="button" class="pl-credit-code-entry__toggle" hx-get="{{ form.refresh_url }}" hx-vals='{"gift_open": "1"}' hx-include="[name=email],[name=discount_code],[name=use_credit]" hx-target="#reg-price-summary" hx-select="#reg-price-summary" hx-swap="outerHTML" hx-select-oob="{{ form.refresh_oob }}" hx-sync="{{ form.refresh_sync }}">Have a gift code?</button></div>
+{% endif %}
+{% endif %}
