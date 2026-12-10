@@ -184,7 +184,10 @@ def describe_sell_your_work():
                 " && document.querySelector('[data-sell-share-amount]').textContent === share",
                 arg=[shelf, share],
             )
-        assert (page.locator("[data-sell-shelf-price]").inner_text(), page.locator("[data-sell-share-amount]").inner_text()) == ("$29.15", "$22.40")
+        assert (
+            page.locator("[data-sell-shelf-price]").inner_text(),
+            page.locator("[data-sell-share-amount]").inner_text(),
+        ) == ("$29.15", "$22.40")
         text = take_home.inner_text()
         assert "which covers the card fee" in text and "Past Lives keeps 20% of your price" in text
         assert not any(word in text.lower() for word in ("about", "estimate", "less", "at least", "~"))

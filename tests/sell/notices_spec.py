@@ -106,7 +106,9 @@ def describe_the_share():
 
 
 def describe_a_sale():
-    def it_tells_each_artist_by_bell_email_and_push_with_the_exact_share(stripe, push, django_capture_on_commit_callbacks):
+    def it_tells_each_artist_by_bell_email_and_push_with_the_exact_share(
+        stripe, push, django_capture_on_commit_callbacks
+    ):
         wren, ada = _artists()
         piece = _piece(wren, ada, quantity=2)
         assert _sell(stripe, piece, "a", django_capture_on_commit_callbacks) is sales.Outcome.BOUGHT
