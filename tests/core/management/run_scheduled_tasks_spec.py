@@ -40,6 +40,20 @@ def _tasks_called(hour: int, side_effect=None, day: int = 1, minute: int = 0) ->
 
 
 def describe_run_scheduled_tasks():
+    def it_runs_nothing_while_a_deploy_has_migrations_unapplied(capsys):
+        # New code meeting the old schema fails every job that reads a new column (2026-12-09).
+        with (
+            patch(
+                "core.management.commands.run_scheduled_tasks.skip_for_unapplied_migrations",
+                return_value="Skipped: 1 migration(s) not applied yet (core.9999_new)",
+            ),
+            patch("core.management.commands.run_scheduled_tasks.call_command") as cc,
+        ):
+            call_command("run_scheduled_tasks")
+        assert not cc.called
+        assert not ScheduledTaskRun.objects.exists()
+        assert "core.9999_new" in capsys.readouterr().out
+
     def it_auto_completes_orientations_every_tick():
         called = _tasks_called(hour=9)
         assert "auto_complete_orientations" in called

@@ -13,6 +13,7 @@ from __future__ import annotations
 import datetime
 import html
 import io
+import math
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -24,12 +25,17 @@ from PIL import Image, ImageOps
 from typing import TYPE_CHECKING, Any, cast
 
 from social import schedule
+from social.render.newsletter import MEASURE as NEWSLETTER_PHOTO_PX
 from social.render.slides import ClassSlides
 
 if TYPE_CHECKING:
     from classes.models import ClassOffering, ClassRecord
     from social.models import Submission
 
+#: A class photo is never kept larger than this on its shorter side, the biggest any picture shows it (the
+#: newsletter's). A month's newsletter and catalog hold every class's photo at once, and banners of up to
+#: 2400px ran the daily refresh out of its 512 MiB (2026-12-10).
+PHOTO_SHORT_SIDE = NEWSLETTER_PHOTO_PX
 #: Characters of description that still sit at a readable size on the note; past this, whole sentences are kept.
 NOTE_LIMIT = 420
 #: Instagram's caption limit (social/instagram_limits.py checks the same number).
@@ -262,16 +268,26 @@ class ClassPost:
         return self.runs[-1].days[0]
 
     def photo(self) -> Image.Image:
-        """The photo as it displays, cut to the class's best square when one is set and still fits."""
+        """The photo as it displays, cut to the class's best square when one is set and still fits, its
+        shorter side no longer than ``PHOTO_SHORT_SIDE``."""
         with self.photo_field.open("rb") as handle:  # type: ignore[attr-defined]
             photo = Image.open(io.BytesIO(handle.read()))
+            full_width, full_height = photo.size
+            # A JPEG decodes straight to a fraction of its size, never so small that the part shown (the
+            # square, else the whole photo) falls under the bound.
+            shown_side = self.square[2] if self.square is not None else min(photo.size)
+            keep = min(1.0, PHOTO_SHORT_SIDE / shown_side)
+            photo.draft("RGB", (math.ceil(photo.width * keep), math.ceil(photo.height * keep)))
             photo.load()
+        # The tighter ratio, floored: a square that fit the full photo still fits the reduced one.
+        decoded = min(photo.width / full_width, photo.height / full_height)
         shown: Image.Image = ImageOps.exif_transpose(photo)
         if self.square is not None:
-            x, y, side = self.square
+            # The square is in the photo's own pixels; a reduced decode scales it down with the photo.
+            x, y, side = (math.floor(n * decoded) for n in self.square)
             if x + side <= shown.width and y + side <= shown.height:
-                return shown.crop((x, y, x + side, y + side))
-        return shown
+                shown = shown.crop((x, y, x + side, y + side))
+        return _bounded(shown)
 
     def slides(self) -> ClassSlides:
         photo = self.photo()
@@ -295,6 +311,15 @@ class ClassPost:
         if self.post_on is not None:
             return schedule.repeat_plan(self.post_on, self.last_starts_on, self.registration_closes_at)
         return schedule.single_class_plan(self.first_starts_on, self.last_starts_on, self.registration_closes_at)
+
+
+def _bounded(photo: Image.Image) -> Image.Image:
+    """``photo`` scaled down so its shorter side is ``PHOTO_SHORT_SIDE``; a smaller one as it is."""
+    scale = PHOTO_SHORT_SIDE / min(photo.width, photo.height)
+    if scale >= 1:
+        return photo
+    size = (max(1, round(photo.width * scale)), max(1, round(photo.height * scale)))
+    return photo.resize(size, Image.Resampling.LANCZOS)
 
 
 def _focus(position: str) -> tuple[float, float]:
