@@ -1,0 +1,7 @@
+bump = "minor"
+date = "2026-12-10"
+title = "Visitors who miss their tour get a friendly nudge"
+changes = [
+  "A day after a tour, anyone marked No show gets a Sorry we missed you email inviting them to book another time.",
+  "It goes out once per visitor, and switching them back to Attended before then stops it.",
+]
