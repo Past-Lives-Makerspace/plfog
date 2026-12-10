@@ -403,3 +403,8 @@
         width: 100%;
     }
 }
+
+/* The Sell Your Work walkthrough button under the page header (#1579). */
+.pl-sell-walkthrough {
+    margin-bottom: 1rem;
+}
