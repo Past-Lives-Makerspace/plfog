@@ -1109,14 +1109,14 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
     },
     "sell.details": {
         "title": "Title and description",
-        "short_text": "Name the piece and tell shoppers about it. They read this after they scan its label.",
+        "short_text": "Name the piece and describe it for shoppers. They read this after they scan its label.",
         "article_slug": None,
         "anchor": None,
         "page": _selling("sell:new", "title", "description", "name the piece"),
     },
     "sell.price": {
         "title": "Price and what you get",
-        "short_text": "Set your price. The lowest price is $1. The line under it shows what you get from each sale.",
+        "short_text": "Set your price before card fees. The lowest price is $1. The line under it shows the shelf price shoppers pay and your share.",
         "article_slug": None,
         "anchor": None,
         "page": _selling("sell:new", "price", "take home", "fees", "what you get"),

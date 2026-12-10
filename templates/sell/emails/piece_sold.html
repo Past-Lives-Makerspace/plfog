@@ -3,11 +3,11 @@
 <p style="margin: 0 0 20px;">A Shopper bought <strong style="color: #092E4C;">{{ piece.title }}</strong> for {{ price }} on {{ sold_on|date:"l, F j" }}.</p>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin: 0 0 22px; border: 1px solid #e3e7ec; border-radius: 10px;">
   <tr><td style="padding: 12px 16px; font-size: 14px; line-height: 1.7;">
-    <strong style="color: #092E4C;">Your share: about {{ estimate.share }}</strong> <span style="color: #5B6B77;">(estimate)</span><br>
-    <strong style="color: #092E4C;">Paid {{ estimate.paid_when }}</strong> <span style="color: #5B6B77;">(estimate)</span>
+    <strong style="color: #092E4C;">Your share: {{ share.share }}</strong><br>
+    <strong style="color: #092E4C;">Paid {{ share.paid_when }}</strong>
   </td></tr>
 </table>
 <p style="margin: 0 0 24px; text-align: center;"><a href="{{ sell_url }}" style="display: inline-block; padding: 13px 26px; border-radius: 8px; background: #EEB44B; color: #092E4C; font-weight: 700; text-decoration: none;">Open Sell Your Work</a></p>
-<p style="margin: 0 0 10px; font-size: 14px; color: #5B6B77;">Both are estimates. Your share is the price, less Stripe's card fee of about {{ estimate.fee }}, less Past Lives' {{ estimate.past_lives_percent }}%{% if co_artists %}, times your {{ estimate.share_percent }}% of what the artists get{% endif %}. Stripe's exact fee is known only after the sale.</p>
-{% if not estimate.through_stripe %}<p style="margin: 0; font-size: 14px; color: #5B6B77;">Payouts aren't set up for you, so Past Lives pays your share by hand at the end of the month.</p>
+<p style="margin: 0 0 10px; font-size: 14px; color: #5B6B77;">The {{ price }} shelf price covers the card fee, so the sale counts at your price of {{ share.artist_price }}. Past Lives keeps {{ share.past_lives_percent }}% of that{% if co_artists %}, and your {{ share.share_percent }}% is of what the artists get{% endif %}.</p>
+{% if not share.through_stripe %}<p style="margin: 0; font-size: 14px; color: #5B6B77;">Payouts aren't set up for you, so Past Lives pays your share by hand at the end of the month.</p>
 {% endif %}{% endblock %}

@@ -1,9 +1,9 @@
 """#1484 part 7: each artist sees their sales and payout status on Sell Your Work, and New Piece shows the take-home.
 
-A sale shows under its piece with the viewer's own share: estimated, "Waiting on Stripe's fee", until
-the fee sync reads the fee, then the Payouts tab's own status. New Piece and Edit carry what the page
-needs to show about what the artist gets from a sale before saving: Stripe's standard card rate, the
-Billing Settings Past Lives percent and the viewer's share.
+A sale shows under its piece with the viewer's own exact share (#1586: the fixed card fee, never
+waiting on Stripe's) and the Payouts tab's own status. New Piece and Edit carry what the page needs to
+show the shelf price and the viewer's exact share before saving: the card rate, the Billing Settings
+Past Lives percent, the creator and every artist's share.
 """
 
 from __future__ import annotations
@@ -49,8 +49,8 @@ def _fee(sale: Sale) -> None:
     )
 
 
-def _estimate(html: str) -> dict[str, object]:
-    found = re.search(r'<script id="sell-estimate" type="application/json">(.*?)</script>', html)
+def _take_home(html: str) -> dict[str, object]:
+    found = re.search(r'<script id="sell-take-home" type="application/json">(.*?)</script>', html)
     assert found is not None
     return json.loads(found.group(1))
 
@@ -60,7 +60,7 @@ def describe_sales_on_sell_your_work():
         creator, partner = SellerFactory(), SellerFactory()
         piece = PieceFactory(created_by=creator, title="Marbled Ember Bowl")
         piece.set_artists([partner], [60, 40])
-        waiting = _sale(piece, pi="pi_list_waiting", days_ago=1)
+        newest = _sale(piece, pi="pi_list_newest", days_ago=1)
         paid = _sale(piece, pi="pi_list_paid", days_ago=5)
         _fee(paid)
         Payout.objects.create(
@@ -72,10 +72,11 @@ def describe_sales_on_sell_your_work():
         )
         html = signed_in(partner).get(LIST).content.decode()
         sales = html.split(f'data-sell-sales="{piece.pk}"')[1].split("</ul>")[0]
-        # Newest first: an estimate while the fee is unread, then the Payouts tab's own words.
-        assert sales.index("Waiting on Stripe&#x27;s fee") < sales.index("Paid at month end")
-        assert "Your share about $8.60" in sales and "Your share $8.60" in sales
-        assert f"Sold {timezone.localtime(waiting.sold_at):%b} {timezone.localtime(waiting.sold_at).day}" in sales
+        # Newest first, each with the exact share whether or not Stripe's fee is read yet.
+        assert sales.count("Your share: $8.60") == 2
+        assert "Waiting on" not in sales and "about" not in sales
+        newest_on = timezone.localtime(newest.sold_at)
+        assert sales.index(f"Sold {newest_on:%b} {newest_on.day}") < sales.index("Paid at month end")
         assert "for $28.00" in sales
 
     def it_shows_no_sales_under_a_piece_that_has_none(piece_sales_on):
@@ -87,10 +88,9 @@ def describe_sales_on_sell_your_work():
         creator, partner = SellerFactory(), SellerFactory()
         piece = PieceFactory(created_by=creator)
         piece.set_artists([partner], [70, 30])
-        sale = _sale(piece, pi="pi_list_split")
-        _fee(sale)
+        _sale(piece, pi="pi_list_split")  # Stripe's fee never read
         [mine] = artist_sales(partner)[piece.pk]
-        assert (mine.share_cents, mine.estimated) == (645, False)
+        assert mine.share_cents == 645  # 30% of the artists' $21.51, rounded down
         assert artist_sales(SellerFactory())[piece.pk] == []
 
     def it_costs_the_same_queries_for_one_sale_or_many(piece_sales_on):
@@ -110,17 +110,18 @@ def describe_sales_on_sell_your_work():
         assert len(many) == len(one)
 
 
-def describe_the_take_home_estimate():
+def describe_the_take_home_line():
     def it_gives_new_piece_the_card_rate_the_past_lives_percent_and_the_creators_whole_share(piece_sales_on):
         BillingSettings.objects.filter(pk=1).update(piece_artist_percent=85, piece_pl_percent=15)
         member = SellerFactory()
         html = signed_in(member).get(NEW).content.decode()
         assert 'data-guidance-target="sell.take-home"' in html
-        assert "Enter a price to see about what you'd get from each sale." in html
-        assert _estimate(html) == {
+        assert "Enter your price to see the shelf price and your share." in html
+        assert _take_home(html) == {
             "member": member.pk,
-            "share": 100,
-            "fee_percent": 2.9,
+            "creator": member.pk,
+            "shares": {str(member.pk): 100},
+            "fee_permille": 29,
             "fee_fixed_cents": 30,
             "pl_percent": 15,
         }
@@ -130,9 +131,11 @@ def describe_the_take_home_estimate():
         piece = PieceFactory(created_by=creator)
         piece.set_artists([partner], [75, 25])
         html = signed_in(partner).get(reverse("sell:edit", kwargs={"pk": piece.pk})).content.decode()
-        assert _estimate(html)["share"] == 25
+        take_home = _take_home(html)
+        assert (take_home["member"], take_home["creator"]) == (partner.pk, creator.pk)
+        assert take_home["shares"] == {str(creator.pk): 75, str(partner.pk): 25}
 
     def it_reads_a_share_typed_as_something_else_as_none():
         member = SellerFactory()
         form = PieceForm(QueryDict(f"share_{member.pk}=lots"), artist=member)
-        assert form.estimate()["share"] == 0
+        assert form.take_home()["shares"] == {member.pk: 0}

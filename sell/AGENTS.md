@@ -19,8 +19,8 @@ it. The issue (#1484) is the full design; it ships in seven parts. Words: **Piec
 - **Sidebar:** the Sell Your Work entry (`hub.context_processors._sell_nav`, lazy, and
   `hub/partials/_sidebar_sell_link.html`) follows the same rule, so it is gone for everyone while the
   switch is off. Search lists `sell.your-work` through the `piece-sales` gate in `core.search.GATES`.
-- **Models:** `Piece` (`uuid` is the permanent random id for the future `/p/<uuid>/`; price at least $1 by
-  validator and `CheckConstraint`; `quantity`; `is_hidden`), `PieceArtist` (one row per artist, the creator's
+- **Models:** `Piece` (`uuid` is the permanent random id for the future `/p/<uuid>/`; `price` is the shelf
+  price, at least $1 by validator and `CheckConstraint`, set from the artist's price (#1586, below); `quantity`; `is_hidden`), `PieceArtist` (one row per artist, the creator's
   first, with `share_percent`: a whole percent of the artists' portion of a sale, 1 to 100 by check
   constraint, one row per member per piece; a piece's rows total 100 by `Piece.check_shares`, run from the
   form and `Piece.clean`) and `PiecePhoto` (`sort_order` 0 is the cover; HEIC and large photos are
@@ -100,37 +100,34 @@ it. The issue (#1484) is the full design; it ships in seven parts. Words: **Piec
   category Sell Your Work, push channel General) with `templates/sell/emails/piece_sold.{txt,html}` in the
   notification shell. An artist with no account gets nothing. The Billing Administrators get
   `sell.piece_sold_admin` on the bell only, linking the piece's page.
-- **Estimates** (`sell.sales`): `estimated_fee_cents` is Stripe's standard card rate (2.9% plus 30 cents);
-  `estimated_share_cents` is the price less that fee, less `past_lives_percent()`, times the artist's frozen
-  `SaleArtist` share, to the cent. `past_lives_percent()` is the Billing Settings value (part 6); nothing
-  else hard codes the percent. The pay date is the sale plus `billing.payouts.PAYOUT_DELAY`,
-  "about" that day when payouts are on and the artist's payouts account is active, otherwise "by hand at the
-  end of" that month. The notice marks both as estimates.
+- **The share** (`notices.share_of`): the artist's part of `Sale.split()`, the same number the payout sends,
+  shown as "Your share: $X". The pay date is the sale plus `billing.payouts.PAYOUT_DELAY`, that day when
+  payouts are on and the artist's payouts account is active, otherwise "by hand at the end of" that month.
+  No Sell Your Work copy says "about", "at least", "estimate" or "~" (#1586, Felix 2026-12-10).
 
 ## Part 6: the money split and artist payouts
 
 - **The pair:** `BillingSettings.piece_artist_percent` / `piece_pl_percent` (whole percents, 80 / 20, summing to 100), the Piece
   Sale Splits on the Billing Settings tab's Reconciliation Splits card (`ReconciliationSettingsForm`).
   `Sale.record` freezes the Past Lives percent on `Sale.past_lives_percent`, so a later change moves no sale
-  already made. `sales.past_lives_percent()` is the Billing Settings value, the one the next sale freezes (part 5's
-  estimates read it); a sale's own split reads its frozen `past_lives_percent`.
-- **Fee first** (`Sale.split(fee_cents)`, `split_net`): the net is the price less the fee Stripe actually charged
-  (the sale's `StripeFeeRecord.fee_cents`). Past Lives takes its percent of the net, rounded half up; the artists
-  split the rest by the frozen `SaleArtist` shares, every artist but the first rounded down and the first listed
-  taking what is left, so the lines always sum to the net. A refund made in Stripe changes nothing here (all sales
-  are final; the fee read once stays).
-- **Pending until the fee is read:** `Sale.objects.fee_recorded()` / `fee_pending()`. Piece sales are in
-  `stripe_fees.paid_sources()` (`"piece"`), so the daily fee sync reads them. A pending sale is no
-  `billing.payouts.Earning`: nothing is recorded, sent or frozen by a snapshot for it, and Reconciliation's
-  `line_payouts` gives each artist share `LineState.FEE_PENDING`, which counts in Not yet due.
+  already made. `sales.past_lives_percent()` is the Billing Settings value, the one the next sale freezes (New
+  Piece's line reads it); a sale's own split reads its frozen `past_lives_percent`.
+- **The fixed card fee** (#1586, `sales.card_fee_cents`): every sale is split as if Stripe took exactly 2.9%
+  (rounded half up) plus 30 cents. `Sale.split()` takes that fee from the price, Past Lives its frozen percent
+  of the rest, rounded half up, and the artists split what is left by the frozen `SaleArtist` shares, every
+  artist but the first rounded down and the first listed taking the odd cents. When Stripe charges more (a
+  foreign card), Past Lives' cut covers it; the artists never see a different number.
+- **Shelf price** (`sales.shelf_price_cents`, `Piece.set_artist_price`): the artist enters their price before
+  the card fee (`PieceForm.price`, not a model field); the shelf price is the lowest price that leaves exactly
+  that once the fee is taken, so `Sale.split()` starts from the artist's price to the cent. Edit shows
+  `Piece.artist_price_cents` and moves the shelf price only when that number changes, so a piece listed before
+  #1586 keeps its printed label; the $1 minimum is on the artist's price and checked only when it changes.
+- **No fee wait:** a sale is a `billing.payouts.Earning` from the moment it sells. `Sale.fee_wait_alerted_at`
+  and `billing.notifications.alert_piece_fee_waiting` (a no-op) stay one release for the deploy, then go.
 - **Payouts:** each artist's part is a `billing.Payout` with `sale` set (one row per artist, `payout_sale_payee_once`),
-  through the same `run_payouts` as every other share: due 48 hours after payment (never moves), recorded and sent
-  only once the fee is read, so a due share waiting on its fee goes on the first run after. An artist without
+  through the same `run_payouts` as every other share: due 48 hours after payment (never moves). An artist without
   payouts set up is Owed at month end and gets the Set up payouts invite. Any sale's artists get the Payouts tab
-  (`has_earning`); the share shows on it once the fee is read.
-- **7 day alert:** `payouts.alert_fee_waits` (every payouts run, payouts on or off) stamps
-  `Sale.fee_wait_alerted_at` and queues `billing.notifications.alert_piece_fee_waiting` (durable queue,
-  `automation.failed` to the Webmasters) once per sale still waiting a week after payment.
+  (`has_earning`).
 - Payments, Reconciliation and the artist's own view are part 7's (below). `line_payouts`, `mark_paid_by_hand`
   and `undo_paid_by_hand` take source kind `"piece"` (`Payout.sale`), and a failed piece transfer reads "<title>
   sale" under Payouts Needing Attention.
@@ -138,11 +135,10 @@ it. The issue (#1484) is the full design; it ships in seven parts. Words: **Piec
 ## Part 7: Payments, Reconciliation, the artist's sales and the take-home
 
 - **Reconciliation** (`billing.reconciliation._piece_line`): one Piece line per sale, payer "Shopper". Gross is the
-  price, Net the split net (price less Stripe's fee), and the shares are Past Lives' frozen percent and each
-  artist's part (`Sale.split`) under the Artists producer group (`RecipientKind.ARTIST`), so they sum to Net and
-  to the grand total. The note spells the split out. Until the fee is read the split is pending: the shares use
-  the fee estimated at the standard card rate, the note says so, and each artist share is `FEE_PENDING` (Not yet
-  due). Earlier sales falling due in the dates join Paid Earlier. Mark paid and Undo take `piece`; a piece line
+  price, Net the price less the fee Stripe charged once the fee sync reads it (the fixed fee until then), each
+  artist's part is `Sale.split`'s under the Artists producer group (`RecipientKind.ARTIST`), and Past Lives gets
+  Net less the artists' parts, so the lines sum to Net and Past Lives covers any fee above the fixed one. The note
+  spells it out, with what Past Lives covered when Stripe charged a different fee. Earlier sales falling due in the dates join Paid Earlier. Mark paid and Undo take `piece`; a piece line
   has no Adjust or omit.
 - **Payments** (`payments_panel._piece_rows`): one Piece sale row per sale, Paid, no refund action, "All sales are
   final" in its action cell, the item linking the public page; the Piece sales chip shows to unscoped viewers.
@@ -150,9 +146,10 @@ it. The issue (#1484) is the full design; it ships in seven parts. Words: **Piec
   sees every sale and the Artists rows on Reports too (`PaymentsScope.piece_sales`), which opens Reports to one
   who runs nothing once any piece has sold. Guild leads, staff and instructors see none.
 - **Sell Your Work** lists each sale under its piece (`billing.payouts.artist_sales`): date, price, the viewer's
-  share and its payout status, the Payouts tab's own words; "Waiting on Stripe's fee" with an estimate before.
-- **Take-home** on New Piece and Edit (`PieceForm.estimate`, live under Price): the price less Stripe's card fee
-  at the standard rate, less the Billing Settings Past Lives percent, times the viewer's share.
+  exact share and its payout status, the Payouts tab's own words.
+- **Take-home** on New Piece and Edit (`PieceForm.take_home`, live under Price): the shelf price shoppers pay and
+  the viewer's exact share, worked out in the page with the same whole cent rules as `sales.shelf_price_cents`
+  and `split_net` (the creator takes the odd cents) at the Billing Settings Past Lives percent.
 - **Set up payouts invite** reads "after a piece sells" for a sale's share (`notifications._invite_timing`).
 
 ## Traps

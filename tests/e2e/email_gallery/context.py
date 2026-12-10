@@ -1481,7 +1481,7 @@ def piece_sold_context(data: SampleData) -> dict[str, Any]:
     sale = Sale.objects.create(piece=piece, price=Decimal("28.00"), stripe_payment_intent_id="pi_gallery_piece_sold")
     row = SaleArtist.objects.create(sale=sale, member=data.member, share_percent=60)
     SaleArtist.objects.create(sale=sale, member=co_artist, share_percent=40)
-    return {"subject": notices.subject(sale), "template_context": notices.email_context(row, notices.estimate(row))}
+    return {"subject": notices.subject(sale), "template_context": notices.email_context(row, notices.share_of(row))}
 
 
 def piece_receipt_context(data: SampleData) -> dict[str, Any]:

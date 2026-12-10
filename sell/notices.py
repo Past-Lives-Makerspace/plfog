@@ -3,8 +3,8 @@
 :meth:`sell.models.Sale.record` enqueues :func:`notify_sold` once the sale commits, so only money
 taken is ever announced: a released hold (the last copy went to someone else) records no sale and
 tells nobody. Each artist gets ``sell.piece_sold`` by bell, email and push: the piece, the price,
-and about what their share is and when it is paid. Both are estimates, because Stripe's fee is
-known only after the sale (:func:`sell.sales.estimated_share_cents`). The Billing Administrators
+their share and the day it is paid, both exact: the share is the sale's own split with the fixed card
+fee (:meth:`sell.models.Sale.split`, #1586), the same number the payout sends. The Billing Administrators
 get ``sell.piece_sold_admin`` on the bell. The Shopper gets ``sell.piece_receipt`` by email at the
 address they gave Stripe Checkout (#1584): the piece, the price, its artists and a thank you.
 """
@@ -31,12 +31,12 @@ def _dollars(cents: int) -> str:
 
 
 @dataclass(frozen=True)
-class Estimate:
-    """About what one artist gets from a sale, and when: what the notice tells them."""
+class Share:
+    """What one artist gets from a sale, and when: what the notice tells them."""
 
     share_cents: int
     share_percent: int
-    fee_cents: int
+    artist_price_cents: int
     past_lives_percent: int
     due_at: datetime
     through_stripe: bool
@@ -46,36 +46,36 @@ class Estimate:
         return _dollars(self.share_cents)
 
     @property
-    def fee(self) -> str:
-        return _dollars(self.fee_cents)
+    def artist_price(self) -> str:
+        """The sale's price before the card fee, the price the artist set."""
+        return _dollars(self.artist_price_cents)
 
     @property
     def paid_when(self) -> str:
-        """When the share is paid, in words: about the day it falls due, or month end when paid by hand."""
+        """When the share is paid, in words: the day it falls due, or month end when paid by hand."""
         due = timezone.localtime(self.due_at)
         if self.through_stripe:
-            return f"about {due:%A, %B} {due.day}"
+            return f"{due:%A, %B} {due.day}"
         return f"by hand at the end of {due:%B}"
 
 
-def estimate(row: SaleArtist) -> Estimate:
-    """About what ``row``'s artist gets from their sale, and when.
+def share_of(row: SaleArtist) -> Share:
+    """What ``row``'s artist gets from their sale, and when: their part of :meth:`Sale.split`.
 
     The share falls due 48 hours after payment (``billing.payouts.PAYOUT_DELAY``). It goes through
     Stripe when payouts are on and the artist's payouts account is active; otherwise Past Lives
-    pays it by hand at month end.
+    pays it by hand at month end. Reads the sale's ``artist_shares``, so prefetch them.
     """
     from billing.models import PayoutAccount
     from billing.payouts import PAYOUT_DELAY, payouts_on
-    from sell.sales import estimated_fee_cents, estimated_share_cents, past_lives_percent
 
-    price_cents = int(row.sale.price * 100)
+    split = row.sale.split()
     account = PayoutAccount.for_member(row.member)
-    return Estimate(
-        share_cents=estimated_share_cents(price_cents, row.share_percent),
+    return Share(
+        share_cents=next(cents for artist, cents in split.artists if artist.member_id == row.member_id),
         share_percent=row.share_percent,
-        fee_cents=estimated_fee_cents(price_cents),
-        past_lives_percent=past_lives_percent(),
+        artist_price_cents=split.net_cents,
+        past_lives_percent=row.sale.past_lives_percent,
         due_at=row.sale.sold_at + PAYOUT_DELAY,
         through_stripe=payouts_on() and account is not None and account.status == PayoutAccount.Status.ACTIVE,
     )
@@ -90,14 +90,14 @@ def sell_your_work_path() -> str:
     return reverse("sell:pieces")
 
 
-def email_context(row: SaleArtist, guess: Estimate) -> dict[str, Any]:
+def email_context(row: SaleArtist, share: Share) -> dict[str, Any]:
     """What ``sell/emails/piece_sold.{txt,html}`` reads."""
     return {
         "headline": "Your piece sold",
         "piece": row.sale.piece,
         "price": f"${row.sale.price:,.2f}",
         "sold_on": timezone.localtime(row.sale.sold_at),
-        "estimate": guess,
+        "share": share,
         "co_artists": len(row.sale.artist_shares.all()) > 1,
         "sell_url": f"{settings.MEMBER_BASE_URL.rstrip('/')}{sell_your_work_path()}",
     }
@@ -142,7 +142,7 @@ def notify_sold(sale_id: int) -> None:
     price = f"${sale.price:,.2f}"
     period = f"sale:{sale.pk}:sold"
     for row in sale.artist_shares.all():
-        guess = estimate(row)
+        share = share_of(row)
         emit_with_email_shell(
             SELL_PIECE_SOLD,
             target=sale,
@@ -150,12 +150,9 @@ def notify_sold(sale_id: int) -> None:
             subject=subject(sale),
             text_template="sell/emails/piece_sold.txt",
             html_template="sell/emails/piece_sold.html",
-            template_context=email_context(row, guess),
+            template_context=email_context(row, share),
             in_app_title=subject(sale),
-            in_app_body=(
-                f"It sold for {price}. Your share is about {guess.share}, paid {guess.paid_when}. "
-                "Both are estimates until Stripe's fee is known."
-            ),
+            in_app_body=f"It sold for {price}. Your share: {share.share}, paid {share.paid_when}.",
             url=sell_your_work_path(),
             period=period,
             log_activity=False,

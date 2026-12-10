@@ -154,14 +154,14 @@ def describe_new_piece():
         data["gallery_images"] = [photo()]
         response = signed_in(SellerFactory()).post(NEW, data)
         assert response.status_code == 200
-        assert "The price must be at least $1." in response.content.decode()
+        assert "The lowest price is $1." in response.content.decode()
         assert not Piece.objects.exists()
 
     def it_refuses_a_piece_with_no_photo(piece_sales_on):
         response = signed_in(SellerFactory()).post(NEW, _fields())
         assert response.status_code == 200
         assert "data-sell-photo-errors" in response.content.decode()
-        assert "Add at least one photo." in response.content.decode()
+        assert "Add one or more photos." in response.content.decode()
         assert not Piece.objects.exists()
 
     def it_never_offers_the_member_themself_as_a_co_artist(piece_sales_on):

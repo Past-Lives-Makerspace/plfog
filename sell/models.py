@@ -5,14 +5,13 @@ from __future__ import annotations
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import TYPE_CHECKING, Any
 
 from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models, transaction
-from django.db.models import Exists, OuterRef, Q, Subquery
+from django.db.models import OuterRef, Q, Subquery
 from django.utils import timezone
 
 from core.images import image_upload_refusal, normalize_field_if_uploaded
@@ -26,8 +25,11 @@ if TYPE_CHECKING:
     from core.models import ActivityLine, SiteActivity
     from membership.models import Member
 
-#: The lowest price a piece may carry.
+#: The lowest price an artist may ask (#1586: before the card fee), so the lowest shelf price too.
 MIN_PRICE = Decimal("1.00")
+
+#: What New Piece and Edit say when the price is under :data:`MIN_PRICE`.
+MIN_PRICE_MESSAGE = "The lowest price is $1."
 
 #: The most photos one piece may carry, the gallery cap the class and event galleries use.
 MAX_PHOTOS = 10
@@ -109,8 +111,11 @@ class Piece(models.Model):
     price = models.DecimalField(
         max_digits=8,
         decimal_places=2,
-        validators=[MinValueValidator(MIN_PRICE, message="The price must be at least $1.")],
-        help_text="What one costs, in dollars. At least $1.",
+        validators=[MinValueValidator(MIN_PRICE, message=MIN_PRICE_MESSAGE)],
+        help_text=(
+            "The shelf price a Shopper pays, in dollars: the artist's price raised to cover the card fee "
+            "(sell.sales.shelf_price_cents). The lowest is $1."
+        ),
     )
     quantity = models.PositiveIntegerField(default=1, help_text="How many are left on the shelf. 0 is sold out.")
     thank_you_line = models.CharField(
@@ -161,8 +166,25 @@ class Piece(models.Model):
 
     @property
     def price_cents(self) -> int:
-        """The price in whole cents, what a Shopper's card is held for."""
+        """The shelf price in whole cents, what a Shopper's card is held for."""
         return int(self.price * 100)
+
+    @property
+    def artist_price_cents(self) -> int:
+        """What the piece sells for before the card fee (#1586): the price the artist entered."""
+        from sell.sales import artist_price_cents
+
+        return artist_price_cents(self.price_cents)
+
+    def set_artist_price(self, artist_price: Decimal) -> None:
+        """Set the shelf price from the artist's price, unsaved; an unchanged artist's price keeps the shelf
+        price as it is, so a piece listed before #1586 keeps the price on its printed label."""
+        from sell.sales import shelf_price_cents
+
+        cents = int(artist_price * 100)
+        if self.price is not None and cents == self.artist_price_cents:
+            return
+        self.price = Decimal(shelf_price_cents(cents)) / 100
 
     def open_for_checkout(self) -> bool:
         """Whether a Shopper may buy it now (#1484, part 4): the Piece sales switch is on, it is not
@@ -278,7 +300,7 @@ class Piece(models.Model):
                 or not an image.
         """
         if not files:
-            raise ValidationError("Add at least one photo.")
+            raise ValidationError("Add one or more photos.")
         if len(files) > MAX_PHOTOS:
             raise ValidationError(f"A piece can have at most {MAX_PHOTOS} photos.")
         for file in files:
@@ -379,14 +401,11 @@ class PiecePhoto(models.Model):
 #: database fills in for a sale the previous release records during the deploy (#1484, part 6).
 DEFAULT_PAST_LIVES_PERCENT = 20
 
-#: How long a sale's share may wait on Stripe's fee before the Webmasters hear of it (#1484, part 6).
-FEE_WAIT_ALERT_AFTER = timedelta(days=7)
-
 _HUNDRED = Decimal("100")
 
 
 def split_net(net_cents: int, past_lives_percent: int, shares: Sequence[int]) -> tuple[int, list[int]]:
-    """Split a sale's net (price less Stripe's fee) between Past Lives and the artists, in whole cents.
+    """Split a sale's net (price less the card fee) between Past Lives and the artists, in whole cents.
 
     Past Lives takes ``past_lives_percent`` (whole percent) of ``net_cents``, rounded half up; the artists get the
     rest, split by ``shares`` (whole percents totalling 100, first listed first). Every artist but
@@ -411,7 +430,7 @@ def split_net(net_cents: int, past_lives_percent: int, shares: Sequence[int]) ->
 
 @dataclass(frozen=True)
 class SaleSplit:
-    """Where one sale's money goes once Stripe's fee is known (#1484, part 6).
+    """Where one sale's money goes (#1484, part 6), split with the fixed card fee (#1586).
 
     ``artists`` holds ``(SaleArtist, cents)`` in the order the artists are listed. The artists'
     cents plus ``past_lives_cents`` equal ``net_cents``, the price less ``fee_cents``.
@@ -429,43 +448,16 @@ class SaleSplit:
         return self.net_cents - self.past_lives_cents
 
 
-def _fee_read() -> Exists:
-    """A sale's Stripe fee is known: the fee sync has read its charge (``StripeFeeRecord.fee_cents``).
-
-    A fee once read stays known: a refund made in Stripe sends the record back to pending to read
-    the refund, but keeps the charge's fee, and a piece sale's split never reads refunds.
-    """
-    from billing.models import StripeFeeRecord
-
-    return Exists(
-        StripeFeeRecord.objects.filter(
-            stripe_payment_intent_id=OuterRef("stripe_payment_intent_id"), fee_cents__isnull=False
-        )
-    )
-
-
 class SaleQuerySet(models.QuerySet["Sale"]):
     def with_fee(self) -> SaleQuerySet:
-        """Each sale annotated ``stripe_fee_cents``: the fee Stripe charged on its card payment, or None
-        until the fee sync has read it (#1484, part 6)."""
+        """Each sale annotated ``stripe_fee_cents``: the fee Stripe really charged on its card payment, or None
+        until the fee sync has read it. Only Reconciliation reads it, for what Past Lives covers (#1586)."""
         from billing.models import StripeFeeRecord
 
         fee = StripeFeeRecord.objects.filter(
             stripe_payment_intent_id=OuterRef("stripe_payment_intent_id"), fee_cents__isnull=False
         ).values("fee_cents")[:1]
         return self.annotate(stripe_fee_cents=Subquery(fee))
-
-    def fee_recorded(self) -> SaleQuerySet:
-        """The sales whose fee is known, annotated with it, so their split and their artists' payouts can be made."""
-        return self.filter(_fee_read()).with_fee()
-
-    def fee_pending(self) -> SaleQuerySet:
-        """The sales still waiting on Stripe's fee: their split is pending and no payout is made."""
-        return self.exclude(_fee_read())
-
-    def fee_wait_to_alert(self, now: datetime) -> SaleQuerySet:
-        """Sales still waiting on their fee :data:`FEE_WAIT_ALERT_AFTER` after payment, not yet alerted."""
-        return self.fee_pending().filter(sold_at__lte=now - FEE_WAIT_ALERT_AFTER, fee_wait_alerted_at__isnull=True)
 
 
 class Sale(models.Model):
@@ -477,10 +469,11 @@ class Sale(models.Model):
     artist's share at the moment of the sale (:class:`SaleArtist`), so editing the piece or the
     Billing Settings afterwards never moves money already taken.
 
-    The money is split once Stripe's fee is known (:meth:`split`): Past Lives takes its percent of
-    the price less the fee, the artists the rest, so a sale never costs Past Lives the fee. Each
-    artist's part is a ``billing.Payout`` (``Payout.sale``), made by the payouts run once the fee is
-    recorded and 48 hours have passed.
+    The money is split at the sale (:meth:`split`) with the fixed card fee, 2.9% plus 30 cents (#1586):
+    Past Lives takes its percent of the price less that fee, the artists the rest, so an artist's share is
+    known to the cent before Stripe reports its fee. When Stripe takes more, Past Lives' cut covers it.
+    Each artist's part is a ``billing.Payout`` (``Payout.sale``), made by the payouts run 48 hours after
+    the sale.
     """
 
     piece = models.ForeignKey(
@@ -504,14 +497,17 @@ class Sale(models.Model):
         db_default=DEFAULT_PAST_LIVES_PERCENT,
         validators=[MaxValueValidator(100)],
         help_text=(
-            "The whole percent of the sale's net (the price less Stripe's fee) Past Lives keeps, copied from Billing "
+            "The whole percent of the sale's net (the price less the card fee) Past Lives keeps, copied from Billing "
             "Settings when it sold. The artists split the rest."
         ),
     )
     fee_wait_alerted_at = models.DateTimeField(
         null=True,
         blank=True,
-        help_text="When the Webmasters were told this sale's Stripe fee was still unread a week after payment.",
+        help_text=(
+            "Unused since #1586, when shares stopped waiting on Stripe's fee; kept one release for the deploy, "
+            "then dropped."
+        ),
     )
     buyer_name = models.CharField(
         max_length=255,
@@ -592,12 +588,16 @@ class Sale(models.Model):
         """The PaymentIntent, under the name ``billing.payouts`` reads every share source's by."""
         return self.stripe_payment_intent_id
 
-    def split(self, fee_cents: int) -> SaleSplit:
-        """This sale's money with Stripe's fee ``fee_cents`` taken first (:func:`split_net`).
+    def split(self) -> SaleSplit:
+        """This sale's money with the fixed card fee taken first (``sell.sales.card_fee_cents``, :func:`split_net`).
 
-        Reads ``artist_shares`` (prefetch it for many sales), first listed first.
+        The notice, Sell Your Work, the payout and Reconciliation all read this one split (#1586). Reads
+        ``artist_shares`` (prefetch it for many sales), first listed first.
         """
+        from sell.sales import card_fee_cents
+
         rows = list(self.artist_shares.all())
+        fee_cents = card_fee_cents(self.price_cents)
         net = self.price_cents - fee_cents
         past_lives, parts = split_net(net, self.past_lives_percent, [row.share_percent for row in rows])
         return SaleSplit(

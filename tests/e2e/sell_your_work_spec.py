@@ -1,10 +1,11 @@
 """End-to-end: an artist sees their take-home and their sales; an admin sees piece sales on Payments and Reports (#1484, part 7).
 
-An active member opens New Piece and types a price; the line under Price says about what they get from
-each sale, $21.51 of $28.00 at Past Lives' 20%, and follows the price as it changes. Sell Your Work
-lists a sold piece's sales with their share and payout status: Sent for one whose fee was read,
-Waiting on Stripe's fee for one still pending. An admin sees the sale on Payments with no refund
-action, and on Reconciliation as a Piece line under an Artists group.
+An active member opens New Piece and types their price before card fees; the line under it shows the
+shelf price and their exact share (#1586: $28.00 is $29.15 on the shelf and $22.40 to them at Past
+Lives' 20%), the same numbers ``sell.sales`` and ``Sale.split`` give, and follows the price and the
+shares as they change. Sell Your Work lists a sold piece's sales with the exact share and payout
+status, whether or not Stripe's fee is read. An admin sees the sale on Payments with no refund action,
+and on Reconciliation as a Piece line under an Artists group.
 
 ``GUIDANCE_1484_DIR=<dir>`` takes the fragment's three guidance shots to the standard frame
 (``tests/e2e/guidance.py``); ``CAPTURE_1484_DIR=<dir>`` saves the PR pictures, dark and light, desktop
@@ -27,7 +28,8 @@ from PIL import Image, ImageDraw
 
 from billing.models import BillingSettings, Payout, StripeFeeRecord
 from membership.models import AdminCapability, Member
-from sell.models import Piece, PiecePhoto, Sale
+from sell import sales as sell_sales
+from sell.models import Piece, PiecePhoto, Sale, split_net
 from tests.e2e.guidance import shoot
 from tests.membership.factories import MemberFactory, MembershipPlanFactory
 
@@ -168,19 +170,24 @@ def describe_sell_your_work():
         page.set_viewport_size(DESKTOP)
 
         page.goto(f"{live_server.url}{reverse('sell:new')}")
-        estimate = page.locator("[data-sell-estimate]")
-        estimate.get_by_text("Enter a price to see about what you'd get from each sale.").wait_for()
+        take_home = page.locator("[data-sell-take-home]")
+        take_home.get_by_text("Enter your price to see the shelf price and your share.").wait_for()
         page.fill("#id_title", "Ember Glaze Teapot")
         page.fill("#id_description", "Wheel thrown stoneware with an ember glaze.")
-        page.fill("#id_price", "28")
-        amount = page.locator("[data-sell-estimate-amount]")
-        amount.wait_for()
-        assert amount.inner_text() == "$21.51"
-        assert "less Past Lives' 20%" in estimate.inner_text()
-        page.fill("#id_price", "40")
-        page.wait_for_function("() => document.querySelector('[data-sell-estimate-amount]').textContent === '$30.83'")
-        page.fill("#id_price", "28")
-        page.wait_for_function("() => document.querySelector('[data-sell-estimate-amount]').textContent === '$21.51'")
+        for price in ("40", "0.72", "123.45", "28"):
+            cents = round(Decimal(price) * 100)
+            shelf = f"${sell_sales.shelf_price_cents(cents) / 100:.2f}"
+            share = f"${split_net(cents, 20, [100])[1][0] / 100:.2f}"
+            page.fill("#id_price", price)
+            page.wait_for_function(
+                "([shelf, share]) => document.querySelector('[data-sell-shelf-price]').textContent === shelf"
+                " && document.querySelector('[data-sell-share-amount]').textContent === share",
+                arg=[shelf, share],
+            )
+        assert (page.locator("[data-sell-shelf-price]").inner_text(), page.locator("[data-sell-share-amount]").inner_text()) == ("$29.15", "$22.40")
+        text = take_home.inner_text()
+        assert "which covers the card fee" in text and "Past Lives keeps 20% of your price" in text
+        assert not any(word in text.lower() for word in ("about", "estimate", "less", "at least", "~"))
         _guidance_shot(page, 1, "sell.take-home")
         _capture(page, "new-piece")
         _no_sideways_scroll(page)
@@ -193,12 +200,38 @@ def describe_sell_your_work():
         sales = page.locator(f'[data-sell-sales="{teapot.pk}"]')
         sales.wait_for()
         statuses = sales.locator("[data-sell-sale-status]").all_inner_texts()
-        assert statuses[0] == "Waiting on Stripe's fee"
+        assert "Waiting on Stripe's fee" not in statuses
         assert statuses[1].startswith("Sent ")
-        assert "Your share about $21.51" in sales.inner_text() and "Your share $21.51" in sales.inner_text()
+        assert sales.inner_text().count("Your share: $21.51") == 2
+        assert "about" not in sales.inner_text()
         _guidance_shot(page, 3, "sell.sales")
         _capture(page, "sales")
         _no_sideways_scroll(page)
+
+    def it_shows_the_creator_the_odd_cents_with_co_artists(live_server, page, login_via_code, serve_media):
+        artist = _sign_in(login_via_code, ARTIST_EMAIL, "Marisol Quintrell")
+        artist.admin_capabilities.create(capability=AdminCapability.Capability.SELL_YOUR_WORK)
+        BillingSettings.objects.update_or_create(pk=1, defaults={"piece_sales_enabled": True})
+        piece = _piece(artist, "Ember Glaze Teapot", "28.00", ((150, 82, 48), (60, 30, 22)))
+        partners = [MemberFactory(full_legal_name=name, preferred_name="") for name in ("Odile Varn", "Pim Rask")]
+        piece.set_artists(partners, [34, 33, 33])
+        page.set_viewport_size(DESKTOP)
+
+        page.goto(f"{live_server.url}{reverse('sell:edit', kwargs={'pk': piece.pk})}")
+        # The $28.00 label leaves $26.89; Past Lives keeps $5.38 and the creator takes the odd cents of $21.51.
+        assert page.locator("#id_price").input_value() == "26.89"
+        expected = f"${split_net(2689, 20, [34, 33, 33])[1][0] / 100:.2f}"
+        page.wait_for_function(
+            "(share) => document.querySelector('[data-sell-share-amount]').textContent === share", arg=expected
+        )
+        assert expected == "$7.33" and page.locator("[data-sell-shelf-price]").inner_text() == "$28.00"
+        page.fill(f"#id_share_{artist.pk}", "50")
+        page.fill(f"#id_share_{partners[0].pk}", "25")
+        page.fill(f"#id_share_{partners[1].pk}", "25")
+        page.wait_for_function(
+            "(share) => document.querySelector('[data-sell-share-amount]').textContent === share",
+            arg=f"${split_net(2689, 20, [50, 25, 25])[1][0] / 100:.2f}",
+        )
 
     def it_shows_an_admin_each_sale_on_payments_and_reconciliation(live_server, page, login_via_code, serve_media):
         artist = MemberFactory(full_legal_name="Marisol Quintrell", preferred_name="")
@@ -221,7 +254,7 @@ def describe_sell_your_work():
         lines = page.locator("tr", has_text="Ember Glaze Teapot")
         lines.first.wait_for()
         text = " ".join(lines.all_inner_texts())
-        assert "Split pending until Stripe's fee is recorded" in text and "Stripe's fee $1.11 first" in text
+        assert text.count("Card fee $1.11 (2.9% + 30c)") == 2
         assert teapot.sales.count() == 2
         if CAPTURE_DIR:
             artists = page.locator(".pl-card", has=page.locator(".pl-section-label", has_text="Artists"))

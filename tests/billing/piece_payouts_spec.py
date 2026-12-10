@@ -1,10 +1,10 @@
-"""#1484 part 6: a piece sale's artists paid through ``Payout``, net of Stripe's fee.
+"""#1484 part 6: a piece sale's artists paid through ``Payout``, net of the fixed card fee (#1586).
 
 The Billing Settings pair (artists / Past Lives, 80/20, summing to 100); each artist's part as a
-``Payout`` from the sale, due 48 hours after payment and sent only once the sale's fee is recorded;
-an artist without payouts owed at month end and invited; a snapshot before the fee counting the
-share Not yet due; the Webmasters told once when a fee is still unread a week on; piece sales in
-the fee sync. Names are factory strings no changelog could contain.
+``Payout`` from the sale, due 48 hours after payment, split with 2.9% plus 30 cents whatever Stripe
+charged and never waiting on the fee sync; an artist without payouts owed at month end and invited;
+the retired fee wait alert doing nothing; piece sales still in the fee sync. Names are factory
+strings no changelog could contain.
 """
 
 from __future__ import annotations
@@ -15,7 +15,6 @@ from unittest.mock import patch
 
 import pytest
 from django.contrib.auth.models import User
-from django.core import mail
 from django.test import Client
 from django.utils import timezone
 
@@ -220,16 +219,20 @@ def describe_payouts():
             payouts.run_payouts(_now())
         assert Payout.objects.get().amount_cents == 2689
 
-    def it_skips_a_due_share_waiting_on_its_fee_then_sends_it_on_the_next_run():
+    def it_sends_a_due_share_without_waiting_on_stripe_s_fee():
         _turn_on()
-        sale = _sale([(_artist("Sorrel Plimsoll"), 100)])
+        _sale([(_artist("Sorrel Plimsoll"), 100)])  # the fee sync has not read it
         with _Stripe() as fake:
-            waiting = payouts.run_payouts(_now())
-            assert (waiting.created, waiting.sent, fake.transfers, Payout.objects.count()) == (0, 0, [], 0)
-            _fee(sale, 111)
-            after = payouts.run_payouts(_now())
-        assert (after.created, after.sent) == (1, 1)
-        assert Payout.objects.get().amount_cents == 2151
+            run = payouts.run_payouts(_now())
+        assert (run.created, run.sent) == (1, 1)
+        assert [t["amount_cents"] for t in fake.transfers] == [2151]
+
+    def it_pays_the_fixed_fee_share_when_stripe_charged_more_on_a_foreign_card():
+        _turn_on()
+        _fee(_sale([(_artist("Sedge Quillon"), 100)]), 175)  # 4.4% plus 30 cents, not 2.9% plus 30
+        with _Stripe():
+            payouts.run_payouts(_now())
+        assert Payout.objects.get().amount_cents == 2151  # Past Lives covers the 64 cents
 
     def it_waits_until_48_hours_after_payment():
         _turn_on()
@@ -254,7 +257,7 @@ def describe_payouts():
         assert [t["amount_cents"] for t in fake.transfers] == [1291]
         invite.assert_called_once_with(owed)
 
-    def it_never_sends_a_recorded_share_whose_fee_is_not_read():
+    def it_sends_a_recorded_share_whose_fee_is_not_read():
         _turn_on()
         artist = _artist("Wren Ashdown")
         sale = _sale([(artist, 100)])
@@ -262,7 +265,7 @@ def describe_payouts():
         with _Stripe() as fake:
             payouts.run_payouts(_now())
         payout.refresh_from_db()
-        assert (payout.status, fake.transfers) == (Payout.Status.PENDING, [])
+        assert (payout.status, [t["amount_cents"] for t in fake.transfers]) == (Payout.Status.SENT, [2151])
 
     def it_marks_an_owed_artist_share_paid_by_hand():
         artist = _artist("Yarrow Penhallow", connected=False)
@@ -275,10 +278,8 @@ def describe_payouts():
 
     def it_lists_the_share_on_the_artists_payouts_tab():
         artist = _artist("Zinnia Marchbank")
-        sale = _sale([(artist, 100)])
-        assert payouts.has_earning(artist)  # the tab shows from the sale, so the artist can set up payouts
-        assert payouts.payee_earnings(artist).rows == []  # the share shows once its fee is read
-        _fee(sale)
+        _sale([(artist, 100)])  # the fee sync has not read it
+        assert payouts.has_earning(artist)
         [row] = payouts.payee_earnings(artist).rows
         assert (row.item, row.kind, row.amount_cents, row.detail) == (
             "Brindlewick Lantern",
@@ -329,84 +330,44 @@ def describe_snapshots_and_reconciliation():
             period_start=_window().start, period_end=_window().end, results={}, grand_total_cents=0
         )
 
-    def it_freezes_nothing_for_a_sale_still_waiting_on_its_fee():
-        _sale([(_artist("Fennel Gaskin"), 100)])
-        payouts.freeze_split(_snapshot(), _window())
-        assert not Payout.objects.exists()
-
-    def it_freezes_each_artists_share_once_the_fee_is_read():
+    def it_freezes_each_artists_share_without_waiting_on_stripe_s_fee():
         first, second = _artist("Gorse Tilbury"), _artist("Heath Pomfrey", connected=False)
         sale = _sale([(first, 50), (second, 50)])
-        _fee(sale)
         with patch("billing.notifications.send_payouts_invite"):
             payouts.freeze_split(_snapshot(), _window())
         assert sorted(Payout.objects.filter(sale=sale).values_list("amount_cents", flat=True)) == [1075, 1076]
 
-    def it_counts_a_share_waiting_on_its_fee_as_not_yet_due():
+    def it_counts_a_share_not_due_yet_as_not_yet_due_with_stripe_fee_unread():
         _turn_on()
         artist = _artist("Ivy Brackenridge")
-        sale = _sale([(artist, 100)])
-        states = payouts.line_payouts([_line(sale)], payouts.producer_accounts([artist.pk]), _now())
-        state = states[("piece", sale.pk, artist.pk)]
-        assert (state.state, state.not_due, state.owed, state.through_stripe) == (
-            LineState.FEE_PENDING,
+        sale = _sale([(artist, 100)], sold_at=_now() - timedelta(hours=10))
+        state = payouts.line_payouts([_line(sale)], payouts.producer_accounts([artist.pk]), _now())[
+            ("piece", sale.pk, artist.pk)
+        ]
+        assert (state.state, state.not_due, state.due_at) == (
+            LineState.STRIPE_NOT_DUE,
             True,
-            False,
-            False,
+            sale.sold_at + timedelta(hours=48),
         )
-        assert state.due_at == sale.sold_at + timedelta(hours=48)
-        assert (state.badge.label, state.badge.tone) == ("Not yet due, waiting on Stripe's fee", "warn")
 
-    def it_follows_the_payout_rules_once_the_fee_is_read():
+    def it_follows_the_payout_rules_from_the_sale():
         _turn_on()
         artist = _artist("Juniper Ashworth")
         sale = _sale([(artist, 100)])
-        _fee(sale)
         states = payouts.line_payouts([_line(sale)], payouts.producer_accounts([artist.pk]), _now())
         assert states[("piece", sale.pk, artist.pk)].state == LineState.SENDING  # due, and Stripe sends it
 
 
-def describe_the_fee_wait_alert():
-    def it_tells_the_webmasters_once_a_week_after_payment(
-        settings: Any, django_capture_on_commit_callbacks: Any
-    ) -> None:
-        settings.EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
-        webmaster = _webmaster()
-        sale = _sale([(_artist("Kestrel Wainwright"), 100)], sold_at=_now() - timedelta(days=8), pi="pi_slow")
-        with django_capture_on_commit_callbacks(execute=True):
-            first = payouts.run_payouts(_now())
-        with django_capture_on_commit_callbacks(execute=True):
-            second = payouts.run_payouts(_now())
-        assert (first.fee_alerts, second.fee_alerts) == (1, 0)
+def describe_the_retired_fee_wait_alert():
+    def it_stamps_no_sale_however_long_its_fee_goes_unread():
+        sale = _sale([(_artist("Kestrel Wainwright"), 100)], sold_at=_now() - timedelta(days=8))
+        payouts.run_payouts(_now())
         sale.refresh_from_db()
-        assert sale.fee_wait_alerted_at is not None
-        [bell] = Notification.objects.filter(user=webmaster, trigger=AUTOMATION_FAILED)
-        assert bell.title == "Stripe's fee for a Brindlewick Lantern sale is still unread"
-        [message] = [m for m in mail.outbox if webmaster.email in m.to]
-        assert "pi_slow" in message.body and "/manage/automations/" in message.body
+        assert sale.fee_wait_alerted_at is None
 
-    def it_names_the_sale_and_where_to_look_in_the_alert():
+    def it_does_nothing_for_an_alert_the_previous_release_queued():
         webmaster = _webmaster()
-        sale = _sale([(_artist("Kittiwake Romney"), 100)], sold_at=_now() - timedelta(days=8), pi="pi_named_alert")
-        alert_piece_fee_waiting.call(sale.pk)
-        alert_piece_fee_waiting.call(sale.pk)  # safe to run twice: the sale's own period
-        [bell] = Notification.objects.filter(user=webmaster, trigger=AUTOMATION_FAILED)
-        assert bell.title == "Stripe's fee for a Brindlewick Lantern sale is still unread"
-        assert "pi_named_alert" in bell.body and "$28.00" in bell.body
-        assert bell.url.endswith("/manage/automations/")
-
-    def it_waits_a_week_before_alerting():
-        _sale([(_artist("Linnet Saltash"), 100)], sold_at=_now() - timedelta(days=6))
-        assert payouts.alert_fee_waits(_now()) == 0
-
-    def it_says_nothing_for_a_sale_whose_fee_was_read():
-        _fee(_sale([(_artist("Marram Pendry"), 100)], sold_at=_now() - timedelta(days=8)))
-        assert payouts.alert_fee_waits(_now()) == 0
-
-    def it_sends_nothing_when_the_fee_is_read_before_the_alert_runs():
-        webmaster = _webmaster()
-        sale = _sale([(_artist("Nettle Arkwright"), 100)], sold_at=_now() - timedelta(days=8))
-        _fee(sale)
+        sale = _sale([(_artist("Kittiwake Romney"), 100)], sold_at=_now() - timedelta(days=8))
         alert_piece_fee_waiting.call(sale.pk)
         assert not Notification.objects.filter(user=webmaster, trigger=AUTOMATION_FAILED).exists()
 
