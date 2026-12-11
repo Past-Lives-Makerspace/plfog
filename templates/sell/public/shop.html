@@ -1,0 +1,48 @@
+{% extends "classes/base_public.html" %}
+{% load static %}
+{# An artist's shop, /shop/<artist>/, or the Past Lives shop, /shop/ (#1609). Context: artist (a Member, or None for the Past Lives shop), pieces (for sale, photos prefetched; artists too on /shop/). #}
+
+{% block title %}{% if artist %}Shop: {{ artist.public_name }}{% else %}Shop: {{ brand_name }}{% endif %}{% endblock %}
+{% block meta_description %}{% if artist %}Pieces by {{ artist.public_name }} for sale at {{ brand_name }}.{% else %}Pieces by {{ brand_name }} artists for sale.{% endif %}{% endblock %}
+{# Shared by link during the beta (#1609): noindex, and in no sitemap. #}
+{% block robots %}<meta name="robots" content="noindex">{% endblock %}
+{% block classes_extra_head %}<link rel="stylesheet" href="{% static 'css/sell-public.css' %}">{% endblock %}
+
+{% block portal_content %}
+<section class="pl-shop" data-shop="{% if artist %}{{ artist.artist_slug }}{% else %}all{% endif %}">
+  <header class="pl-shop__head">
+    {% if artist %}
+    {% if artist.profile_photo %}
+    <img src="{{ artist.profile_photo.url }}" alt="" class="pl-piece__avatar pl-shop__avatar">
+    {% else %}
+    <span class="pl-piece__avatar pl-piece__avatar--initial pl-shop__avatar" aria-hidden="true">{{ artist.public_name|slice:":1" }}</span>
+    {% endif %}
+    <div>
+      <p class="pl-shop__eyebrow">Shop</p>
+      <h1 class="pl-shop__title">{{ artist.public_name }}</h1>
+    </div>
+    {% else %}
+    <div>
+      <p class="pl-shop__eyebrow">Shop</p>
+      <h1 class="pl-shop__title">{{ brand_name }}</h1>
+      <p class="pl-shop__lead">Pieces made by our artists, for sale on our shelves.</p>
+    </div>
+    {% endif %}
+  </header>
+
+  <ul class="pl-shop__grid">
+    {% for piece in pieces %}
+    <li>
+      <a href="{% url 'sell_public:piece' piece.uuid %}" class="pl-shop__card" data-shop-piece="{{ piece.uuid }}">
+        <span class="pl-shop__cover">{% with cover=piece.cover %}{% if cover %}<img src="{{ cover.image.url }}" alt="" loading="lazy">{% endif %}{% endwith %}</span>
+        <span class="pl-shop__name">{{ piece.title }}</span>
+        <span class="pl-shop__price">${{ piece.price }}</span>
+        {% if not artist %}<span class="pl-shop__artists" data-shop-artists>{{ piece.public_artist_names }}</span>{% endif %}
+      </a>
+    </li>
+    {% empty %}
+    <li class="pl-shop__empty" data-shop-empty>No pieces for sale right now.</li>
+    {% endfor %}
+  </ul>
+</section>
+{% endblock %}

@@ -68,6 +68,23 @@ class PieceQuerySet(models.QuerySet["Piece"]):
             return None
         return self.filter(uuid=key).prefetch_related("artist_shares__member")
 
+    def for_sale(self) -> PieceQuerySet:
+        """Pieces a Shopper may buy now: not hidden and a copy left (#1609). The switch is the page's to check."""
+        return self.filter(is_hidden=False, quantity__gt=0)
+
+    def in_shop_of(self, member: Member) -> PieceQuerySet:
+        """``member``'s shop page (#1609): their pieces for sale, a co-artist's included, newest first,
+        with their photos in one more query."""
+        return self.for_sale().filter(artist_shares__member=member).distinct().prefetch_related("photos")
+
+    def in_past_lives_shop(self) -> PieceQuerySet:
+        """The Past Lives shop page (#1609): every piece for sale with an artist whose shop is Listed,
+        newest first, with its photos and artists in two more queries."""
+        from membership.models import Member
+
+        listed = Q(artist_shares__member__shop_visibility=Member.ShopVisibility.LISTED)
+        return self.for_sale().filter(listed).distinct().prefetch_related("photos", "artist_shares__member")
+
     def labels_for(self, member: Member, *, is_admin: bool) -> PieceQuerySet:
         """The pieces whose Print Label ``member`` may open: their own, or any piece for an admin."""
         return self.all() if is_admin else self.for_artist(member)
@@ -386,6 +403,11 @@ class PieceArtist(models.Model):
 
     def __str__(self) -> str:
         return f"{self.member} {self.share_percent}% of {self.piece.title}"
+
+    def save(self, *args: Any, **kwargs: Any) -> None:
+        """Save, then give the artist a shop address if they have none (#1609)."""
+        super().save(*args, **kwargs)
+        self.member.ensure_artist_slug()
 
 
 class PiecePhoto(models.Model):

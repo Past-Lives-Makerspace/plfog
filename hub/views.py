@@ -423,7 +423,8 @@ def member_directory(request: HttpRequest) -> HttpResponse:
     from membership.models import GuildMembership
 
     members = (
-        member_qs.select_related("membership_plan", "user")
+        member_qs.with_open_shop()
+        .select_related("membership_plan", "user")
         .prefetch_related(
             Prefetch(
                 "user__emailaddress_set",
@@ -466,6 +467,8 @@ def member_directory(request: HttpRequest) -> HttpResponse:
             "members": members,
             "current_member": current_member,
             "is_admin": is_admin,
+            # The Shop link (#1609) follows the Piece sales switch, like every Sell Your Work page.
+            "shops_on": BillingSettings.piece_sales_on(),
             "skill_categories": _skill_categories_with_approved(),
             "selected_skill": skill_slug,
             "guilds": guilds,

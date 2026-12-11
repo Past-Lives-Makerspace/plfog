@@ -125,7 +125,7 @@
         <p class="directory-card__about">{{ member.about_me }}</p>
         {% endif %}
         {% with email_visible=member|is_public:"email" phone_visible=member|is_public:"phone" discord_visible=member|is_public:"discord_handle" %}
-        {% if email_visible and member.primary_email or phone_visible and member.phone or discord_visible and member.discord_handle or member.visible_contacts %}
+        {% if email_visible and member.primary_email or phone_visible and member.phone or discord_visible and member.discord_handle or member.visible_contacts or shops_on and member.has_open_shop %}
         <div class="directory-card__contact">
             {% if member.primary_email and email_visible %}
             <div class="directory-card__contact-row">
@@ -164,6 +164,13 @@
                 <span>{{ contact.as_link }}</span>
             </div>
             {% endfor %}
+            {# Their shop page (#1609), while it is Listed or Unlisted and has a piece for sale. #}
+            {% if shops_on and member.has_open_shop %}
+            <div class="directory-card__contact-row" data-directory-shop>
+                <span class="directory-card__contact-label">Shop</span>
+                <a href="{{ member.shop_url }}">Pieces for sale</a>
+            </div>
+            {% endif %}
         </div>
         {% endif %}
         {% endwith %}

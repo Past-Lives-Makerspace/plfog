@@ -408,3 +408,16 @@
 .pl-sell-walkthrough {
     margin-bottom: 1rem;
 }
+
+/* The shop setting and Share My Shop (#1609). */
+.pl-sell-shop {
+    margin-bottom: 1.5rem;
+}
+
+.pl-sell-shop__actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem;
+    margin-top: 1rem;
+}
