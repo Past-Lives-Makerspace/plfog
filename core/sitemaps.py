@@ -3,8 +3,8 @@
 Each surface lists only its own indexable pages, on the host the request came in on, so the
 classes, tours, guilds and members hosts each hand a search engine their own map:
 
-- classes: the catalog, every Class Type page, each class Scheduled or Between runs (#1260)
-  and each active instructor's page;
+- classes: the catalog, every Class Type page and each class Scheduled or Between runs (#1260);
+  instructor pages are noindex and left out (#1614);
 - tours: the booking page at the root;
 - guilds: the directory and every guild it lists;
 - members: upcoming published events and the published, listed Help guides.
@@ -27,7 +27,7 @@ if TYPE_CHECKING:
     from django.db.models import QuerySet
 
     from classes.models import Category, ClassRecord
-    from membership.models import CommunityEvent, Guild, Member, WikiArticle
+    from membership.models import CommunityEvent, Guild, WikiArticle
 
 
 class HostSitemap(Sitemap):
@@ -98,18 +98,6 @@ class ClassSitemap(HostSitemap):
         return item.last_run_edit  # type: ignore[attr-defined]  # the annotation above
 
 
-class InstructorSitemap(HostSitemap):
-    """Every active member with a public instructor page."""
-
-    def items(self) -> QuerySet[Member]:
-        from membership.models import Member
-
-        return Member.objects.filter(status=Member.Status.ACTIVE, instructor_slug__gt="").order_by("pk")
-
-    def location(self, item: Member) -> str:
-        return reverse("classes:public_instructor", kwargs={"slug": item.instructor_slug})
-
-
 class GuildSitemap(HostSitemap):
     """Every guild the public directory lists."""
 
@@ -167,7 +155,6 @@ def sitemaps_for(surface: str, host: str) -> dict[str, Any]:
             "catalog": PathsSitemap(host, [reverse("classes:public_list")]),
             "class_types": ClassTypeSitemap(host),
             "classes": ClassSitemap(host),
-            "instructors": InstructorSitemap(host),
         },
         "tours": {"tours": PathsSitemap(host, ["/"])},
         "guilds": {

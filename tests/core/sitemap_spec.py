@@ -53,7 +53,7 @@ def _class(slug: str, *, days: int, **kwargs) -> ClassOffering:
 
 
 def describe_the_classes_host():
-    def it_lists_the_catalog_class_types_upcoming_classes_and_instructors(client: Client):
+    def it_lists_the_catalog_class_types_and_upcoming_classes(client: Client):
         instructor = InstructorFactory(instructor_slug="ada-lovelace")
         _class("forge-basics", days=5, category=CategoryFactory(slug="metal"), instructor=instructor)
         ClassOfferingFactory(
@@ -69,7 +69,7 @@ def describe_the_classes_host():
         assert f"<loc>https://{CLASSES}/classes/category/metal/</loc>" in body
         assert f"<loc>https://{CLASSES}/classes/forge-basics/</loc>" in body
         assert f"<loc>https://{CLASSES}/classes/flex-open/</loc>" in body
-        assert f"<loc>https://{CLASSES}/classes/instructors/ada-lovelace/</loc>" in body
+        assert "/classes/instructors/" not in body  # noindex, reached from a class page only (#1614)
 
     def it_dates_a_class_by_its_last_update(client: Client):
         offering = _class("forge-basics", days=5)
@@ -153,11 +153,6 @@ def describe_the_classes_host():
         assert "/classes/category/empty-type/" not in body
         assert "/classes/category/past-only/" not in body
         assert f"<loc>https://{CLASSES}/classes/category/booking-now/</loc>" in body
-
-    def it_leaves_out_a_former_instructor(client: Client):
-        InstructorFactory(instructor_slug="moved-away", status="former")
-
-        assert "/instructors/moved-away/" not in _sitemap(client, CLASSES)
 
     def it_lists_nothing_from_the_other_hosts(client: Client):
         CommunityEventFactory(community=True)

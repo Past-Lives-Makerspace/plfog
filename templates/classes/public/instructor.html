@@ -3,6 +3,8 @@
 
 {% block title %}{{ instructor.public_name }} — Past Lives Makerspace{% endblock %}
 {% block meta_description %}{% if instructor.instructor_bio %}{{ instructor.instructor_bio|striptags|truncatechars:160 }}{% else %}Classes taught by {{ instructor.public_name }} at Past Lives Makerspace in Portland, OR.{% endif %}{% endblock %}
+{# Reached from a class page, never by search (#1614): noindex, and in no sitemap. #}
+{% block robots %}<meta name="robots" content="noindex">{% endblock %}
 
 {% block portal_content %}
 <div class="view">
