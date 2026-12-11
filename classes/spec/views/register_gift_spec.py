@@ -22,7 +22,7 @@ from classes.factories import (
 )
 from classes.forms import GIFT_TO_SELF_REFUSAL
 from classes.models import ClassOffering, Registration, RegistrationGift, Waiver
-from classes.views import GIFT_CLASS_FULL
+from classes.views import GIFT_CHECKOUT_UNREACHABLE, GIFT_CLASS_FULL
 from core.models import UserProfile
 from membership.models import Member
 
@@ -236,6 +236,33 @@ def describe_refusals():
         assert response.status_code == 302 and response["Location"].endswith("/success/?gift=1")
         assert Registration.objects.get().self_serve_token not in response["Location"]
         assert mock_checkout.call_args.kwargs["success_url"].endswith("/success/?gift=1")
+
+    @patch(_CHECKOUT)
+    def it_never_takes_the_buyer_to_the_recipients_page_without_the_gift_box(mock_checkout, selling, offering, client):
+        mock_checkout.return_value = _checkout()
+        client.post(offering.register_path, data=_gift_data())
+        Registration.objects.update(status=Registration.Status.CONFIRMED)
+
+        data = _gift_data(is_gift="", first_name="Sam", last_name="Okafor", email="sam.okafor@example.com")
+        response = client.post(offering.register_path, data=data)
+
+        assert response.status_code == 200
+        assert "Sam is already signed up for Wheel Throwing Basics." in response.content.decode()
+        assert Registration.objects.count() == 1
+
+    @patch(_RETRIEVE)
+    @patch(_CHECKOUT)
+    def it_keeps_the_buyer_off_the_recipients_page_when_stripe_cannot_be_reached(
+        mock_checkout, mock_retrieve, selling, offering, client
+    ):
+        mock_checkout.return_value = _checkout()
+        client.post(offering.register_path, data=_gift_data())
+        mock_retrieve.side_effect = RuntimeError("Stripe is down")
+
+        response = client.post(offering.register_path, data=_gift_data(), follow=True)
+
+        assert response.redirect_chain[-1][0] == offering.register_path
+        assert escape(GIFT_CHECKOUT_UNREACHABLE) in response.content.decode()
 
     @patch(_CHECKOUT)
     def it_refuses_a_gift_another_browser_started(mock_checkout, selling, offering, client):

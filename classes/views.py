@@ -848,6 +848,7 @@ def _confirm_free_registration(request: HttpRequest, registration: Registration)
     return redirect("classes:register_success", **registration.class_offering.register_kwargs)
 
 
+GIFT_CHECKOUT_UNREACHABLE = "We could not reach the payment page just now. Try again in a minute."
 GIFT_CLASS_FULL = "This class just filled up, so it can't be given as a gift. You can still join the waitlist yourself."
 
 
@@ -891,8 +892,9 @@ def _refuses_signup(request: HttpRequest, form: RegistrationForm, registration: 
 
     A gift's buyer gets their own unfinished gift back, like any unfinished signup. Anything else the
     recipient holds (their own seat, a gift from someone else, a waitlist place) is theirs, so a gift
-    is refused, the decided default. And an unfinished gift resumes for its buyer alone: its recipient
-    signing up, even signed in, is told they are signed up and never shown the buyer's checkout.
+    is refused, the decided default. A signup without the gift box that lands on a gift row is refused
+    too, whoever sends it: resuming it would take the buyer to the recipient's page, which can cancel
+    the seat, or show the recipient the buyer's checkout.
     """
     unfinished = registration.status == Registration.Status.PENDING
     if form.gifting:
@@ -901,7 +903,7 @@ def _refuses_signup(request: HttpRequest, form: RegistrationForm, registration: 
         first_name = form.cleaned_data["gift_first_name"]
         field, ending = "gift_email", ", so it can't be given to them."
     else:
-        if not (unfinished and registration.is_gift and not _buys(request, registration)):
+        if not registration.is_gift:
             return False
         first_name = form.cleaned_data["first_name"]
         field, ending = "email", "."
@@ -995,6 +997,11 @@ def _self_serve_redirect(request: HttpRequest, registration: Registration) -> Ht
     That is why this is the landing for signups with nothing to pay right now, and
     never the answer to an unusable Checkout Session.
     """
+    if registration.is_gift:
+        # Only a gift's buyer reaches here (an unfinished gift whose Checkout Stripe would not answer
+        # for); the recipient's page can cancel their seat, so they go back to the form (#1490 part 6).
+        messages.info(request, GIFT_CHECKOUT_UNREACHABLE)
+        return redirect(registration.class_offering.register_path)
     messages.info(request, _already_signed_up_message(registration))
     return redirect("classes:my_registration", token=registration.self_serve_token)
 
