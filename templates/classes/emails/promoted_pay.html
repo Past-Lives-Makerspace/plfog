@@ -43,9 +43,9 @@
       </div>
       {% endif %}
       <p style="margin:14px 0 0;font-size:12px;color:#55697a;line-height:1.55;">
-        <a href="{{ class_url }}" style="color:#0d4876;text-decoration:none;">View class details</a>
+        <a href="{{ class_url }}" style="color:#0d4876;text-decoration:none;">View class details</a>{% if not gift %}
         &nbsp;&middot;&nbsp;
-        <a href="{{ self_serve_url }}" style="color:#0d4876;text-decoration:none;">Manage your registration</a>
+        <a href="{{ self_serve_url }}" style="color:#0d4876;text-decoration:none;">Manage your registration</a>{% endif %}
       </p>
     </td></tr>
   </table>

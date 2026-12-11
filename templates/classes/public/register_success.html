@@ -9,15 +9,15 @@
     <div class="detail-card">
       <div class="detail-head">
         <div>
-          <div class="dc-cat">Registered</div>
-          <div class="dc-title">You're registered</div>
+          <div class="dc-cat">{% if gift %}Gift{% else %}Registered{% endif %}</div>
+          <div class="dc-title">{% if gift %}Your gift is booked{% else %}You're registered{% endif %}</div>
           <div class="dc-inst">{{ offering.title }} with {{ offering.public_instructor_names }}</div>
         </div>
         <a class="back-link" href="{% url 'classes:public_list' %}">&larr; All classes</a>
       </div>
       <div class="detail-body">
         <p style="color:var(--text);font-size:14px;line-height:1.7">
-          Your registration is confirmed. We just sent a confirmation email with the schedule, location, and a link to manage your spot.
+          {% if gift %}Thanks. We're emailing them the class, with your note, and you the receipt.{% else %}Your registration is confirmed. We just sent a confirmation email with the schedule, location, and a link to manage your spot.{% endif %}
         </p>
         <p style="color:var(--steel);font-size:13px;line-height:1.7;margin-top:10px">
           If you don't see it, check your spam folder.

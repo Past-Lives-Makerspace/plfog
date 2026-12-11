@@ -50,9 +50,11 @@
           {% csrf_token %}
           <button type="submit" class="hub-btn hub-btn--primary">Pay Now</button>
         </form>
+        {% if not registration.is_gift %}{# A gift's buyer never gets the recipient's page, which can cancel their seat (#1490 part 6). #}
         <div style="margin-top:12px">
           <a class="back-link" href="{% url 'classes:my_registration' token=registration.self_serve_token %}">View your registration</a>
         </div>
+        {% endif %}
       </div>
     </div>
   </div>

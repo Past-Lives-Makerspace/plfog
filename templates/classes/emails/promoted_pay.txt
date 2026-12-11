@@ -23,7 +23,7 @@ A note from {{ offering.public_instructor_names }}:
 {% endif %}
 View class details:
 {{ class_url }}
-
+{% if not gift %}
 Manage your registration:
 {{ self_serve_url }}
-{% include "membership/emails/_footer.txt" %}
+{% endif %}{% include "membership/emails/_footer.txt" %}

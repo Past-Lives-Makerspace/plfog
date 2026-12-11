@@ -222,6 +222,21 @@ def describe_refusals():
         assert response.status_code == 302 and response["Location"] == "https://checkout.stripe.com/c/pay/cs_gift_class"
         assert Registration.objects.count() == 1
 
+    @patch(_RETRIEVE)
+    @patch(_CHECKOUT)
+    def it_lands_a_resumed_gift_stripe_already_took_on_the_gifted_thank_you(
+        mock_checkout, mock_retrieve, selling, offering, client
+    ):
+        mock_checkout.return_value = _checkout()
+        client.post(offering.register_path, data=_gift_data())
+        mock_retrieve.return_value = {"payment_status": "paid", "status": "complete", "amount_total": 8500, "url": ""}
+
+        response = client.post(offering.register_path, data=_gift_data())
+
+        assert response.status_code == 302 and response["Location"].endswith("/success/?gift=1")
+        assert Registration.objects.get().self_serve_token not in response["Location"]
+        assert mock_checkout.call_args.kwargs["success_url"].endswith("/success/?gift=1")
+
     @patch(_CHECKOUT)
     def it_refuses_a_gift_another_browser_started(mock_checkout, selling, offering, client):
         RegistrationFactory(class_offering=offering, email="sam.okafor@example.com", status=Registration.Status.PENDING)

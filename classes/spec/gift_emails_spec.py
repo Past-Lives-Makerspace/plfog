@@ -20,7 +20,8 @@ from billing.models import Credit, GiftCertificate
 from billing.refunds import issue_refund
 from classes.emails import send_payment_link_email, send_registration_confirmation, send_removal_notice
 from classes.factories import ClassOfferingFactory, ClassSessionFactory, InstructorFactory, RegistrationFactory
-from classes.models import ClassOffering, ClassSettings, Registration, RegistrationGift
+from classes.models import ClassOffering, ClassSettings, Registration, RegistrationGift, Waiver
+from core.models import Notification
 from classes.tasks import cancel_classes_under_minimum, class_reminder_occurrences
 from core.events.scheduler import run_daily
 from core.events.scheduling import daily_batch
@@ -101,6 +102,15 @@ def _assert_recipient_sees_no_money() -> None:
             assert "$" not in text
             assert "/pay/" not in text
         assert "refund" not in message.subject.lower()
+
+
+def _assert_buyer_gets_no_manage_link(registration: Registration) -> None:
+    """No mail to the buyer links the recipient's page, which can cancel their seat (the pay page is no such page)."""
+    for message in _to(TAMSIN):
+        for text in (message.body, _html(message)):
+            assert registration.manage_path + '"' not in text
+            assert registration.manage_path + "\n" not in text
+            assert "Manage your registration" not in text
 
 
 def _buyer() -> Member:
@@ -257,6 +267,33 @@ def describe_the_sweep():
         assert "Hi Tamsin," in link.body and "Sam Okafor's seat" in link.body and "/pay/" in link.body
         assert "hold their seat" in link.body
         assert _to(SAM) == []
+        _assert_buyer_gets_no_manage_link(registration)
+        # The buyer's bell opens the pay page, not the recipient's page.
+        assert Notification.objects.get(user=buyer.user).url == registration.manage_path + "pay/"
+
+    def it_keeps_a_restored_refunded_gift_a_gift_with_the_link_to_the_buyer(django_capture_on_commit_callbacks):
+        buyer = _buyer()
+        registration = _gift(buyer=buyer)
+        Waiver.objects.create(
+            registration=registration,
+            kind=Waiver.Kind.LIABILITY,
+            waiver_text="Waiver",
+            signature_text="Tamsin Lee",
+            signed_for="Sam Okafor",
+        )
+        with django_capture_on_commit_callbacks(execute=True):
+            registration.issue_refund()
+        mail.outbox.clear()
+
+        seat = registration.restore(actor=None, charge=Registration.RestoreCharge.PAYMENT_LINK)
+
+        assert seat.pk != registration.pk and seat.is_gift
+        assert (seat.payer_email, seat.payer_member, seat.gift.message) == (TAMSIN, buyer, "Make me a mug?")
+        assert seat.waivers.get().signed_for == "Sam Okafor"
+        (link,) = _to(TAMSIN)
+        assert link.subject == "Finish paying for Sam Okafor's seat in Wheel Throwing Basics"
+        assert _to(SAM) == []
+        _assert_buyer_gets_no_manage_link(seat)
 
     def it_sends_an_ordinary_payment_link_to_the_registrant_as_before():
         registration = RegistrationFactory(
@@ -285,6 +322,8 @@ def describe_the_sweep():
         assert _to(SAM) == []
         (receipt,) = _to(TAMSIN)
         assert "Wheel Throwing Basics" in receipt.subject and "Hi Tamsin" in receipt.body
+        assert registration.self_serve_token not in receipt.body + _html(receipt)
+        assert registration.class_offering.public_url in receipt.body + _html(receipt)
 
     def it_refunds_the_buyer_when_the_recipient_cancels_ahead(stripe_refund, django_capture_on_commit_callbacks):
         registration = _gift()

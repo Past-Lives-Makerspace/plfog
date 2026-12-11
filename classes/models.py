@@ -8386,7 +8386,6 @@ class Registration(models.Model):
 
     def refund_receipt_context(self) -> dict[str, Any]:
         """The documented context keys the shared refund service reads (see the protocol)."""
-        from django.urls import reverse
 
         from classes.emails import _absolute_url
 
@@ -8400,9 +8399,17 @@ class Registration(models.Model):
             "recipient_name": self.payer_first_name or "there",
             "payer_name": payer.staff_label if payer is not None else (guest_name or self.payer_email),
             "member": payer,
-            "manage_url": _absolute_url(reverse("classes:my_registration", kwargs={"token": self.self_serve_token})),
-            "in_app_url": reverse("classes:my_registration", kwargs={"token": self.self_serve_token}),
+            # A gift's buyer never gets the recipient's manage link, which can cancel their seat: the class page instead.
+            "manage_url": self.class_offering.public_url if gift is not None else _absolute_url(self.manage_path),
+            "in_app_url": self.class_offering.public_path if gift is not None else self.manage_path,
         }
+
+    @property
+    def manage_path(self) -> str:
+        """The self-serve page's path, which can cancel this seat: only ever for the person taking the class."""
+        from django.urls import reverse
+
+        return reverse("classes:my_registration", kwargs={"token": self.self_serve_token})
 
     def on_fully_refunded(self, reason: str, actor: "User | None") -> None:
         """Full-refund bookkeeping: status to REFUNDED, seat freed, waitlist promoted."""
@@ -8730,6 +8737,18 @@ class Registration(models.Model):
             **{name: getattr(self, name) for name in copied},
         )
         fresh._restore_save()
+        gift = self.gift_or_none
+        if gift is not None:
+            # Still a gift: its buyer pays the link and gets any refund, never the recipient (#1490 part 6).
+            RegistrationGift.objects.create(
+                registration=fresh,
+                buyer_first_name=gift.buyer_first_name,
+                buyer_last_name=gift.buyer_last_name,
+                buyer_email=gift.buyer_email,
+                buyer_phone=gift.buyer_phone,
+                buyer_member=gift.buyer_member,
+                message=gift.message,
+            )
         RegistrationAnswer.objects.bulk_create(
             RegistrationAnswer(registration=fresh, question_id=answer.question_id, answer_text=answer.answer_text)
             for answer in self.custom_answers.all()
@@ -8740,6 +8759,7 @@ class Registration(models.Model):
                 kind=waiver.kind,
                 waiver_text=waiver.waiver_text,
                 signature_text=waiver.signature_text,
+                signed_for=waiver.signed_for,
                 ip_address=waiver.ip_address,
             )
             # signed_at is auto_now_add; the copy keeps when the person actually signed.

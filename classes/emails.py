@@ -822,7 +822,11 @@ def send_payment_link_email(registration: "Registration", actor: "User | None") 
         template_context=template_context,
         in_app_title="You're in — complete your payment",
         in_app_body=offering.title,
-        url=reverse("classes:my_registration", kwargs={"token": registration.self_serve_token}),
+        # A gift's buyer is sent to pay, never to the recipient's page, which can cancel their seat.
+        url=reverse(
+            "classes:my_registration_pay" if gift is not None else "classes:my_registration",
+            kwargs={"token": registration.self_serve_token},
+        ),
         email_to=registration.payer_email,
         period=f"reg:{registration.pk}:paylink:{now:%Y%m%d%H%M}",
     )
