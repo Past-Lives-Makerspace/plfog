@@ -1,5 +1,6 @@
 bump = "minor"
 audience = ["admins"]
+feature = "social.team"
 date = "2026-12-10"
 title = "The Content Calendar shows posts made outside the portal"
 changes = [
