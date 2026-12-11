@@ -1,0 +1,9 @@
+bump = "patch"
+audience = ["members"]
+feature = "social.submit"
+date = "2026-12-09"
+title = "Photos and videos upload from Submit a Post"
+changes = [
+  "Files you choose on Social Media → Submit a Post now upload. Before this fix, every upload stopped with \"didn't upload. Check your connection\".",
+  "When the connection drops while you submit, the page now says so and tells you to press Submit again, instead of showing \"Load failed\".",
+]

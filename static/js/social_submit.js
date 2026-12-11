@@ -20,6 +20,9 @@
   // Some browsers leave the type blank for an iPhone photo or a MOV; the extension decides then.
   var TYPES_BY_EXTENSION = { heic: "image/heic", heif: "image/heif", mov: "video/quicktime", mp4: "video/mp4" };
   var GENERIC_ERROR = "Something went wrong sending your content. Check your connection and press Submit again.";
+  // fetch() rejects with the browser's own wording when a request never completes: "Load failed" in
+  // Safari, "Failed to fetch" in Chrome. A member saw "Load failed" with no hint it was the Wi-Fi (#1575).
+  var OFFLINE_ERROR = "Your content didn't send because the connection dropped. Check your Wi-Fi or data and press Submit again.";
   // A video whose metadata never loads is sent with no length, and the server says it could not read it.
   var METADATA_TIMEOUT_MS = 15000;
   // Hashtags and @ tags counted as social/instagram_limits.py counts them.
@@ -92,6 +95,8 @@
       credentials: "same-origin",
       headers: { "Content-Type": "application/json", "X-CSRFToken": csrfToken() },
       body: JSON.stringify(body),
+    }).catch(function () {
+      throw new Error(OFFLINE_ERROR);
     }).then(function (response) {
       return response.json().catch(function () { return {}; }).then(function (data) {
         if (!response.ok) throw new Error(data.error || GENERIC_ERROR);
@@ -102,11 +107,11 @@
 
   function uploadTo(form, entry) {
     return new Promise(function (resolve, reject) {
-      var data = new FormData();
-      Object.keys(form.fields).forEach(function (name) { data.append(name, form.fields[name]); });
-      data.append("file", entry.file);
+      // A signed PUT of the file itself (#1575): R2 has no presigned POST. The signature fixes the
+      // size and the Content-Type, so the headers sent must be exactly the ones the server signed.
       var xhr = new XMLHttpRequest();
-      xhr.open("POST", form.url);
+      xhr.open(form.method, form.url);
+      Object.keys(form.headers).forEach(function (name) { xhr.setRequestHeader(name, form.headers[name]); });
       xhr.upload.onprogress = function (event) {
         if (event.lengthComputable) entry.progress = Math.round((event.loaded / event.total) * 100);
       };
@@ -115,7 +120,7 @@
         else reject(new Error("'" + entry.name + "' didn't upload. Press Submit to try again."));
       };
       xhr.onerror = function () { reject(new Error("'" + entry.name + "' didn't upload. Check your connection and press Submit again.")); };
-      xhr.send(data);
+      xhr.send(entry.file);
     });
   }
 

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from urllib.parse import urlparse
+
 import pytest
 from django.utils import timezone
 
@@ -88,7 +90,12 @@ def describe_Submission():
         first = AssetFactory(submission=submission, position=0)
         forms = submission.upload_forms()
         assert [form["asset"] for form in forms] == [first.pk, second.pk]
-        assert [form["fields"]["key"] for form in forms] == [first.key, second.key]
+        # A signed PUT per file, addressed to its key (#1575: R2 has no presigned POST).
+        assert [form["method"] for form in forms] == ["PUT", "PUT"]
+        assert [urlparse(form["url"]).path for form in forms] == [
+            f"/plfog-social/{first.key}",
+            f"/plfog-social/{second.key}",
+        ]
 
     def describe_log_if_complete():
         def _logged() -> list[SiteActivity]:
