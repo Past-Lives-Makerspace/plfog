@@ -96,12 +96,14 @@ def describe_registration_row_menu():
         assert ">Refund</button>" in menu_region(content, f"reg-row-{paid.pk}")
         assert ">Refund</button>" not in menu_region(content, f"reg-row-{unpaid.pk}")
 
-    def it_hides_refund_from_a_viewer_without_authority(client, menu_region):
-        member = _login_instructor(client, "menu-norefund@example.com", "menu-norefund")
-        offering = ClassOfferingFactory(instructor=member)
-        paid = _paid(offering)
-        content = client.get(reverse("classes:teach_class_registrations", args=[offering.pk])).content.decode()
-        menu = menu_region(content, f"reg-row-{paid.pk}")
+    def it_hides_refund_from_a_viewer_without_authority():
+        # Since #1613 everyone who opens the roster tab (admins, the class's instructors) may
+        # refund it, so the gate is held at the component.
+        paid = _paid(ClassOfferingFactory())
+        menu = render_to_string(
+            "classes/partials/registration_row_menu.html",
+            {"reg": paid, "can_manage": True, "viewer_has_refund_authority": False},
+        )
         assert ">Refund</button>" not in menu
         assert ">Retry Refund</button>" not in menu
         assert ">View Details</a>" in menu  # the always-on items still render

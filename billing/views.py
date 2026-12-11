@@ -36,6 +36,7 @@ from hub.view_as import (
     fog_admin_required,
     payments_access_required,
     refund_authority_required,
+    refund_retry_authority_required,
     reports_access_required,
 )
 
@@ -982,10 +983,13 @@ def payment_late_fee_refund(request: HttpRequest, fee_pk: int) -> HttpResponse:
     return response
 
 
-@refund_authority_required
+@refund_retry_authority_required
 @require_POST
 def payment_refund_retry(request: HttpRequest, refund_pk: int) -> HttpResponse:
     """Retry a failed refund from the panel — 204 + toast + ``refund-done`` on success.
+
+    A class's instructor may retry a refund of their own class's registration (#1613);
+    the retry keeps the share choice the failed attempt recorded.
 
     A Stripe rejection is loud: an error toast carries Stripe's message and the
     modal stays open (no ``refund-done``, which would close it) — the row keeps

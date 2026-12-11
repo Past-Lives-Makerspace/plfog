@@ -2671,6 +2671,12 @@ class ClassOffering(HeroCropMixin, models.Model):
         """True when ``member`` is one of this class's instructors."""
         return self.instructor_rows.filter(member=member).exists()
 
+    def registration_ids_with_sent_share(self) -> frozenset[int]:
+        """Ids of this class's registrations whose instructor share was already sent and not all taken back (#1613)."""
+        from billing.payouts import registration_ids_with_sent_share
+
+        return registration_ids_with_sent_share(self)
+
     @property
     def instructor_list(self) -> list["Member"]:
         """Every instructor in the order added, in one query.
@@ -8047,7 +8053,14 @@ class Registration(models.Model):
                     payload={"code": self.discount_code.code},  # type: ignore[union-attr]  # discount_code_id guard ensures non-None
                 )
 
-    def remove_by_staff(self, actor: "User | None", reason: str = "") -> None:
+    def remove_by_staff(
+        self,
+        actor: "User | None",
+        reason: str = "",
+        *,
+        refund_cents: int = 0,
+        share_decision: str = "",
+    ) -> "PaymentRefund | None":
         """Staff-remove this registrant: wraps :meth:`cancel`, then sends the removal notice.
 
         The removal email lives at THIS layer only, so self-serve cancels and
@@ -8055,8 +8068,16 @@ class Registration(models.Model):
         the seat, logs the cancel/waitlist-left activity, and fires the auto
         claim-link email to the next un-notified waitlister when a seat opens.
 
+        ``refund_cents`` refunds that much in the same step (#1613), through
+        :func:`billing.refunds.issue_refund`, once the removal is saved: a refund Stripe
+        rejects leaves the registrant removed, with the FAILED row as the Retry anchor.
+
+        Returns:
+            The refund row, or ``None`` when no refund was asked for.
+
         Raises:
-            RegistrationStateError: If this registration is already cancelled/refunded.
+            RegistrationStateError: If this registration is already cancelled/refunded; nothing changes.
+            RefundError: If the refund fails; the removal stands.
         """
         from classes.exceptions import RegistrationStateError
 
@@ -8067,6 +8088,25 @@ class Registration(models.Model):
         from classes.emails import send_removal_notice
 
         send_removal_notice(self, was_waitlisted=was_waitlisted)
+        if not refund_cents:
+            return None
+        from billing.refunds import issue_refund
+
+        return issue_refund(self, amount_cents=refund_cents, reason=reason, actor=actor, share_decision=share_decision)
+
+    @property
+    def refunds_on_remove(self) -> bool:
+        """Whether Remove Student offers to refund this signup in the same step (#1613).
+
+        A seat paid in the app with money left to send back. An Eventbrite ticket refunds through
+        its own Refund action, and money paid by hand has no Stripe refund to issue.
+        """
+        return (
+            self.status in (self.Status.CONFIRMED, self.Status.PENDING)
+            and not self.is_eventbrite
+            and self.took_payment
+            and self.refundable_here_cents > 0
+        )
 
     def cancel(self, reason: str = "", actor: "User | None" = None, *, refund_queued: bool = False) -> None:
         """Cancel this registration and record who did it.

@@ -28,6 +28,8 @@ if TYPE_CHECKING:
     from django.contrib.auth.models import AbstractBaseUser, AnonymousUser
     from django.http import HttpRequest, HttpResponseBase
 
+    from classes.models import ClassOffering
+
 _ViewFunc = Callable[..., "HttpResponseBase"]
 
 ROLE_MEMBER = "member"
@@ -398,6 +400,83 @@ def has_refund_authority(request: "HttpRequest") -> bool:
         return True
     member = getattr(request.user, "member", None)
     return member is not None and member.has_admin_capability(AdminCapability.Capability.REFUNDS)
+
+
+def has_class_refund_authority(request: "HttpRequest", offering: "ClassOffering") -> bool:
+    """True when the request's user may refund ``offering``'s registrations (#1613).
+
+    :func:`has_refund_authority` reaches every registration; a class's own instructor
+    reaches that class's only. Guild leads and staff who manage the roster without
+    teaching it get nothing here. Only :func:`has_refund_authority` may choose that
+    Past Lives covers a sent share; an instructor's refund always takes it back.
+    """
+    if has_refund_authority(request):
+        return True
+    member = getattr(request.user, "member", None)
+    return member is not None and offering.teaches(member)
+
+
+def _class_refund_gate(
+    offering_for: Callable[[int], "ClassOffering | None"], pk_kwarg: str
+) -> Callable[[_ViewFunc], _ViewFunc]:
+    """Decorator factory: login, then :func:`has_class_refund_authority` on the class ``offering_for`` finds.
+
+    A full refunder passes before any lookup, so the view keeps its own 404. Anyone else is
+    refused with 403 whether the row is missing, is no class's (``offering_for`` gives
+    ``None``) or is another class's, so a probe never learns which rows exist.
+    """
+    from functools import wraps
+    from typing import Any
+
+    from django.contrib.auth.decorators import login_required
+    from django.http import Http404, HttpResponseForbidden
+
+    def decorator(view_func: _ViewFunc) -> _ViewFunc:
+        @wraps(view_func)
+        def wrapper(request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponseBase:
+            if has_refund_authority(request):
+                return view_func(request, *args, **kwargs)
+            try:
+                offering = offering_for(kwargs[pk_kwarg])
+            except Http404:
+                offering = None
+            if offering is None or not has_class_refund_authority(request, offering):
+                return HttpResponseForbidden(
+                    "Refunds require admin privileges, the Refunds permission, or teaching the class."
+                )
+            return view_func(request, *args, **kwargs)
+
+        return login_required(wrapper)  # type: ignore[return-value]
+
+    return decorator
+
+
+def _registration_offering(pk: int) -> "ClassOffering":
+    from django.shortcuts import get_object_or_404
+
+    from classes.models import Registration
+
+    return get_object_or_404(Registration.objects.select_related("class_offering"), pk=pk).class_offering
+
+
+def _refund_offering(pk: int) -> "ClassOffering | None":
+    from django.shortcuts import get_object_or_404
+
+    from billing.models import PaymentRefund
+
+    refund = get_object_or_404(PaymentRefund.objects.select_related("registration__class_offering"), pk=pk)
+    registration = refund.registration
+    return registration.class_offering if registration is not None else None
+
+
+def registration_refund_authority_required(view_func: _ViewFunc) -> _ViewFunc:
+    """Decorator gating a class registration's refund views (``pk``): full refunders, or the class's instructor (#1613)."""
+    return _class_refund_gate(_registration_offering, "pk")(view_func)
+
+
+def refund_retry_authority_required(view_func: _ViewFunc) -> _ViewFunc:
+    """Decorator gating Retry Refund (``refund_pk``): full refunders, or the instructor of the class it refunds (#1613)."""
+    return _class_refund_gate(_refund_offering, "refund_pk")(view_func)
 
 
 def has_billing_admin_access(request: "HttpRequest") -> bool:

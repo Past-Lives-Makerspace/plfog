@@ -4,7 +4,13 @@ Rich body for the per-row remove confirm modal (rendered via confirm_body_includ
 The claim-link sentence renders from REAL waitlist state (claim_email_will_fire,
 computed once per page in the roster view) — never a hypothetical.
 
-Context: reg, claim_email_will_fire, viewer_has_refund_authority.
+A paid seat whose viewer may refund it (#1613) gets the refund choice: an amount,
+starting at everything a refund here can send back, or Remove without refunding.
+Its inputs sit in #remove-refund-<pk>, which the confirm's form posts through
+confirm_hx_include. Everyone else reads the old "does not refund" line.
+
+Context: reg, claim_email_will_fire, viewer_has_refund_authority,
+viewer_may_choose_share, share_sent_registration_ids.
 {% endcomment %}
 {% if reg.status == 'waitlisted' %}
 <p style="margin:0 0 1rem;">{{ reg.first_name }} is removed from the waitlist and emailed. No seats change.</p>
@@ -17,7 +23,52 @@ Context: reg, claim_email_will_fire, viewer_has_refund_authority.
         No waitlist claim email will go out right now (no one is waiting who hasn't already been notified, or the class is still full).
     {% endif %}
 </p>
-{% if reg.amount_paid_cents > 0 %}
+{% if viewer_has_refund_authority and reg.refunds_on_remove %}
+<div id="remove-refund-{{ reg.pk }}" x-data="{ refund: 'yes' }" data-remove-refund>
+    <div class="pl-form-group">
+        <span class="pl-form-label" id="remove-refund-{{ reg.pk }}-label">{{ reg.first_name }} paid {{ reg.amount_paid_cents|cents_as_dollars }}</span>
+        <div class="pl-radio-group" role="radiogroup" aria-labelledby="remove-refund-{{ reg.pk }}-label">
+            <label class="pl-radio-option">
+                <input type="radio" name="refund" value="yes" x-model="refund" checked>
+                <span class="pl-radio-option__label">Refund them</span>
+            </label>
+            <label class="pl-radio-option">
+                <input type="radio" name="refund" value="no" x-model="refund">
+                <span class="pl-radio-option__label">Remove without refunding</span>
+            </label>
+        </div>
+    </div>
+    <div x-show="refund === 'yes'">
+        <label class="pl-form-label" for="remove-refund-{{ reg.pk }}-amount">Refund amount ($)</label>
+        <input type="number" id="remove-refund-{{ reg.pk }}-amount" name="refund-amount"
+               value="{{ reg.refundable_here_cents|cents_as_decimal }}" min="0.01" max="{{ reg.refundable_here_cents|cents_as_decimal }}"
+               step="0.01" inputmode="decimal" class="pl-input pl-confirm-amount" :disabled="refund !== 'yes'">
+        <p class="pl-field-hint pl-confirm-amount__hint">Up to {{ reg.refundable_here_cents|cents_as_dollars }}. Edit for a partial refund.</p>
+        <input type="hidden" name="refund-send_back" value="how_paid" :disabled="refund !== 'yes'">
+        {% if reg.pk in share_sent_registration_ids %}
+        {% if viewer_may_choose_share %}
+        <div class="pl-form-group">
+            <span class="pl-form-label" id="remove-refund-{{ reg.pk }}-share-label">The instructor's share was already sent</span>
+            <div class="pl-radio-group" role="radiogroup" aria-labelledby="remove-refund-{{ reg.pk }}-share-label">
+                <label class="pl-radio-option">
+                    <input type="radio" name="refund-share_decision" value="take_back" :disabled="refund !== 'yes'">
+                    <span class="pl-radio-option__label">Take it back from the instructor</span>
+                </label>
+                <label class="pl-radio-option">
+                    <input type="radio" name="refund-share_decision" value="pl_covers" :disabled="refund !== 'yes'">
+                    <span class="pl-radio-option__label">Past Lives covers it. The instructor keeps their share.</span>
+                </label>
+            </div>
+            <p class="pl-field-hint">Pick one. A partial refund takes back the same part of the share.</p>
+        </div>
+        {% else %}
+        <p class="pl-refund-consequence" data-share-taken-back>The instructor's share was already sent, so the same part of it is taken back.</p>
+        {% endif %}
+        {% endif %}
+        <p class="pl-refund-consequence">The refund goes back the way they paid, and they're emailed a receipt.</p>
+    </div>
+</div>
+{% elif reg.amount_paid_cents > 0 %}
 <p style="margin:0 0 1rem;">
     {{ reg.first_name }} paid {{ reg.amount_paid_cents|cents_as_dollars }}. Removing does <strong>not</strong> refund them.
     Refunds are handled separately{% if viewer_has_refund_authority %} from the

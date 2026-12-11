@@ -3,7 +3,8 @@ All roster/waitlist action modals for one Workspace tab (teach + admin share thi
 Rendered once per page, one confirm modal per actionable row; the single
 promote-followup shell + its loader script render on waitlist tabs only.
 
-Context: can_manage, offering, viewer_has_refund_authority, claim_email_will_fire,
+Context: can_manage, offering, viewer_has_refund_authority, viewer_may_choose_share,
+share_sent_registration_ids, claim_email_will_fire,
 spots_remaining, and registrations OR waitlist_registrations (whichever tab).
 move_form (registrations tabs only, may be None) adds a move-student modal per row.
 {% endcomment %}
@@ -31,7 +32,7 @@ move_form (registrations tabs only, may be None) adds a move-student modal per r
         {% with full_name=reg.first_name|add:" "|add:reg.last_name %}
         {% url 'classes:registration_remove' reg.pk as remove_url %}
         {% with remove_title="Remove "|add:full_name|add:" from This Class?" %}
-        {% include "components/confirm_modal.html" with confirm_id="remove-reg-"|add:pk_str confirm_title=remove_title confirm_message="" confirm_body_include="classes/partials/remove_confirm_body.html" confirm_note_name="reason" confirm_note_label="Reason (internal, optional)" confirm_note_placeholder="Reason (internal, optional)" confirm_hx_post=remove_url confirm_hx_target="#reg-row-"|add:pk_str confirm_hx_vals='{"row":"reg"}' confirm_button_text="Remove" %}
+        {% include "components/confirm_modal.html" with confirm_id="remove-reg-"|add:pk_str confirm_title=remove_title confirm_message="" confirm_body_include="classes/partials/remove_confirm_body.html" confirm_note_name="reason" confirm_note_label="Reason (internal, optional)" confirm_note_placeholder="Reason (internal, optional)" confirm_hx_post=remove_url confirm_hx_target="#reg-row-"|add:pk_str confirm_hx_vals='{"row":"reg"}' confirm_hx_include="#remove-refund-"|add:pk_str confirm_button_text="Remove" %}
         {% endwith %}
         {% if reg.status == 'pending' %}
         {% url 'classes:registration_confirm_pending' reg.pk as confirmpending_url %}

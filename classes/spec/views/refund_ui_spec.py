@@ -42,9 +42,15 @@ def _grant_refunds(member) -> None:
 
 
 def describe_refund_form_partial():
-    def it_403s_an_instructor_without_the_grant(client):
+    def it_admits_the_classs_instructor_without_the_grant(client):
         member = _instructor(client, "form-noauth@example.com", "form-noauth")
         registration = _paid_registration(class_offering=ClassOfferingFactory(instructor=member, slug="fna-class"))
+        response = client.get(reverse("classes:admin_registration_refund_form", args=[registration.pk]))
+        assert response.status_code == 200
+
+    def it_403s_an_instructor_of_another_class(client):
+        _instructor(client, "form-other@example.com", "form-other")
+        registration = _paid_registration()
         response = client.get(reverse("classes:admin_registration_refund_form", args=[registration.pk]))
         assert response.status_code == 403
 
@@ -190,19 +196,37 @@ def describe_refund_post():
             )
         assert response.status_code == 204
 
-    def it_403s_an_instructor_without_the_grant(client):
+    def it_lets_the_classs_instructor_refund_without_the_grant(client):
         member = _instructor(client, "post-noauth@example.com", "post-noauth")
         registration = _paid_registration(class_offering=ClassOfferingFactory(instructor=member, slug="pna-class"))
+        with patch(
+            "billing.stripe_utils.create_refund",
+            return_value={"id": "re_ui_instructor", "status": "succeeded", "amount": 5000},
+        ):
+            response = client.post(
+                reverse("classes:admin_registration_refund", args=[registration.pk]), {"amount": "50.00"}
+            )
+        assert response.status_code == 204
+        assert registration.refunds.get().initiated_by == member.user
+
+    def it_403s_an_instructor_of_another_class(client):
+        _instructor(client, "post-other@example.com", "post-other")
+        registration = _paid_registration()
         response = client.post(
             reverse("classes:admin_registration_refund", args=[registration.pk]), {"amount": "50.00"}
         )
         assert response.status_code == 403
+        assert not registration.refunds.exists()
 
 
 def describe_detail_refunds_card():
-    def it_shows_history_without_internals_to_an_instructor_without_the_grant(client):
+    def it_shows_history_without_internals_to_a_guild_lead_who_does_not_teach_it(client):
+        from classes.factories import CategoryFactory
+        from tests.membership.factories import GuildFactory
+
         member = _instructor(client, "card-instr@example.com", "card-instr")
-        offering = ClassOfferingFactory(instructor=member, slug="card-instr-class")
+        guild = GuildFactory(guild_lead=member)
+        offering = ClassOfferingFactory(category=CategoryFactory(guild=guild), slug="card-instr-class")
         registration = _paid_registration(class_offering=offering)
         refunder = UserFactory(username="rex-refunder")
         PaymentRefundFactory(
@@ -287,13 +311,13 @@ def describe_refunds_card_partial():
 
 
 def describe_teach_portal_refunds():
-    def it_hides_the_action_column_from_an_instructor_without_the_grant(client):
+    def it_shows_the_refund_button_to_the_classs_instructor_without_the_grant(client):
         member = _instructor(client, "teach-nogrant@example.com", "teach-nogrant")
         offering = ClassOfferingFactory(instructor=member, slug="teach-nogrant-class")
         registration = _paid_registration(class_offering=offering)
         content = client.get(reverse("classes:teach_class_registrations", args=[offering.pk])).content.decode()
-        assert "refund-modal" not in content
-        assert reverse("classes:admin_registration_refund_form", args=[registration.pk]) not in content
+        assert "refund-modal" in content
+        assert reverse("classes:admin_registration_refund_form", args=[registration.pk]) in content
         # The teach portal stays uncluttered — no permission explainer here.
         assert "Refunds require the Refunds permission. Ask an admin." not in content
 

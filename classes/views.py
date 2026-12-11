@@ -63,7 +63,7 @@ if TYPE_CHECKING:
 from hub.toast import trigger_toast
 from hub.tutorial import TutorialStep
 from hub.permission_setup_views import page_setups
-from hub.view_as import classes_review_access_required, refund_authority_required
+from hub.view_as import classes_review_access_required, registration_refund_authority_required
 
 from classes.access import (
     ADMIN_SHELL,
@@ -3830,7 +3830,7 @@ def _registration_move_form(request: HttpRequest, offering: ClassOffering) -> "R
 
 def _teach_registrations_context(request: HttpRequest, offering: ClassOffering) -> dict[str, Any]:
     """Shared context for the roster (registrations) tabs and the ``refund-done`` table partial."""
-    from hub.view_as import has_refund_authority
+    from hub.view_as import has_class_refund_authority, has_refund_authority
 
     move_form = _registration_move_form(request, offering)
     show_cancelled = _roster_shows_cancelled(request)
@@ -3844,7 +3844,9 @@ def _teach_registrations_context(request: HttpRequest, offering: ClassOffering) 
         # On the full roster page this repeats the number _class_workspace_counts already put
         # in the context; it is the same property read twice, so the two cannot disagree.
         "waitlist_count": offering.waitlisted_count,
-        "viewer_has_refund_authority": has_refund_authority(request),
+        "viewer_has_refund_authority": has_class_refund_authority(request, offering),
+        "viewer_may_choose_share": has_refund_authority(request),
+        "share_sent_registration_ids": offering.registration_ids_with_sent_share(),
         "can_manage": True,
         "can_move": move_form is not None,
         "move_form": move_form,
@@ -5989,7 +5991,7 @@ def admin_registrations_export(request: HttpRequest) -> StreamingHttpResponse | 
 def admin_registration_detail(request: HttpRequest, pk: int) -> HttpResponse:
     from classes.forms import RegistrationMoveForm
 
-    from hub.view_as import has_refund_authority
+    from hub.view_as import has_class_refund_authority
 
     registration = get_object_or_404(
         _scoped_registrations(request)
@@ -6007,7 +6009,7 @@ def admin_registration_detail(request: HttpRequest, pk: int) -> HttpResponse:
             "active_tab": "registrations",
             "registration": registration,
             "move_form": RegistrationMoveForm(current=registration.class_offering),
-            "viewer_has_refund_authority": has_refund_authority(request),
+            "viewer_has_refund_authority": has_class_refund_authority(request, registration.class_offering),
             "duplicate_payment": duplicate_payment,
         },
     )
@@ -6075,16 +6077,19 @@ def _render_refund_form(
     )
 
 
-@refund_authority_required
+@registration_refund_authority_required
 def admin_registration_refund_form(request: HttpRequest, pk: int) -> HttpResponse:
     """GET partial — the refund modal body, loaded via HTMX by every host page."""
     from classes.forms import PaymentRefundForm
 
+    from hub.view_as import has_refund_authority
+
     registration = get_object_or_404(Registration, pk=pk)
-    return _render_refund_form(request, registration, PaymentRefundForm(registration=registration))
+    form = PaymentRefundForm(registration=registration, may_choose_share=has_refund_authority(request))
+    return _render_refund_form(request, registration, form)
 
 
-@refund_authority_required
+@registration_refund_authority_required
 @require_POST
 def admin_registration_refund(request: HttpRequest, pk: int) -> HttpResponse:
     """Issue a real Stripe refund — 204 + toast + ``refund-done`` on success.
@@ -6093,14 +6098,17 @@ def admin_registration_refund(request: HttpRequest, pk: int) -> HttpResponse:
     loud: an error toast carries Stripe's message and the modal stays open —
     re-rendered in the failed state, whose action is Retry (the FAILED audit row
     is the anchor). A ``REFUNDS`` holder may refund any registration — that is
-    what the grant means (§5.6).
+    what the grant means (§5.6); the class's instructor refunds their own class's,
+    and a share already sent is always taken back from them (#1613).
     """
     from billing.exceptions import RefundError
     from classes.forms import PaymentRefundForm
     from hub.toast import trigger_client_event, trigger_toast
+    from hub.view_as import has_refund_authority
 
     registration = get_object_or_404(Registration, pk=pk)
-    form = PaymentRefundForm(request.POST, registration=registration)
+    may_choose_share = has_refund_authority(request)
+    form = PaymentRefundForm(request.POST, registration=registration, may_choose_share=may_choose_share)
     if not form.is_valid():
         return _render_refund_form(request, registration, form)
     if registration.is_eventbrite:
@@ -6119,7 +6127,8 @@ def admin_registration_refund(request: HttpRequest, pk: int) -> HttpResponse:
         )
     except RefundError as exc:
         registration.refresh_from_db()
-        response = _render_refund_form(request, registration, PaymentRefundForm(registration=registration))
+        fresh = PaymentRefundForm(registration=registration, may_choose_share=may_choose_share)
+        response = _render_refund_form(request, registration, fresh)
         trigger_toast(response, f"Refund failed: {exc}", "error")
         return response
     from billing.models import PaymentRefund
@@ -6154,7 +6163,7 @@ def _refund_through_eventbrite(
 @classes_registrations_access_required
 def admin_registration_refunds_card(request: HttpRequest, pk: int) -> HttpResponse:
     """The detail page's Refunds card — also the ``refund-done`` refresh target."""
-    from hub.view_as import has_refund_authority
+    from hub.view_as import has_class_refund_authority
 
     registration = get_object_or_404(_scoped_registrations(request).prefetch_related(_refunds_prefetch()), pk=pk)
     return render(
@@ -6162,7 +6171,7 @@ def admin_registration_refunds_card(request: HttpRequest, pk: int) -> HttpRespon
         "classes/admin/partials/registration_refunds_card.html",
         {
             "registration": registration,
-            "viewer_has_refund_authority": has_refund_authority(request),
+            "viewer_has_refund_authority": has_class_refund_authority(request, registration.class_offering),
         },
     )
 
@@ -6197,7 +6206,7 @@ def _registration_manageable_or_403(request: HttpRequest, pk: int) -> Registrati
 
 def _registration_row_response(request: HttpRequest, registration: Registration) -> HttpResponse:
     """Render the shared roster row partial for one registration (fresh, annotated)."""
-    from hub.view_as import has_refund_authority
+    from hub.view_as import has_class_refund_authority
 
     offering = registration.class_offering
     # The unfiltered base on purpose: the action that got here has usually just moved this
@@ -6212,7 +6221,7 @@ def _registration_row_response(request: HttpRequest, registration: Registration)
             "offering": offering,
             "can_manage": True,
             "can_move": _registration_move_form(request, offering) is not None,
-            "viewer_has_refund_authority": has_refund_authority(request),
+            "viewer_has_refund_authority": has_class_refund_authority(request, offering),
         },
     )
 
@@ -6456,24 +6465,73 @@ def registration_restore(request: HttpRequest, pk: int) -> HttpResponse:
     return redirect("classes:teach_class_registrations", pk=offering.pk)
 
 
+def _remove_refund_form(request: HttpRequest, registration: Registration) -> "PaymentRefundForm | None":
+    """The refund the Remove confirm asked for (``refund=yes``, #1613), bound, or ``None`` for none.
+
+    Raises:
+        PermissionDenied: If the viewer may not refund this class's registrations.
+    """
+    from django.core.exceptions import PermissionDenied
+
+    from classes.forms import PaymentRefundForm
+    from hub.view_as import has_class_refund_authority, has_refund_authority
+
+    if request.POST.get("refund") != "yes":
+        return None
+    if not has_class_refund_authority(request, registration.class_offering):
+        raise PermissionDenied("You don't have access to refund this registration.")
+    return PaymentRefundForm(
+        request.POST, prefix="refund", registration=registration, may_choose_share=has_refund_authority(request)
+    )
+
+
 @login_required
 @require_POST
 def registration_remove(request: HttpRequest, pk: int) -> HttpResponse:
-    """Staff-remove a registrant (seat-holder or waitlister) behind the confirm modal."""
+    """Staff-remove a registrant (seat-holder or waitlister) behind the confirm modal.
+
+    A refund asked for in the confirm (#1613) is validated before anything changes, then
+    issued after the removal: a refund that fails leaves the registrant removed, says so
+    loudly, and the row's Retry Refund picks it up.
+    """
+    from billing.exceptions import RefundError
+    from billing.models import PaymentRefund
     from classes.exceptions import RegistrationStateError
     from hub.toast import trigger_toast
 
     registration = _registration_manageable_or_403(request, pk)
     was_waitlisted = registration.status == Registration.Status.WAITLISTED
+    refund_form = _remove_refund_form(request, registration)
+    if refund_form is not None and not (registration.refunds_on_remove and refund_form.is_valid()):
+        response = _row_response(request, registration)
+        problem = next(iter(refund_form.errors.values()), ["This payment can't be refunded here. Use Refund instead."])
+        trigger_toast(response, f"Not removed: {problem[0]}", "error")
+        return response
     try:
-        registration.remove_by_staff(actor=request.user, reason=request.POST.get("reason", ""))
+        refund = registration.remove_by_staff(
+            actor=request.user,
+            reason=request.POST.get("reason", ""),
+            refund_cents=refund_form.amount_cents if refund_form else 0,
+            share_decision=refund_form.chosen_share_decision if refund_form else "",
+        )
     except RegistrationStateError as exc:
         response = _row_response(request, registration)
         trigger_toast(response, str(exc), "error")
         return response
+    except RefundError as exc:
+        registration.refresh_from_db()
+        response = _row_response(request, registration)
+        trigger_toast(response, f"{registration.first_name} was removed, but the refund failed: {exc}", "error")
+        return response
     response = _row_response(request, registration)
     where = "waitlist" if was_waitlisted else "class"
-    trigger_toast(response, f"{registration.first_name} removed from the {where}.", "success")
+    message = f"{registration.first_name} removed from the {where}."
+    if refund is not None:
+        if refund.status == PaymentRefund.Status.SUCCEEDED:
+            message = f"{registration.first_name} removed from the class and refunded ${refund.amount_cents / 100:.2f}."
+        else:
+            message = f"{registration.first_name} removed from the class. Refund sent; Stripe is processing it."
+    trigger_toast(response, message, "success")
     return response
 
 

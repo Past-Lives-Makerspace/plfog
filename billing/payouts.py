@@ -1573,6 +1573,19 @@ def sent_payouts_for(source: Any) -> list[Payout]:
     ]
 
 
+def registration_ids_with_sent_share(offering: Any) -> frozenset[int]:
+    """Ids of ``offering``'s registrations with a share :func:`sent_payouts_for` would find, in one query (#1613).
+
+    The roster's Remove confirms read it to know which rows ask the share choice.
+    """
+    rows = Payout.objects.filter(
+        registration__class_offering=offering,
+        status__in=_SENT_STATUSES,
+        amount_cents__gt=models.F("reversed_cents"),
+    )
+    return frozenset(rows.values_list("registration_id", flat=True))
+
+
 def settle_refund_share(refund: Any) -> None:
     """On a refund's success: take the sent share back if the admin chose to, else record Past Lives covering it.
 

@@ -168,6 +168,12 @@ def cents_as_dollars(cents: int | None) -> str:
 
 
 @register.filter
+def cents_as_decimal(cents: int) -> str:
+    """Format integer cents as a plain decimal, ``1234.50``: the value a number input takes (#1613)."""
+    return f"{cents / 100:.2f}"
+
+
+@register.filter
 def cents_as_price(value: int | None) -> str:
     """Format integer cents as a dollar string. Zero renders as "Free"; whole dollars drop the decimals."""
     if value is None:
