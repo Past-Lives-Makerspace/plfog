@@ -1,12 +1,14 @@
 YOU'RE IN!
 
-Hi {{ registration.first_name }},
+{% if gift %}Hi {{ gift.buyer_first_name }},
 
-Great news: a spot opened up in "{{ offering.title }}" and you've been added to the class. Your seat is confirmed and held for you.
+{{ registration.full_name }}'s seat in "{{ offering.title }}", the class you gave them, is confirmed, and part of it is still to pay.{% else %}Hi {{ registration.first_name }},
+
+Great news: a spot opened up in "{{ offering.title }}" and you've been added to the class. Your seat is confirmed and held for you.{% endif %}
 
 Amount due: ${{ amount_due_dollars }}
 
-No payment is required to hold your seat. When you're ready, you can pay online with the link below.
+No payment is required to hold {% if gift %}their{% else %}your{% endif %} seat. When you're ready, you can pay online with the link below.
 
 Pay now:
 {{ pay_url }}

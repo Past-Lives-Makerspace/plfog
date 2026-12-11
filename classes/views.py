@@ -746,8 +746,11 @@ def _registration_initial_for_user(user: "AbstractBaseUser | AnonymousUser | Non
 
 
 def _cache_registration_to_profile(request: HttpRequest, registration: Registration) -> None:
-    """Seed the logged-in user's profile from their registration answers (no-op for guests)."""
-    if not request.user.is_authenticated:
+    """Seed the logged-in user's profile from their registration answers (no-op for guests and for a gift).
+
+    A gift's row holds the recipient, not the signed in buyer, so it is nothing to remember about them (#1490 part 6).
+    """
+    if not request.user.is_authenticated or registration.is_gift:
         return
     from core.models import UserProfile
 
@@ -843,6 +846,41 @@ def _confirm_free_registration(request: HttpRequest, registration: Registration)
 
     ensure_account_for_registration(registration)
     return redirect("classes:register_success", **registration.class_offering.register_kwargs)
+
+
+GIFT_CLASS_FULL = "This class just filled up, so it can't be given as a gift. You can still join the waitlist yourself."
+
+
+def _posted_gift_email(request: HttpRequest) -> str:
+    """The recipient's address a ticked This is a gift posted, or "" when this POST is no gift (#1490 part 6).
+
+    Read before the form exists, because the address decides which signup is already there. The
+    form re-validates it, and drops the box entirely while the Gift certificates switch is off.
+    """
+    from billing.gift_certificates import is_selling
+
+    if request.method != "POST" or not request.POST.get("is_gift") or not is_selling():
+        return ""
+    return (request.POST.get("gift_email") or "").strip()
+
+
+def _refuses_gift(request: HttpRequest, form: RegistrationForm, registration: Registration) -> bool:
+    """Refuse a gift to someone who already holds this class, on the form; False when this is no such gift.
+
+    The buyer's own unfinished gift, made in this browser, is resumed like any unfinished signup.
+    Anything else the recipient holds (their own seat, a gift from someone else, a waitlist place)
+    is theirs, so the gift is refused with a message as the decided default (#1490 part 6).
+    """
+    if not form.gifting:
+        return False
+    if registration.status == Registration.Status.PENDING and _owns_registration(request, registration):
+        return False
+    first_name = form.cleaned_data["gift_first_name"]
+    form.add_error(
+        "gift_email",
+        f"{first_name} is already signed up for {registration.class_offering.title}, so it can't be given to them.",
+    )
+    return True
 
 
 def _already_signed_up_message(registration: Registration) -> str:
@@ -1194,7 +1232,7 @@ def _start_registration_payment(
         checkout = stripe_utils.create_class_checkout_session(
             amount_cents=spend.card_cents,
             product_name=product_name,
-            customer_email=registration.email,
+            customer_email=registration.payer_email,
             success_url=success_url,
             cancel_url=cancel_url,
             metadata={
@@ -1270,6 +1308,42 @@ def register_old_address(request: HttpRequest, slug: str, route: str) -> HttpRes
     )
 
 
+def _submit_registration(
+    request: HttpRequest, form: RegistrationForm, *, existing: Registration | None, claim: Registration | None
+) -> HttpResponse | None:
+    """Act on a valid signup: convert a claim, start a new signup, or go back to the one already there.
+
+    One signup per person per class. The impatient second click belongs on the page the first
+    one was already taking them to, not on a second row eating a second seat. ``existing`` was
+    resolved from the same (stripped) address the form cleans to, because the shape of the form
+    depended on the answer; if the two ever disagreed, the constraint still catches the duplicate
+    at the insert and ``_save_registration`` resumes from there.
+
+    Returns None when a gift was refused on the form (#1490 part 6), so the page redraws with it.
+    """
+    offering = form.offering
+    if existing is not None and claim is not None and claim.pk == existing.pk:
+        return _convert_waitlist_claim(request, form, existing)
+    if existing is None:
+        stamp_visit_source(request, form.instance)
+        registration, created = _save_registration(form, offering, form.attendee_email)
+        if created:
+            # This browser made it, so this browser may resume it. Written before any Stripe
+            # round trip, so a registrant who abandons checkout and clicks again still owns
+            # the row they are coming back to.
+            _remember_registration(request, registration)
+            _cache_registration_to_profile(request, registration)
+            if form.is_waitlist:
+                # The form set status=WAITLISTED on save (see RegistrationForm.save), so the
+                # WAITLIST_JOINED activity was logged at creation time.
+                return _joined_waitlist(request, registration)
+            return _start_registration_payment(request, form, registration)
+        existing = registration
+    if _refuses_gift(request, form, existing):
+        return None
+    return _resume_existing_registration(request, existing, form)
+
+
 def register(request: HttpRequest, class_slug: str, pk: int) -> HttpResponse:
     """Public registration form — collects info, signs waivers, kicks off Stripe Checkout.
 
@@ -1331,7 +1405,11 @@ def register(request: HttpRequest, class_slug: str, pk: int) -> HttpResponse:
     # re-charge them at full freight with their code wiped off the row. Asking who
     # already holds a seat, before deciding, is what stops that. ``claim`` was resolved
     # above, ahead of the cutoff gate.
-    existing = offering.live_registration_for_email(bound_email) if bound_email else None
+    #
+    # A gift is about the recipient's seat, so their address is the one asked about (#1490 part 6).
+    gift_email = _posted_gift_email(request)
+    lookup_email = gift_email or bound_email
+    existing = offering.live_registration_for_email(lookup_email) if lookup_email else None
     # Their own row only changes the answer when it is one of the rows making the class
     # full. A WAITLISTED row consumes no seat, so somebody already queued is still told a
     # sold-out class is sold out, and their re-submit is still a waitlist submit.
@@ -1342,6 +1420,11 @@ def register(request: HttpRequest, class_slug: str, pk: int) -> HttpResponse:
     is_waitlist = (
         claim is None and not holds_seat and spots is not None and (request.GET.get("waitlist") == "1" or spots <= 0)
     )
+    if is_waitlist and gift_email:
+        # The class filled after the gift box was drawn. A gift never lands on a waitlist, and the
+        # waitlist form has no gift box, so posting on would queue the buyer instead without asking.
+        messages.error(request, GIFT_CLASS_FULL)
+        return redirect(offering.register_path)
 
     form = RegistrationForm(
         request.POST or None,
@@ -1360,33 +1443,9 @@ def register(request: HttpRequest, class_slug: str, pk: int) -> HttpResponse:
     )
 
     if request.method == "POST" and form.is_valid():
-        # One signup per person per class. The impatient second click belongs on the
-        # page the first one was already taking them to, not on a second row eating a
-        # second seat. Answered before either branch saves, and for both branches.
-        #
-        # ``existing`` was resolved above, from the same (stripped) address the form
-        # cleans to, because the shape of the form depended on the answer. If the two
-        # ever disagreed, the constraint still catches the duplicate at the insert and
-        # ``_save_registration`` resumes from there.
-        if existing is not None:
-            if claim is not None and claim.pk == existing.pk:
-                return _convert_waitlist_claim(request, form, existing)
-            return _resume_existing_registration(request, existing, form)
-
-        stamp_visit_source(request, form.instance)
-        registration, created = _save_registration(form, offering, form.cleaned_data["email"])
-        if not created:
-            return _resume_existing_registration(request, registration, form)
-        # This browser made it, so this browser may resume it. Written before any Stripe
-        # round trip, so a registrant who abandons checkout and clicks again still owns
-        # the row they are coming back to.
-        _remember_registration(request, registration)
-        _cache_registration_to_profile(request, registration)
-        if is_waitlist:
-            # The form set status=WAITLISTED on save (see RegistrationForm.save), so the
-            # WAITLIST_JOINED activity was logged at creation time.
-            return _joined_waitlist(request, registration)
-        return _start_registration_payment(request, form, registration)
+        response = _submit_registration(request, form, existing=existing, claim=claim)
+        if response is not None:
+            return response
 
     upcoming_sessions = list(offering.sessions.filter(starts_at__gte=timezone.now()).order_by("starts_at"))
 
@@ -1627,7 +1686,7 @@ def my_registration_pay(request: HttpRequest, token: str) -> HttpResponse:
     checkout = stripe_utils.create_class_checkout_session(
         amount_cents=balance,
         product_name=f"{offering.title} (balance)",
-        customer_email=registration.email,
+        customer_email=registration.payer_email,
         success_url=success_url,
         cancel_url=cancel_url,
         metadata={

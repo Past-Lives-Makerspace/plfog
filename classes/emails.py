@@ -70,6 +70,10 @@ def send_registration_confirmation(registration: "Registration", *, period: str 
     """
     from classes.models import ClassSettings
 
+    if registration.is_gift:
+        # A gift's recipient gets the gift email in place of this one, and its buyer the receipt (#1490 part 6).
+        send_gift_emails(registration, period=period)
+        return
     settings_obj = ClassSettings.load()
     offering = registration.class_offering
     upcoming_sessions = list(offering.sessions.filter(starts_at__gte=timezone.now()).order_by("starts_at"))
@@ -109,6 +113,120 @@ def send_registration_confirmation(registration: "Registration", *, period: str 
         url=reverse("classes:my_registration", kwargs={"token": registration.self_serve_token}),
         email_to=registration.email,
         period=period or f"reg:{registration.pk}:confirmation",
+    )
+
+
+GIFT_RECEIPT_EVENT = "classes.gift_receipt"
+"""The buyer's receipt for a gifted class (#1490 part 6), declared in ``core.events.registry``."""
+
+
+def _absolute_photo_url(url: str) -> str:
+    """A photo URL a mail client can load: storage URLs are already absolute, a local ``/media/`` one is not."""
+    return _absolute_url(url) if url.startswith("/") else url
+
+
+def gift_email_context(registration: Registration) -> dict[str, object]:
+    """The recipient's gift email: who gave it, their note, the class, when, where, what to bring, how to manage it.
+
+    No price anywhere: it is a gift. ``balance_due_cents`` decides whether it may say the seat is paid
+    for (a staff confirm of an unfinished gift can leave money owed, which the buyer is asked for).
+    """
+    offering = registration.class_offering
+    upcoming_sessions = list(offering.sessions.filter(starts_at__gte=timezone.now()).order_by("starts_at"))
+    return {
+        "registration": registration,
+        "gift": registration.gift,
+        "offering": offering,
+        "upcoming_sessions": upcoming_sessions,
+        "photo_url": _absolute_photo_url(offering.card_photo_url),
+        "self_serve_url": _absolute_url(
+            reverse("classes:my_registration", kwargs={"token": registration.self_serve_token})
+        ),
+        "class_url": offering.public_url,
+        "balance_due_cents": registration.balance_due_cents,
+    }
+
+
+def gift_receipt_context(registration: Registration) -> dict[str, object]:
+    """The buyer's receipt: the class and who it is for, then what it cost and how each part was paid.
+
+    Cents throughout. ``code_cents`` is the part a gift code paid and ``credit_cents`` the buyer's own
+    credit; the card paid what is left of ``amount_paid_cents``, and anything still owed is shown too.
+    """
+    from billing.models import Credit
+    from django.db.models import Sum
+
+    offering = registration.class_offering
+    code_lines = Credit.objects.held_by(registration).filter(member__isnull=True)
+    code_cents = -int(code_lines.aggregate(total=Sum("amount"))["total"] or 0)
+    credit_cents = registration.credit_cents - code_cents
+    balance_due_cents = registration.balance_due_cents
+    card_cents = registration.amount_paid_cents - registration.credit_cents
+    # Where a refund goes back, in the order the parts were paid: each to where it came from (#1490 part 4b).
+    places = [
+        place
+        for cents, place in ((card_cents, "your card"), (credit_cents, "your My Tab"), (code_cents, "the gift code"))
+        if cents
+    ]
+    return {
+        "registration": registration,
+        "gift": registration.gift,
+        "offering": offering,
+        "refund_to": " and ".join([", ".join(places[:-1]), places[-1]] if len(places) > 1 else places),
+        "first_session": offering.sessions.filter(starts_at__gte=timezone.now()).order_by("starts_at").first(),
+        "photo_url": _absolute_photo_url(offering.card_photo_url),
+        "class_url": offering.public_url,
+        "price_cents": registration.amount_paid_cents + balance_due_cents,
+        "credit_cents": credit_cents,
+        "code_cents": code_cents,
+        "card_cents": card_cents,
+        "balance_due_cents": balance_due_cents,
+        "paid_cents": registration.amount_paid_cents,
+    }
+
+
+def send_gift_emails(registration: Registration, *, period: str = "") -> None:
+    """Emit a gifted seat's emails at confirm: the recipient's gift email, then the buyer's receipt (#1490 part 6).
+
+    The gift email is the recipient's confirmation, so it rides ``registration_confirmed`` with its
+    bell row to the recipient's member, as a confirmation does. Each has its own period, so a webhook
+    replay sends neither twice. A staff Restore passes its own ``period`` and resends the gift email
+    alone: nothing was paid again.
+    """
+    from core.events.senders import emit_with_email_shell
+
+    gift = registration.gift
+    offering = registration.class_offering
+    url = reverse("classes:my_registration", kwargs={"token": registration.self_serve_token})
+    emit_with_email_shell(
+        "registration_confirmed",
+        actor=registration.member.user if registration.member is not None else None,
+        target=registration,
+        context={"member": registration.member},
+        subject=f"{gift.buyer_first_name} gave you a class: {offering.title}",
+        text_template="classes/emails/gift.txt",
+        html_template="classes/emails/gift.html",
+        template_context=gift_email_context(registration),
+        in_app_title="You've been given a class",
+        in_app_body=offering.title,
+        url=url,
+        email_to=registration.email,
+        period=period or f"reg:{registration.pk}:gift",
+    )
+    if period:
+        return
+    emit_with_email_shell(
+        GIFT_RECEIPT_EVENT,
+        target=registration,
+        context={"member": None},
+        subject=f"Your receipt: {offering.title} for {registration.full_name}",
+        text_template="classes/emails/gift_receipt.txt",
+        html_template="classes/emails/gift_receipt.html",
+        template_context=gift_receipt_context(registration),
+        email_to=gift.buyer_email,
+        period=f"reg:{registration.pk}:gift_receipt",
+        recipient_user_ids=set(),
+        log_activity=False,
     )
 
 
@@ -633,6 +751,7 @@ def _promoted_template_context(registration: "Registration") -> dict[str, object
             reverse("classes:my_registration_pay", kwargs={"token": registration.self_serve_token})
         ),
         "amount_due_dollars": f"{registration.balance_due_cents / 100:.2f}",
+        "gift": registration.gift_or_none,
     }
 
 
@@ -685,19 +804,26 @@ def send_payment_link_email(registration: "Registration", actor: "User | None") 
     offering = registration.class_offering
     template_context = _promoted_template_context(registration)
     now = timezone.now()
+    # A gift's money is owed by its buyer, so the link goes to them, worded for them (#1490 part 6).
+    gift = registration.gift_or_none
+    payer = registration.payer_member
     emit_with_email_shell(
         "waitlist_promoted_pay",
-        actor=registration.member.user if registration.member is not None else None,
+        actor=payer.user if payer is not None else None,
         target=registration,
-        context={"member": registration.member},
-        subject=f"You're in! Complete your payment for {offering.title}",
+        context={"member": payer},
+        subject=(
+            f"Finish paying for {registration.full_name}'s seat in {offering.title}"
+            if gift is not None
+            else f"You're in! Complete your payment for {offering.title}"
+        ),
         text_template="classes/emails/promoted_pay.txt",
         html_template="classes/emails/promoted_pay.html",
         template_context=template_context,
         in_app_title="You're in — complete your payment",
         in_app_body=offering.title,
         url=reverse("classes:my_registration", kwargs={"token": registration.self_serve_token}),
-        email_to=registration.email,
+        email_to=registration.payer_email,
         period=f"reg:{registration.pk}:paylink:{now:%Y%m%d%H%M}",
     )
     registration.payment_link_sent_at = now
@@ -731,7 +857,8 @@ def send_removal_notice(registration: "Registration", *, was_waitlisted: bool) -
         "registration": registration,
         "offering": offering,
         "was_waitlisted": was_waitlisted,
-        "show_refund_note": not was_waitlisted and registration.amount_paid_cents > 0,
+        # A gift's recipient paid nothing, so is told of no payment or refund; the buyer's refund receipt says it (#1490 part 6).
+        "show_refund_note": not was_waitlisted and registration.amount_paid_cents > 0 and not registration.is_gift,
         "amount_paid_dollars": f"{registration.amount_paid_cents / 100:.2f}",
         "class_url": offering.public_url,
         "browse_url": _absolute_url(reverse("classes:public_list")),
