@@ -83,6 +83,7 @@
 <div class="pl-card" style="text-align:center">
   <p class="pl-text-muted">{% if reconciliation_scoped %}No payments for your guilds or classes in these dates. Pick a different month.{% else %}No payments to reconcile in this window. Pick a different month.{% endif %}</p>
 </div>
+{% if reconciliation.gift_credit %}{% include "billing/partials/_reconciliation_gift_credit.html" with gift=reconciliation.gift_credit %}{% endif %}
 {% else %}
 
 {% for kind, heading, rows in reconciliation.ordered_groups %}
@@ -181,6 +182,8 @@
 </div>
 {% endif %}
 
+{% if reconciliation.gift_credit %}{% include "billing/partials/_reconciliation_gift_credit.html" with gift=reconciliation.gift_credit %}{% endif %}
+
 {# Contributing transactions — collapsed by default (optional-secondary-form pattern). #}
 <div class="pl-card" style="margin-bottom:1.25rem" x-data="{ open: false }">
   <div class="pl-toolbar" style="margin-bottom:0">
@@ -199,14 +202,14 @@
             <th class="text-right">Gross</th>
             <th class="text-right">Refunded</th>
             <th class="text-right">Net</th>
-            {% if reconciliation_scoped %}<th class="text-right">Your Share</th>{% else %}<th></th>{% endif %}
+            {% if reconciliation_scoped %}<th class="text-right">Your Share</th>{% else %}<th class="text-right">Stripe Fee</th><th></th>{% endif %}
           </tr>
         </thead>
         <tbody>
           {% for line in reconciliation.lines %}
           {% include "billing/partials/_reconciliation_line_row.html" %}
           {% empty %}
-          <tr><td colspan="8" class="pl-text-muted" style="text-align:center;padding:1rem">No transactions in this window.</td></tr>
+          <tr><td colspan="{% if reconciliation_scoped %}8{% else %}9{% endif %}" class="pl-text-muted" style="text-align:center;padding:1rem">No transactions in this window.</td></tr>
           {% endfor %}
         </tbody>
       </table>
@@ -226,7 +229,7 @@
               <th class="text-right">Gross</th>
               <th class="text-right">Refunded</th>
               <th class="text-right">Net</th>
-              {% if reconciliation_scoped %}<th class="text-right">Your Share</th>{% else %}<th></th>{% endif %}
+              {% if reconciliation_scoped %}<th class="text-right">Your Share</th>{% else %}<th class="text-right">Stripe Fee</th><th></th>{% endif %}
             </tr>
           </thead>
           <tbody>

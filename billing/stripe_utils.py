@@ -17,7 +17,7 @@ import logging
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, Any, ClassVar, TypeVar
+from typing import TYPE_CHECKING, Any, ClassVar, TypeVar, cast
 
 import stripe
 from django.core.exceptions import ImproperlyConfigured
@@ -755,56 +755,67 @@ def charge_for_payment_intent(*, payment_intent_id: str) -> str:
 
 
 def create_transfer(
-    *, amount_cents: int, destination: str, source_transaction: str, idempotency_key: str, metadata: dict[str, str]
+    *,
+    amount_cents: int,
+    destination: str,
+    source_transaction: str | None,
+    idempotency_key: str,
+    metadata: dict[str, str],
 ) -> str:
     """Transfer ``amount_cents`` to a connected account, tied to the charge that paid for it.
 
     ``source_transaction`` lets the transfer succeed while the charge is still settling; once
-    the charge has settled it draws on the available balance (#662 plan, Risk). Returns the
-    ``tr_...`` id. Stripe errors propagate to ``Payout.send``.
+    the charge has settled it draws on the available balance (#662 plan, Risk). None sends from
+    the platform's available balance with no charge named (#1490 part 5: a certificate's charge
+    whose room earlier, since reversed, transfers used up). Returns the ``tr_...`` id. Stripe
+    errors propagate to ``Payout.send``.
     """
     client = _get_stripe_client()
-    transfer = client.v1.transfers.create(
-        params={
-            "amount": amount_cents,
-            "currency": "usd",
-            "destination": destination,
-            "source_transaction": source_transaction,
-            "metadata": metadata,
-        },
-        options={"idempotency_key": idempotency_key},
-    )
+    params: dict[str, Any] = {"amount": amount_cents, "currency": "usd", "destination": destination}
+    if source_transaction is not None:
+        params["source_transaction"] = source_transaction
+    params["metadata"] = metadata
+    transfer = client.v1.transfers.create(params=cast("Any", params), options={"idempotency_key": idempotency_key})
     return transfer.id
 
 
-def find_payout_transfer(*, payout_pk: int, created_after: datetime) -> str | None:
+def find_payout_transfer(*, payout_pk: int, created_after: datetime, certificate_pk: int | None = None) -> str | None:
     """The transfer plfog made for payout ``payout_pk`` (its ``payout_pk`` metadata), if any.
 
+    ``certificate_pk`` picks one part of a share paid with credit (#1490 part 5): that
+    certificate's transfer, or with None the card part, whose metadata names no certificate.
     Lists the platform's transfers created since the payout row; volume is a few a day.
     Stripe errors propagate.
     """
+    wanted = None if certificate_pk is None else str(certificate_pk)
     client = _get_stripe_client()
     page = client.v1.transfers.list(params={"created": {"gte": int(created_after.timestamp())}, "limit": 100})
     for transfer in page.auto_paging_iter():
         metadata = transfer.metadata
-        if metadata is not None and "payout_pk" in metadata and metadata["payout_pk"] == str(payout_pk):
+        if metadata is None or "payout_pk" not in metadata or metadata["payout_pk"] != str(payout_pk):
+            continue
+        if (metadata["certificate_pk"] if "certificate_pk" in metadata else None) == wanted:
             return transfer.id
     return None
 
 
-def reverse_transfer(*, transfer_id: str, amount_cents: int, refund_pk: int, payout_pk: int) -> str:
+def reverse_transfer(
+    *, transfer_id: str, amount_cents: int, refund_pk: int, payout_pk: int, certificate_pk: int | None = None
+) -> str:
     """Take ``amount_cents`` of a sent share back from the payee: a transfer reversal (#662, part 3).
 
     Keyed ``payout-reversal-<refund pk>-<payout pk>``, since one refund may reverse each of a
     class's instructors' transfers (#780), and tagged with ``refund_pk`` metadata, so a replay
     returns the same reversal and ``find_transfer_reversal`` can find it after the key expires.
+    A credit part's transfer (#1490 part 5, ``certificate_pk``) adds ``-g<certificate pk>`` to the key.
     Returns the ``trr_...`` id. Stripe errors propagate.
     """
     client = _get_stripe_client()
+    part = "" if certificate_pk is None else f"-g{certificate_pk}"
     reversal = client.v1.transfers.reversals.create(
         transfer_id,
         params={"amount": amount_cents, "metadata": {"refund_pk": str(refund_pk)}},
-        options={"idempotency_key": f"payout-reversal-{refund_pk}-{payout_pk}"},
+        options={"idempotency_key": f"payout-reversal-{refund_pk}-{payout_pk}{part}"},
     )
     return reversal.id
 

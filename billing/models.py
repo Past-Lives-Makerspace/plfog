@@ -11,7 +11,7 @@ from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured, ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models, transaction
-from django.db.models import DecimalField, F, OuterRef, Q, Subquery, Sum, Value
+from django.db.models import DecimalField, F, Min, OuterRef, Q, Subquery, Sum, Value
 from django.db.models.functions import Coalesce, Now
 from django.utils import timezone
 
@@ -2328,6 +2328,26 @@ def _stripe_unanswered() -> tuple[type[Exception], ...]:
     return (stripe.APIConnectionError, stripe.APIError, stripe.RateLimitError)
 
 
+@dataclass(frozen=True)
+class TransferPart:
+    """One transfer a share is sent in (#1490 part 5): the card part (``certificate_id`` None) or one certificate's."""
+
+    certificate_id: int | None
+    cents: int
+
+
+@dataclass(frozen=True)
+class ReversiblePart:
+    """One sent transfer of a share and what a refund can still take back from it (#1490 part 5).
+
+    ``transfer`` is the credit part's row, or None for the card part (``Payout.stripe_transfer_id``).
+    """
+
+    transfer: PayoutTransfer | None
+    stripe_transfer_id: str
+    room_cents: int
+
+
 #: Every source a ``Payout`` can come from; exactly one is set on a row.
 PAYOUT_SOURCE_FIELDS = ("registration", "orientation_booking", "reservation", "cubby_payment", "sale")
 
@@ -2685,6 +2705,10 @@ class Payout(models.Model):
         if account is None:
             self._fail("The payee has no payout account in the current Stripe mode.")
             return
+        parts = self.transfer_parts()
+        if not _card_only(parts):
+            self._send_parts(parts, account.stripe_account_id, replay=replay)
+            return
         if replay:
             # Stripe forgets an idempotency key after 24 hours; a replay later than that would send
             # again, so first find the transfer the unanswered attempt may have made. If Stripe
@@ -2722,6 +2746,188 @@ class Payout(models.Model):
             return
         self.mark_sent(self.stripe_transfer_id)
 
+    def transfer_parts(self) -> list[TransferPart]:
+        """The transfers this share is sent in (#1490 part 5): the card part first, then each certificate's, by pk.
+
+        A class signup paid partly or wholly with credit splits the share by how it was paid
+        (``credit_spend.paid_parts``, the last part taking the rounding); anything else is one card part.
+        """
+        from billing.credit_spend import paid_parts
+        from billing.reconciliation import split_by_weight
+
+        if self.registration_id is None:
+            return [TransferPart(None, self.amount_cents)]
+        paid = paid_parts(cast("Any", self.registration))
+        if not paid.has_credit:
+            return [TransferPart(None, self.amount_cents)]
+        weights: list[tuple[int | None, int]] = [(None, paid.card_cents)] if paid.card_cents else []
+        weights += sorted(paid.credit_cents_by_certificate.items(), key=lambda item: (item[0] is None, item[0] or 0))
+        amounts = split_by_weight(self.amount_cents, [cents for _, cents in weights])
+        return [TransferPart(key, cents) for (key, _), cents in zip(weights, amounts, strict=True) if cents > 0]
+
+    def landed_parts(self) -> dict[int | None, str]:
+        """The parts Stripe already accepted, by certificate pk (None for the card part), with their transfer ids."""
+        landed: dict[int | None, str] = {
+            row.certificate_id: row.stripe_transfer_id for row in self.credit_transfers.all()
+        }
+        if self.stripe_transfer_id:
+            landed[None] = self.stripe_transfer_id
+        return landed
+
+    def reversible_parts(self) -> list[ReversiblePart]:
+        """Each sent transfer of this share, card part first, with what a refund can still take back from it."""
+        rows = list(self.credit_transfers.order_by("pk"))
+        card_sent = self.amount_cents - sum(row.amount_cents for row in rows)
+        card_reversed = self.reversed_cents - sum(row.reversed_cents for row in rows)
+        parts = (
+            [ReversiblePart(None, self.stripe_transfer_id, card_sent - card_reversed)]
+            if self.stripe_transfer_id
+            else []
+        )
+        return parts + [
+            ReversiblePart(row, row.stripe_transfer_id, row.amount_cents - row.reversed_cents) for row in rows
+        ]
+
+    def _send_parts(self, parts: list[TransferPart], destination: str, *, replay: bool) -> None:
+        """Send each part Stripe has not accepted yet, then record the share SENT (#1490 part 5).
+
+        Each part has its own idempotency key and metadata, and lands as soon as Stripe answers, so
+        a retry sends only the rest. A credit part is sent from its certificate's charge, under the
+        certificate's row lock, and only while the certificate's transfers stay within what it was
+        paid (``GiftCertificate.transfer_room_cents``). No answer leaves the row PENDING on the same
+        attempt, as a card share's; a refusal is FAILED, retried with only the missing parts.
+        """
+        import stripe
+
+        from billing import stripe_utils
+
+        landed = self.landed_parts()
+        # No savepoint around the loop: a part that landed stays recorded when a later one is refused, so a
+        # retry never sends it again. Called inside ``_send_one``'s transaction, which the certificate lock needs.
+        try:
+            for part in parts:
+                if part.certificate_id in landed:
+                    continue
+                found = (
+                    stripe_utils.find_payout_transfer(
+                        payout_pk=self.pk, created_after=self.created_at, certificate_pk=part.certificate_id
+                    )
+                    if replay
+                    else None
+                )
+                transfer_id, from_charge = (found, True) if found else self._transfer_part(part, destination)
+                self._record_part(part, transfer_id, from_charge=from_charge)
+        except _stripe_unanswered() as exc:
+            self.status = self.Status.PENDING
+            self.failure_reason = getattr(exc, "user_message", None) or str(exc)
+            self.save(update_fields=["status", "failure_reason", "attempted_at"])
+            return
+        except (stripe.StripeError, CertificateOverdrawnError) as exc:
+            self._fail(getattr(exc, "user_message", None) or str(exc))
+            return
+        self.mark_sent(self.stripe_transfer_id)
+
+    def _transfer_part(self, part: TransferPart, destination: str) -> tuple[str, bool]:
+        """Send one part and return its transfer id and whether it named its charge. Stripe errors propagate.
+
+        The card part, and a credit part its certificate's charge still has room for, go with that
+        charge as ``source_transaction``. A credit part whose charge is used up by earlier transfers
+        that refunds since reversed goes from the platform balance instead, so a share is never
+        stranded: Stripe's cap on a charge counts reversed transfers (inference from its docs).
+
+        Raises:
+            CertificateOverdrawnError: If the part would take its certificate's shares, less what refunds took
+                back, past what it was paid.
+        """
+        from billing import stripe_utils
+
+        if part.certificate_id is None:
+            payment_intent_id = self.source.stripe_payment_id
+            key = f"payout-{self.pk}-a{self.attempt}"
+            metadata = {"payout_pk": str(self.pk)}
+            from_charge = True
+        else:
+            certificate = GiftCertificate.objects.select_for_update().get(pk=part.certificate_id)
+            if part.cents > certificate.transfer_room_cents():
+                raise CertificateOverdrawnError(
+                    f"Gift certificate {certificate.pk} cannot pay ${part.cents / 100:.2f} more: its transfers "
+                    f"would pass the ${certificate.amount_cents / 100:.2f} it was paid."
+                )
+            payment_intent_id = certificate.stripe_payment_id
+            key = f"payout-{self.pk}-g{certificate.pk}-a{self.attempt}"
+            metadata = {"payout_pk": str(self.pk), "certificate_pk": str(certificate.pk)}
+            from_charge = part.cents <= certificate.charge_room_cents()
+        charge_id = stripe_utils.charge_for_payment_intent(payment_intent_id=payment_intent_id) if from_charge else None
+        transfer_id = stripe_utils.create_transfer(
+            amount_cents=part.cents,
+            destination=destination,
+            source_transaction=charge_id,
+            idempotency_key=key,
+            metadata=metadata,
+        )
+        return transfer_id, from_charge
+
+    def _record_part(self, part: TransferPart, transfer_id: str, *, from_charge: bool = True) -> None:
+        """Keep a part Stripe accepted: the card part on this row, a credit part as its own ``PayoutTransfer``.
+
+        A part found by lookup counts as sent from its charge, so the charge's room is never overstated.
+        """
+        if part.certificate_id is None:
+            self.stripe_transfer_id = transfer_id
+            self.save(update_fields=["stripe_transfer_id"])
+            return
+        PayoutTransfer.objects.create(
+            payout=self,
+            certificate_id=part.certificate_id,
+            amount_cents=part.cents,
+            stripe_transfer_id=transfer_id,
+            from_charge=from_charge,
+        )
+
+    def _find_landed(self) -> bool:
+        """Ask Stripe for every part an earlier attempt may have sent; True, with the share SENT, once all have.
+
+        Raises:
+            stripe.StripeError: Stripe could not be asked; the caller decides.
+        """
+        from billing import stripe_utils
+
+        parts = self.transfer_parts()
+        if _card_only(parts):
+            existing = self.existing_transfer_id()
+            if existing:
+                self.mark_sent(existing)
+            return bool(existing)
+        landed = self.landed_parts()
+        for part in parts:
+            if part.certificate_id in landed:
+                continue
+            found = stripe_utils.find_payout_transfer(
+                payout_pk=self.pk, created_after=self.created_at, certificate_pk=part.certificate_id
+            )
+            if found:
+                self._record_part(part, found)
+                landed[part.certificate_id] = found
+        if all(part.certificate_id in landed for part in parts):
+            self.mark_sent(self.stripe_transfer_id)
+            return True
+        return False
+
+    def _keep_retrying(self, reason: str) -> None:
+        """A share part of which Stripe already sent is never owed by hand: it stays FAILED and Stripe retries the rest.
+
+        Owing it by hand would ask the treasurer for the whole share when the payee already has part
+        of it, so the send job keeps retrying the missing parts and the admins are alerted (once).
+        """
+        from billing.notifications import notify_admins_payout_failed
+
+        self.status = self.Status.FAILED
+        self.failure_reason = (
+            f"{reason} Part of this share was already sent, so Stripe keeps retrying the rest.".strip()
+        )
+        self.save(update_fields=["status", "failure_reason", "attempted_at"])
+        notify_admins_payout_failed(self)
+
     @property
     def attempt_was_unanswered(self) -> bool:
         """True when this attempt was already made and Stripe gave no definite answer (still PENDING)."""
@@ -2740,7 +2946,7 @@ class Payout(models.Model):
     def mark_sent(self, transfer_id: str) -> None:
         """Record the share as sent with Stripe's transfer id, and flag any refund that landed while it was in flight."""
         self.status = self.Status.SENT
-        self.stripe_transfer_id = transfer_id
+        self.stripe_transfer_id = transfer_id  # blank on a share credit paid in full (#1490 part 5)
         self.sent_at = timezone.now()
         self.failure_reason = ""
         self.save(update_fields=["status", "stripe_transfer_id", "sent_at", "failure_reason", "attempted_at"])
@@ -2815,15 +3021,16 @@ class Payout(models.Model):
         # have landed (#662, carried into part 3).
         if lookup:
             try:
-                existing = self.existing_transfer_id()
+                if self._find_landed():
+                    return False
             except _stripe_unanswered():
                 raise
             except stripe.StripeError as exc:
-                existing = None
                 reason = f"{reason} Stripe refused the check for an earlier transfer: {exc}".strip()
-            if existing:
-                self.mark_sent(existing)
-                return False
+        if self.landed_parts():
+            # Only a share sent in parts gets here (a card only share that landed is SENT already): #1490 part 5.
+            self._keep_retrying(reason)
+            return False
         self.status = self.Status.OWED_MANUALLY
         self.owed_reason = self.OwedReason.TRANSFER_FAILED
         self.owed_since = None if by_snapshot else timezone.now()
@@ -2832,6 +3039,15 @@ class Payout(models.Model):
         self.save(update_fields=["status", "owed_reason", "failure_reason", "attempted_at", "owed_since"])
         notify_admins_payout_failed(self, owed=True)
         return True
+
+
+class CertificateOverdrawnError(Exception):
+    """A credit part would take its certificate's transfers past what the certificate was paid (#1490 part 5)."""
+
+
+def _card_only(parts: list[TransferPart]) -> bool:
+    """True when a share goes in one transfer from its own charge, as every share did before credit."""
+    return len(parts) == 1 and parts[0].certificate_id is None
 
 
 class ShareReversal(models.Model):
@@ -2854,6 +3070,17 @@ class ShareReversal(models.Model):
         related_name="reversals",
         help_text="The sent share it was taken back from.",
     )
+    transfer = models.ForeignKey(
+        "billing.PayoutTransfer",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="reversals",
+        help_text=(
+            "The credit part's transfer it was taken back from (#1490 part 5); blank for the card part, "
+            "Payout.stripe_transfer_id."
+        ),
+    )
     stripe_transfer_reversal_id = models.CharField(
         max_length=64, help_text="The Stripe transfer reversal (trr_...) that took it back."
     )
@@ -2862,7 +3089,14 @@ class ShareReversal(models.Model):
 
     class Meta:
         ordering = ["pk"]
-        constraints = [models.UniqueConstraint(fields=["refund", "payout"], name="share_reversal_once")]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["refund", "payout"], condition=Q(transfer__isnull=True), name="share_reversal_once"
+            ),
+            models.UniqueConstraint(
+                fields=["refund", "transfer"], condition=Q(transfer__isnull=False), name="share_reversal_part_once"
+            ),
+        ]
 
     def __str__(self) -> str:
         return f"${self.amount_cents / 100:.2f} taken back from payout {self.payout_id} for refund {self.refund_id}"
@@ -2885,6 +3119,53 @@ def _readable_q(prefix: str, *, live: bool) -> Q:
     if live:
         return Q(**{f"{prefix}livemode": True}) | Q(**{f"{prefix}livemode__isnull": True})
     return Q(**{f"{prefix}livemode": False})
+
+
+class PayoutTransfer(models.Model):
+    """One credit part of a payee's share, sent from the gift certificate whose money paid it (#1490 part 5).
+
+    A class paid partly or wholly with credit pays its payees their full share: the card part goes
+    from the class's own charge (``Payout.stripe_transfer_id``, as for any card payment) and each
+    certificate's part from that certificate's charge, so a transfer never passes the charge it
+    draws on. A row is written only once Stripe accepted its transfer, so the rows are the parts
+    that landed; ``Payout.send`` sends the rest. A certificate's rows, less what refunds took back,
+    never sum past its amount (``GiftCertificate.transfer_room_cents``, checked under the
+    certificate's row lock), so credit a refund gave back can pay a share again.
+    """
+
+    payout = models.ForeignKey(
+        Payout,
+        on_delete=models.PROTECT,
+        related_name="credit_transfers",
+        help_text="The share this is one credit part of.",
+    )
+    certificate = models.ForeignKey(
+        "billing.GiftCertificate",
+        on_delete=models.PROTECT,
+        related_name="payout_transfers",
+        help_text="The gift certificate whose Stripe charge this part was sent from.",
+    )
+    amount_cents = models.PositiveIntegerField(help_text="What this part sent, in cents.")
+    stripe_transfer_id = models.CharField(max_length=64, help_text="The Stripe transfer (tr_...) that sent it.")
+    reversed_cents = models.PositiveIntegerField(
+        default=0, help_text="How much of this part refunds took back from the payee (transfer reversals)."
+    )
+    from_charge = models.BooleanField(
+        default=True,
+        help_text=(
+            "True when sent with the certificate's charge as its source_transaction. False when the charge had "
+            "no room left (Stripe caps a charge's transfers at its amount, reversals or not) and the part was "
+            "sent from the platform balance, which the certificate's money reached long before."
+        ),
+    )
+    created_at = models.DateTimeField(auto_now_add=True, help_text="When Stripe accepted the transfer.")
+
+    class Meta:
+        ordering = ["pk"]
+        constraints = [models.UniqueConstraint(fields=["payout", "certificate"], name="payout_transfer_once")]
+
+    def __str__(self) -> str:
+        return f"${self.amount_cents / 100:.2f} of payout {self.payout_id} from certificate {self.certificate_id}"
 
 
 class StripeFeeRecordQuerySet(models.QuerySet["StripeFeeRecord"]):
@@ -3369,6 +3650,23 @@ class CreditQuerySet(models.QuerySet["Credit"]):
         total = self.dollars().filter(member=member).aggregate(total=Coalesce(Sum("amount"), 0))["total"]
         return int(total)
 
+    def member_sources(self, member_id: int) -> list[tuple[int | None, int]]:
+        """A member's dollar credit by the certificate whose money it is, oldest first (#1490 part 5).
+
+        Each entry is ``(certificate pk, cents)`` for a certificate with credit left on the balance,
+        oldest redeemed first, and credit with no certificate behind it (a card refunded as credit)
+        last, so a spend draws on it only when nothing else is left. One query.
+        """
+        rows = (
+            self.dollars()
+            .filter(member_id=member_id)
+            .order_by()
+            .values("certificate_id")
+            .annotate(cents=Sum("amount"), first=Min("pk"))
+        )
+        ordered = sorted(rows, key=lambda row: (row["certificate_id"] is None, row["first"]))
+        return [(row["certificate_id"], int(row["cents"])) for row in ordered if row["cents"] > 0]
+
     def code_balance(self, certificate: GiftCertificate) -> int:
         """What a certificate's code still holds, in cents: its own lines, never a member's line that names it."""
         lines = self.dollars().filter(certificate=certificate, member__isnull=True)
@@ -3560,8 +3858,9 @@ class Credit(models.Model):
         on_delete=models.PROTECT,
         related_name="credits",
         help_text=(
-            "The gift certificate this dollar line belongs to: with no member, its code holds the line until "
-            "someone redeems it; with a member, the code the member redeemed it from."
+            "The gift certificate whose money this dollar line is: with no member, its code holds the line until "
+            "someone redeems it; with a member, the certificate it was redeemed from or, on a spend or a give back, "
+            "drawn from (#1490 part 5). Blank on a member's credit with no certificate behind it."
         ),
     )
     kind = models.CharField(max_length=20, choices=Kind.choices, help_text="What this line records.")
@@ -3810,6 +4109,27 @@ class GiftCertificate(models.Model):
     def recipient_first_name(self) -> str:
         """The recipient's first name, as the certificate addresses them: "For Sam"."""
         return self.recipient_name.split()[0] if self.recipient_name.split() else self.recipient_name
+
+    def transfer_room_cents(self) -> int:
+        """What payee shares may still be paid from this certificate's money (#1490 part 5), in cents.
+
+        Its amount less every credit part sent from it, less what refunds took back from those
+        parts: a refund gives the credit back to the certificate and reverses the share, so the
+        credit can pay a share again. Read under the certificate's row lock before a send.
+        """
+        totals = self.payout_transfers.aggregate(
+            sent=Coalesce(Sum("amount_cents"), 0), reversed=Coalesce(Sum("reversed_cents"), 0)
+        )
+        return self.amount_cents - int(totals["sent"]) + int(totals["reversed"])
+
+    def charge_room_cents(self) -> int:
+        """What Stripe still lets transfers name this certificate's charge as ``source_transaction`` for.
+
+        Stripe caps the sum of a charge's transfers at the charge's amount and its docs never say a
+        reversal frees any of it (inference), so every part sent from the charge counts, reversed or not.
+        """
+        sent = self.payout_transfers.filter(from_charge=True).aggregate(total=Coalesce(Sum("amount_cents"), 0))
+        return self.amount_cents - int(sent["total"])
 
     @property
     def is_issued(self) -> bool:

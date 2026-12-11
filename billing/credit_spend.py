@@ -8,12 +8,17 @@ two tabs spending one balance at once cannot both have it.
 A class signup's SPENT lines are a hold while the row is PENDING. Releasing the hold (an abandoned
 checkout, a re-mint at a new price) deletes them, as #787's unpaid hold takes its SPENT line with
 it, because the spend never happened. Once the row confirms they are its payment.
+
+Every SPENT line names the gift certificate whose money it spends (#1490 part 5): a code's line
+its own certificate, and a member's credit is drawn oldest certificate first, one line per
+certificate, credit with no certificate behind it last. A payee's share is then sent from each
+certificate's own Stripe charge (``Payout.transfer_parts``).
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from django.db import transaction
 from django.db.models import Min, Sum
@@ -142,14 +147,13 @@ def hold_for_registration(
         spend = plan_spend(price_cents, balance, code_balance)
         if spend.member_cents != shown_cents or spend.code_cents != code_shown_cents:
             raise CreditChangedError
-        lines = [
-            _dollar_line(registration, -cents, Credit.Kind.SPENT, member_id, certificate_id)
-            for cents, member_id, certificate_id in (
-                (spend.code_cents, None, certificate.pk if certificate is not None else None),
-                (spend.member_cents, member.pk if member is not None else None, None),
+        lines = []
+        if spend.code_cents:
+            lines.append(
+                _dollar_line(registration, -spend.code_cents, Credit.Kind.SPENT, None, cast("Any", certificate).pk)
             )
-            if cents
-        ]
+        if spend.member_cents:
+            lines.extend(_member_spend_lines(registration, cast("Any", member).pk, spend.member_cents))
         Credit.objects.bulk_create(lines)
         registration.credit_cents = spend.credit_cents
         registration.save(update_fields=["credit_cents"])
@@ -224,8 +228,10 @@ def retake_for_paid_registration(
         _lock_members(member_id)
         balance = Credit.objects.dollar_balance(Member.objects.get(pk=cast("int", member_id)))
     taken = max(0, min(cents, balance))
-    if taken:
-        _dollar_line(registration, -taken, Credit.Kind.SPENT, member_id, certificate_id).save()
+    if taken and certificate_id is not None:
+        _dollar_line(registration, -taken, Credit.Kind.SPENT, None, certificate_id).save()
+    elif taken:
+        Credit.objects.bulk_create(_member_spend_lines(registration, cast("int", member_id), taken))
     registration.credit_cents += taken
     return taken
 
@@ -312,6 +318,68 @@ def give_back(registration: Registration, cents: int) -> None:
             raise RefundNotPossibleError("Nobody holds credit for this signup, so it can only go back to the card.")
         lines.append(_dollar_line(registration, left, Credit.Kind.REFUNDED, *home))
     Credit.objects.bulk_create(lines)
+
+
+def _member_spend_lines(registration: Registration, member_id: int, cents: int) -> list[Credit]:
+    """``cents`` of a member's credit as unsaved SPENT lines, one per certificate it draws from, oldest first.
+
+    Call under the member's row lock, after reading a balance of at least ``cents``: the sources
+    sum to that balance, so they always cover it.
+    """
+    lines = []
+    left = cents
+    for certificate_id, held in Credit.objects.member_sources(member_id):
+        part = min(left, held)
+        if part:
+            lines.append(_dollar_line(registration, -part, Credit.Kind.SPENT, member_id, certificate_id))
+        left -= part
+    return lines
+
+
+@dataclass(frozen=True)
+class PaidParts:
+    """How a class signup's money still stands (#1490 part 5): the card's part, each certificate's, and by hand.
+
+    ``credit_cents_by_certificate`` maps a certificate pk, or None for credit with no certificate
+    behind it, to the credit it paid that no refund has given back. ``hand_cents`` is what staff
+    marked paid by hand: money outside Stripe, so no share of it is sent from any charge.
+    """
+
+    card_cents: int
+    credit_cents_by_certificate: dict[int | None, int]
+    hand_cents: int = 0
+
+    @property
+    def has_credit(self) -> bool:
+        """True when credit paid any of it."""
+        return bool(self.credit_cents_by_certificate)
+
+    @property
+    def credit_without_certificate(self) -> bool:
+        """True when some of its credit has no certificate's Stripe charge behind it, so no share of it can be sent."""
+        return None in self.credit_cents_by_certificate
+
+
+def paid_parts(registration: Registration) -> PaidParts:
+    """How ``registration`` was paid, less refunds: the card part Stripe still holds, and the credit by certificate.
+
+    Reads ``registration.credits`` and ``registration.refunds``, so a list prefetches both
+    (``reconciliation.class_line_prefetches``). The card part is what Stripe charged (the price
+    less credit and money paid by hand) less the card parts of succeeded refunds.
+    """
+    from billing.models import PaymentRefund
+
+    credit: dict[int | None, int] = {}
+    for line in registration.credits.all():
+        if line.unit == Credit.Unit.DOLLARS and line.kind in (Credit.Kind.SPENT, Credit.Kind.RESTORED):
+            credit[line.certificate_id] = credit.get(line.certificate_id, 0) - line.amount
+    charged = registration.card_paid_cents - registration.hand_paid_cents if registration.stripe_payment_id else 0
+    returned = sum(r.card_cents for r in registration.refunds.all() if r.status == PaymentRefund.Status.SUCCEEDED)
+    return PaidParts(
+        card_cents=max(0, charged - returned),
+        credit_cents_by_certificate={key: cents for key, cents in credit.items() if cents > 0},
+        hand_cents=registration.hand_paid_cents,
+    )
 
 
 def _dollar_line(

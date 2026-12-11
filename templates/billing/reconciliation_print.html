@@ -20,7 +20,9 @@
   th, td { padding: 0.4rem 0.5rem; border-bottom: 1px solid #eee; text-align: left; }
   th.r, td.r { text-align: right; }
   tfoot td { font-weight: 700; border-top: 2px solid #333; border-bottom: none; }
-  .muted { color: #777; }
+  .muted { color: #777; font-weight: 400; }
+  .group--gift { margin-top: 1.5rem; }
+  td.r { font-variant-numeric: tabular-nums; }
   @media print {
     body { background: #fff; padding: 0; }
     .no-print { display: none !important; }
@@ -83,6 +85,39 @@
       <tr><td>Grand Total (Net Collected)</td><td class="r">{{ reconciliation.grand_total_cents|cents_as_dollars }}</td></tr>
     </tfoot>
   </table>
+
+  {% if reconciliation.credit_lines and not reconciliation_scoped %}
+  {# #1490 part 5: the lines gift credit paid some of; they are in the total above at full gross. #}
+  <div class="group group--gift" data-recon-credit-lines>
+    <h2>Paid with Credit (in the total above)</h2>
+    <table>
+      <thead><tr><th>Date</th><th>Payer</th><th>Item</th><th class="r">Gross</th><th class="r">Card</th><th class="r">Credit</th>{% if reconciliation.credit_lines_paid_by_hand %}<th class="r">By Hand</th>{% endif %}<th class="r">Stripe Fee</th></tr></thead>
+      <tbody>
+        {% for line in reconciliation.credit_lines %}
+        <tr><td>{{ line.date|date:"M j" }}</td><td>{{ line.payer_name }}</td><td>{{ line.item }}</td><td class="r">{{ line.gross_cents|cents_as_dollars }}</td><td class="r">{{ line.card_cents|cents_as_dollars }}</td><td class="r">{{ line.credit_cents|cents_as_dollars }}</td>{% if reconciliation.credit_lines_paid_by_hand %}<td class="r">{{ line.hand_cents|cents_as_dollars }}</td>{% endif %}<td class="r">{% if line.stripe_fee_cents is None %}<span class="muted">Not read yet</span>{% else %}{{ line.stripe_fee_cents|cents_as_dollars }}{% endif %}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+
+  {% if reconciliation.gift_credit %}
+  {% with gift=reconciliation.gift_credit %}
+  {# #1490 part 5: certificates are owed until spent, so they count in no total above. #}
+  <div class="group" data-recon-gift>
+    <h2>Gift Credit (not in the total above)</h2>
+    <table>
+      <tbody>
+        <tr><td>Outstanding on {{ gift.start_day|date:"M j" }}</td><td class="r">{{ gift.start_cents|cents_as_dollars }}</td></tr>
+        <tr><td>+ Certificates sold ({{ gift.sold_count }}) {% if gift.sold_count %}<span class="muted">{% if gift.fee_cents is None %}Stripe's fee not read yet{% else %}Stripe kept {{ gift.fee_cents|cents_as_dollars }}{% endif %}</span>{% endif %}</td><td class="r">{{ gift.sold_cents|cents_as_dollars }}</td></tr>
+        <tr><td>+ Returned as credit by refunds ({{ gift.returned_count }})</td><td class="r">{{ gift.returned_cents|cents_as_dollars }}</td></tr>
+        <tr><td>&minus; Spent on payments ({{ gift.spent_count }})</td><td class="r">{% if gift.spent_cents %}&minus;{% endif %}{{ gift.spent_cents|cents_as_dollars }}</td></tr>
+      </tbody>
+      <tfoot><tr><td>= Outstanding on {{ gift.end_day|date:"M j" }} <span class="muted">{{ gift.end_members_cents|cents_as_dollars }} on members' balances, {{ gift.end_codes_cents|cents_as_dollars }} on codes not yet redeemed</span></td><td class="r">{{ gift.end_cents|cents_as_dollars }}</td></tr></tfoot>
+    </table>
+  </div>
+  {% endwith %}
+  {% endif %}
 
   {% if reconciliation.pre_cms_count %}
   {# #1003: signups the old class site took, listed apart and in no total above. #}

@@ -189,6 +189,27 @@ class TransactionLine:
     # A class signup the old class site took (#1003): shown, badged Drupal / pre-CMS, under its own
     # subtotal, and counted in no total, split or payout column.
     pre_cms: bool = False
+    # The part of ``gross_cents`` gift credit paid (#1490 part 5); the card paid the rest. The line
+    # counts at full gross either way, and Stripe's fee is the card part's alone.
+    credit_cents: int = 0
+    # The part staff marked paid by hand (cash, a cheque): money Stripe never saw, so no fee on it.
+    hand_cents: int = 0
+
+    @property
+    def card_cents(self) -> int:
+        """The part of the gross Stripe charged the card (#1490 part 5): not the credit, not what was paid by hand."""
+        return self.gross_cents - self.credit_cents - self.hand_cents
+
+    @property
+    def paid_parts(self) -> list[tuple[int, str]]:
+        """How a line paid with credit or by hand was paid, as (cents, "card" | "credit" | "by hand"); empty otherwise.
+
+        The template names them under the gross: "$45.00 card · $40.00 credit", or "all credit".
+        """
+        if not (self.credit_cents or self.hand_cents):
+            return []
+        parts = [(self.card_cents, "card"), (self.credit_cents, "credit"), (self.hand_cents, "by hand")]
+        return [(cents, word) for cents, word in parts if cents]
 
     @property
     def payout(self) -> LinePayout | None:
@@ -272,6 +293,19 @@ class ReconciliationResult:
     # Old class site signups (#1003): their net, outside ``grand_total_cents`` and every group.
     pre_cms_total_cents: int = 0
     pre_cms_count: int = 0
+    # Gift certificates sold, spent and outstanding in these dates (#1490 part 5); None until the first
+    # certificate is issued, for scoped Reports, and in a snapshot taken before part 5.
+    gift_credit: GiftCreditSummary | None = None
+
+    @property
+    def credit_lines(self) -> list[TransactionLine]:
+        """The lines gift credit paid some of, for the CSV and print page's Paid with Credit table (#1490 part 5)."""
+        return [line for line in self.lines if line.credit_cents]
+
+    @property
+    def credit_lines_paid_by_hand(self) -> bool:
+        """True when a line in ``credit_lines`` was also paid partly by hand: the print page then shows a By Hand column."""
+        return any(line.hand_cents for line in self.credit_lines)
 
     @property
     def pre_cms_lines(self) -> list[TransactionLine]:
@@ -338,6 +372,7 @@ class ReconciliationResult:
             "reservation_percents": {k: str(v) for k, v in self.reservation_percents.items()},
             "cubby_percents": {k: str(v) for k, v in self.cubby_percents.items()},
             SPLIT_BY_DUE_KEY: True,
+            "gift_credit": None if self.gift_credit is None else self.gift_credit.to_dict(),
             "groups": [
                 {
                     "kind": kind.value,
@@ -540,14 +575,19 @@ def _class_lines(
 
 
 def class_line_prefetches() -> tuple[Any, ...]:
-    """What ``class_payees`` reads, for a registration queryset's ``prefetch_related`` (#780)."""
+    """What ``class_payees`` (#780) and ``credit_spend.paid_parts`` (#1490 part 5) read, for a registration
+    queryset's ``prefetch_related``."""
     from django.db.models import Prefetch
 
     from billing.models import Payout
 
     return (
-        Prefetch("payouts", queryset=Payout.objects.select_related("payee", "counted_owed_in")),
+        Prefetch(
+            "payouts",
+            queryset=Payout.objects.select_related("payee", "counted_owed_in").prefetch_related("credit_transfers"),
+        ),
         "class_offering__instructor_rows",
+        "credits",
     )
 
 
@@ -599,6 +639,7 @@ def _class_line(
         adjustment=adjustments.get(("class", reg.pk)),
         stripe_payment_intent_id=reg.stripe_payment_id,
     )
+    line = replace(line, credit_cents=reg.credit_cents, hand_cents=reg.hand_paid_cents)
     return replace(line, pre_cms=True) if pre_cms else line
 
 
@@ -1121,6 +1162,7 @@ def build_reconciliation(
         due_earlier_lines=due_earlier,
         pre_cms_total_cents=aggregate.pre_cms_total_cents,
         pre_cms_count=aggregate.pre_cms_count,
+        gift_credit=gift_credit_summary(window),
     )
 
 
@@ -1291,7 +1333,7 @@ def mark_row_paid_by_hand(
     return mark_paid_by_hand({(kind, pk, payee_pk) for kind, pk in keys}, by=by)
 
 
-def _split_by_weight(total: int, weights: list[int]) -> list[int]:
+def split_by_weight(total: int, weights: list[int]) -> list[int]:
     """``total`` split across ``weights`` in proportion; the last part takes the rounding so the parts sum exactly."""
     whole = sum(weights)
     parts = [total * weight // whole for weight in weights[:-1]]
@@ -1303,6 +1345,9 @@ def attach_stripe_fees(lines: list[TransactionLine]) -> list[TransactionLine]:
 
     A line with no PaymentIntent, no record or an unread record keeps None (unknown). Lines
     that share one PaymentIntent split its fee and net by their gross, so no fee is counted twice.
+    A line with no card part (#1490 part 5: paid all with credit, by hand, or both) has no card
+    charge, so its fee is a known $0.00; one paid partly with credit or by hand takes the card
+    charge's fee, which is the card part's alone.
     """
     from billing.models import StripeFeeRecord
 
@@ -1311,7 +1356,12 @@ def attach_stripe_fees(lines: list[TransactionLine]) -> list[TransactionLine]:
         if line.stripe_payment_intent_id:
             indexes_by_pi.setdefault(line.stripe_payment_intent_id, []).append(index)
     records = StripeFeeRecord.objects.by_payment_intent(list(indexes_by_pi))
-    attached = list(lines)
+    attached = [
+        replace(line, stripe_fee_cents=0, stripe_net_cents=0)
+        if line.paid_parts and not line.card_cents and not line.stripe_payment_intent_id
+        else line
+        for line in lines
+    ]
     for payment_intent_id, indexes in indexes_by_pi.items():
         if payment_intent_id not in records:
             continue
@@ -1322,7 +1372,7 @@ def attach_stripe_fees(lines: list[TransactionLine]) -> list[TransactionLine]:
             continue
         weights = [max(lines[index].gross_cents, 1) for index in indexes]
         for index, fee_part, net_part in zip(
-            indexes, _split_by_weight(fee, weights), _split_by_weight(net, weights), strict=True
+            indexes, split_by_weight(fee, weights), split_by_weight(net, weights), strict=True
         ):
             attached[index] = replace(attached[index], stripe_fee_cents=fee_part, stripe_net_cents=net_part)
     return attached
@@ -1663,6 +1713,223 @@ def result_from_snapshot(snapshot: ReconciliationSnapshot) -> ReconciliationResu
         voting_snapshotted_on=timezone.localtime(snapshot.taken_at).date(),
         is_snapshot=True,
         cubby_percents=cubby_percents,
+        # Taken before #1490 part 5, or before any certificate was issued: no Gift Credit card.
+        gift_credit=GiftCreditSummary.from_dict(data["gift_credit"]) if data.get("gift_credit") else None,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Gift credit (#1490 part 5): certificates sold, spent and outstanding
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class GiftDelta:
+    """One Gift Credit tile's change against the period before, in the report standard's words."""
+
+    direction: str  # "up" | "down" | "same" | "none" (nothing before to compare)
+    cents: int
+    label: str  # "November", "the previous 10 days", or a day such as "Nov 30"
+
+    @property
+    def arrow(self) -> str:
+        """▲ or ▼; the arrow carries the direction, never colour alone."""
+        return "▲" if self.direction == "up" else "▼"
+
+
+def _delta(now_cents: int, before_cents: int, label: str, *, level: bool = False) -> GiftDelta:
+    """The change from ``before_cents`` to ``now_cents``. A flow with nothing before has nothing to compare;
+    a level (the outstanding total) always does."""
+    if now_cents == before_cents:
+        return GiftDelta("same", 0, label)
+    if before_cents == 0 and not level:
+        return GiftDelta("none", now_cents, label)
+    return GiftDelta("up" if now_cents > before_cents else "down", abs(now_cents - before_cents), label)
+
+
+@dataclass(frozen=True)
+class GiftCreditSummary:
+    """Gift certificates in one set of dates (#1490 part 5): money Past Lives owes until it is spent.
+
+    Certificates sold are not revenue, so they count in no total, guild or Past Lives column; a
+    spend counts in the line it pays for at full gross. The card rolls the owed total forward:
+    outstanding at the start, plus sold, plus credit given back by refunds, less spent, is the
+    outstanding at the end. A spend counts when its signup confirmed, so a checkout's hold is
+    still outstanding. ``fee_cents`` is Stripe's fee on the certificates sold, None while any of
+    them is not read yet.
+    """
+
+    start_day: date
+    end_day: date
+    period_label: str
+    previous_label: str
+    start_cents: int
+    sold_cents: int
+    sold_count: int
+    fee_cents: int | None
+    returned_cents: int
+    returned_count: int
+    spent_cents: int
+    spent_count: int
+    end_members_cents: int
+    end_codes_cents: int
+    previous_sold_cents: int
+    previous_spent_cents: int
+
+    @property
+    def end_cents(self) -> int:
+        """What Past Lives owes in unspent credit at the end of the dates: members' balances and unredeemed codes."""
+        return self.end_members_cents + self.end_codes_cents
+
+    @property
+    def is_quiet(self) -> bool:
+        """True when nothing was sold, spent or given back in these dates: the card shows the total unchanged."""
+        return not (self.sold_cents or self.spent_cents or self.returned_cents)
+
+    @property
+    def day_before(self) -> date:
+        """The last day before these dates, whose outstanding total the end is compared with."""
+        return date.fromordinal(self.start_day.toordinal() - 1)
+
+    @property
+    def sold_delta(self) -> GiftDelta:
+        return _delta(self.sold_cents, self.previous_sold_cents, self.previous_label)
+
+    @property
+    def spent_delta(self) -> GiftDelta:
+        return _delta(self.spent_cents, self.previous_spent_cents, self.previous_label)
+
+    @property
+    def outstanding_delta(self) -> GiftDelta:
+        label = f"{self.day_before:%b} {self.day_before.day}"
+        return _delta(self.end_cents, self.start_cents, label, level=True)
+
+    def to_dict(self) -> dict[str, Any]:
+        """The summary as a snapshot freezes it (``ReconciliationSnapshot.results["gift_credit"]``)."""
+        data = {name: getattr(self, name) for name in self.__dataclass_fields__}
+        data["start_day"] = self.start_day.isoformat()
+        data["end_day"] = self.end_day.isoformat()
+        return data
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> GiftCreditSummary:
+        """A summary a snapshot froze, read back."""
+        values = dict(data)
+        values["start_day"] = date.fromisoformat(data["start_day"])
+        values["end_day"] = date.fromisoformat(data["end_day"])
+        return cls(**values)
+
+
+def _previous_window(window: PanelWindow) -> tuple[PanelWindow, str, str]:
+    """The dates just before ``window``, with how to name ``window`` and them.
+
+    A whole calendar month compares with the month before it ("December 2026", "November");
+    other dates with the same number of days just before them ("these dates", "the previous 10 days").
+    """
+    from datetime import timedelta
+
+    from billing.payments_panel import PanelWindow
+
+    next_day = window.end + timedelta(days=1)
+    if window.start.day == 1 and next_day.day == 1 and next_day.month != window.start.month:
+        last = window.start - timedelta(days=1)
+        previous = PanelWindow(start=last.replace(day=1), end=last)
+        return previous, f"{window.start:%B %Y}", f"{last:%B}"
+    days = (window.end - window.start).days + 1
+    previous = PanelWindow(start=window.start - timedelta(days=days), end=window.start - timedelta(days=1))
+    return previous, "these dates", f"the previous {days} days"
+
+
+def _outstanding_at(moment: datetime) -> tuple[int, int]:
+    """Unspent dollar credit at ``moment``, as (on members' balances, on codes not yet redeemed). One query.
+
+    A SPENT line counts from its signup's confirmation, so a hold not yet paid is still owed.
+    """
+    from django.db.models import Q, Sum
+    from django.db.models.functions import Coalesce
+
+    from billing.models import Credit
+
+    counted = Credit.objects.dollars().filter(
+        (Q(created_at__lt=moment) & ~Q(kind=Credit.Kind.SPENT))
+        | Q(kind=Credit.Kind.SPENT, registration__confirmed_at__lt=moment)
+    )
+    totals = counted.aggregate(
+        members=Coalesce(Sum("amount", filter=Q(member__isnull=False)), 0),
+        codes=Coalesce(Sum("amount", filter=Q(member__isnull=True)), 0),
+    )
+    return int(totals["members"]), int(totals["codes"])
+
+
+def _gift_flows(window: PanelWindow) -> dict[str, int]:
+    """Certificates sold, credit given back and credit spent in ``window``, with counts. One query."""
+    from django.db.models import Count, Q, Sum
+    from django.db.models.functions import Coalesce
+
+    from billing.models import Credit
+
+    made = Q(created_at__gte=window.start_dt, created_at__lt=window.end_dt)
+    sold = made & Q(kind=Credit.Kind.BOUGHT)
+    returned = made & Q(kind__in=[Credit.Kind.RESTORED, Credit.Kind.REFUNDED])
+    spent = Q(
+        kind=Credit.Kind.SPENT,
+        registration__confirmed_at__gte=window.start_dt,
+        registration__confirmed_at__lt=window.end_dt,
+    )
+    flows = Credit.objects.dollars().aggregate(
+        sold=Coalesce(Sum("amount", filter=sold), 0),
+        sold_count=Count("pk", filter=sold),
+        returned=Coalesce(Sum("amount", filter=returned), 0),
+        returned_count=Count("registration", filter=returned, distinct=True),
+        spent=Coalesce(Sum("amount", filter=spent), 0),
+        spent_count=Count("registration", filter=spent, distinct=True),
+    )
+    flows["spent"] = -flows["spent"]
+    return {key: int(value) for key, value in flows.items()}
+
+
+def _certificate_fee_cents(window: PanelWindow) -> int | None:
+    """Stripe's fee on the certificates issued in ``window`` (#984 records); None while any is not read yet."""
+    from billing.models import GiftCertificate, StripeFeeRecord
+
+    payment_intents = list(
+        GiftCertificate.objects.filter(issued_at__gte=window.start_dt, issued_at__lt=window.end_dt).values_list(
+            "stripe_payment_id", flat=True
+        )
+    )
+    records = StripeFeeRecord.objects.by_payment_intent(payment_intents)
+    fees = [records[pi].fee_after_refunds_cents if pi in records else None for pi in payment_intents]
+    return None if None in fees else sum(cast("list[int]", fees))
+
+
+def gift_credit_summary(window: PanelWindow) -> GiftCreditSummary | None:
+    """The Gift Credit card for ``window``, or None until the first certificate is issued (#1490 part 5)."""
+    from billing.models import GiftCertificate
+
+    if not GiftCertificate.objects.filter(issued_at__isnull=False).exists():
+        return None
+    previous, period_label, previous_label = _previous_window(window)
+    start_members, start_codes = _outstanding_at(window.start_dt)
+    end_members, end_codes = _outstanding_at(window.end_dt)
+    flows = _gift_flows(window)
+    before = _gift_flows(previous)
+    return GiftCreditSummary(
+        start_day=window.start,
+        end_day=window.end,
+        period_label=period_label,
+        previous_label=previous_label,
+        start_cents=start_members + start_codes,
+        sold_cents=flows["sold"],
+        sold_count=flows["sold_count"],
+        fee_cents=_certificate_fee_cents(window),
+        returned_cents=flows["returned"],
+        returned_count=flows["returned_count"],
+        spent_cents=flows["spent"],
+        spent_count=flows["spent_count"],
+        end_members_cents=end_members,
+        end_codes_cents=end_codes,
+        previous_sold_cents=before["sold"],
+        previous_spent_cents=before["spent"],
     )
 
 
@@ -1718,6 +1985,75 @@ def _csv_lines(result: ReconciliationResult, writer: Any) -> Iterator[str]:
             )
     if result.pre_cms_count:
         yield from _pre_cms_rows(result, writer)
+    if result.credit_lines:
+        yield from _credit_line_rows(result, writer)
+    if result.gift_credit is not None:
+        yield from _gift_credit_rows(result.gift_credit, writer)
+
+
+CREDIT_LINE_LABEL = "Paid with credit"
+CREDIT_LINE_HEADERS = ["Date", "Payer", "Item", "Gross", "Card", "Credit", "By hand", "Stripe fee"]
+GIFT_CREDIT_LABEL = "Gift credit"
+
+
+def _fee(cents: int | None) -> str:
+    """A Stripe fee for the CSV: blank while it is not read yet, never 0.00."""
+    return "" if cents is None else _cents(cents)
+
+
+def _credit_line_rows(result: ReconciliationResult, writer: Any) -> Iterator[str]:
+    """The lines gift credit paid some of (#1490 part 5), each with its card and credit part and the card's fee.
+
+    They are in the totals above at full gross; this shows how each was paid.
+    """
+    lines = result.credit_lines
+    yield writer.writerow([])
+    yield writer.writerow([CREDIT_LINE_LABEL, "In the total above"])
+    yield writer.writerow(CREDIT_LINE_HEADERS)
+    for line in lines:
+        yield writer.writerow(
+            [
+                _iso_day(line.date),
+                line.payer_name,
+                line.item,
+                _cents(line.gross_cents),
+                _cents(line.card_cents),
+                _cents(line.credit_cents),
+                _cents(line.hand_cents),
+                _fee(line.stripe_fee_cents),
+            ]
+        )
+    fees = [line.stripe_fee_cents for line in lines]
+    yield writer.writerow(
+        [
+            f"{CREDIT_LINE_LABEL} ({len(lines)})",
+            "",
+            "",
+            _cents(sum(line.gross_cents for line in lines)),
+            _cents(sum(line.card_cents for line in lines)),
+            _cents(sum(line.credit_cents for line in lines)),
+            _cents(sum(line.hand_cents for line in lines)),
+            "" if None in fees else _cents(sum(cast("list[int]", fees))),
+        ]
+    )
+
+
+def _gift_credit_rows(gift: GiftCreditSummary, writer: Any) -> Iterator[str]:
+    """The Gift Credit card (#1490 part 5) in the recipient rows' columns: Group, Recipient, Transactions, Amount."""
+    yield writer.writerow([])
+    yield writer.writerow([GIFT_CREDIT_LABEL, "Not in any total above"])
+    rows = [
+        (f"Outstanding on {gift.start_day.isoformat()}", "", gift.start_cents),
+        ("Certificates sold", str(gift.sold_count), gift.sold_cents),
+        ("Returned as credit by refunds", str(gift.returned_count), gift.returned_cents),
+        ("Spent on payments", str(gift.spent_count), -gift.spent_cents),
+        (f"Outstanding on {gift.end_day.isoformat()}", "", gift.end_cents),
+        ("On members' balances", "", gift.end_members_cents),
+        ("On codes not yet redeemed", "", gift.end_codes_cents),
+    ]
+    for label, count, cents in rows:
+        yield writer.writerow([GIFT_CREDIT_LABEL, label, count, _cents(cents)])
+    yield writer.writerow([GIFT_CREDIT_LABEL, "Stripe fee on certificates sold", "", _fee(gift.fee_cents)])
 
 
 PRE_CMS_LABEL = "Drupal / pre-CMS"

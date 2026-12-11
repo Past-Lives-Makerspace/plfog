@@ -388,4 +388,5 @@ def describe_stripe_fees():
             "late_fee",
             "cubby",
             "piece",
+            "gift_certificate",
         }

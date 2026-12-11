@@ -105,7 +105,7 @@ def _dated_paid_sources() -> dict[str, tuple[QuerySet[Any], str]]:
     paid cubby invoices and piece sales (#1484). ``fee_paid_at`` is the date the panel shows for the row, with the row's
     creation standing in where the paid date is blank.
     """
-    from billing.models import LateCancellationFee, TabCharge
+    from billing.models import GiftCertificate, LateCancellationFee, TabCharge
     from classes.models import Registration
     from membership.models import CubbyPayment, EquipmentReservation, OrientationBooking
     from sell.models import Sale
@@ -150,6 +150,12 @@ def _dated_paid_sources() -> dict[str, tuple[QuerySet[Any], str]]:
         # A piece sale (#1484): a Sale exists only once Stripe charged the card. Its split, and so its
         # artists' payouts, wait for the fee this records.
         "piece": (Sale.objects.annotate(fee_paid_at=F("sold_at")), "stripe_payment_intent_id"),
+        # A gift certificate (#1490 part 5): its fee is the certificate sale's, shown on Reconciliation's
+        # Gift Credit card, never on the class its credit later pays for.
+        "gift_certificate": (
+            GiftCertificate.objects.filter(issued_at__isnull=False).annotate(fee_paid_at=F("issued_at")),
+            "stripe_payment_id",
+        ),
     }
 
 

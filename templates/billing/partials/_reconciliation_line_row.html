@@ -14,9 +14,13 @@
               {% for part in line.payout_parts %}<span class="pl-recon-payout" data-line-payout-state="{{ part.payout.state }}" data-line-payout-payee="{{ part.payee_pk }}">{% if line.is_split %}{{ part.label }}: {% endif %}<span class="pl-status-badge pl-status-badge--{{ part.payout.badge.tone }}">{{ part.payout.badge.label }}</span></span>{% endfor %}
               {% endif %}
             </td>
-            <td class="text-right">{{ line.gross_cents|cents_as_dollars }}</td>
+            {# #1490 part 5: a line paid with credit or by hand names its parts under the gross, "all credit" when there is one. #}
+            <td class="text-right">{% if line.paid_parts %}<span class="pl-recon-money">{{ line.gross_cents|cents_as_dollars }}</span><span class="pl-recon-parts" data-recon-credit-parts>{% if line.paid_parts|length == 1 %}all {{ line.paid_parts.0.1 }}{% else %}{% for cents, word in line.paid_parts %}{% if not forloop.first %} · {% endif %}<span class="pl-recon-part">{{ cents|cents_as_dollars }} {{ word }}</span>{% endfor %}{% endif %}</span>{% else %}{{ line.gross_cents|cents_as_dollars }}{% endif %}</td>
             <td class="text-right">{{ line.refunded_cents|cents_as_dollars }}</td>
             <td class="text-right">{{ line.net_cents|cents_as_dollars }}</td>
+            {% if not reconciliation_scoped %}
+            <td class="text-right" data-recon-stripe-fee>{% if line.stripe_fee_cents is None %}<span class="pl-text-muted">Not read yet</span>{% elif line.paid_parts %}<span class="pl-recon-money">{{ line.stripe_fee_cents|cents_as_dollars }}</span><span class="pl-recon-parts">{% if line.card_cents %}on the card part{% else %}no card charge{% endif %}</span>{% else %}{{ line.stripe_fee_cents|cents_as_dollars }}{% endif %}</td>
+            {% endif %}
             {% if reconciliation_scoped %}
             <td class="text-right" data-recon-viewer-share>{{ line.viewer_share_cents|cents_as_dollars }}</td>
             {% else %}

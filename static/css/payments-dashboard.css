@@ -115,3 +115,23 @@
 
 /* The snapshot detail page (reconciliation_snapshot_detail.html) shares these classes; its banner is its own. */
 .pl-banner { background: rgba(238,180,75,0.12); border: 1px solid rgba(238,180,75,0.4); color: var(--pl-dash-accent); padding: 0.75rem 1rem; border-radius: 6px; }
+
+/* #1490 part 5: Transaction Detail names a line's card and credit parts under its gross, and what its Stripe fee is on. */
+.pl-recon-parts { display: block; margin-top: 0.2rem; font-size: 0.8rem; color: var(--hub-text-muted); font-variant-numeric: tabular-nums; }
+.pl-recon-money, .pl-recon-part { font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* #1490 part 5: the Gift Credit card, report pieces (reports.css) inside the tab's card. */
+.pl-recon-gift { margin-bottom: 1.25rem; }
+.pl-recon-gift .pl-report-tiles { margin-top: 1.5rem; }
+.pl-recon-gift .pl-report-tile { background: var(--hub-surface); border: 1px solid var(--hub-border); border-radius: 8px; }
+.pl-recon-gift__roll { width: 100%; max-width: 36rem; margin-top: 1.5rem; border-collapse: collapse; font-size: 0.9375rem; font-variant-numeric: tabular-nums; }
+.pl-recon-gift__roll th { position: relative; text-align: left; font-weight: 400; color: var(--hub-text); padding: 0.55rem 1rem 0.55rem 1.1rem; border-bottom: 1px solid var(--hub-border); }
+.pl-recon-gift__roll td { text-align: right; white-space: nowrap; color: var(--hub-text); padding: 0.55rem 0; border-bottom: 1px solid var(--hub-border); }
+/* The sign hangs in the label's left gutter, so a label that wraps on a phone stays clear of it. */
+.pl-recon-gift__sign { position: absolute; left: 0; color: var(--hub-text-muted); }
+.pl-recon-gift__roll .pl-recon-gift__hint { display: block; margin: 0.15rem 0 0; font-size: 0.8125rem; font-weight: 400; color: var(--hub-text-muted); }
+.pl-recon-gift__roll tfoot th, .pl-recon-gift__roll tfoot td { font-weight: 700; border-top: 1px solid var(--hub-border-strong); border-bottom: 0; padding-top: 0.75rem; }
+.pl-recon-gift .pl-report-callout { max-width: 36rem; margin-top: 1.5rem; }
+@media (max-width: 639px) {
+  .pl-recon-gift .pl-report-tiles { grid-template-columns: 1fr; }
+}

@@ -1,6 +1,6 @@
 {% extends "hub/base.html" %}
 {% load classes_tags static %}
-{% block extra_head %}<link rel="stylesheet" href="{% static 'css/payments-dashboard.css' %}">{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'css/payments-dashboard.css' %}"><link rel="stylesheet" href="{% static 'css/reports.css' %}">{% endblock %}
 
 {% block title %}Reconciliation Snapshot — Past Lives{% endblock %}
 
@@ -64,5 +64,6 @@
     <div class="pl-text-muted">{{ reconciliation.pre_cms_count }} signup(s) paid on the old class site. Not owed to anyone from plfog.</div>
   </div>
   {% endif %}
+  {% if reconciliation.gift_credit %}{% include "billing/partials/_reconciliation_gift_credit.html" with gift=reconciliation.gift_credit %}{% endif %}
 </div>
 {% endblock %}
