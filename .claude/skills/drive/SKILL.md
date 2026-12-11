@@ -175,14 +175,11 @@ Its first output is the plan, posted as a comment on the issue, one screen:
   Won't   guild lane, email template rewrite
 ```
 
-**The plan sizes the diff, and that is where a split happens.** `Size` estimates the changed lines of
-code and, apart, of specs, counted the way the `description` check counts them (migrations, docs,
-fragments and lock files are free). Over about 400 lines of code, the plan names the parts instead:
-`Parts   1/3 model and admin queue · 2/3 member page · 3/3 email`, each about 400 lines of code or fewer
-and each shippable on its own. The engineer builds part 1 only, and the next `/drive <n>` resumes at the
-next part. A split decided here costs one line; found at the PR, it costs a rebuild or a stacked
-branch, and stacked branches have stranded CI and left issues open (#1279). A plan that names parts
-is not risky for that alone, so it does not wait for Jo unless the risk trigger fires.
+**One part of the issue is one PR.** `Size` estimates the changed lines of code and, apart, of specs,
+for the reader only: there is no line limit, and a part is never split for its size (Felix,
+2026-12-10: splitting made every step take too long). The parts are the issue's own steps, when it
+has them; the engineer builds the current part, and the next `/drive <n>` resumes at the next part.
+Never a stacked branch: stacked branches have stranded CI and left issues open (#1279).
 
 **Gate, only when the ticket is risky:** post the plan and wait for Jo. Otherwise post it and keep going.
 
@@ -248,8 +245,7 @@ multi call commands like `gh pr create` fail almost every time without it.
    internal fragment, `link` for a feature members can find once told (register its key in
    `core/guidance.py` if it is new, and name it as `feature` in the fragment with the `audience` list),
    `clip` or `tour` only when the PR ships that material. The check fails the body when the two differ.
-   The plan's `Size` line already set the parts; a part that grew past about 400 lines of code says so in
-   the status block rather than splitting at the PR. Specs do not count toward the 400. Only the
+   A part is one PR whatever it grows to; never split it at the PR. Only the
    last part closes the ticket ("Closes #412, part 2 of 2"): GitHub closes it on any merged PR that says
    `Closes`, and a last part without it leaves the ticket open after the work ships, as #514 did to #505.
 

@@ -465,26 +465,19 @@ def describe_main():
         script.main()
         assert "not checking the description" in capsys.readouterr().out
 
-    def it_warns_above_400_lines_without_failing(script, env, capsys):
-        env.setattr(script, "_git", _fake_git(changed="classes/models.py", numstat="300\t101\tclasses/models.py"))
-        script.main()
-        out = capsys.readouterr().out
-        assert "::warning::401 changed lines of code (plus 0 of specs)" in out
-        assert "PR description OK" in out
-
-    def it_does_not_warn_when_specs_carry_the_size(script, env, capsys):
-        numstat = "300\t0\tclasses/models.py\n500\t0\tclasses/spec/models/review_spec.py"
+    def it_never_warns_about_size(script, env, capsys):
+        numstat = "1500\t0\tclasses/models.py\n120\t0\ttests/classes/review_spec.py"
         env.setattr(script, "_git", _fake_git(changed="classes/models.py", numstat=numstat))
         script.main()
         out = capsys.readouterr().out
         assert "::warning::" not in out
-        assert "300 changed lines of code, 500 of specs" in out
+        assert "PR description OK" in out
 
-    def it_reports_the_specs_beside_an_oversized_diff(script, env, capsys):
-        numstat = "450\t0\tclasses/models.py\n120\t0\ttests/classes/review_spec.py"
+    def it_reports_code_and_specs_apart(script, env, capsys):
+        numstat = "300\t0\tclasses/models.py\n500\t0\tclasses/spec/models/review_spec.py"
         env.setattr(script, "_git", _fake_git(changed="classes/models.py", numstat=numstat))
         script.main()
-        assert "::warning::450 changed lines of code (plus 120 of specs)" in capsys.readouterr().out
+        assert "300 changed lines of code, 500 of specs" in capsys.readouterr().out
 
     def it_stops_when_git_fails(script, env, monkeypatch):
         class _Failed:
