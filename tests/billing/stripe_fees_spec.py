@@ -30,7 +30,7 @@ from billing.models import (
     TabCharge,
 )
 from billing.payments_panel import parse_window
-from billing.reconciliation import _split_by_weight, attach_stripe_fees, build_reconciliation
+from billing.reconciliation import split_by_weight, attach_stripe_fees, build_reconciliation
 from billing.stripe_utils import ChargeSettlement, RefundSettlement
 from classes.factories import RegistrationFactory
 from membership.models import EquipmentReservation, OrientationBooking
@@ -1114,9 +1114,9 @@ def describe_webhook_wiring():
 
 def describe_split_by_weight():
     def it_splits_in_proportion_and_sums_exactly():
-        assert _split_by_weight(100, [1, 1, 1]) == [33, 33, 34]
-        assert _split_by_weight(-101, [1, 1]) == [-51, -50]
-        assert sum(_split_by_weight(175, [5000, 2500])) == 175
+        assert split_by_weight(100, [1, 1, 1]) == [33, 33, 34]
+        assert split_by_weight(-101, [1, 1]) == [-51, -50]
+        assert sum(split_by_weight(175, [5000, 2500])) == 175
 
 
 def describe_reconciliation_fees():

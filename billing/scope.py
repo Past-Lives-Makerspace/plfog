@@ -235,6 +235,7 @@ class PaymentsScope:
             omitted_count=len(lines) - len(counted) - len(pre_cms),
             pre_cms_total_cents=sum(line.net_cents for line in pre_cms),
             pre_cms_count=len(pre_cms),
+            gift_credit=None,  # certificates are Past Lives' to account for, never a guild's or instructor's (#1490 part 5)
         )
 
     def _scoped_lines(self, lines: Iterable[TransactionLine], keys: frozenset[RecipientKey]) -> list[TransactionLine]:

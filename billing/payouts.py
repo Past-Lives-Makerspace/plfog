@@ -39,7 +39,15 @@ from django.db.models import F, Min, Q, QuerySet
 from django.db.models.functions import Greatest
 from django.utils import timezone
 
-from billing.models import PAYOUT_LOOKUP_UNREACHABLE, BillingSettings, Payout, PayoutAccount, ReconciliationSnapshot
+from billing.models import (
+    PAYOUT_LOOKUP_UNREACHABLE,
+    PAYOUT_SEND_WINDOW,
+    BillingSettings,
+    Payout,
+    PayoutAccount,
+    ReconciliationSnapshot,
+    ReversiblePart,
+)
 
 if TYPE_CHECKING:
     from django.http import HttpRequest
@@ -210,7 +218,19 @@ class Earning:
 
     @property
     def paid_through_stripe(self) -> bool:
-        """True when plfog's Stripe took the payment; legacy imports and comps have no PaymentIntent."""
+        """True when plfog's Stripe took the payment; legacy imports and comps have no PaymentIntent.
+
+        A class signup paid partly or wholly with credit (#1490 part 5) went through Stripe when its
+        card part did (or it has none) and every credit part names the gift certificate whose Stripe
+        charge it came from; credit with no certificate behind it leaves the whole share owed by hand.
+        """
+        if self.kind == "class":
+            from billing.credit_spend import paid_parts
+
+            paid = paid_parts(self.source)
+            if paid.has_credit:
+                card_ok = paid.card_cents == 0 or self.source.stripe_payment_id.startswith("pi_")
+                return card_ok and not paid.credit_without_certificate
         return self.source.stripe_payment_id.startswith("pi_")
 
     @property
@@ -1594,12 +1614,13 @@ def _pending_take_backs() -> QuerySet[Any]:
     )
 
 
-def _refunded_portion(refund: Any, payout: Payout) -> int:
+def _refunded_portion(refund: Any, payout: Payout, already: int = 0) -> int:
     """The part of the sent share ``payout`` this refund refunds: its split before the refund less its split after.
 
     Counts only the succeeded refunds before this one, so a retry days later, after more
     refunds, still takes back exactly this refund's part. Capped at what is left to take. A
-    class's instructors each lose their own part in the same proportion (#780).
+    class's instructors each lose their own part in the same proportion (#780). ``already`` is what
+    this refund already took back from the share's other transfers (#1490 part 5).
     """
     from billing.models import PaymentRefund
     from billing.reconciliation import ShareSource
@@ -1612,7 +1633,7 @@ def _refunded_portion(refund: Any, payout: Payout) -> int:
     portion = shares.for_payout(payout, refunded_cents=before) - shares.for_payout(
         payout, refunded_cents=before + refund.amount_cents
     )
-    return max(0, min(portion, payout.amount_cents - payout.reversed_cents))
+    return max(0, min(portion - already, payout.amount_cents - payout.reversed_cents))
 
 
 def take_back(refund_pk: int, now: datetime | None = None) -> None:
@@ -1627,57 +1648,90 @@ def take_back(refund_pk: int, now: datetime | None = None) -> None:
     answer leaves the rest for the next send run; after three days of that the admins are alerted
     once too. Once every sent share is done, ``stripe_transfer_reversal_id`` closes the refund.
     """
-    from billing import stripe_utils
-    from billing.models import PAYOUT_SEND_WINDOW, ShareReversal
-    from billing.notifications import notify_admins_reversal_failed
+    from billing.models import ShareReversal
 
     now = now or timezone.now()
     with transaction.atomic():
         refund = _pending_take_backs().select_for_update(of=("self",)).filter(pk=refund_pk).first()
         if refund is None:
             return
-        done = set(refund.share_reversals.values_list("payout_id", flat=True))
+        # What this refund already took back from each share, so a retry after one part landed takes only the rest.
+        already: dict[int, int] = {}
+        done: set[tuple[int, int | None]] = set()
+        for row in refund.share_reversals.all():
+            already[row.payout_id] = already.get(row.payout_id, 0) + row.amount_cents
+            done.add((row.payout_id, row.transfer_id))
         # Take the same row locks a send holds, then read their committed state.
-        candidates = [payout.pk for payout in sent_payouts_for(refund.source_object) if payout.pk not in done]
+        candidates = [payout.pk for payout in sent_payouts_for(refund.source_object)]
         for payout in Payout.objects.select_for_update(of=("self",)).filter(pk__in=candidates).order_by("pk"):
             if payout.status not in _SENT_STATUSES or payout.amount_cents <= payout.reversed_cents:
                 continue
-            portion = _refunded_portion(refund, payout)
-            if portion == 0:
-                continue
-            try:
-                reversal_id = stripe_utils.find_transfer_reversal(
-                    transfer_id=payout.stripe_transfer_id, refund_pk=refund.pk
-                ) or stripe_utils.reverse_transfer(
-                    transfer_id=payout.stripe_transfer_id,
-                    amount_cents=portion,
-                    refund_pk=refund.pk,
-                    payout_pk=payout.pk,
+            left = _refunded_portion(refund, payout, already.get(payout.pk, 0))
+            # A share sent in parts (#1490 part 5) is taken back card part first, then each credit part.
+            for part in payout.reversible_parts():
+                transfer_pk = None if part.transfer is None else part.transfer.pk
+                take = min(left, part.room_cents)
+                if take <= 0 or (payout.pk, transfer_pk) in done:
+                    continue
+                reversal_id = _reverse_part(refund, payout, part, take, now)
+                if reversal_id is None:
+                    return
+                ShareReversal.objects.create(
+                    refund=refund,
+                    payout=payout,
+                    transfer=part.transfer,
+                    stripe_transfer_reversal_id=reversal_id,
+                    amount_cents=take,
                 )
-            except _UNANSWERED:
-                # From when this part could first be taken back: a part sent after the refund (#780) waits its own days.
-                waiting_since = max(filter(None, [refund.settled_at, payout.sent_at]), default=None)
-                if waiting_since is not None and waiting_since < now - PAYOUT_SEND_WINDOW:
-                    notify_admins_reversal_failed(
-                        refund, "Stripe could not be reached for three days; plfog keeps trying.", payout
-                    )
-                return
-            except stripe.StripeError as exc:
-                refund.share_reversal_error = getattr(exc, "user_message", None) or str(exc)
-                refund.save(update_fields=["share_reversal_error"])
-                notify_admins_reversal_failed(refund, refund.share_reversal_error, payout)
-                return
-            ShareReversal.objects.create(
-                refund=refund, payout=payout, stripe_transfer_reversal_id=reversal_id, amount_cents=portion
-            )
-            refund.share_reversed_cents += portion
-            refund.save(update_fields=["share_reversed_cents"])
-            payout.reversed_cents += portion
-            payout.status = Payout.Status.TAKEN_BACK
-            payout.save(update_fields=["reversed_cents", "status"])
+                if part.transfer is not None:
+                    part.transfer.reversed_cents += take
+                    part.transfer.save(update_fields=["reversed_cents"])
+                refund.share_reversed_cents += take
+                refund.save(update_fields=["share_reversed_cents"])
+                payout.reversed_cents += take
+                payout.status = Payout.Status.TAKEN_BACK
+                payout.save(update_fields=["reversed_cents", "status"])
+                left -= take
         first = refund.share_reversals.order_by("pk").first()
         refund.stripe_transfer_reversal_id = NOTHING_TO_REVERSE if first is None else first.stripe_transfer_reversal_id
         refund.save(update_fields=["stripe_transfer_reversal_id"])
+
+
+def _reverse_part(refund: Any, payout: Payout, part: ReversiblePart, cents: int, now: datetime) -> str | None:
+    """Take ``cents`` back from one sent transfer of ``payout`` for ``refund``; the ``trr_`` id, or None to stop.
+
+    Looks first for a reversal an earlier try already made on that transfer (the idempotency key
+    expires after a day). No answer from Stripe stops this run (after three days the admins are
+    alerted once); a refusal records why on the refund, so Past Lives covers what is left, and alerts.
+    """
+    from billing import stripe_utils
+    from billing.notifications import notify_admins_reversal_failed
+
+    # A credit part's reversal has its own key (``-g<certificate pk>``); the card part keeps the key it always had.
+    part_key = {} if part.transfer is None else {"certificate_pk": part.transfer.certificate_id}
+    try:
+        return stripe_utils.find_transfer_reversal(
+            transfer_id=part.stripe_transfer_id, refund_pk=refund.pk
+        ) or stripe_utils.reverse_transfer(
+            transfer_id=part.stripe_transfer_id,
+            amount_cents=cents,
+            refund_pk=refund.pk,
+            payout_pk=payout.pk,
+            **part_key,
+        )
+    except _UNANSWERED:
+        # From when this part could first be taken back: a part sent after the refund (#780) waits its own days.
+        waiting_since = max(filter(None, [refund.settled_at, payout.sent_at]), default=None)
+        if waiting_since is not None and waiting_since < now - PAYOUT_SEND_WINDOW:
+            notify_admins_reversal_failed(
+                refund, "Stripe could not be reached for three days; plfog keeps trying.", payout
+            )
+        return None
+    except stripe.StripeError as exc:
+        refund.share_reversal_error = getattr(exc, "user_message", None) or str(exc)
+        refund.save(update_fields=["share_reversal_error"])
+        notify_admins_reversal_failed(refund, refund.share_reversal_error, payout)
+        return None
 
 
 def kept_share_notes(lines: Iterable[TransactionLine]) -> dict[tuple[str, int], str]:

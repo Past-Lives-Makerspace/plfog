@@ -1,0 +1,2 @@
+{% load classes_tags %}{# One Gift Credit tile's change against the period before (#1490 part 5); needs delta, a reconciliation.GiftDelta. #}
+<span class="pl-report-tile__delta pl-report-delta pl-report-delta--{{ delta.direction }}">{% if delta.direction == "same" %}Same as {{ delta.label }}{% elif delta.direction == "none" %}Nothing in {{ delta.label }} to compare{% else %}{{ delta.arrow }} <strong>{{ delta.cents|cents_as_dollars }}</strong> vs {{ delta.label }}{% endif %}</span>
