@@ -246,7 +246,7 @@ def describe_guild_invite_model():
         invite = GuildInvite.objects.create(guild=guild, member=_account("m", "Some Member"))
         assert str(invite) == "Some Member invited to Quillmere Bookbinding Guild"
 
-    @override_settings(GUILDS_BASE_URL="https://guilds.example.test")
-    def it_gives_the_guild_its_public_link():
+    @override_settings(MEMBER_BASE_URL="https://members.example.test")
+    def it_gives_the_guild_its_members_host_link():
         guild = _guild()
-        assert guild.public_url == f"https://guilds.example.test/guilds/{guild.slug}/"
+        assert guild.public_url == f"https://members.example.test/guilds/{guild.slug}/"

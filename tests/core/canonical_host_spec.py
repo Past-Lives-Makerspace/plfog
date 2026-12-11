@@ -1,4 +1,7 @@
-"""A public page read on the wrong host 301s to the host it belongs to (#1259, CanonicalHostMiddleware)."""
+"""A public page read on the wrong host 301s to the host it belongs to (#1259, CanonicalHostMiddleware).
+
+Guild pages left this list in #1616: they are members only, so signed out they ask for sign in.
+"""
 
 from __future__ import annotations
 
@@ -12,17 +15,14 @@ pytestmark = pytest.mark.django_db
 
 CLASSES = "classes.pastlives.space"
 MEMBERS = "members.pastlives.space"
-GUILDS = "guilds.pastlives.space"
 
 
 @pytest.fixture(autouse=True)
 def _hosts(settings) -> None:
-    settings.ALLOWED_HOSTS = [CLASSES, MEMBERS, GUILDS, "testserver"]
+    settings.ALLOWED_HOSTS = [CLASSES, MEMBERS, "testserver"]
     settings.PUBLIC_HOSTS = [CLASSES]
-    settings.GUILDS_HOSTS = [GUILDS]
     settings.MEMBER_HOST = MEMBERS
     settings.MEMBER_BASE_URL = f"https://{MEMBERS}"
-    settings.GUILDS_BASE_URL = f"https://{GUILDS}"
 
 
 def describe_the_classes_host():
@@ -56,19 +56,13 @@ def describe_the_classes_host():
 
 
 def describe_the_members_host():
-    def it_sends_a_signed_out_visitor_on_a_guild_page_to_the_guilds_host(client: Client):
+    def it_asks_a_signed_out_visitor_on_a_guild_page_to_sign_in_rather_than_moving_host(client: Client):
         GuildFactory(name="Wood Guild", slug="wood")
 
         response = client.get("/guilds/wood/?tab=about", HTTP_HOST=MEMBERS)
 
-        assert response.status_code == 301
-        assert response["Location"] == f"https://{GUILDS}/guilds/wood/?tab=about"
-
-    def it_keeps_that_redirect_out_of_the_browser_cache(client: Client):
-        response = client.get("/guilds/", HTTP_HOST=MEMBERS)
-
-        assert response.status_code == 301
-        assert "no-store" in response["Cache-Control"]
+        assert response.status_code == 302
+        assert response["Location"] == "/accounts/login/?next=/guilds/wood/%3Ftab%3Dabout"
 
     def it_keeps_a_signed_in_member_on_their_guild_page(client: Client):
         GuildFactory(name="Wood Guild", slug="wood")
@@ -83,8 +77,3 @@ def describe_the_members_host():
         event = CommunityEventFactory(community=True)
 
         assert client.get(f"/events/{event.pk}/", HTTP_HOST=MEMBERS).status_code == 200
-
-    def it_leaves_other_hosts_on_the_member_surface_alone(client: Client):
-        GuildFactory(name="Wood Guild", slug="wood")
-
-        assert client.get("/guilds/wood/").status_code == 200

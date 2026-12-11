@@ -1,12 +1,9 @@
-{% extends guilds_page_base %}
+{% extends "hub/base.html" %}
 {% load static tab_picker guidance %}
 {% load classes_tags %}
 {% load membership_md %}
 {% load hub_tags %}
 {% block title %}{{ guild.name }}{% endblock %}
-{# On the guilds host the page's one address is its guest page there; the guilds base carries the one description (#1259). #}
-{% block canonical %}{% if is_guilds_surface %}<link rel="canonical" href="{{ GUILDS_BASE_URL }}{% url 'hub_guild_detail' guild.slug %}">{% else %}{{ block.super }}{% endif %}{% endblock %}
-{% block meta_description %}{{ guild.about|striptags|truncatewords:30|default:'A guild at Past Lives Makerspace in Portland, OR.' }}{% endblock %}
 
 {% block extra_head %}{{ block.super }}
 <link rel="stylesheet" href="{% static 'css/calendar.css' %}">
@@ -20,17 +17,10 @@
 {% if kiln_home %}<link rel="stylesheet" href="{% static 'css/kiln-tickets.css' %}">{% endif %}
 {% if show_polls_tab %}<link rel="stylesheet" href="{% static 'css/polls.css' %}">{% endif %}
 {% if cubby_tab %}<link rel="stylesheet" href="{% static 'css/cubbies.css' %}">{% endif %}
-{% if is_guilds_surface %}{# ── OG / SEO — only where the guild link is shared publicly ── #}
-<meta property="og:type" content="website">
-<meta property="og:title" content="{{ guild.name }} — Past Lives Guilds">
-<meta property="og:description" content="{{ guild.about|striptags|truncatewords:30|default:'A guild at Past Lives Makerspace in Portland, OR.' }}">
-<meta property="og:url" content="{{ GUILDS_BASE_URL }}{% url 'hub_guild_detail' guild.slug %}">
-<meta property="og:image" content="{% if guild.banner_image %}{{ guild.banner_image.url }}{% else %}{{ GUILDS_BASE_URL }}{% static 'img/og-guild-default.png' %}{% endif %}">
-<meta name="twitter:card" content="summary_large_image">
-{% endif %}{% endblock %}
+{% endblock %}
 
 {% block content %}
-<div {% if is_guilds_surface %}x-data="{}"{% else %}x-data="guildCart({{ guild.pk }})"{% endif %}>
+<div x-data="guildCart({{ guild.pk }})">
 
 {# ── HERO ── #}
 <div class="pl-guild-hero{% if not guild.banner_image %} pl-guild-hero--noimg{% endif %}"
@@ -51,7 +41,7 @@
      })"
      {% endif %}>
     {% if guild.banner_image %}
-        {# Frame shapes, width over height (heroPlacement), as measured: widest 3.26 here (1240 by 380, .pl-guild-hero in hub.css) and 2.98 on the guilds site; at 320px 1.31 with a short name and 0.59 with a 100 character one, and a name runs to 255, so the floor is 0.25. tests/e2e/hero_placement_slack_spec.py checks these. #}
+        {# Frame shapes, width over height (heroPlacement), as measured: widest 3.26 here (1240 by 380, .pl-guild-hero in hub.css); at 320px 1.31 with a short name and 0.59 with a 100 character one, and a name runs to 255, so the floor is 0.25. tests/e2e/hero_placement_slack_spec.py checks these. #}
         <img class="pl-guild-hero__img"
              src="{{ guild.banner_image.url }}"
              alt="{{ guild.name }}"
@@ -83,11 +73,6 @@
             <a href="{% url 'hub_guild_edit' guild.pk %}" class="pl-btn pl-btn--secondary" title="Guild Settings" x-show="!isAdjusting">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right:0.25rem;"><path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/></svg>
                 Guild Settings
-            </a>
-            <a href="{{ GUILDS_BASE_URL }}{% url 'hub_guild_detail' guild.slug %}" target="_blank" rel="noopener"
-               class="pl-btn pl-btn--secondary" title="Open this guild's public page as a guest" x-show="!isAdjusting">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right:0.25rem;"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
-                View public page
             </a>
             {% if guild.banner_image %}
                 <button type="button" class="pl-btn pl-btn--secondary"
@@ -151,12 +136,11 @@
             <span>Donate</span>
         </a>
         {% endif %}
-        {# Members surface only, as the CTA is: the guilds host serves no hub_whats_new, so the button would open an empty modal there. #}
-        {% if not is_guilds_surface %}{% whats_new_button "guild" %}{% walkthrough_button "guild-lead" guild %}{% endif %}
+        {% whats_new_button "guild" %}{% walkthrough_button "guild-lead" guild %}
         {% include "hub/partials/_guild_join_cta.html" %}
     </div>
 </div>
-{% if member and not is_guilds_surface %}{% include "hub/partials/_guild_invite_banner.html" %}{% endif %}
+{% if member %}{% include "hub/partials/_guild_invite_banner.html" %}{% endif %}
 {% if can_invite_to_guild %}{% include "components/modal.html" with modal_id="guild-invite" modal_title="Invite Members" modal_size="md" %}{% endif %}
 {# What's New (#1007): the statbar button loads /whats-new/?feature=guild into this modal's body on open. #}
 {% include "hub/partials/_guild_location_status.html" %}
@@ -173,7 +157,7 @@
     {% if show_reservations %}<button type="button" class="vote-tab" :class="section === 'reservations' ? 'vote-tab--active' : ''" @click="section = 'reservations'">Reservations{% new_badge "guild.reservations" %}</button>{% endif %}
     {% if cubby_tab %}<button type="button" class="vote-tab" :class="section === 'cubbies' ? 'vote-tab--active' : ''" @click="section = 'cubbies'" data-guild-tab="cubbies">Cubbies{% new_badge "guild.cubbies" %}</button>{% endif %}
     {% if wiki_tab_enabled %}<button type="button" class="vote-tab" :class="section === 'wiki' ? 'vote-tab--active' : ''" @click="section = 'wiki'">Wiki{% new_badge "guild.wiki" %}</button>{% endif %}
-    {% if features.my_tab.is_on and not is_guilds_surface %}<button type="button" class="vote-tab" :class="section === 'buyables' ? 'vote-tab--active' : ''" @click="section = 'buyables'">Buyables</button>{% endif %}
+    {% if features.my_tab.is_on %}<button type="button" class="vote-tab" :class="section === 'buyables' ? 'vote-tab--active' : ''" @click="section = 'buyables'">Buyables</button>{% endif %}
     {% if faq_items %}<button type="button" class="vote-tab" :class="section === 'faq' ? 'vote-tab--active' : ''" @click="section = 'faq'">{{ guild.faq_label|default:"FAQ" }}</button>{% endif %}
     {% if guild.wishlist or guild.donate_url %}<button type="button" class="vote-tab" :class="section === 'wishlist' ? 'vote-tab--active' : ''" @click="section = 'wishlist'">Wishlist</button>{% endif %}
     {% if show_meetings_tab %}<button type="button" class="vote-tab" :class="section === 'meetings' ? 'vote-tab--active' : ''" @click="section = 'meetings'">Meetings{% new_badge "guild.meetings" %}</button>{% endif %}
@@ -188,7 +172,7 @@
 
         {% if guild.featured_class %}
         <section class="pl-guild-section">
-            <a href="{% if is_guilds_surface %}{{ BOOK_BASE_URL }}{% endif %}{{ guild.featured_class.register_path }}"{% if is_guilds_surface %} hx-boost="false"{% endif %} class="hub-card" style="display:flex; gap:1rem; align-items:center; text-decoration:none;">
+            <a href="{{ guild.featured_class.register_path }}" class="hub-card" style="display:flex; gap:1rem; align-items:center; text-decoration:none;">
                 <div style="flex:1;">
                     <span class="hub-badge">Featured</span>
                     <div style="font-weight:600; font-size:1.05rem; margin-top:0.35rem;">{{ guild.featured_class.title }}</div>
@@ -200,7 +184,6 @@
         </section>
         {% endif %}
 
-        {% if announcement or has_past_announcements or user.is_authenticated %}
         <section class="pl-guild-section">
             <div style="display:flex; align-items:center; justify-content:space-between; gap:1rem; flex-wrap:wrap;">
                 <h2 class="pl-guild-section__h2" style="margin:0;">Announcements</h2>
@@ -219,7 +202,6 @@
             {% endif %}
             {% if has_past_announcements %}<a href="{% url 'hub_guild_announcements' guild.slug %}" class="pl-guild-announcement__past" data-past-announcements>Past Announcements →</a>{% endif %}
         </section>
-        {% endif %}
 
         {# About — keeps the "Nothing here yet" placeholder the specs assert. #}
         <section class="pl-guild-section">
@@ -236,7 +218,7 @@
             <h2 class="pl-guild-section__h2">Upcoming Classes</h2>
             <div style="display:flex; flex-direction:column; gap:0.5rem;">
                 {% for c in upcoming_classes %}
-                <a href="{% if is_guilds_surface %}{{ BOOK_BASE_URL }}{% endif %}{{ c.register_path }}"{% if is_guilds_surface %} hx-boost="false"{% endif %} class="hub-card" style="display:flex; justify-content:space-between; align-items:center; gap:1rem; text-decoration:none;">
+                <a href="{{ c.register_path }}" class="hub-card" style="display:flex; justify-content:space-between; align-items:center; gap:1rem; text-decoration:none;">
                     <div>
                         <strong>{{ c.title }}</strong>
                         {% if c.instructor_names %}<div class="hub-text-muted" style="font-size:0.8125rem;">with {{ c|instructors_for:request.user }}</div>{% endif %}
@@ -272,8 +254,7 @@
         <div class="hub-card" data-help-key="guild.staff-roster">
             <h3 class="hub-detail-label">Guild Staff</h3>
             {% if guild.guild_lead %}
-            {# Anon guests see the lead's name only — the clickable contact modal (email/phone/Discord/bio) is gated behind auth. #}
-            <div class="hub-member-row"{% if user.is_authenticated %} style="cursor:pointer;" @click="$dispatch('open-modal', 'guild-lead-profile')"{% endif %}>
+            <div class="hub-member-row" style="cursor:pointer;" @click="$dispatch('open-modal', 'guild-lead-profile')">
                 <div class="hub-member-avatar">{{ guild.guild_lead.greeting_name|make_list|first|upper }}</div>
                 <div class="hub-member-info">
                     <span class="hub-member-name">{{ guild.guild_lead|name_for:request.user }}</span>
@@ -346,9 +327,6 @@
             <h3 class="hub-detail-label">Get Involved</h3>
             <div style="display:flex; flex-direction:column; gap:0.5rem;">
                 {# Joining lives in the hero Join button now; this panel keeps the member's quiet updates confirmation + channel prefs link. An unlinked account (member is None, authenticated) just sees the card's other actions. #}
-                {% if not user.is_authenticated %}
-                <a href="{% url 'account_login' %}?next={{ request.path|urlencode }}" class="pl-btn pl-btn--primary" style="width:100%;">Log in to the members hub</a>
-                {% endif %}
                 {% include "hub/partials/_guild_get_involved_status.html" %}
                 {% if show_orientation and not orientation_all_done %}
                 {% if orientation_going_slot %}
@@ -364,17 +342,11 @@
                     Join an Orientation
                 </button>
                 {% endif %}
-                {% if not is_guilds_surface %}
                 <a href="{% url 'classes:teach_class_create' %}" class="pl-btn pl-btn--secondary" style="width:100%;">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right:0.35rem;"><path d="M22 10 12 5 2 10l10 5 10-5z"/><path d="M6 12v5c0 1 2.5 3 6 3s6-2 6-3v-5"/></svg>
                     Teach a Class
                 </a>
-                {% endif %}
-                {% if is_guilds_surface and products %}
-                {# No in-place cart on the guest surface — buyables live on the members hub. #}
-                <a href="{{ MEMBER_BASE_URL }}{% url 'hub_guild_detail' guild.slug %}" class="pl-btn pl-btn--secondary" style="width:100%;" hx-boost="false">{% if user.is_authenticated %}Buy this guild's items on the members hub{% else %}Log in on the members hub to shop{% endif %}</a>
-                {% endif %}
-                {% if user.is_authenticated and guild.guild_lead.primary_email and guild.guild_lead|is_public:"email" %}
+                {% if guild.guild_lead.primary_email and guild.guild_lead|is_public:"email" %}
                 <a href="mailto:{{ guild.guild_lead.primary_email }}" class="pl-btn pl-btn--secondary" style="width:100%;">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right:0.35rem;"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-10 5L2 7"/></svg>
                     Email Guild Lead
@@ -390,8 +362,7 @@
             </div>
         </div>
 
-        {% if pulse and not is_guilds_surface %}
-        {# Suppressed on the guest surface — the activity feed names members who joined. #}
+        {% if pulse %}
         <div class="hub-card">
             <h3 class="hub-detail-label">Recent Activity</h3>
             <div style="display:flex; flex-direction:column; gap:0.6rem;">
@@ -526,7 +497,7 @@
 </div>
 {% endif %}
 
-{% if features.my_tab.is_on and not is_guilds_surface %}
+{% if features.my_tab.is_on %}
 <div x-show="section === 'buyables'" x-cloak>
     {# Products card #}
     <div class="hub-card">
@@ -632,7 +603,7 @@
 {% endif %}
 </div>{# /section scope #}
 
-{# ── Become-a-member footer band — guests and non-member accounts only; noise for actual members. ── #}
+{# ── Become-a-member footer band — accounts with no member record only; noise for actual members. ── #}
 {% if member is None %}
 <div class="hub-card" style="margin-top:1.5rem; display:flex; flex-wrap:wrap; gap:1rem; align-items:center; justify-content:space-between;">
     <div>
@@ -644,7 +615,7 @@
 {% endif %}
 
 {# Guild lead profile modal, opened from the aside lead card. Member-only; each field follows the lead's directory visibility, as on the Member Directory card (#1099). #}
-{% if guild.guild_lead and user.is_authenticated %}
+{% if guild.guild_lead %}
 {% with lead=guild.guild_lead %}
 {% with email_visible=lead|is_public:"email" phone_visible=lead|is_public:"phone" discord_visible=lead|is_public:"discord_handle" %}
 <div x-data="{ open: false }"
@@ -708,7 +679,7 @@
 {% endif %}
 
 {# Add to Cart modal — quantity picker #}
-{% if tab and tab.can_add_entry and not is_guilds_surface %}
+{% if tab and tab.can_add_entry %}
 <div x-show="addModalOpen"
      x-transition:enter="modal-enter"
      x-transition:leave="modal-leave"
@@ -799,7 +770,7 @@
 {% endif %}
 
 {# EYOP modal — form is server-rendered; after-submit re-renders the form partial in place #}
-{% if tab and tab.can_add_entry and not is_guilds_surface %}
+{% if tab and tab.can_add_entry %}
 <div x-data="{ open: false }"
      x-show="open"
      x-transition:enter="modal-enter"
@@ -824,8 +795,8 @@
 </div>
 {% endif %}
 
-{# Join / Leave front door — members surface only (joins happen on the hub). #}
-{% if member and not is_guilds_surface %}
+{# Join / Leave front door. #}
+{% if member %}
 {# Benefit-framed join modal. Mirrors components/modal.html's pl-modal structure (this file's convention for static-body modals, e.g. the lead-profile + EYOP modals above). #}
 <div x-data="{ open: false }"
      x-show="open"
@@ -917,7 +888,6 @@
 {% endblock %}
 
 {% block extra_js %}
-{% if not is_guilds_surface %}
 <script>
 function guildCart(guildPk) {
     return {
@@ -1037,5 +1007,4 @@ function guildCart(guildPk) {
     };
 }
 </script>
-{% endif %}
 {% endblock %}

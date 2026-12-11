@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 from django.contrib.auth.models import AnonymousUser, User
-from django.test import Client, RequestFactory, override_settings
+from django.test import Client, RequestFactory
 from django.urls import reverse
 from django.utils import timezone
 
@@ -30,14 +30,6 @@ from tests.membership.factories import (
 )
 
 pytestmark = pytest.mark.django_db
-
-GUILDS_HOST = "guilds.pastlives.space"
-GUILDS_SETTINGS = dict(
-    ALLOWED_HOSTS=[GUILDS_HOST, "testserver"],
-    GUILDS_HOSTS=[GUILDS_HOST],
-    GUILDS_BASE_URL=f"https://{GUILDS_HOST}",
-    MEMBER_BASE_URL="https://members.pastlives.space",
-)
 
 
 def _soon(days: int = 1) -> Any:
@@ -112,15 +104,6 @@ def describe_a_guild_pages_calendar():
         month = _get_calendar_context(_request(), guild=guild)["month_events"]
         assert [entry.title for entry in month].count("Intro to Linocut") == 1
 
-    def it_names_no_reserver_to_a_signed_out_visitor_on_the_guilds_site(client: Client):
-        _equipment()
-        guild = GuildFactory(name="Printmaking")
-        _seed(guild, "Print")
-        with override_settings(**GUILDS_SETTINGS):
-            html = client.get(f"/guilds/{guild.slug}/", HTTP_HOST=GUILDS_HOST).content.decode()
-        assert "Print press · Reserved" in html
-        assert "Dana R." not in html
-
 
 def describe_its_chip_row():
     def it_fixes_whose_to_the_guild_and_links_the_whole_calendar(client: Client):
@@ -138,13 +121,9 @@ def describe_its_chip_row():
         assert f'href="{reverse("hub_community_calendar")}"' in whose
         assert 'data-guidance-target="guild.calendar-tab"' in html
 
-    def it_links_the_calendar_on_the_members_site_from_the_guilds_site(client: Client):
-        guild = GuildFactory(name="Printmaking")
-        with override_settings(**GUILDS_SETTINGS):
-            html = client.get(f"/guilds/{guild.slug}/", HTTP_HOST=GUILDS_HOST).content.decode()
-        assert f'href="https://members.pastlives.space{reverse("hub_community_calendar")}" hx-boost="false"' in html
-
     def it_filters_each_item_by_its_guild_and_its_kind(client: Client):
+        MembershipPlanFactory()
+        client.force_login(User.objects.create_user(username="member", password="pw"))
         guild = GuildFactory(name="Printmaking")
         _seed(guild, "Print")
         html = client.get(reverse("hub_guild_calendar_events", args=[guild.pk])).content.decode()

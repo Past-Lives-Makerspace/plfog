@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import pytest
 from django.contrib.auth.models import User
-from django.test import Client, override_settings
+from django.test import Client
 from django.urls import reverse
 from django.utils import timezone
 
@@ -23,14 +23,6 @@ from tests.membership.factories import GuildFactory, GuildStaffMembershipFactory
 pytestmark = pytest.mark.django_db
 
 AUTOSAVE = {"HTTP_X_AUTOSAVE": "1"}
-GUILDS_HOST = "guilds.pastlives.space"
-GUILDS_SETTINGS = dict(
-    ALLOWED_HOSTS=["guilds.pastlives.space", "members.pastlives.space", "book.pastlives.space", "testserver"],
-    GUILDS_HOSTS=["guilds.pastlives.space"],
-    GUILDS_BASE_URL="https://guilds.pastlives.space",
-    MEMBER_BASE_URL="https://members.pastlives.space",
-    BOOK_BASE_URL="https://book.pastlives.space",
-)
 
 
 def _login(client: Client, username: str, *, fog_role: str = Member.FogRole.MEMBER) -> Member:
@@ -249,13 +241,6 @@ def describe_the_badge():
         html = client.get(reverse("hub_guild_detail", args=[guild.slug])).content.decode()
         assert "data-newguild-badge" not in html
         assert "data-newguild-note" not in html
-
-    def it_shows_on_the_guilds_host(client: Client):
-        guild = GuildFactory(is_new_guild=True)
-        with override_settings(**GUILDS_SETTINGS):
-            resp = client.get(f"/guilds/{guild.slug}/", HTTP_HOST=GUILDS_HOST)
-        assert resp.status_code == 200
-        assert b"data-newguild-note" in resp.content
 
     def it_shows_on_the_directory_card(client: Client):
         _login(client, "fg_dir")

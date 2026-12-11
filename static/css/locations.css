@@ -1,6 +1,5 @@
 /* Locations (#616): the guild page's area lights and the admin Locations page.
-   The guild page also renders on the guilds surface, which does not load the hub tokens,
-   so every token here carries a fallback. The three light colours are fixed: they mean
+   The three light colours are fixed: they mean
    the same thing in both themes, and the words beside each dot carry the state as well. */
 
 .pl-area-status { margin: 0 0 1rem; }

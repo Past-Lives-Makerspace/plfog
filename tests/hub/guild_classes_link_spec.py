@@ -2,25 +2,27 @@
 
 The link is prepended to the Links card's ``links`` context so it always leads — present
 even on a bare guild with zero GuildLinks and zero classes — with real GuildLink rows
-following it. On the guilds surface its URL is BOOK_BASE_URL-prefixed.
+following it. The page is members only (#1616), so its URL is always root-relative.
 """
 
 from __future__ import annotations
 
 import pytest
-from django.test import Client, override_settings
+from django.contrib.auth.models import User
+from django.test import Client
 
 from membership.models import VirtualLink
-from tests.membership.factories import GuildFactory, GuildLinkFactory
+from tests.membership.factories import GuildFactory, GuildLinkFactory, MembershipPlanFactory
 
 pytestmark = pytest.mark.django_db
 
-GUILDS_HOST = "guilds.pastlives.space"
-GUILDS_SETTINGS = dict(
-    ALLOWED_HOSTS=["guilds.pastlives.space", "testserver"],
-    GUILDS_HOSTS=["guilds.pastlives.space"],
-    BOOK_BASE_URL="https://book.pastlives.space",
-)
+
+@pytest.fixture
+def client(client: Client) -> Client:
+    """A member's client: guild pages ask anyone signed out to sign in (#1616)."""
+    MembershipPlanFactory()
+    client.force_login(User.objects.create_user(username="viewer", password="pw", email="viewer@example.com"))
+    return client
 
 
 def describe_guild_detail_classes_link():
@@ -54,11 +56,3 @@ def describe_guild_detail_classes_link():
         links = response.context["links"]
         assert links[0].label == "Ceramics Classes"
         assert links[1].label == "Discord"
-
-    def it_prefixes_book_base_url_on_the_guilds_surface(client: Client):
-        with override_settings(**GUILDS_SETTINGS):
-            guild = GuildFactory(name="Metals")
-            body = client.get(f"/guilds/{guild.slug}/", HTTP_HOST=GUILDS_HOST).content.decode()
-
-        href = f"https://book.pastlives.space/classes/?guild={guild.slug}"
-        assert f'<a href="{href}" target="_blank" rel="noopener">Metals Classes</a>' in body

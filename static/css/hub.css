@@ -8493,7 +8493,7 @@ p.pl-qr-discount__note[data-qr-discount-empty] {
 /* Phones with the feedback bubble on the page: stack the guild pill and the Settings
    back-to-top button above the bubble (its 1rem offset + 52px + a 0.75rem gap) on the
    bubble's right edge, instead of sharing its corner underneath it. Without the bubble
-   (signed out, guilds surface, framed preview, desktop) both keep the rules above.
+   (signed out, framed preview, desktop) both keep the rules above.
    The content column's bottom padding grows to clear the taller stack: the bubble's
    footprint plus a 3rem button and a 1rem breathing gap, so the last control on the
    page is never covered. */

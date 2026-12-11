@@ -16,15 +16,13 @@ pytestmark = pytest.mark.django_db
 
 URL = reverse("changelog_pages")
 CLASSES = "classes.pastlives.space"
-GUILDS = "guilds.pastlives.space"
 TOURS = "tours.pastlives.space"
 
 
 @pytest.fixture(autouse=True)
 def _hosts(settings) -> None:
-    settings.ALLOWED_HOSTS = [CLASSES, GUILDS, TOURS, "testserver"]
+    settings.ALLOWED_HOSTS = [CLASSES, TOURS, "testserver"]
     settings.PUBLIC_HOSTS = [CLASSES]
-    settings.GUILDS_HOSTS = [GUILDS]
     settings.TOURS_HOSTS = [TOURS]
 
 
@@ -76,7 +74,7 @@ def describe_changelog_pages():
         assert response.status_code == 200
         assert "max-age" not in response.get("Cache-Control", "")
 
-    @pytest.mark.parametrize("host", [CLASSES, GUILDS, TOURS])
+    @pytest.mark.parametrize("host", [CLASSES, TOURS])
     def it_is_served_on_every_host(host: str):
         response = Client().get(URL, HTTP_HOST=host)
 

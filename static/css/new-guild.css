@@ -1,9 +1,8 @@
 /* New Guild (#1086): the gold badge a new guild carries while it is still being set up, and
    Admin Tools > Guilds, the table where admins switch it and Visible to members.
 
-   Loaded by hub/guild_detail.html, guilds/directory.html and hub/admin/guilds.html. The guild page
-   and the directory also render on the guilds host, which does not load the hub tokens, so every
-   token here carries its fallback. The badge is a gold FILL with navy text in both themes: it sits
+   Loaded by hub/guild_detail.html, guilds/directory.html and hub/admin/guilds.html. The badge is a
+   gold FILL with navy text in both themes: it sits
    on the hero's dark shade, on a card's photo and on a light card, and reads on all three. */
 
 .pl-newguild-badge {

@@ -8,12 +8,10 @@ HOSTS = dict(
         "classes.pastlives.space",
         "members.pastlives.space",
         "tours.pastlives.space",
-        "guilds.pastlives.space",
         "testserver",
     ],
     PUBLIC_HOSTS=["classes.pastlives.space"],
     TOURS_HOSTS=["tours.pastlives.space"],
-    GUILDS_HOSTS=["guilds.pastlives.space"],
     MEMBER_HOST="members.pastlives.space",
 )
 
@@ -34,7 +32,7 @@ def describe_robots_txt():
     @override_settings(**HOSTS)
     @pytest.mark.parametrize(
         "host",
-        ["classes.pastlives.space", "members.pastlives.space", "tours.pastlives.space", "guilds.pastlives.space"],
+        ["classes.pastlives.space", "members.pastlives.space", "tours.pastlives.space"],
     )
     def it_answers_on_every_host_with_that_hosts_sitemap(client, host):
         resp = client.get("/robots.txt", HTTP_HOST=host, secure=True)

@@ -6,7 +6,7 @@ import re
 
 import pytest
 from django.contrib.auth.models import User
-from django.test import Client, override_settings
+from django.test import Client
 from django.urls import reverse
 
 from hub.forms import GuildEditForm
@@ -17,14 +17,6 @@ pytestmark = pytest.mark.django_db
 
 STRIPE_LINK = "https://buy.stripe.com/test_donate123"
 VENMO_LINK = "https://venmo.com/u/printmaking-guild"
-GUILDS_HOST = "guilds.pastlives.space"
-GUILDS_SETTINGS = dict(
-    ALLOWED_HOSTS=["guilds.pastlives.space", "members.pastlives.space", "book.pastlives.space", "testserver"],
-    GUILDS_HOSTS=["guilds.pastlives.space"],
-    GUILDS_BASE_URL="https://guilds.pastlives.space",
-    MEMBER_BASE_URL="https://members.pastlives.space",
-    BOOK_BASE_URL="https://book.pastlives.space",
-)
 
 
 def _user_with_role(username: str, *, fog_role: str = Member.FogRole.MEMBER) -> User:
@@ -290,19 +282,19 @@ def describe_guild_page_donate_button():
         assert f'href="{STRIPE_LINK}"' in wishlist
         assert "Donate to Wish Guild" in wishlist
 
-    def describe_on_the_public_guilds_page():
+    def describe_for_a_plain_member():
         @pytest.fixture(autouse=True)
-        def _guilds_settings():
-            with override_settings(**GUILDS_SETTINGS):
-                yield
+        def _signed_in(db, client: Client):
+            _user_with_role("viewer_plain")
+            client.login(username="viewer_plain", password="pass")
 
-        def it_shows_for_an_anonymous_guest(client: Client):
+        def it_shows_with_a_donate_link(client: Client):
             guild = GuildFactory(name="Public Donate Guild", donate_url=STRIPE_LINK)
-            body = client.get(f"/guilds/{guild.slug}/", HTTP_HOST=GUILDS_HOST).content.decode()
+            body = client.get(f"/guilds/{guild.slug}/").content.decode()
             assert "data-guild-donate" in body
             assert f'href="{STRIPE_LINK}"' in body
 
         def it_shows_none_without_a_donate_link(client: Client):
             guild = GuildFactory(name="Public Plain Guild")
-            body = client.get(f"/guilds/{guild.slug}/", HTTP_HOST=GUILDS_HOST).content.decode()
+            body = client.get(f"/guilds/{guild.slug}/").content.decode()
             assert "data-guild-donate" not in body

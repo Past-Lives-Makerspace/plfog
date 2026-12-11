@@ -33,14 +33,8 @@ IOS = "https://apps.apple.com/app/id1234567890"  # an edited listing, distinct f
 PLAY_ALT = 'alt="Get it on Google Play"'
 IOS_ALT = 'alt="Download on the App Store"'
 
-GUILDS_HOST = "guilds.pastlives.space"
-GUILDS_SETTINGS = dict(
-    ALLOWED_HOSTS=["guilds.pastlives.space", "testserver"],
-    GUILDS_HOSTS=["guilds.pastlives.space"],
-    GUILDS_BASE_URL="https://guilds.pastlives.space",
-    BOOK_BASE_URL="https://book.pastlives.space",
-    MEMBER_BASE_URL="https://members.pastlives.space",
-)
+TOURS_HOST = "tours.pastlives.space"
+TOURS_SETTINGS = dict(ALLOWED_HOSTS=[TOURS_HOST, "testserver"], TOURS_HOSTS=[TOURS_HOST])
 
 # The opening tag of every badge block the partial rendered.
 _BLOCK_RE = re.compile(r"<div class=\"[^\"]*\bpl-app-badges\b[^\"]*\"[^>]*>")
@@ -169,9 +163,9 @@ def describe_the_login_page():
         assert html.index('class="auth-links"') < html.index(block) < html.index("</main>")
 
     def it_leaves_the_guest_surface_variant_unchanged():
-        with override_settings(**GUILDS_SETTINGS):
+        with override_settings(**TOURS_SETTINGS):
             for url_name in ("account_login", "account_request_login_code"):
-                html = Client().get(reverse(url_name), HTTP_HOST=GUILDS_HOST).content.decode()
+                html = Client().get(reverse(url_name), HTTP_HOST=TOURS_HOST).content.decode()
                 assert "bk-auth-card" in html
                 assert _blocks(html) == []
 

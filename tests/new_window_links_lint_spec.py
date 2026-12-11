@@ -222,7 +222,7 @@ def describe_new_window_links():
 
     def it_never_reads_a_hub_page_as_standalone():
         # The registry is explicit, so an extends the spec cannot parse
-        # ({% extends guilds_page_base|default:"hub/base.html" %}) cannot misclassify a page.
+        # (an extends through a context variable) cannot misclassify a page.
         assert "hub_help" not in STANDALONE_URL_NAMES
         assert "hub_spaces" not in STANDALONE_URL_NAMES
 

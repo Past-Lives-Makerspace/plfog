@@ -81,7 +81,7 @@ if _cookie_domain:
 # Theme-persistence cookie. Written client-side by the theme toggle (see
 # templates/hub/base.html) so an explicit light/dark choice follows the member
 # across subdomains of the same registrable domain — the member hub and
-# guilds.pastlives.space both live on .pastlives.space. It is separate from
+# classes.pastlives.space both live on .pastlives.space. It is separate from
 # COOKIE_DOMAIN so the theme can span subdomains without the session doing so.
 # Empty (the default, and production today) → host-only cookie, correct for local
 # dev (pastlives.test); set THEME_COOKIE_DOMAIN=.pastlives.space to share it.
@@ -194,16 +194,14 @@ LOCKED_OUT_BOOK_BLOCKED_PREFIXES: tuple[str, ...] = ("/classes/registrations/",)
 # /shop/ is the shop pages (#1609), which live beside it.
 PUBLIC_ONLY_PATH_PREFIXES: tuple[str, ...] = ("/account/", "/p/", "/shop/")
 
-# Guilds surface. GUILDS_HOSTS is the set of hostnames that serve the public
-# guild directory + guest guild pages (guilds.pastlives.space). Root redirects to
-# /guilds/ and only the guest-appropriate views below resolve there; everything
-# else 404s. A host here serves nothing until DNS, a Render custom domain and
-# DJANGO_ALLOWED_HOSTS all include it; add it to CSRF_TRUSTED_ORIGINS too, since
-# guests log in on this host. Do NOT add it to PUBLIC_HOSTS — that serves the
-# class catalog and redirects / to /classes/.
+# Retired guilds host (#1616). Guild pages are members only, so every request to a host
+# here, any method, 301s to the same path and query on MEMBER_BASE_URL: an old Discord or
+# email link lands on sign in on the members host. Auto-added to ALLOWED_HOSTS so it keeps
+# answering until its DNS record and Render custom domain are removed.
 GUILDS_HOSTS = [
     h.strip().lower() for h in os.environ.get("GUILDS_HOSTS", "guilds.pastlives.space").split(",") if h.strip()
 ]
+ALLOWED_HOSTS += [h for h in GUILDS_HOSTS if h not in ALLOWED_HOSTS]
 # Vanity calendar alias. Every request to a host listed here 302s to the community
 # calendar on the members domain (calendar.pastlives.space — printed on flyers etc.).
 # Hosts are auto-added to ALLOWED_HOSTS so go-live needs only DNS + the Render domain.
@@ -213,41 +211,13 @@ CALENDAR_REDIRECT_HOSTS = [
     if h.strip()
 ]
 ALLOWED_HOSTS += [h for h in CALENDAR_REDIRECT_HOSTS if h not in ALLOWED_HOSTS]
-# Absolute base URL of the guilds surface, used to canonicalize OG/SEO tags on
-# shared guild links regardless of which host rendered them.
-GUILDS_BASE_URL = os.environ.get("GUILDS_BASE_URL", "https://guilds.pastlives.space").rstrip("/")
-# Precise allowlist of view names that may resolve on the guilds host. A precise
-# allowlist (not a broad /guilds/ prefix) keeps the guild editor + product/cart
-# endpoints off the guest surface. Allauth's built-in ``account_*`` login/signup/
-# verification views are also allowed (matched by prefix in the middleware) so the
-# email-code login renders in guest chrome; the book-only namespaced ``account:``
-# views (e.g. account:lookup) are deliberately excluded.
-GUILDS_ALLOWED_VIEW_NAMES: frozenset[str] = frozenset(
-    {
-        "hub_guild_directory",
-        "hub_guild_detail",
-        "hub_guild_detail_by_id",
-        "hub_guild_announcements",
-        "hub_spaces",
-        "hub_help",
-        "hub_orientation_book",
-        "hub_guild_orientation_request_custom",
-        "hub_orientation_cancel_mine",
-        # This host's robots.txt and sitemap (#1259).
-        "robots_txt",
-        "sitemap_xml",
-        # The changelog's entries, which a page's version badge loads on first open (#1436).
-        "changelog_pages",
-    }
-)
-
 # Signage surface. SIGNAGE_HOSTS is the set of hostnames that serve the unattended
 # full-screen digital-signage slideshow (slideshow.pastlives.space). Root redirects
 # to the first enabled zone's player and only the read-only kiosk views below resolve
 # there; everything else 404s. Empty defaults are safe hooks — until DNS +
 # DJANGO_ALLOWED_HOSTS include the host, no request ever reaches the signage branch.
 # Go-live: set SIGNAGE_HOSTS=slideshow.pastlives.space and add the host to
-# ALLOWED_HOSTS. Do NOT add it to PUBLIC_HOSTS/GUILDS_HOSTS, and no
+# ALLOWED_HOSTS. Do NOT add it to PUBLIC_HOSTS or GUILDS_HOSTS, and no
 # CSRF_TRUSTED_ORIGINS entry is needed (the player is read-only — it never POSTs).
 SIGNAGE_HOSTS = [
     h.strip().lower() for h in os.environ.get("SIGNAGE_HOSTS", "slideshow.pastlives.space").split(",") if h.strip()

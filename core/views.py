@@ -285,17 +285,17 @@ def home(request):
 
 
 def guild_vanity_redirect(request: HttpRequest, slug: str) -> HttpResponse:
-    """Public, human-typable members.pastlives.space/g/<slug> → 302 to the guest guild page.
+    """Public, human-typable members.pastlives.space/g/<slug> → 302 to the guild page.
 
-    Reachable pre-login (no decorator). The default Guild manager hides soft-deleted
-    guilds, so an unknown OR soft-deleted slug 404s. The QR/flyer encode THIS route so
-    the guest host can move without reprints, which is why it is temporary (302): a
-    browser caches a 301 and would keep sending a scan to the old host after a move.
+    Reachable pre-login (no decorator); the guild page itself asks for sign in (#1616). The
+    default Guild manager hides soft-deleted guilds, so an unknown OR soft-deleted slug 404s.
+    The QR/flyer encode THIS route so the page can move without reprints, which is why it is
+    temporary (302): a browser caches a 301 and would keep sending a scan to an old address.
     """
     from membership.models import Guild
 
     guild = get_object_or_404(Guild, slug=slug)
-    target = f"{settings.GUILDS_BASE_URL}{reverse('hub_guild_detail', args=[guild.slug])}"
+    target = f"{settings.MEMBER_BASE_URL}{reverse('hub_guild_detail', args=[guild.slug])}"
     return HttpResponseRedirect(target)
 
 

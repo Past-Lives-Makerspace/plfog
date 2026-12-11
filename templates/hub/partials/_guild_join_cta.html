@@ -1,9 +1,9 @@
 {# Hero Join / Member CTA state machine. Primary HTMX swap target for join/leave. #}
 {# On those responses (oob) it also carries the OOB sibling fragments, so the sticky #}
 {# mini-CTA, member-count chip, roster card, and Get Involved status all stay in sync #}
-{# without a reload. Members surface only: joins happen on the hub, not the guest surface. #}
+{# without a reload. #}
 <div id="guild-join-cta" class="pl-guild-cta">
-    {% if member and not is_guilds_surface %}
+    {% if member %}
         {% if is_member_of_guild %}
         <div class="pl-guild-cta__member" x-data="{ menu: false }">
             <button type="button" class="pl-btn pl-btn--secondary pl-guild-cta__badge" @click="menu = !menu" @click.outside="menu = false" aria-haspopup="true" :aria-expanded="menu" aria-label="Member, guild membership options">
