@@ -5,10 +5,8 @@ format a non-technical reader relies on: a summary of at most 160 characters, th
 Problem / Solution / Impact / Verification skeleton, and at most 300 words. It also fails a PR
 that changes what members see (templates, CSS, front-end JS) without showing a screenshot,
 shows one by a link that would not render, or commits an image under ``mockups/`` (screenshots
-go to R2 through ``scripts/upload_screenshot.py``), and warns, without failing, when more than
-400 lines of code change. Specs are counted apart and reported beside it: with branch coverage at
-98% a PR's specs are often as long as its code, and counting them hid the PRs that are big
-(61 of the 100 merged before 2026-11-28 warned; 35 had more than 400 lines outside specs).
+go to R2 through ``scripts/upload_screenshot.py``). It reports the changed lines of code and,
+apart, of specs, for the reader; size is never a rule (Felix, 2026-12-10: one PR per issue part).
 
 A split issue closes on its last part, never before. GitHub closes an issue when any merged PR
 carries a closing keyword for it, so the Problem section of the last part must say ``Closes #N`` and
@@ -39,7 +37,6 @@ from plfog.changelog import GUIDANCE_LEVELS, Fragment, FragmentError, parse_frag
 
 MAX_SUMMARY_CHARS = 160
 MAX_WORDS = 300
-TARGET_LINES = 400
 SECTIONS = ("Problem", "Solution", "Impact / Risks", "Verification")
 SKIP_PICTURES_LABEL = "no-screenshots"
 #: A maintainer's exemption for a PR that cannot follow the format, such as one opened before it existed.
@@ -47,7 +44,7 @@ EXEMPT_LABEL = "no-description-check"
 
 _UI_PREFIXES = ("templates/", "static/css/", "static/js/")
 _PICTURE_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg")
-#: Changed lines here are generated or not code (nor is any ``.md``), so they do not count toward the size target.
+#: Changed lines here are generated or not code (nor is any ``.md``), so the size report skips them.
 _UNCOUNTED_PREFIXES = ("changelog.d/", "changelog/", "mockups/", "static/help/")
 _UNCOUNTED_NAMES = ("requirements.txt", "requirements-dev.txt", "package-lock.json", "poetry.lock")
 #: Where specs and their fixtures live: the top level ``tests/`` tree and each app's ``spec/``.
@@ -291,11 +288,6 @@ def main() -> None:
         errors.append(mismatch)
 
     lines, spec_lines = counted_lines(_git("diff", "--numstat", span))
-    if lines > TARGET_LINES:
-        print(
-            f"::warning::{lines} changed lines of code (plus {spec_lines} of specs); aim for {TARGET_LINES} "
-            "or fewer. Split big work into parts of one issue."
-        )
 
     if errors:
         sys.exit("The PR description does not follow CONTRIBUTING.md:\n\n- " + "\n- ".join(errors))

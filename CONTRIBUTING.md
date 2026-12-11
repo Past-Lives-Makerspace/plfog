@@ -26,7 +26,7 @@ Rules marked ✓ are checked by `.github/workflows/pr-description.yml`, which re
 - ✓ At most 300 words.
 - ✓ A PR naming its part in `### Problem` ("part 3 of 3") says `Closes #N` there when it is the last part, and does not when it is an earlier one.
 - ✓ A PR touching `templates/`, `static/css/` or `static/js/` shows a screenshot or mockup in the description. Images are never committed: upload each with `.venv/bin/python scripts/upload_screenshot.py <file>` and paste the Markdown it prints, or, without the R2 keys, drag it into the description ([`mockups/screenshots/`](mockups/screenshots/README.md)). The check fails a committed image and a relative link. Uploaded screenshots are deleted after 30 days. When such a change shows nothing (a comment, a refactor), add the `no-screenshots` label.
-- ✓ (warning) About 400 changed lines of code or fewer. Docs, migrations, lock files, images and changelog fragments do not count, and specs are counted apart: the warning reports them but never fires on them. Work bigger than that is split into parts of one issue when it is planned, not when the PR opens; `/drive`'s plan names the parts.
+- No size limit. Each part of an issue ships as one PR, however many lines it takes; the check reports the changed lines of code and of specs for the reader and never warns on them.
 - Every PR also adds a changelog fragment (`changelog.d/README.md`).
 - No PR changes `membership/help_content.py` or `static/help/`, not even a copy fix to an existing article; only a #1009 retirement part touches them. Teaching ships as a What's New entry, captioned screenshots it walks through or a tour, at the level the Guidance line declares; a diff that adds a button, field, tab or flow to a template ships at `shots`.
 
