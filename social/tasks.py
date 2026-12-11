@@ -10,18 +10,23 @@ from django.utils import timezone
 logger = logging.getLogger(__name__)
 
 
-def _refresh_class(record_id: int, *, catalogs: bool = True) -> set[tuple[int, int]]:
-    """File, redraw or take down every post of one class and rebuild its months' newsletters; with ``catalogs``,
-    redraw its months' catalogs and every open one too. Returns the class's months."""
+def _refresh_class(record_id: int, *, month_wide: bool = True) -> set[tuple[int, int]]:
+    """File, redraw or take down every post of one class; with ``month_wide``, also rebuild its months'
+    newsletters and redraw its months' catalogs and every open one. Returns the class's months.
+
+    Without ``month_wide`` the caller draws each month once after every class (``refresh_every_class``): a
+    month's newsletter and catalog load every class's photo in it, so drawing them per class ran the daily
+    refresh out of memory (2026-12-10).
+    """
     from social.class_posts import file_catalog, file_post, keys_for, months_for, open_catalog_months
     from social.newsletter import build as build_newsletter
 
     for key in keys_for(record_id):
         logger.info("class post %s %s: %s", record_id, key, file_post(record_id, key))
     record_months = months_for(record_id)
-    for year, month in sorted(record_months):
-        logger.info("newsletter %d-%02d: %s", year, month, build_newsletter(year, month))
-    if catalogs:
+    if month_wide:
+        for year, month in sorted(record_months):
+            logger.info("newsletter %d-%02d: %s", year, month, build_newsletter(year, month))
         # Every open catalog too, not only this class's months: a run deleted or moved leaves a month this class
         # no longer names, and its catalog (perhaps stuck on render_error) must still be redrawn (#1551).
         for year, month in sorted(record_months | open_catalog_months()):
@@ -69,8 +74,8 @@ def redraw_post(submission_id: int) -> None:
 
 
 def refresh_every_class() -> list[str]:
-    """Refresh every class with a public run still ahead, then every catalog they or the calendar hold, each
-    once: the daily backstop (#1551), and the refile's last step.
+    """Refresh every class with a public run still ahead, then each of their months' newsletters and every
+    catalog they or the calendar hold, each once: the daily backstop (#1551), and the refile's last step.
 
     It rolls the 14-day posts forward as dates pass and redraws anything a missed signal or a refused redraw
     left stale. One class or catalog that breaks (a missing photo, a refused write) is logged and passed over,
@@ -78,6 +83,7 @@ def refresh_every_class() -> list[str]:
     """
     from classes.models import ClassOffering, ClassSession
     from social import class_posts, uploads
+    from social.newsletter import build as build_newsletter
 
     if not uploads.is_configured():
         return ["the social bucket is not set up"]
@@ -90,12 +96,19 @@ def refresh_every_class() -> list[str]:
     months: set[tuple[int, int]] = set()
     for record_id in sorted({r for r in ahead if r is not None}):
         try:
-            months |= _refresh_class(record_id, catalogs=False)
+            months |= _refresh_class(record_id, month_wide=False)
         except Exception as error:  # noqa: BLE001  # one class's trouble must never stop the classes after it
             lines.append(f"class {record_id}: failed ({type(error).__name__}: {error})")
             logger.warning("class posts for class %s couldn't be refreshed: %s", record_id, type(error).__name__)
         else:
             lines.append(f"class {record_id}: refreshed")
+    for year, month in sorted(months):
+        try:
+            outcome = build_newsletter(year, month)
+        except Exception as error:  # noqa: BLE001  # nor one month's newsletter the months after it
+            outcome = f"failed ({type(error).__name__}: {error})"
+            logger.warning("the %d-%02d newsletter couldn't be built: %s", year, month, type(error).__name__)
+        lines.append(f"newsletter {year}-{month:02d}: {outcome}")
     for year, month in sorted(months | class_posts.open_catalog_months()):
         try:
             outcome = class_posts.file_catalog(year, month)

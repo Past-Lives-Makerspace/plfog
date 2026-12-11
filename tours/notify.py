@@ -35,6 +35,11 @@ Also send to address both on the To line, so the guest's Reply All reaches Sushu
 (Felix approved, 2026-11-26): from the Past tab (:func:`send_follow_up`) or by itself after the
 tour (:func:`send_due_follow_ups`, the ``send_tour_follow_ups`` job). The booking's follow up
 columns are its record and its dedupe.
+
+Sorry we missed you! (#1596) goes to a visitor marked No show, once, 24 hours after the tour ends
+(:func:`send_missed_you`, queued by :func:`tours.booking.mark_tour_outcome`). Like the follow up it
+goes through :func:`core.email.send` directly, audited as ``tour.missed_you``; the booking's
+``missed_you_sent_at`` is its record and its dedupe.
 """
 
 from __future__ import annotations
@@ -82,12 +87,20 @@ GUIDE_TRADE_EVENT = "tour.trade"
 REMINDER_BEFORE = timedelta(hours=24)
 #: The Tour Follow Up email's audit label in the Email Log (#1345).
 FOLLOW_UP_TRIGGER = "tour.follow_up"
+#: The Email Log's trigger for Sorry we missed you! (#1596).
+MISSED_YOU_TRIGGER = "tour.missed_you"
+#: The subject of Sorry we missed you! (#1596), Felix's words.
+MISSED_YOU_SUBJECT = "Sorry we missed you!"
 #: Where the follow up's newsletter button goes (Morlock: the site's footer signup, not /news).
 NEWSLETTER_URL = "https://www.pastlives.space/#footer-sections"
 
 
 class FollowUpNotSentError(Exception):
     """The Tour Follow Up email did not go out (#1345); nothing is recorded on the booking."""
+
+
+class MissedYouNotSentError(Exception):
+    """Sorry we missed you! did not go out (#1596); the claim was handed back."""
 
 
 class FollowUpAlreadySentError(Exception):
@@ -974,3 +987,46 @@ def send_due_follow_ups(now: datetime) -> int:
             raise
         sent += 1
     return sent
+
+
+def send_missed_you(booking_id: int, *, now: datetime | None = None) -> bool:
+    """Send Sorry we missed you! to a visitor marked No show (#1596), once; the ``send_missed_you_email`` task.
+
+    Claimed first (:meth:`TourBooking.claim_missed_you`), which re-reads the row: a booking gone,
+    switched back to Attended, with no email, from before :data:`tours.models.MISSED_YOU_SINCE`, or
+    already sent gets nothing, so a second queued run sends nothing more. The tour emails' layout,
+    Book Another Time to the booking page; logged in the Email Log as ``tour.missed_you``.
+
+    Returns:
+        Whether it went out now.
+
+    Raises:
+        MissedYouNotSentError: The send failed; the claim is handed back so a new No show mark may send it.
+    """
+    booking = TourBooking.objects.filter(pk=booking_id).select_related("guide").first()
+    at = now or timezone.now()
+    if booking is None or not booking.claim_missed_you(at):
+        return False
+    try:
+        message = email_shell_message(
+            event_key=MISSED_YOU_TRIGGER,
+            subject=MISSED_YOU_SUBJECT,
+            text_template="tours/emails/visitor_missed_you.txt",
+            html_template="tours/emails/visitor_missed_you.html",
+            template_context=visitor_context(booking),
+        )
+        log = send_email(
+            to=booking.visitor_email,
+            subject=message.title,
+            trigger_kind=MISSED_YOU_TRIGGER,
+            text_body=message.body,
+            html_body=message.html_body,
+            best_effort=True,
+        )
+    except BaseException:
+        booking.release_missed_you(at)
+        raise
+    if log.status != log.Status.SENT:
+        booking.release_missed_you(at)
+        raise MissedYouNotSentError(log.error_message or log.status)
+    return True

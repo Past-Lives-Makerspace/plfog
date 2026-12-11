@@ -9797,7 +9797,6 @@ def voting_overview(request: HttpRequest) -> HttpResponse:
     ctx = dashboard_callback(request, ctx)
     ctx.update(get_cycle_context())
     ctx["active_tab"] = "atglance"
-    ctx["pending_results_snapshot"] = FundingSnapshot.most_recent_pending()
     return render(request, "hub/admin/voting_overview.html", ctx)
 
 

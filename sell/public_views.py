@@ -31,18 +31,24 @@ NAV = {"public_nav": "piece"}
 CHECKOUT_FAILED = "We couldn't open the payment page just now. Try again in a minute."
 
 
+def _not_for_sale(request: HttpRequest, piece: Piece | None) -> HttpResponse:
+    """The 404 a Shopper reads instead of a piece: the wrong-piece help for an address no piece has, or
+    "no longer for sale" for a hidden piece (#1585)."""
+    return render(request, WRONG_PIECE_TEMPLATE, {"no_longer_for_sale": piece is not None, **NAV}, status=404)
+
+
 @require_safe
 def piece_page(request: HttpRequest, token: str) -> HttpResponse:
-    """The piece, or the wrong-piece help.
+    """The piece, the wrong-piece help, or "no longer for sale".
 
-    The help answers **No, this isn't it** (``?wrong=1``) as a page, and a hidden piece or an address no
-    piece has as a 404, so the three read the same and a hidden piece gives nothing away.
+    The help answers **No, this isn't it** (``?wrong=1``) as a page and an address no piece has as a
+    404; a hidden piece says it is no longer for sale, with the support email (#1585).
     """
     if "wrong" in request.GET:
         return render(request, WRONG_PIECE_TEMPLATE, NAV)
     piece = Piece.objects.on_public_page(token)
-    if piece is None:
-        return render(request, WRONG_PIECE_TEMPLATE, NAV, status=404)
+    if piece is None or piece.is_hidden:
+        return _not_for_sale(request, piece)
     return render(request, "sell/public/piece.html", {"piece": piece, "can_buy": piece.open_for_checkout(), **NAV})
 
 
@@ -50,12 +56,13 @@ def piece_page(request: HttpRequest, token: str) -> HttpResponse:
 def buy(request: HttpRequest, token: str) -> HttpResponse:
     """**Yes, buy it**: open the Stripe Checkout that holds the Shopper's card.
 
-    Refused with no session made unless :meth:`Piece.open_for_checkout`: a hidden piece or an unknown
-    address gets the wrong-piece help, and the switch off or none left goes back to the piece's page.
+    Refused with no session made unless :meth:`Piece.open_for_checkout`: an unknown address gets the
+    wrong-piece help, a hidden piece "no longer for sale", and the switch off or none left goes back to
+    the piece's page.
     """
     piece = Piece.objects.on_public_page(token)
-    if piece is None:
-        return render(request, WRONG_PIECE_TEMPLATE, NAV, status=404)
+    if piece is None or piece.is_hidden:
+        return _not_for_sale(request, piece)
     if not piece.open_for_checkout():
         return redirect("sell_public:piece", token=piece.uuid)
     try:
@@ -79,3 +86,17 @@ def bought(request: HttpRequest, token: str) -> HttpResponse:
         return render(request, WRONG_PIECE_TEMPLATE, NAV, status=404)
     outcome = sales.settle_landed(piece, request.GET.get("session_id", ""))
     return render(request, "sell/public/bought.html", {"piece": piece, "outcome": outcome, **NAV})
+
+
+@require_safe
+def label_sheet(request: HttpRequest, token: str) -> HttpResponse:
+    """A piece's shelf tag alone on a page that opens the print dialog (#1585): Print Label's **Print**.
+
+    On the public host, so the app shells open it in the phone's own browser, which prints or saves a
+    PDF. Shows only what the tag carries. A hidden piece says it is no longer for sale, as its page
+    does, so the sheet never shows what the page hides; an artist relists it before printing.
+    """
+    piece = Piece.objects.on_public_page(token)
+    if piece is None or piece.is_hidden:
+        return _not_for_sale(request, piece)
+    return render(request, "sell/public/label_sheet.html", {"piece": piece, "qr_svg": piece.qr_svg()})

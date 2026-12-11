@@ -13978,18 +13978,6 @@ class FundingSnapshot(models.Model):
         return failed.send_error.rstrip(".") if failed is not None else ""
 
     @classmethod
-    def most_recent_pending(cls) -> FundingSnapshot | None:
-        """The newest snapshot whose results have not gone out yet.
-
-        Drives the Overview "Results are in" banner. Walks unsent snapshots newest-first and
-        returns the first with a real allocation.
-        """
-        for snapshot in cls.objects.filter(results_sent_at__isnull=True).order_by("-snapshot_at"):
-            if snapshot.results_pending:
-                return snapshot
-        return None
-
-    @classmethod
     def take(
         cls,
         *,

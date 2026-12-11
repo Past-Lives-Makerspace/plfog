@@ -1063,6 +1063,21 @@ STRUCTURAL_EMAILS: list[GalleryEmail] = [
         context_builder="tour_visitor_lapsed_context",
     ),
     GalleryEmail(
+        key="tour_visitor_missed_you",
+        name="Sorry we missed you! (visitor)",
+        section="Guilds & Orientations",
+        renderer=Renderer.SHELL_TEMPLATE,
+        trigger_note=(
+            "Sent once to a visitor marked No show on the Past tab (#1596), by a task queued for the tour's end plus 24 hours, or at once when marked later than that. Nothing goes if the tour is switched back to Attended first, or the visitor gave no email. With Book Another Time."
+        ),
+        edit_pointer=_tpl("tours/emails", "visitor_missed_you"),
+        audience="The visitor who missed the tour (by address).",
+        event_keys=frozenset({"tour.missed_you"}),
+        text_template="tours/emails/visitor_missed_you.txt",
+        html_template="tours/emails/visitor_missed_you.html",
+        context_builder="tour_visitor_missed_you_context",
+    ),
+    GalleryEmail(
         key="tour_visitor_note",
         name="A message about your tour (visitor)",
         section="Guilds & Orientations",

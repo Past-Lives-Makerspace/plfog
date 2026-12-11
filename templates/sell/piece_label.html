@@ -10,29 +10,23 @@
 Print Label (#1484 part 2, sell.views.piece_label): one piece's shelf tag, 3.5 by 2 inches, as it prints.
 The tag is paper, so it stays light in both themes: the QR (the piece's public_url, /p/<uuid>/ on the
 public host), title, price, every artist's name, and the wrong-piece line with Site Settings' Support
-email (brand_support_email; the line drops the email when none is set). Print prints the tag alone
-(sell.css @media print); the downloads are the QR by itself, as a class's QR downloads.
+email (brand_support_email; the line drops the email when none is set). Print opens the tag alone on its print
+sheet on the public host (sell/public/label_sheet.html, #1585), which a phone's browser prints even from the app;
+the downloads are the QR by itself, as a class's QR downloads.
 Context: piece (Piece, artist_shares__member prefetched), qr_svg (inline SVG markup).
 {% endcomment %}
 <p class="pl-sell-back"><a href="{% url 'sell:pieces' %}">&#8249; Sell Your Work</a></p>
 {% include "components/page_header.html" with title="Print Label" description="Print this tag and set it right next to the piece. Its QR code opens the piece's page." %}
 
 <div class="hub-card pl-sell-label-card">
-    <div class="pl-sell-label" data-sell-label-tag>
-        <div class="pl-sell-label__qr" data-sell-label-qr="{{ piece.public_url }}" role="img" aria-label="QR code for {{ piece.title }}">{{ qr_svg|safe }}</div>
-        <div class="pl-sell-label__text">
-            <p class="pl-sell-label__title">{{ piece.title }}</p>
-            <p class="pl-sell-label__price" data-sell-label-price>${{ piece.price }}</p>
-            <p class="pl-sell-label__artists" data-sell-label-artists>by {{ piece.artist_names|join:", " }}</p>
-        </div>
-        <p class="pl-sell-label__fine" data-sell-label-fine>Wrong piece? Look for the QR code right next to the item{% if brand_support_email %}, or email {{ brand_support_email }}{% endif %}.</p>
-    </div>
+    {% include "sell/partials/_label_tag.html" %}
 
     <div class="pl-sell-label-actions">
-        <button type="button" class="pl-btn pl-btn--primary" @click="window.print()" data-sell-label-print data-guidance-target="sell.print-label">Print</button>
+        {% if not piece.is_hidden %}<a class="pl-btn pl-btn--primary" href="{{ piece.label_print_url }}" target="_blank" rel="noopener" data-pl-new-window data-sell-label-print data-guidance-target="sell.print-label">Print</a>{% endif %}
         <a class="pl-btn pl-btn--secondary" href="{% url 'sell:qr' piece.pk 'png' %}" hx-boost="false" data-pl-download data-sell-label-png>Download PNG</a>
         <a class="pl-btn pl-btn--secondary" href="{% url 'sell:qr' piece.pk 'svg' %}" hx-boost="false" data-pl-download data-sell-label-svg>Download SVG</a>
     </div>
-    <p class="pl-sell-label-hint">Print prints the tag alone, at its real size. The downloads are the QR code by itself, for a label you lay out yourself.</p>
+    {% if piece.is_hidden %}<p class="pl-sell-label-hint" data-sell-label-hidden>This piece is hidden. Relist it to print its tag.</p>{% endif %}
+    <p class="pl-sell-label-hint">Print opens the tag alone, at its real size, to print or save as a PDF. The downloads are the QR code by itself, for a label you lay out yourself.</p>
 </div>
 {% endblock %}

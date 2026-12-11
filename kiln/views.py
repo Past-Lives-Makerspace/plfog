@@ -502,6 +502,7 @@ def load(request: HttpRequest) -> HttpResponse:
             firing_type=firing_type,
             ticket_pks=form.cleaned_data["tickets"],
             by=_member(request),
+            pieces=form.cleaned_data["going_in"],
         )
         if result.firing is None:
             messages.error(request, result.message)

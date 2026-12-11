@@ -99,6 +99,8 @@ EXPECTED_PAIRS = {
     "guide_checked_in",
     # Tour Follow Up (#1345)
     "visitor_follow_up",
+    # Sorry we missed you! (#1596)
+    "visitor_missed_you",
 }
 
 
@@ -115,7 +117,7 @@ def describe_email_gallery_completeness():
     def it_discovers_the_expected_pairs():
         """Pins the discovery rule so it never silently sweeps in (or drops) templates."""
         assert discover_template_pairs() == EXPECTED_PAIRS
-        assert len(EXPECTED_PAIRS) == 64
+        assert len(EXPECTED_PAIRS) == 65
 
     def it_excludes_shells_and_partials():
         discovered = discover_template_pairs()

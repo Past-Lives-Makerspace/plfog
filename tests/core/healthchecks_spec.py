@@ -9,7 +9,17 @@ import httpx
 import pytest
 import respx
 
-from core.healthchecks import BODY_LIMIT_BYTES, USER_AGENT, HealthcheckRun, ping, report_to_healthchecks
+from django.db.migrations.recorder import MigrationRecorder
+
+from core.healthchecks import (
+    BODY_LIMIT_BYTES,
+    USER_AGENT,
+    HealthcheckRun,
+    ping,
+    report_to_healthchecks,
+    skip_for_unapplied_migrations,
+    unapplied_migrations,
+)
 
 # Not a real check: the repository is public, so no real ping URL appears anywhere in it.
 PING_URL = "https://hc.example.test/ping/00000000-0000-0000-0000-000000000000"
@@ -23,11 +33,12 @@ def hc(settings) -> Iterator[respx.MockRouter]:
         router.post(PING_URL).respond(200)
         router.post(f"{PING_URL}/start").respond(200)
         router.post(f"{PING_URL}/fail").respond(200)
+        router.post(f"{PING_URL}/log").respond(200)
         yield router
 
 
 def _pinged(router: respx.MockRouter) -> list[str]:
-    """The signal of each ping sent, in order: ``start``, ``fail`` or ``success``."""
+    """The signal of each ping sent, in order: ``start``, ``fail``, ``log`` or ``success``."""
     signals = []
     for call in router.calls:
         url = str(call.request.url)
@@ -149,3 +160,44 @@ def describe_ping():
 def describe_healthcheck_run():
     def it_has_an_empty_body_when_nothing_was_noted():
         assert HealthcheckRun().body() == ""
+
+
+def _unapply_latest_core_migration() -> str:
+    """Forget the newest applied ``core`` migration (rolled back with the test), as a deploy mid-migrate looks."""
+    latest = MigrationRecorder.Migration.objects.filter(app="core").order_by("-id").first()
+    assert latest is not None
+    latest.delete()
+    return f"core.{latest.name}"
+
+
+@pytest.mark.django_db
+def describe_unapplied_migrations():
+    def it_is_empty_when_the_database_has_every_migration():
+        assert unapplied_migrations() == []
+
+    def it_names_a_migration_the_database_has_not_applied():
+        name = _unapply_latest_core_migration()
+        assert name in unapplied_migrations()
+
+
+@pytest.mark.django_db
+def describe_skip_for_unapplied_migrations():
+    def it_returns_nothing_and_pings_nothing_when_every_migration_is_applied(hc: respx.MockRouter):
+        assert skip_for_unapplied_migrations() == ""
+        assert not hc.calls
+
+    def it_sends_only_a_log_ping_naming_the_migration_when_one_is_unapplied(hc: respx.MockRouter):
+        name = _unapply_latest_core_migration()
+        line = skip_for_unapplied_migrations()
+        assert name in line
+        assert line.startswith("Skipped: 1 migration(s) not applied yet")
+        # No start, success or fail: the check's state is left alone, so a stuck deploy still alerts as late.
+        assert _pinged(hc) == ["log"]
+        assert _body(hc) == line
+
+    def it_still_returns_the_line_without_a_ping_url(settings):
+        settings.HEALTHCHECKS_PING_URL = ""
+        _unapply_latest_core_migration()
+        with respx.mock(assert_all_mocked=True) as router:
+            assert skip_for_unapplied_migrations().startswith("Skipped:")
+        assert not router.calls

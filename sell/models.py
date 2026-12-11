@@ -45,13 +45,14 @@ class PieceQuerySet(models.QuerySet["Piece"]):
         return self.filter(Q(created_by=member) | Q(artist_shares__member=member)).distinct()
 
     def on_public_page(self, token: str) -> Piece | None:
-        """The piece a label's address ``/p/<token>/`` names, ready for its public page (#1484, part 3).
+        """The piece a label's address ``/p/<token>/`` names, hidden or not, ready for its public page (#1484, part 3).
 
-        ``None`` when a Shopper must see the wrong-piece help instead: ``token`` is not a uuid, no
-        piece has it, or the piece is hidden. Its photos and its artists come in two more queries.
+        ``None`` when a Shopper must see the wrong-piece help instead: ``token`` is not a uuid or no
+        piece has it. A hidden piece is returned so its page can say it is no longer for sale (#1585).
+        Its photos and its artists come in two more queries.
         """
         found = self._by_token(token)
-        return None if found is None else found.filter(is_hidden=False).prefetch_related("photos").first()
+        return None if found is None else found.prefetch_related("photos").first()
 
     def on_return_page(self, token: str) -> Piece | None:
         """The piece a Checkout return ``/p/<token>/bought/`` names, hidden or not: a Shopper who paid is
@@ -75,7 +76,7 @@ class PieceQuerySet(models.QuerySet["Piece"]):
 class Piece(models.Model):
     """One item a member sells from a shelf by its QR code.
 
-    Its artists are its :class:`PieceArtist` rows, the creator's always first among them, each with a
+    Its artists are its :class:`PieceArtist` rows, the creator's always added first, each with a
     whole percent share of the artists' portion of a sale; the shares total 100. Every artist may edit,
     hide, relist and delete it; only the creator changes who the artists are and their shares, so no
     co-artist can raise their own share or take the creator off. Photos are added
@@ -206,9 +207,20 @@ class Piece(models.Model):
         return qr_png_bytes(self.public_url)
 
     @property
+    def label_print_url(self) -> str:
+        """The label's print sheet on the public host, ``/p/<uuid>/label/`` (#1585).
+
+        On the public host so the app shells hand it to the phone's own browser, which can print;
+        their WebViews ignore ``window.print()``.
+        """
+        from core.urls_util import book_absolute_url
+
+        return book_absolute_url(f"/p/{self.uuid}/label/")
+
+    @property
     def artist_names(self) -> list[str]:
         """Every artist's name as signed out pages show it (``public_name``, never a legal name behind a
-        preferred one), the creator first: a label is read by anyone at the shelf. Reads through any
+        preferred one), in :attr:`shares` order: a label is read by anyone at the shelf. Reads through any
         prefetch of ``artist_shares__member``."""
         return [row.member.public_name for row in self.shares]
 
@@ -236,12 +248,19 @@ class Piece(models.Model):
 
     @property
     def shares(self) -> list[PieceArtist]:
-        """The artist rows with their members, the creator first. Reads through any prefetch."""
-        return list(self.artist_shares.all())
+        """The artist rows with their members, largest share first so the primary artist leads (#1585);
+        the creator first among equal shares, then the order they were added. Reads through any prefetch.
+
+        Display order only: a sale copies its shares in the order they were added (:meth:`Sale.record`).
+        """
+        return sorted(
+            self.artist_shares.all(),
+            key=lambda row: (-row.share_percent, row.member_id != self.created_by_id, row.pk),
+        )
 
     @property
     def public_artist_names(self) -> str:
-        """Every artist's :attr:`Member.public_name`, creator first, as one line ("A, B and C").
+        """Every artist's :attr:`Member.public_name`, in :attr:`shares` order, as one line ("A, B and C").
 
         For signed out pages, so never a legal name behind a preferred one. Reads through any prefetch.
         """

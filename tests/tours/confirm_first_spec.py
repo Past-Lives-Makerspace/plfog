@@ -48,8 +48,9 @@ from tours.tasks import lapse_tour_request
 
 pytestmark = pytest.mark.django_db
 
-# 2030-01-07 is a Monday; tours run Tuesday the 8th, 4:00 and 5:00 PM.
-NOW = local(date(2030, 1, 7), 9)
+# NOW is Sunday 2030-01-06, 55 hours before Tuesday the 8th's tours at 4:00 and 5:00 PM: past the 48 hours a
+# Confirm First guide's tour needs on the website (#1592).
+NOW = local(date(2030, 1, 6), 9)
 TUESDAY = date(2030, 1, 8)
 FOUR = local(TUESDAY, 16)
 FIVE = local(TUESDAY, 17)
@@ -63,7 +64,7 @@ def _visitor(party: int = 2, email: str = "sam@example.com") -> Visitor:
 
 
 def _confirms_first(guide: Member, notice: int = 25) -> None:
-    """Confirm First, with a notice short enough for NOW's Tuesday tours (31 hours off)."""
+    """Confirm First, with a notice short enough for NOW's Tuesday tours (55 hours off)."""
     TourGuideSettings.objects.update_or_create(
         guide=guide,
         defaults={"confirm_mode": TourGuideSettings.ConfirmMode.FIRST, "min_notice_minutes": notice * 60},
@@ -398,7 +399,7 @@ def describe_two_visitors_racing_for_a_confirm_first_guides_last_seats():
 
 def describe_the_guides_own_notice():
     def it_offers_visitors_only_tours_that_far_ahead_but_never_binds_the_kiosk(first: Member):
-        _confirms_first(first, notice=48)
+        _confirms_first(first, notice=60)
         assert open_tour_at(first, FOUR, now=NOW) is None
         assert open_tours(TUESDAY, TUESDAY, now=NOW) == []
         assert [tour.starts_at for tour in open_tours(TUESDAY, TUESDAY, now=NOW, guide_notice=False)] == [FOUR, FIVE]
@@ -408,7 +409,7 @@ def describe_the_guides_own_notice():
     def it_may_go_below_the_house_notice(first: Member):
         """#1312: Tour Settings' notice is a default, never a floor."""
         house = FacilityTourSettings.load()
-        house.min_notice_hours = 40
+        house.min_notice_hours = 60
         house.save()
         assert TourGuideSettings.notice_minutes_by_guide([first.pk], house) == {first.pk: 25 * 60}
         assert open_tour_at(first, FOUR, now=NOW) is not None

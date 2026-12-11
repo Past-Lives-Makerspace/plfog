@@ -1,0 +1,26 @@
+{% load static %}<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex">
+<title>Label: {{ piece.title }} · Past Lives</title>
+<link href="https://fonts.googleapis.com/css2?family=Lato:wght@400;700;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="{% static 'css/sell.css' %}">
+</head>
+<body class="pl-sell-sheet">
+{% comment %}
+Print Label's Print (#1585, sell.public_views.label_sheet): the shelf tag alone, forced light like the flyers, on the
+public host so the app shells open it in the phone's own browser, whose print dialog prints or saves a PDF (their
+WebViews ignore window.print()). It opens the print dialog on load; Print opens it again.
+{% endcomment %}
+<main class="pl-sell-sheet__page">
+  {% include "sell/partials/_label_tag.html" %}
+  <div class="pl-sell-sheet__bar">
+    <button type="button" class="pl-sell-sheet__print" onclick="window.print()" data-sell-sheet-print>Print / Save as PDF</button>
+    <p class="pl-sell-sheet__hint">Choose your printer, or Save as PDF.</p>
+  </div>
+</main>
+<script>window.addEventListener("load", function () { window.print(); });</script>
+</body>
+</html>

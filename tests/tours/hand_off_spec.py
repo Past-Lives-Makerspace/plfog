@@ -49,8 +49,9 @@ from tours.models import FacilityTourSettings, TourBooking, TourGuideSettings, T
 
 pytestmark = pytest.mark.django_db
 
-# 2030-01-07 is a Monday. Tours run 4:00 to 6:00 PM on the days below.
-NOW = local(date(2030, 1, 7), 9)
+# NOW is Sunday 2030-01-06 (2030-01-07 is a Monday), 55 hours before Tuesday 4:00 PM: past the 48 hours a
+# Confirm First guide's tour needs on the website (#1592). Tours run 4:00 to 6:00 PM on the days below.
+NOW = local(date(2030, 1, 6), 9)
 TUESDAY = date(2030, 1, 8)
 WEDNESDAY = date(2030, 1, 9)
 SATURDAY = date(2030, 1, 12)
@@ -116,8 +117,8 @@ def describe_the_hand_off_moment():
         assert booking.confirm_by == NOW.astimezone(UTC) + timedelta(hours=48)
 
     def it_is_24_hours_before_the_tour_for_a_request_made_2_days_ahead(first: Member):
-        booking = _request(first, starts_at=local(WEDNESDAY, 16))
-        assert booking.confirm_by == local(WEDNESDAY, 16).astimezone(UTC) - timedelta(hours=24)
+        booking = _request(first, starts_at=FOUR)
+        assert booking.confirm_by == FOUR.astimezone(UTC) - timedelta(hours=24)
 
     def it_is_at_once_for_a_request_made_6_hours_ahead():
         """The website never makes one (Felix, below); a row made another way is handled at once."""
@@ -303,8 +304,12 @@ def describe_running_it_again():
             lambda booking: decline_tour_request(booking, actor=first.user, now=NOW),
             lambda booking: cancel_tour_by_visitor(booking, now=NOW),
         ]
+        # One tour each: after the confirm, a later visitor on that tour is booked at once (#1592).
+        starts = [FOUR, local(WEDNESDAY, 16), local(SATURDAY, 16)]
         for index, answer in enumerate(answers):
-            booking = book_tour(guide=first, starts_at=FOUR, visitor=_visitor(1, f"v{index}@example.com"), now=NOW)
+            visitor = _visitor(1, f"v{index}@example.com")
+            booking = book_tour(guide=first, starts_at=starts[index], visitor=visitor, now=NOW)
+            assert booking.is_request
             answer(booking)
             booking.refresh_from_db()
             # A decline with Alex free hands it to him (#1510); either way the lapse leaves it be.
@@ -313,8 +318,8 @@ def describe_running_it_again():
             assert _hand_off(booking, django_capture_on_commit_callbacks) is None
             booking.refresh_from_db()
             assert (booking.status, booking.guide) == answered and mail.outbox == []
-        # The lapse records nothing. The decline did: v0's booked party means Gina gives that tour, so nothing
-        # is handed off and the declined party is cancelled (#1510, Felix).
+        # The lapse records nothing. The decline did: Alex gives no Wednesday tour, so nothing is handed off
+        # and the declined party is cancelled (#1510, Felix).
         assert list(TourLapse.objects.values_list("visitor_email", flat=True)) == ["v1@example.com"]
 
     def it_does_nothing_before_the_moment(first: Member, alex: Member):
@@ -445,8 +450,9 @@ def describe_a_confirm_racing_the_hand_off():
         )
 
 
-def describe_a_confirm_first_tour_under_24_hours_away():
-    """Felix (2026-12-02): the website never offers a time whose confirm by time would already have come."""
+def describe_a_confirm_first_tour_under_48_hours_away():
+    """#1592 (after Felix, 2026-12-02): the website never offers a Confirm First guide's time nobody confirmed
+    that would leave the guide under 24 hours to answer before its confirm by time."""
 
     LATE = local(TUESDAY, 10)
 
@@ -455,10 +461,11 @@ def describe_a_confirm_first_tour_under_24_hours_away():
         with pytest.raises(TourUnavailableError):
             book_tour(guide=first, starts_at=FOUR, visitor=_visitor(), now=LATE)
 
-    def it_is_offered_until_its_confirm_by_time_would_be_now(first: Member):
-        just_before = FOUR - timedelta(hours=24, minutes=1)
-        assert FOUR in [tour.starts_at for tour in open_tours(TUESDAY, TUESDAY, now=just_before)]
-        assert FOUR not in [tour.starts_at for tour in open_tours(TUESDAY, TUESDAY, now=FOUR - timedelta(hours=24))]
+    def it_is_offered_until_it_is_under_48_hours_away(first: Member):
+        at_48 = FOUR - timedelta(hours=48)
+        assert FOUR in [tour.starts_at for tour in open_tours(TUESDAY, TUESDAY, now=at_48)]
+        just_after = at_48 + timedelta(minutes=1)
+        assert FOUR not in [tour.starts_at for tour in open_tours(TUESDAY, TUESDAY, now=just_after)]
 
     def it_goes_to_an_automatic_guide_who_gives_that_time(
         first: Member, alex: Member, django_capture_on_commit_callbacks: Any
@@ -637,10 +644,10 @@ def describe_a_visitors_move_onto_a_confirm_first_guide():
         settings.TASKS = {"default": {"BACKEND": "django.tasks.backends.dummy.DummyBackend"}}
         lapse_tour_request.get_backend().clear()
         with django_capture_on_commit_callbacks(execute=True):
-            moved = reschedule_tour(mine, guide=first, starts_at=local(WEDNESDAY, 17), now=NOW)
+            moved = reschedule_tour(mine, guide=first, starts_at=local(TUESDAY, 17), now=NOW)
         moved.refresh_from_db()
         assert moved.requested_at == NOW
-        assert moved.confirm_by == local(WEDNESDAY, 17).astimezone(UTC) - timedelta(hours=24)
+        assert moved.confirm_by == local(TUESDAY, 17).astimezone(UTC) - timedelta(hours=24)
         (queued,) = _queued(moved)
         assert queued.task.run_after == moved.confirm_by
 
@@ -717,7 +724,7 @@ def describe_a_decline():
         params=["no_other_guide", "confirm_first", "another_tour_then", "skipped", "own_notice", "house_notice"],
     )
     def nobody_fits(request: Any, first: Member, alex: Member) -> TourBooking:
-        """Sam's booking with Gina on Tuesday at 4:00 PM, 31 hours from NOW, then what keeps Alex from it."""
+        """Sam's booking with Gina on Tuesday at 4:00 PM, 55 hours from NOW, then what keeps Alex from it."""
         booking = _request(first)
         if request.param != "no_other_guide":
             _hours(alex, TUESDAY)
@@ -730,10 +737,10 @@ def describe_a_decline():
         elif request.param == "skipped":
             TourLapse.objects.create(visitor_email=SAM, guide=alex, lapsed_at=NOW - timedelta(days=1))
         elif request.param == "own_notice":
-            TourGuideSettings.objects.create(guide=alex, min_notice_minutes=32 * 60)
+            TourGuideSettings.objects.create(guide=alex, min_notice_minutes=56 * 60)
         elif request.param == "house_notice":
             house = FacilityTourSettings.load()
-            house.min_notice_hours = 32
+            house.min_notice_hours = 56
             house.save()
         return booking
 
@@ -762,10 +769,10 @@ def describe_a_decline():
         first: Member, alex: Member, django_capture_on_commit_callbacks: Any
     ):
         house = FacilityTourSettings.load()
-        house.min_notice_hours = 48
+        house.min_notice_hours = 60
         house.save()
         _hours(alex, TUESDAY)
-        TourGuideSettings.objects.create(guide=alex, min_notice_minutes=31 * 60)
+        TourGuideSettings.objects.create(guide=alex, min_notice_minutes=50 * 60)
         handed = _decline(_request(first), first, django_capture_on_commit_callbacks)
         assert (handed.status, handed.guide) == (TourBooking.Status.BOOKED, alex)
 
@@ -942,8 +949,9 @@ def describe_declining_one_of_several_parties_on_a_tour():
         first: Member, alex: Member, django_capture_on_commit_callbacks: Any
     ):
         _hours(alex, TUESDAY)
-        booked = TourBookingFactory(guide=first, starts_at=FOUR, party_size=1, visitor_email="lee@example.com")
         sam = _request(first)
+        # Booked after Sam's request (at the front desk, say): a website visitor now would be booked at once (#1592).
+        booked = TourBookingFactory(guide=first, starts_at=FOUR, party_size=1, visitor_email="lee@example.com")
         mail.outbox.clear()
         declined = _decline(sam, first, django_capture_on_commit_callbacks)
         assert (declined.status, declined.guide) == (TourBooking.Status.CANCELLED, first)

@@ -18,6 +18,19 @@ def lapse_tour_request(booking_id: int) -> None:
     lapse_request(booking_id)
 
 
+@task
+def send_missed_you_email(booking_id: int) -> None:
+    """Email Sorry we missed you! to a visitor marked No show (#1596).
+
+    Queued for the tour's end plus 24 hours (``run_after``) when it is marked No show, or at once when
+    marked later than that (:func:`tours.booking.mark_tour_outcome`), never polled. Safe to run twice:
+    :func:`tours.notify.send_missed_you` claims the booking first and re-checks it is still No show.
+    """
+    from tours.notify import send_missed_you
+
+    send_missed_you(booking_id)
+
+
 #: The Mailchimp tags a tour visitor's opt-in carries (feedback request #35).
 NEWSLETTER_TAG = "tour-visitor"
 STUDIO_TAG = "tour-studio-interest"

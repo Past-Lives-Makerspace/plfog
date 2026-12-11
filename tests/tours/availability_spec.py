@@ -209,6 +209,7 @@ def describe_open_tour_at():
             ends_at=local(TUESDAY, 18),
             seats=4,
             seats_taken=3,
+            has_confirmed_party=True,
         )
         assert tour is not None and tour.seats_left == 1
 

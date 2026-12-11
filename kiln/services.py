@@ -9,7 +9,7 @@ Tickets tab, or a guest's ``/kiln/``) and the crew's Unload, Kiln Log and firing
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -39,6 +39,7 @@ from kiln.models import (
 if TYPE_CHECKING:
     from django.core.files.uploadedfile import UploadedFile
     from django.db.models import QuerySet
+    from django.db.models.fields.files import FieldFile
 
     from membership.models import Guild, Member
 
@@ -205,13 +206,32 @@ def load_queue() -> LoadQueue:
 
 
 @dataclass(frozen=True)
+class LoadSplit:
+    """One ticket loaded in part (#1595): how many went in, and the new ticket holding the rest."""
+
+    ticket: int
+    loaded: int
+    rest_ticket: int
+    rest: int
+
+    @property
+    def message(self) -> str:
+        """ "Ticket 88 split: 4 in the kiln, 2 back in the queue as ticket 91." """
+        return (
+            f"Ticket {self.ticket} split: {self.loaded} in the kiln, "
+            f"{self.rest} back in the queue as ticket {self.rest_ticket}."
+        )
+
+
+@dataclass(frozen=True)
 class LoadResult:
-    """What a Confirm loaded did: the new firing (if anything went in) and what was skipped."""
+    """What a Confirm loaded did: the new firing (if anything went in), what was skipped, and any splits."""
 
     firing: KilnFiring | None
     loaded: int
     skipped: int
     deleted: int = 0
+    splits: tuple[LoadSplit, ...] = ()
 
     @property
     def message(self) -> str:
@@ -227,7 +247,8 @@ class LoadResult:
         if self.firing is None:
             return f"Nothing was loaded.{skipped}"
         noun = "ticket" if self.loaded == 1 else "tickets"
-        return f"{self.firing.name} is loaded with {self.loaded} {noun}.{skipped}"
+        splits = "".join(f" {split.message}" for split in self.splits)
+        return f"{self.firing.name} is loaded with {self.loaded} {noun}.{splits}{skipped}"
 
 
 def deleted_note(count: int) -> str:
@@ -239,7 +260,9 @@ def deleted_note(count: int) -> str:
     return f" {count} tickets were deleted while this page was open, so they were left out."
 
 
-def load_kiln(*, firing_type: str, ticket_pks: Iterable[int], by: Member) -> LoadResult:
+def load_kiln(
+    *, firing_type: str, ticket_pks: Iterable[int], by: Member, pieces: Mapping[int, int] | None = None
+) -> LoadResult:
     """Start a firing and move the ticked tickets into it, all in one transaction.
 
     Every ticked row is locked before it is read, so two crew members confirming at once
@@ -249,27 +272,48 @@ def load_kiln(*, firing_type: str, ticket_pks: Iterable[int], by: Member) -> Loa
     apart. No firing is made when nothing goes in. Makers are not notified; their ticket
     simply reads In the kiln.
 
+    A ticket whose Going in number is below its pieces is split under the same lock
+    (:meth:`KilnTicket.split_off`, #1595): it goes in with that many and the rest wait in
+    the queue as a new ticket. A number at or above its pieces (the maker lowered them
+    since the page opened) loads it whole. The copied photo files are removed again if the
+    transaction fails.
+
     Args:
         firing_type: ``KilnTicket.FiringType`` of the firing.
         ticket_pks: The tickets the crew member ticked.
         by: The crew member confirming the load.
+        pieces: Going in per ticket pk, from ``LoadKilnForm``; a ticket left out goes in whole.
 
     Returns:
-        The firing (or None), how many tickets went in, were left out, and were deleted.
+        The firing (or None), how many tickets went in, were left out and were deleted, and the splits.
     """
     wanted = set(ticket_pks)
-    with transaction.atomic():
-        locked = list(KilnTicket.objects.select_for_update().filter(pk__in=wanted).order_by("pk"))
-        deleted = len(wanted) - len(locked)
-        going_in = [t.pk for t in locked if t.status == KilnTicket.Status.SUBMITTED and t.firing_type == firing_type]
-        skipped = len(locked) - len(going_in)
-        if not going_in:
-            return LoadResult(firing=None, loaded=0, skipped=skipped, deleted=deleted)
-        firing = KilnFiring.start(firing_type, by)
-        KilnTicket.objects.filter(pk__in=going_in).update(
-            status=KilnTicket.Status.LOADED, firing=firing, updated_at=timezone.now()
-        )
-    return LoadResult(firing=firing, loaded=len(going_in), skipped=skipped, deleted=deleted)
+    going_in_count = pieces or {}
+    written: list[FieldFile] = []
+    try:
+        with transaction.atomic():
+            locked = list(KilnTicket.objects.select_for_update().filter(pk__in=wanted).order_by("pk"))
+            deleted = len(wanted) - len(locked)
+            going_in = [t for t in locked if t.status == KilnTicket.Status.SUBMITTED and t.firing_type == firing_type]
+            skipped = len(locked) - len(going_in)
+            if not going_in:
+                return LoadResult(firing=None, loaded=0, skipped=skipped, deleted=deleted)
+            firing = KilnFiring.start(firing_type, by)
+            splits: list[LoadSplit] = []
+            for ticket in going_in:
+                count = going_in_count.get(ticket.pk)  # None: a one-piece tile, which goes in whole
+                if count is None or count >= ticket.piece_count:
+                    continue
+                rest = ticket.split_off(count)
+                written += rest.photo_files
+                splits.append(LoadSplit(ticket=ticket.pk, loaded=count, rest_ticket=rest.pk, rest=rest.piece_count))
+            KilnTicket.objects.filter(pk__in=[t.pk for t in going_in]).update(
+                status=KilnTicket.Status.LOADED, firing=firing, updated_at=timezone.now()
+            )
+    except BaseException:
+        delete_files_now(written)
+        raise
+    return LoadResult(firing=firing, loaded=len(going_in), skipped=skipped, deleted=deleted, splits=tuple(splits))
 
 
 # ---- replies ---------------------------------------------------------------------------

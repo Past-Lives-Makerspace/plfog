@@ -109,7 +109,10 @@ trustworthy. The diff is not.
   or commit hashes in member-facing text. Repo tooling and tests take
   `audience = "internal"`, which carries `bump` and nothing else — inventing
   member-facing prose for it is a blocker, and so is omitting the fragment to
-  avoid writing any.
+  avoid writing any. A feature listed under "Features in a closed beta" in
+  `changelog.d/README.md` takes `internal` fragments for every change, member-visible or
+  not, until a PR takes it off that list; asking for a members fragment there is not a
+  finding.
 - A members fragment with no `feature` for a change that plainly belongs to one
   feature, or a `guidance` past `none` with no `feature`; a PR body whose
   `**Guidance:**` line differs from the fragment's `guidance`; `tour` on a

@@ -8,13 +8,11 @@ their gating, the analyzer filters, the empty states, and snapshot deletion.
 from __future__ import annotations
 
 from decimal import Decimal
-from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 from django.contrib.auth import get_user_model
 from django.contrib.messages import get_messages
-from django.template.loader import get_template
 from django.test import Client
 from django.urls import reverse
 
@@ -102,10 +100,18 @@ def describe_overview():
         assert b"No votes cast this cycle yet." in resp.content
         assert b"Current vote leaders" not in resp.content
 
-    def it_mounts_the_results_review_banner_region():
-        source = Path(get_template("hub/admin/voting_overview.html").origin.name).read_text(encoding="utf-8")
-        assert 'id="results-review-region"' in source
-        assert "_results_review_banner.html" in source
+    def it_shows_no_results_banner_for_an_unsent_snapshot(admin_client):
+        FundingSnapshotFactory(
+            cycle_label="August 2026",
+            funding_pool=Decimal("1000.00"),
+            results={
+                "votes_cast": 3,
+                "results": [{"guild_name": "Metal Guild", "funding": "1000.00", "share_pct": 100.0}],
+            },
+        )
+        html = admin_client.get(reverse("hub_admin_voting_overview")).content.decode()
+        assert "Results are in for" not in html
+        assert "data-results-draft-form" not in html
 
 
 def describe_settings():
@@ -385,8 +391,10 @@ def describe_voting_tabs():
         assert resp.context["active_tab"] == "overview"
         assert "At A Glance" in content
         assert reverse("hub_admin_voting_settings") in content
+        assert "css/voting-admin" in content  # lays out the tab row, as on the admin tabs
 
     def it_hides_the_tab_nav_from_plain_members(member_client):
         content = member_client.get(reverse("hub_guild_voting")).content.decode()
         assert "At A Glance" not in content
+        assert "css/voting-admin" not in content
         assert reverse("hub_admin_voting_settings") not in content

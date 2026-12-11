@@ -173,6 +173,17 @@ That is the whole file. It needs no title and no bullets, because inventing pros
 release that gets published nowhere is how entries end up stamped at versions Discord never
 posts.
 
+### Features in a closed beta
+
+A feature open only to members an admin turns it on for takes `internal` fragments, even for
+changes its testers can see, until it opens to everyone. Its testers hear about fixes from
+whoever runs the beta, and members hear about it once, in the launch announcement. Opening it
+is its own PR: it ships the members fragment and takes the key off this list.
+
+| Feature key | In beta since |
+|---|---|
+| `sell.your-work` | 2026-12-09 (#1557) |
+
 ## Refining a fragment
 
 **A fragment is announced the moment its own PR merges.** That is the fact everything below

@@ -60,6 +60,13 @@ def describe_access():
         assert Client().get(LIST).status_code == 302
 
 
+def describe_the_walkthrough_button():
+    def it_offers_the_sell_your_work_walkthrough_on_the_list(piece_sales_on):
+        body = signed_in(SellerFactory()).get(LIST).content.decode()
+        assert 'data-walkthrough="sell-your-work"' in body
+        assert 'name="tour_key" value="sell-your-work"' in body
+
+
 def describe_the_list():
     def it_shows_each_piece_with_its_cover_title_price_quantity_and_status(piece_sales_on):
         member = SellerFactory()
@@ -392,7 +399,7 @@ def describe_shares():
         piece.set_artists([partner])
         data = _fields(co_artists=[partner.pk], **{f"share_{creator.pk}": "25", f"share_{partner.pk}": "75"})
         assert signed_in(creator).post(_url("edit", piece), data).status_code == 302
-        assert [row.share_percent for row in piece.shares] == [25, 75]
+        assert [(row.member, row.share_percent) for row in piece.shares] == [(partner, 75), (creator, 25)]
 
     def it_refuses_a_co_artist_raising_their_own_share(piece_sales_on):
         creator, partner = SellerFactory(), SellerFactory()

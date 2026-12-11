@@ -11,6 +11,11 @@ tail on failure.
 Render runs a cron command without a shell, so ``cmd && curl ...`` cannot work there; the
 ping has to come from inside Python.
 
+A cron tick that lands while a deploy is part way through, its code built but its migrations not yet
+applied by the web service, runs nothing (:func:`unapplied_migrations`): every job that reads a new
+column would fail. It sends only a ``/log`` ping, which leaves the check's state alone, so a deploy
+that never finishes migrating still alerts once the check runs late.
+
 ``settings.HEALTHCHECKS_PING_URL`` is set on each Render cron service separately (one check per
 cron). Blank, the default, makes this do nothing. A ping that fails
 (network, timeout, non-2xx) is logged as a warning and never changes the run's outcome.
@@ -63,7 +68,7 @@ def ping(base_url: str, signal: str = "", body: str = "") -> None:
 
     Args:
         base_url: The check's ping URL, without a trailing slash.
-        signal: ``"start"``, ``"fail"``, or ``""`` for success.
+        signal: ``"start"``, ``"fail"``, ``"log"``, or ``""`` for success.
         body: The run's log text.
     """
     url = f"{base_url}/{signal}" if signal else base_url
@@ -93,3 +98,25 @@ def report_to_healthchecks() -> Iterator[HealthcheckRun]:
         ping(url, "fail", f"{run.body()}\n{traceback.format_exc()}".lstrip("\n"))
         raise
     ping(url, "fail" if run.failures else "", run.body())
+
+
+def unapplied_migrations() -> list[str]:
+    """The migrations this code carries that the database has not applied, as ``app.name``; empty when none."""
+    from django.db import connection
+    from django.db.migrations.executor import MigrationExecutor
+
+    executor = MigrationExecutor(connection)
+    plan = executor.migration_plan(executor.loader.graph.leaf_nodes())
+    return [f"{migration.app_label}.{migration.name}" for migration, _backwards in plan]
+
+
+def skip_for_unapplied_migrations() -> str:
+    """When migrations are unapplied, ping ``/log`` and return the skip line for the cron's output; else ``""``."""
+    waiting = unapplied_migrations()
+    if not waiting:
+        return ""
+    line = f"Skipped: {len(waiting)} migration(s) not applied yet ({', '.join(waiting[:5])}); a deploy is migrating."
+    url = settings.HEALTHCHECKS_PING_URL.rstrip("/")
+    if url:
+        ping(url, "log", line)
+    return line

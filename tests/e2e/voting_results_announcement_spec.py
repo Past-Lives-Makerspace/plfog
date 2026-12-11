@@ -1,6 +1,6 @@
 """End-to-end: Draft results email on the Voting page opens the month's results in the composer.
 
-The banner's Draft results email is a boosted POST form, so the arrival at the composer is an
+The history page's Draft results email is a boosted POST form, so the arrival at the composer is an
 htmx body swap that has to leave Quill mounted with the pre-filled prose. Preview & send then
 fires the email preview, whose one HTMX response also swaps the Discord preview card out of
 band. The Python suite renders each piece; only a browser proves the click lands, the editor
@@ -53,12 +53,10 @@ def _sign_in_as_admin(login_via_code) -> None:
     user.save(update_fields=["is_staff", "is_superuser"])
 
 
-def _open_the_draft_from_the_banner(page, live_server, snapshot) -> None:
-    """Overview banner, Draft results email, and the composer it lands on."""
-    page.goto(f"{live_server.url}{reverse('hub_admin_voting_overview')}")
-    banner = page.locator(f'[data-results-banner="{snapshot.pk}"]')
-    expect(banner).to_be_visible()
-    banner.locator("form[data-results-draft-form] button[type=submit]").click()
+def _open_the_draft_from_the_history_page(page, live_server, snapshot) -> None:
+    """The snapshot's history page, Draft results email, and the composer it lands on."""
+    page.goto(f"{live_server.url}{reverse('hub_admin_voting_history_detail', args=[snapshot.pk])}")
+    page.locator("form[data-results-draft-form] button[type=submit]").click()
     page.wait_for_url(re.compile(r"/announcements/compose/\d+/$"))
     expect(page.locator(EDITOR)).to_contain_text("The votes for September 2026 are in.")
 
@@ -68,9 +66,9 @@ def describe_the_results_announcement():
         snapshot = _seed_snapshot()
         _sign_in_as_admin(login_via_code)
 
-        # The Overview banner offers the results as a draft announcement; the composer opens on
+        # The history page offers the results as a draft announcement; the composer opens on
         # the new draft, with the prose already in the Quill editor and the audience fixed.
-        _open_the_draft_from_the_banner(page, live_server, snapshot)
+        _open_the_draft_from_the_history_page(page, live_server, snapshot)
         expect(page.locator(".pl-compose-locked")).to_contain_text("Everyone (site-wide)")
         editor = page.locator(EDITOR)
         expect(editor).to_contain_text("The votes for September 2026 are in.")
@@ -102,7 +100,7 @@ def describe_the_results_announcement():
     def it_fills_the_discord_card_with_the_email_turned_off(live_server, page, login_via_code):
         snapshot = _seed_snapshot()
         _sign_in_as_admin(login_via_code)
-        _open_the_draft_from_the_banner(page, live_server, snapshot)
+        _open_the_draft_from_the_history_page(page, live_server, snapshot)
 
         # Email off, Discord still on: Preview & send must still build the Discord card.
         page.locator("label.pl-toggle:has(#id_send_email)").click()
