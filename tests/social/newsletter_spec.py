@@ -48,6 +48,26 @@ def _publish(day: datetime.date, title: str, **fields: Any) -> ClassOffering:
     return offering
 
 
+def _flexible(title: str, **fields: Any) -> ClassOffering:
+    """A published schedule-with-the-instructor class: no sessions, only a bookable window."""
+    offering = ClassOfferingFactory(
+        title=title, price_cents=12000, scheduling_model=ClassOffering.SchedulingModel.FLEXIBLE, **fields
+    )
+    ClassOffering.objects.filter(pk=offering.pk).update(status=ClassOffering.Status.PUBLISHED)
+    offering.refresh_from_db()
+    return offering
+
+
+def _anytime(title: str, link: str = "https://example.com/any") -> render.AnyTimeClass:
+    return render.AnyTimeClass(title=title, who="Kim", price="$120", link=link)
+
+
+def class_posts_flexible(month: datetime.date) -> tuple[list[Any], list[str]]:
+    from social.class_posts import flexible_entries
+
+    return flexible_entries(month.year, month.month)
+
+
 def _klass(title: str, link: str = "https://example.com/c", photo: bool = True) -> render.NewsletterClass:
     return render.NewsletterClass(
         title=title, guild="Ceramics Guild", first_date="Dec 16",
@@ -116,6 +136,30 @@ def describe_the_drawing():
         assert all(sum(p.image.width for p in row) == render.PX for row in rows)
         assert any("Make a Cup!" in p.alt and "$60" in p.alt for p in pieces)  # words for readers with images off
 
+    def it_lists_book_any_time_classes_after_the_dated_ones_each_with_its_own_sign_up():
+        rows = render.sections(
+            "January",
+            [("Ceramics Guild", [_klass("Make a Cup!", "https://example.com/cup")])],
+            "https://example.com/all",
+            any_time=[
+                _anytime("Mushroom Magic", "https://example.com/mush"),
+                _anytime("Boro Basics", "https://example.com/boro"),
+            ],
+        )
+
+        pieces = [p for row in rows for p in row]
+        assert [p.link for p in pieces if p.link] == [
+            "https://example.com/cup", "https://example.com/mush", "https://example.com/boro", "https://example.com/all",
+        ]  # fmt: skip
+        assert any(p.alt == "Book any time" for p in pieces)
+        assert any("Mushroom Magic" in p.alt and "Kim" in p.alt and "$120" in p.alt for p in pieces)
+        assert all(sum(p.image.width for p in row) == render.PX for row in rows)
+
+    def it_leaves_the_section_out_when_no_class_is_bookable_any_time():
+        rows = render.sections("January", [("Ceramics Guild", [_klass("Cup")])], "x")
+
+        assert not any(p.alt == "Book any time" for row in rows for p in row)
+
     def it_draws_a_class_without_a_photo_shorter_instead_of_failing():
         with_photo = render.sections("December", [("Ceramics Guild", [_klass("Cup")])], "x")
         without = render.sections("December", [("Ceramics Guild", [_klass("Cup", photo=False)])], "x")
@@ -143,6 +187,43 @@ def describe_building():
         assert letter.class_count == 1 and "Make a Cup!" in letter.html and "*|UNSUB|*" in letter.html
         assert 'content="light only"' in letter.html  # Apple Mail keeps it as drawn
         assert "utm_source=newsletter" in letter.html
+
+    def it_adds_flexible_classes_bookable_that_month_under_book_any_time(media):
+        month = _month()
+        _publish(month.replace(day=5), "Make a Cup!")
+        _flexible("Mushroom Magic")
+        _flexible(
+            "Boro Basics",
+            flexible_starts_on=month - datetime.timedelta(days=40),
+            flexible_ends_on=month + datetime.timedelta(days=3),
+        )
+        _flexible("Ended Intensive", flexible_ends_on=month - datetime.timedelta(days=1))
+        _flexible("Not Yet Open", flexible_starts_on=month + datetime.timedelta(days=40))
+        _flexible("Private Lesson", is_private=True)
+
+        newsletter.build(month.year, month.month)
+
+        html = Newsletter.objects.get(month=month).html
+        assert "Book any time" in html and "Mushroom Magic" in html and "Boro Basics" in html
+        assert "Ended Intensive" not in html and "Not Yet Open" not in html and "Private Lesson" not in html
+        campaign = f"utm_campaign={month:%b}-catalog".lower()
+        mush = ClassOffering.objects.get(title="Mushroom Magic")
+        assert f"{mush.public_url}?utm_source=newsletter&amp;utm_medium=email&amp;{campaign}" in html
+
+    def it_leaves_out_a_flexible_class_named_for_a_month_that_has_passed(media):
+        month = _month()
+        past = (month - datetime.timedelta(days=1)).strftime("%B")
+        _publish(month.replace(day=5), "Make a Cup!")
+        _flexible(f"Blacksmithing 101 - Pick Your {past} Time")
+        _flexible(f"Art Framing 1 on 1 intensive-{past}")
+        _flexible(f"Wheel Throwing - {month:%B} Times")
+
+        any_time, skipped = class_posts_flexible(month)
+
+        assert [c.title for c in any_time] == [f"Wheel Throwing - {month:%B} Times"]
+        assert sorted(skipped) == sorted(
+            [f"Blacksmithing 101 - Pick Your {past} Time", f"Art Framing 1 on 1 intensive-{past}"]
+        )
 
     def it_leaves_a_sent_newsletter_alone_and_empties_a_month_with_no_classes(media):
         month = _month()

@@ -50,6 +50,16 @@ class NewsletterClass:
     seats_note: str = ""
 
 
+@dataclass(frozen=True)
+class AnyTimeClass:
+    """A schedule-with-the-instructor class: no dates, so one line and its Sign up button (2026-12-11)."""
+
+    title: str
+    who: str
+    price: str
+    link: str
+
+
 @dataclass
 class Piece:
     """One picture in the email: its image (2x), the link it carries (only a button has one) and its words."""
@@ -211,8 +221,13 @@ def _as_catalog(item: NewsletterClass) -> catalog.CatalogClass:
 # -- The page -----------------------------------------------------------------------------------------
 
 
-def sections(month_name: str, chapters: list[tuple[str, list[NewsletterClass]]], catalog_url: str) -> list[list[Piece]]:
-    """The whole email as rows of pictures, top to bottom."""
+def sections(
+    month_name: str,
+    chapters: list[tuple[str, list[NewsletterClass]]],
+    catalog_url: str,
+    any_time: list[AnyTimeClass] | None = None,
+) -> list[list[Piece]]:
+    """The whole email as rows of pictures, top to bottom; the Book any time classes after the dated ones."""
     page = _Page()
     names = ", ".join(c.title for _g, cs in chapters for c in cs)
     cover = chapter_cover(month_name, chapters)
@@ -225,18 +240,17 @@ def sections(month_name: str, chapters: list[tuple[str, list[NewsletterClass]]],
     _write(draw, PX / 2, 56, lines, font, 34, 1.55, INK, centre=True)
 
     for guild, classes in chapters:
-        head = guild.upper()
-        canvas, draw = page.section(68 + 44 + 24 + 12, alt=guild)
-        head_font = _px_font("title", 30)
-        track = 0.24 * 30
-        width = sum(head_font.getlength(ch) + track for ch in head) - track
-        x = (PX - width) / 2
-        for ch in head:
-            draw.text((x, 68 + 30), ch, font=head_font, fill=GOLD, anchor="ls")
-            x += head_font.getlength(ch) + track
-        draw.rectangle(((PX - 160) / 2, 68 + 44, (PX + 160) / 2, 68 + 44 + 2), fill=GOLD)
+        _heading(page, guild)
         for item in classes:
             _class(page, item)
+
+    if any_time:
+        _heading(page, "Book any time")
+        note = "Pick a time with the instructor."
+        canvas, draw = page.section(round(30 * 1.4) + 12, alt=note)
+        _write(draw, PX / 2, 0, [note], _px_font("italic", 30), 30, 1.4, MUTED, centre=True)
+        for flexible in any_time:
+            _any_time(page, flexible)
 
     closing = "See every class and sign up:"
     canvas, draw = page.section(72 + 52, alt=closing)
@@ -246,6 +260,33 @@ def sections(month_name: str, chapters: list[tuple[str, list[NewsletterClass]]],
     canvas, draw = page.section(40 + 44 + 48, alt=address)
     _write(draw, PX / 2, 40, [address], _px_font("text", 26), 26, 1.5, MUTED, centre=True)
     return page.rows
+
+
+def _heading(page: _Page, words: str) -> None:
+    """A section's name in tracked gold capitals over a short gold rule (a guild, or Book any time)."""
+    head = words.upper()
+    canvas, draw = page.section(68 + 44 + 24 + 12, alt=words)
+    head_font = _px_font("title", 30)
+    track = 0.24 * 30
+    width = sum(head_font.getlength(ch) + track for ch in head) - track
+    x = (PX - width) / 2
+    for ch in head:
+        draw.text((x, 68 + 30), ch, font=head_font, fill=GOLD, anchor="ls")
+        x += head_font.getlength(ch) + track
+    draw.rectangle(((PX - 160) / 2, 68 + 44, (PX + 160) / 2, 68 + 44 + 2), fill=GOLD)
+
+
+def _any_time(page: _Page, item: AnyTimeClass) -> None:
+    """A Book any time class: its title, then "with <who> · <price>", then its Sign up button."""
+    title_font, italic = _px_font("text", 36), _px_font("italic", 30)
+    title_lines = _wrap(item.title, title_font, MEASURE)
+    byline = f"with {item.who} · {item.price}" if item.who else item.price
+    height = 24 + _text_height(title_lines, 36, 1.25) + 4 + round(30 * 1.4) + 12
+    canvas, draw = page.section(height, alt=f"{item.title}. {byline}")
+    y = _write(draw, MARGIN, 24, title_lines, title_font, 36, 1.25, INK) + 4
+    _write(draw, MARGIN, y, [byline], italic, 30, 1.4, MUTED)
+    page.button("Sign up", item.link, f"Sign up: {item.title}", height=76)
+    page.section(28)
 
 
 def _class(page: _Page, item: NewsletterClass) -> None:
