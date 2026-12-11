@@ -9,6 +9,7 @@ from unittest.mock import patch
 import pytest
 from allauth.account.models import EmailAddress
 from django.contrib.auth.models import User
+from django.test import Client
 from django.utils import timezone
 from django.utils.html import escape
 
@@ -220,6 +221,31 @@ def describe_refusals():
         response = client.post(offering.register_path, data=_gift_data())
 
         assert response.status_code == 302 and response["Location"] == "https://checkout.stripe.com/c/pay/cs_gift_class"
+        assert Registration.objects.count() == 1
+
+    @patch(_RETRIEVE)
+    @patch(_CHECKOUT)
+    def it_resumes_a_signed_in_buyers_unpaid_gift_on_another_device(
+        mock_checkout, mock_retrieve, selling, offering, client, mailoutbox
+    ):
+        buyer = _verified_member("tamsin.lee@example.com", "tamsin")
+        client.force_login(buyer.user)
+        mock_checkout.return_value = _checkout()
+        client.post(offering.register_path, data=_gift_data())
+        mailoutbox.clear()
+        mock_retrieve.return_value = {
+            "payment_status": "unpaid",
+            "status": "open",
+            "amount_total": 8500,
+            "url": "https://checkout.stripe.com/c/pay/cs_gift_class",
+        }
+        other_device = Client()
+        other_device.force_login(buyer.user)
+
+        response = other_device.post(offering.register_path, data=_gift_data())
+
+        assert response.status_code == 302 and response["Location"] == "https://checkout.stripe.com/c/pay/cs_gift_class"
+        assert mailoutbox == []
         assert Registration.objects.count() == 1
 
     @patch(_RETRIEVE)

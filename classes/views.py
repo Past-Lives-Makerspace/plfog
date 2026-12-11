@@ -1019,8 +1019,13 @@ def _resume_existing_registration(
     A PENDING row is unfinished business and goes to :func:`_resume_pending_checkout`.
     A CONFIRMED or WAITLISTED row has nothing to pay this minute, so it goes to the
     self-serve page with a note.
+
+    A gift is proved by its payer (:func:`_buys`), not its recipient: the signed in buyer gets
+    their unpaid gift's checkout back on any device, and the recipient is emailed nothing before
+    it is paid (#1490 part 6).
     """
-    if not _owns_registration(request, registration):
+    owned = _buys(request, registration) if registration.is_gift else _owns_registration(request, registration)
+    if not owned:
         return _deflect_to_emailed_link(request, registration)
     if registration.status == Registration.Status.PENDING:
         return _resume_pending_checkout(request, registration, form)
