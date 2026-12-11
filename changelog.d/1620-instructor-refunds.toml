@@ -1,0 +1,9 @@
+bump = "minor"
+audience = ["instructors", "admins"]
+title = "Instructors can refund their own classes"
+changes = [
+  "If you teach a class, you can refund its students from the roster yourself, no special permission needed.",
+  "Remove Student now asks whether to refund what the student paid, and how much.",
+  "Cancel Class can refund every paid student in one step. Move anyone who wants another date first, from the roster with Move Student.",
+]
+guidance = "none"
