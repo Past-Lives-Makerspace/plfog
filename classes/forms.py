@@ -1963,6 +1963,12 @@ class ClassCancelForm(forms.Form):
         label="Reason",
         help_text="Your reason is emailed to everyone registered.",
     )
+    refund_paid = forms.BooleanField(
+        required=False,
+        initial=True,
+        label="Refund all paid students",
+        help_text="Each gets back what they paid. Refunds can take 5 to 10 days to show on their card.",
+    )
 
     def clean_reason(self) -> str:
         reason = (self.cleaned_data.get("reason") or "").strip()

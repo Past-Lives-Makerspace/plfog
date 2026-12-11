@@ -4,10 +4,18 @@ bound, invalid form re-renders its error inside the modal. The refunds line is w
 whoever cannot handle them themselves.{% endcomment %}
 <form method="post" action="{% url 'classes:teach_class_cancel' pk=offering.pk %}" class="pl-cancel-class-form" hx-boost="false">
   {% csrf_token %}
-  <p style="margin:0 0 0.75rem;color:var(--hub-text-muted);">{{ seat_taken_count }} registered, {{ paid_registration_count }} paid.{% if paid_registration_count and not access.can_administer %} An admin handles the refunds.{% endif %}</p>
+  <p style="margin:0 0 0.75rem;color:var(--hub-text-muted);">{{ seat_taken_count }} registered, {{ paid_registration_count }} paid.{% if paid_registration_count and not cancel_can_refund %} An admin handles the refunds.{% endif %}</p>
+  {% if cancel_can_refund %}
+  <p data-cancel-move-first style="margin:0 0 0.75rem;">Moving anyone to another date? Do that first from the <a href="{% url 'classes:teach_class_registrations' pk=offering.pk %}">roster</a> with Move Student. Students you move keep their payment and aren't refunded.</p>
+  {% endif %}
   <div class="hub-form-group">
     {% include "components/form_field.html" with field=cancel_form.reason %}
   </div>
+  {% if cancel_can_refund %}
+  <div class="hub-form-group" data-cancel-refund-all>
+    {% include "components/form_field.html" with field=cancel_form.refund_paid field_label=cancel_refund_label %}
+  </div>
+  {% endif %}
   <div class="pl-modal__actions">
     <button type="submit" class="pl-btn pl-btn--danger" style="flex:1;">Cancel class</button>
     <button type="button" class="pl-btn pl-btn--secondary" style="flex:1;" @click="$dispatch('close-modal', 'cancel-class')">Keep class</button>

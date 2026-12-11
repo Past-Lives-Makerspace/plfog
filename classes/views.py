@@ -3518,6 +3518,23 @@ def _may_delete(access: ClassAccess, offering: ClassOffering) -> bool:
     return offering.status == ClassOffering.Status.DRAFT
 
 
+def _cancel_refund_context(request: HttpRequest, offering: ClassOffering) -> dict[str, Any]:
+    """The Cancel class box's Refund all line (#1613): offered to whoever may refund this class, while one is paid."""
+    from hub.view_as import has_class_refund_authority
+
+    if not offering.paid_registration_count or not has_class_refund_authority(request, offering):
+        return {"cancel_can_refund": False}
+    from classes.templatetags.classes_tags import cents_as_dollars
+
+    refundable, _left = offering.paid_seat_refunds()
+    count = len(refundable)
+    noun = "student" if count == 1 else "students"
+    return {
+        "cancel_can_refund": True,
+        "cancel_refund_label": f"Refund all {count} paid {noun} ({cents_as_dollars(offering.refund_all_cents)})",
+    }
+
+
 def _render_class_overview(
     request: HttpRequest,
     offering: ClassOffering,
@@ -3545,6 +3562,7 @@ def _render_class_overview(
             # Only the Archive button reads it, and only an admin is offered one.
             "archive_blocker": offering.archive_blocker if access.can_administer else "",
             "paid_registration_count": offering.paid_registration_count,
+            **_cancel_refund_context(request, offering),
             "can_duplicate_run": _may_run_again(access),
             "can_delete_now": _may_delete(access, offering),
             # The codes that work on this class, read only, for its instructor whatever the site
@@ -3673,14 +3691,27 @@ def teach_class_cancel(request: HttpRequest, pk: int) -> HttpResponse:
     form = ClassCancelForm(request.POST)
     if not form.is_valid():
         return _render_class_overview(request, offering, cancel_form=form)
+    from billing.models import PaymentRefund
+    from hub.view_as import has_class_refund_authority, has_refund_authority
+
     had_paid = offering.paid_registration_count > 0
+    refund_paid = had_paid and form.cleaned_data["refund_paid"] and has_class_refund_authority(request, offering)
+    # An instructor's own refund always takes their sent share back; only a full refunder leaves it to the ledger.
+    share_decision = "" if has_refund_authority(request) else PaymentRefund.ShareDecision.TAKE_BACK
     try:
-        offering.cancel(cast("User", request.user), form.cleaned_data["reason"])
+        offering.cancel(
+            cast("User", request.user),
+            form.cleaned_data["reason"],
+            refund_paid=refund_paid,
+            share_decision=share_decision,
+        )
     except ValueError as exc:
         messages.error(request, str(exc))
         return redirect("classes:teach_class_detail", pk=offering.pk)
     message = "Class cancelled. Everyone registered has been told."
-    if had_paid and not access.can_administer:
+    if refund_paid:
+        message += " Their refunds are on the way."
+    elif had_paid and not access.can_administer:
         message += " An admin will handle refunds."
     messages.success(request, message)
     return redirect("classes:teach_class_detail", pk=offering.pk)

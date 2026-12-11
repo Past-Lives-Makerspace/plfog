@@ -3069,14 +3069,16 @@ class ClassOffering(HeroCropMixin, models.Model):
             if member.can_create_classes and member.ensure_instructor_slug():
                 member.log_instructor_page_published(actor)
 
-    def cancel(self, actor: "User | None", reason: str) -> None:
+    def cancel(self, actor: "User | None", reason: str, *, refund_paid: bool = False, share_decision: str = "") -> None:
         """Cancel a live class: the member-facing event. Everyone registered is told why.
 
         Distinct from :meth:`archive` (quiet housekeeping). Sets the three cancel columns,
         logs ``CLASS_CANCELLED``, and emits ``class_cancelled``: an in-app broadcast to all
         active members (as before) and the cancellation EMAIL, carrying ``reason``, to the
-        people who actually booked, including guests with no account. Refunds stay a
-        staff action through the per-registration refund panel.
+        people who actually booked, including guests with no account. With ``refund_paid``
+        (the Cancel class box's Refund all, #1613) every paid site signup gets a full refund
+        queued with ``share_decision``, through :meth:`_queue_cancel_refunds`; otherwise refunds
+        stay a staff action through the per-registration refund panel.
 
         Raises:
             ValueError: If the class is not PUBLISHED, has already finished, or ``reason``
@@ -3120,7 +3122,10 @@ class ClassOffering(HeroCropMixin, models.Model):
             suppress_email=True,
             period=f"offering:{self.pk}:cancelled",
         )
-        self._notify_refund_authority_if_instructor_cancelled(actor)
+        if refund_paid:
+            self._queue_cancel_refunds(actor, share_decision)
+        else:
+            self._notify_refund_authority_if_instructor_cancelled(actor)
         self.sync_eventbrite_listing()
         self._queue_mailchimp_tag_syncs()
 
@@ -3187,15 +3192,7 @@ class ClassOffering(HeroCropMixin, models.Model):
             if not type(self).objects.due_minimum_cancel(now).filter(pk=locked.pk).exists():
                 return False
             locked.cancel(actor=None, reason=MINIMUM_SIGNUPS_CANCEL_REASON)
-            paid = locked.registrations.filter(
-                status__in=CAPACITY_CONSUMING_REGISTRATION_STATUSES,
-                amount_paid_cents__gt=0,
-            )
-            refundable = list(paid.filter(TOOK_PAYMENT, source=RegistrationSource.SITE).values_list("pk", flat=True))
-            # Money paid by hand is never refunded automatically, so its row stays the refunders' to settle.
-            left_for_refunders = paid.exclude(
-                TOOK_PAYMENT & Q(hand_paid_cents=0, source=RegistrationSource.SITE)
-            ).count()
+            refundable, left_for_refunders = locked.paid_seat_refunds()
             if left_for_refunders:
                 locked._notify_refund_authority(
                     actor=None, cancelled_by=MINIMUM_SIGNUPS_CANCELLED_BY, paid_count=left_for_refunders
@@ -3204,6 +3201,47 @@ class ClassOffering(HeroCropMixin, models.Model):
                 enqueue_in_transaction(refund_cancelled_class_payment, registration_pk)
         self.refresh_from_db()
         return True
+
+    def paid_seat_refunds(self) -> tuple[list[int], int]:
+        """The paid signups a cancel refunds by itself, and how many paid ones it leaves to the refunders.
+
+        Refundable here: a site signup that took a card or credit payment. Left: an Eventbrite
+        ticket, a paid row with no payment on file, and any money paid by hand, which is never
+        refunded automatically (#1182). Shared by :meth:`cancel_for_minimum` and Refund all (#1613).
+        """
+        paid = self.registrations.filter(
+            status__in=CAPACITY_CONSUMING_REGISTRATION_STATUSES,
+            amount_paid_cents__gt=0,
+        )
+        refundable = list(paid.filter(TOOK_PAYMENT, source=RegistrationSource.SITE).values_list("pk", flat=True))
+        left = paid.exclude(TOOK_PAYMENT & Q(hand_paid_cents=0, source=RegistrationSource.SITE)).count()
+        return refundable, left
+
+    @property
+    def refund_all_cents(self) -> int:
+        """What Refund all would send back: every refundable paid signup's remainder, for the Cancel class box (#1613)."""
+        refundable, _left = self.paid_seat_refunds()
+        return sum(
+            registration.refundable_here_cents for registration in Registration.objects.filter(pk__in=refundable)
+        )
+
+    def _queue_cancel_refunds(self, actor: "User | None", share_decision: str) -> None:
+        """Refund all on a cancel (#1613): queue a full refund per paid site signup, tell the refunders about the rest.
+
+        The refunders hear only about what is left (an Eventbrite ticket, money paid by hand),
+        and only when the class's instructor cancelled, as without Refund all; an admin is
+        already on the page.
+        """
+        from classes.tasks import refund_cancelled_class_payment
+        from core.tasks import enqueue_in_transaction
+
+        with transaction.atomic():
+            refundable, left = self.paid_seat_refunds()
+            actor_member = getattr(actor, "member", None) if actor is not None else None
+            if left and actor_member is not None and self.teaches(actor_member):
+                self._notify_refund_authority(actor=actor, cancelled_by=actor_member.staff_label, paid_count=left)
+            for registration_pk in refundable:
+                enqueue_in_transaction(refund_cancelled_class_payment, registration_pk, share_decision)
 
     def _notify_refund_authority_if_instructor_cancelled(self, actor: "User | None") -> None:
         """When the instructor cancelled their own class and money was paid, tell the refunders.
@@ -8356,17 +8394,23 @@ class Registration(models.Model):
         self.mark_refunded(reason=reason, actor=actor)
 
     def issue_refund(
-        self, *, amount_cents: int | None = None, reason: str = "", actor: "User | None" = None
+        self,
+        *,
+        amount_cents: int | None = None,
+        reason: str = "",
+        actor: "User | None" = None,
+        share_decision: str = "",
     ) -> "PaymentRefund":
         """Send a real Stripe refund for this registration — full when ``amount_cents`` is ``None``.
 
         Thin delegate: the shared billing-side service owns locking, the Stripe
         call, ledger-row lifecycle, the receipt email, and full-refund
-        bookkeeping. See :func:`billing.refunds.issue_refund` for the exceptions.
+        bookkeeping. See :func:`billing.refunds.issue_refund` for the exceptions
+        and ``share_decision``.
         """
         from billing.refunds import issue_refund
 
-        return issue_refund(self, amount_cents=amount_cents, reason=reason, actor=actor)
+        return issue_refund(self, amount_cents=amount_cents, reason=reason, actor=actor, share_decision=share_decision)
 
     def move_to(self, target: "ClassOffering", actor: "User | None" = None) -> None:
         """Reassign this registration to a different class, keeping payment as-is.

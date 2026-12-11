@@ -131,14 +131,18 @@ SELF_CANCEL_REFUND_REASON = "Cancelled by the registrant 48 or more hours before
 
 
 @task
-def refund_cancelled_class_payment(registration_id: int) -> None:
+def refund_cancelled_class_payment(registration_id: int, share_decision: str = "") -> None:
     """Refund one paid signup in full on a cancelled class, with the class's cancellation reason (#1182).
 
-    Queued for every paid site signup when the minimum cancels a class, and for a payment that
-    lands after any cancel. Skip rules and failure handling: :func:`_refund_what_is_left`.
+    Queued for every paid site signup when the minimum cancels a class, when whoever cancels it
+    ticks Refund all (#1613), and for a payment that lands after any cancel. ``share_decision`` is
+    ``TAKE_BACK`` when the class's instructor cancelled, so their sent share comes back with the
+    refund; empty otherwise. Skip rules and failure handling: :func:`_refund_what_is_left`.
     """
     registration = Registration.objects.select_related("class_offering").get(pk=registration_id)
-    _refund_what_is_left(registration, reason=registration.class_offering.cancellation_reason)
+    _refund_what_is_left(
+        registration, reason=registration.class_offering.cancellation_reason, share_decision=share_decision
+    )
 
 
 @task
@@ -156,7 +160,7 @@ def refund_self_cancelled_payment(registration_id: int) -> None:
     _refund_what_is_left(registration, reason=SELF_CANCEL_REFUND_REASON)
 
 
-def _refund_what_is_left(registration: Registration, *, reason: str) -> None:
+def _refund_what_is_left(registration: Registration, *, reason: str, share_decision: str = "") -> None:
     """Refund everything left on one signup's payment, card and credit, safely rerunnable.
 
     A signup with nothing left to refund is skipped, and so is one with a refund still PENDING
@@ -173,7 +177,7 @@ def _refund_what_is_left(registration: Registration, *, reason: str) -> None:
     if registration.refunds.filter(status=PaymentRefund.Status.PENDING).exists():
         return
     try:
-        registration.issue_refund(reason=reason)
+        registration.issue_refund(reason=reason, share_decision=share_decision)
     except (AlreadyRefundedError, RefundNotPossibleError):
         return
     except RefundError:
