@@ -250,3 +250,21 @@ class PieceForm(forms.ModelForm):
             quantity=data["quantity"],
             thank_you_line=data["thank_you_line"],
         )
+
+
+class ShopForm(forms.Form):
+    """The shop setting on Sell Your Work (#1609): Listed, Unlisted or Off."""
+
+    shop_visibility = forms.ChoiceField(
+        label="Your shop",
+        choices=Member.ShopVisibility.choices,
+        widget=forms.RadioSelect,
+        help_text="Your shop page lists every piece of yours for sale. Each one opens its own page to buy it.",
+    )
+
+    #: One line under each choice.
+    choice_hints = {
+        Member.ShopVisibility.LISTED.value: "Your own shop page, and your pieces on the Past Lives shop.",
+        Member.ShopVisibility.UNLISTED.value: "Your own shop page for anyone with its link. Not on the Past Lives shop.",
+        Member.ShopVisibility.OFF.value: "No shop page. Your pieces sell by their QR labels only.",
+    }

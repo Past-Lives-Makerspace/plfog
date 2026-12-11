@@ -131,6 +131,8 @@ def delete_own_account(member: "Member") -> None:
         member.emergency_contact_relationship = ""
         member.instructor_bio = ""
         member.instructor_slug = ""
+        # The shop address goes with the instructor one (#1609), so /shop/<artist>/ is a 404.
+        member.artist_slug = ""
         member.instructor_oriented_at = None
         member.commission_note = ""
         member.open_for_commissions = False
@@ -157,6 +159,7 @@ def delete_own_account(member: "Member") -> None:
                 "emergency_contact_relationship",
                 "instructor_bio",
                 "instructor_slug",
+                "artist_slug",
                 "instructor_oriented_at",
                 "commission_note",
                 "open_for_commissions",

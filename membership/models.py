@@ -519,6 +519,31 @@ class MemberQuerySet(models.QuerySet):
             | (approved & models.Q(skills__skill__name__icontains=text))
         ).distinct()
 
+    def shop_owner(self, artist_slug: str) -> Member | None:
+        """The artist whose shop page is ``/shop/<artist_slug>/`` (#1609); ``None`` when no artist has
+        that address, their shop is Off or they deleted their account, so the page is a 404."""
+        found = (
+            self.filter(artist_slug=artist_slug, deleted_at__isnull=True)
+            .exclude(shop_visibility=Member.ShopVisibility.OFF)
+            .first()
+        )
+        return cast("Member | None", found)
+
+    def with_open_shop(self) -> MemberQuerySet:
+        """Annotate ``has_open_shop``: the member's shop page is on (Listed or Unlisted, account not
+        deleted) and has a piece for sale (#1609), one subquery for the whole list. The member
+        directory's Shop link reads it."""
+        from sell.models import Piece
+
+        for_sale = Piece.objects.for_sale().filter(artist_shares__member=OuterRef("pk"))
+        is_open = (
+            Q(Exists(for_sale))
+            & ~Q(shop_visibility=Member.ShopVisibility.OFF)
+            & ~Q(artist_slug="")
+            & Q(deleted_at__isnull=True)
+        )
+        return self.annotate(has_open_shop=ExpressionWrapper(is_open, output_field=BooleanField()))
+
     def directory_visible(self) -> MemberQuerySet:
         """Active members listed in the directory: opted in, or holding a must-show role.
 
@@ -632,6 +657,13 @@ class Member(models.Model):
         # #654: an account made from a class booking. Locked out of the members site like
         # FORMER, but never a member, so it is counted and mailed as nobody's membership.
         GUEST = "guest", "Guest"
+
+    class ShopVisibility(models.TextChoices):
+        """Who finds an artist's shop page on Sell Your Work (#1609)."""
+
+        LISTED = "listed", "Listed"
+        UNLISTED = "unlisted", "Unlisted"
+        OFF = "off", "Off"
 
     class MemberType(models.TextChoices):
         STANDARD = "standard", "Standard"
@@ -885,6 +917,22 @@ class Member(models.Model):
         blank=True,
         help_text="Teaching bio shown on the public instructor page — separate from the member-directory bio.",
     )
+    artist_slug = models.SlugField(
+        max_length=255,
+        blank=True,
+        db_default="",
+        help_text="This artist's shop address, /shop/<artist_slug>/ (#1609). Set once they are an artist on a piece.",
+    )
+    shop_visibility = models.CharField(
+        max_length=10,
+        choices=ShopVisibility.choices,
+        default=ShopVisibility.LISTED,
+        db_default=ShopVisibility.LISTED,
+        help_text=(
+            "Listed: the shop page and the Past Lives shop. Unlisted: the shop page by its link only. "
+            "Off: no shop page; pieces sell by their QR labels alone."
+        ),
+    )
     notes = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     deleted_at = models.DateTimeField(
@@ -1133,6 +1181,11 @@ class Member(models.Model):
                 fields=["instructor_slug"],
                 condition=~models.Q(instructor_slug=""),
                 name="uq_member_instructor_slug",
+            ),
+            models.UniqueConstraint(
+                fields=["artist_slug"],
+                condition=~models.Q(artist_slug=""),
+                name="uq_member_artist_slug",
             ),
         ]
 
@@ -2116,6 +2169,42 @@ class Member(models.Model):
         self._turn_on_instructor_emails(None)
         self.reconcile_discord_roles()  # an instructor page makes them an instructor (#1270)
         return True
+
+    def ensure_artist_slug(self) -> bool:
+        """Mint this artist's shop address (``artist_slug``, #1609) if they have none.
+
+        ``slugify(greeting name)``, suffixed ``-2``, ``-3``, … until unique, as
+        :meth:`ensure_instructor_slug`. Idempotent: an existing slug is kept and nothing is written.
+        A deleted account gets none: deletion clears it, and a co-artist's later edit must not mint one.
+
+        Returns:
+            True when a slug was minted and saved, False when one already existed or the account is deleted.
+        """
+        from django.utils.text import slugify
+
+        if self.artist_slug or self.deleted_at is not None:
+            return False
+        base = slugify(self.greeting_name) or f"artist-{self.pk}"
+        slug = base
+        n = 1
+        while Member.objects.filter(artist_slug=slug).exclude(pk=self.pk).exists():
+            n += 1
+            slug = f"{base}-{n}"
+        self.artist_slug = slug
+        self.save(update_fields=["artist_slug"])
+        return True
+
+    def set_shop_visibility(self, visibility: str) -> None:
+        """Save who finds this artist's shop page: Listed, Unlisted or Off (#1609)."""
+        self.shop_visibility = Member.ShopVisibility(visibility)
+        self.save(update_fields=["shop_visibility"])
+
+    @property
+    def shop_url(self) -> str:
+        """This artist's shop page on the public host, ``/shop/<artist_slug>/`` (#1609)."""
+        from core.urls_util import book_absolute_url
+
+        return book_absolute_url(f"/shop/{self.artist_slug}/")
 
     def _turn_on_instructor_emails(self, actor: "User | None") -> None:
         """A new instructor gets every instructor email on (``preferences.turn_on_instructor_emails``)."""

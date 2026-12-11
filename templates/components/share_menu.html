@@ -10,7 +10,8 @@ Parameters: share_url (the link shared and copied), share_title, share_text (the
 link in a text or email), share_dialog (the native sheet's title), share_menu_label (the menu's
 accessible name), share_link_label (the copy field's), share_hook (a marker attribute name for the
 page's specs), share_button_class (default "pl-btn pl-btn--secondary"), share_class (an extra class
-on the wrapper, for the page to place it), share_guidance (an optional data-guidance-target key).
+on the wrapper, for the page to place it), share_guidance (an optional data-guidance-target key),
+share_label (the button's words, default "Share").
 {% endcomment %}
 {% with share_body=share_text|add:" "|add:share_url %}
 <div class="pl-share{% if share_class %} {{ share_class }}{% endif %}" data-share {{ share_hook }}
@@ -31,7 +32,7 @@ on the wrapper, for the page to place it), share_guidance (an optional data-guid
       <circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/>
       <path d="M8.59 13.51l6.83 3.98"/><path d="M15.41 6.51l-6.82 3.98"/>
     </svg>
-    <span>Share</span>
+    <span>{{ share_label|default:"Share" }}</span>
   </button>
   {# The panel positions the dropdown; the menu inside holds only menuitems (ARIA), and the by-hand copy field sits under it. #}
   <div class="pl-share__panel" x-show="open" x-cloak>

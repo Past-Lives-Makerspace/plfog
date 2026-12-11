@@ -152,6 +152,21 @@ it. The issue (#1484) is the full design; it ships in seven parts. Words: **Piec
   and `split_net` (the creator takes the odd cents) at the Billing Settings Past Lives percent.
 - **Set up payouts invite** reads "after a piece sells" for a sale's share (`notifications._invite_timing`).
 
+## Shop pages (#1609)
+
+- **Addresses:** `/shop/<artist>/` (`public_views.artist_shop`) and `/shop/` (`past_lives_shop`), in
+  `sell.shop_urls`, on the classes host for anyone. `/shop/` sits beside `/p/` in `PUBLIC_ONLY_PATH_PREFIXES`
+  and `LOCKED_OUT_BOOK_PATH_PREFIXES`. Both are a 404 while the Piece sales switch is off, `noindex`, in no
+  sitemap and in no top menu during the beta. Each card opens the piece's `/p/<uuid>/`.
+- **The artist's address** is `Member.artist_slug` (unique when set), minted by `Member.ensure_artist_slug`
+  from `PieceArtist.save`, so every artist on a piece has one; migration `membership 0317` gave every artist
+  before it one. **The setting** is `Member.shop_visibility`: Listed (own page and `/shop/`), Unlisted (own page
+  only), Off (no page), Listed by default, saved from Sell Your Work (`views.shop_setting`, `ShopForm`), where
+  Share My Shop (`components/share_menu.html`) shows unless Off.
+- **What shows:** `Piece.objects.for_sale()` (not hidden, a copy left). An artist's page shows every piece they
+  are an artist on (`in_shop_of`); `/shop/` shows a piece while any of its artists is Listed
+  (`in_past_lives_shop`). The member directory's Shop link reads `MemberQuerySet.with_open_shop`.
+
 ## Traps
 
 - **Photos are fixed once listed.** Edit never reads uploads (the form is not multipart and the view
