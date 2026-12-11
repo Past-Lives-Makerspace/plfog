@@ -78,11 +78,14 @@ class PieceQuerySet(models.QuerySet["Piece"]):
         return self.for_sale().filter(artist_shares__member=member).distinct().prefetch_related("photos")
 
     def in_past_lives_shop(self) -> PieceQuerySet:
-        """The Past Lives shop page (#1609): every piece for sale with an artist whose shop is Listed,
-        newest first, with its photos and artists in two more queries."""
+        """The Past Lives shop page (#1609): every piece for sale with an artist whose shop is Listed and
+        whose account is not deleted, newest first, with its photos and artists in two more queries."""
         from membership.models import Member
 
-        listed = Q(artist_shares__member__shop_visibility=Member.ShopVisibility.LISTED)
+        listed = Q(
+            artist_shares__member__shop_visibility=Member.ShopVisibility.LISTED,
+            artist_shares__member__deleted_at__isnull=True,
+        )
         return self.for_sale().filter(listed).distinct().prefetch_related("photos", "artist_shares__member")
 
     def labels_for(self, member: Member, *, is_admin: bool) -> PieceQuerySet:

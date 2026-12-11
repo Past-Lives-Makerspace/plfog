@@ -521,17 +521,27 @@ class MemberQuerySet(models.QuerySet):
 
     def shop_owner(self, artist_slug: str) -> Member | None:
         """The artist whose shop page is ``/shop/<artist_slug>/`` (#1609); ``None`` when no artist has
-        that address or their shop is Off, so the page is a 404."""
-        found = self.filter(artist_slug=artist_slug).exclude(shop_visibility=Member.ShopVisibility.OFF).first()
+        that address, their shop is Off or they deleted their account, so the page is a 404."""
+        found = (
+            self.filter(artist_slug=artist_slug, deleted_at__isnull=True)
+            .exclude(shop_visibility=Member.ShopVisibility.OFF)
+            .first()
+        )
         return cast("Member | None", found)
 
     def with_open_shop(self) -> MemberQuerySet:
-        """Annotate ``has_open_shop``: the member's shop page is on (Listed or Unlisted) and has a piece
-        for sale (#1609), one subquery for the whole list. The member directory's Shop link reads it."""
+        """Annotate ``has_open_shop``: the member's shop page is on (Listed or Unlisted, account not
+        deleted) and has a piece for sale (#1609), one subquery for the whole list. The member
+        directory's Shop link reads it."""
         from sell.models import Piece
 
         for_sale = Piece.objects.for_sale().filter(artist_shares__member=OuterRef("pk"))
-        is_open = Q(Exists(for_sale)) & ~Q(shop_visibility=Member.ShopVisibility.OFF) & ~Q(artist_slug="")
+        is_open = (
+            Q(Exists(for_sale))
+            & ~Q(shop_visibility=Member.ShopVisibility.OFF)
+            & ~Q(artist_slug="")
+            & Q(deleted_at__isnull=True)
+        )
         return self.annotate(has_open_shop=ExpressionWrapper(is_open, output_field=BooleanField()))
 
     def directory_visible(self) -> MemberQuerySet:
@@ -2165,13 +2175,14 @@ class Member(models.Model):
 
         ``slugify(greeting name)``, suffixed ``-2``, ``-3``, … until unique, as
         :meth:`ensure_instructor_slug`. Idempotent: an existing slug is kept and nothing is written.
+        A deleted account gets none: deletion clears it, and a co-artist's later edit must not mint one.
 
         Returns:
-            True when a slug was minted and saved, False when one already existed.
+            True when a slug was minted and saved, False when one already existed or the account is deleted.
         """
         from django.utils.text import slugify
 
-        if self.artist_slug:
+        if self.artist_slug or self.deleted_at is not None:
             return False
         base = slugify(self.greeting_name) or f"artist-{self.pk}"
         slug = base

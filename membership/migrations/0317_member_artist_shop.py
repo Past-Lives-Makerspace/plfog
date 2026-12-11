@@ -28,7 +28,8 @@ def mint_artist_slugs(apps, schema_editor) -> None:
     Member = apps.get_model("membership", "Member")
     PieceArtist = apps.get_model("sell", "PieceArtist")
     artist_ids = PieceArtist.objects.values_list("member_id", flat=True).distinct()
-    for member in Member.objects.filter(pk__in=artist_ids, artist_slug="").order_by("pk"):
+    # A deleted account gets no address, as deletion clears one (#1609).
+    for member in Member.objects.filter(pk__in=artist_ids, artist_slug="", deleted_at__isnull=True).order_by("pk"):
         base = slugify(member.preferred_name or member.full_legal_name) or f"artist-{member.pk}"
         slug = base
         n = 1

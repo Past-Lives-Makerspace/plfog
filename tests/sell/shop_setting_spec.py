@@ -7,6 +7,7 @@ import importlib
 import pytest
 from django.apps import apps as django_apps
 from django.urls import reverse
+from django.utils import timezone
 
 from membership.models import Member
 from sell.models import PieceArtist
@@ -113,6 +114,13 @@ def describe_the_address_backfill():
         _migration.mint_artist_slugs(django_apps, None)
         assert Member.objects.get(pk=second.pk).artist_slug == "wren-2"
         assert Member.objects.get(pk=nameless.pk).artist_slug == f"artist-{nameless.pk}"
+
+    def it_gives_a_deleted_account_no_address():
+        artist = SellerFactory(preferred_name="Wren")
+        PieceFactory(created_by=artist)
+        Member.objects.filter(pk=artist.pk).update(artist_slug="", deleted_at=timezone.now())
+        _migration.mint_artist_slugs(django_apps, None)
+        assert Member.objects.get(pk=artist.pk).artist_slug == ""
 
     def it_clears_every_address_on_the_way_back():
         artist = SellerFactory(preferred_name="Wren")

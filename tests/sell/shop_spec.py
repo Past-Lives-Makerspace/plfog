@@ -8,9 +8,10 @@ import pytest
 from django.db import connection
 from django.test import Client
 from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
 
 from billing.models import BillingSettings
-from membership.models import Member
+from membership.models import AdminCapability, Member
 from sell.models import Piece, PieceArtist
 from tests.membership.factories import MemberFactory
 from tests.sell.conftest import signed_in
@@ -265,3 +266,56 @@ def describe_the_artist_address():
 
     def it_defaults_the_shop_to_listed():
         assert MemberFactory().shop_visibility == Member.ShopVisibility.LISTED
+
+
+def describe_a_deleted_artist():
+    def _deleted(artist: Member) -> None:
+        from membership.services.account_deletion import delete_own_account
+        from tests.sell.conftest import user_of
+
+        user_of(artist)
+        artist.refresh_from_db()
+        delete_own_account(artist)
+        artist.refresh_from_db()
+
+    def it_makes_their_shop_page_a_404_and_clears_its_address():
+        wren = _artist("Wren Pellam")
+        _piece(wren, "Mug")
+        path = _shop(wren)
+        _deleted(wren)
+        assert wren.artist_slug == ""
+        assert _get(path).status_code == 404
+
+    def it_keeps_their_pieces_off_the_past_lives_shop():
+        wren = _artist("Wren Pellam")
+        _piece(wren, "Deleted Artist Mug")
+        _piece(_artist("Ada Corran"), "Ada Bowl")
+        _deleted(wren)
+        html = _get("/shop/").content.decode()
+        assert "Deleted Artist Mug" not in html
+        assert "Ada Bowl" in html
+
+    def it_gives_them_no_new_address_when_a_co_artist_saves_the_piece():
+        wren, ada = _artist("Wren Pellam"), _artist("Ada Corran")
+        piece = _co_artist_piece(ada, wren, "Shared Pitcher")
+        _deleted(wren)
+        PieceArtist.objects.get(piece=piece, member=wren).save()
+        wren.refresh_from_db()
+        assert wren.artist_slug == ""
+
+    def it_hides_a_deleted_account_that_still_holds_an_address():
+        wren = _artist("Wren Pellam")
+        _piece(wren, "Old Mug")
+        path = _shop(wren)
+        Member.objects.filter(pk=wren.pk).update(deleted_at=timezone.now())
+        assert _get(path).status_code == 404
+        assert "Old Mug" not in _get("/shop/").content.decode()
+        assert Member.objects.with_open_shop().get(pk=wren.pk).has_open_shop is False
+
+    def it_leaves_a_shop_alone_when_sell_your_work_is_only_turned_off():
+        wren = _artist("Wren Pellam")
+        _piece(wren, "Still Shelved Mug")
+        wren.admin_capabilities.filter(capability=AdminCapability.Capability.SELL_YOUR_WORK).delete()
+        assert _get(_shop(wren)).status_code == 200
+        assert "Still Shelved Mug" in _get("/shop/").content.decode()
+        assert Member.objects.with_open_shop().get(pk=wren.pk).has_open_shop is True
