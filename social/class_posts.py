@@ -912,7 +912,7 @@ def flexible_entries(year: int, month: int) -> tuple[list[FlexibleEntry], list[s
         kept.append(
             FlexibleEntry(
                 title=offering.title,
-                who=person(offering.public_instructor_names).replace(" and ", " & "),
+                who=person(offering.public_instructor_names.strip()).replace(" and ", " & "),
                 cost=price(offering.price_cents),
                 offering=offering,
             )
