@@ -574,14 +574,14 @@ _GUIDANCE_LIST = (
             "text",
             "send",
         ),
-        summary="Send someone a link to a guild's public page.",
+        summary="Send someone a link to a guild's page.",
         url_name="hub_guild_detail",
         url_kwargs=_guild_slug,
         target="guild.share",
         steps=(
             "Open a guild's page and press Share beside the Join button.",
             "On a phone or in the app, pick where to send the guild's link. Elsewhere, pick Copy link, Text or Email.",
-            "The link opens the guild's public page, which anyone can see without signing in.",
+            "The link opens the guild's page; whoever opens it signs in first.",
         ),
     ),
     Guidance(

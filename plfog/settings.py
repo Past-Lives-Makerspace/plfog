@@ -350,8 +350,7 @@ MIDDLEWARE = [
     "hub.view_as.ViewAsMiddleware",
     "core.middleware.MemberLockoutMiddleware",
     "core.middleware.MemberAgreementMiddleware",
-    # After the lockout: an event, calendar or Help page on the classes host, and a guild page read signed
-    # out on the members host, 301 to the host each belongs to (#1259).
+    # After the lockout: an event, calendar or Help page on the classes host 301s to the members host (#1259).
     "core.middleware.CanonicalHostMiddleware",
     "plfog.service_worker_middleware.ServiceWorkerAllowedMiddleware",
     # Last, so it sees the final response: one usage row per signed in page view (#1078).
