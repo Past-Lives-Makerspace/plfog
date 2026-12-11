@@ -257,43 +257,8 @@ def notify_admins_reversal_failed(refund: PaymentRefund, reason: str, payout: Pa
 
 @task
 def alert_piece_fee_waiting(sale_id: int) -> None:
-    """Tell the Webmasters that a piece sale's Stripe fee is still unread a week after payment (#1484, part 6).
+    """Retired by #1586: a piece sale's shares no longer wait on Stripe's fee, so nothing is alerted.
 
-    Its artists are paid only once the fee is read, so until then their money waits. Rides
-    ``automation.failed``, the Webmasters' alert, bell and push first and then the email, as the
-    Eventbrite listing alert does. ``billing.payouts.alert_fee_waits`` queues it once per sale;
-    the period is the sale's own, so a second run sends nothing, and a fee read meanwhile sends
-    nothing at all.
+    Kept for one release so an alert the previous release queued still runs, and does nothing; it goes
+    with ``Sale.fee_wait_alerted_at``.
     """
-    from core.events.channels import Message
-    from core.events.emit import emit
-    from core.events.registry import AUTOMATION_FAILED, Channel
-    from sell.models import Sale
-
-    sale = Sale.objects.fee_pending().select_related("piece").filter(pk=sale_id).first()
-    if sale is None:
-        return  # its fee was read since the alert was queued: the artists are paid as usual
-    path = reverse("hub_admin_automations")
-    link = _member_url(path)
-    sold = timezone.localtime(sale.sold_at)
-    title = f"Stripe's fee for a {sale.piece.title} sale is still unread"
-    body = (
-        f"The ${sale.price} {sale.piece.title} sale on {sold:%b} {sold.day} has waited a week for its Stripe fee, "
-        f"so its artists have not been paid. Check the Stripe fee sync's runs on Automations and the payment "
-        f"{sale.stripe_payment_intent_id} in Stripe. The artists are paid on the first payouts run after the fee "
-        "is read."
-    )
-    email = Message(title=title, body=f"{body}\n\n{link}", url=link, trigger_kind=AUTOMATION_FAILED)
-    for suppress_email, suppress_push in ((True, False), (False, True)):
-        emit(
-            AUTOMATION_FAILED,
-            context={},
-            target=sale,
-            title=title,
-            body=body,
-            url=path,
-            period=f"{AUTOMATION_FAILED}:piece-fee-waiting:{sale.pk}",
-            messages={Channel.EMAIL: email},
-            suppress_email=suppress_email,
-            suppress_push=suppress_push,
-        )

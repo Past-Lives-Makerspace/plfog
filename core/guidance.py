@@ -1565,7 +1565,7 @@ _GUIDANCE_LIST = (
         tour="sell-your-work",
         steps=(
             "Press Sell Your Work in the sidebar, then New Piece.",
-            "Add one or more photos (the first is the cover), a title, a short description, a price of at least $1 and how many you have. Add any members who made it with you. Under the price you see about what you get from each sale.",
+            "Add one or more photos (the first is the cover), a title, a short description, your price (what it sells for before card fees, $1 or more) and how many you have. Add any members who made it with you. Under the price you see the shelf price shoppers pay and your exact share of each sale.",
             "Press Save, then Print Label from the ... menu and put the label beside the piece on the shelf.",
             "A shopper scans the QR code and pays by card. Each sale shows under the piece with your share and when it is paid.",
         ),

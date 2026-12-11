@@ -1,8 +1,8 @@
 """#1484 part 7: piece sales on Payments and Reconciliation, for admins and Billing Administrators only.
 
-Each sale is a Piece line split net of Stripe's fee (Past Lives' frozen percent, the artists the rest,
-summing to the net) under a new Artists producer group; until the fee is read the split is pending
-and each artist's share is Not yet due. Payments lists each sale with no refund action. Guild leads,
+Each sale is a Piece line under a new Artists producer group: the artists' parts are fixed at the sale
+with the card fee at 2.9% plus 30 cents (#1586), and Past Lives gets the net less those, so it covers
+any fee Stripe charged above that; the lines always sum to the net. Payments lists each sale with no refund action. Guild leads,
 staff and instructors see none. The Set up payouts invite reads right for an artist. Names are
 factory strings no changelog could contain.
 """
@@ -113,7 +113,8 @@ def describe_reconciliation():
         assert (line.gross_cents, line.refunded_cents, line.net_cents) == (2800, 0, 2689)
         assert line.shares == {("pl", None): 0, ("artist", first.pk): 1345, ("artist", second.pk): 1344}
         assert line.note == (
-            "Stripe's fee $1.11 first: Past Lives 0% $0.00, Ottoline Brackwater $13.45, Peregrine Saltmarsh $13.44"
+            "Card fee $1.11 (2.9% + 30c), Past Lives 0% of the rest: "
+            "Past Lives $0.00, Ottoline Brackwater $13.45, Peregrine Saltmarsh $13.44"
         )
 
     def it_gives_past_lives_its_frozen_percent_of_the_net():
@@ -131,18 +132,38 @@ def describe_reconciliation():
         assert result.groups[RecipientKind.PL][0].total_cents == 538
         assert result.grand_total_cents == 2689
 
-    def it_shows_the_split_as_pending_and_not_yet_due_until_the_fee_is_read():
+    def it_splits_with_the_fixed_fee_and_follows_the_payout_rules_before_the_fee_is_read():
         _percent(20)
         artist = _artist("Rosalind Featherby", connected=True)
-        sale = _sale([(artist, 100)])
+        sale = _sale([(artist, 100)], sold_at=_now() - timedelta(hours=10))
         result = build_reconciliation(window=_window())
         line = _piece_line(result, sale)
-        # The standard card rate's estimate, 2.9% plus 30 cents of $28.00, is $1.11 too.
-        assert line.note.startswith("Split pending until Stripe's fee is recorded; estimated fee $1.11: ")
-        assert line.payout is not None and line.payout.state == LineState.FEE_PENDING
+        assert (line.net_cents, line.shares) == (2689, {("pl", None): 538, ("artist", artist.pk): 2151})
+        assert line.note.startswith("Card fee $1.11 (2.9% + 30c), Past Lives 20% of the rest: ")
+        assert line.payout is not None and line.payout.state == LineState.NOT_DUE
         [row] = result.groups[RecipientKind.ARTIST]
         assert (row.not_due_cents, row.owed_now_cents, row.stripe_cents) == (2151, 0, 0)
         assert row.next_due_at == sale.sold_at + timedelta(hours=48)
+
+    def it_has_past_lives_cover_a_fee_stripe_charged_above_the_fixed_one():
+        _percent(20)
+        artist = _artist("Saffron Illingworth")
+        sale = _sale([(artist, 100)])
+        _fee(sale, 175)  # a foreign card: 64 cents over 2.9% plus 30 cents
+        line = _piece_line(build_reconciliation(window=_window()), sale)
+        assert (line.net_cents, line.shares) == (2625, {("pl", None): 474, ("artist", artist.pk): 2151})
+        assert line.note.startswith(
+            "Card fee $1.11 (2.9% + 30c), Past Lives 20% of the rest; Stripe charged $1.75, so Past Lives covers $0.64: "
+        )
+
+    def it_gives_past_lives_the_cents_when_stripe_charged_less():
+        _percent(20)
+        artist = _artist("Tamsin Oakhurst")
+        sale = _sale([(artist, 100)])
+        _fee(sale, 100)
+        line = _piece_line(build_reconciliation(window=_window()), sale)
+        assert line.shares[("pl", None)] == 549
+        assert "Stripe charged $1.00, so Past Lives keeps $0.11" in line.note
 
     def it_counts_an_unconnected_artist_owed_now_once_due_and_marks_it_paid(client: Client):
         artist = _artist("Saffron Inchbold")

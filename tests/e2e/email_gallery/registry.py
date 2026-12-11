@@ -915,8 +915,8 @@ STRUCTURAL_EMAILS: list[GalleryEmail] = [
         renderer=Renderer.SHELL_TEMPLATE,
         trigger_note=(
             "Sent once per sale to each artist of a piece a Shopper bought from its QR code (#1484). It gives "
-            "the price, and about what the artist's share is and when it is paid, both marked as estimates "
-            "because Stripe's fee is known only after the sale. A released card hold is no sale and sends nothing."
+            "the price, the artist's exact share and the day it is paid, the share split with the fixed card fee "
+            "(#1586). A released card hold is no sale and sends nothing."
         ),
         edit_pointer=_tpl("sell/emails", "piece_sold"),
         audience="Each artist of the piece sold.",

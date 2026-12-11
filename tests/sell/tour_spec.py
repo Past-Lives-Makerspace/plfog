@@ -58,7 +58,7 @@ def describe_the_sell_your_work_tour():
 
     def it_names_the_take_home_line_on_the_price_stop():
         [price] = [step for step in TOUR.steps if _key(step.target) == "sell.price"]
-        assert "what you get from each sale" in price.body
+        assert "the shelf price shoppers pay and your share" in price.body
 
     def it_names_the_label_and_the_sales_on_the_save_stop():
         save = TOUR.steps[-1]

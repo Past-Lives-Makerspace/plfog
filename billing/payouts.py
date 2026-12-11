@@ -10,10 +10,9 @@ when it falls due and sends it through Stripe or records it as owed at month end
 payment with no payee, or a refunded one, earns nobody anything.
 
 A piece sale (#1484, part 6) earns each of its artists their part of the sale's net, the price less
-the fee Stripe actually charged (``sell.Sale.split``). Until the fee sync has read that fee the
-split is pending: the sale is no ``Earning`` yet, so nothing is recorded, sent or frozen for it,
-Reconciliation reads it as Not yet due (``LineState.FEE_PENDING``), and a week of waiting alerts
-the Webmasters (``alert_fee_waits``). Its due date is 48 hours after payment and never moves.
+the fixed card fee of 2.9% plus 30 cents (``sell.Sale.split``, #1586), so it is an ``Earning`` from
+the moment it sells and never waits on Stripe's fee. Its due date is 48 hours after payment and
+never moves.
 
 ``BillingSettings.connect_enabled`` is the one switch; while it is off nothing here shows and
 nothing is sent. No charge path reads that switch.
@@ -333,22 +332,15 @@ def _cubby_payments() -> QuerySet[Any]:
 
 
 def _sales() -> QuerySet[Any]:
-    """Piece sales whose Stripe fee is recorded (#1484, part 6), with what their split and payouts read.
-
-    A sale still waiting on its fee is left out: its net, so every artist's share, is not known
-    yet, so it earns nothing until the fee sync reads the fee.
-    """
+    """Piece sales (#1484, part 6) with what their split and payouts read. Every sale: its split takes the
+    fixed card fee, so no sale waits on Stripe's (#1586)."""
     from django.db.models import Prefetch
 
     from sell.models import Sale, SaleArtist
 
-    return (
-        Sale.objects.fee_recorded()
-        .select_related("piece")
-        .prefetch_related(
-            Prefetch("artist_shares", queryset=SaleArtist.objects.select_related("member").order_by("pk")),
-            Prefetch("payouts", queryset=Payout.objects.select_related("counted_owed_in")),
-        )
+    return Sale.objects.select_related("piece").prefetch_related(
+        Prefetch("artist_shares", queryset=SaleArtist.objects.select_related("member").order_by("pk")),
+        Prefetch("payouts", queryset=Payout.objects.select_related("counted_owed_in")),
     )
 
 
@@ -447,7 +439,7 @@ def _earnings(
             )
         )
     for sale in sales:
-        split = sale.split(sale.stripe_fee_cents)
+        split = sale.split()
         several = len(split.artists) > 1
         for row, cents in split.artists:
             earnings.append(
@@ -496,7 +488,6 @@ class PayoutRun:
     sent: int = 0
     failed: int = 0
     gave_up: int = 0
-    fee_alerts: int = 0
 
 
 def run_payouts(now: datetime | None = None) -> PayoutRun:
@@ -518,7 +509,6 @@ def run_payouts(now: datetime | None = None) -> PayoutRun:
         take_back(refund_pk, now)
     for pk in list(_not_pre_cms(Payout.objects.stale(now).in_current_mode()).values_list("pk", flat=True)):
         _give_up_stale(pk, now, run)
-    run.fee_alerts = alert_fee_waits(now)
     since = _payouts_since()
     if since is None:
         return run
@@ -538,8 +528,6 @@ def run_payouts(now: datetime | None = None) -> PayoutRun:
         .annotate(due_base=Greatest("starts_at", "created_at"))
         .filter(**window),
         _cubby_payments().filter(payout__isnull=True).annotate(due_base=F("paid_at")).filter(**window),
-        # A piece sale only once its fee is recorded (``_sales``): a due share waiting on its fee goes on
-        # the first run after the fee sync reads it.
         _sales().filter(payouts__isnull=True).annotate(due_base=F("sold_at")).filter(**window),
     )
     snapshots = list(ReconciliationSnapshot.objects.values_list("period_start", "period_end"))
@@ -606,28 +594,6 @@ def refresh_unsent_due_dates(now: datetime) -> int:
         payouts.append(payout)
     Payout.objects.bulk_update(payouts, ["due_at"])
     return len(payouts)
-
-
-def alert_fee_waits(now: datetime) -> int:
-    """Tell the Webmasters, once per sale, about each piece sale still waiting on its Stripe fee a week after
-    payment (#1484, part 6). Returns how many sales were newly alerted.
-
-    Until the fee is read no artist is paid, so a fee the daily sync cannot read (a payment
-    neither Stripe account holds, or a sync that keeps failing) would hold their money with
-    nobody told. Each sale is locked and stamped ``fee_wait_alerted_at`` as its alert is queued, so a
-    rerun or an overlapping run alerts it once; the alert itself goes on the durable task queue.
-    """
-    from billing.notifications import alert_piece_fee_waiting
-    from core.tasks import enqueue_on_commit
-    from sell.models import Sale
-
-    with transaction.atomic():
-        # Locked and stamped together: an overlapping run skips these rows, then finds them stamped.
-        pks = list(Sale.objects.fee_wait_to_alert(now).select_for_update(skip_locked=True).values_list("pk", flat=True))
-        Sale.objects.filter(pk__in=pks).update(fee_wait_alerted_at=now)
-        for pk in pks:
-            enqueue_on_commit(alert_piece_fee_waiting, pk)
-    return len(pks)
 
 
 def in_snapshot(when: datetime, snapshots: list[tuple[Any, Any]]) -> bool:
@@ -785,11 +751,8 @@ def _give_up_stale(pk: int, now: datetime, run: PayoutRun) -> None:
             payout.alert_unsendable()
 
 
-def _current_earnings(payout: Payout) -> list[Earning] | None:
-    """``payout``'s share as the split reads it now: its earning, or none when nothing is left to pay.
-
-    None for a piece sale whose Stripe fee is not read yet (#1484): its share is not known, so it waits.
-    """
+def _current_earnings(payout: Payout) -> list[Earning]:
+    """``payout``'s share as the split reads it now: its earning, or none when nothing is left to pay."""
     if payout.registration_id is not None:
         # This instructor's part only (#780): the registration is an earning per instructor.
         return [
@@ -803,9 +766,7 @@ def _current_earnings(payout: Payout) -> list[Earning] | None:
         # A refund since it was recorded leaves no earning: nothing is due (#979).
         return _earnings([], [], (), _cubby_payments().filter(pk=payout.cubby_payment_id))
     if payout.sale_id is not None:
-        sales = list(_sales().filter(pk=payout.sale_id))
-        if not sales:
-            return None
+        sales = _sales().filter(pk=payout.sale_id)
         return [earning for earning in _earnings([], [], (), (), sales) if earning.payee.pk == payout.payee_id]
     return _earnings([], _bookings().filter(pk=payout.orientation_booking_id))
 
@@ -833,8 +794,6 @@ def _refresh_amount(payout: Payout) -> bool:
             payout.save(update_fields=["status"])
             return False
     earnings = _current_earnings(payout)
-    if earnings is None:
-        return False  # a piece sale whose fee is not read yet: the share waits for it, and nothing is sent (#1484)
     share = earnings[0].share_cents if earnings else 0
     if share <= 0:
         payout.status = Payout.Status.NOTHING_DUE
@@ -864,8 +823,6 @@ def freeze_split(snapshot: ReconciliationSnapshot, window: Any) -> None:
         _bookings().filter(OrientationBooking.money_between_q(window.start_dt, window.end_dt)),
         _reservations().filter(created_at__gte=window.start_dt, created_at__lt=window.end_dt),
         _cubby_payments().filter(paid_at__gte=window.start_dt, paid_at__lt=window.end_dt),
-        # A piece sale still waiting on its fee gets no row: the snapshot counts its artists' share as
-        # Not yet due, and the payouts run records it once the fee is read (#1484).
         _sales().filter(sold_at__gte=window.start_dt, sold_at__lt=window.end_dt),
     )
     earlier = [earning for earning in _fell_due_in(window) if window.start_dt <= earning.due_at < window.end_dt]
@@ -1056,7 +1013,7 @@ def payee_earnings(member: Member, now: datetime | None = None) -> EarningsList:
     """What ``member`` earned: taught in the last 60 days or still to come, each earning in one row.
 
     A class's registrations taught the same day share a row; each reservation, cubby payment and
-    piece sale is its own row. A piece sale shows once its Stripe fee is read (#1484).
+    piece sale is its own row (#1484).
     """
     now = now or timezone.now()
     floor = now - EARNINGS_LOOKBACK
@@ -1114,27 +1071,18 @@ class ArtistSale:
     sold_at: datetime
     price_cents: int
     share_cents: int
-    estimated: bool  # Stripe's fee is not read yet, so the share is estimated at the standard card rate
     label: str
     badge: str  # the pl-status-badge modifier
-
-
-#: What a sale whose Stripe fee is not read yet says about its payout on Sell Your Work.
-WAITING_ON_FEE = "Waiting on Stripe's fee"
 
 
 def artist_sales(member: Member) -> defaultdict[int, list[ArtistSale]]:
     """``member``'s share of each sale of their pieces, newest first, by piece pk (#1484, part 7); a piece with no
     sale reads an empty list.
 
-    Once the sale's Stripe fee is read, the share and its payout status are the Payouts tab's own
-    (``_earning_lines``): Sends <day>, Sending, Sent <day>, or Paid at month end. Before that the
-    share is estimated at the standard card rate and the status is :data:`WAITING_ON_FEE`. A fixed
-    number of queries for any number of sales.
+    The share is the sale's exact split (#1586) and its payout status the Payouts tab's own
+    (``_earning_lines``): Sends <day>, Sending, Sent <day>, or Paid at month end. A fixed number of
+    queries for any number of sales.
     """
-    from sell.models import Sale
-    from sell.sales import estimated_fee_cents
-
     account = PayoutAccount.for_member(member)
     since = _payouts_since()
     rows: list[ArtistSale] = []
@@ -1143,12 +1091,7 @@ def artist_sales(member: Member) -> defaultdict[int, list[ArtistSale]]:
             continue  # a co-artist's part of the same sale
         _state, label, badge, cents = _earning_lines(earning, earning.payout, account, since)[0]
         sale = earning.source
-        rows.append(ArtistSale(sale.piece_id, sale.sold_at, sale.price_cents, cents, False, label, badge))
-    pending = Sale.objects.fee_pending().filter(artist_shares__member=member).prefetch_related("artist_shares")
-    for sale in pending:
-        split = sale.split(estimated_fee_cents(sale.price_cents))
-        cents = next(cents for row, cents in split.artists if row.member_id == member.pk)
-        rows.append(ArtistSale(sale.piece_id, sale.sold_at, sale.price_cents, cents, True, WAITING_ON_FEE, "warn"))
+        rows.append(ArtistSale(sale.piece_id, sale.sold_at, sale.price_cents, cents, label, badge))
     by_piece: defaultdict[int, list[ArtistSale]] = defaultdict(list)
     for row in sorted(rows, key=attrgetter("sold_at"), reverse=True):
         by_piece[row.piece_pk].append(row)
@@ -1193,7 +1136,6 @@ class LineState(models.TextChoices):
     PAID_BY_HAND = "paid_by_hand", "Paid by hand"
     NOT_DUE = "not_due", "Not yet due"
     STRIPE_NOT_DUE = "stripe_not_due", "Not yet due, Stripe sends it"
-    FEE_PENDING = "fee_pending", "Not yet due, waiting on Stripe's fee"
     DUE_LATER = "due_later", "Owed after these dates"
     PRE_CMS = "pre_cms", "Not owed"
 
@@ -1220,9 +1162,6 @@ class LinePayout:
     - PAID_BY_HAND: an OWED share the treasurer marked paid by hand (#1249, ``paid_by_hand_at``).
       It counts in Paid by hand, in the window whose Owed now it left (``paid_in``).
     - NOT_DUE: paid by hand, and ``due_at`` is still ahead, or None for a class with no sessions.
-    - FEE_PENDING: a piece sale's artist share while Stripe's fee is not read yet (#1484): the split
-      is pending, nothing is recorded or sent, and it counts in Not yet due. ``due_at`` is 48 hours
-      after payment, the earliest it can go.
     - PRE_CMS: a share of an old class site signup (#1003). That money is in the old Stripe
       account, so it counts in no column, is never sent and is never marked paid by hand.
     - DUE_LATER: an OWED share seen in a Reconciliation window ``owed_at`` is not in. It counts
@@ -1254,7 +1193,7 @@ class LinePayout:
     @property
     def not_due(self) -> bool:
         """True when the share counts in Not yet due, whoever pays it once due."""
-        return self.state in (LineState.NOT_DUE, LineState.STRIPE_NOT_DUE, LineState.FEE_PENDING)
+        return self.state in (LineState.NOT_DUE, LineState.STRIPE_NOT_DUE)
 
     @property
     def retrying(self) -> bool:
@@ -1330,7 +1269,6 @@ _LINE_TONES = {
     LineState.PAID_BY_HAND: "muted",
     LineState.NOT_DUE: "warn",
     LineState.STRIPE_NOT_DUE: "warn",
-    LineState.FEE_PENDING: "warn",
     LineState.DUE_LATER: "warn",
     LineState.PRE_CMS: "muted",
 }
@@ -1361,8 +1299,7 @@ def line_payouts(
     A recorded share counts as Stripe while pending, sent or taken back (a failed one is owed
     until it succeeds or is given up); one not yet recorded follows ``goes_through_stripe``. A
     share paid by hand is Owed now once its ``Earning.due_at`` has passed at ``now``, and Not yet
-    due before that (#985). A piece sale still waiting on its Stripe fee has no earning yet; each of
-    its artists' shares is FEE_PENDING, which counts in Not yet due. Any other line with no earning
+    due before that (#985). A line with no earning
     (omitted, no producer, nothing left to pay) is absent. ``accounts`` must hold every payee's
     current mode account (``producer_accounts``);
     a payee missing from it has none.
@@ -1394,20 +1331,6 @@ def line_payouts(
             _owed_at(earning),
             None if payout is None else payout.paid_by_hand_at,
         )
-    if piece_pks:
-        states.update(_fee_pending_states(piece_pks))
-    return states
-
-
-def _fee_pending_states(sale_pks: list[int]) -> dict[ShareKey, LinePayout]:
-    """FEE_PENDING for each artist share of the sales in ``sale_pks`` still waiting on Stripe's fee (#1484)."""
-    from sell.models import Sale
-
-    states: dict[ShareKey, LinePayout] = {}
-    for sale in Sale.objects.fee_pending().filter(pk__in=sale_pks).prefetch_related("artist_shares"):
-        state = LinePayout(LineState.FEE_PENDING, due_at=sale.sold_at + PAYOUT_DELAY)
-        for row in sale.artist_shares.all():
-            states[("piece", sale.pk, row.member_id)] = state
     return states
 
 

@@ -791,31 +791,30 @@ def _piece_lines(window: PanelWindow) -> list[TransactionLine]:
 
 
 def _piece_line(sale: Any) -> TransactionLine:
-    """One piece sale's line, split net of Stripe's fee (``sell.Sale.split``): Past Lives' frozen percent, each artist the rest.
+    """One piece sale's line: each artist's part of ``sell.Sale.split`` (the fixed card fee), Past Lives the rest.
 
-    ``sale`` comes from :func:`piece_sales`. Its Net is what is split, the price less the fee Stripe
-    charged, so the Past Lives and artist lines sum to it. Until the fee sync reads the fee the split is
-    pending: the lines use the fee estimated at the standard card rate, the note says so, and each artist
-    share is ``LineState.FEE_PENDING`` (Not yet due). All sales are final: nothing is refunded, adjusted
-    or omitted.
+    ``sale`` comes from :func:`piece_sales`. The artists' parts are fixed at the sale (#1586). Net is
+    the price less the fee Stripe charged once the fee sync reads it, the fixed fee until then, and Past
+    Lives gets the net less the artists' parts, so it covers a fee above the fixed one (a foreign card)
+    and the lines always sum to Net. All sales are final: nothing is refunded, adjusted or omitted.
     """
-    from sell.sales import estimated_fee_cents
-
-    pending = sale.stripe_fee_cents is None
-    split = sale.split(estimated_fee_cents(sale.price_cents) if pending else sale.stripe_fee_cents)
+    split = sale.split()
+    fee = split.fee_cents if sale.stripe_fee_cents is None else sale.stripe_fee_cents
+    net = split.price_cents - fee
+    past_lives = net - sum(cents for _row, cents in split.artists)
     pl_key: RecipientKey = ("pl", None)
-    shares: dict[RecipientKey, int] = {pl_key: split.past_lives_cents}
+    shares: dict[RecipientKey, int] = {pl_key: past_lives}
     labels: dict[RecipientKey, str] = {pl_key: PL_LABEL}
-    parts = [f"{PL_LABEL} {sale.past_lives_percent}% {_dollars(split.past_lives_cents)}"]
+    parts = [f"{PL_LABEL} {_dollars(past_lives)}"]
     for row, cents in split.artists:
         key: RecipientKey = ("artist", row.member_id)
         shares[key] = cents
         labels[key] = row.member.finance_name
         parts.append(f"{row.member.finance_name} {_dollars(cents)}")
-    if pending:
-        note = f"Split pending until Stripe's fee is recorded; estimated fee {_dollars(split.fee_cents)}: "
-    else:
-        note = f"Stripe's fee {_dollars(split.fee_cents)} first: "
+    note = f"Card fee {_dollars(split.fee_cents)} (2.9% + 30c), Past Lives {sale.past_lives_percent}% of the rest"
+    if fee != split.fee_cents:
+        covered = "covers" if fee > split.fee_cents else "keeps"
+        note += f"; Stripe charged {_dollars(fee)}, so Past Lives {covered} {_dollars(abs(fee - split.fee_cents))}"
     return TransactionLine(
         source_kind="piece",
         source_pk=sale.pk,
@@ -824,10 +823,10 @@ def _piece_line(sale: Any) -> TransactionLine:
         item=sale.piece.title,
         gross_cents=split.price_cents,
         refunded_cents=0,
-        net_cents=split.net_cents,
+        net_cents=net,
         shares=shares,
         labels=labels,
-        note=note + ", ".join(parts),
+        note=f"{note}: {', '.join(parts)}",
         stripe_payment_intent_id=sale.stripe_payment_intent_id,
     )
 

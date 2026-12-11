@@ -10,7 +10,7 @@
 Sell Your Work (#1484, sell.views.pieces): the viewer's pieces, the ones they listed and the ones they were
 added to as a co-artist, newest first. Each row shows its cover, title, price, how many are left and its
 status, each artist with their share, and a "..." menu with Edit, Hide (behind a confirm) or Relist, and Delete (behind a confirm).
-Under a piece that sold, each sale with the viewer's share and its payout status (part 7; an estimate until Stripe's fee is read).
+Under a piece that sold, each sale with the viewer's exact share (#1586) and its payout status (part 7).
 Context: pieces (Piece rows with photos prefetched), rows ((piece, its billing.payouts.ArtistSale list) pairs).
 {% endcomment %}
 {% url 'sell:new' as new_url %}
@@ -30,7 +30,7 @@ Context: pieces (Piece rows with photos prefetched), rows ((piece, its billing.p
                 {% if sales %}
                 <ul class="pl-sell-sales" data-sell-sales="{{ piece.pk }}" data-guidance-target="sell.sales">
                     {% for sale in sales %}
-                    <li class="pl-sell-sale"><span>Sold {{ sale.sold_at|date:"M j" }} for {{ sale.price_cents|cents_as_dollars }}</span> <span>Your share {% if sale.estimated %}about {% endif %}{{ sale.share_cents|cents_as_dollars }}</span> <span class="pl-status-badge pl-status-badge--{{ sale.badge }}" data-sell-sale-status>{{ sale.label }}</span></li>
+                    <li class="pl-sell-sale"><span>Sold {{ sale.sold_at|date:"M j" }} for {{ sale.price_cents|cents_as_dollars }}</span> <span>Your share: {{ sale.share_cents|cents_as_dollars }}</span> <span class="pl-status-badge pl-status-badge--{{ sale.badge }}" data-sell-sale-status>{{ sale.label }}</span></li>
                     {% endfor %}
                 </ul>
                 {% endif %}

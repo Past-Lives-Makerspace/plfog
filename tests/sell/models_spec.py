@@ -57,7 +57,7 @@ def describe_Piece():
             piece = PieceFactory.build(created_by=MemberFactory(), price=Decimal("0.50"))
             with pytest.raises(ValidationError) as exc:
                 piece.full_clean()
-            assert exc.value.message_dict["price"] == ["The price must be at least $1."]
+            assert exc.value.message_dict["price"] == ["The lowest price is $1."]
 
     def describe_for_artist():
         def it_finds_pieces_a_member_made_or_was_added_to_once_each():
@@ -82,7 +82,7 @@ def describe_Piece():
 
     def describe_check_photo_files():
         def it_needs_at_least_one_photo():
-            with pytest.raises(ValidationError, match="Add at least one photo."):
+            with pytest.raises(ValidationError, match="Add one or more photos."):
                 Piece.check_photo_files([])
 
         def it_caps_the_photos():

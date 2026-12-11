@@ -1,6 +1,6 @@
-"""#1484 part 6: a piece sale's money, net of Stripe's fee, between Past Lives and the artists.
+"""#1484 part 6: a piece sale's money, net of the fixed card fee (#1586), between Past Lives and the artists.
 
-Past Lives takes its percent of the price less the fee Stripe actually charged; the artists split
+Past Lives takes its percent of the price less 2.9% plus 30 cents ($1.11 on $28); the artists split
 the rest by the whole percent shares frozen on the sale, the first listed taking the odd cents, so
 every line sums exactly to the net. The Past Lives percent is frozen on each sale when it sells.
 """
@@ -59,7 +59,7 @@ def describe_split_net():
 def describe_sale_split():
     def it_takes_the_fee_first_then_past_lives_percent():
         sale = _sold(_piece([100]))
-        split = sale.split(111)
+        split = sale.split()
         assert (split.price_cents, split.fee_cents, split.net_cents, split.past_lives_cents, split.artists_cents) == (
             2800,
             111,
@@ -72,14 +72,14 @@ def describe_sale_split():
 
     def it_splits_three_co_artists_by_their_frozen_shares():
         sale = _sold(_piece([34, 33, 33]))
-        split = sale.split(111)
+        split = sale.split()
         assert [(row.share_percent, cents) for row, cents in split.artists] == [(34, 733), (33, 709), (33, 709)]
         assert split.past_lives_cents + sum(cents for _row, cents in split.artists) == split.net_cents
 
     def it_gives_past_lives_nothing_at_zero_percent():
         BillingSettings.objects.update_or_create(pk=1, defaults={"piece_artist_percent": 100, "piece_pl_percent": 0})
         sale = _sold(_piece([100]))
-        split = sale.split(111)
+        split = sale.split()
         assert (split.past_lives_cents, [cents for _row, cents in split.artists]) == (0, [2689])
 
     def it_names_its_payment_intent_and_price_in_cents():
@@ -98,7 +98,7 @@ def describe_the_frozen_percent():
         BillingSettings.objects.update_or_create(pk=1, defaults={"piece_artist_percent": 50, "piece_pl_percent": 50})
         sale = Sale.objects.get(pk=sale.pk)
         assert sale.past_lives_percent == 20
-        assert sale.split(111).past_lives_cents == 538
+        assert sale.split().past_lives_cents == 538
         assert sales.past_lives_percent() == 50  # the next sale's, not this one's
 
     def it_reads_billing_settings_for_a_sale_not_made_yet():

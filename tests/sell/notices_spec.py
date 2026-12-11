@@ -90,44 +90,45 @@ def _email_to(address: str) -> Any:
     return next(message for message in mail.outbox if message.to == [address])
 
 
-def describe_the_estimates():
-    def it_takes_stripe_s_standard_card_rate():
-        # 2.9% of $28 is 81.2 cents, rounded to 81, plus 30.
-        assert sales.estimated_fee_cents(2800) == 111
+def describe_the_share():
+    def it_is_the_sale_s_own_split_with_the_fixed_card_fee(push):
+        wren, ada = _artists()
+        sale = _sale(wren, ada)
+        rows = {row.member_id: row for row in sale.artist_shares.all()}
+        # $28.00 less the $1.11 card fee is $26.89; Past Lives keeps 20% ($5.38); Ada gets 40% of $21.51
+        # rounded down ($8.60) and Wren, listed first, the rest ($12.91).
+        assert notices.share_of(rows[wren.pk]).share_cents == 1291
+        assert notices.share_of(rows[ada.pk]).share_cents == 860
+        assert notices.share_of(rows[wren.pk]).artist_price == "$26.89"
 
     def it_keeps_twenty_percent_for_past_lives_until_part_6_reads_billing_settings():
         assert sales.past_lives_percent() == 20
 
-    def it_takes_the_fee_then_past_lives_then_the_artist_s_share():
-        # ($28.00 - $1.11) x 80% x 60% = $12.9072, to the cent.
-        assert sales.estimated_share_cents(2800, 60) == 1291
-        assert sales.estimated_share_cents(2800, 40) == 860
-        assert sales.estimated_share_cents(2800, 100) == 2151
-
 
 def describe_a_sale():
-    def it_tells_each_artist_by_bell_email_and_push_with_estimates(stripe, push, django_capture_on_commit_callbacks):
+    def it_tells_each_artist_by_bell_email_and_push_with_the_exact_share(
+        stripe, push, django_capture_on_commit_callbacks
+    ):
         wren, ada = _artists()
         piece = _piece(wren, ada, quantity=2)
         assert _sell(stripe, piece, "a", django_capture_on_commit_callbacks) is sales.Outcome.BOUGHT
 
         bell = Notification.objects.get(trigger=SOLD, user=wren.user)
         assert bell.title == "Your piece sold: Speckled Moon Mug"
-        assert bell.body.startswith("It sold for $28.00. Your share is about $12.91, paid by hand at the end of ")
-        assert bell.body.endswith("Both are estimates until Stripe's fee is known.")
+        assert bell.body.startswith("It sold for $28.00. Your share: $12.91, paid by hand at the end of ")
         assert bell.url == "/sell/"
-        assert "about $8.60" in Notification.objects.get(trigger=SOLD, user=ada.user).body
+        assert "Your share: $8.60," in Notification.objects.get(trigger=SOLD, user=ada.user).body
 
         email = _email_to("wren@example.com")
         assert email.subject == "Your piece sold: Speckled Moon Mug"
-        assert "Your share: about $12.91 (estimate)" in email.body
-        assert "(estimate)" in email.body.split("Paid ", 1)[1].splitlines()[0]
-        assert "Stripe's card fee of about $1.11, less Past Lives' 20%, times your 60% of what the artists get" in (
-            email.body
+        assert "Your share: $12.91\n" in email.body
+        assert (
+            "The $28.00 shelf price covers the card fee, so the sale counts at your price of $26.89. Past Lives keeps "
+            "20% of that, and your 60% is of what the artists get." in email.body
         )
         html = email.alternatives[0][0]
-        assert "Your share: about $12.91</strong>" in html and "/sell/" in html
-        assert "about $8.60" in _email_to("ada@example.com").body
+        assert "Your share: $12.91</strong>" in html and "/sell/" in html
+        assert "Your share: $8.60" in _email_to("ada@example.com").body
 
         assert {call.args[0] for call in push.call_args_list} == {wren.user, ada.user}
         assert push_channel_for(SOLD) == "general"  # the Android app files it in General
@@ -195,7 +196,7 @@ def describe_a_released_hold():
 
 
 def describe_when_it_is_paid():
-    def it_says_about_48_hours_after_the_sale_when_payouts_go_through_stripe(push):
+    def it_says_the_day_48_hours_after_the_sale_when_payouts_go_through_stripe(push):
         wren, ada = _artists()
         settings = BillingSettings.load()
         BillingSettings.objects.filter(pk=settings.pk).update(connect_enabled=True)
@@ -206,9 +207,9 @@ def describe_when_it_is_paid():
             status=PayoutAccount.Status.ACTIVE,
         )
         notices.notify_sold.call(_sale(wren, ada).pk)
-        assert "paid about Thursday, December 10." in Notification.objects.get(trigger=SOLD, user=wren.user).body
+        assert "paid Thursday, December 10." in Notification.objects.get(trigger=SOLD, user=wren.user).body
         email = _email_to("wren@example.com")
-        assert "Paid about Thursday, December 10 (estimate)" in email.body
+        assert "Paid Thursday, December 10\n" in email.body
         assert "Payouts aren't set up for you" not in email.body
         assert "A Shopper bought Speckled Moon Mug for $28.00 on Tuesday, December 8." in email.body
 
@@ -216,7 +217,7 @@ def describe_when_it_is_paid():
         wren, ada = _artists()
         notices.notify_sold.call(_sale(wren, ada).pk)
         body = _email_to("ada@example.com").body
-        assert "Paid by hand at the end of December (estimate)" in body
+        assert "Paid by hand at the end of December\n" in body
         assert "Payouts aren't set up for you, so Past Lives pays your share by hand at the end of the month." in body
 
     @pytest.mark.parametrize("status", [PayoutAccount.Status.NEEDS_INFO, PayoutAccount.Status.PAUSED])
@@ -249,8 +250,8 @@ def describe_the_email():
         SaleArtist.objects.create(sale=sale, member=wren, share_percent=100)
         notices.notify_sold.call(sale.pk)
         body = _email_to("wren@example.com").body
-        assert "Your share: about $21.51 (estimate)" in body
-        assert "less Past Lives' 20%. Stripe's exact fee" in body
+        assert "Your share: $21.51\n" in body
+        assert "Past Lives keeps 20% of that.\n" in body
         assert "of what the artists get" not in body
 
     def it_skips_an_artist_with_no_account_and_still_tells_the_rest(push):
