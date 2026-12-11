@@ -5,6 +5,24 @@ from django.db import migrations, models
 from django.utils.text import slugify
 
 
+ARTIST_SLUG = models.SlugField(
+    blank=True,
+    db_default="",
+    help_text="This artist's shop address, /shop/<artist_slug>/ (#1609). Set once they are an artist on a piece.",
+    max_length=255,
+)
+SHOP_VISIBILITY = models.CharField(
+    choices=[("listed", "Listed"), ("unlisted", "Unlisted"), ("off", "Off")],
+    db_default="listed",
+    default="listed",
+    help_text=(
+        "Listed: the shop page and the Past Lives shop. Unlisted: the shop page by its link only. "
+        "Off: no shop page; pieces sell by their QR labels alone."
+    ),
+    max_length=10,
+)
+
+
 def mint_artist_slugs(apps, schema_editor) -> None:
     """Give every member already an artist on a piece a shop address, as ``Member.ensure_artist_slug`` does."""
     Member = apps.get_model("membership", "Member")
@@ -35,28 +53,25 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
-        migrations.AddField(
-            model_name="member",
-            name="artist_slug",
-            field=models.SlugField(
-                blank=True,
-                help_text="This artist's shop address, /shop/<artist_slug>/ (#1609). Set once they are an artist on a piece.",
-                max_length=255,
-            ),
-        ),
-        migrations.AddField(
-            model_name="member",
-            name="shop_visibility",
-            field=models.CharField(
-                choices=[
-                    ("listed", "Listed"),
-                    ("unlisted", "Unlisted"),
-                    ("off", "Off"),
-                ],
-                default="listed",
-                help_text="Listed: the shop page and the Past Lives shop. Unlisted: the shop page by its link only. Off: no shop page; pieces sell by their QR labels alone.",
-                max_length=10,
-            ),
+        # Plain ADD COLUMN, as 0288: Django's AddField makes SQLite rebuild the member table from the
+        # migration state, which forgot can_self_approve_discounts (0284) while its column stays, so a
+        # rebuild would drop it. Each column keeps a database default, so the release still serving
+        # while this migrates inserts members without naming it (STANDARDS section 10).
+        migrations.SeparateDatabaseAndState(
+            state_operations=[
+                migrations.AddField(model_name="member", name="artist_slug", field=ARTIST_SLUG),
+                migrations.AddField(model_name="member", name="shop_visibility", field=SHOP_VISIBILITY),
+            ],
+            database_operations=[
+                migrations.RunSQL(
+                    sql="ALTER TABLE membership_member ADD COLUMN artist_slug varchar(255) DEFAULT '' NOT NULL",
+                    reverse_sql="ALTER TABLE membership_member DROP COLUMN artist_slug",
+                ),
+                migrations.RunSQL(
+                    sql="ALTER TABLE membership_member ADD COLUMN shop_visibility varchar(10) DEFAULT 'listed' NOT NULL",
+                    reverse_sql="ALTER TABLE membership_member DROP COLUMN shop_visibility",
+                ),
+            ],
         ),
         migrations.AddConstraint(
             model_name="member",

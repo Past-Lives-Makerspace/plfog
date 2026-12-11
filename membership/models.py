@@ -910,12 +910,14 @@ class Member(models.Model):
     artist_slug = models.SlugField(
         max_length=255,
         blank=True,
+        db_default="",
         help_text="This artist's shop address, /shop/<artist_slug>/ (#1609). Set once they are an artist on a piece.",
     )
     shop_visibility = models.CharField(
         max_length=10,
         choices=ShopVisibility.choices,
         default=ShopVisibility.LISTED,
+        db_default=ShopVisibility.LISTED,
         help_text=(
             "Listed: the shop page and the Past Lives shop. Unlisted: the shop page by its link only. "
             "Off: no shop page; pieces sell by their QR labels alone."
