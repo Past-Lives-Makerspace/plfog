@@ -119,7 +119,7 @@
         {% if next_meeting %}<span class="hub-badge">{% if next_meeting.is_meeting %}Next meeting{% else %}Next up{% endif %} {{ next_meeting.when|date:"M j" }}</span>{% endif %}
     </div>
     <div class="pl-guild-statbar__actions">
-        {# Share (#1137) for everyone who can see a guild members can see, on both surfaces, sharing its public page; Invite for its lead, staff and admins, members surface only. #}
+        {# Share (#1137) for everyone who can see a guild members can see, sharing its page; Invite for its lead, staff and admins. #}
         {% if shows_share %}{% include "components/share_menu.html" with share_url=guild.public_url share_title=guild.name share_text=guild.name|add:" at Past Lives Makerspace" share_dialog="Share this guild" share_menu_label="Share this guild" share_link_label="Guild link" share_hook="data-guild-share" share_guidance="guild.share" %}{% endif %}
         {% if can_invite_to_guild %}
         <button type="button" class="pl-btn pl-btn--secondary pl-guild-invite-btn" data-guild-invite-open data-guidance-target="guild.invite"
@@ -129,7 +129,7 @@
             <span>Invite</span>
         </button>
         {% endif %}
-        {# Donate (#1386) on both surfaces and every tab, whenever the guild has a donate link; it opens the guild's own link, so no money passes through the portal. #}
+        {# Donate (#1386) on every tab, whenever the guild has a donate link; it opens the guild's own link, so no money passes through the portal. #}
         {% if guild.donate_url %}
         <a href="{{ guild.donate_url }}" class="pl-btn pl-btn--secondary" target="_blank" rel="noopener noreferrer" data-guild-donate data-guidance-target="guild.donate">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>
