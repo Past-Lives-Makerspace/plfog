@@ -18,6 +18,7 @@ cancel of a paid row refunds it in full (:func:`refund_if_paid`).
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
@@ -36,6 +37,7 @@ if TYPE_CHECKING:
     from django.contrib.auth.models import User
     from django.db.models import QuerySet
 
+    from billing.credit_spend import CreditSpend
     from billing.models import Credit, LateCancellationFee
     from membership.models import (
         Equipment,
@@ -183,6 +185,91 @@ def _spend_credit(reservation: EquipmentReservation) -> None:
     )
 
 
+@dataclass(frozen=True)
+class BookingQuote:
+    """How one booking is paid (#1490 part 7): machine hours on the item first, then dollar credit, then the card.
+
+    ``hours_cents`` is what the hours credit is worth at the item's rate, ``spend`` the dollar credit
+    against what the hours leave (:func:`billing.credit_spend.plan_spend`, never a card part Stripe
+    would refuse), and the card pays ``spend.card_cents``.
+    """
+
+    full_cents: int
+    hours_minutes: int
+    hours_cents: int
+    spend: CreditSpend
+
+    @property
+    def dollars_cents(self) -> int:
+        """The dollar credit that comes off."""
+        return self.spend.credit_cents
+
+    @property
+    def card_cents(self) -> int:
+        """What the card pays."""
+        return self.spend.card_cents
+
+    @property
+    def price_cents(self) -> int:
+        """What the booking costs in money: dollars plus card, after the hours. Its ``amount_paid_cents`` once paid."""
+        return self.spend.price_cents
+
+
+def quote_booking(
+    equipment: Equipment, duration_minutes: int, entered_cents: int | None, *, hours_balance: int, dollar_balance: int
+) -> BookingQuote:
+    """Price a booking of ``duration_minutes`` with these balances: hours credit, then dollar credit, then card (#1490 part 7).
+
+    ``hours_balance`` is 0 when the member unticked their hours (or has none), ``dollar_balance`` 0
+    when they unticked their dollars. Pure: the roads call it again on balances read under their locks.
+
+    Raises:
+        EquipmentError: From :meth:`Equipment.checkout_amount_cents`, for a donation amount it refuses.
+    """
+    from billing.credit_spend import plan_spend
+
+    full = equipment.checkout_amount_cents(duration_minutes, entered_cents)
+    rest = equipment.checkout_amount_cents(duration_minutes, entered_cents, credit_minutes=hours_balance)
+    return BookingQuote(
+        full_cents=full,
+        hours_minutes=equipment.credit_applied_minutes(duration_minutes, hours_balance),
+        hours_cents=full - rest,
+        spend=plan_spend(rest, dollar_balance),
+    )
+
+
+def _locked_quote(
+    locked: Equipment,
+    member: Member,
+    duration_minutes: int,
+    entered_cents: int | None,
+    *,
+    use_hours: bool,
+    credit_expected: int,
+    use_dollars: bool,
+    dollars_expected: int,
+) -> BookingQuote:
+    """The booking's quote on balances read under the Equipment lock, then the member's (#787, #1490 part 7).
+
+    Refuses with :attr:`CREDIT_CHANGED_MESSAGE` when the hours or the dollars it would use differ
+    from what the page showed, so the member never pays a price they were not shown. Unticked
+    credit counts as none, on the page and here alike.
+
+    Raises:
+        EquipmentError: With :attr:`CREDIT_CHANGED_MESSAGE`, or the price's own refusal.
+    """
+    from billing.credit_spend import locked_dollar_balance
+    from membership.models import EquipmentError
+
+    hours = _locked_credit_balance(locked, member) if use_hours else 0
+    _ensure_credit_unchanged(locked, duration_minutes, hours, credit_expected if use_hours else 0)
+    dollars = locked_dollar_balance(member.pk) if use_dollars else 0
+    quote = quote_booking(locked, duration_minutes, entered_cents, hours_balance=hours, dollar_balance=dollars)
+    if quote.dollars_cents != (dollars_expected if use_dollars else 0):
+        raise EquipmentError(CREDIT_CHANGED_MESSAGE)
+    return quote
+
+
 def _ends_at(locked: Equipment, starts_at: datetime, duration_minutes: int) -> datetime:
     """Where a booking that passed ``ensure_reservable`` ends: the season's own end on a season item (#1095).
 
@@ -202,6 +289,9 @@ def reserve(
     purpose: str = "",
     donation_cents: int | None = None,
     credit_expected: int = 0,
+    use_hours: bool = True,
+    use_dollars: bool = False,
+    dollars_expected: int = 0,
     space: SpaceUse = CLOSED,
 ) -> EquipmentReservation:
     """Make a reservation, safely under concurrency: instant, or a request when the equipment needs approval.
@@ -227,6 +317,11 @@ def reserve(
     the lock would apply a different number of minutes to this booking (another tab spent it,
     or a manager gave more since), the price the page showed is wrong, so it is refused.
 
+    Dollar credit (#1490 part 7) covers what the hours leave when ``use_dollars``: a booking it
+    covers in full is free here too, stores ``credit_cents`` and ``amount_paid_cents``, and its
+    SPENT lines are written under the member's row lock, taken after the equipment's.
+    ``dollars_expected`` is the dollar credit the page showed coming off.
+
     Raises:
         EquipmentError: Propagated from :meth:`Equipment.ensure_reservable` with the
             member-facing message when any check fails (including a lost race), the donation
@@ -234,6 +329,7 @@ def reserve(
             the credit that covered it was spent meanwhile, or :attr:`PRICE_CHANGED_MESSAGE`
             when the item now charges.
     """
+    from billing.credit_spend import spend_member_credit
     from membership.models import Equipment, EquipmentError, EquipmentReservation
 
     with transaction.atomic():
@@ -241,12 +337,17 @@ def reserve(
         # A donation item read as free sent no amount: the member never saw the amount box.
         if locked.is_donation and donation_cents is None:
             raise EquipmentError(PRICE_CHANGED_MESSAGE)
-        balance = _locked_credit_balance(locked, member)
-        _ensure_credit_unchanged(locked, duration_minutes, balance, credit_expected)
-        charge = locked.checkout_amount_cents(
-            duration_minutes, donation_cents if locked.is_donation else None, credit_minutes=balance
+        quote = _locked_quote(
+            locked,
+            member,
+            duration_minutes,
+            donation_cents if locked.is_donation else None,
+            use_hours=use_hours,
+            credit_expected=credit_expected,
+            use_dollars=use_dollars,
+            dollars_expected=dollars_expected,
         )
-        if charge != 0:
+        if quote.card_cents != 0:
             raise EquipmentError(PRICE_CHANGED_MESSAGE)
         locked.ensure_reservable(member, starts_at, duration_minutes)
         reservation = EquipmentReservation.objects.create(
@@ -262,11 +363,14 @@ def reserve(
                 if locked.requires_approval and not member.can_manage_equipment(locked)
                 else EquipmentReservation.Status.CONFIRMED
             ),
-            credit_minutes=locked.credit_applied_minutes(duration_minutes, balance),
+            credit_minutes=quote.hours_minutes,
+            credit_cents=quote.dollars_cents,
+            amount_paid_cents=quote.dollars_cents,
             # ensure_reservable passed the season road (#1095): only the whole season gets this far.
             is_season=locked.has_season,
         )
         _spend_credit(reservation)
+        spend_member_credit(reservation, member.pk, quote.dollars_cents)
     _log_made(reservation)
     if reservation.is_awaiting_approval:
         _notify_requested(reservation)
@@ -688,6 +792,9 @@ def start_reservation_checkout(
     purpose: str = "",
     amount_cents: int | None = None,
     credit_expected: int = 0,
+    use_hours: bool = True,
+    use_dollars: bool = False,
+    dollars_expected: int = 0,
     space: SpaceUse = CLOSED,
 ) -> str:
     """Hold the time ``PENDING_PAYMENT`` and open a Stripe Checkout for it; return the hosted Checkout URL.
@@ -706,19 +813,33 @@ def start_reservation_checkout(
     given since), the member is refused with :attr:`CREDIT_CHANGED_MESSAGE` rather than sent to a
     Checkout for a price the page never showed.
 
+    Dollar credit (#1490 part 7) pays what the hours leave when ``use_dollars``, before the card:
+    the hold stores ``credit_cents`` and its SPENT lines, written under the member's row lock, are
+    a hold too. Releasing the hold deletes them with it, and Checkout charges only the card part.
+    ``dollars_expected`` is the dollar credit the page showed coming off.
+
     Raises:
         EquipmentError: From the guards, the amount check, a credit that changed since the read,
             or when the amount comes to $0.
     """
     from billing import stripe_utils
+    from billing.credit_spend import spend_member_credit
     from membership.models import Equipment, EquipmentError, EquipmentReservation
 
     with transaction.atomic():
         locked = Equipment.objects.select_for_update().get(pk=equipment.pk)
         locked.ensure_reservable(member, starts_at, duration_minutes)
-        balance = _locked_credit_balance(locked, member)
-        _ensure_credit_unchanged(locked, duration_minutes, balance, credit_expected)
-        charge_cents = locked.checkout_amount_cents(duration_minutes, amount_cents, credit_minutes=balance)
+        quote = _locked_quote(
+            locked,
+            member,
+            duration_minutes,
+            amount_cents,
+            use_hours=use_hours,
+            credit_expected=credit_expected,
+            use_dollars=use_dollars,
+            dollars_expected=dollars_expected,
+        )
+        charge_cents = quote.card_cents
         if charge_cents <= 0:
             raise EquipmentError("Reserving this time doesn't charge anything.")
         # amount_paid_cents stays 0 until money is in hand; finalize stamps Stripe's amount_total.
@@ -731,11 +852,13 @@ def start_reservation_checkout(
             space_open=space.open,
             space_note=space.note.strip(),
             status=EquipmentReservation.Status.PENDING_PAYMENT,
-            credit_minutes=locked.credit_applied_minutes(duration_minutes, balance),
+            credit_minutes=quote.hours_minutes,
+            credit_cents=quote.dollars_cents,
             # ensure_reservable passed the season road (#1095): only the whole season gets this far.
             is_season=locked.has_season,
         )
         _spend_credit(reservation)
+        spend_member_credit(reservation, member.pk, quote.dollars_cents)
     success_url, cancel_url = _checkout_urls(reservation)
     try:
         session = stripe_utils.create_checkout_session(
@@ -802,7 +925,8 @@ def finalize_paid_reservation(
         if session_id and not locked.stripe_session_id:
             locked.stripe_session_id = session_id
         if amount_total is not None:
-            locked.amount_paid_cents = amount_total
+            # Stripe's total is the card part; the hold's dollar credit paid the rest (#1490 part 7).
+            locked.amount_paid_cents = amount_total + locked.credit_cents
         locked.save(update_fields=["status", "stripe_payment_id", "stripe_session_id", "amount_paid_cents"])
     _log_made(locked)
     if needs_approval:
@@ -831,7 +955,8 @@ def _delete_hold(reservation: EquipmentReservation, *, expire_session: bool = Tr
 
     The delete is status guarded, so a row a concurrent webhook just finalized is never
     destroyed, and a row already gone is a quiet no-op. Deleting frees the time, and its
-    SPENT credit line cascades in the same delete, so the credit is the member's again (#787).
+    SPENT credit lines, hours and dollars, cascade in the same delete, so the credit is the
+    member's again (#787, #1490 part 7).
     """
     from membership.models import EquipmentReservation
 
@@ -995,6 +1120,15 @@ def refund_line(reservation: EquipmentReservation) -> str:
 
     Ends in a space, like ``approval_line``, so it runs into whatever follows it in the copy.
     """
+    if reservation.refund_outcome == "refunded" and reservation.credit_cents:
+        # Each part goes back where it came from (#1490 part 7): credit at once, the card in days.
+        from membership.models import money_display
+
+        credit = f"Your {money_display(reservation.credit_cents)} credit is back on My Tab."
+        card = reservation.card_paid_cents
+        if not card:
+            return f"{credit} "
+        return f"{credit} Your {money_display(card)} has been refunded to your card. It can take 5 to 10 days to show. "
     if reservation.refund_outcome == "refunded":
         return f"Your {reservation.paid_display} has been refunded to your card. It can take 5 to 10 days to show. "
     if reservation.refund_outcome == "failed":

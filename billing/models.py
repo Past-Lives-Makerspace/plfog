@@ -32,6 +32,16 @@ _ZERO = Decimal("0.00")
 _HUNDRED = Decimal("100")
 
 
+def dollars_to_cents(amount: Decimal) -> int:
+    """Decimal dollars as integer cents, half up: the boundary between a tab's dollars and credit's cents (#1490 part 7)."""
+    return int((amount * _HUNDRED).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+
+
+def cents_to_dollars(cents: int) -> Decimal:
+    """Integer cents as Decimal dollars, the way a tab stores money (#1490 part 7)."""
+    return (Decimal(cents) / _HUNDRED).quantize(_CENTS)
+
+
 # ---------------------------------------------------------------------------
 # BillingSettings (singleton, pk=1)
 # ---------------------------------------------------------------------------
@@ -622,6 +632,32 @@ class Product(models.Model):
 # ---------------------------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class TabChargePreview:
+    """My Tab's next charge (#1490 part 7): the pending total, the credit that would come off, and what the card pays."""
+
+    pending_cents: int
+    offered_cents: int
+    credit_cents: int
+
+    @property
+    def card_cents(self) -> int:
+        """What the card pays: the pending total less the credit used."""
+        return self.pending_cents - self.credit_cents
+
+    @property
+    def pending(self) -> str:
+        return dollars_label(self.pending_cents)
+
+    @property
+    def offered(self) -> str:
+        return dollars_label(self.offered_cents)
+
+    @property
+    def card(self) -> str:
+        return dollars_label(self.card_cents)
+
+
 class Tab(models.Model):
     """A member's billing tab — accumulates charges between billing runs."""
 
@@ -657,6 +693,11 @@ class Tab(models.Model):
         null=True,
         blank=True,
         help_text="Per-member tab limit override. Null means use the default from BillingSettings.",
+    )
+    use_credit = models.BooleanField(
+        default=True,
+        db_default=True,
+        help_text="Whether each tab charge takes the member's dollar credit before the card (#1490 part 7).",
     )
     is_locked = models.BooleanField(
         default=False,
@@ -705,6 +746,19 @@ class Tab(models.Model):
         single platform Stripe account via an off-session PaymentIntent.
         """
         return not self.is_locked and self.has_payment_method
+
+    def charge_preview(self) -> TabChargePreview:
+        """What the next tab charge takes from credit and from the card, as ``bill_tabs`` would plan it now (#1490 part 7).
+
+        ``offered_cents`` is what the member's credit would pay, shown on My Tab's credit line whether
+        or not ``use_credit`` is ticked; the card pays the rest of what is actually used.
+        """
+        from billing.credit_spend import plan_spend
+
+        pending = dollars_to_cents(self.current_balance)
+        offered = plan_spend(pending, Credit.objects.dollar_balance(self.member)).credit_cents
+        used = offered if self.use_credit else 0
+        return TabChargePreview(pending_cents=pending, offered_cents=offered, credit_cents=used)
 
     @property
     def remaining_limit(self) -> Decimal:
@@ -1145,7 +1199,12 @@ class TabCharge(models.Model):
     amount = models.DecimalField(
         max_digits=8,
         decimal_places=2,
-        help_text="Total amount charged in USD.",
+        help_text="Total of the charge's entries in USD: the credit part plus the card part.",
+    )
+    credit_cents = models.PositiveIntegerField(
+        default=0,
+        db_default=0,
+        help_text="The part of the amount paid with the member's dollar credit, in cents (#1490 part 7); the card paid the rest.",
     )
     stripe_payment_intent_id = models.CharField(
         max_length=255,
@@ -1219,6 +1278,26 @@ class TabCharge(models.Model):
     def entry_count(self) -> int:
         return self.entries.count()
 
+    @property
+    def amount_cents(self) -> int:
+        """The charge's total in cents: the one place a tab's Decimal dollars become cents (#1490 part 7)."""
+        return dollars_to_cents(self.amount)
+
+    @property
+    def card_cents(self) -> int:
+        """What the card pays: the total less the credit part (#1490 part 7)."""
+        return self.amount_cents - self.credit_cents
+
+    @property
+    def credit_display(self) -> str:
+        """The credit part as the receipt writes it: "$40.00"."""
+        return dollars_label(self.credit_cents)
+
+    @property
+    def card_display(self) -> str:
+        """The card part as the receipt writes it: "$25.50"."""
+        return dollars_label(self.card_cents)
+
     def execute_stripe_charge(self, idempotency_key: str) -> bool:
         """Call Stripe for this charge via the single platform account. Returns True on success.
 
@@ -1229,7 +1308,8 @@ class TabCharge(models.Model):
         from billing import stripe_utils as _stripe_utils
 
         tab = self.tab
-        amount_cents = int(self.amount * 100)
+        # The card part only: credit paid the rest when the charge was made (#1490 part 7).
+        amount_cents = self.card_cents
         description = f"Past Lives Makerspace tab — {self.entry_count} items"
         metadata = {"tab_id": str(tab.pk), "charge_id": str(self.pk)}
 
@@ -2749,15 +2829,17 @@ class Payout(models.Model):
     def transfer_parts(self) -> list[TransferPart]:
         """The transfers this share is sent in (#1490 part 5): the card part first, then each certificate's, by pk.
 
-        A class signup paid partly or wholly with credit splits the share by how it was paid
-        (``credit_spend.paid_parts``, the last part taking the rounding); anything else is one card part.
+        A class signup or a reservation (#1490 part 7) paid partly or wholly with credit splits the share
+        by how it was paid (``credit_spend.paid_parts``, the last part taking the rounding); anything
+        else is one card part.
         """
         from billing.credit_spend import paid_parts
         from billing.reconciliation import split_by_weight
 
-        if self.registration_id is None:
+        source = self.registration if self.registration_id is not None else self.reservation
+        if source is None:
             return [TransferPart(None, self.amount_cents)]
-        paid = paid_parts(cast("Any", self.registration))
+        paid = paid_parts(cast("Any", source))
         if not paid.has_credit:
             return [TransferPart(None, self.amount_cents)]
         weights: list[tuple[int | None, int]] = [(None, paid.card_cents)] if paid.card_cents else []
@@ -3694,12 +3776,17 @@ class CreditQuerySet(models.QuerySet["Credit"]):
 
     def recent_for(self, member: Member, limit: int = 10) -> list[Credit]:
         """A member's newest credit lines, with what each one's words read, in one query."""
-        related = ("certificate", "equipment__guild", "registration__class_offering")
+        related = ("certificate", "equipment__guild", "registration__class_offering", "reservation__equipment")
         return list(self.filter(member=member).select_related(*related)[:limit])
 
-    def held_by(self, registration: Registration) -> CreditQuerySet:
-        """The dollar lines a class signup spent (#1490 part 4): its hold while PENDING, its payment once confirmed."""
-        return self.dollars().filter(registration=registration, kind=Credit.Kind.SPENT)
+    def held_by(self, registration: Registration | EquipmentReservation | TabCharge) -> CreditQuerySet:
+        """The dollar lines a class signup, a reservation or a tab charge spent (#1490 parts 4 and 7).
+
+        A signup's or a reservation's hold while it waits for its card, its payment once paid.
+        """
+        from billing.credit_spend import source_field
+
+        return self.dollars().filter(**{source_field(registration): registration}, kind=Credit.Kind.SPENT)
 
     def held_for(self, member: Member, registration: Registration) -> int:
         """Cents of ``member``'s credit one signup holds, 0 when none: theirs to spend again on that signup."""
@@ -3882,6 +3969,14 @@ class Credit(models.Model):
         related_name="credits",
         help_text="The class signup this dollar credit paid for (#1490 part 4); blank for anything else.",
     )
+    tab_charge = models.ForeignKey(
+        "billing.TabCharge",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="credits",
+        help_text="The tab charge this dollar credit paid for (#1490 part 7); blank for anything else.",
+    )
     granted_by = models.ForeignKey(
         "membership.Member",
         null=True,
@@ -3943,14 +4038,19 @@ class Credit(models.Model):
     def words(self) -> CreditWords:
         """This member line in plain words for My Tab's Recent Credit (#1490 part 3).
 
-        Reads ``certificate``, ``registration.class_offering`` and ``equipment.guild``, so a list comes
-        from :meth:`CreditQuerySet.recent_for`.
+        Reads ``certificate``, ``registration.class_offering``, ``reservation.equipment`` and
+        ``equipment.guild``, so a list comes from :meth:`CreditQuerySet.recent_for`.
         """
         if not self.is_hours:
             certificate = self.certificate
             registration = self.registration
             if registration is not None and self.kind in _CLASS_WORDS:
                 return CreditWords(text=_CLASS_WORDS[self.kind].format(title=registration.class_offering.title))
+            if self.reservation_id is not None and self.kind in _BOOKING_WORDS:
+                item = cast("EquipmentReservation", self.reservation).equipment.name
+                return CreditWords(text=_BOOKING_WORDS[self.kind].format(item=item))
+            if self.tab_charge_id is not None and self.kind in _TAB_WORDS:
+                return CreditWords(text=_TAB_WORDS[self.kind])
             if self.kind == Credit.Kind.REDEEMED and certificate is not None:
                 return CreditWords(
                     text=f"{certificate.from_name} sent you a gift certificate",
@@ -4006,6 +4106,20 @@ _CLASS_WORDS: dict[str, str] = {
     Credit.Kind.SPENT: "Used on {title}",
     Credit.Kind.RESTORED: "Back from {title}",
     Credit.Kind.REFUNDED: "Refunded from {title} as credit",
+}
+
+
+#: A reservation's dollar lines in plain words (#1490 part 7).
+_BOOKING_WORDS: dict[str, str] = {
+    Credit.Kind.SPENT: "Used on your {item} booking",
+    Credit.Kind.RESTORED: "Back from your {item} booking",
+    Credit.Kind.REFUNDED: "Refunded from your {item} booking as credit",
+}
+
+
+#: A tab charge's dollar line in plain words (#1490 part 7).
+_TAB_WORDS: dict[str, str] = {
+    Credit.Kind.SPENT: "Used on your tab",
 }
 
 

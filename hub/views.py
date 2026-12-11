@@ -8908,11 +8908,36 @@ def tab_detail(request: HttpRequest) -> HttpResponse:
     tab, _created = Tab.objects.get_or_create(member=member)
     entries = tab.entries.pending().select_related("product__guild").order_by("-created_at")
 
-    return render(
-        request,
-        "hub/tab_detail.html",
-        {**page, "tab": tab, "entries": entries, "next_charge_at": BillingSettings.load().next_charge_at()},
-    )
+    return render(request, "hub/tab_detail.html", {**page, **_tab_charge_context(tab), "entries": entries})
+
+
+def _tab_charge_context(tab: Tab) -> dict[str, Any]:
+    """My Tab's next charge panel (#1490 part 7): when it runs and what credit and the card will pay.
+
+    ``charge_preview`` is None while billing is off or nothing is pending, and the panel hides.
+    """
+    next_charge_at = BillingSettings.load().next_charge_at()
+    preview = tab.charge_preview() if next_charge_at is not None else None
+    if preview is not None and not preview.pending_cents:
+        preview = None
+    return {"tab": tab, "next_charge_at": next_charge_at, "charge_preview": preview}
+
+
+@login_required
+@require_POST
+def tab_use_credit(request: HttpRequest) -> HttpResponse:
+    """Tick or untick Use my credit on My Tab's next charge (#1490 part 7); re-renders the panel.
+
+    The box posts ``use_credit`` only when ticked, so a post without it turns credit off for the
+    member's own tab. ``bill_tabs`` reads the choice when it makes the charge.
+    """
+    member = _get_member(request)
+    if member is None or not is_on("my_tab"):
+        raise Http404
+    tab, _created = Tab.objects.get_or_create(member=member)
+    tab.use_credit = "use_credit" in request.POST
+    tab.save(update_fields=["use_credit", "updated_at"])
+    return render(request, "hub/partials/_tab_next_charge.html", _tab_charge_context(tab))
 
 
 @login_required

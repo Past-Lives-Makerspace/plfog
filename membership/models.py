@@ -92,6 +92,7 @@ if TYPE_CHECKING:
 
     from classes.models import Category
 
+    from billing.credit_spend import RefundSplit
     from billing.models import LateCancellationFee, PaymentRefund
     from classes.models import ClassOffering
     from core.events.channels import Channel, Message
@@ -21518,6 +21519,14 @@ class EquipmentReservation(models.Model):
         db_default=0,
         help_text="Minutes of the member's credit on this equipment this booking used; the charge covers the rest.",
     )
+    credit_cents = models.PositiveIntegerField(
+        default=0,
+        db_default=0,
+        help_text=(
+            "The part of amount_paid_cents paid with the member's dollar credit (#1490 part 7); the card paid the "
+            "rest. Held while the booking waits for its card, and given back with the hold if it is not paid."
+        ),
+    )
     # --- Seasons (#1095): the database default too, since the old release inserts without it.
     is_season = models.BooleanField(
         default=False,
@@ -21756,10 +21765,74 @@ class EquipmentReservation(models.Model):
 
     @property
     def amount_refunded_cents(self) -> int:
-        """Sum of succeeded refunds against this reservation's payment (prefetch friendly)."""
+        """Sum of succeeded refunds against this reservation's payment, plus every refund's credit part (prefetch friendly).
+
+        A credit part is back on the member's credit the moment its refund row is written (#1490 part 7),
+        so it counts even while the card part is pending or failed, as on a class signup.
+        """
         from billing.models import PaymentRefund as PaymentRefundModel
 
-        return sum(r.amount_cents for r in self.refunds.all() if r.status == PaymentRefundModel.Status.SUCCEEDED)
+        return sum(
+            r.amount_cents if r.status == PaymentRefundModel.Status.SUCCEEDED else r.credit_cents
+            for r in self.refunds.all()
+        )
+
+    @property
+    def took_payment(self) -> bool:
+        """Whether this booking was paid for, by card or with dollar credit (#1490 part 7); a hold awaiting its card never was."""
+        return bool(self.stripe_payment_id) or (self.credit_cents > 0 and not self.is_awaiting_payment)
+
+    @property
+    def card_paid_cents(self) -> int:
+        """The part of ``amount_paid_cents`` the card paid; dollar credit paid the rest (#1490 part 7)."""
+        return self.amount_paid_cents - self.credit_cents
+
+    @property
+    def hand_paid_cents(self) -> int:
+        """Always 0: a reservation is never marked paid by hand. ``credit_spend.paid_parts`` reads it on signups and bookings alike."""
+        return 0
+
+    @property
+    def credit_left_cents(self) -> int:
+        """The dollar credit this booking paid that no refund has given back yet, within what is left to refund."""
+        returned = sum(r.credit_cents for r in self.refunds.all())
+        return max(0, min(self.credit_cents - returned, self.refundable_cents))
+
+    @property
+    def card_left_cents(self) -> int:
+        """What is left to refund to the card: never more than Stripe charged less what Stripe gave back."""
+        from billing.models import PaymentRefund as PaymentRefundModel
+
+        charged = self.card_paid_cents if self.stripe_payment_id else 0
+        sent = sum(r.card_cents for r in self.refunds.all() if r.status == PaymentRefundModel.Status.SUCCEEDED)
+        return max(0, min(self.refundable_cents - self.credit_left_cents, charged - sent))
+
+    @property
+    def refundable_here_cents(self) -> int:
+        """What a refund can send back: the credit still to give back and what Stripe can still return."""
+        return self.credit_left_cents + self.card_left_cents
+
+    def refund_split(self, amount_cents: int, *, all_as_credit: bool) -> RefundSplit:
+        """How a refund of ``amount_cents`` splits between the card and credit, the way it was paid (#1490 part 7).
+
+        A reservation is never refunded all as credit, so ``all_as_credit`` is refused.
+
+        Raises:
+            RefundNotPossibleError: If ``all_as_credit`` is asked for.
+        """
+        from billing.credit_spend import plan_refund
+        from billing.exceptions import RefundNotPossibleError
+
+        if all_as_credit:
+            raise RefundNotPossibleError("A reservation refund goes back the way it was paid.")
+        return plan_refund(
+            amount_cents, card_left=self.card_left_cents, credit_left=self.credit_left_cents, all_as_credit=False
+        )
+
+    @property
+    def credit_paid_label(self) -> str:
+        """The member's pill beside Paid (#1490 part 7): "$20.00 credit used", or "" when no dollar credit went in."""
+        return f"{money_display(self.credit_cents)} credit used" if self.credit_cents else ""
 
     @property
     def refundable_cents(self) -> int:

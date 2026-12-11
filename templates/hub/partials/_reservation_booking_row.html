@@ -36,6 +36,7 @@ times; the member's own in progress booking on an item with Sessions on carries 
     {% endif %}
     {% if r.amount_paid_cents %}<span class="hub-pill hub-pill--neutral" data-booking-paid>Paid {{ r.paid_display }}</span>{% endif %}
     {% if r.credit_minutes %}<span class="hub-pill hub-pill--neutral" data-booking-credit-used>{{ r.credit_used_label }}</span>{% endif %}
+    {% if r.credit_cents %}<span class="hub-pill hub-pill--neutral" data-booking-credit-paid>{{ r.credit_paid_label }}</span>{% endif %}
     {% if row.credited_label %}<span class="hub-pill hub-pill--neutral" data-booking-credited>{{ row.credited_label }}</span>{% endif %}
     {% if r.refund_state == "full" %}<span class="hub-pill hub-pill--neutral" data-booking-refunded>Refunded</span>{% endif %}
     {% if row.has_unread_messages %}<span class="hub-pill hub-pill--warn" data-thread-unread="{{ r.thread_key }}">New message</span>{% endif %}

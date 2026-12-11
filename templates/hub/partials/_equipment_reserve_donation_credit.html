@@ -1,0 +1,25 @@
+{% comment %}
+A donation item's dollar credit (#1490 part 7), under the amount the member types in the confirm: the
+credit line with its box and what the card pays. It reads the modal's ``amount`` and plans the credit
+the way billing.credit_spend.plan_spend does (never a card part under $0.50); the reserve view plans
+it again under the member's lock and refuses the booking when the dollars it shows differ. Context:
+dollar_balance_cents (0 renders nothing).
+{% endcomment %}
+{% if dollar_balance_cents %}
+<div class="pl-equip-bill" data-confirm-donation-credit
+     x-data="{ useDollars: true, balance: {{ dollar_balance_cents }},
+        price() { const cents = Math.round(parseFloat(amount || '0') * 100); return Number.isFinite(cents) && cents > 0 ? cents : 0; },
+        offered() { const price = this.price(); let credit = Math.max(0, Math.min(this.balance, price)); if (price - credit > 0 && price - credit < 50) { credit = Math.max(0, price - 50); } return credit; },
+        used() { return this.useDollars ? this.offered() : 0; },
+        money(cents) { return '$' + (cents / 100).toFixed(2); } }">
+  <template x-if="offered()">
+    <div>
+      <div class="pl-credit-line" data-confirm-dollars><input type="checkbox" class="pl-credit-line__check" x-model="useDollars" aria-label="Use my credit"><span class="pl-credit-line__icon"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12V8H6a2 2 0 0 1 0-4h12v4"/><path d="M4 6v12a2 2 0 0 0 2 2h14v-4"/><path d="M18 12a2 2 0 0 0 0 4h4v-4z"/></svg></span><span class="pl-credit-line__text"><b x-text="money(offered()) + ' credit'"></b> will come off<a href="{% url 'hub_tab_detail' %}" class="pl-credit-line__link">Your credit is on My Tab →</a></span><span class="pl-credit-line__amt" x-text="'−' + money(offered())"></span></div>
+      <ul class="pl-bill"><li class="pl-bill__row pl-bill__row--total"><span>Your card pays</span><span class="pl-bill__amt" x-text="money(price() - used())" data-confirm-card></span></li></ul>
+      <p class="pl-bill__after">Untick to pay by card instead. If you cancel, your credit comes back.</p>
+    </div>
+  </template>
+  <input type="hidden" name="use_dollars" form="equip-reserve-form" :value="useDollars ? '1' : '0'">
+  <input type="hidden" name="dollars_shown" form="equip-reserve-form" :value="used()">
+</div>
+{% endif %}

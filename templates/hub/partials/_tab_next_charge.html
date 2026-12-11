@@ -1,0 +1,22 @@
+{% comment %}
+My Tab's next charge (#1490 part 7, mockups/credit-my-tab.html): the pending total, the credit that
+comes off first, and what the card pays, as bill_tabs would plan it now. The Use my credit box posts
+to hub_tab_use_credit and this panel swaps itself back in. Context: tab, next_charge_at, charge_preview
+(None hides the panel: billing is off or nothing is pending).
+{% endcomment %}
+{% if charge_preview %}
+<section class="hub-card pl-tab-next" id="tab-next-charge" data-tab-next-charge>
+    <h2 class="pl-tab-next__title">{{ next_charge_at|date:"F j" }} Charge</h2>
+    <p class="pl-tab-next__sub">What your card will be charged on {{ next_charge_at|date:"F jS" }}, with your credit taken off first.</p>
+    <ul class="pl-bill">
+        <li class="pl-bill__row"><span>Pending charges</span><span class="pl-bill__amt" data-tab-pending>{{ charge_preview.pending }}</span></li>
+    </ul>
+    {% if charge_preview.offered_cents %}
+    <div class="pl-tab-next__credit"><div class="pl-credit-line"><input type="checkbox" class="pl-credit-line__check" name="use_credit" value="on"{% if tab.use_credit %} checked{% endif %} aria-label="Use my credit" data-tab-use-credit hx-post="{% url 'hub_tab_use_credit' %}" hx-trigger="change" hx-target="#tab-next-charge" hx-swap="outerHTML"><span class="pl-credit-line__icon"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12V8H6a2 2 0 0 1 0-4h12v4"/><path d="M4 6v12a2 2 0 0 0 2 2h14v-4"/><path d="M18 12a2 2 0 0 0 0 4h4v-4z"/></svg></span><span class="pl-credit-line__text"><b>{{ charge_preview.offered }} credit</b> will come off</span><span class="pl-credit-line__amt" data-tab-credit>&minus;{{ charge_preview.offered }}</span></div></div>
+    {% endif %}
+    <ul class="pl-bill">
+        <li class="pl-bill__row pl-bill__row--total"><span>Your card pays</span><span class="pl-bill__amt" data-tab-card>{{ charge_preview.card }}</span></li>
+    </ul>
+    {% if tab.has_payment_method %}<p class="pl-bill__after">{{ tab.payment_method_brand|title }} ending in {{ tab.payment_method_last4 }} · <a href="{% url 'billing_setup_payment_method' %}" class="tab-history-link">Manage card</a></p>{% endif %}
+</section>
+{% endif %}

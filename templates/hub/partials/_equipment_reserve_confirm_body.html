@@ -1,22 +1,53 @@
 {% comment %}
 The Book a Time confirm's body for priced equipment and for a request (#748, #749): the summary line
 ("Fri, Oct 16 · 2:00 PM to 3:30 PM · $37.50") and what happens next. The modal is teleported out of
-the form, so the Reserve button sends the summary and total in an equip-book-picked window event just
-before it opens the modal. Context: equipment, needs_approval, late_cancel_sentence; credit_covered when
-the member's credit covers the whole pick (#787), and the event's credit names what credit goes in.
+the form, so the Reserve button sends the summary, total and picked option in an equip-book-picked
+window event just before it opens the modal. Context: equipment, needs_approval, late_cancel_sentence.
+
+On an hourly item with credit to spend the body is the bill (#1490 part 7, mockups/credit-discover.html):
+machine hours first, then dollar credit, then what the card pays, each credit line with its box. The
+option's bill carries every way the two boxes can be ticked, priced by the server, so this only picks
+one; the ticks and the dollars shown ride to the reserve form (form="equip-reserve-form"), and the
+modal's title and button follow whether credit covers it all (confirm_dynamic).
 {% endcomment %}
-<div x-data="{ summary: '', total: '', credit: '' }" @equip-book-picked.window="summary = $event.detail.summary; total = $event.detail.total; credit = $event.detail.credit || ''">
+{% if equipment.is_hourly %}
+<div x-data="{ summary: '', total: '', bill: null, useHours: true, useDollars: true,
+        pick(detail) { this.summary = detail.summary; this.total = detail.total; this.bill = detail.bill || null; this.useHours = true; this.useDollars = true; this.sync(); },
+        combo() { return this.bill ? this.bill[(this.useHours ? '1' : '0') + (this.useDollars ? '1' : '0')] : null; },
+        offered() { return this.bill ? this.bill[(this.useHours ? '1' : '0') + '1'] : null; },
+        covered() { const combo = this.combo(); return Boolean(combo && combo.card_cents === 0); },
+        sync() { const covered = this.covered(); this.title = {% if needs_approval %}'Request this time?'{% else %}covered ? 'Reserve this time?' : 'Reserve and pay?'{% endif %}; this.button = covered ? '{{ needs_approval|yesno:"Send request,Reserve" }}' : 'Continue to Payment'; } }"
+     @equip-book-picked.window="pick($event.detail)">
+  <template x-if="!bill"><p class="pl-equip-confirm-summary" x-text="summary" data-confirm-summary></p></template>
+  <template x-if="bill">
+    <div class="pl-equip-bill" data-confirm-bill>
+      <p class="pl-equip-confirm-summary" x-text="summary" data-confirm-summary></p>
+      <ul class="pl-bill"><li class="pl-bill__row"><span x-text="bill.rate"></span><span x-text="bill.full"></span></li></ul>
+      <template x-if="bill.hours">
+        <div class="pl-credit-line pl-credit-line--hours" data-confirm-hours><input type="checkbox" class="pl-credit-line__check" x-model="useHours" @change="sync()" aria-label="Use my machine hours"><span class="pl-credit-line__icon"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg></span><span class="pl-credit-line__text"><b x-text="bill.hours.label + ' machine credit'"></b> will come off</span><span class="pl-credit-line__amt" x-text="bill.hours.amount"></span></div>
+      </template>
+      <template x-if="offered() && offered().dollars_cents">
+        <div class="pl-credit-line" data-confirm-dollars><input type="checkbox" class="pl-credit-line__check" x-model="useDollars" @change="sync()" aria-label="Use my credit"><span class="pl-credit-line__icon"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12V8H6a2 2 0 0 1 0-4h12v4"/><path d="M4 6v12a2 2 0 0 0 2 2h14v-4"/><path d="M18 12a2 2 0 0 0 0 4h4v-4z"/></svg></span><span class="pl-credit-line__text"><b x-text="offered().dollars + ' credit'"></b> will come off<a href="{% url 'hub_tab_detail' %}" class="pl-credit-line__link">Your credit is on My Tab →</a></span><span class="pl-credit-line__amt" x-text="'−' + offered().dollars"></span></div>
+      </template>
+      <ul class="pl-bill"><li class="pl-bill__row pl-bill__row--total"><span>Your card pays</span><span class="pl-bill__amt" x-text="combo() ? combo().card : ''" data-confirm-card></span></li></ul>
+      <p class="pl-bill__after">Machine hours go first, then dollar credit. Untick either to pay by card instead. If you cancel, both come back.</p>
+    </div>
+  </template>
+  <input type="hidden" name="use_hours" form="equip-reserve-form" :value="useHours ? '1' : '0'">
+  <input type="hidden" name="use_dollars" form="equip-reserve-form" :value="useDollars ? '1' : '0'">
+  <input type="hidden" name="dollars_shown" form="equip-reserve-form" :value="combo() ? combo().dollars_cents : 0">
+  {% if needs_approval %}
+  <p class="pl-equip-confirm-copy" x-show="covered()">Your credit covers this time, so nothing is charged. A manager approves each reservation; until they do, the time is held for you but not booked. If they decline, or you cancel, your credit comes back.</p>
+  <p class="pl-equip-confirm-copy" x-show="!covered()">You'll pay <span x-text="combo() ? combo().card : total"></span> now through our secure checkout. Then a manager approves your reservation; until they do, the time is held for you but not booked. If they decline, or you cancel, you get an automatic full refund.</p>
+  {% else %}
+  <p class="pl-equip-confirm-copy" x-show="covered()">Your credit covers this time, so nothing is charged and your reservation confirms right away. If you cancel, your credit comes back.{% if late_cancel_sentence %} {{ late_cancel_sentence }}{% endif %}</p>
+  <p class="pl-equip-confirm-copy" x-show="!covered()">You'll pay <span x-text="combo() ? combo().card : total"></span> now through our secure checkout, and your reservation confirms when the payment goes through. If you cancel, you get an automatic full refund.{% if late_cancel_sentence %} {{ late_cancel_sentence }}{% endif %}</p>
+  {% endif %}
+</div>
+{% else %}
+<div x-data="{ summary: '' }" @equip-book-picked.window="summary = $event.detail.summary">
   <p class="pl-equip-confirm-summary" x-text="summary" data-confirm-summary></p>
-  {% if equipment.is_hourly %}<p class="pl-equip-confirm-copy" x-show="credit" data-confirm-credit><span x-text="credit"></span> goes toward this time.</p>{% endif %}
-  {% if credit_covered and needs_approval %}
-  <p class="pl-equip-confirm-copy">Your credit covers this time, so nothing is charged. A manager approves each reservation; until they do, the time is held for you but not booked. If they decline, or you cancel, your credit comes back.</p>
-  {% elif credit_covered %}
-  <p class="pl-equip-confirm-copy">Your credit covers this time, so nothing is charged and your reservation confirms right away. If you cancel, your credit comes back.{% if late_cancel_sentence %} {{ late_cancel_sentence }}{% endif %}</p>
-  {% elif equipment.is_hourly and needs_approval %}
-  <p class="pl-equip-confirm-copy">You'll pay <span x-text="total"></span> now through our secure checkout. Then a manager approves your reservation; until they do, the time is held for you but not booked. If they decline, or you cancel, you get an automatic full refund.</p>
-  {% elif equipment.is_hourly %}
-  <p class="pl-equip-confirm-copy">You'll pay <span x-text="total"></span> now through our secure checkout, and your reservation confirms when the payment goes through. If you cancel, you get an automatic full refund.{% if late_cancel_sentence %} {{ late_cancel_sentence }}{% endif %}</p>
-  {% elif equipment.is_donation and needs_approval %}
+  {% if equipment.is_donation and needs_approval %}
   <p class="pl-equip-confirm-copy">You choose what you pay. Any amount above $0 goes through our secure checkout. Then a manager approves your reservation; until they do, the time is held for you but not booked. If they decline, or you cancel, you get an automatic full refund.</p>
   {% elif equipment.is_donation %}
   <p class="pl-equip-confirm-copy">You choose what you pay. Any amount above $0 goes through our secure checkout, and your reservation confirms when it is paid. If you cancel, you get an automatic full refund.{% if late_cancel_sentence %} {{ late_cancel_sentence }}{% endif %}</p>
@@ -24,3 +55,4 @@ the member's credit covers the whole pick (#787), and the event's credit names w
   <p class="pl-equip-confirm-copy">A manager approves each reservation on the {{ equipment.name }}. We hold the time for you and email you when they decide. You can cancel any time.</p>
   {% endif %}
 </div>
+{% endif %}

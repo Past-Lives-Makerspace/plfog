@@ -367,6 +367,7 @@ def describe_book_a_time_with_credit():
         assert "data-credit-line>You have 2 hours of credit here.</p>" in content
         assert "data-reserve-credit" in content
         option = next(o for o in _durations(content)[_at(_day(), 8).isoformat()] if o["v"] == 480)
+        bill = option.pop("bill")
         assert option == {
             "v": 480,
             "label": "8 hours",
@@ -376,7 +377,11 @@ def describe_book_a_time_with_credit():
             "pay": "$150.00",
             "covered": False,
         }
-        assert "goes toward this time." in content
+        # The confirm's bill (#1490 part 7): the hours line, and the card paying the rest whether or not it is ticked.
+        assert bill["rate"] == "8 hrs × $25.00"
+        assert bill["hours"] == {"minutes": 120, "label": "2 hrs", "amount": "−$50.00"}
+        assert (bill["11"]["card"], bill["01"]["card"]) == ("$150.00", "$200.00")
+        assert "data-confirm-bill" in content
         assert "Continue to Payment" in content
 
     def it_says_covered_and_offers_the_credit_confirm(client: Client):
@@ -386,7 +391,9 @@ def describe_book_a_time_with_credit():
         content = _schedule(client, router)
         option = next(o for o in _durations(content)[_at(_day(), 8).isoformat()] if o["v"] == 240)
         assert (option["credit"], option["pay"], option["covered"]) == ("4 hours of credit", "", True)
-        assert "equip-reserve-confirm-covered" in content
+        # One confirm (#1490 part 7): its title and button follow the bill's boxes.
+        assert "equip-reserve-confirm-covered" not in content
+        assert option["bill"]["11"]["card_cents"] == 0
         assert "Covered by your credit" in content
         assert (
             "Your credit covers this time, so nothing is charged and your reservation confirms right away." in content

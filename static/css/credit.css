@@ -215,3 +215,26 @@
 .pl-refund-split__row { display: flex; justify-content: space-between; gap: 1rem; padding: 0.2rem 0; }
 .pl-refund-split__row span:first-child { color: var(--hub-text-muted); }
 .pl-refund-split__row b { color: var(--hub-text); }
+
+/* ==========================================================================
+   The bill (#1490 part 7): My Tab's next charge and the equipment booking confirm,
+   credit taken off before the card. From the approved mockups (credit-my-tab, credit-discover).
+   ========================================================================== */
+.pl-tab-next { margin-top: 1.5rem; }
+.pl-tab-next__title { font-size: 1.125rem; }
+.pl-tab-next__sub { margin-top: 0.25rem; font-size: 0.875rem; color: var(--hub-text-muted); }
+.pl-tab-next__credit { max-width: 520px; margin: 0.25rem 0; }
+.pl-bill { list-style: none; margin: 1.25rem 0 0; padding: 0; max-width: 520px; }
+.pl-bill__row { display: flex; justify-content: space-between; gap: 1rem; padding: 0.5rem 0; font-variant-numeric: tabular-nums; }
+.pl-bill__row--total { margin-top: 0.5rem; padding-top: 0.875rem; border-top: 1px solid var(--hub-border-strong); font-weight: 700; font-size: 1.125rem; }
+.pl-bill__row--total .pl-bill__amt { font-family: var(--font-heading); font-weight: 900; font-size: 1.5rem; }
+.pl-bill__after { margin-top: 0.75rem; font-size: 0.8125rem; color: var(--hub-text-muted); }
+.pl-credit-line--hours .pl-credit-line__icon { background: color-mix(in srgb, var(--hub-blue) 18%, transparent); color: var(--hub-blue); }
+.pl-credit-line--hours { background: color-mix(in srgb, var(--hub-blue) 8%, transparent); border-color: color-mix(in srgb, var(--hub-blue) 30%, transparent); }
+.pl-credit-line + .pl-credit-line { margin-top: 0.5rem; }
+
+/* The booking confirm's bill sits in the confirm modal, under its summary line */
+.pl-equip-bill .pl-bill { margin-top: 0.5rem; }
+.pl-equip-bill .pl-credit-line { margin-top: 0.5rem; flex-wrap: nowrap; }
+.pl-equip-bill .pl-credit-line__text { flex-basis: auto; }
+.pl-equip-bill .pl-bill__after { margin-bottom: 1rem; }
