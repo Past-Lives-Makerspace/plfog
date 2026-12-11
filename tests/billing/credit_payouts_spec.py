@@ -10,7 +10,6 @@ import threading
 import time
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
-from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
@@ -31,6 +30,7 @@ from billing.models import (
     Payout,
     PayoutAccount,
     PayoutTransfer,
+    ReconciliationSnapshot,
     ShareReversal,
     StripeFeeRecord,
 )
@@ -729,7 +729,7 @@ def describe_taking_back_a_credit_paid_share():
         assert [(c.kwargs["transfer_id"], c.kwargs["amount_cents"]) for c in reverse.call_args_list] == [("tr_2", 2800)]
 
     def it_takes_from_the_other_part_what_the_returned_part_cannot_give():
-        refund = SimpleNamespace(card_cents=0, credit_cents=1000)
+        refund = PaymentRefund(amount_cents=1000, credit_cents=1000)
         card = payouts.ReversiblePart(None, "tr_card", 3000)
         gift = payouts.ReversiblePart(PayoutTransfer(certificate_id=1), "tr_gift", 500)
 
@@ -938,19 +938,17 @@ def describe_the_gift_credit_summary():
     def it_is_frozen_in_a_snapshot_and_read_back():
         _december_gifts()
         result = build_reconciliation(window=DECEMBER)
-        snapshot = SimpleNamespace(
-            results=result.to_snapshot_dict(),
+        snapshot = ReconciliationSnapshot.objects.create(
             period_start=DECEMBER.start,
             period_end=DECEMBER.end,
+            results=result.to_snapshot_dict(),
             grand_total_cents=result.grand_total_cents,
-            taken_at=NOW,
         )
 
-        frozen = result_from_snapshot(snapshot)  # type: ignore[arg-type]
-
-        assert frozen.gift_credit == result.gift_credit
-        older = SimpleNamespace(**{**vars(snapshot), "results": {**snapshot.results, "gift_credit": None}})
-        assert result_from_snapshot(older).gift_credit is None  # type: ignore[arg-type]
+        assert result_from_snapshot(snapshot).gift_credit == result.gift_credit
+        snapshot.results = {**snapshot.results, "gift_credit": None}  # one taken before part 5 carries none
+        snapshot.save(update_fields=["results"])
+        assert result_from_snapshot(snapshot).gift_credit is None
 
     def it_is_never_shown_on_scoped_reports():
         _december_gifts()
