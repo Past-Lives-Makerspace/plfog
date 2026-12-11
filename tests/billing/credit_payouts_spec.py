@@ -519,6 +519,70 @@ def describe_sending_a_credit_paid_share():
         assert certificate.transfer_room_cents() == 1000
 
 
+def describe_a_share_paid_partly_by_hand():
+    """Fix round 1: money staff marked paid by hand never reached Stripe, so no share of it leaves a certificate."""
+
+    def it_owes_the_share_by_hand_and_sends_nothing_from_the_certificate():
+        _turn_on()
+        certificate = _certificate(10000)
+        reg = _class_paid(_payee(), price=10000, credit=[(certificate, 2000)], pi="")
+        Registration.objects.filter(pk=reg.pk).update(hand_paid_cents=8000)
+
+        with _Stripe() as fake:
+            payouts.run_payouts(NOW)
+
+        payout = Payout.objects.get(registration=reg)
+        assert (payout.status, payout.owed_reason) == (
+            Payout.Status.OWED_MANUALLY,
+            Payout.OwedReason.NOT_THROUGH_STRIPE,
+        )
+        assert fake.transfers == []
+        assert certificate.transfer_room_cents() == 10000
+
+
+def describe_credit_a_refund_gave_back_spent_again():
+    """Fix round 1: a refund gives credit back and reverses its share, so that credit can pay a share again."""
+
+    def it_counts_reversed_parts_as_room_and_sends_from_the_balance_when_the_charge_is_used_up():
+        _turn_on()
+        certificate = _certificate(4000)
+        first = Payout.objects.create(
+            registration=_class_paid(_payee(), price=4000, credit=[(certificate, 4000)]),
+            payee=MemberFactory(),
+            amount_cents=2800,
+            reversed_cents=2800,
+            due_at=NOW - timedelta(days=5),
+            status=Payout.Status.TAKEN_BACK,
+        )
+        PayoutTransfer.objects.create(
+            payout=first, certificate=certificate, amount_cents=2800, reversed_cents=2800, stripe_transfer_id="tr_old"
+        )
+        reg = _class_paid(_payee(), price=4000, credit=[(certificate, 4000)])
+
+        with _Stripe() as fake:
+            payouts.run_payouts(NOW)
+
+        payout = Payout.objects.get(registration=reg)
+        assert payout.status == Payout.Status.SENT
+        assert [(t["amount_cents"], t["source_transaction"]) for t in fake.transfers] == [(2800, None)]
+        assert PayoutTransfer.objects.get(payout=payout).from_charge is False
+        assert (certificate.transfer_room_cents(), certificate.charge_room_cents()) == (1200, 1200)
+
+    def it_sends_without_a_source_charge_when_asked_to():
+        from unittest.mock import MagicMock
+
+        from billing import stripe_utils
+
+        with patch("billing.stripe_utils._get_stripe_client") as client:
+            client.return_value.v1.transfers.create.return_value = MagicMock(id="tr_bal")
+            transfer_id = stripe_utils.create_transfer(
+                amount_cents=2800, destination="acct_1", source_transaction=None, idempotency_key="k", metadata={}
+            )
+
+        assert transfer_id == "tr_bal"
+        assert "source_transaction" not in client.return_value.v1.transfers.create.call_args.kwargs["params"]
+
+
 def describe_two_shares_sent_from_one_certificate_at_once():
     @pytest.mark.postgres_only
     @pytest.mark.django_db(transaction=True)
@@ -642,6 +706,37 @@ def describe_taking_back_a_credit_paid_share():
         refund.refresh_from_db()
         assert (refund.share_reversed_cents, refund.stripe_transfer_reversal_id) == (5950, "trr_1")
 
+    def it_reverses_the_credit_part_when_the_refund_gave_back_only_credit():
+        _turn_on()
+        certificate = _certificate()
+        reg = _class_paid(_payee(), credit=[(certificate, 4000)])
+        with _Stripe():
+            payouts.run_payouts(NOW)
+        refund = PaymentRefundFactory(
+            registration=reg,
+            amount_cents=4000,
+            credit_cents=4000,
+            status=PaymentRefund.Status.SUCCEEDED,
+            share_decision=PaymentRefund.ShareDecision.TAKE_BACK,
+        )
+
+        with (
+            patch("billing.stripe_utils.find_transfer_reversal", return_value=None),
+            patch("billing.stripe_utils.reverse_transfer", return_value="trr_gift") as reverse,
+        ):
+            payouts.take_back(refund.pk, NOW)
+
+        assert [(c.kwargs["transfer_id"], c.kwargs["amount_cents"]) for c in reverse.call_args_list] == [("tr_2", 2800)]
+
+    def it_takes_from_the_other_part_what_the_returned_part_cannot_give():
+        refund = SimpleNamespace(card_cents=0, credit_cents=1000)
+        card = payouts.ReversiblePart(None, "tr_card", 3000)
+        gift = payouts.ReversiblePart(PayoutTransfer(certificate_id=1), "tr_gift", 500)
+
+        plan = payouts._reversal_plan(refund, [card, gift], 1200)
+
+        assert [(part.stripe_transfer_id, cents) for part, cents in plan] == [("tr_card", 700), ("tr_gift", 500)]
+
     def it_reverses_only_the_part_left_after_a_try_stripe_did_not_answer():
         _turn_on()
         certificate = _certificate()
@@ -715,6 +810,23 @@ def describe_a_reconciliation_line_paid_with_credit():
         _recorded_fee("pi_card", 161)
 
         assert _line(build_reconciliation(window=DECEMBER), reg).stripe_fee_cents == 161
+
+    def it_counts_a_part_paid_by_hand_apart_from_the_card_with_no_fee_on_it():
+        reg = _class_paid(MemberFactory(), price=8500, credit=[(_certificate(), 4000)])
+        Registration.objects.filter(pk=reg.pk).update(hand_paid_cents=1500)
+        hand_only = _class_paid(MemberFactory(), price=3000, credit=[(_certificate(), 1000)], pi="")
+        Registration.objects.filter(pk=hand_only.pk).update(hand_paid_cents=2000)
+
+        result = build_reconciliation(window=DECEMBER)
+        line, other = _line(result, reg), _line(result, hand_only)
+
+        assert (line.card_cents, line.credit_cents, line.hand_cents) == (3000, 4000, 1500)
+        assert line.paid_parts == [(3000, "card"), (4000, "credit"), (1500, "by hand")]
+        assert (other.card_cents, other.stripe_fee_cents, other.paid_parts) == (
+            0,
+            0,
+            [(1000, "credit"), (2000, "by hand")],
+        )
 
     def it_reads_no_fee_on_a_line_paid_all_in_credit():
         reg = _class_paid(MemberFactory(), price=3500, credit=[(_certificate(), 3500)])
@@ -911,9 +1023,10 @@ def describe_the_reconciliation_pages():
             "85.00",
             "45.00",
             "40.00",
+            "0.00",
             "1.61",
         ] in rows
-        assert ["Paid with credit (1)", "", "", "85.00", "45.00", "40.00", "1.61"] in rows
+        assert ["Paid with credit (1)", "", "", "85.00", "45.00", "40.00", "0.00", "1.61"] in rows
         assert ["Gift credit", "Spent on payments", "1", "-40.00"] in rows
         assert ["Gift credit", "Outstanding on 2026-12-31", "", "130.00"] in rows
         assert ["Gift credit", "Stripe fee on certificates sold", "", ""] in rows

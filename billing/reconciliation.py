@@ -192,11 +192,24 @@ class TransactionLine:
     # The part of ``gross_cents`` gift credit paid (#1490 part 5); the card paid the rest. The line
     # counts at full gross either way, and Stripe's fee is the card part's alone.
     credit_cents: int = 0
+    # The part staff marked paid by hand (cash, a cheque): money Stripe never saw, so no fee on it.
+    hand_cents: int = 0
 
     @property
     def card_cents(self) -> int:
-        """The part of the gross the card paid (#1490 part 5)."""
-        return self.gross_cents - self.credit_cents
+        """The part of the gross Stripe charged the card (#1490 part 5): not the credit, not what was paid by hand."""
+        return self.gross_cents - self.credit_cents - self.hand_cents
+
+    @property
+    def paid_parts(self) -> list[tuple[int, str]]:
+        """How a line paid with credit or by hand was paid, as (cents, "card" | "credit" | "by hand"); empty otherwise.
+
+        The template names them under the gross: "$45.00 card · $40.00 credit", or "all credit".
+        """
+        if not (self.credit_cents or self.hand_cents):
+            return []
+        parts = [(self.card_cents, "card"), (self.credit_cents, "credit"), (self.hand_cents, "by hand")]
+        return [(cents, word) for cents, word in parts if cents]
 
     @property
     def payout(self) -> LinePayout | None:
@@ -288,6 +301,11 @@ class ReconciliationResult:
     def credit_lines(self) -> list[TransactionLine]:
         """The lines gift credit paid some of, for the CSV and print page's Paid with Credit table (#1490 part 5)."""
         return [line for line in self.lines if line.credit_cents]
+
+    @property
+    def credit_lines_paid_by_hand(self) -> bool:
+        """True when a line in ``credit_lines`` was also paid partly by hand: the print page then shows a By Hand column."""
+        return any(line.hand_cents for line in self.credit_lines)
 
     @property
     def pre_cms_lines(self) -> list[TransactionLine]:
@@ -621,7 +639,7 @@ def _class_line(
         adjustment=adjustments.get(("class", reg.pk)),
         stripe_payment_intent_id=reg.stripe_payment_id,
     )
-    line = replace(line, credit_cents=reg.credit_cents)
+    line = replace(line, credit_cents=reg.credit_cents, hand_cents=reg.hand_paid_cents)
     return replace(line, pre_cms=True) if pre_cms else line
 
 
@@ -1327,8 +1345,9 @@ def attach_stripe_fees(lines: list[TransactionLine]) -> list[TransactionLine]:
 
     A line with no PaymentIntent, no record or an unread record keeps None (unknown). Lines
     that share one PaymentIntent split its fee and net by their gross, so no fee is counted twice.
-    A line gift credit paid in full (#1490 part 5) has no card charge, so its fee is a known $0.00;
-    one paid partly with credit takes the card charge's fee, which is the card part's alone.
+    A line with no card part (#1490 part 5: paid all with credit, by hand, or both) has no card
+    charge, so its fee is a known $0.00; one paid partly with credit or by hand takes the card
+    charge's fee, which is the card part's alone.
     """
     from billing.models import StripeFeeRecord
 
@@ -1339,7 +1358,7 @@ def attach_stripe_fees(lines: list[TransactionLine]) -> list[TransactionLine]:
     records = StripeFeeRecord.objects.by_payment_intent(list(indexes_by_pi))
     attached = [
         replace(line, stripe_fee_cents=0, stripe_net_cents=0)
-        if line.credit_cents and not line.card_cents and not line.stripe_payment_intent_id
+        if line.paid_parts and not line.card_cents and not line.stripe_payment_intent_id
         else line
         for line in lines
     ]
@@ -1973,7 +1992,7 @@ def _csv_lines(result: ReconciliationResult, writer: Any) -> Iterator[str]:
 
 
 CREDIT_LINE_LABEL = "Paid with credit"
-CREDIT_LINE_HEADERS = ["Date", "Payer", "Item", "Gross", "Card", "Credit", "Stripe fee"]
+CREDIT_LINE_HEADERS = ["Date", "Payer", "Item", "Gross", "Card", "Credit", "By hand", "Stripe fee"]
 GIFT_CREDIT_LABEL = "Gift credit"
 
 
@@ -2000,6 +2019,7 @@ def _credit_line_rows(result: ReconciliationResult, writer: Any) -> Iterator[str
                 _cents(line.gross_cents),
                 _cents(line.card_cents),
                 _cents(line.credit_cents),
+                _cents(line.hand_cents),
                 _fee(line.stripe_fee_cents),
             ]
         )
@@ -2012,6 +2032,7 @@ def _credit_line_rows(result: ReconciliationResult, writer: Any) -> Iterator[str
             _cents(sum(line.gross_cents for line in lines)),
             _cents(sum(line.card_cents for line in lines)),
             _cents(sum(line.credit_cents for line in lines)),
+            _cents(sum(line.hand_cents for line in lines)),
             "" if None in fees else _cents(sum(cast("list[int]", fees))),
         ]
     )

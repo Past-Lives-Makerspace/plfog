@@ -17,7 +17,7 @@ import logging
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, Any, ClassVar, TypeVar
+from typing import TYPE_CHECKING, Any, ClassVar, TypeVar, cast
 
 import stripe
 from django.core.exceptions import ImproperlyConfigured
@@ -755,25 +755,27 @@ def charge_for_payment_intent(*, payment_intent_id: str) -> str:
 
 
 def create_transfer(
-    *, amount_cents: int, destination: str, source_transaction: str, idempotency_key: str, metadata: dict[str, str]
+    *,
+    amount_cents: int,
+    destination: str,
+    source_transaction: str | None,
+    idempotency_key: str,
+    metadata: dict[str, str],
 ) -> str:
     """Transfer ``amount_cents`` to a connected account, tied to the charge that paid for it.
 
     ``source_transaction`` lets the transfer succeed while the charge is still settling; once
-    the charge has settled it draws on the available balance (#662 plan, Risk). Returns the
-    ``tr_...`` id. Stripe errors propagate to ``Payout.send``.
+    the charge has settled it draws on the available balance (#662 plan, Risk). None sends from
+    the platform's available balance with no charge named (#1490 part 5: a certificate's charge
+    whose room earlier, since reversed, transfers used up). Returns the ``tr_...`` id. Stripe
+    errors propagate to ``Payout.send``.
     """
     client = _get_stripe_client()
-    transfer = client.v1.transfers.create(
-        params={
-            "amount": amount_cents,
-            "currency": "usd",
-            "destination": destination,
-            "source_transaction": source_transaction,
-            "metadata": metadata,
-        },
-        options={"idempotency_key": idempotency_key},
-    )
+    params: dict[str, Any] = {"amount": amount_cents, "currency": "usd", "destination": destination}
+    if source_transaction is not None:
+        params["source_transaction"] = source_transaction
+    params["metadata"] = metadata
+    transfer = client.v1.transfers.create(params=cast("Any", params), options={"idempotency_key": idempotency_key})
     return transfer.id
 
 

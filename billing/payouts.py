@@ -223,6 +223,8 @@ class Earning:
         A class signup paid partly or wholly with credit (#1490 part 5) went through Stripe when its
         card part did (or it has none) and every credit part names the gift certificate whose Stripe
         charge it came from; credit with no certificate behind it leaves the whole share owed by hand.
+        So does a part paid by hand: that money never reached Stripe, and one share has one state, so
+        none of it is sent from a certificate's charge.
         """
         if self.kind == "class":
             from billing.credit_spend import paid_parts
@@ -230,7 +232,7 @@ class Earning:
             paid = paid_parts(self.source)
             if paid.has_credit:
                 card_ok = paid.card_cents == 0 or self.source.stripe_payment_id.startswith("pi_")
-                return card_ok and not paid.credit_without_certificate
+                return card_ok and not paid.credit_without_certificate and not paid.hand_cents
         return self.source.stripe_payment_id.startswith("pi_")
 
     @property
@@ -1667,12 +1669,13 @@ def take_back(refund_pk: int, now: datetime | None = None) -> None:
             if payout.status not in _SENT_STATUSES or payout.amount_cents <= payout.reversed_cents:
                 continue
             left = _refunded_portion(refund, payout, already.get(payout.pk, 0))
-            # A share sent in parts (#1490 part 5) is taken back card part first, then each credit part.
-            for part in payout.reversible_parts():
-                transfer_pk = None if part.transfer is None else part.transfer.pk
-                take = min(left, part.room_cents)
-                if take <= 0 or (payout.pk, transfer_pk) in done:
-                    continue
+            # A share sent in parts (#1490 part 5) is taken back from the parts the refund returned.
+            parts = [
+                part
+                for part in payout.reversible_parts()
+                if (payout.pk, None if part.transfer is None else part.transfer.pk) not in done
+            ]
+            for part, take in _reversal_plan(refund, parts, left):
                 reversal_id = _reverse_part(refund, payout, part, take, now)
                 if reversal_id is None:
                     return
@@ -1691,10 +1694,37 @@ def take_back(refund_pk: int, now: datetime | None = None) -> None:
                 payout.reversed_cents += take
                 payout.status = Payout.Status.TAKEN_BACK
                 payout.save(update_fields=["reversed_cents", "status"])
-                left -= take
         first = refund.share_reversals.order_by("pk").first()
         refund.stripe_transfer_reversal_id = NOTHING_TO_REVERSE if first is None else first.stripe_transfer_reversal_id
         refund.save(update_fields=["stripe_transfer_reversal_id"])
+
+
+def _reversal_plan(refund: Any, parts: list[ReversiblePart], cents: int) -> list[tuple[ReversiblePart, int]]:
+    """How much to take back from each sent part of a share, so the payee loses the parts the refund returned.
+
+    A refund's card part comes off the card transfer and its credit part off the credit parts
+    (#1490 part 5), split by the refund's own card and credit amounts; what one side has too little
+    left to give passes to the other. A share sent in one transfer takes it all from that one.
+    """
+    from billing.reconciliation import split_by_weight
+
+    plan: dict[int, int] = {}
+    card = [part for part in parts if part.transfer is None]
+    credit = [part for part in parts if part.transfer is not None]
+    card_target, credit_target = split_by_weight(cents, [refund.card_cents, refund.credit_cents])
+    spill = _fill(plan, card, card_target) + _fill(plan, credit, credit_target)
+    _fill(plan, credit, _fill(plan, card, spill))
+    return [(part, plan[id(part)]) for part in parts if id(part) in plan]
+
+
+def _fill(plan: dict[int, int], parts: list[ReversiblePart], cents: int) -> int:
+    """Plan up to ``cents`` off ``parts`` in order, each up to what it has left; returns what none could take."""
+    for part in parts:
+        take = min(cents, part.room_cents - plan.get(id(part), 0))
+        if take > 0:
+            plan[id(part)] = plan.get(id(part), 0) + take
+            cents -= take
+    return cents
 
 
 def _reverse_part(refund: Any, payout: Payout, part: ReversiblePart, cents: int, now: datetime) -> str | None:

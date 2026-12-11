@@ -2815,7 +2815,8 @@ class Payout(models.Model):
                     if replay
                     else None
                 )
-                self._record_part(part, found or self._transfer_part(part, destination))
+                transfer_id, from_charge = (found, True) if found else self._transfer_part(part, destination)
+                self._record_part(part, transfer_id, from_charge=from_charge)
         except _stripe_unanswered() as exc:
             self.status = self.Status.PENDING
             self.failure_reason = getattr(exc, "user_message", None) or str(exc)
@@ -2826,11 +2827,17 @@ class Payout(models.Model):
             return
         self.mark_sent(self.stripe_transfer_id)
 
-    def _transfer_part(self, part: TransferPart, destination: str) -> str:
-        """Send one part from its charge and return the transfer id. Stripe errors propagate.
+    def _transfer_part(self, part: TransferPart, destination: str) -> tuple[str, bool]:
+        """Send one part and return its transfer id and whether it named its charge. Stripe errors propagate.
+
+        The card part, and a credit part its certificate's charge still has room for, go with that
+        charge as ``source_transaction``. A credit part whose charge is used up by earlier transfers
+        that refunds since reversed goes from the platform balance instead, so a share is never
+        stranded: Stripe's cap on a charge counts reversed transfers (inference from its docs).
 
         Raises:
-            CertificateOverdrawnError: If the part would take its certificate's transfers past what it was paid.
+            CertificateOverdrawnError: If the part would take its certificate's shares, less what refunds took
+                back, past what it was paid.
         """
         from billing import stripe_utils
 
@@ -2838,6 +2845,7 @@ class Payout(models.Model):
             payment_intent_id = self.source.stripe_payment_id
             key = f"payout-{self.pk}-a{self.attempt}"
             metadata = {"payout_pk": str(self.pk)}
+            from_charge = True
         else:
             certificate = GiftCertificate.objects.select_for_update().get(pk=part.certificate_id)
             if part.cents > certificate.transfer_room_cents():
@@ -2848,23 +2856,32 @@ class Payout(models.Model):
             payment_intent_id = certificate.stripe_payment_id
             key = f"payout-{self.pk}-g{certificate.pk}-a{self.attempt}"
             metadata = {"payout_pk": str(self.pk), "certificate_pk": str(certificate.pk)}
-        charge_id = stripe_utils.charge_for_payment_intent(payment_intent_id=payment_intent_id)
-        return stripe_utils.create_transfer(
+            from_charge = part.cents <= certificate.charge_room_cents()
+        charge_id = stripe_utils.charge_for_payment_intent(payment_intent_id=payment_intent_id) if from_charge else None
+        transfer_id = stripe_utils.create_transfer(
             amount_cents=part.cents,
             destination=destination,
             source_transaction=charge_id,
             idempotency_key=key,
             metadata=metadata,
         )
+        return transfer_id, from_charge
 
-    def _record_part(self, part: TransferPart, transfer_id: str) -> None:
-        """Keep a part Stripe accepted: the card part on this row, a credit part as its own ``PayoutTransfer``."""
+    def _record_part(self, part: TransferPart, transfer_id: str, *, from_charge: bool = True) -> None:
+        """Keep a part Stripe accepted: the card part on this row, a credit part as its own ``PayoutTransfer``.
+
+        A part found by lookup counts as sent from its charge, so the charge's room is never overstated.
+        """
         if part.certificate_id is None:
             self.stripe_transfer_id = transfer_id
             self.save(update_fields=["stripe_transfer_id"])
             return
         PayoutTransfer.objects.create(
-            payout=self, certificate_id=part.certificate_id, amount_cents=part.cents, stripe_transfer_id=transfer_id
+            payout=self,
+            certificate_id=part.certificate_id,
+            amount_cents=part.cents,
+            stripe_transfer_id=transfer_id,
+            from_charge=from_charge,
         )
 
     def _find_landed(self) -> bool:
@@ -3111,8 +3128,9 @@ class PayoutTransfer(models.Model):
     from the class's own charge (``Payout.stripe_transfer_id``, as for any card payment) and each
     certificate's part from that certificate's charge, so a transfer never passes the charge it
     draws on. A row is written only once Stripe accepted its transfer, so the rows are the parts
-    that landed; ``Payout.send`` sends the rest. A certificate's rows never sum past its amount
-    (``GiftCertificate.transfer_room_cents``, checked under the certificate's row lock).
+    that landed; ``Payout.send`` sends the rest. A certificate's rows, less what refunds took back,
+    never sum past its amount (``GiftCertificate.transfer_room_cents``, checked under the
+    certificate's row lock), so credit a refund gave back can pay a share again.
     """
 
     payout = models.ForeignKey(
@@ -3131,6 +3149,14 @@ class PayoutTransfer(models.Model):
     stripe_transfer_id = models.CharField(max_length=64, help_text="The Stripe transfer (tr_...) that sent it.")
     reversed_cents = models.PositiveIntegerField(
         default=0, help_text="How much of this part refunds took back from the payee (transfer reversals)."
+    )
+    from_charge = models.BooleanField(
+        default=True,
+        help_text=(
+            "True when sent with the certificate's charge as its source_transaction. False when the charge had "
+            "no room left (Stripe caps a charge's transfers at its amount, reversals or not) and the part was "
+            "sent from the platform balance, which the certificate's money reached long before."
+        ),
     )
     created_at = models.DateTimeField(auto_now_add=True, help_text="When Stripe accepted the transfer.")
 
@@ -4085,13 +4111,25 @@ class GiftCertificate(models.Model):
         return self.recipient_name.split()[0] if self.recipient_name.split() else self.recipient_name
 
     def transfer_room_cents(self) -> int:
-        """What payee shares may still be sent from this certificate's charge (#1490 part 5), in cents.
+        """What payee shares may still be paid from this certificate's money (#1490 part 5), in cents.
 
-        Its amount less every credit part already sent from it, reversed or not, so the transfers
-        drawing on one charge never pass it. Read under the certificate's row lock before a send.
+        Its amount less every credit part sent from it, less what refunds took back from those
+        parts: a refund gives the credit back to the certificate and reverses the share, so the
+        credit can pay a share again. Read under the certificate's row lock before a send.
         """
-        sent = self.payout_transfers.aggregate(total=Coalesce(Sum("amount_cents"), 0))["total"]
-        return self.amount_cents - int(sent)
+        totals = self.payout_transfers.aggregate(
+            sent=Coalesce(Sum("amount_cents"), 0), reversed=Coalesce(Sum("reversed_cents"), 0)
+        )
+        return self.amount_cents - int(totals["sent"]) + int(totals["reversed"])
+
+    def charge_room_cents(self) -> int:
+        """What Stripe still lets transfers name this certificate's charge as ``source_transaction`` for.
+
+        Stripe caps the sum of a charge's transfers at the charge's amount and its docs never say a
+        reversal frees any of it (inference), so every part sent from the charge counts, reversed or not.
+        """
+        sent = self.payout_transfers.filter(from_charge=True).aggregate(total=Coalesce(Sum("amount_cents"), 0))
+        return self.amount_cents - int(sent["total"])
 
     @property
     def is_issued(self) -> bool:

@@ -338,14 +338,16 @@ def _member_spend_lines(registration: Registration, member_id: int, cents: int) 
 
 @dataclass(frozen=True)
 class PaidParts:
-    """How a class signup's money still stands (#1490 part 5): the card's part and each certificate's.
+    """How a class signup's money still stands (#1490 part 5): the card's part, each certificate's, and by hand.
 
     ``credit_cents_by_certificate`` maps a certificate pk, or None for credit with no certificate
-    behind it, to the credit it paid that no refund has given back.
+    behind it, to the credit it paid that no refund has given back. ``hand_cents`` is what staff
+    marked paid by hand: money outside Stripe, so no share of it is sent from any charge.
     """
 
     card_cents: int
     credit_cents_by_certificate: dict[int | None, int]
+    hand_cents: int = 0
 
     @property
     def has_credit(self) -> bool:
@@ -376,6 +378,7 @@ def paid_parts(registration: Registration) -> PaidParts:
     return PaidParts(
         card_cents=max(0, charged - returned),
         credit_cents_by_certificate={key: cents for key, cents in credit.items() if cents > 0},
+        hand_cents=registration.hand_paid_cents,
     )
 
 

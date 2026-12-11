@@ -91,10 +91,10 @@
   <div class="group group--gift" data-recon-credit-lines>
     <h2>Paid with Credit (in the total above)</h2>
     <table>
-      <thead><tr><th>Date</th><th>Payer</th><th>Item</th><th class="r">Gross</th><th class="r">Card</th><th class="r">Credit</th><th class="r">Stripe Fee</th></tr></thead>
+      <thead><tr><th>Date</th><th>Payer</th><th>Item</th><th class="r">Gross</th><th class="r">Card</th><th class="r">Credit</th>{% if reconciliation.credit_lines_paid_by_hand %}<th class="r">By Hand</th>{% endif %}<th class="r">Stripe Fee</th></tr></thead>
       <tbody>
         {% for line in reconciliation.credit_lines %}
-        <tr><td>{{ line.date|date:"M j" }}</td><td>{{ line.payer_name }}</td><td>{{ line.item }}</td><td class="r">{{ line.gross_cents|cents_as_dollars }}</td><td class="r">{{ line.card_cents|cents_as_dollars }}</td><td class="r">{{ line.credit_cents|cents_as_dollars }}</td><td class="r">{% if line.stripe_fee_cents is None %}<span class="muted">Not read yet</span>{% else %}{{ line.stripe_fee_cents|cents_as_dollars }}{% endif %}</td></tr>
+        <tr><td>{{ line.date|date:"M j" }}</td><td>{{ line.payer_name }}</td><td>{{ line.item }}</td><td class="r">{{ line.gross_cents|cents_as_dollars }}</td><td class="r">{{ line.card_cents|cents_as_dollars }}</td><td class="r">{{ line.credit_cents|cents_as_dollars }}</td>{% if reconciliation.credit_lines_paid_by_hand %}<td class="r">{{ line.hand_cents|cents_as_dollars }}</td>{% endif %}<td class="r">{% if line.stripe_fee_cents is None %}<span class="muted">Not read yet</span>{% else %}{{ line.stripe_fee_cents|cents_as_dollars }}{% endif %}</td></tr>
         {% endfor %}
       </tbody>
     </table>
