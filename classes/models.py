@@ -484,6 +484,22 @@ class ClassRecord(models.Model):
         """Whether search engines should index this class's page: Scheduled or Between runs (#1260)."""
         return self.state in (self.State.SCHEDULED, self.State.BETWEEN_RUNS) and not self.no_longer_offered
 
+    @classmethod
+    def with_date_to_book(cls) -> "models.QuerySet[ClassRecord]":
+        """Classes with a run open to book (#1615): the one rule for whether search should see a class page now.
+
+        A run is ``bookable()``: published, not private, not a hidden demo, with its first session
+        to come or its flexible window open. Seats are never read, so a full class with a date to
+        come stays. The sitemap filters on this, and :attr:`has_date_to_book` asks it about one class,
+        so the sitemap and the page's robots tag never disagree.
+        """
+        return cls.objects.filter(Exists(ClassOffering.objects.bookable().filter(class_record=OuterRef("pk"))))
+
+    @property
+    def has_date_to_book(self) -> bool:
+        """Whether this class has a run open to book (:meth:`with_date_to_book`); one query."""
+        return type(self).with_date_to_book().filter(pk=self.pk).exists()
+
     def course_json_ld(
         self, page_run: "ClassOffering", dates: "Sequence[ClassOffering]", *, register_links: bool
     ) -> dict[str, Any]:

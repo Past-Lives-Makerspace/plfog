@@ -641,13 +641,13 @@ def _render_class_page(request: HttpRequest, offering: ClassOffering, *, times_t
     if len(open_runs) > 1:
         context["several_dates"] = True
         context["next_run"] = open_runs[0]
-    # Search reads the class (#1260): indexed while Scheduled or Between runs, at the class's
-    # address, as one Course with a CourseInstance for each open date.
+    # Search reads the class (#1260): indexed while it has a date to book (#1615, the sitemap's rule),
+    # at the class's address, as one Course with a CourseInstance for each open date.
     record = offering.class_record
     context.update(
         {
             "class_state": record.state,
-            "class_indexable": record.is_indexable,
+            "class_indexable": record.is_indexable and record.has_date_to_book,
             "canonical_path": reverse("classes:public_class_detail", kwargs={"slug": record.slug}),
             "class_json_ld": record.course_json_ld(
                 offering, open_runs, register_links=context["site_config"].class_registration_enabled

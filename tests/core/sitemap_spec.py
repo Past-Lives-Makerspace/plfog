@@ -8,7 +8,13 @@ import pytest
 from django.test import Client
 from django.utils import timezone
 
-from classes.factories import CategoryFactory, ClassOfferingFactory, ClassSessionFactory, InstructorFactory
+from classes.factories import (
+    CategoryFactory,
+    ClassOfferingFactory,
+    ClassSessionFactory,
+    InstructorFactory,
+    RegistrationFactory,
+)
 from classes.models import ClassOffering
 from core.models import SiteConfiguration
 from tests.membership.factories import CommunityEventFactory, GuildFactory, WikiArticleFactory
@@ -112,10 +118,59 @@ def describe_the_classes_host():
 
         assert "/classes/demo-forge/" not in _sitemap(client, CLASSES)
 
-    def it_lists_a_class_between_runs(client: Client):
-        _class("lately", days=-30)
+    def it_leaves_out_a_class_between_runs_whose_last_date_was_yesterday(client: Client):
+        # Nothing on its page to book, so search should not send anyone there (#1615).
+        _class("lately", days=-1)
+
+        assert "/classes/lately/" not in _sitemap(client, CLASSES)
+
+    def it_lists_a_class_with_a_past_run_and_one_to_come(client: Client):
+        first = _class("lately", days=-30)
+        _class("lately-again", days=20, title="Lately", category=first.category)
 
         assert f"<loc>https://{CLASSES}/classes/lately/</loc>" in _sitemap(client, CLASSES)
+
+    def it_lists_a_class_again_once_a_run_with_a_date_to_come_is_published(client: Client):
+        first = _class("lately", days=-1)
+        draft = _class(
+            "lately-again", days=20, title="Lately", category=first.category, status=ClassOffering.Status.DRAFT
+        )
+        assert "/classes/lately/" not in _sitemap(client, CLASSES)
+
+        draft.status = ClassOffering.Status.PUBLISHED
+        draft.save()
+
+        assert f"<loc>https://{CLASSES}/classes/lately/</loc>" in _sitemap(client, CLASSES)
+
+    def it_keeps_a_full_class_with_a_date_to_come(client: Client):
+        # People search for a full class too: its page offers the waitlist and the next date.
+        offering = _class("packed", days=5, capacity=1)
+        RegistrationFactory(class_offering=offering)
+
+        assert f"<loc>https://{CLASSES}/classes/packed/</loc>" in _sitemap(client, CLASSES)
+
+    def it_lists_a_flexible_class_while_its_window_is_open_and_not_after(client: Client):
+        today = timezone.localdate()
+        for slug, ends_on in (("flex-today", today), ("flex-ended", today - timedelta(days=1))):
+            ClassOfferingFactory(
+                title=slug.replace("-", " ").title(),
+                slug=slug,
+                status=ClassOffering.Status.PUBLISHED,
+                scheduling_model=ClassOffering.SchedulingModel.FLEXIBLE,
+                flexible_starts_on=today - timedelta(days=30),
+                flexible_ends_on=ends_on,
+            )
+
+        body = _sitemap(client, CLASSES)
+
+        assert f"<loc>https://{CLASSES}/classes/flex-today/</loc>" in body
+        assert "/classes/flex-ended/" not in body
+
+    def it_leaves_out_a_class_whose_only_date_to_come_is_private(client: Client):
+        first = _class("lately", days=-1)
+        _class("lately-private", days=20, title="Lately", category=first.category, is_private=True)
+
+        assert "/classes/lately/" not in _sitemap(client, CLASSES)
 
     def it_leaves_out_retired_no_longer_offered_draft_private_and_cancelled_classes(client: Client):
         _class("long-gone", days=-400)
