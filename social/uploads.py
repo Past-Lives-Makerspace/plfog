@@ -251,6 +251,20 @@ def instagram_jpeg(body: bytes, content_type: str) -> bytes | None:
     return out.getvalue()
 
 
+def store(asset: Asset, body: bytes) -> None:
+    """Put a file the portal fetched itself at the asset's key and mark it uploaded.
+
+    For a post made outside the portal (#1605): its files come from Instagram, not a browser, so there
+    is no signed upload to confirm; the bucket's own answer to the put is the proof it arrived.
+
+    Raises:
+        SocialStorageNotConfigured: The private bucket or an R2 key is blank.
+    """
+    client().put_object(Bucket=bucket_name(), Key=asset.key, Body=body, ContentType=asset.content_type)
+    asset.uploaded_at = timezone.now()
+    asset.save(update_fields=["uploaded_at"])
+
+
 def publish_url(asset: Asset) -> str:
     """A signed link Meta fetches the file from to publish it, valid for an hour.
 
