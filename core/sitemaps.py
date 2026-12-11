@@ -3,7 +3,7 @@
 Each surface lists only its own indexable pages, on the host the request came in on, so the
 classes, tours, guilds and members hosts each hand a search engine their own map:
 
-- classes: the catalog, every Class Type page and each class Scheduled or Between runs (#1260);
+- classes: the catalog, every Class Type page and each class with a date to book (#1260, #1615);
   instructor pages are noindex and left out (#1614);
 - tours: the booking page at the root;
 - guilds: the directory and every guild it lists;
@@ -68,23 +68,24 @@ class ClassTypeSitemap(HostSitemap):
 
 
 class ClassSitemap(HostSitemap):
-    """Every class page search should know: each class Scheduled or Between runs (#1260).
+    """Every class page search should know: each class with a date to book (#1260, #1615).
 
     One entry per class at its permanent address. A Retired class, one marked No longer offered
-    and one with no run anyone may see now (a hidden demo) are left out. ``lastmod`` is its most
+    and one with no run open to book now (every date past, or a hidden demo) are left out; it
+    comes back on its own once a run with a date to come is published. ``lastmod`` is its most
     recently edited public run's.
     """
 
     def items(self) -> QuerySet[ClassRecord]:
-        from django.db.models import Exists, Max, OuterRef, Q
+        from django.db.models import Max, Q
 
         from classes.models import ClassOffering, ClassRecord
 
-        records = ClassRecord.objects.filter(
+        # A date to book now (#1615) is the rule the page's robots tag reads; it also follows the
+        # demo switch, which the stored state does not.
+        records = ClassRecord.with_date_to_book().filter(
             state__in=[ClassRecord.State.SCHEDULED, ClassRecord.State.BETWEEN_RUNS], no_longer_offered=False
         )
-        # A class needs a run anyone may see now: the stored state does not follow the demo switch.
-        records = records.filter(Exists(ClassOffering.objects.on_class_pages().filter(class_record=OuterRef("pk"))))
         # Only a public run's edit dates the page; a draft or private run is not on it.
         shown = Q(
             runs__status__in=[ClassOffering.Status.PUBLISHED, ClassOffering.Status.ARCHIVED], runs__is_private=False

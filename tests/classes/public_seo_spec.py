@@ -156,21 +156,6 @@ def describe_an_upcoming_class():
         assert f'property="og:url" content="{BASE}/classes/forge-basics/"' in html
         assert 'property="og:image" content="https://' in html
 
-
-def describe_a_class_between_runs():
-    def it_stays_indexed_says_not_currently_scheduled_and_lists_no_date(client: Client):
-        _class("open-forge-sundays", days=-30, title="Open Forge Sundays")
-
-        html = _get(client, "/classes/open-forge-sundays/")
-
-        assert NOINDEX not in html
-        assert _canonicals(html) == [f"{BASE}/classes/open-forge-sundays/"]
-        assert "Not currently scheduled" in html
-        course = _json_ld(html)
-        assert course["@type"] == "Course"
-        assert "hasCourseInstance" not in course
-        assert course["offers"]["category"] == "Paid"
-
     def it_calls_a_free_class_free_and_counts_minutes_in_its_workload(client: Client):
         offering = _class("open-shop", days=5, title="Open Shop", price_cents=0)
         session = offering.sessions.get()
@@ -180,6 +165,53 @@ def describe_a_class_between_runs():
 
         assert course["offers"]["category"] == "Free"
         assert course["hasCourseInstance"][0]["courseWorkload"] == "PT1H30M"
+
+
+def describe_a_class_between_runs():
+    def it_is_noindex_with_no_date_to_book_and_otherwise_unchanged(client: Client):
+        # Search should not send anyone to a page with nothing to book (#1615); the page still shows.
+        _class("open-forge-sundays", days=-1, title="Open Forge Sundays")
+
+        html = _get(client, "/classes/open-forge-sundays/")
+
+        assert NOINDEX in html
+        assert "application/ld+json" not in html
+        assert _canonicals(html) == [f"{BASE}/classes/open-forge-sundays/"]
+        assert "Not currently scheduled" in html
+
+    def it_is_indexed_again_once_a_run_with_a_date_to_come_is_published(client: Client):
+        first = _class("open-forge-sundays", days=-1, title="Open Forge Sundays")
+        draft = _class(
+            "open-forge-sundays-next",
+            days=20,
+            title="Open Forge Sundays",
+            category=first.category,
+            status=ClassOffering.Status.DRAFT,
+        )
+        assert NOINDEX in _get(client, "/classes/open-forge-sundays/")
+
+        draft.status = ClassOffering.Status.PUBLISHED
+        draft.save()
+
+        assert NOINDEX not in _get(client, "/classes/open-forge-sundays/")
+
+    def it_describes_the_class_as_a_course_with_no_date():
+        offering = _class("open-forge-sundays", days=-30, title="Open Forge Sundays")
+
+        course = offering.class_record.course_json_ld(offering, [], register_links=True)
+
+        assert course["@type"] == "Course"
+        assert "hasCourseInstance" not in course
+        assert course["offers"]["category"] == "Paid"
+
+
+def describe_a_full_class_with_a_date_to_come():
+    def it_stays_indexed(client: Client):
+        # People search for it to join the waitlist or find the next date (#1615).
+        offering = _class("packed-forge", days=5, title="Packed Forge", capacity=1)
+        RegistrationFactory(class_offering=offering)
+
+        assert NOINDEX not in _get(client, "/classes/packed-forge/")
 
 
 def describe_the_canonical():
@@ -230,6 +262,21 @@ def describe_the_class_title():
         offering = _class("cup", days=5, title="Make a Cup w/ Anjali", instructor=instructor)
 
         assert offering.seo_title == "Make a Cup w/ Anjali"  # the class's title, with no date (#1260)
+
+
+def describe_has_date_to_book():
+    def it_counts_a_public_run_to_come_or_an_open_flexible_window():
+        open_flex = ClassOfferingFactory(
+            status=ClassOffering.Status.PUBLISHED, scheduling_model=ClassOffering.SchedulingModel.FLEXIBLE
+        )
+
+        assert _class("soon", days=5).class_record.has_date_to_book is True
+        assert open_flex.class_record.has_date_to_book is True
+
+    def it_ignores_past_private_and_draft_runs():
+        assert _class("lately", days=-1).class_record.has_date_to_book is False
+        assert _class("by-invite", days=5, is_private=True).class_record.has_date_to_book is False
+        assert _class("half-done", days=5, status=ClassOffering.Status.DRAFT).class_record.has_date_to_book is False
 
 
 def describe_is_indexable():
