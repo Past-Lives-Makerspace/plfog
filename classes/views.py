@@ -746,8 +746,11 @@ def _registration_initial_for_user(user: "AbstractBaseUser | AnonymousUser | Non
 
 
 def _cache_registration_to_profile(request: HttpRequest, registration: Registration) -> None:
-    """Seed the logged-in user's profile from their registration answers (no-op for guests)."""
-    if not request.user.is_authenticated:
+    """Seed the logged-in user's profile from their registration answers (no-op for guests and for a gift).
+
+    A gift's row holds the recipient, not the signed in buyer, so it is nothing to remember about them (#1490 part 6).
+    """
+    if not request.user.is_authenticated or registration.is_gift:
         return
     from core.models import UserProfile
 
@@ -845,6 +848,69 @@ def _confirm_free_registration(request: HttpRequest, registration: Registration)
     return redirect("classes:register_success", **registration.class_offering.register_kwargs)
 
 
+GIFT_CHECKOUT_UNREACHABLE = "We could not reach the payment page just now. Try again in a minute."
+GIFT_CLASS_FULL = "This class just filled up, so it can't be given as a gift. You can still join the waitlist yourself."
+
+
+def _paid_landing(registration: Registration) -> str:
+    """Where a payer lands after Checkout: the thank you page, which carries no link to the signup.
+
+    A gift's buyer never gets the recipient's token in a link (it opens the page that can cancel
+    their seat, #1490 part 6), so a gift lands on the gifted thank you; anyone else keeps ``reg``.
+    """
+    path = reverse("classes:register_success", kwargs=registration.class_offering.register_kwargs)
+    return f"{path}?gift=1" if registration.is_gift else f"{path}?reg={registration.self_serve_token}"
+
+
+def _buys(request: HttpRequest, registration: Registration) -> bool:
+    """Whether this requester is who pays for the signup: this browser made it, or they are its signed in payer.
+
+    :func:`_owns_registration` with the payer in place of the attendee, so a gift's recipient, linked
+    by their email, never counts as the one paying for it (#1490 part 6).
+    """
+    if registration.pk in request.session.get(_SESSION_REGISTRATION_KEY, []):
+        return True
+    member = getattr(request.user, "member", None) if request.user.is_authenticated else None
+    return member is not None and registration.payer_member_id == member.pk
+
+
+def _posted_gift_email(request: HttpRequest) -> str:
+    """The recipient's address a ticked This is a gift posted, or "" when this POST is no gift (#1490 part 6).
+
+    Read before the form exists, because the address decides which signup is already there. The
+    form re-validates it, and drops the box entirely while the Gift certificates switch is off.
+    """
+    from billing.gift_certificates import is_selling
+
+    if request.method != "POST" or not request.POST.get("is_gift") or not is_selling():
+        return ""
+    return (request.POST.get("gift_email") or "").strip()
+
+
+def _refuses_signup(request: HttpRequest, form: RegistrationForm, registration: Registration) -> bool:
+    """Refuse, on the form, a signup for someone this class already holds; False to resume as before (#1490 part 6).
+
+    A gift's buyer gets their own unfinished gift back, like any unfinished signup. Anything else the
+    recipient holds (their own seat, a gift from someone else, a waitlist place) is theirs, so a gift
+    is refused, the decided default. A signup without the gift box that lands on a gift row is refused
+    too, whoever sends it: resuming it would take the buyer to the recipient's page, which can cancel
+    the seat, or show the recipient the buyer's checkout.
+    """
+    unfinished = registration.status == Registration.Status.PENDING
+    if form.gifting:
+        if unfinished and _buys(request, registration):
+            return False
+        first_name = form.cleaned_data["gift_first_name"]
+        field, ending = "gift_email", ", so it can't be given to them."
+    else:
+        if not registration.is_gift:
+            return False
+        first_name = form.cleaned_data["first_name"]
+        field, ending = "email", "."
+    form.add_error(field, f"{first_name} is already signed up for {registration.class_offering.title}{ending}")
+    return True
+
+
 def _already_signed_up_message(registration: Registration) -> str:
     """What to tell someone whose second signup we just turned into their first one."""
     title = registration.class_offering.title
@@ -931,6 +997,11 @@ def _self_serve_redirect(request: HttpRequest, registration: Registration) -> Ht
     That is why this is the landing for signups with nothing to pay right now, and
     never the answer to an unusable Checkout Session.
     """
+    if registration.is_gift:
+        # Only a gift's buyer reaches here (an unfinished gift whose Checkout Stripe would not answer
+        # for); the recipient's page can cancel their seat, so they go back to the form (#1490 part 6).
+        messages.info(request, GIFT_CHECKOUT_UNREACHABLE)
+        return redirect(registration.class_offering.register_path)
     messages.info(request, _already_signed_up_message(registration))
     return redirect("classes:my_registration", token=registration.self_serve_token)
 
@@ -948,8 +1019,13 @@ def _resume_existing_registration(
     A PENDING row is unfinished business and goes to :func:`_resume_pending_checkout`.
     A CONFIRMED or WAITLISTED row has nothing to pay this minute, so it goes to the
     self-serve page with a note.
+
+    A gift is proved by its payer (:func:`_buys`), not its recipient: the signed in buyer gets
+    their unpaid gift's checkout back on any device, and the recipient is emailed nothing before
+    it is paid (#1490 part 6).
     """
-    if not _owns_registration(request, registration):
+    owned = _buys(request, registration) if registration.is_gift else _owns_registration(request, registration)
+    if not owned:
         return _deflect_to_emailed_link(request, registration)
     if registration.status == Registration.Status.PENDING:
         return _resume_pending_checkout(request, registration, form)
@@ -990,10 +1066,7 @@ def _resume_pending_checkout(request: HttpRequest, registration: Registration, f
 
     if session is not None and session["payment_status"] == "paid":
         messages.info(request, "We're finishing up your payment. Your confirmation email is on its way.")
-        return redirect(
-            reverse("classes:register_success", kwargs=registration.class_offering.register_kwargs)
-            + f"?reg={registration.self_serve_token}"
-        )
+        return redirect(_paid_landing(registration))
 
     # The card part, with the credit as this submission plans it; the open page is still honest only when
     # it charges that and the row still holds that credit (#1490 part 4).
@@ -1169,10 +1242,7 @@ def _start_registration_payment(
     # Paid class — kick off Stripe Checkout.
     from billing import stripe_utils
 
-    success_url = (
-        request.build_absolute_uri(reverse("classes:register_success", kwargs=offering.register_kwargs))
-        + f"?reg={registration.self_serve_token}"
-    )
+    success_url = request.build_absolute_uri(_paid_landing(registration))
     cancel_url = (
         request.build_absolute_uri(reverse("classes:register_cancelled", kwargs=offering.register_kwargs))
         + f"?reg={registration.self_serve_token}"
@@ -1194,7 +1264,7 @@ def _start_registration_payment(
         checkout = stripe_utils.create_class_checkout_session(
             amount_cents=spend.card_cents,
             product_name=product_name,
-            customer_email=registration.email,
+            customer_email=registration.payer_email,
             success_url=success_url,
             cancel_url=cancel_url,
             metadata={
@@ -1270,6 +1340,42 @@ def register_old_address(request: HttpRequest, slug: str, route: str) -> HttpRes
     )
 
 
+def _submit_registration(
+    request: HttpRequest, form: RegistrationForm, *, existing: Registration | None, claim: Registration | None
+) -> HttpResponse | None:
+    """Act on a valid signup: convert a claim, start a new signup, or go back to the one already there.
+
+    One signup per person per class. The impatient second click belongs on the page the first
+    one was already taking them to, not on a second row eating a second seat. ``existing`` was
+    resolved from the same (stripped) address the form cleans to, because the shape of the form
+    depended on the answer; if the two ever disagreed, the constraint still catches the duplicate
+    at the insert and ``_save_registration`` resumes from there.
+
+    Returns None when a gift was refused on the form (#1490 part 6), so the page redraws with it.
+    """
+    offering = form.offering
+    if existing is not None and claim is not None and claim.pk == existing.pk:
+        return _convert_waitlist_claim(request, form, existing)
+    if existing is None:
+        stamp_visit_source(request, form.instance)
+        registration, created = _save_registration(form, offering, form.attendee_email)
+        if created:
+            # This browser made it, so this browser may resume it. Written before any Stripe
+            # round trip, so a registrant who abandons checkout and clicks again still owns
+            # the row they are coming back to.
+            _remember_registration(request, registration)
+            _cache_registration_to_profile(request, registration)
+            if form.is_waitlist:
+                # The form set status=WAITLISTED on save (see RegistrationForm.save), so the
+                # WAITLIST_JOINED activity was logged at creation time.
+                return _joined_waitlist(request, registration)
+            return _start_registration_payment(request, form, registration)
+        existing = registration
+    if _refuses_signup(request, form, existing):
+        return None
+    return _resume_existing_registration(request, existing, form)
+
+
 def register(request: HttpRequest, class_slug: str, pk: int) -> HttpResponse:
     """Public registration form — collects info, signs waivers, kicks off Stripe Checkout.
 
@@ -1331,7 +1437,11 @@ def register(request: HttpRequest, class_slug: str, pk: int) -> HttpResponse:
     # re-charge them at full freight with their code wiped off the row. Asking who
     # already holds a seat, before deciding, is what stops that. ``claim`` was resolved
     # above, ahead of the cutoff gate.
-    existing = offering.live_registration_for_email(bound_email) if bound_email else None
+    #
+    # A gift is about the recipient's seat, so their address is the one asked about (#1490 part 6).
+    gift_email = _posted_gift_email(request)
+    lookup_email = gift_email or bound_email
+    existing = offering.live_registration_for_email(lookup_email) if lookup_email else None
     # Their own row only changes the answer when it is one of the rows making the class
     # full. A WAITLISTED row consumes no seat, so somebody already queued is still told a
     # sold-out class is sold out, and their re-submit is still a waitlist submit.
@@ -1342,6 +1452,11 @@ def register(request: HttpRequest, class_slug: str, pk: int) -> HttpResponse:
     is_waitlist = (
         claim is None and not holds_seat and spots is not None and (request.GET.get("waitlist") == "1" or spots <= 0)
     )
+    if is_waitlist and gift_email:
+        # The class filled after the gift box was drawn. A gift never lands on a waitlist, and the
+        # waitlist form has no gift box, so posting on would queue the buyer instead without asking.
+        messages.error(request, GIFT_CLASS_FULL)
+        return redirect(offering.register_path)
 
     form = RegistrationForm(
         request.POST or None,
@@ -1360,33 +1475,9 @@ def register(request: HttpRequest, class_slug: str, pk: int) -> HttpResponse:
     )
 
     if request.method == "POST" and form.is_valid():
-        # One signup per person per class. The impatient second click belongs on the
-        # page the first one was already taking them to, not on a second row eating a
-        # second seat. Answered before either branch saves, and for both branches.
-        #
-        # ``existing`` was resolved above, from the same (stripped) address the form
-        # cleans to, because the shape of the form depended on the answer. If the two
-        # ever disagreed, the constraint still catches the duplicate at the insert and
-        # ``_save_registration`` resumes from there.
-        if existing is not None:
-            if claim is not None and claim.pk == existing.pk:
-                return _convert_waitlist_claim(request, form, existing)
-            return _resume_existing_registration(request, existing, form)
-
-        stamp_visit_source(request, form.instance)
-        registration, created = _save_registration(form, offering, form.cleaned_data["email"])
-        if not created:
-            return _resume_existing_registration(request, registration, form)
-        # This browser made it, so this browser may resume it. Written before any Stripe
-        # round trip, so a registrant who abandons checkout and clicks again still owns
-        # the row they are coming back to.
-        _remember_registration(request, registration)
-        _cache_registration_to_profile(request, registration)
-        if is_waitlist:
-            # The form set status=WAITLISTED on save (see RegistrationForm.save), so the
-            # WAITLIST_JOINED activity was logged at creation time.
-            return _joined_waitlist(request, registration)
-        return _start_registration_payment(request, form, registration)
+        response = _submit_registration(request, form, existing=existing, claim=claim)
+        if response is not None:
+            return response
 
     upcoming_sessions = list(offering.sessions.filter(starts_at__gte=timezone.now()).order_by("starts_at"))
 
@@ -1423,6 +1514,8 @@ def register_success(request: HttpRequest, class_slug: str, pk: int) -> HttpResp
         "classes/public/register_success.html",
         {
             "offering": offering,
+            # A gift's buyer lands here with ``gift=1`` and no token: thanks, with nothing to manage (#1490 part 6).
+            "gift": request.GET.get("gift") == "1",
             "settings_obj": ClassSettings.load(),
             "site_config": SiteConfiguration.load(),
         },
@@ -1567,9 +1660,16 @@ def my_registration_cancel(request: HttpRequest, token: str) -> HttpResponse:
     except RegistrationStateError:
         messages.info(request, "This registration is already cancelled.")
         return redirect("classes:my_registration", token=token)
-    note = "Your registration is cancelled."
-    if refund_cents:
-        note = f"{note} You'll be refunded ${refund_cents / 100:,.2f}."
+    gift = registration.gift_or_none
+    if gift is not None:
+        # A gift's recipient is told who gets the money back, never how much (#1490 part 6).
+        note = "This gift is cancelled."
+        if refund_cents:
+            note = f"{note} {gift.buyer_first_name} gets the refund."
+    else:
+        note = "Your registration is cancelled."
+        if refund_cents:
+            note = f"{note} You'll be refunded ${refund_cents / 100:,.2f}."
     messages.success(request, note)
     return redirect("classes:my_registration", token=token)
 
@@ -1594,6 +1694,9 @@ def my_registration_pay(request: HttpRequest, token: str) -> HttpResponse:
             messages.info(request, "This registration is no longer active.")
         else:
             messages.info(request, "Nothing owed. You're all set.")
+        if registration.is_gift:
+            # The pay link is the buyer's; the recipient's page behind it can cancel their seat.
+            return redirect(registration.class_offering.public_path)
         return redirect("classes:my_registration", token=token)
     offering = registration.class_offering
     balance = registration.balance_due_cents
@@ -1622,12 +1725,14 @@ def my_registration_pay(request: HttpRequest, token: str) -> HttpResponse:
         return _render_pay_page(under_minimum=True)
     from billing import stripe_utils
 
-    success_url = request.build_absolute_uri(reverse("classes:my_registration", kwargs={"token": token})) + "?paid=1"
+    success_url = request.build_absolute_uri(
+        _paid_landing(registration) if registration.is_gift else registration.manage_path + "?paid=1"
+    )
     cancel_url = request.build_absolute_uri(reverse("classes:my_registration_pay", kwargs={"token": token}))
     checkout = stripe_utils.create_class_checkout_session(
         amount_cents=balance,
         product_name=f"{offering.title} (balance)",
-        customer_email=registration.email,
+        customer_email=registration.payer_email,
         success_url=success_url,
         cancel_url=cancel_url,
         metadata={

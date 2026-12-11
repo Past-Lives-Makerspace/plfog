@@ -195,6 +195,42 @@ def _upcoming_sessions(data: SampleData) -> list[Any]:
     return list(data.offering.sessions.filter(starts_at__gte=timezone.now()).order_by("starts_at"))
 
 
+def _gifted_registration(data: SampleData) -> Any:
+    """The sample registration as a gift from Tamsin, unsaved: a fresh copy, so no other card sees the gift."""
+    from classes.models import Registration, RegistrationGift
+
+    registration = Registration.objects.get(pk=data.registration.pk)
+    registration.gift = RegistrationGift(
+        buyer_first_name="Tamsin",
+        buyer_last_name="Lee",
+        buyer_email="tamsin@example.com",
+        message="Saw this and thought of you. Make me a mug?",
+    )
+    return registration
+
+
+def class_gift_context(data: SampleData) -> dict[str, Any]:
+    """Mirrors ``classes.emails.send_gift_emails``, the recipient's gift email."""
+    from classes.emails import gift_email_context
+
+    registration = _gifted_registration(data)
+    return {
+        "subject": f"Tamsin gave you a class: {data.offering.title}",
+        "template_context": gift_email_context(registration),
+    }
+
+
+def class_gift_receipt_context(data: SampleData) -> dict[str, Any]:
+    """Mirrors ``classes.emails.send_gift_emails``, the buyer's receipt."""
+    from classes.emails import gift_receipt_context
+
+    registration = _gifted_registration(data)
+    return {
+        "subject": f"Your receipt: {data.offering.title} for {registration.full_name}",
+        "template_context": gift_receipt_context(registration),
+    }
+
+
 def confirmation_context(data: SampleData) -> dict[str, Any]:
     """Mirrors ``classes.emails.send_registration_confirmation``."""
     from classes.models import ClassSettings

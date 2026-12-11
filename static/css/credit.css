@@ -197,6 +197,17 @@
 .pl-credit-line__remove { display: block; background: none; border: 0; padding: 0; font: inherit; font-size: 0.8125rem; font-weight: 600; color: var(--hub-link); cursor: pointer; }
 .pl-credit-line__code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 0.08em; }
 
+/* This is a gift at class checkout (#1490 part 6): the box, the recipient's fields, the buyer's heading */
+#reg-form [x-cloak] { display: none !important; }
+.pl-reg-gift { padding: 14px 16px; border: 1px solid var(--border2); border-radius: var(--r); }
+.pl-reg-gift--on { border-color: var(--gold); background: color-mix(in srgb, var(--color-tuscan-yellow) 6%, transparent); }
+.pl-reg-gift__toggle { font-size: 14px; }
+.pl-reg-gift__toggle input { width: 16px; height: 16px; }
+.pl-reg-gift__hint { display: block; margin-top: 2px; font-size: 12px; color: var(--text2); }
+.pl-reg-gift__fields { display: flex; flex-direction: column; gap: 14px; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--border); }
+.pl-reg-you { margin-top: 4px; font-size: 12px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text2); }
+.pl-reg-attendee { display: flex; flex-direction: column; gap: 14px; }
+
 /* ==========================================================================
    The refund modal on a signup credit paid part of (#1490 part 4b): where each part goes back
    ========================================================================== */

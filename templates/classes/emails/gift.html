@@ -1,0 +1,139 @@
+{% load site_urls classes_tags %}{# The recipient's gift email (#1490 part 6), sent at confirm in place of the confirmation: the release email's shell, the class photo (navy when there is none), inline styles only, whole with images off. #}<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="color-scheme" content="light dark">
+<meta name="supported-color-schemes" content="light dark">
+<title>{{ gift.buyer_first_name }} gave you a class</title>
+</head>
+<body style="margin: 0; padding: 0; background-color: #eef0f3; font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;">
+<div style="display: none; max-height: 0; overflow: hidden; mso-hide: all;">{{ gift.buyer_first_name }} booked you a seat in {{ offering.title }}{% if upcoming_sessions %} on {{ upcoming_sessions.0.starts_at|date:"l, F j" }}{% endif %}.</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color: #eef0f3; padding: 24px 12px;">
+<tr>
+<td align="center">
+    <table role="presentation" width="600" cellpadding="0" cellspacing="0" style="max-width: 600px; width: 100%;">
+    <tr>
+        <td style="text-align: center; padding-bottom: 16px;">
+            <a href="{% member_base_url %}" style="font-size: 20px; font-weight: 700; color: #092E4C; letter-spacing: 0.02em; text-decoration: none;">Past Lives Makerspace</a>
+        </td>
+    </tr>
+    <tr>
+    <td style="background-color: #092E4C; border-radius: 12px 12px 0 0; padding: 32px 28px 28px; text-align: center;">
+        <span style="display: inline-block; background-color: #EEB44B; color: #092E4C; font-size: 12px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; padding: 5px 14px; border-radius: 20px;">&#127873; A Gift for You</span>
+        <h1 style="margin: 16px 0 6px; font-size: 26px; line-height: 1.25; font-weight: 800; color: #FFFFFF;">{{ gift.buyer_first_name }} gave you a class</h1>
+        <p style="margin: 0; font-size: 15px; line-height: 1.5; color: #B9C7D3;">{{ offering.title }}{% if upcoming_sessions %}<br>{{ upcoming_sessions.0.starts_at|date:"l, F j" }}{% endif %}</p>
+    </td>
+    </tr>
+    <tr>
+    {% if photo_url %}
+    <td style="background-color: #0d4876; padding: 0;">
+        <a href="{{ class_url }}" style="display: block; text-decoration: none;"><img src="{{ photo_url }}" width="600" alt="{{ offering.title }}" style="display: block; width: 100%; max-width: 100%; height: auto; border: 0; background-color: #0d4876; color: #FFFFFF; font-size: 14px;"></a>
+    </td>
+    {% else %}
+    <td style="background-color: #0d4876; padding: 28px; text-align: center;">
+        <a href="{{ class_url }}" style="font-size: 20px; font-weight: 800; color: #EEB44B; text-decoration: none;">{{ offering.title }}</a>
+    </td>
+    {% endif %}
+    </tr>
+    <tr>
+    <td style="background-color: #FFFFFF; padding: 28px 28px 8px;">
+        <p style="margin: 0 0 8px; font-size: 15px; color: #55697a;">Hi {{ registration.first_name }},</p>
+        <p style="margin: 0 0 22px; font-size: 15px; line-height: 1.6; color: #33424f;">{{ gift.buyer_name }} booked you a seat in <a href="{{ class_url }}" style="color: #0d4876; font-weight: 700; text-decoration: none;">{{ offering.title }}</a> with {{ offering.public_instructor_names }}.{% if not balance_due_cents %} It's paid for; all you need to do is show up.{% endif %}</p>
+        {% if gift.message %}
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin: 0 0 24px;">
+        <tr>
+            <td width="8" style="width: 8px; background-color: #EEB44B; border-radius: 10px 0 0 10px;">&nbsp;</td>
+            <td style="background-color: #FBF3DF; border: 1px solid #F1DDA8; border-left: 0; border-radius: 0 10px 10px 0; padding: 18px 22px 20px;">
+                <p style="margin: 0 0 10px; font-size: 12px; font-weight: 700; color: #8A5D0B; text-transform: uppercase; letter-spacing: 0.1em;">&#127991; A Note from {{ gift.buyer_first_name }}</p>
+                <p style="margin: 0; font-family: Georgia, 'Times New Roman', serif; font-size: 19px; line-height: 1.45; font-style: italic; color: #4A3A16;">&ldquo;{{ gift.message|linebreaksbr }}&rdquo;</p>
+            </td>
+        </tr>
+        </table>
+        {% endif %}
+        <p style="margin: 0 0 12px; font-size: 12px; font-weight: 700; color: #0d4876; text-transform: uppercase; letter-spacing: 0.08em;">Your Class</p>
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin: 0 0 10px; background-color: #eef4f9; border-radius: 10px;">
+        <tr>
+            <td width="64" valign="top" style="width: 64px; padding: 16px 0 16px 18px;">
+                <div style="width: 40px; height: 40px; line-height: 40px; text-align: center; font-size: 20px; background-color: #FFFFFF; border-radius: 20px;">&#128197;</div>
+            </td>
+            <td valign="top" style="padding: 16px 18px 16px 4px;">
+                <p style="margin: 0 0 4px; font-size: 12px; font-weight: 700; color: #55697a; text-transform: uppercase; letter-spacing: 0.08em;">When</p>
+                {% for session in upcoming_sessions %}
+                <p style="margin: {% if forloop.first %}0{% else %}10px{% endif %} 0 0; font-size: 15px; font-weight: 700; color: #092E4C;">{{ session.starts_at|date:"l, F j, Y" }}</p>
+                <p style="margin: 4px 0 0; font-size: 14px; color: #33424f;">{{ session|session_time_range }}</p>
+                {% empty %}
+                <p style="margin: 0; font-size: 14px; color: #33424f;">To be announced. {{ offering.public_instructor_names }} will be in touch with dates.</p>
+                {% endfor %}
+            </td>
+        </tr>
+        </table>
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin: 0 0 10px; background-color: #eef4f9; border-radius: 10px;">
+        <tr>
+            <td width="64" valign="top" style="width: 64px; padding: 16px 0 16px 18px;">
+                <div style="width: 40px; height: 40px; line-height: 40px; text-align: center; font-size: 20px; background-color: #FFFFFF; border-radius: 20px;">&#128205;</div>
+            </td>
+            <td valign="top" style="padding: 16px 18px 16px 4px;">
+                <p style="margin: 0 0 4px; font-size: 12px; font-weight: 700; color: #55697a; text-transform: uppercase; letter-spacing: 0.08em;">Where</p>
+                <p style="margin: 0; font-size: 15px; font-weight: 700; color: #092E4C;">Past Lives Makerspace</p>
+                <p style="margin: 4px 0 0; font-size: 14px; color: #33424f;">2808 SE 9th Ave, Portland, OR 97202</p>
+                <p style="margin: 6px 0 0; font-size: 14px;"><a href="https://www.google.com/maps/search/?api=1&amp;query=2808+SE+9th+Ave+Portland+OR+97202" style="color: #0d4876; font-weight: 700; text-decoration: none;">Get Directions &rarr;</a></p>
+            </td>
+        </tr>
+        </table>
+        {% if offering.materials_to_bring %}
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin: 0 0 10px; background-color: #eef4f9; border-radius: 10px;">
+        <tr>
+            <td width="64" valign="top" style="width: 64px; padding: 16px 0 16px 18px;">
+                <div style="width: 40px; height: 40px; line-height: 40px; text-align: center; font-size: 20px; background-color: #FFFFFF; border-radius: 20px;">&#129520;</div>
+            </td>
+            <td valign="top" style="padding: 16px 18px 16px 4px;">
+                <p style="margin: 0 0 4px; font-size: 12px; font-weight: 700; color: #55697a; text-transform: uppercase; letter-spacing: 0.08em;">What to Bring</p>
+                <p style="margin: 0; font-size: 14px; line-height: 1.55; color: #33424f;">{{ offering.materials_to_bring|linebreaksbr }}</p>
+            </td>
+        </tr>
+        </table>
+        {% endif %}
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin: 0 0 24px; background-color: #E7F4EC; border-radius: 10px;">
+        <tr>
+            <td width="64" valign="top" style="width: 64px; padding: 16px 0 16px 18px;">
+                <div style="width: 40px; height: 40px; line-height: 40px; text-align: center; font-size: 20px; font-weight: 800; color: #FFFFFF; background-color: #2E7D4F; border-radius: 20px;">&#10003;</div>
+            </td>
+            <td valign="top" style="padding: 16px 18px 16px 4px;">
+                {% if balance_due_cents %}
+                <p style="margin: 0 0 4px; font-size: 15px; font-weight: 700; color: #1F5C39;">Your seat is held</p>
+                <p style="margin: 0; font-size: 14px; line-height: 1.55; color: #2F4A3A;">{{ gift.buyer_first_name }} signed the Past Lives waiver for you when booking.</p>
+                {% else %}
+                <p style="margin: 0 0 4px; font-size: 15px; font-weight: 700; color: #1F5C39;">Paid and ready</p>
+                <p style="margin: 0; font-size: 14px; line-height: 1.55; color: #2F4A3A;">{{ gift.buyer_first_name }} paid for your seat and signed the Past Lives waiver for you when booking. Nothing is owed.</p>
+                {% endif %}
+            </td>
+        </tr>
+        </table>
+        <table role="presentation" cellpadding="0" cellspacing="0" align="center" style="margin: 4px auto 10px;">
+        <tr>
+            <td style="border-radius: 8px; background-color: #0d4876;">
+                <a href="{{ self_serve_url }}" style="display: inline-block; padding: 15px 40px; font-size: 16px; font-weight: 800; color: #FFFFFF; text-decoration: none; border-radius: 8px;">Manage Registration</a>
+            </td>
+        </tr>
+        </table>
+        <p style="margin: 0 0 24px; font-size: 13px; color: #55697a; text-align: center;"><a href="{{ class_url }}" style="color: #0d4876; text-decoration: none;">See the class page</a></p>
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin: 0 0 20px; border-top: 1px solid #e3e7ec;">
+        <tr>
+            <td style="padding: 18px 0 0;">
+                <p style="margin: 0 0 6px; font-size: 14px; font-weight: 700; color: #33424f;">Can't make it?</p>
+                <p style="margin: 0 0 12px; font-size: 14px; line-height: 1.6; color: #55697a;">Cancel from Manage Registration. With 48 hours' notice or more, the class is refunded to {{ gift.buyer_first_name }}.</p>
+                <p style="margin: 0; font-size: 14px; line-height: 1.6; color: #55697a;">Questions about the class? Email <a href="mailto:classes@pastlives.space" style="color: #0d4876;">classes@pastlives.space</a>.</p>
+            </td>
+        </tr>
+        </table>
+    </td>
+    </tr>
+    <tr><td style="background-color: #FFFFFF; border-radius: 0 0 12px 12px; height: 12px; line-height: 12px; font-size: 0;">&nbsp;</td></tr>
+    {% include "membership/emails/_footer.html" %}
+    </table>
+</td>
+</tr>
+</table>
+</body>
+</html>

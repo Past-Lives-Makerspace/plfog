@@ -7057,6 +7057,14 @@ class Waiver(models.Model):
     kind = models.CharField(max_length=20, choices=Kind.choices, help_text="Which waiver was signed.")
     waiver_text = models.TextField(help_text="Full text as shown at time of signing (audit record).")
     signature_text = models.CharField(max_length=255, help_text="Name typed as signature.")
+    signed_for = models.CharField(
+        max_length=201,
+        blank=True,
+        help_text=(
+            "Who the signer signed for, when a buyer signs for the person taking a gifted class (#1490 part 6). "
+            "Blank when the person taking the class signed."
+        ),
+    )
     ip_address = models.GenericIPAddressField(null=True, blank=True, help_text="Client IP at time of signing.")
     signed_at = models.DateTimeField(auto_now_add=True)
 
@@ -7068,6 +7076,44 @@ class Waiver(models.Model):
 
     def __str__(self) -> str:
         return f"{self.get_kind_display()} for registration {self.registration_id}"
+
+
+class RegistrationGift(models.Model):
+    """The buyer behind a gifted seat (#1490 part 6).
+
+    The registration's own name and email are the recipient's, who takes the seat and gets the class
+    emails. This row is the buyer, who paid, gets the receipt and any refund, and signed the waiver
+    for the recipient. A registration with no gift row was bought by the person taking the class.
+    """
+
+    registration = models.OneToOneField(
+        "Registration",
+        on_delete=models.CASCADE,
+        related_name="gift",
+        help_text="The gifted seat.",
+    )
+    buyer_first_name = models.CharField(max_length=100, help_text="The buyer's first name.")
+    buyer_last_name = models.CharField(max_length=100, help_text="The buyer's last name.")
+    buyer_email = models.EmailField(help_text="Where the buyer's receipt, refund receipt and any payment link go.")
+    buyer_phone = models.CharField(max_length=20, blank=True, help_text="The buyer's phone, if they gave one.")
+    buyer_member = models.ForeignKey(
+        "membership.Member",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="class_gifts_bought",
+        help_text="The signed in member who bought it, whose credit it spent and gets back; blank for a guest.",
+    )
+    message = models.TextField(max_length=500, blank=True, help_text="The buyer's note to the recipient.")
+    created_at = models.DateTimeField(auto_now_add=True, help_text="When the gift was made.")
+
+    def __str__(self) -> str:
+        return f"Gift from {self.buyer_name} for registration {self.registration_id}"
+
+    @property
+    def buyer_name(self) -> str:
+        """The buyer's full name."""
+        return f"{self.buyer_first_name} {self.buyer_last_name}".strip()
 
 
 class RegistrationStatus(models.TextChoices):
@@ -7589,6 +7635,50 @@ class Registration(models.Model):
 
     def __str__(self) -> str:
         return f"{self.email} → {self.class_offering.title}"
+
+    # --- Who pays: the buyer of a gift, else the person taking the class (#1490 part 6) -----
+
+    @property
+    def gift_or_none(self) -> RegistrationGift | None:
+        """This seat's gift row, or None when the person taking the class bought it."""
+        try:
+            return self.gift
+        except RegistrationGift.DoesNotExist:
+            return None
+
+    @property
+    def is_gift(self) -> bool:
+        """Whether someone else bought this seat for the person taking the class."""
+        return self.gift_or_none is not None
+
+    @property
+    def full_name(self) -> str:
+        """The name of the person taking the class."""
+        return f"{self.first_name} {self.last_name}".strip()
+
+    @property
+    def payer_email(self) -> str:
+        """Where money mail goes: Stripe's receipt, a payment link and the refund receipt."""
+        gift = self.gift_or_none
+        return gift.buyer_email if gift is not None else self.email
+
+    @property
+    def payer_first_name(self) -> str:
+        """The first name money mail greets."""
+        gift = self.gift_or_none
+        return gift.buyer_first_name if gift is not None else self.first_name
+
+    @property
+    def payer_member(self) -> Member | None:
+        """The member whose credit this seat spends and gets back: a gift's signed in buyer, else the attendee's member."""
+        gift = self.gift_or_none
+        return gift.buyer_member if gift is not None else self.member
+
+    @property
+    def payer_member_id(self) -> int | None:
+        """The pk of :attr:`payer_member`, read without loading the member."""
+        gift = self.gift_or_none
+        return gift.buyer_member_id if gift is not None else self.member_id
 
     def describe_activity(self, activity: SiteActivity) -> ActivityLine:
         """The Activity Feed's line for a row about this seat (#1330): what happened, and in which class.
@@ -8296,20 +8386,30 @@ class Registration(models.Model):
 
     def refund_receipt_context(self) -> dict[str, Any]:
         """The documented context keys the shared refund service reads (see the protocol)."""
-        from django.urls import reverse
 
         from classes.emails import _absolute_url
 
-        guest_name = f"{self.first_name} {self.last_name}".strip()
+        # A gift's buyer paid, so the buyer gets the refund receipt and is named as the payer (#1490 part 6).
+        gift = self.gift_or_none
+        payer = self.payer_member
+        guest_name = gift.buyer_name if gift is not None else self.full_name
         return {
             "item_title": self.class_offering.title,
-            "recipient_email": self.email,
-            "recipient_name": self.first_name or "there",
-            "payer_name": self.member.staff_label if self.member is not None else (guest_name or self.email),
-            "member": self.member,
-            "manage_url": _absolute_url(reverse("classes:my_registration", kwargs={"token": self.self_serve_token})),
-            "in_app_url": reverse("classes:my_registration", kwargs={"token": self.self_serve_token}),
+            "recipient_email": self.payer_email,
+            "recipient_name": self.payer_first_name or "there",
+            "payer_name": payer.staff_label if payer is not None else (guest_name or self.payer_email),
+            "member": payer,
+            # A gift's buyer never gets the recipient's manage link, which can cancel their seat: the class page instead.
+            "manage_url": self.class_offering.public_url if gift is not None else _absolute_url(self.manage_path),
+            "in_app_url": self.class_offering.public_path if gift is not None else self.manage_path,
         }
+
+    @property
+    def manage_path(self) -> str:
+        """The self-serve page's path, which can cancel this seat: only ever for the person taking the class."""
+        from django.urls import reverse
+
+        return reverse("classes:my_registration", kwargs={"token": self.self_serve_token})
 
     def on_fully_refunded(self, reason: str, actor: "User | None") -> None:
         """Full-refund bookkeeping: status to REFUNDED, seat freed, waitlist promoted."""
@@ -8637,6 +8737,18 @@ class Registration(models.Model):
             **{name: getattr(self, name) for name in copied},
         )
         fresh._restore_save()
+        gift = self.gift_or_none
+        if gift is not None:
+            # Still a gift: its buyer pays the link and gets any refund, never the recipient (#1490 part 6).
+            RegistrationGift.objects.create(
+                registration=fresh,
+                buyer_first_name=gift.buyer_first_name,
+                buyer_last_name=gift.buyer_last_name,
+                buyer_email=gift.buyer_email,
+                buyer_phone=gift.buyer_phone,
+                buyer_member=gift.buyer_member,
+                message=gift.message,
+            )
         RegistrationAnswer.objects.bulk_create(
             RegistrationAnswer(registration=fresh, question_id=answer.question_id, answer_text=answer.answer_text)
             for answer in self.custom_answers.all()
@@ -8647,6 +8759,7 @@ class Registration(models.Model):
                 kind=waiver.kind,
                 waiver_text=waiver.waiver_text,
                 signature_text=waiver.signature_text,
+                signed_for=waiver.signed_for,
                 ip_address=waiver.ip_address,
             )
             # signed_at is auto_now_add; the copy keeps when the person actually signed.

@@ -123,4 +123,5 @@ def describe_email_gallery():
         emails = gallery_emails()
         assert not any(e.renderer is Renderer.SPINE_COPY and e.key == "registration_confirmed" for e in emails)
         owners = [e for e in emails if "registration_confirmed" in e.event_keys]
-        assert [e.key for e in owners] == ["confirmation"]
+        # A gifted seat's confirmation is the recipient's gift email, its own shell card (#1490 part 6).
+        assert [e.key for e in owners] == ["confirmation", "class_gift"]

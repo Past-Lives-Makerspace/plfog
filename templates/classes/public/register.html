@@ -98,8 +98,40 @@
           </div>
         {% endif %}
 
-        <form method="post" id="reg-form" class="reg-form" style="margin-top:14px" hx-boost="false" data-submit-guard>
+        {# This is a gift (#1490 part 6): ``gift`` shows the recipient's fields and the buyer's heading, and hides what only the person taking the class answers. #}
+        <form method="post" id="reg-form" class="reg-form" style="margin-top:14px" hx-boost="false" data-submit-guard
+              x-data="{ gift: {{ form.gift_ticked|yesno:'true,false' }}, giftFirst: '{{ form.gift_first_name.value|default:''|escapejs }}', giftLast: '{{ form.gift_last_name.value|default:''|escapejs }}', behalf() { const name = (this.giftFirst + ' ' + this.giftLast).trim(); return name ? ' on behalf of ' + name + ', the person taking this class' : ' on behalf of the person taking this class'; } }">
           {% csrf_token %}
+          {% if form.offers_gift %}
+          <div class="pl-reg-gift" :class="{ 'pl-reg-gift--on': gift }" data-gift-box>
+            <label class="reg-check pl-reg-gift__toggle">{{ form.is_gift }}<span><strong>This is a gift</strong><span class="pl-reg-gift__hint" x-show="!gift">Sign someone else up. They get the class emails; you get the receipt.</span><span class="pl-reg-gift__hint" x-show="gift" x-cloak>Sign someone else up. They get the class emails and reminders; you get the receipt.</span></span></label>
+            <div class="pl-reg-gift__fields" x-show="gift"{% if not form.gift_ticked %} x-cloak{% endif %}>
+              <div class="reg-row">
+                <div class="reg-field">
+                  <label for="{{ form.gift_first_name.id_for_label }}">{{ form.gift_first_name.label }}</label>
+                  {{ form.gift_first_name }}
+                  {% if form.gift_first_name.errors %}<ul class="reg-errors">{% for e in form.gift_first_name.errors %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
+                </div>
+                <div class="reg-field">
+                  <label for="{{ form.gift_last_name.id_for_label }}">{{ form.gift_last_name.label }}</label>
+                  {{ form.gift_last_name }}
+                  {% if form.gift_last_name.errors %}<ul class="reg-errors">{% for e in form.gift_last_name.errors %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
+                </div>
+              </div>
+              <div class="reg-field">
+                  <label for="{{ form.gift_email.id_for_label }}">{{ form.gift_email.label }}</label>
+                  {{ form.gift_email }}
+                  {% if form.gift_email.errors %}<ul class="reg-errors">{% for e in form.gift_email.errors %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
+                </div>
+              <div class="reg-field">
+                  <label for="{{ form.gift_message.id_for_label }}">{{ form.gift_message.label }}</label>
+                  {{ form.gift_message }}
+                  {% if form.gift_message.errors %}<ul class="reg-errors">{% for e in form.gift_message.errors %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
+                </div>
+            </div>
+          </div>
+          <div class="pl-reg-you" x-show="gift"{% if not form.gift_ticked %} x-cloak{% endif %}>Your details, for the receipt</div>
+          {% endif %}
           <div class="reg-row">
             <div class="reg-field">
               <label for="{{ form.first_name.id_for_label }}">First name</label>
@@ -124,17 +156,19 @@
               {% if form.phone.errors %}<ul class="reg-errors">{% for e in form.phone.errors %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
             </div>
           </div>
-          <div class="reg-field">
-            <label for="{{ form.pronouns.id_for_label }}">Pronouns (optional)</label>
-            {{ form.pronouns }}
-          </div>
-          <div class="reg-field">
-            <label for="{{ form.prior_experience.id_for_label }}">Any prior experience? (optional)</label>
-            {{ form.prior_experience }}
-          </div>
-          <div class="reg-field">
-            <label for="{{ form.looking_for.id_for_label }}">What are you hoping to get out of this class? (optional)</label>
-            {{ form.looking_for }}
+          <div class="pl-reg-attendee" x-show="!gift">
+            <div class="reg-field">
+              <label for="{{ form.pronouns.id_for_label }}">Pronouns (optional)</label>
+              {{ form.pronouns }}
+            </div>
+            <div class="reg-field">
+              <label for="{{ form.prior_experience.id_for_label }}">Any prior experience? (optional)</label>
+              {{ form.prior_experience }}
+            </div>
+            <div class="reg-field">
+              <label for="{{ form.looking_for.id_for_label }}">What are you hoping to get out of this class? (optional)</label>
+              {{ form.looking_for }}
+            </div>
           </div>
           {% if form.discount_code %}
           <div class="reg-field">
@@ -156,14 +190,14 @@
           </div>
 
           {% if form.wants_newsletter %}
-          <label class="reg-check" style="margin-top:4px">
+          <label class="reg-check" style="margin-top:4px" x-show="!gift">
             {{ form.wants_newsletter }}
             <span>{{ form.wants_newsletter.label }}</span>
           </label>
           {% endif %}
 
           {% if form.create_account %}
-          <label class="reg-check" style="margin-top:4px">
+          <label class="reg-check" style="margin-top:4px" x-show="!gift">
             {{ form.create_account }}
             <span>{{ form.create_account.label }}</span>
           </label>

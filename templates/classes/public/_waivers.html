@@ -9,7 +9,7 @@
   </div>
   <label class="reg-check" style="margin-top:8px">
     {{ form.accepts_liability }}
-    <span>I have read and agree to the liability waiver above.</span>
+    <span>I have read and agree to the liability waiver above{% if form.offers_gift %}<span x-show="gift" x-text="behalf()"></span>{% endif %}.</span>
   </label>
   {% if form.accepts_liability.errors %}<ul class="reg-errors">{% for e in form.accepts_liability.errors %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
 </div>
@@ -25,7 +25,7 @@
   </div>
   <label class="reg-check" style="margin-top:8px">
     {{ form.accepts_model_release }}
-    <span>I have read and agree to the photo release above.</span>
+    <span>I have read and agree to the photo release above{% if form.offers_gift %}<span x-show="gift" x-text="behalf()"></span>{% endif %}.</span>
   </label>
   {% if form.accepts_model_release.errors %}<ul class="reg-errors">{% for e in form.accepts_model_release.errors %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
 </div>
