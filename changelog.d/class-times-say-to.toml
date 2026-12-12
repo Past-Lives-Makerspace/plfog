@@ -1,0 +1,8 @@
+bump = "patch"
+date = "2026-12-11"
+audience = ["members", "admins"]
+title = "Class times read \"6 to 8 PM\" everywhere"
+changes = [
+  "Class pages, class cards, the printable flyer, the Instagram story and post pictures and the gift email write a class's times with \"to\" (\"10 AM to 12 PM\") instead of a dash.",
+]
+feature = "classes.catalog"
