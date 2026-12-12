@@ -247,6 +247,14 @@ def initials(name: str | None) -> str:
 
 
 @register.filter
+def full_stop(text: str) -> str:
+    """``text`` ending in a full stop, unless it already ends in one, a "?" or a "!": the class page's
+    Age line reads "Open to ages 13+. <note>." and a note typed without one still closes (QC, 2026-12-11)."""
+    text = (text or "").strip()
+    return text if not text or text[-1] in ".?!" else f"{text}."
+
+
+@register.filter
 def session_time_range(session) -> str:
     """Format a session's time window as '6 to 8 PM' or '10:30 AM to 12:30 PM'.
 
@@ -277,7 +285,7 @@ def session_time_range(session) -> str:
 
 @register.filter
 def session_date_range(sessions) -> str:
-    """First–last date span of a session list, e.g. 'Jun 5 – Jun 19'.
+    """First to last date span of a session list, e.g. 'Jun 5 to Jun 19' ("to", never a dash: QC 2026-12-11).
 
     A single date (or a list whose dates all fall on the same day) renders as
     just that date. Used on catalog cards and the detail page to summarize a
@@ -290,7 +298,7 @@ def session_date_range(sessions) -> str:
         return ""
     first = localtime(items[0].starts_at).strftime("%b %-d")
     last = localtime(items[-1].starts_at).strftime("%b %-d")
-    return first if first == last else f"{first} – {last}"
+    return first if first == last else f"{first} to {last}"
 
 
 @register.filter
