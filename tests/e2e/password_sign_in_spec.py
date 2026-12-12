@@ -39,7 +39,7 @@ def _sign_in(page: Page, base: str, password: str) -> None:
     page.get_by_text("Log in with password").click()
     page.fill("#id_password_login", EMAIL)
     page.fill("#id_password", password)
-    page.get_by_role("button", name="Log In", exact=True).click()
+    page.locator("details form button[type=submit]").click()
 
 
 def describe_log_in_with_password():
@@ -62,6 +62,21 @@ def describe_log_in_with_password():
         _turned_on()
         _sign_in(page, live_server.url, "not-the-password")
         expect(page.locator("details.auth-password")).to_have_attribute("open", "")
+        expect(page.get_by_role("alert")).to_have_text(
+            "The email address and/or password you specified are not correct."
+        )
+
+    def it_shows_the_error_on_the_classes_look_too(live_server, page: Page, settings):
+        # The classes look is boosted (hub/base.html); a boosted reply at the login path is
+        # reloaded by hub_boot.js, which would drop the error, so the form is never boosted.
+        _turned_on()
+        settings.PUBLIC_HOSTS = ["localhost"]
+        page.goto(f"{live_server.url}/accounts/login/")
+        page.get_by_text("Log in with password").click()
+        page.fill("#id_password_login", EMAIL)
+        page.fill("#id_password", "not-the-password")
+        page.locator("details form button[type=submit]").click()
+        expect(page.locator("details.bk-auth-password")).to_have_attribute("open", "")
         expect(page.get_by_role("alert")).to_have_text(
             "The email address and/or password you specified are not correct."
         )

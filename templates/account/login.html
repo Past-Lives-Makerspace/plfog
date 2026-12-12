@@ -27,10 +27,10 @@
           <button type="submit" class="bk-btn-primary" data-pl-busy>Email me a login code</button>
         </div>
       </form>
-      {# Password sign in (#1659): only accounts an admin turned it on for get past the form's error. #}
+      {# Password sign in (#1659). Never boosted: hub_boot.js reloads a boosted reply at the login path, which would drop the error. #}
       <details class="bk-auth-password"{% if form.errors %} open{% endif %}>
         <summary class="bk-auth-password__summary">Log in with password</summary>
-        <form method="POST" action="{% url 'account_login' %}" data-pl-busy-submit data-pl-busy-label="Signing in...">{% csrf_token %}
+        <form method="POST" action="{% url 'account_login' %}" hx-boost="false" data-pl-busy-submit data-pl-busy-label="Signing in...">{% csrf_token %}
           {% if form.non_field_errors %}<p class="bk-auth-password__error" role="alert">{{ form.non_field_errors.0 }}</p>{% endif %}
           <div class="bk-field">
             <label for="id_password_login">Email address</label>
@@ -87,10 +87,10 @@
             {{ redirect_field }}
             <button type="submit" class="btn btn--primary btn--full" data-pl-busy>Send Login Code</button>
         </form>
-        {# Password sign in (#1659): only accounts an admin turned it on for get past the form's error. #}
+        {# Password sign in (#1659). Never boosted: hub_boot.js reloads a boosted reply at the login path, which would drop the error. #}
         <details class="auth-password"{% if form.errors %} open{% endif %}>
             <summary class="auth-password__summary">Log in with password</summary>
-            <form method="POST" action="{% url 'account_login' %}" data-pl-busy-submit data-pl-busy-label="Signing in...">
+            <form method="POST" action="{% url 'account_login' %}" hx-boost="false" data-pl-busy-submit data-pl-busy-label="Signing in...">
                 {% csrf_token %}
                 {% if form.non_field_errors %}<p class="auth-password__error" role="alert">{{ form.non_field_errors.0 }}</p>{% endif %}
                 <label for="id_password_login">Email address</label>
