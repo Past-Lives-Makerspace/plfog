@@ -20,7 +20,7 @@ from social.render.catalog import (
     cover,
     cover_layout,
 )
-from social.render.slides import MEASURE, SS, ClassSlides, back, book_lines, front
+from social.render.slides import MEASURE, SS, ClassSlides, back, book_lines, front, taught_by
 
 WIDE = Image.new("RGB", (1600, 900), (40, 120, 200))
 
@@ -212,3 +212,23 @@ def describe_booking_line():
         back(_class())
         carousel("December", [CatalogClass("Class 1", "Glass Guild", "Dec 1", WIDE, (50.0, 50.0), "Wed", "Q", "($60)")])
         assert len(drawn) == 2
+
+
+def describe_instructor_line():
+    """The front names the instructor the way the back does (QC, 2026-12-11: "2-session class · ... / Class with
+    Erin Horgan Corrales" said "class" twice under a title that already says "with Erin")."""
+
+    def it_reads_taught_by():
+        assert taught_by("Erin Horgan Corrales") == "Taught by Erin Horgan Corrales"
+
+    def it_is_the_line_both_slides_draw(monkeypatch):
+        asked: list[str] = []
+
+        def spy(who: str) -> str:
+            asked.append(who)
+            return f"Taught by {who}"
+
+        monkeypatch.setattr(slides, "taught_by", spy)
+        front(_class())
+        back(_class())
+        assert asked == ["Quillon Marbeck", "Quillon Marbeck"]

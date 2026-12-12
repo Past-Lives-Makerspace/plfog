@@ -235,7 +235,7 @@ def describe_edit_layout():
         client = signed_in(_manager())
         url = reverse("social:layout", kwargs={"pk": post.pk})
         facts = client.get(url).context["slide_facts"]
-        assert facts[1].startswith("Class with") and facts[2] == "($60)"
+        assert facts[1].startswith("Taught by ") and facts[2] == "($60)"
         ClassOffering.objects.filter(pk=post.class_offering_id).update(status=ClassOffering.Status.CANCELLED)
         assert client.get(url).context["slide_facts"] == []
 
