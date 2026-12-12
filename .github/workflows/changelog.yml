@@ -38,7 +38,9 @@ concurrency:
 
 jobs:
   fragment:
-    if: github.event_name == 'pull_request'
+    # Dependabot and other bots ship dependency bumps, which are internal and never announced, so
+    # they carry no fragment; the job skips, which GitHub counts as passing.
+    if: github.event_name == 'pull_request' && github.event.pull_request.user.type != 'Bot'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
