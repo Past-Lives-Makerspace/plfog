@@ -1,0 +1,9 @@
+bump = "minor"
+date = "2026-12-11"
+audience = ["admins"]
+title = "The class catalog email lists the classes you book any time"
+changes = [
+  "After the month's dated classes, a Book any time section lists every public class you schedule with the instructor: its title, instructor, price and a Sign up button.",
+  "A class whose title names a month that has passed, like \"Pick Your November Time\", is left out until it is renamed.",
+]
+feature = "social.newsletter"
