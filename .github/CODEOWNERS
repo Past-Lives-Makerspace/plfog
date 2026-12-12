@@ -1,0 +1,6 @@
+# main's ruleset requires a code owner's approval. PastLivesReviewBot's approval runs on the
+# author's own Claude account (.github/workflows/bot-review.yml, "Who pays"); Felix created the
+# repository and may approve anything himself as the failsafe, including Dependabot's bumps and
+# migration-merge.yml's merge migrations, which the bot opens and cannot approve. A collaborator's
+# approval alone does not merge.
+*  @PastLivesReviewBot @HexagonStorms
