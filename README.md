@@ -206,6 +206,29 @@ A good PR:
 
 Not sure where something lives? Start with the map below.
 
+### Getting your PR reviewed
+
+Every pull request is reviewed by **PastLivesReviewBot**, and its approval is the only one that
+lets a PR merge into `main` (`.github/CODEOWNERS`). The review runs on **your own Claude account**,
+so each contributor pays for their own reviews. Set this up once, before your first PR:
+
+1. You need a Claude Pro or Max plan. Install [Claude Code](https://docs.anthropic.com/en/docs/claude-code)
+   and run `claude setup-token`. It opens a browser to sign in and prints a long-lived token.
+2. The token is stored as a repository secret named `CLAUDE_TOKEN_` plus your GitHub username in
+   capitals, with any `-` turned into `_`: `morlock-ge` becomes `CLAUDE_TOKEN_MORLOCK_GE`.
+   - **If you are a repository admin**, store it yourself and paste the token when asked:
+     `gh secret set CLAUDE_TOKEN_<YOUR_LOGIN> --repo Past-Lives-Makerspace/plfog`
+   - **Otherwise**, ask a maintainer to store it for you. Send the token privately, never in an issue,
+     PR or public channel.
+3. Open your PR as ready for review (drafts are skipped). The bot reviews it and either approves it
+   or comments with what blocks it. After pushing fixes, add the `bot-review` label to ask for a
+   re-review.
+
+With no token stored, the bot does not review your PR. It comments with these steps instead, and the
+PR cannot merge until the token is added and `bot-review` is applied. Dependabot's PRs are billed to
+whoever adds the `bot-review` label. To replace an expired or revoked token, run step 1 again and
+store the new one under the same name.
+
 ---
 
 ## Project layout & docs

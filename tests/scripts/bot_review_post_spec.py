@@ -269,6 +269,7 @@ def describe_bot_review_post():
                 assert "@morlock-ge" in body
                 assert "gh secret set CLAUDE_TOKEN_MORLOCK_GE --repo org/repo" in body
                 assert "no approval has been given" in body
+                assert "https://github.com/org/repo#getting-your-pr-reviewed" in body
                 assert excinfo.value.code != 0
 
         def describe_when_a_required_env_var_is_missing():

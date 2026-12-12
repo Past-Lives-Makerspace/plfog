@@ -44,7 +44,8 @@ _NO_TOKEN = (
     "PastLivesReviewBot reviews each pull request on its author's own Claude account, and there is no "
     "`{secret}` secret for @{payer}, so **this pull request was not reviewed and no approval has been given.** "
     "To add one, @{payer} runs `claude setup-token` (it needs a Claude Pro or Max plan) and a repository admin "
-    "stores the token it prints with `gh secret set {secret} --repo {repo}`. Then add the `bot-review` label."
+    "stores the token it prints with `gh secret set {secret} --repo {repo}`. Then add the `bot-review` label. "
+    "Full steps: [Getting your PR reviewed](https://github.com/{repo}#getting-your-pr-reviewed)."
 )
 _UNKNOWN = "PastLivesReviewBot returned an unrecognised verdict, so **no approval has been given**. Its review follows."
 
