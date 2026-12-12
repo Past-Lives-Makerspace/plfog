@@ -1,16 +1,14 @@
-"""Folding duplicate classes into one (#1617).
+"""Folding duplicate classes into one (#1617): the live path.
 
 Classes that are the same class become one: the same Class Type, the same instructors and the same
-description as plain text. Only classes with a date to book take part (#1615's rule, mirrored in
-:func:`classes_with_date_to_book`): a past or Retired class is already out of search and is left as
-it is. The one time migration ``0126_fold_duplicate_classes`` folds every group of such classes into
-its oldest, and a run published later as the only run of a fresh class (a Duplicate) joins the class
-with a date to book it matches (``ClassOffering._join_matching_class``).
+description as plain text (:func:`signature`). When a fresh class's only run is published (a
+Duplicate), it joins the class it copied (:func:`class_to_join`, ``ClassOffering._join_matching_class``).
+The one time migration ``0126_fold_duplicate_classes`` folded the groups that existed then with a
+frozen copy of these rules, so changing this module never changes what that migration does.
 
-Every function takes the app registry (``django.apps.apps``, or a migration's historical ``apps``) and
-reads models through it, so the migration and the live code share one rule and one fold. Only
-queryset reads and updates are used: no model method, no ``save``, so a fold sends nothing (no
-Discord post, no email, no Google Calendar task) and never touches a registration or a payment.
+Functions take the app registry (``django.apps.apps``) and use only queryset reads and updates: no
+model method, no ``save``, so a fold sends nothing (no Discord post, no email, no Google Calendar
+task) and never touches a registration or a payment. The caller queues what a title edit queues.
 """
 
 from __future__ import annotations
@@ -50,8 +48,9 @@ _TAG_RE = re.compile(r"<[^>]+>")
 #: ``classes_tags.strip_date_suffix``'s pattern, kept here so a migration never depends on a template tag.
 _FULL_DATE_SUFFIX_RE = re.compile(r"(\s*[-–]\s*|\s+)\d{1,2}/\d{1,2}/\d{2,4}.*")
 _DATE = r"\d{1,2}[-/]\d{1,2}(?:[-/]\d{2,4})?"
-#: A trailing run of numeric dates, joined by commas, "&" or "and", after a space or a dash.
-_DATE_LIST_SUFFIX_RE = re.compile(rf"(?:\s*[-–]\s*|\s+){_DATE}(?:\s*(?:,\s*&?|&|\band\b)\s*{_DATE})*\s*[,&]?\s*$")
+_DATE_RE = re.compile(_DATE)
+#: A trailing run of numbers like dates, joined by commas, "&" or "and", after a space or a dash.
+_DATE_LIST_SUFFIX_RE = re.compile(rf"(?:\s*[-–]\s*|\s+)({_DATE}(?:\s*(?:,\s*&?|&|\band\b)\s*{_DATE})*)\s*[,&]?\s*$")
 _COPY_SUFFIX_RE = re.compile(r"\s*\(copy\)\s*$")
 _SPACE_RE = re.compile(r"\s+")
 
@@ -94,7 +93,7 @@ def classes_with_date_to_book(apps: Apps, now: datetime) -> set[int]:
 def class_signatures(
     apps: Apps,
     *,
-    category_id: int | None = None,
+    category_id: int,
     record_ids: set[int],
 ) -> dict[int, Signature]:
     """Each class's signature: its newest run a class page may show (published or archived, not private).
@@ -104,10 +103,8 @@ def class_signatures(
     """
     offering_model = apps.get_model("classes", "ClassOffering")
     runs = offering_model._base_manager.filter(
-        status__in=_SHOWN_STATUSES, is_private=False, class_record_id__in=record_ids
+        status__in=_SHOWN_STATUSES, is_private=False, class_record_id__in=record_ids, category_id=category_id
     )
-    if category_id is not None:
-        runs = runs.filter(category_id=category_id)
     newest: dict[int, tuple[int, int, str]] = {}
     for pk, record_id, run_category_id, description in runs.order_by("class_record_id", "pk").values_list(
         "pk", "class_record_id", "category_id", "description"
@@ -138,40 +135,16 @@ def base_title(title: str) -> str:
     """``title`` without a trailing list of dates or the " (copy)" Duplicate adds, for comparing titles.
 
     Conservative on purpose: only what ``strip_date_suffix`` drops (" - 6/5/26" and all after it) and
-    a trailing run of numeric dates ("1-1, 1-8, 1-15", "2-6,2-13, 2-20", "- 4/8", "07/22 & 07/29",
-    "9/9 &") come off. Words stay, so "Pick Your November Time" or "September Daytimes" is still part
-    of the title. Used only to choose which class survives, never written anywhere.
+    a trailing list that is clearly dates come off: one holding a slash date ("- 4/8", "07/22 & 07/29",
+    "9/9 &"), or two or more dash dates ("1-1, 1-8, 1-15", "2-6,2-13, 2-20"). One dash range is not
+    a date ("Ages 6-10", "Level 1-2"), and words stay ("Pick Your November Time", "September Daytimes").
     """
     text = _COPY_SUFFIX_RE.sub("", title or "")
     text = _FULL_DATE_SUFFIX_RE.sub("", text)
-    return _DATE_LIST_SUFFIX_RE.sub("", text).strip()
-
-
-def duplicate_groups(apps: Apps, now: datetime) -> list[list[int]]:
-    """Every fold to make: ``[survivor, *folded]`` for each group of two or more classes with a date to
-    book and one signature, ordered by survivor.
-
-    Only the classes with a date to book fold. The survivor is :func:`_survivor_for` the group's oldest:
-    an older class with the same signature and the same :func:`base_title` (Glen's original page, past
-    or Retired), else that oldest class with a date to book.
-    """
-    live = classes_with_date_to_book(apps, now)
-    by_signature: dict[Signature, list[int]] = defaultdict(list)
-    for record_id, sig in class_signatures(apps, record_ids=live).items():
-        by_signature[sig].append(record_id)
-    groups = [sorted(ids) for ids in by_signature.values() if len(ids) > 1]
-    if not groups:
-        return []
-    record_model = apps.get_model("classes", "ClassRecord")
-    titles = dict(record_model._base_manager.values_list("pk", "title"))
-    every = class_signatures(apps, record_ids=set(titles))
-    folds = []
-    for group in groups:
-        oldest = group[0]
-        named = _same_name(every, titles, every[oldest], titles[oldest])
-        survivor = min([oldest, *named])
-        folds.append([survivor, *(record_id for record_id in group if record_id != survivor)])
-    return sorted(folds)
+    match = _DATE_LIST_SUFFIX_RE.search(text)
+    if match is not None and ("/" in match[1] or len(_DATE_RE.findall(match[1])) > 1):
+        text = text[: match.start()]
+    return text.strip()
 
 
 def _same_name(signatures: dict[int, Signature], titles: dict[int, str], sig: Signature, title: str) -> list[int]:
@@ -210,9 +183,10 @@ def class_to_join(apps: Apps, run_id: int, now: datetime) -> int | None:
 
 @dataclass
 class FoldResult:
-    """What one fold did, for the migration's log and the specs."""
+    """What one fold did, for the caller and the specs."""
 
     survivor_id: int
+    renamed_run_ids: list[int] = field(default_factory=list)
     folded_slugs: list[str] = field(default_factory=list)
     runs_moved: int = 0
     eventbrite_marked: int = 0
@@ -229,7 +203,9 @@ def fold(apps: Apps, survivor_id: int, folded_ids: Iterable[int], now: datetime)
     Each folded class leaves a ``FoldedClass`` row: its old address 301s to the survivor, and its runs'
     titles are kept for the migration's reverse. Its class posts move to the survivor, or come off the
     calendar softly when the survivor already has that post. Then the survivor takes the newest folded
-    Search title, Search description and square photo where its own is blank. A class with a date to
+    Search title, Search description and square photo where its own is blank, and a survivor whose
+    title carries a date list is renamed to its :func:`base_title` with every run, so no run that goes
+    live keeps stale dates (unless another class already holds that name). A class with a date to
     book folding in brings a past, Retired or No longer offered survivor back (Scheduled, the mark
     cleared, as publishing a new run does); otherwise it takes the best state of the group. The
     emptied classes are deleted. Runs are only moved, never deleted, and no row outside the class,
@@ -245,6 +221,7 @@ def fold(apps: Apps, survivor_id: int, folded_ids: Iterable[int], now: datetime)
         _move_runs(apps, record, survivor, now, result)
         _move_posts(apps, record, survivor, now, result)
         result.folded_slugs.append(record.slug)
+    _rename_survivor(apps, survivor, result)
     updates = _survivor_updates(survivor, folded, live)
     if (
         survivor.square_crop_size
@@ -297,6 +274,36 @@ def _move_runs(apps: Apps, record: Any, survivor: Any, now: datetime, result: Fo
     folded_model._base_manager.create(
         slug=record.slug, into_id=survivor.pk, title=record.title, state=record.state, runs=before, folded_at=now
     )
+
+
+def _rename_survivor(apps: Apps, survivor: Any, result: FoldResult) -> None:
+    """Give ``survivor`` and every run of it its :func:`base_title`, when its title carries dates.
+
+    Left as it is when another class's runs already hold that name in the Class Type, since two
+    classes may not share one (``ClassOffering._refuse_another_classes_title``). A listed run is
+    queued to send the new name to Eventbrite; ``result.renamed_run_ids`` names every renamed run.
+    """
+    from classes.grouping import grouping_key_for
+    from core.integrations.eventbrite import EventbriteSync
+
+    base = base_title(survivor.title)
+    if not base or base == survivor.title:
+        return
+    offering_model = apps.get_model("classes", "ClassOffering")
+    key = grouping_key_for(base, survivor.category_id)
+    if offering_model._base_manager.filter(grouping_key=key).exclude(class_record_id=survivor.pk).exists():
+        return
+    runs = offering_model._base_manager.filter(class_record_id=survivor.pk)
+    renamed = runs.exclude(title=base)
+    result.eventbrite_marked += (
+        renamed.filter(eventbrite_sync_state="listed")
+        .exclude(eventbrite_rules_agreed_at__isnull=True)
+        .update(eventbrite_sync_state="pending", eventbrite_sync_error=EventbriteSync.EDIT_SAVED)
+    )
+    result.renamed_run_ids.extend(renamed.values_list("pk", flat=True))
+    runs.update(title=base, grouping_key=key)
+    apps.get_model("classes", "ClassRecord")._base_manager.filter(pk=survivor.pk).update(title=base)
+    survivor.title = base
 
 
 def _move_posts(apps: Apps, record: Any, survivor: Any, now: datetime, result: FoldResult) -> None:
@@ -354,37 +361,3 @@ def _survivor_updates(survivor: Any, folded: list[Any], live: set[int]) -> dict[
     if state != survivor.state:
         updates["state"] = state
     return updates
-
-
-def fold_every_group(apps: Apps, now: datetime) -> list[FoldResult]:
-    """Make every fold :func:`duplicate_groups` finds; safe to run again (it then folds nothing)."""
-    return [fold(apps, group[0], group[1:], now) for group in duplicate_groups(apps, now)]
-
-
-def unfold_every_class(apps: Apps) -> int:
-    """Undo every fold its ``FoldedClass`` rows record, newest first; returns how many classes came back.
-
-    Each comes back at its old address with its old title and state, and gets back those of its runs
-    still in the class it was folded into, with their old titles; one with none of them left is not
-    made. Search text and the square photo a survivor took stay with the survivor, posts taken down
-    stay down (each can be restored by hand), and the daily state refresh settles each class's state.
-    """
-    record_model = apps.get_model("classes", "ClassRecord")
-    offering_model = apps.get_model("classes", "ClassOffering")
-    folded_model = apps.get_model("classes", "FoldedClass")
-    restored = 0
-    for row in folded_model._base_manager.select_related("into").order_by("-pk"):
-        record = record_model._base_manager.create(
-            slug=row.slug, title=row.title, category_id=row.into.category_id, state=row.state
-        )
-        moved = 0
-        for pk, before in row.runs.items():
-            moved += offering_model._base_manager.filter(pk=int(pk), class_record_id=row.into_id).update(
-                class_record_id=record.pk, title=before["title"], grouping_key=before["grouping_key"]
-            )
-        row.delete()
-        if moved:
-            restored += 1
-        else:
-            record.delete()
-    return restored

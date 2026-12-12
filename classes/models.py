@@ -2625,18 +2625,28 @@ class ClassOffering(HeroCropMixin, models.Model):
     def _join_matching_class(self, old: "ClassOffering", update_fields: Iterable[str] | None) -> None:
         """A fresh class's only run, published, joins the class it duplicates (#1617, ``classes.folding``).
 
-        Run when this save published the run. When its class holds no other run and an older class
-        has the same Class Type, instructors and description, the fresh class is folded into that one:
-        the run moves there with its title, and the fresh class's address redirects to it. Only a class
-        with a date to book is joined; a past or Retired match leaves the run a class of its own. The fold
-        sends nothing; this publish's own Google Calendar task (queued just before) reads the new title
-        when it runs, and the class's posts are refreshed as any publish refreshes them.
+        Run when this save published the run of a class that has never been live: its only run, the
+        class never yet Scheduled or Between runs (``state_changed_at`` unset), the run never posted to
+        #classes and holding no signup. So a Duplicate's first publish joins, while an established class
+        unpublished and approved again, or sent back for changes and resubmitted, stays as it is.
+
+        It joins :func:`classes.folding.class_to_join`: the oldest class with the same Class Type,
+        instructors, description and base title, in any state (a Retired one comes back), else the
+        oldest with a date to book. The run moves there and takes the class's title, the fresh class's
+        address redirects to it, and a survivor titled with old dates is renamed to its base title. The
+        fold sends nothing itself: this publish's own Google Calendar task reads the new title, each
+        other renamed live run is queued as a title edit queues it, and the class's posts are refreshed.
         """
         written = update_fields is None or "status" in update_fields
         if not (written and old.status != self.Status.PUBLISHED and self.status == self.Status.PUBLISHED):
             return
         own_class_id = self.class_record_id
         if type(self)._default_manager.filter(class_record_id=own_class_id).exclude(pk=self.pk).exists():
+            return
+        record = ClassRecord.objects.get(pk=own_class_id)
+        if record.state != ClassRecord.State.RETIRED or record.state_changed_at is not None:
+            return
+        if self.channel_announced_at is not None or self.registrations.exists():
             return
         from django.apps import apps
 
@@ -2646,14 +2656,23 @@ class ClassOffering(HeroCropMixin, models.Model):
         target_id = folding.class_to_join(apps, self.pk, now)
         if target_id is None:
             return
-        folding.fold(apps, target_id, [own_class_id], now)
+        result = folding.fold(apps, target_id, [own_class_id], now)
         moved = type(self)._default_manager.only("title", "grouping_key").get(pk=self.pk)
         self.title, self.grouping_key = moved.title, moved.grouping_key
         self.class_record = ClassRecord.objects.get(pk=target_id)
 
+        from classes.tasks import sync_class_google_events
         from core.tasks import enqueue_on_commit
         from social.tasks import refresh_class_posts
 
+        renamed_live = (
+            type(self)
+            ._default_manager.filter(pk__in=result.renamed_run_ids, status=self.Status.PUBLISHED, is_private=False)
+            .exclude(pk=self.pk)
+            .values_list("pk", flat=True)
+        )
+        for run_id in renamed_live:
+            enqueue_on_commit(sync_class_google_events, run_id)
         enqueue_on_commit(refresh_class_posts, target_id)
 
     def _refresh_class_state(self, old: "ClassOffering | None") -> None:

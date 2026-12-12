@@ -25,7 +25,7 @@ The home "Get started" checklist a new Member works through (`Member.onboarding`
 _Avoid_: onboarding wizard, onboarding questions, onboarding form.
 
 **Class**:
-One class across every date it runs (`classes.ClassRecord`, #1260): one permanent address under `/classes/`, its title and its Class Type. Run it again and splitting dates add a run to the same class; Duplicate starts a new one. Editing a run's title or Class Type edits the class and every run of it.
+One class across every date it runs (`classes.ClassRecord`, #1260): one permanent address under `/classes/`, its title and its Class Type. Run it again and splitting dates add a run to the same class; Duplicate starts a new one, which joins the class it copied when its first publish leaves it the same class (same Class Type, instructors and description, #1617). Editing a run's title or Class Type edits the class and every run of it.
 _Avoid_: "class record" in member-facing copy (it is the class); "course".
 
 **Class offering**:

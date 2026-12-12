@@ -97,8 +97,21 @@ def _glen_group(source_days: int = 20) -> tuple[ClassOffering, list[ClassOfferin
     return source, copies
 
 
+_FOLD = {"path": "migration"}
+
+
+def _mig() -> Any:
+    return import_module(MIGRATION)
+
+
 def _migrate() -> None:
-    import_module(MIGRATION).fold_duplicates(apps, None)
+    """Fold every group: through migration 0126, or its groups through the live ``folding.fold``."""
+    if _FOLD["path"] == "migration":
+        _mig().fold_duplicates(apps, None)
+        return
+    now = timezone.now()
+    for group in _mig().duplicate_groups(apps, now):
+        folding.fold(apps, group[0], group[1:], now)
 
 
 def _get(client: Client, path: str) -> Any:
@@ -106,6 +119,7 @@ def _get(client: Client, path: str) -> Any:
 
 
 def describe_the_base_title():
+    @pytest.mark.parametrize("module", ["live", "migration"])
     @pytest.mark.parametrize(
         ("title", "base"),
         [
@@ -124,10 +138,17 @@ def describe_the_base_title():
             ),
             ("Blacksmithing 101 with Billy - September Daytimes", "Blacksmithing 101 with Billy - September Daytimes"),
             ("Blacksmithing 101", "Blacksmithing 101"),
+            ("Kids Clay Ages 6-10", "Kids Clay Ages 6-10"),
+            ("Kids Clay Ages 11-14", "Kids Clay Ages 11-14"),
+            ("Wheel Throwing Level 1-2", "Wheel Throwing Level 1-2"),
+            ("Wheel Throwing - Level 3-4", "Wheel Throwing - Level 3-4"),
+            ("Forge a Chain with Mona! 5/24", "Forge a Chain with Mona!"),
+            ("Weld a Gate 3-5 and 3-12", "Weld a Gate"),
         ],
     )
-    def it_drops_only_a_trailing_date_list(title: str, base: str):
-        assert folding.base_title(title) == base
+    def it_drops_only_a_trailing_date_list(module: str, title: str, base: str):
+        source = folding if module == "live" else _mig()
+        assert source.base_title(title) == base
 
 
 def describe_the_match_rule():
@@ -145,10 +166,10 @@ def describe_the_match_rule():
         category, glen = CategoryFactory(), InstructorFactory()
         first = _class("Forge a Hook", category=category, instructor=glen)
         second = _class("Forge a Hook 2-5", category=category, instructor=glen, description="Forge a hook . ")
-        assert folding.duplicate_groups(apps, timezone.now()) == []
+        assert _mig().duplicate_groups(apps, timezone.now()) == []
         ClassOffering.objects.filter(pk=second.pk).update(description=f"  {GLEN_DESCRIPTION}\n")
 
-        assert folding.duplicate_groups(apps, timezone.now()) == [[first.class_record_id, second.class_record_id]]
+        assert _mig().duplicate_groups(apps, timezone.now()) == [[first.class_record_id, second.class_record_id]]
 
     def it_does_not_fold_another_instructor_or_class_type():
         category, glen = CategoryFactory(), InstructorFactory()
@@ -156,14 +177,14 @@ def describe_the_match_rule():
         _class("Forge a Hook with Billy", category=category, instructor=InstructorFactory())
         _class("Forge a Hook in Wood", category=CategoryFactory(), instructor=glen)
 
-        assert folding.duplicate_groups(apps, timezone.now()) == []
+        assert _mig().duplicate_groups(apps, timezone.now()) == []
 
     def it_does_not_fold_on_a_blank_description():
         category, glen = CategoryFactory(), InstructorFactory()
         _class("Forge a Hook", category=category, instructor=glen, description="")
         _class("Forge a Hook 2-5", category=category, instructor=glen, description="<p></p>")
 
-        assert folding.duplicate_groups(apps, timezone.now()) == []
+        assert _mig().duplicate_groups(apps, timezone.now()) == []
 
     def it_judges_a_class_only_by_runs_its_page_may_show():
         category, glen = CategoryFactory(), InstructorFactory()
@@ -171,7 +192,7 @@ def describe_the_match_rule():
         _class("Forge a Hook 2-5", category=category, instructor=glen, status=ClassOffering.Status.DRAFT)
         _class("Forge a Hook 3-5", category=category, instructor=glen, is_private=True)
 
-        assert folding.duplicate_groups(apps, timezone.now()) == []
+        assert _mig().duplicate_groups(apps, timezone.now()) == []
 
     def it_judges_a_class_by_its_newest_shown_run():
         category, glen = CategoryFactory(), InstructorFactory()
@@ -182,7 +203,7 @@ def describe_the_match_rule():
         )
         second = _class("Forge a Hook 2-5", category=category, instructor=glen)
 
-        assert folding.duplicate_groups(apps, timezone.now()) == [[first.class_record_id, second.class_record_id]]
+        assert _mig().duplicate_groups(apps, timezone.now()) == [[first.class_record_id, second.class_record_id]]
 
     def it_leaves_out_a_class_with_no_date_to_book():
         category, glen = CategoryFactory(), InstructorFactory()
@@ -197,7 +218,7 @@ def describe_the_match_rule():
             flexible_ends_on=timezone.localdate() - timedelta(days=1),
         )
 
-        groups = folding.duplicate_groups(apps, timezone.now())
+        groups = _mig().duplicate_groups(apps, timezone.now())
 
         assert [len(group) for group in groups] == [2]
 
@@ -208,6 +229,13 @@ def describe_the_match_rule():
 
         assert folding.class_to_join(apps, private.pk, timezone.now()) is None
 
+    def it_offers_no_class_to_join_whose_description_is_blank():
+        category, glen = CategoryFactory(), InstructorFactory()
+        _class("Forge a Hook", category=category, instructor=glen, description="")
+        run = _class("Forge a Hook 2-5", category=category, instructor=glen)
+
+        assert folding.class_to_join(apps, run.pk, timezone.now()) is None
+
     def it_offers_no_class_to_join_for_a_blank_description():
         category, glen = CategoryFactory(), InstructorFactory()
         _class("Forge a Hook", category=category, instructor=glen, description="")
@@ -217,6 +245,13 @@ def describe_the_match_rule():
 
 
 def describe_the_migration():
+    @pytest.fixture(autouse=True, params=["migration", "live"])
+    def fold_path(request: pytest.FixtureRequest) -> Any:
+        """Each spec runs through migration 0126's frozen fold and through the live ``folding.fold``."""
+        _FOLD["path"] = request.param
+        yield
+        _FOLD["path"] = "migration"
+
     def it_folds_glens_eight_classes_into_the_oldest(client: Client):
         source, copies = _glen_group()
         survivor = source.class_record
@@ -312,6 +347,46 @@ def describe_the_migration():
         response = _get(client, "/classes/blacksmithing-101-with-glen-copy/")
         assert response["Location"] == "/classes/blacksmithing-101-with-glen/"
 
+    def it_renames_a_survivor_titled_with_old_dates_and_every_run_of_it():
+        category, billy = CategoryFactory(), InstructorFactory()
+        original = _class(
+            "Introduction to Blacksmithing with Billy - 9/10 & 9/13", category=category, instructor=billy, days=-400
+        )
+        ClassOffering.objects.filter(pk=original.pk).update(
+            eventbrite_sync_state=ClassOffering.EventbriteSyncState.LISTED, eventbrite_rules_agreed_at=timezone.now()
+        )
+        first = _class("Introduction to Blacksmithing with Billy 1-5, 1-12", category=category, instructor=billy)
+        second = _class("Introduction to Blacksmithing with Billy 2-5, 2-12", category=category, instructor=billy)
+
+        _migrate()
+
+        record = ClassRecord.objects.get(pk=original.class_record_id)
+        assert record.title == "Introduction to Blacksmithing with Billy"
+        runs = ClassOffering.objects.filter(pk__in=[original.pk, first.pk, second.pk])
+        assert {(run.class_record_id, run.title, run.grouping_key) for run in runs} == {
+            (
+                record.pk,
+                "Introduction to Blacksmithing with Billy",
+                f"introduction-to-blacksmithing-with-billy:{category.pk}",
+            )
+        }
+        old = runs.get(pk=original.pk)
+        assert (old.eventbrite_sync_state, old.eventbrite_sync_error) == (
+            ClassOffering.EventbriteSyncState.PENDING,
+            EventbriteSync.EDIT_SAVED,
+        )
+
+    def it_keeps_a_dated_survivor_title_another_class_already_holds():
+        category, billy = CategoryFactory(), InstructorFactory()
+        original = _class("Weld a Gate 9/10 & 9/13", category=category, instructor=billy, days=-400)
+        _class("Weld a Gate 1-5, 1-12", category=category, instructor=billy)
+        _class("Weld a Gate 2-5, 2-12", category=category, instructor=billy)
+        _class("Weld a Gate", category=category, instructor=billy, description="Another gate class.", days=-400)
+
+        _migrate()
+
+        assert ClassRecord.objects.get(pk=original.class_record_id).title == "Weld a Gate 9/10 & 9/13"
+
     def it_never_folds_or_moves_a_past_class():
         category, glen = CategoryFactory(), InstructorFactory()
         past = _class("Forge a Hook", category=category, instructor=glen, days=-30)
@@ -337,16 +412,6 @@ def describe_the_migration():
         assert ClassOffering.objects.get(pk=newer_live.pk).title == "Forge a Hook Evenings"
         assert ClassOffering.objects.get(pk=retired.pk).class_record_id == retired.class_record_id
         assert ClassOffering.objects.get(pk=retired.pk).title == "Forge a Hook"
-
-    def it_is_safe_to_run_twice(capsys: pytest.CaptureFixture[str]):
-        _glen_group()
-        _migrate()
-        rows = list(ClassOffering.objects.order_by("pk").values_list("pk", "class_record_id", "title"))
-
-        _migrate()
-
-        assert list(ClassOffering.objects.order_by("pk").values_list("pk", "class_record_id", "title")) == rows
-        assert capsys.readouterr().out.splitlines()[-1] == "Folded 0 classes into 0."
 
     def it_gives_the_survivor_the_newest_search_text_and_square_it_lacks():
         category, glen = CategoryFactory(), InstructorFactory()
@@ -498,6 +563,40 @@ def describe_the_migration():
         assert ClassRecord.objects.filter(slug="blacksmithing-101-with-glen-copy-metalworking").exists()
 
 
+def describe_migration_0126():
+    def it_is_safe_to_run_twice(capsys: pytest.CaptureFixture[str]):
+        _glen_group()
+        _mig().fold_duplicates(apps, None)
+        rows = list(ClassOffering.objects.order_by("pk").values_list("pk", "class_record_id", "title"))
+
+        _mig().fold_duplicates(apps, None)
+
+        assert list(ClassOffering.objects.order_by("pk").values_list("pk", "class_record_id", "title")) == rows
+        assert capsys.readouterr().out.splitlines()[-1] == "Folded 0 classes into 0."
+
+    def it_folds_on_the_historical_models_it_was_written_for(client: Client):
+        from django.db import connection
+        from django.db.migrations.executor import MigrationExecutor
+
+        source, copies = _glen_group(source_days=-400)
+        state = MigrationExecutor(connection).loader.project_state(
+            [("classes", "0126_fold_duplicate_classes"), ("social", "0011_socialsettings_cadence_live_since")]
+        )
+
+        _mig().fold_duplicates(state.apps, None)
+
+        runs = ClassOffering.objects.filter(pk__in=[source.pk, *(copy.pk for copy in copies)])
+        assert {(run.class_record_id, run.title) for run in runs} == {
+            (source.class_record_id, "Blacksmithing 101 with Glen")
+        }
+        assert ClassRecord.objects.get(pk=source.class_record_id).state == ClassRecord.State.SCHEDULED
+        response = _get(client, "/classes/blacksmithing-101-with-glen-copy-metalworking-2/")
+        assert response["Location"] == "/classes/blacksmithing-101-with-glen/"
+
+    def it_marks_eventbrite_with_the_reason_an_edit_save_gives():
+        assert _mig()._EDIT_SAVED == EventbriteSync.EDIT_SAVED
+
+
 def describe_a_fold_into_a_class_that_was_itself_folded():
     def it_sends_the_older_address_on_to_the_last_class():
         category, glen = CategoryFactory(), InstructorFactory()
@@ -620,6 +719,62 @@ def describe_publishing_a_duplicate():
         assert (copy.class_record_id, copy.title) == (retired.class_record_id, "Forge a Hook")
         record = ClassRecord.objects.get(pk=retired.class_record_id)
         assert (record.state, record.no_longer_offered) == (ClassRecord.State.SCHEDULED, False)
+
+    def it_drops_a_retired_originals_old_dates_when_a_copy_joins_it():
+        from classes.tasks import sync_class_google_events
+
+        category, billy = CategoryFactory(), InstructorFactory()
+        retired = _class(
+            "Introduction to Blacksmithing with Billy - 9/10 & 9/13",
+            category=category,
+            instructor=billy,
+            description=READY_DESCRIPTION,
+            days=-400,
+        )
+        copy = ClassOffering.objects.get(pk=retired.pk).duplicate()
+        _dated(copy, 40)
+
+        with patch("core.tasks.enqueue_on_commit") as enqueue:
+            copy.publish(None)
+
+        assert (copy.class_record_id, copy.title) == (
+            retired.class_record_id,
+            "Introduction to Blacksmithing with Billy",
+        )
+        assert ClassOffering.objects.get(pk=retired.pk).title == "Introduction to Blacksmithing with Billy"
+        assert any(c.args == (sync_class_google_events, retired.pk) for c in enqueue.call_args_list)
+
+    def it_does_not_join_when_an_established_class_is_approved_again():
+        source = _source()
+        established = _copy_of(source, title="Forge a Hook Evenings", description=f"{READY_DESCRIPTION} Bring gloves.")
+        established.publish(None)
+        ClassOffering.objects.filter(pk=established.pk).update(description=READY_DESCRIPTION)
+        established = ClassOffering.objects.get(pk=established.pk)
+        established.unpublish(None)
+
+        established.publish(None)
+
+        assert established.class_record_id != source.class_record_id
+        assert established.title == "Forge a Hook Evenings"
+
+    def it_does_not_join_once_the_run_was_posted_to_classes():
+        source = _source()
+        copy = _copy_of(source)
+        ClassOffering.objects.filter(pk=copy.pk).update(channel_announced_at=timezone.now())
+        copy.channel_announced_at = timezone.now()
+
+        copy.publish(None)
+
+        assert copy.class_record_id != source.class_record_id
+
+    def it_does_not_join_a_run_someone_signed_up_for():
+        source = _source()
+        copy = _copy_of(source)
+        RegistrationFactory(class_offering=copy)
+
+        copy.publish(None)
+
+        assert copy.class_record_id != source.class_record_id
 
     def it_does_not_join_a_past_class_under_another_name():
         category, glen = CategoryFactory(), InstructorFactory()

@@ -3,6 +3,6 @@ audience = ["instructors", "admins"]
 date = "2026-12-11"
 title = "One page per class"
 changes = [
-  "A class you Duplicate and publish without changing its description now joins the original class's page as another date, instead of becoming a second page.",
+  "A class you Duplicate now joins the class it copied when you publish it with the same Class Type, instructors and description. Its dates show on the original class page, under the original class's title.",
   "Copies already made this way, such as Blacksmithing 101 with Glen's January to March dates, are now dates on their original class page. Old links to a copy still open it.",
 ]
