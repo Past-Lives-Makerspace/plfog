@@ -42,7 +42,7 @@ charset-normalizer==3.5.3
     # via requests
 click==8.5.1
     # via x-wr-timezone
-cryptography==51.0.0
+cryptography==51.0.1
     # via
     #   -r requirements.in
     #   google-auth
@@ -68,19 +68,19 @@ django==6.0.11
     #   django-tasks-db
     #   django-unfold
     #   djangorestframework
-django-allauth==65.23.0
+django-allauth==65.23.1
     # via -r requirements.in
-django-anymail==15.3
+django-anymail[resend]==15.3
     # via -r requirements.in
 django-oauth-toolkit==3.4.2
     # via -r requirements.in
-django-storages==1.14.6
+django-storages[s3]==1.14.6
     # via -r requirements.in
 django-stubs-ext==6.1.2
     # via django-tasks-db
 django-tasks-db==0.13.0
     # via -r requirements.in
-django-unfold==0.111.0
+django-unfold==0.112.0
     # via -r requirements.in
 djangorestframework==3.18.3
     # via -r requirements.in
@@ -90,9 +90,9 @@ frozenlist==1.8.0
     #   aiosignal
 google-api-core==2.45.0
     # via google-api-python-client
-google-api-python-client==2.203.0
+google-api-python-client==2.204.0
     # via -r requirements.in
-google-auth==2.63.2
+google-auth==2.63.4
     # via
     #   -r requirements.in
     #   google-api-core
@@ -120,7 +120,7 @@ httpx==0.29.0
     # via
     #   -r requirements.in
     #   svix
-icalendar==7.3.2
+icalendar==7.3.3
     # via
     #   -r requirements.in
     #   recurring-ical-events
@@ -169,9 +169,9 @@ protobuf==7.36.2
     #   google-api-core
     #   googleapis-common-protos
     #   proto-plus
-psycopg==3.3.9
+psycopg[binary]==3.3.10
     # via -r requirements.in
-psycopg-binary==3.3.9
+psycopg-binary==3.3.10
     # via psycopg
 py-vapid==1.9.6
     # via pywebpush
@@ -201,7 +201,7 @@ python-dateutil==2.9.0.post0
     #   svix
 pywebpush==2.5.0
     # via -r requirements.in
-recurring-ical-events==3.8.2
+recurring-ical-events==3.10.3
     # via -r requirements.in
 requests==2.34.2
     # via
@@ -215,7 +215,7 @@ s3transfer==0.19.3
     # via boto3
 segno==1.6.6
     # via -r requirements.in
-sentry-sdk==2.77.0
+sentry-sdk==2.78.0
     # via -r requirements.in
 six==1.17.0
     # via python-dateutil
@@ -229,7 +229,6 @@ svix==2.11.2
     # via django-anymail
 typing-extensions==4.16.0
     # via
-    #   anyio
     #   django-stubs-ext
     #   django-tasks-db
     #   jwcrypto
