@@ -39,6 +39,16 @@ The allauth adapter (`plfog/adapters.py`) checks this before allowing new signup
 - `invite_member` — POST view at `/admin/membership/member/invite/`; calls `Invite.create_and_send()`
 - `take_snapshot` — POST view at `/admin/take-snapshot/`; calls `FundingSnapshot.take()`
 
+## Owed column drops (#1651)
+
+These fields left their models in state only (`SeparateDatabaseAndState`), because the release still serving while a deploy migrates has them on its models and selects them on every load (STANDARDS 10). Their columns stay until the release after #1651 is live; then one migration per app drops them:
+
+- `membership_member`: `teaching_applied_at`, `teaching_application_note`, `teaching_contact_method`, `teaching_contact_detail`, `teaching_website`, `teaching_socials`, `teaching_experience`, `teaching_class_title`, `teaching_class_format`, `teaching_shop_area`, `teaching_practice_years`, `teaching_taught_where`, `teaching_certifications`, `teaching_space_needs`, `teaching_class_size`, `teaching_availability`, `teaching_anything_else`, `teaching_decided_at`, `teaching_decline_reason` (membership `0319`)
+- `core_siteconfiguration.general_calendar_url` and `core_userprofile.tour_status_checked_at` (core `0165`)
+- `sell_sale.fee_wait_alerted_at` (sell `0006`)
+
+Drop them as `classes 0127`, `core 0165` and `membership 0319` drop theirs: a `RunPython` that drops each column only where it is there, with a reverse that adds it back. SQLite rebuilds a table from the migration state on most changes, so a test database may have lost a column already, and SQLite has no `DROP COLUMN IF EXISTS`. Until they drop, a new field on one of these tables must be added with plain `ADD COLUMN` SQL, as `membership 0317` did, or a SQLite rebuild drops them silently.
+
 ## URLs (core.urls)
 
 - `/` — home / dashboard

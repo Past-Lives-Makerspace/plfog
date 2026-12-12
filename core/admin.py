@@ -7,7 +7,6 @@ from typing import Any
 from django import forms as dj_forms
 from django.contrib import admin, messages
 from django.http import HttpRequest, HttpResponse
-from django.utils.html import format_html
 from django_tasks_db.admin import DBTaskResultAdmin as PackageTaskResultAdmin
 from django_tasks_db.models import DBTaskResult
 from unfold.admin import ModelAdmin
@@ -15,14 +14,8 @@ from unfold.admin import ModelAdmin
 from .models import CalendarFeed, SiteConfiguration
 
 
-_ICAL_TOOLTIP = (
-    "In Google Calendar \u2192 Settings \u2192 your calendar \u2192 "
-    "\u2018Secret address in iCal format\u2019. Leave blank if not using Google Calendar."
-)
-
-
 class _SiteConfigurationAdminForm(dj_forms.ModelForm):
-    """Custom admin form: color pickers for calendar colors, ? tooltip on the iCal URL label."""
+    """Custom admin form: color pickers for the calendar colors."""
 
     class Meta:
         model = SiteConfiguration
@@ -34,30 +27,7 @@ class _SiteConfigurationAdminForm(dj_forms.ModelForm):
             "classes_calendar_color": dj_forms.TextInput(
                 attrs={"type": "color", "style": "width:56px;height:36px;padding:2px;cursor:pointer;"},
             ),
-            "general_calendar_url": dj_forms.URLInput(
-                attrs={"placeholder": "https://calendar.google.com/calendar/ical/..."},
-            ),
         }
-
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
-        super().__init__(*args, **kwargs)
-        self.fields["general_calendar_url"].help_text = ""
-        self.fields["general_calendar_url"].label = format_html(
-            "General Calendar iCal URL"
-            '<span x-data="{{ open: false }}"'
-            ' style="position:relative;display:inline-flex;vertical-align:middle;margin-left:5px;">'
-            '<button type="button" @mouseenter="open=true" @mouseleave="open=false"'
-            ' style="cursor:help;color:#96ACBB;border:1px solid currentColor;border-radius:50%;'
-            "width:15px;height:15px;display:inline-flex;align-items:center;justify-content:center;"
-            'font-size:10px;font-weight:700;background:none;padding:0;line-height:1;">?</button>'
-            '<div x-show="open" x-cloak'
-            ' style="position:absolute;bottom:calc(100% + 6px);left:0;'
-            "background:#1e2530;color:#e8eaed;font-size:0.8rem;line-height:1.5;"
-            "padding:8px 12px;border-radius:6px;min-width:240px;max-width:320px;"
-            'box-shadow:0 4px 16px rgba(0,0,0,0.4);z-index:999;white-space:normal;">'
-            "{}</div></span>",
-            _ICAL_TOOLTIP,
-        )
 
 
 @admin.register(CalendarFeed)
@@ -111,11 +81,8 @@ class SiteConfigurationAdmin(ModelAdmin):
         (
             "General Calendar",
             {
-                "fields": [
-                    "general_calendar_url",
-                    ("general_calendar_color", "general_calendar_last_fetched_at"),
-                ],
-                "description": "Paste the 'Secret address in iCal format' from Google Calendar to sync general makerspace events. Syncs automatically when you save.",
+                "fields": [("general_calendar_color", "general_calendar_last_fetched_at")],
+                "description": "General makerspace events come from the Calendar Feeds list. Every feed syncs when you save.",
             },
         ),
         (
@@ -164,17 +131,11 @@ class SiteConfigurationAdmin(ModelAdmin):
         return False
 
     def save_model(self, request: HttpRequest, obj: SiteConfiguration, form: Any, change: bool) -> None:
-        """Trigger an immediate sync of every configured CalendarFeed when the URL is set.
-
-        The legacy ``general_calendar_url`` field is kept on the model for one release
-        so existing Django-admin workflows continue to function during the migration
-        to the new multi-feed list. Either path triggers ``sync_general_calendar``,
-        which now iterates every ``CalendarFeed`` row.
-        """
+        """Sync every ``CalendarFeed`` at once on save, when there is one to sync."""
         super().save_model(request, obj, form, change)
         from hub.calendar_service import sync_general_calendar
 
-        if obj.general_calendar_url or CalendarFeed.objects.exists():
+        if CalendarFeed.objects.exists():
             try:
                 count = sync_general_calendar()
             except Exception as exc:  # noqa: BLE001

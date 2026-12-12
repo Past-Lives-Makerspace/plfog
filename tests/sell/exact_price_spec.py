@@ -67,7 +67,7 @@ def describe_new_piece():
         piece = PieceFactory(created_by=SellerFactory(), price=Decimal("20.91"))
         sale = Sale.record(piece, payment_intent="pi_exact", session_id="cs_exact", amount_cents=piece.price_cents)
         split = sale.split()
-        assert (split.net_cents, split.past_lives_cents, split.artists_cents) == (2000, 400, 1600)
+        assert (split.net_cents, split.past_lives_cents, sum(cents for _, cents in split.artists)) == (2000, 400, 1600)
 
 
 def describe_edit():
