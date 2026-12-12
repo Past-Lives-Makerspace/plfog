@@ -40,6 +40,11 @@ AIRTABLE_PULL_UTC_HOUR = 10
 # How much of a failed run's error line the Webmaster alert quotes (push trims it further).
 ALERT_ERROR_LIMIT = 300
 
+# How long a job's run may stay RUNNING before ``check_task_queue`` marks it FAILED (#1647). The slowest
+# job took 6 minutes in the 60 days to 2026-12-12; a run still RUNNING an hour on lost its process (a
+# deploy, an out of memory kill) and would otherwise say RUNNING for ever.
+DEFAULT_RUN_TIMEOUT = timedelta(hours=1)
+
 if TYPE_CHECKING:
     from django.contrib.auth.models import User
 
@@ -89,6 +94,8 @@ class ScheduledJob:
     # The pickable frequencies this job's own logic cannot work at, each as (cadence, reason).
     # Every other one is offered on Automations (#1427: every job gets every frequency it can run at).
     excluded_cadences: tuple[tuple[str, str], ...] = ()
+    # How long one run may take before it counts as lost (``fail_overdue_runs``).
+    timeout: timedelta = DEFAULT_RUN_TIMEOUT
 
     @property
     def cadence_choices(self) -> tuple[str, ...]:
@@ -691,8 +698,9 @@ SCHEDULED_JOBS: list[ScheduledJob] = [
         name="Background task watch",
         description=(
             "Alerts the Webmasters about every background task that failed, and fails when a task has "
-            "waited over an hour for the task worker or run over an hour. A task still running after "
-            "6 hours is marked failed, because the worker that ran it is gone."
+            "waited over 10 minutes for the task worker or run over an hour. A task still running after "
+            "6 hours, or an automation run still running past its time limit, is marked failed, because "
+            "the process that ran it is gone."
         ),
         command="check_task_queue",
         schedule_label="Every 15 min",
@@ -1068,6 +1076,41 @@ def alert_unrecovered_failures(keys: list[str], since: datetime, until: datetime
     for run in last_failure.values():
         alert_webmasters(run)
     return list(last_failure)
+
+
+class RunLostError(Exception):
+    """Recorded on a run its process never finished, so the run history and the alert can say so."""
+
+
+def fail_overdue_runs(now: datetime) -> list[str]:
+    """Mark every run still RUNNING past its job's ``timeout`` FAILED, alert for each job, and return the keys.
+
+    ``record_run`` marks a run OK or FAILED as it ends, but a process killed mid run (a deploy, an out of
+    memory kill) leaves its row RUNNING for ever (#1647). Each job's newest lost run speaks for it in the
+    alert, whose ledger lets one through per job per Pacific day. A key the registry no longer knows gets
+    :data:`DEFAULT_RUN_TIMEOUT`.
+    """
+    from core.models import ScheduledTaskRun
+
+    shortest = min([DEFAULT_RUN_TIMEOUT, *(job.timeout for job in SCHEDULED_JOBS)])
+    candidates = ScheduledTaskRun.objects.filter(
+        status=ScheduledTaskRun.Status.RUNNING, started_at__lt=now - shortest
+    ).order_by("task_key", "-started_at")
+    newest: dict[str, tuple[ScheduledTaskRun, RunLostError]] = {}
+    for run in candidates:
+        job = JOBS_BY_KEY.get(run.task_key)  # a retired job's history outlives its registry row
+        timeout = job.timeout if job is not None else DEFAULT_RUN_TIMEOUT
+        if run.started_at >= now - timeout:
+            continue
+        error = RunLostError(
+            f"The run was still marked running {timeout.total_seconds() / 60:.0f} minutes after it started; "
+            "the process running it stopped (a deploy or an out of memory kill)."
+        )
+        run.mark_failed(error)
+        newest.setdefault(run.task_key, (run, error))
+    for run, error in newest.values():
+        alert_webmasters(run, error)
+    return list(newest)
 
 
 def _prune_run_history(key: str) -> None:
