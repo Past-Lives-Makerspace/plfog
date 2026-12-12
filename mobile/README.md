@@ -75,9 +75,8 @@ npx cap open ios         # opens Xcode
 ```
 
 In Xcode: set the signing team, then Product → Archive → distribute to TestFlight.
-⚠️ Apple **Guideline 4.2** rejects pure "website in a box" apps — the native push
-+ QR check-in features (Phase 3) are what clear that bar, so land those before the
-first iOS submission.
+Apple **Guideline 4.2** rejects pure "website in a box" apps; the native features
+(push through `core/fcm.py` and `static/js/native-push.js`, biometric unlock) are what clear it.
 
 ## Pointing at a dev server
 
@@ -86,12 +85,7 @@ the local WSL server, edit `server` in `capacitor.config.ts` to your machine's L
 IP (e.g. `http://192.168.1.50:8000`, `cleartext: true`), add that host to
 `ALLOWED_HOSTS`, then `npx cap sync`.
 
-## Roadmap
+## Status
 
-- **Phase 1 — shell** ✅ (this folder; Android builds, points at prod)
-- **Phase 2 — Android internal testing** — sign an `.aab`, upload to Play internal track
-- **Phase 3 — native value-add** — push (FCM/APNs → new Django device-token endpoint),
-  QR check-in scanner, biometric unlock; make templates app-aware (`window.Capacitor`,
-  safe-area insets, external links → system browser, Android back button)
-- **Phase 4 — iOS + TestFlight** (on the Mac)
-- **Phase 5 — store listings** — icons, screenshots, privacy policy, data-safety forms
+Both apps are live on the App Store and Google Play. A change to a Capacitor plugin
+ships only in a new app release.

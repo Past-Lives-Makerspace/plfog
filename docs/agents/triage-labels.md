@@ -12,8 +12,4 @@ The skills speak in terms of five canonical triage roles. This file maps those r
 
 When a skill mentions a role (e.g. "apply the AFK-ready triage label"), use the corresponding label string from this table.
 
-All five labels exist on the repo. `wontfix` predates this file, as do the category labels `bug` and `enhancement`; the other four were created on 2026-09-19 for `/triage`.
-
 These are a triage vocabulary, not a progress view. Where an issue stands in the work is the board's Status column (Backlog, Triage / Not Started, In Progress, In Draft (Awaiting Mock/Screenshot Approval), In Bot Review, Ready to Merge, Done), and `/triage` never moves that. `ready-for-agent` on an issue means it is specified well enough for `/drive`, not that anyone has started.
-
-Edit the right-hand column to match whatever vocabulary you actually use.

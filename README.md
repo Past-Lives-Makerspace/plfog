@@ -10,7 +10,7 @@ It runs as **two surfaces** that mirror production:
 | Surface | Local host | What it is |
 |---|---|---|
 | **Members** | `pastlives.test:8000` | Member dashboard, membership, billing, studio rentals |
-| **Book** | `book.pastlives.test:8000` | Public-facing class catalog and booking |
+| **Classes** | `book.pastlives.test:8000` | Public class catalog and booking (classes.pastlives.space in production) |
 
 **Stack:** Django (Python 3.13) · PostgreSQL · server-rendered templates · Stripe billing ·
 Airtable sync · web push. Hosted on [Render](https://render.com).
@@ -49,7 +49,7 @@ docker compose up -d
 When both containers report healthy (`docker compose ps`), open:
 
 - **Members:** <http://pastlives.test:8000>
-- **Book:** <http://book.pastlives.test:8000>
+- **Classes:** <http://book.pastlives.test:8000>
 
 ### 4. Log in
 
@@ -110,22 +110,21 @@ files are named `*_spec.py`, with `describe_*` blocks and `it_*` functions. Test
 [`factory-boy`](https://factoryboy.readthedocs.io/) factories.
 
 ```bash
-pytest                       # run the suite (unit tests; e2e deselected by default)
-pytest path/to/foo_spec.py   # run one file
-pytest -m e2e                # run the Playwright browser tests
+python .github/scripts/affected_specs.py origin/main | xargs -r pytest   # the specs your branch can break
+pytest path/to/foo_spec.py   # one file
+pytest -m e2e                # the Playwright browser tests
 ```
 
-- **Coverage gate: 98%.** CI fails under it (`fail_under = 98`). Branch coverage is on.
-- **Mutation testing** is not in CI: pytest-leela cannot test code that imports Django models (#931).
-- Every code path should be covered — mock external services (Stripe, Airtable, Resend), never the
-  database or models.
+The full suite is about 30,000 specs and runs nightly in CI. CI holds the lines a PR changes to 98%
+coverage, branches included. Mock external services (Stripe, Airtable, Resend), never the database
+or models.
 
 ### Lint & types
 
 ```bash
 ruff format .        # auto-format
 ruff check --fix .   # lint
-mypy plfog/ core/ membership/ hub/
+make typecheck       # mypy over the folders CI checks
 ```
 
 CI runs `ruff check`, `ruff format --check`, and `mypy` on every pull request, alongside the test
@@ -140,12 +139,10 @@ suite. All of it must be green to merge.
 > **Merging to `main` auto-deploys to production.** There is no manual deploy step.
 
 - The `plfog` web service redeploys on every push to `main`.
-- **Pull requests get their own preview environment** automatically (Render PR previews), so you can
-  click around a branch before it merges.
 - Two scheduled **cron services** run alongside the web app: a nightly Airtable → Django pull and a
   15-minute dispatcher for background tasks (see `render.yaml`).
-- On merge to `main`, a GitHub Action reads the latest changelog entry and posts a release
-  announcement to the Past Lives **Discord**.
+- On merge to `main`, `release.yml` announces the changelog fragments that push added on the Past
+  Lives **Discord**.
 
 ---
 
@@ -175,17 +172,8 @@ folded from the fragments over [`changelog/base.json`](changelog/base.json) plus
 open at once cannot collide over it and a rebase cannot leave one stale. The machinery and the
 reasoning are in [`plfog/changelog.py`](plfog/changelog.py).
 
-**A pull request with no fragment and no `no-changelog` label fails CI.** That check replaced a
-post-merge guard that could only catch a narrower mistake, and only after Render had already
-deployed it.
-
-On merge, [`release.yml`](.github/workflows/release.yml) folds the version, pushes the tag, and
-announces **the fragments that push added** — so editing one that already shipped re-announces
-nothing. To re-send a post that failed, `gh workflow run release.yml`; check first whether members
-have already seen it, because a Discord post cannot be unsent. `python manage.py announce_release`
-is **not** a companion to it: `release.published` is registered on Discord as well as email, so
-running both announces the same release twice. See [`AGENTS.md`](AGENTS.md) under "Versioning &
-Changelog".
+A pull request with no fragment and no `no-changelog` label fails CI. Releases and re-announcing
+are in [`AGENTS.md`](AGENTS.md) under "Releases".
 
 ---
 
@@ -199,30 +187,23 @@ A good PR:
 1. **Branches off `main`** and targets it with a pull request.
 2. **Keeps the suite green** — tests, coverage (98%), `ruff`, and `mypy` all pass in CI.
 3. **Adds or updates tests** for the behavior you change.
-4. **Bumps `plfog/version.py`** and adds a member-friendly `CHANGELOG` entry (see above), if the
-   change is something members would notice.
+4. **Adds one `changelog.d/` fragment** (see above) and leaves version numbers alone.
 5. **Follows the house style** — fat models / skinny views, full type annotations, `help_text` on
    model fields. The conventions live in [`STANDARDS.md`](STANDARDS.md).
 
-Not sure where something lives? Start with the map below.
+Issues and PR descriptions follow [`CONTRIBUTING.md`](CONTRIBUTING.md). Not sure where something lives? Start with the map below.
 
 ---
 
 ## Project layout & docs
 
-- **[CODEBASE_INDEX.md](CODEBASE_INDEX.md)** — full app map: models, URLs, integrations.
+- **[CODEBASE_INDEX.md](CODEBASE_INDEX.md)** — full app map: apps, models, integrations.
 - **[FRONTEND.md](FRONTEND.md)** — component library, design system, page-building rules.
 - **[STANDARDS.md](STANDARDS.md)** — coding standards, testing rules and known traps, for every contributor.
-- **[AGENTS.md](AGENTS.md)** — project operations: releases, changelog, automated review. `CLAUDE.md` links to it.
+- **[AGENTS.md](AGENTS.md)** — ground rules, releases and review; read it first. `CLAUDE.md` is a symlink to it.
 - Each Django app (`core/`, `membership/`, `hub/`, …) has its own `AGENTS.md` with per-app detail.
 
 ---
-
-## Versioning scheme
-
-The project is pre-1.0, so releases use **`0.X.Y`**: `X` increments for each notable
-feature release, and `Y` for the fixes and small things in between. It resets to `0.1.0` at the
-start and counts up — no jump straight to a `1.0`/`2.0` until the app is officially "done."
 
 ## License
 
