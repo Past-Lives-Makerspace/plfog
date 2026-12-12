@@ -718,6 +718,18 @@
 .bk-auth-links a { color: var(--gold-text); text-decoration: none; font-weight: 600; }
 .bk-auth-links p { margin: 6px 0; }
 
+/* Log in with password (#1659): a native disclosure under the login code form. */
+.bk-auth-password { margin-top: 16px; text-align: center; }
+.bk-auth-password__summary {
+  font-size: 12px; font-weight: 600; color: var(--gold-text); cursor: pointer;
+}
+.bk-auth-password form { margin-top: 14px; text-align: left; display: flex; flex-direction: column; gap: 12px; }
+.bk-auth-password .bk-auth-actions { margin-top: 6px; }
+.bk-auth-password__error {
+  margin: 0; padding: 9px 12px; border-radius: 6px; font-size: 12px;
+  background: rgba(248,113,113,.08); color: var(--red); border: 1px solid rgba(248,113,113,.2);
+}
+
 /* Code input */
 .bk-code {
   display:flex; gap: 8px; justify-content: center; margin: 6px 0 10px;

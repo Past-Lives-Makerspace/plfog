@@ -49,6 +49,7 @@ def describe_AdminRedirectAccountAdapter():
             user.email = "admin@example.com"
             user.is_staff = False
             user.is_superuser = False
+            user._signed_in_by_password = False  # a code sign in: no password mark (#1659)
 
             with patch.object(
                 AdminRedirectAccountAdapter.__bases__[0],

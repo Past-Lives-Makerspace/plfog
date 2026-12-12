@@ -39,6 +39,8 @@ PERMISSION_GRANTED_EVENT = "permission.granted"
 #: staff roles. They are logged (:func:`log_change`) but send no "You have been granted" email.
 GUILD_LEAD = "guild_lead"
 GUILD_STAFF = "guild_staff"
+#: An admin turning email and password sign in on or off for one account (#1659); logged only.
+PASSWORD_SIGN_IN = "password_sign_in"
 
 #: ``change`` in a permission row's payload.
 GRANTED = "granted"
@@ -68,7 +70,8 @@ def log_change(
     Args:
         member: Whose permission changed.
         grant: An :class:`AdminCapability.Capability` value, ``AdminCapability.INSTRUCTOR``,
-            ``ADMIN_ROLE`` or ``CLASS_REVIEWER``, :data:`GUILD_LEAD` or :data:`GUILD_STAFF`.
+            ``ADMIN_ROLE`` or ``CLASS_REVIEWER``, :data:`GUILD_LEAD`, :data:`GUILD_STAFF` or
+            :data:`PASSWORD_SIGN_IN`.
         change: :data:`GRANTED` or :data:`REMOVED`.
         by: Who did it: the admin, lead or staff member who saved, or the member themself.
         guild: The guild a Class Reviewer, lead or staff change is on.
@@ -154,6 +157,8 @@ def change_headline(payload: dict[str, Any], member_name: str, replaced_name: st
         if not granted:
             return f"Removed {member_name} as {payload['title']} of {payload['guild_name']}"
         return f"Added {member_name} to {payload['guild_name']} staff as {payload['title']}"
+    if grant == PASSWORD_SIGN_IN:
+        return f"Turned {'on' if granted else 'off'} password sign in for {member_name}"
     label = SetupPermission(grant).label
     if grant == AdminCapability.CLASS_REVIEWER:
         label = f"{label} for {payload['guild_name']}"

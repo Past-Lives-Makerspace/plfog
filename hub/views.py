@@ -80,6 +80,7 @@ from hub.forms import (
     MemberSkillForm,
     NotificationEmailForm,
     OrientationRecordForm,
+    PasswordSignInForm,
     OrgInfoPageForm,
     ProfileSettingsForm,
     ReleaseAnnouncementForm,
@@ -10235,6 +10236,7 @@ def _render_member_edit(request: HttpRequest, member: Member, form: MemberAdminE
             # The Badges toggles under it (#650): each gives or takes its badge at once.
             "badge_toggles": MemberBadgesForm(member).toggles(),
             "capabilities_form": cap_form,
+            "password_sign_in_form": PasswordSignInForm(member),
             "instructor_description": Member.INSTRUCTOR_PERMISSION_DESCRIPTION,
             # Guild Roles (#968): every guild they lead or staff, each staff row's rename form, and the
             # Add to a Guild and Make Guild Lead pickers. The switches post to the Staff tab's own endpoint.
@@ -10331,6 +10333,38 @@ def admin_member_teaching_set(request: HttpRequest, pk: int) -> HttpResponse:
         member.revoke_instructor(by=admin)
         messages.success(request, f"Removed instructor access for {display}.")
     return redirect(f"{reverse('hub_admin_member_edit', args=[member.pk])}?tab=permissions")
+
+
+@fog_admin_required
+@require_POST
+def admin_member_password_sign_in(request: HttpRequest, pk: int) -> HttpResponse:
+    """Turn password sign in on, change it, or turn it off, from the member edit Permissions tab (#1659).
+
+    ``action=off`` (from the confirm modal) turns it off; anything else saves the section's form
+    through :meth:`Member.set_password_sign_in`. A refused form comes back to the tab as messages,
+    like the page's other full page POSTs.
+    """
+    member = get_object_or_404(Member.objects.select_related("user"), pk=pk)
+    url = f"{reverse('hub_admin_member_edit', args=[member.pk])}?tab=permissions#password-sign-in"
+    admin = cast(User, request.user)
+    display = member.staff_label or member.full_legal_name or f"member #{member.pk}"
+    if request.POST.get("action") == "off":
+        member.turn_off_password_sign_in(by=admin)
+        messages.success(request, f"Turned off password sign in for {display}. They sign in with login codes.")
+        return redirect(url)
+    was_on = member.may_sign_in_with_password
+    form = PasswordSignInForm(member, request.POST)
+    if not form.is_valid():
+        _flash_form_errors(request, form)
+        return redirect(url)
+    member.set_password_sign_in(
+        password=form.cleaned_data["password"], shared_device=form.cleaned_data["shared_device"], by=admin
+    )
+    messages.success(
+        request,
+        f"Saved password sign in for {display}." if was_on else f"Turned on password sign in for {display}.",
+    )
+    return redirect(url)
 
 
 def _member_permissions_url(member: Member) -> str:

@@ -14,6 +14,7 @@ from plfog.admin_views import (
     member_aliases_set_primary,
     member_aliases_toggle_verified,
 )
+from plfog.password_sign_in import choose_password
 
 # Swap the stock admin password login for a redirect/deny. MUST run before
 # admin.site.urls is evaluated below (AdminSite.get_urls binds self.login then).
@@ -91,6 +92,8 @@ urlpatterns = admin_custom_urls + [
     # Must precede the allauth include so our overrides win URL resolution.
     path("accounts/email/", HubEmailView.as_view(), name="account_email"),
     path("accounts/login/code/", SeededRequestLoginCodeView.as_view(), name="account_request_login_code"),
+    # Set your password (#1659): under /accounts/ so every host serves it and no gate blocks it.
+    path("accounts/password/choose/", choose_password, name="account_choose_password"),
     path("accounts/", include("allauth.urls")),
     path("billing/", include("billing.urls")),
     path("classes/", include("classes.urls")),

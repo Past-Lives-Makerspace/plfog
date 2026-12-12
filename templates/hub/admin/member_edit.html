@@ -154,6 +154,44 @@
     </form>
     {% include "components/confirm_modal.html" with confirm_id="revoke-instructor" confirm_title="Remove instructor access?" confirm_message=person_name|add:" will lose their public instructor page and can no longer create new classes. Their existing classes and registrations are not affected." confirm_action_url=instructor_url confirm_field_name="action" confirm_field_value="revoke" confirm_button_text="Remove access" %}
 
+    {% comment %}
+    Password Sign In (#1659), on the member edit Permissions tab. Off by default: members sign in with
+    emailed login codes. Turn On needs a temporary password; while on, Save changes the dummy account
+    box or sets a new temporary password, and Turn Off asks first, then leaves login codes only.
+    {% endcomment %}
+    {% url 'hub_admin_member_password_sign_in' member.pk as password_sign_in_url %}
+    <h2 class="hub-detail-label pl-permissions-section" id="password-sign-in">Password Sign In</h2>
+    <p class="hub-text-muted pl-permissions-hint">
+      Lets this account sign in with email and password as well as login codes. Turn it on when their
+      login code emails never arrive, or for a shared iPad.
+    </p>
+    {% if has_user %}
+    <form method="post" action="{{ password_sign_in_url }}" class="pl-person-form pl-password-sign-in">
+      {% csrf_token %}
+      {% if member.may_sign_in_with_password %}
+        <p class="pl-form-note pl-password-sign-in__status">
+          <span class="hub-pill hub-pill--ok">On</span>
+          {% if member.password_sign_in == member.PasswordSignIn.CHOSEN %}They picked their own password.{% elif member.shared_device %}Uses the password you set.{% else %}They pick their own password the next time they use it.{% endif %}
+        </p>
+      {% endif %}
+      {% include "components/form_field.html" with field=password_sign_in_form.password %}
+      {% include "components/toggle.html" with field=password_sign_in_form.shared_device toggle_label=password_sign_in_form.shared_device.label toggle_description=password_sign_in_form.shared_device.help_text %}
+      <div class="pl-person-actions">
+        {% if member.may_sign_in_with_password %}
+          <button type="button" class="hub-btn hub-btn--danger" @click="$dispatch('open-confirm', 'turn-off-password-sign-in')">Turn Off</button>
+          <button type="submit" class="hub-btn hub-btn--primary">Save</button>
+        {% else %}
+          <button type="submit" class="hub-btn hub-btn--primary">Turn On</button>
+        {% endif %}
+      </div>
+    </form>
+    {% if member.may_sign_in_with_password %}
+      {% include "components/confirm_modal.html" with confirm_id="turn-off-password-sign-in" confirm_title="Turn off password sign in?" confirm_message=person_name|add:"'s password stops working. They sign in with emailed login codes only." confirm_action_url=password_sign_in_url confirm_field_name="action" confirm_field_value="off" confirm_button_text="Turn Off" %}
+    {% endif %}
+    {% else %}
+    <p class="hub-text-muted pl-permissions-hint">Add an email in the Emails tab first: this member has no account to sign in to.</p>
+    {% endif %}
+
     {% include "hub/admin/_guild_roles.html" %}
 
     <form method="post" class="pl-person-form">

@@ -9313,3 +9313,44 @@ class WalkthroughChoiceForm(forms.Form):
 
         super().__init__(*args, **kwargs)
         cast(forms.ChoiceField, self.fields["tour_key"]).choices = [(key, key) for key in TOURS]
+
+
+class PasswordSignInForm(forms.Form):
+    """The member edit Permissions tab's Password sign in section (#1659).
+
+    Turning it on needs a temporary password; while it is on, a blank password keeps the current
+    one and only the dummy account box changes. Django's password rules are not applied here: the
+    admin's password is temporary, and the member's own is checked on Set your password.
+    """
+
+    password = forms.CharField(
+        required=False,
+        strip=False,
+        label="Temporary password",
+        widget=forms.PasswordInput(attrs={"autocomplete": "new-password"}),
+        help_text="Tell the member this password. They pick their own the first time they use it.",
+    )
+    shared_device = forms.BooleanField(
+        required=False,
+        label="Dummy account (shared iPad)",
+        help_text="For a shared iPad like the kiln station: keeps this password and never asks anyone to pick their own.",
+    )
+
+    def __init__(self, member: Member, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.member = member
+        if member.may_sign_in_with_password:
+            self.fields["password"].label = "New temporary password"
+            self.fields["password"].help_text = "Leave blank to keep the current password."
+        self.fields["shared_device"].initial = member.shared_device
+
+    def clean(self) -> dict[str, Any]:
+        """Refuse an account with no login, and turning it on without a password."""
+        cleaned: dict[str, Any] = super().clean() or {}
+        if self.member.user_id is None:
+            raise forms.ValidationError(
+                "Add an email in the Emails tab first: this member has no account to sign in to."
+            )
+        if not self.member.may_sign_in_with_password and not cleaned["password"]:
+            self.add_error("password", "Type a temporary password to turn on password sign in.")
+        return cleaned
