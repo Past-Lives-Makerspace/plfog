@@ -6,6 +6,7 @@ import pytest
 from django.contrib.auth.models import User
 from django.test import Client
 from django.urls import reverse
+from django.utils.html import escape
 
 from core.models import PageView, SiteConfiguration
 from membership.models import Member
@@ -51,7 +52,7 @@ def describe_a_page():
 
         assert 'id="spotlight-changelog" data-changelog-pages' in html
         assert "data-changelog-entry" not in html
-        assert CHANGELOG[-1]["title"] not in html
+        assert escape(CHANGELOG[-1]["title"]) not in html
 
 
 def describe_changelog_pages():
@@ -59,7 +60,9 @@ def describe_changelog_pages():
         html = Client().get(URL).content.decode()
 
         assert html.count("data-changelog-entry") == len(CHANGELOG)
-        assert html.index(CHANGELOG[0]["title"]) < html.index(CHANGELOG[-1]["title"])
+        # Titles are compared as the page escapes them: a title with quotes ('Class times read "6 to 8 PM"')
+        # is &quot; in the HTML, and a raw search for it failed on main (2026-12-11).
+        assert html.index(escape(CHANGELOG[0]["title"])) < html.index(escape(CHANGELOG[-1]["title"]))
         assert "data-changelog-older" in html
         assert "<script" not in html
 
