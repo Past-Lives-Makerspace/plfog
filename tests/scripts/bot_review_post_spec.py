@@ -216,6 +216,7 @@ def describe_bot_review_post():
             monkeypatch.setenv("PR_NUMBER", "354")
             monkeypatch.setenv("GITHUB_TOKEN", "ghp_token")
             monkeypatch.setenv("VERDICT_FILE", str(tmp_path / "verdict.json"))
+            monkeypatch.setenv("MISSING_TOKEN_SECRET", "")
             return tmp_path / "verdict.json"
 
         def it_posts_the_approval_and_exits_zero(module, monkeypatch, env):

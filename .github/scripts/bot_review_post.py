@@ -235,7 +235,7 @@ def main() -> None:
     token = os.environ["GITHUB_TOKEN"]
     path = pathlib.Path(os.environ["VERDICT_FILE"])
 
-    missing = os.environ.get("MISSING_TOKEN_SECRET", "")
+    missing = os.environ["MISSING_TOKEN_SECRET"]
     if missing:
         post_review(repo, pull_request, token, "COMMENT", no_token_body(repo, os.environ["PAYER"], missing))
         sys.exit(f"No Claude token on file in {missing}, so nothing was reviewed or approved.")
