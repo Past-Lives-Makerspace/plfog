@@ -151,3 +151,35 @@ def recent_media(limit: int = 10) -> list[dict[str, Any]]:
     but died before recording."""
     body = _call("GET", f"{_ig_user_id()}/media", params={"fields": "id,caption,permalink", "limit": str(limit)})
     return list(body["data"])
+
+
+#: What the Content Calendar copies of a post made outside the portal (#1605): its own fields, and each
+#: carousel piece's type and file.
+POSTED_FIELDS = "id,caption,permalink,timestamp,media_type,media_url,children{media_type,media_url}"
+
+
+def posted_media(limit: int = 25) -> list[dict[str, Any]]:
+    """The account's newest posts with what it takes to copy each onto the Content Calendar, newest first.
+
+    Each has ``id``, ``caption`` (absent when blank), ``permalink``, ``timestamp`` (ISO 8601, UTC),
+    ``media_type`` (``IMAGE``, ``VIDEO``, ``CAROUSEL_ALBUM``), ``media_url`` and, for a carousel,
+    ``children.data``: each piece's ``media_type`` and ``media_url``.
+    """
+    body = _call("GET", f"{_ig_user_id()}/media", params={"fields": POSTED_FIELDS, "limit": str(limit)})
+    return list(body["data"])
+
+
+def download(url: str) -> bytes:
+    """One of a post's files from Instagram's file servers. The link is Instagram's own signed one, so
+    no token travels with it.
+
+    Raises:
+        MetaError: The file could not be fetched; transient, since a later run gets a fresh link.
+    """
+    try:
+        response = httpx.get(url, timeout=TIMEOUT_SECONDS, follow_redirects=True)
+    except httpx.HTTPError as error:
+        raise MetaError(f"Instagram's file couldn't be fetched ({type(error).__name__}).", transient=True) from error
+    if response.status_code != 200:
+        raise MetaError(f"Instagram's file answered {response.status_code}.", transient=True)
+    return response.content

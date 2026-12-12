@@ -1,0 +1,10 @@
+bump = "minor"
+audience = ["admins"]
+feature = "social.team"
+date = "2026-12-10"
+title = "The Content Calendar shows posts made outside the portal"
+changes = [
+  "A post made in Meta Business Suite or the Instagram app now shows up on the Content Calendar within 15 minutes, as Posted on its day, with its caption, link and files.",
+  "Its card says \"Posted outside the portal\".",
+  "A post someone ticked as posted without pasting its link gets the link filled in.",
+]

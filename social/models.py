@@ -27,7 +27,7 @@ from django.utils import timezone
 from social import instagram_limits, schedule
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Sequence
 
     from social.schedule import PostPlan
     from membership.models import Member
@@ -626,6 +626,8 @@ class Submission(models.Model):
             if self.publish_status == Submission.PublishStatus.PUBLISHED:
                 # Back on the calendar it would be published a second time; the live post stays up regardless.
                 raise SubmissionStatusError("The portal posted this one to Instagram itself, so it can't be unmarked.")
+            if self.posted_outside_portal:
+                raise SubmissionStatusError("It is already on Instagram, so it can't be unmarked.")
             self.status = Submission.Status.SCHEDULED
             self.posted_at = None
             self.posted_by = None
@@ -841,6 +843,16 @@ class Submission(models.Model):
         return self.publish_status == Submission.PublishStatus.PUBLISHED
 
     @property
+    def posted_outside_portal(self) -> bool:
+        """True for a post the portal found on Instagram and filed itself: made in Business Suite or the app (#1605)."""
+        return (
+            self.status == Submission.Status.POSTED
+            and bool(self.ig_media_id)
+            and self.posted_by_id is None
+            and not self.published_by_portal
+        )
+
+    @property
     def publish_note(self) -> str:
         """What the calendar says about the portal publishing a scheduled post; ``""`` when there is nothing to say."""
         if self.status != Submission.Status.SCHEDULED:
@@ -968,6 +980,81 @@ class Submission(models.Model):
             SiteActivity.log(
                 SiteActivity.Kind.SOCIAL_POSTED, actor=None, target=self, payload={"url": url, "by": "portal"}
             )
+
+    @classmethod
+    def file_from_instagram(
+        cls,
+        *,
+        media_id: str,
+        permalink: str,
+        caption: str,
+        posted_at: datetime.datetime,
+        files: Sequence[FileSpec],
+    ) -> Submission:
+        """File a post made outside the portal (Business Suite, the Instagram app) as Posted on its day (#1605).
+
+        No member sent it in or ticked it posted, and the portal did not publish it, which is how the
+        calendar knows to say "Posted outside the portal" (:attr:`posted_outside_portal`). Its files are
+        recorded here and stored by the caller (``uploads.store``); until they all arrive it stays out of
+        the team's view like any unfinished upload.
+        """
+        from core.models import SiteActivity
+
+        url = check_instagram_url(permalink)
+        local = timezone.localtime(posted_at)
+        with transaction.atomic():
+            submission = cls.objects.create(
+                submitted_by=None,
+                caption=caption,
+                instagram_handles=[],
+                status=Submission.Status.POSTED,
+                scheduled_for=local.date(),
+                post_at=local.time().replace(second=0, microsecond=0),
+                posted_at=posted_at,
+                posted_by=None,
+                instagram_url=url,
+                ig_media_id=media_id,
+            )
+            Asset.objects.bulk_create(
+                Asset.for_spec(
+                    submission,
+                    position,
+                    spec,
+                    Asset.Kind.VIDEO if spec.content_type.startswith("video/") else Asset.Kind.PHOTO,
+                )
+                for position, spec in enumerate(files)
+            )
+            SiteActivity.log(
+                SiteActivity.Kind.SOCIAL_POSTED, actor=None, target=submission, payload={"url": url, "by": "outside"}
+            )
+        return submission
+
+    def mark_found_on_instagram(self, permalink: str, media_id: str, posted_at: datetime.datetime) -> bool:
+        """Record a scheduled post the job found on Instagram already, put up by hand (#39): Posted by no member,
+        never published. False when it is no longer on the calendar waiting."""
+        url = check_instagram_url(permalink)
+        done = Submission.objects.filter(
+            pk=self.pk,
+            status=Submission.Status.SCHEDULED,
+            publish_status__in=(Submission.PublishStatus.NONE, Submission.PublishStatus.PUBLISHING),
+        ).update(
+            status=Submission.Status.POSTED,
+            posted_at=posted_at,
+            posted_by=None,
+            instagram_url=url,
+            ig_media_id=media_id,
+            publish_status=Submission.PublishStatus.NONE,
+            publish_claimed_at=None,
+        )
+        self.refresh_from_db()
+        return bool(done)
+
+    def link_instagram_post(self, permalink: str, media_id: str) -> None:
+        """Attach the live post to one the team ticked posted without a link, so it is never filed twice."""
+        url = check_instagram_url(permalink)
+        Submission.objects.filter(pk=self.pk).update(instagram_url=url, ig_media_id=media_id)
+        self.instagram_url = url
+        self.ig_media_id = media_id
 
     @classmethod
     def posts_on(cls, day: datetime.date) -> models.QuerySet[Submission]:
