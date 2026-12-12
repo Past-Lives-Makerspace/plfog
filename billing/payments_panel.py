@@ -384,7 +384,8 @@ def _reservation_rows(window: PanelWindow, *, viewer_is_admin: bool, scope: Paym
                 status=status,
                 date=reservation.created_at,
                 refund_rows=refunds,
-                can_refund=bool(reservation.stripe_payment_id) and reservation.refundable_cents > 0,
+                # Paid by card or with dollar credit (#1490 part 7): a credit only booking refunds with no Stripe call.
+                can_refund=reservation.took_payment and reservation.refundable_here_cents > 0,
                 pending_age=pending_age,
                 item_url=reverse("hub_equipment_detail", args=[reservation.equipment.slug]),
             )

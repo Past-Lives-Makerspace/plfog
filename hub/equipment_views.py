@@ -246,13 +246,17 @@ def _clock_label(value: datetime) -> str:
     return f"{local.hour % 12 or 12}:{local.minute:02d} {'AM' if local.hour < 12 else 'PM'}"
 
 
-def _duration_option(equipment: Equipment, start: datetime, minutes: int, *, credit_minutes: int = 0) -> dict[str, Any]:
+def _duration_option(
+    equipment: Equipment, start: datetime, minutes: int, *, credit_minutes: int = 0, dollar_balance: int = 0
+) -> dict[str, Any]:
     """One Duration option for the Book a Time form: minutes, label, the span it books and its total (#749).
 
     ``total`` is "" unless the equipment charges by the hour; it comes from
     :meth:`Equipment.charge_cents_for`, the same method the checkout charges with. With the
-    member's ``credit_minutes`` balance here (#787), ``credit`` names what it covers ("2 hours
-    of credit"), ``pay`` is what is still charged, and ``covered`` is True when nothing is.
+    member's ``credit_minutes`` balance here (#787) and ``dollar_balance`` of dollar credit (#1490
+    part 7), ``credit`` names what they cover ("2 hours of credit"), ``pay`` is what is still
+    charged, and ``covered`` is True when nothing is, all with both credit boxes ticked. ``bill``
+    is the confirm's bill (:func:`_booking_bill`), or absent when no credit applies.
     """
     end = start + timedelta(minutes=minutes)
     cents = equipment.charge_cents_for(minutes)
@@ -262,15 +266,64 @@ def _duration_option(equipment: Equipment, start: datetime, minutes: int, *, cre
         "span": f"{_clock_label(start)} to {_clock_label(end)}",
         "total": money_display(cents) if cents else "",
     }
-    applied = equipment.credit_applied_minutes(minutes, credit_minutes)
-    if applied:
-        pay_cents = equipment.checkout_amount_cents(minutes, None, credit_minutes=credit_minutes)
+    bill = _booking_bill(equipment, minutes, hours_balance=credit_minutes, dollar_balance=dollar_balance)
+    if bill is not None:
+        both = bill["11"]
+        parts = [f"{duration_label(bill['hours']['minutes'])} of credit"] if bill["hours"] else []
+        if both["dollars_cents"]:
+            parts.append(f"{both['dollars']} credit")
         option.update(
-            credit=f"{duration_label(applied)} of credit",
-            pay=money_display(pay_cents) if pay_cents else "",
-            covered=pay_cents == 0,
+            credit=" and ".join(parts),
+            pay=money_display(both["card_cents"]) if both["card_cents"] else "",
+            covered=both["card_cents"] == 0,
+            bill=bill,
         )
     return option
+
+
+def _booking_bill(
+    equipment: Equipment, minutes: int, *, hours_balance: int, dollar_balance: int
+) -> dict[str, Any] | None:
+    """The booking confirm's bill for one hourly option (#1490 part 7, mockups/credit-discover.html), or None.
+
+    Machine hours come off first, then dollar credit, then the card pays the rest. Every way the
+    member can tick the two boxes is priced here by :func:`membership.equipment.quote_booking`, so
+    the browser only picks one: keys ``"11"``, ``"10"``, ``"01"`` and ``"00"`` are (hours ticked,
+    dollars ticked). None when the item is not hourly or neither credit applies to this length.
+    """
+    from billing.models import dollars_label, hours_label
+
+    full = equipment.charge_cents_for(minutes)
+    applied = equipment.credit_applied_minutes(minutes, hours_balance)
+    if not full or not (applied or dollar_balance):
+        return None
+    bill: dict[str, Any] = {
+        "rate": f"{hours_label(minutes)} × {dollars_label(equipment.hourly_rate_cents)}",
+        "full": dollars_label(full),
+        "hours": None,
+    }
+    for use_hours in (True, False):
+        for use_dollars in (True, False):
+            quote = equipment_service.quote_booking(
+                equipment,
+                minutes,
+                None,
+                hours_balance=hours_balance if use_hours else 0,
+                dollar_balance=dollar_balance if use_dollars else 0,
+            )
+            if use_hours and applied and bill["hours"] is None:
+                bill["hours"] = {
+                    "minutes": quote.hours_minutes,
+                    "label": hours_label(quote.hours_minutes),
+                    "amount": f"−{dollars_label(quote.hours_cents)}",
+                }
+            bill[f"{int(use_hours)}{int(use_dollars)}"] = {
+                "dollars_cents": quote.dollars_cents,
+                "dollars": dollars_label(quote.dollars_cents),
+                "card_cents": quote.card_cents,
+                "card": dollars_label(quote.card_cents),
+            }
+    return bill
 
 
 def _schedule_context(
@@ -309,6 +362,8 @@ def _schedule_context(
     durations_data: dict[str, list[dict[str, Any]]] = {}
     # The member's hourly credit here (#787); free and donation items show none.
     credit_minutes = Credit.objects.balance_for(member, equipment) if member is not None and equipment.is_hourly else 0
+    # The member's dollar credit (#1490 part 7): it pays what the hours leave on any item that charges.
+    dollar_balance = Credit.objects.dollar_balance(member) if member is not None and equipment.is_priced else 0
     if selected_day is not None:
         timeline = _day_timeline(equipment, selected_day)
         starts = equipment.free_starts_for_day(selected_day)
@@ -316,7 +371,9 @@ def _schedule_context(
         # by the model, so the live Total line and the confirm summary never do arithmetic in the browser.
         durations_data = {
             start.isoformat(): [
-                _duration_option(equipment, start, minutes, credit_minutes=credit_minutes)
+                _duration_option(
+                    equipment, start, minutes, credit_minutes=credit_minutes, dollar_balance=dollar_balance
+                )
                 for minutes in equipment.durations_for(start)
             ]
             for start in starts
@@ -396,6 +453,8 @@ def _schedule_context(
         "reserve_label": "Reserve and Pay" if equipment.is_hourly else "Reserve",
         # The line under the price chip while the member has credit here (#787); the options carry what it covers.
         "credit_minutes": credit_minutes,
+        # A donation item's confirm takes dollar credit off the amount typed there (#1490 part 7).
+        "dollar_balance_cents": dollar_balance,
         "credit_line": f"You have {duration_label(credit_minutes)} of credit here." if credit_minutes else "",
         # Under the Book a Time form and appended to its Reserve prompt; "" when no fee applies.
         "late_cancel_sentence": late_cancel_sentence,
@@ -984,7 +1043,10 @@ def hub_equipment_reserve(request: HttpRequest, slug: str) -> HttpResponse:
         # when it no longer covers what the page said, so the member never pays a price they were not shown.
         entered = form.amount_cents() if equipment.is_donation else None
         credit = form.cleaned_data["credit_shown"]
-        if equipment.checkout_amount_cents(duration, entered, credit_minutes=credit):
+        # Dollar credit (#1490 part 7) pays what the hours leave, when ticked; the road follows what the page showed.
+        paying = form.credit_choice()
+        rest = equipment.checkout_amount_cents(duration, entered, credit_minutes=credit if paying.use_hours else 0)
+        if rest - paying.dollars_expected > 0:
             checkout_url = equipment_service.start_reservation_checkout(
                 equipment,
                 member,
@@ -993,6 +1055,9 @@ def hub_equipment_reserve(request: HttpRequest, slug: str) -> HttpResponse:
                 purpose=form.cleaned_data["purpose"],
                 amount_cents=entered,
                 credit_expected=credit,
+                use_hours=paying.use_hours,
+                use_dollars=paying.use_dollars,
+                dollars_expected=paying.dollars_expected,
                 space=form.space(),
             )
             return _to_checkout(request, equipment, checkout_url, week_offset=week_offset, selected_day=selected_day)
@@ -1005,6 +1070,9 @@ def hub_equipment_reserve(request: HttpRequest, slug: str) -> HttpResponse:
             purpose=form.cleaned_data["purpose"],
             donation_cents=entered,
             credit_expected=credit,
+            use_hours=paying.use_hours,
+            use_dollars=paying.use_dollars,
+            dollars_expected=paying.dollars_expected,
             space=form.space(),
         )
     except EquipmentError as exc:
@@ -1079,6 +1147,11 @@ def _hold_release_message(reservation: EquipmentReservation) -> tuple[str, str]:
 
 def _refund_sentence(reservation: EquipmentReservation) -> str:
     """What a cancel's message adds about the automatic refund (#749), with a leading space, or ""."""
+    if reservation.refund_outcome == "refunded" and reservation.credit_cents:
+        # Each part goes back where it came from (#1490 part 7): credit at once, the card in days.
+        credit = f" Your {money_display(reservation.credit_cents)} credit is back on My Tab."
+        card = reservation.card_paid_cents
+        return f"{credit} Your {money_display(card)} is being refunded to your card." if card else credit
     if reservation.refund_outcome == "refunded":
         return f" Your {reservation.paid_display} is being refunded to your card."
     if reservation.refund_outcome == "failed":

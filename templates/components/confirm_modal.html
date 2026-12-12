@@ -63,6 +63,13 @@ Parameters (pass via {% include ... with %}):
 
   Rich-body mode (optional): confirm_body_include — a template path included after the
   message, rendered with the including context (per-row conditional copy, links).
+  confirm_body_after_include — optional, a template path included after the amount input, for
+                             a body that reads the typed ``amount`` (the donation booking's
+                             credit line, #1490 part 7).
+  confirm_dynamic          — optional, opt-in. The title and the Confirm button read ``title`` and
+                             ``button`` from the modal's state, so a body can change them as the
+                             member picks (the booking confirm: "Reserve" once credit covers it,
+                             #1490 part 7). They start as confirm_title and confirm_button_text.
   confirm_warn_message     — optional warn-toned line rendered above the buttons.
 
   In-place mode (optional, #1551): confirm_in_place — when set, the modal stays where it is
@@ -76,7 +83,7 @@ Parameters (pass via {% include ... with %}):
   confirm_js — inline JS the Confirm button runs.
 {% endcomment %}
 {% if not confirm_in_place %}<template x-teleport="body">{% endif %}
-<div x-data="{ open: false, typed: '', note: '', amount: '{{ confirm_amount_value|default:''|escapejs }}', opener: null }"
+<div x-data="{ open: false, typed: '', note: '', amount: '{{ confirm_amount_value|default:''|escapejs }}', opener: null{% if confirm_dynamic %}, title: '{{ confirm_title|default:'Are you sure?'|escapejs }}', button: '{{ confirm_button_text|default:'Confirm'|escapejs }}'{% endif %} }"
      x-show="open"
      x-init="$watch('open', (value) => { if (value) { opener = document.activeElement; $nextTick(() => $el.querySelector('.pl-btn--secondary')?.focus()); } else if (opener) { opener.focus(); opener = null; } })"
      x-transition:enter="modal-enter"
@@ -89,7 +96,7 @@ Parameters (pass via {% include ... with %}):
      aria-modal="true">
     <div class="pl-modal pl-modal--sm" @click.outside="open = false">
         <div class="pl-modal__header">
-            <h2 class="pl-modal__title">{{ confirm_title|default:"Are you sure?" }}</h2>
+            <h2 class="pl-modal__title"{% if confirm_dynamic %} x-text="title"{% endif %}>{{ confirm_title|default:"Are you sure?" }}</h2>
             <button type="button" @click="open = false" class="pl-modal__close" aria-label="Close">&times;</button>
         </div>
         <div class="pl-modal__body">
@@ -108,6 +115,7 @@ Parameters (pass via {% include ... with %}):
                    class="pl-input pl-confirm-amount">
             {% if confirm_amount_hint %}<p class="pl-field-hint pl-confirm-amount__hint">{{ confirm_amount_hint }}</p>{% endif %}
             {% endif %}
+            {% if confirm_body_after_include %}{% include confirm_body_after_include %}{% endif %}
             {% if confirm_warn_message %}
             <p class="pl-confirm-warn">{{ confirm_warn_message }}</p>
             {% endif %}
@@ -120,7 +128,7 @@ Parameters (pass via {% include ... with %}):
             <div class="pl-modal__actions">
                 {% if confirm_js %}
                 <button type="button" class="pl-btn pl-btn--{{ confirm_button_style|default:'danger' }}" style="flex:1;"
-                        @click="open = false" onclick="{{ confirm_js }}">
+                        @click="open = false" onclick="{{ confirm_js }}"{% if confirm_dynamic %} x-text="button"{% endif %}>
                     {{ confirm_button_text|default:"Confirm" }}
                 </button>
                 {% elif confirm_hx_post %}

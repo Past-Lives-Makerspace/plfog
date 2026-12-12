@@ -21,6 +21,7 @@ from enum import Enum
 from operator import attrgetter
 from typing import TYPE_CHECKING, Any, Iterable, Iterator, Sequence, cast
 
+from django.db.models import Q
 from django.http import StreamingHttpResponse
 from django.utils import timezone
 
@@ -703,7 +704,7 @@ def _reservation_lines(
         .exclude(status=EquipmentReservation.Status.PENDING_PAYMENT)
         .filter(created_at__gte=window.start_dt, created_at__lt=window.end_dt)
         .select_related("equipment__payee", "equipment__guild", "member", "payout__payee")
-        .prefetch_related("refunds")
+        .prefetch_related("refunds", "credits")
     )
     return [_reservation_line(reservation, percents, adjustments) for reservation in reservations]
 
@@ -723,7 +724,7 @@ def _reservation_line(
     equipment = reservation.equipment
     payee = reservation.share_payee
     guild = equipment.guild
-    return _member_share_line(
+    line = _member_share_line(
         source_kind="reservation",
         source_pk=reservation.pk,
         when=reservation.created_at,
@@ -739,6 +740,8 @@ def _reservation_line(
         adjustment=adjustments.get(("reservation", reservation.pk)),
         stripe_payment_intent_id=reservation.stripe_payment_id,
     )
+    # The part dollar credit paid (#1490 part 7); hours credit is never money, so it is not in the gross at all.
+    return replace(line, credit_cents=reservation.credit_cents)
 
 
 def _cubby_lines(
@@ -979,6 +982,7 @@ def _tab_lines(
                 "labels": {},
                 "gross": 0,
                 "payment_intent": charge.stripe_payment_intent_id,
+                "credit": charge.credit_cents,
             }
             charges[charge.pk] = bucket
             order.append(charge.pk)
@@ -1011,6 +1015,8 @@ def _tab_lines(
                 labels=bucket["labels"],
                 omitted=bool(adjustment is not None and adjustment.is_omitted),
                 stripe_payment_intent_id=bucket["payment_intent"],
+                # The part dollar credit paid (#1490 part 7); the card paid the rest.
+                credit_cents=bucket["credit"],
             )
         )
     return lines
@@ -1232,7 +1238,7 @@ def _due_earlier_lines(
         .annotate(due_base=Greatest("starts_at", "created_at"))
         .filter(due("payout"))
         .select_related("equipment__payee", "equipment__guild", "member", "payout__payee")
-        .prefetch_related("refunds")
+        .prefetch_related("refunds", "credits")
     )
     # Nothing is taught: a cubby share falls due 48 hours after payment (#979).
     cubby_payments = (
@@ -1840,19 +1846,55 @@ def _previous_window(window: PanelWindow) -> tuple[PanelWindow, str, str]:
     return previous, "these dates", f"the previous {days} days"
 
 
+def _spent_q(start: datetime | None, end: datetime) -> Q:
+    """SPENT dollar lines whose payment landed in ``[start, end)``, or before ``end`` when ``start`` is None.
+
+    A class signup's spend counts from its confirmation, a reservation's from its creation once its
+    card hold is paid (as its line is dated), and a tab charge's once the charge succeeded (#1490
+    parts 5 and 7). A tab charge whose retries ran out and locked the tab counts from then
+    (``TabCharge.gave_up_at``, Felix 2026-12-12): its credit stays with the charge, so it is no
+    longer owed, and a later success never counts it again. A hold not yet paid is still owed.
+    """
+    from billing.models import Credit, TabCharge
+    from membership.models import EquipmentReservation
+
+    def within(field: str) -> Q:
+        q = Q(**{f"{field}__lt": end})
+        return q & Q(**{f"{field}__gte": start}) if start is not None else q
+
+    paid = (
+        within("registration__confirmed_at")
+        | (within("reservation__created_at") & ~Q(reservation__status=EquipmentReservation.Status.PENDING_PAYMENT))
+        | (
+            within("tab_charge__charged_at")
+            & Q(tab_charge__status=TabCharge.Status.SUCCEEDED, tab_charge__gave_up_at__isnull=True)
+        )
+        | within("tab_charge__gave_up_at")
+    )
+    return Q(kind=Credit.Kind.SPENT) & paid
+
+
+def _payments_counted(q: Q) -> dict[str, Any]:
+    """Count the distinct payments ``q``'s lines belong to: signups, reservations and tab charges, as three aggregates."""
+    from django.db.models import Count
+
+    return {
+        f"n_{field}": Count(field, filter=q, distinct=True) for field in ("registration", "reservation", "tab_charge")
+    }
+
+
 def _outstanding_at(moment: datetime) -> tuple[int, int]:
     """Unspent dollar credit at ``moment``, as (on members' balances, on codes not yet redeemed). One query.
 
-    A SPENT line counts from its signup's confirmation, so a hold not yet paid is still owed.
+    A SPENT line counts from its payment (:func:`_spent_q`), so a hold not yet paid is still owed.
     """
-    from django.db.models import Q, Sum
+    from django.db.models import Sum
     from django.db.models.functions import Coalesce
 
     from billing.models import Credit
 
     counted = Credit.objects.dollars().filter(
-        (Q(created_at__lt=moment) & ~Q(kind=Credit.Kind.SPENT))
-        | Q(kind=Credit.Kind.SPENT, registration__confirmed_at__lt=moment)
+        (Q(created_at__lt=moment) & ~Q(kind=Credit.Kind.SPENT)) | _spent_q(None, moment)
     )
     totals = counted.aggregate(
         members=Coalesce(Sum("amount", filter=Q(member__isnull=False)), 0),
@@ -1862,8 +1904,11 @@ def _outstanding_at(moment: datetime) -> tuple[int, int]:
 
 
 def _gift_flows(window: PanelWindow) -> dict[str, int]:
-    """Certificates sold, credit given back and credit spent in ``window``, with counts. One query."""
-    from django.db.models import Count, Q, Sum
+    """Certificates sold, credit given back and credit spent in ``window``, with counts. Three queries.
+
+    A count is of payments: signups, reservations and tab charges (#1490 part 7).
+    """
+    from django.db.models import Count, Sum
     from django.db.models.functions import Coalesce
 
     from billing.models import Credit
@@ -1871,19 +1916,16 @@ def _gift_flows(window: PanelWindow) -> dict[str, int]:
     made = Q(created_at__gte=window.start_dt, created_at__lt=window.end_dt)
     sold = made & Q(kind=Credit.Kind.BOUGHT)
     returned = made & Q(kind__in=[Credit.Kind.RESTORED, Credit.Kind.REFUNDED])
-    spent = Q(
-        kind=Credit.Kind.SPENT,
-        registration__confirmed_at__gte=window.start_dt,
-        registration__confirmed_at__lt=window.end_dt,
-    )
-    flows = Credit.objects.dollars().aggregate(
+    spent = _spent_q(window.start_dt, window.end_dt)
+    lines = Credit.objects.dollars()
+    flows = lines.aggregate(
         sold=Coalesce(Sum("amount", filter=sold), 0),
         sold_count=Count("pk", filter=sold),
         returned=Coalesce(Sum("amount", filter=returned), 0),
-        returned_count=Count("registration", filter=returned, distinct=True),
         spent=Coalesce(Sum("amount", filter=spent), 0),
-        spent_count=Count("registration", filter=spent, distinct=True),
     )
+    flows["returned_count"] = sum(lines.aggregate(**_payments_counted(returned)).values())
+    flows["spent_count"] = sum(lines.aggregate(**_payments_counted(spent)).values())
     flows["spent"] = -flows["spent"]
     return {key: int(value) for key, value in flows.items()}
 

@@ -888,6 +888,7 @@ urlpatterns = [
     path("threads/<str:kind>/<int:pk>/delete/", thread_views.thread_message_delete, name="hub_thread_message_delete"),
     path("tab/", views.tab_detail, name="hub_tab_detail"),
     path("tab/redeem/", views.tab_redeem_code, name="hub_tab_redeem_code"),
+    path("tab/use-credit/", views.tab_use_credit, name="hub_tab_use_credit"),
     path("tab/history/", views.tab_history, name="hub_tab_history"),
     # Buy a Gift Certificate from My Tab (#1490 part 2); 404 while selling is off.
     path("tab/gift-certificate/", gift_certificate_views.member_buy, name="hub_gift_certificate"),

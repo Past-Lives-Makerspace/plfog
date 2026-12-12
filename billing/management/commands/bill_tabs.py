@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import uuid
 from datetime import timedelta
 from decimal import Decimal
 
@@ -11,7 +10,8 @@ from django.core.management.base import BaseCommand
 from django.db import connection, transaction
 from django.utils import timezone
 
-from billing.models import BillingSettings, Tab, TabCharge, TabEntry
+from billing.credit_spend import STRIPE_MIN_CHARGE_CENTS, locked_dollar_balance, plan_spend, spend_member_credit
+from billing.models import BillingSettings, Tab, TabCharge, TabEntry, dollars_to_cents
 from billing.notifications import notify_admin_charge_failed, send_receipt
 from core.features import is_on
 
@@ -123,6 +123,14 @@ class Command(BaseCommand):
         Since v1.5.0, all charges route through the single platform Stripe account,
         so there's no need to group entries by destination. All pending non-voided
         entries get batched into one TabCharge and one PaymentIntent.
+
+        The member's dollar credit comes off first while the tab's ``use_credit`` is on (#1490
+        part 7): the balance is read under the member's row lock, taken after the tab's, and the
+        SPENT lines are written in the transaction that makes the charge and claims its entries, so
+        a rerun finds nothing pending and spends nothing twice. The card pays the rest, never a part
+        Stripe would refuse (``credit_spend.plan_spend``). A charge credit covers in full succeeds
+        here with no Stripe call, even under $0.50 or with no card on file. A charge whose card
+        fails keeps its credit: the retries charge the card part only.
         """
         with transaction.atomic():
             locked_tab = Tab.objects.select_for_update().get(pk=tab.pk)
@@ -134,32 +142,47 @@ class Command(BaseCommand):
                 )
             )
             pending_total = sum((e.amount for e in pending_entries), Decimal("0.00"))
+            # The one boundary from the tab's Decimal dollars to credit's cents.
+            pending_cents = dollars_to_cents(pending_total)
+            if pending_cents <= 0:
+                return 0
+            member_id = locked_tab.member_id
+            balance = locked_dollar_balance(member_id) if locked_tab.use_credit else 0
+            spend = plan_spend(pending_cents, balance)
 
-            # Skip zero or sub-minimum balances
-            if pending_total < Decimal("0.50"):
-                if pending_total > Decimal("0.00"):
+            if not spend.covers:
+                # Skip sub-minimum balances
+                if spend.card_cents < STRIPE_MIN_CHARGE_CENTS:
                     logger.info("Tab %s: $%s below Stripe minimum, skipping.", tab.pk, pending_total)
-                return 0
+                    return 0
 
-            # Skip if no payment method
-            if not locked_tab.has_payment_method:
-                logger.warning("Tab %s: no payment method on file, skipping.", tab.pk)
-                return 0
+                # Skip if no payment method
+                if not locked_tab.has_payment_method:
+                    logger.warning("Tab %s: no payment method on file, skipping.", tab.pk)
+                    return 0
 
-            if not locked_tab.stripe_customer_id:
-                logger.warning("Tab %s: no Stripe customer ID, skipping.", tab.pk)
-                return 0
+                if not locked_tab.stripe_customer_id:
+                    logger.warning("Tab %s: no Stripe customer ID, skipping.", tab.pk)
+                    return 0
 
+            covered = spend.covers
             charge = TabCharge.objects.create(
                 tab=locked_tab,
                 amount=pending_total,
-                status=TabCharge.Status.PROCESSING,
+                credit_cents=spend.credit_cents,
+                status=TabCharge.Status.SUCCEEDED if covered else TabCharge.Status.PROCESSING,
+                charged_at=timezone.now() if covered else None,
             )
             TabEntry.objects.filter(pk__in=[e.pk for e in pending_entries]).update(tab_charge=charge)
-            idempotency_key = str(uuid.uuid4())
+            spend_member_credit(charge, member_id, spend.credit_cents)
 
-        # Stripe call outside the DB transaction to avoid long locks
-        return 1 if self._execute_charge(tab, charge, idempotency_key, settings) else 0
+        if covered:
+            # Credit paid it all: nothing for Stripe to charge.
+            send_receipt(charge)
+            return 1
+        # Stripe call outside the DB transaction to avoid long locks. The key is the charge's own,
+        # so a charge sent again replays Stripe's first answer rather than charging twice.
+        return 1 if self._execute_charge(tab, charge, f"tab-charge-{charge.pk}", settings) else 0
 
     def _execute_charge(
         self,
@@ -200,6 +223,7 @@ class Command(BaseCommand):
                 charge.retry_count += 1
                 if charge.retry_count >= settings.max_retry_attempts:
                     charge.next_retry_at = None
+                    charge.gave_up_at = timezone.now()
                     charge.save()
                     tab.lock(f"Payment failed after {charge.retry_count} attempts")
                     notify_admin_charge_failed(charge)
