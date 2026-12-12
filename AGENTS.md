@@ -16,7 +16,7 @@ Production is **Render**, deployed from `main`. There is no staging environment:
 
 A PR ships one fragment in `changelog.d/` and leaves every version number alone; the version is folded from fragments at import. `changelog.d/README.md` is the contract for writing one, refining it and knowing when it is spent.
 
-Merging to `main` deploys to Render and `release.yml` announces the fragments that push **added** on Discord. Morlock's standing rule (2026-12-11): a PR with every check green and its review approved is ready, and the agent that owns it queues it without waiting for him. A write to production data (a backfill, a redraw of live posts, a record edit) still needs his yes. When a release went out and members heard nothing, the one lever is `gh workflow run release.yml`, which re-announces the newest member-facing fragment; check first that the post really is missing, because a Discord post cannot be unsent. `python manage.py announce_release` sends the release email and also posts to Discord, so it is a separate announcement, never a retry.
+Merging to `main` deploys to Render and `release.yml` announces the fragments that push **added** on Discord, so a merge is always a human's call. When a release went out and members heard nothing, the one lever is `gh workflow run release.yml`, which re-announces the newest member-facing fragment; check first that the post really is missing, because a Discord post cannot be unsent. `python manage.py announce_release` sends the release email and also posts to Discord, so it is a separate announcement, never a retry.
 
 ## Review and merge
 
