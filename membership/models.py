@@ -10561,6 +10561,11 @@ class MemberSkill(models.Model):
         return f"{self.member.display_name} — {self.skill.name}{years}"
 
 
+#: How long after a one-off event ends its Google and Discord pushes are still retried. Matches the
+#: Eventbrite retry's EVENTBRITE_CHECK_AFTER_LAST_SESSION: past it, the push can only keep failing.
+RETRY_AFTER_EVENT_ENDS = timedelta(days=7)
+
+
 class CommunityEventQuerySet(models.QuerySet):
     """Window + scope queries for FOG-authored community events."""
 
@@ -10658,13 +10663,27 @@ class CommunityEventQuerySet(models.QuerySet):
         """Rows FOG has pushed to Google (their iCal echo must be de-duped)."""
         return self.exclude(google_ical_uid="")
 
-    def needs_push(self) -> CommunityEventQuerySet:
-        """Published rows whose Google sync is pending or failed (the retry set)."""
-        return self.published().filter(
-            sync_state__in=[CommunityEvent.SyncState.PENDING, CommunityEvent.SyncState.FAILED]
+    def not_long_over(self, now: datetime_type | None = None) -> CommunityEventQuerySet:
+        """Rows a retry may still push: every repeating event, and a one-off that ended within
+        :data:`RETRY_AFTER_EVENT_ENDS`.
+
+        Without this a push that can never succeed is retried every tick for good: Discord answers
+        any push for event 34 (Garden Work Party, ended Nov 11) with "Cannot update a finished
+        event", and it was still being pushed on Dec 11. code-testing
+        bugs/2026-12-11-a-retry-set-with-no-way-out.md.
+        """
+        cutoff = (now or timezone.now()) - RETRY_AFTER_EVENT_ENDS
+        return self.exclude(recurrence=CommunityEvent.Recurrence.NONE, ends_at__lt=cutoff)
+
+    def needs_push(self, now: datetime_type | None = None) -> CommunityEventQuerySet:
+        """Published rows whose Google sync is pending or failed (the retry set), until they are long over."""
+        return (
+            self.published()
+            .filter(sync_state__in=[CommunityEvent.SyncState.PENDING, CommunityEvent.SyncState.FAILED])
+            .not_long_over(now)
         )
 
-    def needs_discord_push(self) -> CommunityEventQuerySet:
+    def needs_discord_push(self, now: datetime_type | None = None) -> CommunityEventQuerySet:
         """Published, non-studio-hours rows whose Discord sync is pending or failed (the retry set).
 
         Excludes STUDIO_HOURS at the query level so the "ambient hours never become Scheduled
@@ -10674,6 +10693,7 @@ class CommunityEventQuerySet(models.QuerySet):
             self.published()
             .exclude(event_type=CommunityEvent.EventType.STUDIO_HOURS)
             .filter(discord_sync_state__in=[CommunityEvent.SyncState.PENDING, CommunityEvent.SyncState.FAILED])
+            .not_long_over(now)
         )
 
     def needs_discord_rollforward(self, now: datetime_type) -> CommunityEventQuerySet:

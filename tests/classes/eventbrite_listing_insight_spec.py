@@ -477,3 +477,39 @@ def describe_eventbrite_listings_to_check():
         found = set(ClassOffering.objects.eventbrite_listings_to_check(now=now).values_list("pk", flat=True))
 
         assert found == {recent.pk, unscheduled.pk}
+
+
+def describe_needs_eventbrite_push():
+    @pytest.mark.parametrize("state", [State.PENDING, State.FAILED])
+    def it_lets_a_class_go_a_week_after_its_last_session_ends(state: str):
+        # Class 604 failed on Nov 3 and class 675 sat pending from Oct 8; both had run by late November
+        # and the hourly retry still pushed them on Dec 11, because nothing let a finished class out.
+        now = timezone.now()
+        recent = _listed("ev-recent", eventbrite_sync_state=state)
+        ClassSessionFactory(class_offering=recent, starts_at=now - timedelta(days=30))
+        ClassSessionFactory(class_offering=recent, starts_at=now - timedelta(days=6, hours=23))
+        stale = _listed("ev-stale", eventbrite_sync_state=state)
+        ClassSessionFactory(class_offering=stale, starts_at=now - timedelta(days=8))
+        upcoming = _listed("ev-upcoming", eventbrite_sync_state=state)
+        ClassSessionFactory(class_offering=upcoming, starts_at=now + timedelta(days=3))
+        unscheduled = _listed("", eventbrite_sync_state=state)
+
+        found = set(ClassOffering.objects.needs_eventbrite_push(now=now).values_list("pk", flat=True))
+
+        assert found == {recent.pk, upcoming.pk, unscheduled.pk}
+
+    def it_takes_a_finished_class_back_when_it_gets_new_dates():
+        now = timezone.now()
+        offering = _listed("ev-1", eventbrite_sync_state=State.PENDING)
+        ClassSessionFactory(class_offering=offering, starts_at=now - timedelta(days=60))
+        assert not ClassOffering.objects.needs_eventbrite_push(now=now).exists()
+
+        ClassSessionFactory(class_offering=offering, starts_at=now + timedelta(days=10))
+
+        assert list(ClassOffering.objects.needs_eventbrite_push(now=now)) == [offering]
+
+    def it_still_leaves_out_listed_and_ended_classes():
+        _listed("ev-listed")
+        _listed("ev-ended", eventbrite_sync_state=State.ENDED)
+
+        assert not ClassOffering.objects.needs_eventbrite_push().exists()
