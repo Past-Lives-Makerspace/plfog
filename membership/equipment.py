@@ -924,9 +924,12 @@ def finalize_paid_reservation(
         locked.stripe_payment_id = payment_intent
         if session_id and not locked.stripe_session_id:
             locked.stripe_session_id = session_id
+        # Stripe's total is the card part and the hold's dollar credit paid the rest (#1490 part 7). With no
+        # total the credit part is still counted, so it is always refundable.
         if amount_total is not None:
-            # Stripe's total is the card part; the hold's dollar credit paid the rest (#1490 part 7).
             locked.amount_paid_cents = amount_total + locked.credit_cents
+        else:
+            locked.amount_paid_cents = max(locked.amount_paid_cents, locked.credit_cents)
         locked.save(update_fields=["status", "stripe_payment_id", "stripe_session_id", "amount_paid_cents"])
     _log_made(locked)
     if needs_approval:

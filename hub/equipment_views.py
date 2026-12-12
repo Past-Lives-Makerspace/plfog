@@ -1147,6 +1147,11 @@ def _hold_release_message(reservation: EquipmentReservation) -> tuple[str, str]:
 
 def _refund_sentence(reservation: EquipmentReservation) -> str:
     """What a cancel's message adds about the automatic refund (#749), with a leading space, or ""."""
+    if reservation.refund_outcome == "refunded" and reservation.credit_cents:
+        # Each part goes back where it came from (#1490 part 7): credit at once, the card in days.
+        credit = f" Your {money_display(reservation.credit_cents)} credit is back on My Tab."
+        card = reservation.card_paid_cents
+        return f"{credit} Your {money_display(card)} is being refunded to your card." if card else credit
     if reservation.refund_outcome == "refunded":
         return f" Your {reservation.paid_display} is being refunded to your card."
     if reservation.refund_outcome == "failed":

@@ -480,3 +480,50 @@ def describe_refund_home():
         member = _member()
         registration = RegistrationFactory(member=member)
         assert refund_home(registration) == (registration.payer_member_id, None)
+
+
+def describe_review_round_one_fixes():
+    def it_tells_the_cancel_message_which_part_goes_back_to_credit_and_which_to_the_card():
+        from hub.equipment_views import _refund_sentence
+
+        all_credit = _paid(_hourly(), _member(), card=0, credit=2000)
+        all_credit.refund_outcome = "refunded"
+        assert _refund_sentence(all_credit) == " Your $20.00 credit is back on My Tab."
+        mixed = _paid(_hourly(name="Ribbonmoor Lathe"), _member("ribbonmoor"), card=3500, credit=2500)
+        mixed.refund_outcome = "refunded"
+        assert _refund_sentence(mixed) == (
+            " Your $25.00 credit is back on My Tab. Your $35.00 is being refunded to your card."
+        )
+        card_only = _paid(_hourly(name="Sallowmere Saw"), _member("sallowmere"), card=3500, credit=0)
+        card_only.refund_outcome = "refunded"
+        assert _refund_sentence(card_only) == " Your $35.00 is being refunded to your card."
+
+    def it_offers_payments_a_refund_on_a_booking_paid_only_with_credit():
+        from billing.payments_panel import build_payments_ledger
+
+        booking = _paid(_hourly(), _member(), card=0, credit=6000)
+        today = timezone.localdate()
+        ledger = build_payments_ledger(
+            window=PanelWindow(start=today - timedelta(days=1), end=today + timedelta(days=1)), source="reservation"
+        )
+        row = next(row for row in ledger.rows if row.source_pk == booking.pk)
+        assert row.can_refund is True
+
+    def it_counts_the_credit_part_when_a_hold_is_finalized_with_no_total():
+        table = _hourly()
+        member = _member()
+        _dollars(member, 3000)
+        with patch("billing.stripe_utils.create_checkout_session", return_value=_SESSION):
+            equipment_service.start_reservation_checkout(
+                table, member, _at(_day(), 8), 240, use_dollars=True, dollars_expected=3000
+            )
+        hold = EquipmentReservation.objects.get(member=member)
+
+        equipment_service.finalize_paid_reservation(hold, payment_intent="pi_no_total", amount_total=None)
+
+        hold.refresh_from_db()
+        assert (hold.amount_paid_cents, hold.credit_cents, hold.card_paid_cents) == (3000, 3000, 0)
+        with patch("billing.stripe_utils.create_refund") as refund:
+            hold.cancel(member)
+        refund.assert_not_called()
+        assert _balance(member) == 3000
