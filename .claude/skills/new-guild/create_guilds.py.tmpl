@@ -1,4 +1,5 @@
-# Runs on the Render web instance: creates each guild hidden (is_active=False). Idempotent by name.
+# The new guilds as rows (hidden, is_active=False), idempotent by name. Never run it against production
+# over SSH: production writes go through /api/v1 (SKILL.md step 3).
 import os
 import sys
 
