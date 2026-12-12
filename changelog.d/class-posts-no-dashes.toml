@@ -6,4 +6,4 @@ changes = [
   "Class post slides and captions write times and day ranges with \"to\": \"10 AM to 12 PM\", \"Dec 5 to 6\".",
   "The booking line on every class slide and catalog page reads \"Book at classes.pastlives.space\", the same address every other channel uses. A post's slides change the next time it is redrawn.",
 ]
-feature = "social.class_posts"
+feature = "social.team"
