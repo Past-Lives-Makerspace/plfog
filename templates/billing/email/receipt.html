@@ -50,11 +50,24 @@
 
         <!-- Total -->
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-top: 2px solid rgba(13, 72, 118, 0.3);">
+        {% if charge.credit_cents %}<tr>
+            <td style="padding: 12px 0 4px; font-size: 14px; color: #33424f;">Total</td>
+            <td style="padding: 12px 0 4px; font-size: 14px; color: #33424f; text-align: right;">${{ charge.amount }}</td>
+        </tr>
         <tr>
+            <td style="padding: 4px 0; font-size: 14px; color: #33424f;">Your credit</td>
+            <td style="padding: 4px 0; font-size: 14px; color: #33424f; text-align: right;">&minus;{{ charge.credit_display }}</td>
+        </tr>
+        <tr>
+            <td style="padding: 8px 0 12px; font-size: 16px; font-weight: 700; color: #33424f;">Charged to Your Card</td>
+            <td style="padding: 8px 0 12px; font-size: 16px; font-weight: 700; color: #0d4876; text-align: right;">{{ charge.card_display }}</td>
+        </tr>
+        {% else %}<tr>
             <td style="padding: 12px 0; font-size: 16px; font-weight: 700; color: #33424f;">Total Charged</td>
             <td style="padding: 12px 0; font-size: 16px; font-weight: 700; color: #0d4876; text-align: right;">${{ charge.amount }}</td>
-        </tr>
+        </tr>{% endif %}
         </table>
+        {% if charge.credit_cents and not charge.card_cents %}<p style="margin: 8px 0 0; font-size: 14px; color: #33424f;">Your credit paid it all, so nothing was charged to your card.</p>{% endif %}
 
         {% if charge.stripe_receipt_url %}<!-- Stripe Receipt Link -->
         <div style="text-align: center; margin: 24px 0 0;">

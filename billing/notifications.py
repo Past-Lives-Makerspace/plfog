@@ -27,6 +27,15 @@ def _member_url(path: str) -> str:
     return f"{settings.MEMBER_BASE_URL.rstrip('/')}{path}"
 
 
+def _receipt_line(charge: TabCharge) -> str:
+    """The receipt's bell line: what the card paid and, when credit paid some of it, how much (#1490 part 7)."""
+    if not charge.credit_cents:
+        return f"${charge.amount} was charged to your tab."
+    if not charge.card_cents:
+        return f"Your credit paid your ${charge.amount} tab. Nothing was charged to your card."
+    return f"{charge.credit_display} of credit came off your ${charge.amount} tab; {charge.card_display} was charged to your card."
+
+
 def send_receipt(charge: TabCharge) -> None:
     """Send an itemized receipt email to the member after a successful charge.
 
@@ -62,7 +71,7 @@ def send_receipt(charge: TabCharge) -> None:
         html_template="billing/email/receipt.html",
         template_context=template_context,
         in_app_title="Tab charged",
-        in_app_body=f"${charge.amount} was charged to your tab.",
+        in_app_body=_receipt_line(charge),
         url="/tab/",
         email_to=member.primary_email,
         period=f"charge:{charge.pk}",

@@ -3,8 +3,8 @@ name: respond-to-feedback
 description: >-
   Answer one member's feedback request in the Feedback Inbox the way Felix does: one sentence that says
   where the request stands (live, building, planned, backlog, not a bug, not planned, closed) and, when it is live,
-  where to go to use it, plus at least one photo when something visible shipped. Sets the matching status
-  and checks in production that the reply landed. Use when the user types /respond-to-feedback, names a
+  where to go to use it, plus at least one photo when something visible shipped. Shows Felix the reply and
+  sends it only on his yes, then sets the matching status and checks in production that the reply landed. Use when the user types /respond-to-feedback, names a
   feedback request number ("reply to #7"), or asks to tell a member their request is done.
 ---
 
@@ -77,7 +77,14 @@ person in the sentence is "they" unless their pronouns are on record.
 Look at every image before attaching it: no half open drawers, no other member's details. Copy the files
 into the session scratchpad; the browser upload only reads from there.
 
-## 5. Send it as Felix
+## 5. Felix says yes
+
+The reply goes out under Felix's name, so nothing is sent before he approves it. Show him, with
+`AskUserQuestion`, the sentence exactly as it will be sent, the photos (the PR's R2 URLs, or a new shot
+uploaded with `scripts/upload_screenshot.py`; never local paths) and the status it will set, with the options send as is, change it, or do not send. Send
+only on his yes; a change is shown again before it goes.
+
+## 6. Send it as Felix
 
 **No photos:** use the feedback API, as `/triage-feedback` step 5 shows (`POST .../comment/` with the
 sentence, then `PATCH` the status if it changed). The token is `FOG_API_TOKEN` in `~/Code/plfog/.env`,
@@ -98,7 +105,7 @@ reply sent that way arrives empty. Send the comment first, always.
 Deploying a fragment with `requests = [<pk>]` already marks the request Live and sends the member an
 automatic notice. The reply adds the how; it is not a duplicate.
 
-## 6. Prove it landed
+## 7. Prove it landed
 
 Read production again: the newest comment's body starts with your sentence, its `photos` count is what
 you attached, and `status` is the verdict. Report to Felix in two lines: the sentence as sent, and the

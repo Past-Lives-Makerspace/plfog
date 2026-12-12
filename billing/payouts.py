@@ -220,13 +220,13 @@ class Earning:
     def paid_through_stripe(self) -> bool:
         """True when plfog's Stripe took the payment; legacy imports and comps have no PaymentIntent.
 
-        A class signup paid partly or wholly with credit (#1490 part 5) went through Stripe when its
-        card part did (or it has none) and every credit part names the gift certificate whose Stripe
+        A class signup (#1490 part 5) or a reservation (part 7) paid partly or wholly with credit went
+        through Stripe when its card part did (or it has none) and every credit part names the gift certificate whose Stripe
         charge it came from; credit with no certificate behind it leaves the whole share owed by hand.
         So does a part paid by hand: that money never reached Stripe, and one share has one state, so
         none of it is sent from a certificate's charge.
         """
-        if self.kind == "class":
+        if self.kind in ("class", "reservation"):
             from billing.credit_spend import paid_parts
 
             paid = paid_parts(self.source)
@@ -336,7 +336,8 @@ def _reservations() -> QuerySet[Any]:
         EquipmentReservation.objects.filter(amount_paid_cents__gt=0)
         .exclude(status=EquipmentReservation.Status.PENDING_PAYMENT)
         .select_related("equipment__payee", "equipment__guild", "member", "payout__payee", "payout__counted_owed_in")
-        .prefetch_related("refunds")
+        # credits: credit_spend.paid_parts reads how a booking was paid (#1490 part 7).
+        .prefetch_related("refunds", "credits", "payout__credit_transfers")
     )
 
 

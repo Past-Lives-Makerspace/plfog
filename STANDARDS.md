@@ -54,9 +54,14 @@ A spec runs the task through `django_capture_on_commit_callbacks(execute=True)`;
 
 Re-raise `DoesNotExist` as a domain error in model and service code (`raise ValueError(f"No record for '{email}'")`), and as a 404 in views. Prefer a named domain exception (`class InsufficientStockError(Exception)`) to a generic one.
 
-## 5. Permissions
+## 5. Permissions and Security
 
-Access is decided by `Member.fog_role` (the tier, a `FogRole` choice) and `Member.has_admin_capability(...)` (scoped admin grants such as approving classes or issuing refunds, backed by `AdminCapability`). Views enforce them with the decorators in `hub/view_as.py` (`fog_admin_required`, `classes_review_access_required`, `refund_authority_required` and siblings). Every state-changing view carries one, and every access check goes through a decorator or `has_admin_capability`.
+- **Every view checks who may use it, reads included.** Access is `Member.fog_role` (the tier) plus scoped `AdminCapability` grants read through `Member.has_admin_capability(...)`. Views enforce them with the decorators in `hub/view_as.py` (`fog_admin_required`, `classes_review_access_required`, `refund_authority_required` and siblings), the helpers in `membership/permissions.py`, or `classes/access.py` for a class. A spec proves who is refused.
+- **Surfaces.** `SurfaceMiddleware` (`core/middleware.py`) sets `request.surface`: `members`, `public` (the classes host) or `tours`, and a member-only path 404s on the public host. A view meant for the public host gets a spec for what it shows there.
+- **CSRF stays on.** `csrf_exempt` only for a request that authenticates itself: a signed webhook, or a token in the URL.
+- **HTML a person typed** is cleaned by `core/html_sanitize.py` (`sanitize_rich_html`); never `|safe` or `mark_safe` on it raw.
+- **Rate limits.** A public endpoint that sends email or creates rows counts attempts with `core/abuse_limits.py`; login codes use allauth's `ACCOUNT_RATE_LIMITS`.
+- **The repo is public.** Secrets live in environment variables or the database, never in the repo, and no code, fixture, spec, migration, fragment or PR text carries a real member's name, email or production data.
 
 ## 6. Types and Docstrings
 
@@ -67,7 +72,7 @@ Annotation-only imports go under `if TYPE_CHECKING:`; a runtime import that woul
 - Specs use pytest-describe: `describe_*` blocks nesting `it_*` functions, in `*_spec.py` files under `tests/<app>/` (older ones sit in an app's `spec/` folder).
 - **Only `describe_*` nests.** `context_*` is not a collected prefix, so an `it_*` inside a `context_*` block silently never runs. Use `describe_when_...` for conditions.
 - factory-boy for all test data, `respx` for HTTP mocking. Mock only external services; specs run against real models and the database. Shared fixtures go in `conftest.py`, scoped ones in the describe block.
-- 100% branch coverage on new code. Mutation testing is off until a runner that works on Django code is proven (#931). A skip or a `pragma: no cover` / `no mutate` needs a maintainer's explicit approval.
+- Every change ships its specs; CI holds the changed lines to 98% covered, branches included. Mutation testing is off until a runner that works on Django code is proven (#931). A skip or a `pragma: no cover` / `no mutate` needs a maintainer's explicit approval.
 
 ## 8. Testing Traps
 
@@ -88,7 +93,7 @@ Annotation-only imports go under `if TYPE_CHECKING:`; a runtime import that woul
 ## 10. Deploys
 
 - Production runs on Render from `main`, and the Dockerfile `CMD` is the deploy: `migrate --noinput && seed_notification_templates --quiet && gunicorn`. Migrations apply while the previous release is still serving, so a migration must work with the old code: add before you remove, and prefer repairing data in a code path over a data migration that assumes the new code.
-- **Dependencies are pinned.** Every build (Render, the Dockerfile, staging, CI) installs `requirements.txt` or `requirements-dev.txt`, which hold exact `==` pins compiled from the ranges in `requirements.in` and `requirements-dev.in` (#1434). Edit only the `.in` files, run `make lock` (needs `uv`), and commit all four; the lint job recompiles and fails on any difference. Test and local-dev packages (Faker, respx, django-extensions) go in `requirements-dev.in` only, so production code must not import them. Dependabot opens the weekly upgrade PRs (`.github/dependabot.yml`).
+- **Dependencies are pinned.** Every build (Render, the Dockerfile, CI) installs `requirements.txt` or `requirements-dev.txt`, which hold exact `==` pins compiled from the ranges in `requirements.in` and `requirements-dev.in` (#1434). Edit only the `.in` files, run `make lock` (needs `uv`), and commit all four; the lint job recompiles and fails on any difference. Test and local-dev packages (Faker, respx, django-extensions) go in `requirements-dev.in` only, so production code must not import them. Dependabot opens the weekly upgrade PRs (`.github/dependabot.yml`).
 - `render.yaml` is not linked to the Render service; a variable declared there never reaches production.
 - **The task worker** (`core/tasks.py`) is a Render Background Worker on the same repo and Dockerfile as the web service, deploying from `main` like it, with the Docker command `python manage.py run_worker` in place of the `CMD` (`db_worker --no-reload` on the main thread plus Fog Bot's live Discord reaction listener on a daemon thread, `core/discord_gateway.py`, #1270); `--no-reload` because the reloader follows `DEBUG`, which is on whenever `DJANGO_DEBUG` is unset. It needs the same environment variables as the web service (`ENVIRONMENT` included); `render.yaml` carries it as a commented entry only. It runs no migrations; the web service does, so the worker can run new code on the old schema for a moment, and tasks enqueued by the previous release run on the new code: a task keeps accepting the arguments its last release enqueued. With no worker the web service still works and tasks wait in the table; the 15 minute `check_task_queue` job alerts the Webmasters when one has waited over an hour past when it was due, or has run over an hour (it marks one running over 6 hours failed). Locally, run `make worker` beside `make server`.
 - Deploys do not run `seed_help_center` or `seed_example_guild`. Changes to `membership/help_content.py` or `membership/example_guild.py` reach production only when someone runs those commands against it.

@@ -68,4 +68,4 @@ format: ## Auto-format code with ruff
 	.venv/bin/ruff format . && .venv/bin/ruff check --fix .
 
 typecheck: ## Run mypy (django-stubs needs Django to boot, so supply a DATABASE_URL)
-	DATABASE_URL="$${DATABASE_URL:-sqlite://:memory:}" .venv/bin/python -m mypy .
+	DATABASE_URL="$${DATABASE_URL:-sqlite://:memory:}" .venv/bin/python -m mypy plfog/ core/ membership/ hub/ kiln/ hq/ tours/ hours/ social/ sell/

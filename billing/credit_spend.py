@@ -13,12 +13,16 @@ Every SPENT line names the gift certificate whose money it spends (#1490 part 5)
 its own certificate, and a member's credit is drawn oldest certificate first, one line per
 certificate, credit with no certificate behind it last. A payee's share is then sent from each
 certificate's own Stripe charge (``Payout.transfer_parts``).
+
+Three things are paid with credit (#1490 part 7): a class signup, an equipment reservation and a
+tab charge. Each line names the one it paid for (``Credit.registration``, ``reservation`` or
+``tab_charge``), and the helpers here take any of the three as ``source``.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, TypeAlias, cast
 
 from django.db import transaction
 from django.db.models import Min, Sum
@@ -27,9 +31,12 @@ from billing.exceptions import CreditChangedError, RefundNotPossibleError
 from billing.models import Credit
 
 if TYPE_CHECKING:
-    from billing.models import GiftCertificate
+    from billing.models import GiftCertificate, TabCharge
     from classes.models import Registration
-    from membership.models import Member
+    from membership.models import EquipmentReservation, Member
+
+    #: Something credit pays for (#1490 part 7).
+    Payable: TypeAlias = Registration | EquipmentReservation | TabCharge
 
 #: Stripe refuses a USD charge under $0.50, so a card part is 0 or at least this.
 STRIPE_MIN_CHARGE_CENTS = 50
@@ -236,6 +243,28 @@ def retake_for_paid_registration(
     return taken
 
 
+def locked_dollar_balance(member_id: int) -> int:
+    """Lock ``member_id``'s row and read their dollar credit under it, in cents (#1490 part 7).
+
+    Call inside the transaction that then writes the spend with :func:`spend_member_credit`: two
+    spends of one balance (a tab charge and a booking, two tabs) wait on each other, and the second
+    reads what the first left.
+    """
+    from membership.models import Member
+
+    _lock_members(member_id)
+    return Credit.objects.dollar_balance(Member.objects.get(pk=member_id))
+
+
+def spend_member_credit(source: Payable, member_id: int, cents: int) -> None:
+    """Write ``cents`` of ``member_id``'s credit as SPENT lines on ``source``, oldest certificate first (#1490 part 7).
+
+    Call under :func:`locked_dollar_balance`'s lock, with no more than the balance it read.
+    """
+    if cents:
+        Credit.objects.bulk_create(_member_spend_lines(source, member_id, cents))
+
+
 @dataclass(frozen=True)
 class RefundSplit:
     """Where one refund goes: ``credit_cents`` back to credit, the rest to the card."""
@@ -271,34 +300,46 @@ def plan_refund(amount_cents: int, *, card_left: int, credit_left: int, all_as_c
     return RefundSplit(amount_cents=amount_cents, credit_cents=amount_cents - card)
 
 
-def refund_home(registration: Registration) -> tuple[int | None, int | None] | None:
-    """Who holds money refunded as credit beyond what the signup spent: its spender, its payer, or its code.
+def refund_home(source: Payable) -> tuple[int | None, int | None] | None:
+    """Who holds money refunded as credit beyond what ``source`` spent: its spender, its payer, or its code.
 
     The payer is a gift's signed in buyer, never the recipient (#1490 part 6), else the signup's member.
     Returns ``(member_id, certificate_id)`` with one of the two set, or None when there is nobody, a guest who paid with no code, so All as credit is not offered.
     """
-    spent = list(Credit.objects.held_by(registration).order_by("pk").values_list("member_id", "certificate_id"))
-    member_id = next((member for member, _ in spent if member is not None), registration.payer_member_id)
+    spent = list(Credit.objects.held_by(source).order_by("pk").values_list("member_id", "certificate_id"))
+    member_id = next((member for member, _ in spent if member is not None), _payer_id(source))
     if member_id is not None:
         return (member_id, None)
     certificate_id = next((certificate for _, certificate in spent if certificate is not None), None)
     return (None, certificate_id) if certificate_id is not None else None
 
 
-def give_back(registration: Registration, cents: int) -> None:
+def _payer_id(source: Payable) -> int | None:
+    """The member who paid for ``source``: a signup's payer (None for a guest), a booking's member, a tab's."""
+    from billing.models import TabCharge
+    from classes.models import Registration
+
+    if isinstance(source, TabCharge):
+        return cast("int", source.tab.member_id)
+    if isinstance(source, Registration):
+        return source.payer_member_id
+    return cast("int", source.member_id)
+
+
+def give_back(source: Payable, cents: int) -> None:
     """Return ``cents`` of a refund as credit: first to whoever spent it, then the rest to :func:`refund_home`.
 
     The ledger is append only: each owner (a member, or a gift code) gets a RESTORED line for the
     credit they spent and have not had back, and anything beyond that, the card part of an All as
     credit refund, is one REFUNDED line. Call inside the refund's transaction, under its lock on the
-    registration row, so two refunds never return the same credit.
+    source row, so two refunds never return the same credit.
 
     Raises:
         RefundNotPossibleError: If credit beyond what was spent has nobody to hold it.
     """
     owners = (
         Credit.objects.dollars()
-        .filter(registration=registration, kind__in=(Credit.Kind.SPENT, Credit.Kind.RESTORED))
+        .filter(**{source_field(source): source}, kind__in=(Credit.Kind.SPENT, Credit.Kind.RESTORED))
         .order_by()
         .values("member_id", "certificate_id")
         .annotate(net=Sum("amount"), first=Min("pk"))
@@ -309,19 +350,17 @@ def give_back(registration: Registration, cents: int) -> None:
     for owner in owners:
         part = min(left, -owner["net"])
         if part > 0:
-            lines.append(
-                _dollar_line(registration, part, Credit.Kind.RESTORED, owner["member_id"], owner["certificate_id"])
-            )
+            lines.append(_dollar_line(source, part, Credit.Kind.RESTORED, owner["member_id"], owner["certificate_id"]))
             left -= part
     if left:
-        home = refund_home(registration)
+        home = refund_home(source)
         if home is None:
             raise RefundNotPossibleError("Nobody holds credit for this signup, so it can only go back to the card.")
-        lines.append(_dollar_line(registration, left, Credit.Kind.REFUNDED, *home))
+        lines.append(_dollar_line(source, left, Credit.Kind.REFUNDED, *home))
     Credit.objects.bulk_create(lines)
 
 
-def _member_spend_lines(registration: Registration, member_id: int, cents: int) -> list[Credit]:
+def _member_spend_lines(source: Payable, member_id: int, cents: int) -> list[Credit]:
     """``cents`` of a member's credit as unsaved SPENT lines, one per certificate it draws from, oldest first.
 
     Call under the member's row lock, after reading a balance of at least ``cents``: the sources
@@ -332,14 +371,14 @@ def _member_spend_lines(registration: Registration, member_id: int, cents: int) 
     for certificate_id, held in Credit.objects.member_sources(member_id):
         part = min(left, held)
         if part:
-            lines.append(_dollar_line(registration, -part, Credit.Kind.SPENT, member_id, certificate_id))
+            lines.append(_dollar_line(source, -part, Credit.Kind.SPENT, member_id, certificate_id))
         left -= part
     return lines
 
 
 @dataclass(frozen=True)
 class PaidParts:
-    """How a class signup's money still stands (#1490 part 5): the card's part, each certificate's, and by hand.
+    """How a class signup's or a reservation's money still stands (#1490 part 5): the card's part, each certificate's, and by hand.
 
     ``credit_cents_by_certificate`` maps a certificate pk, or None for credit with no certificate
     behind it, to the credit it paid that no refund has given back. ``hand_cents`` is what staff
@@ -361,37 +400,55 @@ class PaidParts:
         return None in self.credit_cents_by_certificate
 
 
-def paid_parts(registration: Registration) -> PaidParts:
-    """How ``registration`` was paid, less refunds: the card part Stripe still holds, and the credit by certificate.
+def paid_parts(source: Registration | EquipmentReservation) -> PaidParts:
+    """How ``source`` was paid, less refunds: the card part Stripe still holds, and the credit by certificate.
 
-    Reads ``registration.credits`` and ``registration.refunds``, so a list prefetches both
-    (``reconciliation.class_line_prefetches``). The card part is what Stripe charged (the price
-    less credit and money paid by hand) less the card parts of succeeded refunds.
+    ``source`` is a class signup or an equipment reservation (#1490 part 7). Reads ``source.credits``
+    and ``source.refunds``, so a list prefetches both (``reconciliation.class_line_prefetches``). The
+    card part is what Stripe charged (the price less credit and money paid by hand) less the card
+    parts of succeeded refunds.
     """
     from billing.models import PaymentRefund
 
     credit: dict[int | None, int] = {}
-    for line in registration.credits.all():
+    for line in source.credits.all():
         if line.unit == Credit.Unit.DOLLARS and line.kind in (Credit.Kind.SPENT, Credit.Kind.RESTORED):
             credit[line.certificate_id] = credit.get(line.certificate_id, 0) - line.amount
-    charged = registration.card_paid_cents - registration.hand_paid_cents if registration.stripe_payment_id else 0
-    returned = sum(r.card_cents for r in registration.refunds.all() if r.status == PaymentRefund.Status.SUCCEEDED)
+    charged = source.card_paid_cents - source.hand_paid_cents if source.stripe_payment_id else 0
+    returned = sum(r.card_cents for r in source.refunds.all() if r.status == PaymentRefund.Status.SUCCEEDED)
     return PaidParts(
         card_cents=max(0, charged - returned),
         credit_cents_by_certificate={key: cents for key, cents in credit.items() if cents > 0},
-        hand_cents=registration.hand_paid_cents,
+        hand_cents=source.hand_paid_cents,
     )
 
 
-def _dollar_line(
-    registration: Registration, cents: int, kind: str, member_id: int | None, certificate_id: int | None
-) -> Credit:
-    """One unsaved dollar line of ``kind`` for ``registration``, owned by the member or the code."""
+def source_field(source: Payable) -> str:
+    """The :class:`~billing.models.Credit` field that points at ``source``: ``registration``, ``reservation`` or ``tab_charge``.
+
+    Raises:
+        TypeError: If ``source`` is not something credit pays for.
+    """
+    from billing.models import TabCharge
+    from classes.models import Registration
+    from membership.models import EquipmentReservation
+
+    if isinstance(source, Registration):
+        return "registration"
+    if isinstance(source, EquipmentReservation):
+        return "reservation"
+    if isinstance(source, TabCharge):
+        return "tab_charge"
+    raise TypeError(f"Credit does not pay for {type(source).__name__}")
+
+
+def _dollar_line(source: Payable, cents: int, kind: str, member_id: int | None, certificate_id: int | None) -> Credit:
+    """One unsaved dollar line of ``kind`` for ``source``, owned by the member or the code."""
     return Credit(
         unit=Credit.Unit.DOLLARS,
         amount=cents,
         kind=kind,
-        registration=registration,
         member_id=member_id,
         certificate_id=certificate_id,
+        **{source_field(source): source},
     )

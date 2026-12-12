@@ -11,7 +11,7 @@ import logging
 import re
 from dataclasses import dataclass
 from collections.abc import Collection, Iterable, Sequence
-from typing import TYPE_CHECKING, Any, ClassVar, Self, cast
+from typing import TYPE_CHECKING, Any, ClassVar, NamedTuple, Self, cast
 from urllib.parse import parse_qs, urlsplit
 
 from django.db import transaction
@@ -8254,6 +8254,14 @@ class SpaceUseFields(forms.Form):
         return SpaceUse(open=self.cleaned_data["space_open"], note=self.cleaned_data["space_note"])
 
 
+class CreditChoice(NamedTuple):
+    """The Book a Time confirm's credit boxes (#1490 part 7): hours on the item, dollar credit, and the dollars shown."""
+
+    use_hours: bool
+    use_dollars: bool
+    dollars_expected: int
+
+
 class EquipmentReservationForm(SpaceUseFields, forms.Form):
     """The Book a Time POST — an ISO start from the computed select, a duration, a purpose.
 
@@ -8270,9 +8278,25 @@ class EquipmentReservationForm(SpaceUseFields, forms.Form):
     # The credit minutes the page showed (#787); a page from before credit sends none, read as 0.
     credit_shown = forms.IntegerField(min_value=0, required=False)
 
+    # The confirm's credit boxes (#1490 part 7): "1" ticked, "0" unticked. A page from before them sends
+    # neither, which reads as its own rules: hours credit always on, no dollar credit.
+    use_hours = forms.CharField(max_length=1, required=False)
+    use_dollars = forms.CharField(max_length=1, required=False)
+    # The dollar credit, in cents, the confirm showed coming off; the booking is refused if it changed since.
+    dollars_shown = forms.IntegerField(min_value=0, required=False)
+
     def clean_credit_shown(self) -> int:
         """The shown credit in minutes, 0 when the page sent none."""
         return self.cleaned_data["credit_shown"] or 0
+
+    def credit_choice(self) -> CreditChoice:
+        """Which credit the member ticked and the dollars the page showed coming off (#1490 part 7)."""
+        use_dollars = self.cleaned_data["use_dollars"] == "1"
+        return CreditChoice(
+            use_hours=self.cleaned_data["use_hours"] != "0",
+            use_dollars=use_dollars,
+            dollars_expected=(self.cleaned_data["dollars_shown"] or 0) if use_dollars else 0,
+        )
 
     def amount_cents(self) -> int | None:
         """The entered donation in cents, or ``None`` when none was sent; whether it is allowed is the equipment's call.

@@ -273,6 +273,8 @@ multi call commands like `gh pr create` fail almost every time without it.
    diff as text against `.github/bot-review-prompt.md`, comments blockers and approves a clean diff. It never
    checks the code out, so it cannot run anything and has never seen the ticket. Do not spawn an agent to
    duplicate it. Re-review after a fix is the `bot-review` label; the manual path is `/pl-bot-review-pr`.
+   A push dismisses an approval (the ruleset requires the last push approved), so after any push to an
+   approved PR remove and re-add the `bot-review` label.
 5. **Second reviewer, only if the ticket is risky or the diff is over 800 lines.** A fresh `claude` agent,
    reviewing the diff **against the acceptance criteria**, which is the thing the bot cannot do. It reads
    with `gh pr diff <n>`. **Never `gh pr checkout`**: that moves the shared working tree and strands the

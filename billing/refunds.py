@@ -37,6 +37,7 @@ if TYPE_CHECKING:
     from django.contrib.auth.models import User
 
     from classes.models import Registration
+    from membership.models import EquipmentReservation
 
 
 class RefundableSource(Protocol):
@@ -106,27 +107,34 @@ def _check_refundable(source: RefundableSource, amount_cents: int | None) -> Non
         raise InvalidRefundAmountError(f"Refund amount must be between 1 and {refundable} cents.")
 
 
-def _took_payment(source: RefundableSource) -> bool:
-    """Whether ``source`` holds money to send back: a class signup may have paid with credit and no card."""
+def _paid_with_credit(source: RefundableSource) -> bool:
+    """Whether ``source`` is a payment credit can pay part of: a class signup or an equipment reservation (#1490 part 7)."""
     from classes.models import Registration
+    from membership.models import EquipmentReservation
 
-    return source.took_payment if isinstance(source, Registration) else bool(source.refund_payment_intent_id)
+    return isinstance(source, Registration | EquipmentReservation)
+
+
+def _took_payment(source: RefundableSource) -> bool:
+    """Whether ``source`` holds money to send back: a signup or a booking may have paid with credit and no card."""
+    if _paid_with_credit(source):
+        return cast("Registration | EquipmentReservation", source).took_payment
+    return bool(source.refund_payment_intent_id)
 
 
 def _refundable(source: RefundableSource) -> int:
     """What a refund here can send back: a class signup leaves out money staff marked paid by hand (#1490 part 4b)."""
-    from classes.models import Registration
-
-    return source.refundable_here_cents if isinstance(source, Registration) else source.refundable_cents
+    if _paid_with_credit(source):
+        return cast("Registration | EquipmentReservation", source).refundable_here_cents
+    return source.refundable_cents
 
 
 def _credit_part(source: RefundableSource, amount_cents: int, *, all_as_credit: bool) -> int:
-    """How much of a refund of ``amount_cents`` goes back as credit: only a class signup holds any (#1490 part 4)."""
-    from classes.models import Registration
-
-    if not isinstance(source, Registration):
+    """How much of a refund of ``amount_cents`` goes back as credit: only a signup or a booking holds any (#1490 parts 4, 7)."""
+    if not _paid_with_credit(source):
         return 0
-    return source.refund_split(amount_cents, all_as_credit=all_as_credit).credit_cents
+    paid = cast("Registration | EquipmentReservation", source)
+    return paid.refund_split(amount_cents, all_as_credit=all_as_credit).credit_cents
 
 
 def issue_refund(
@@ -140,7 +148,7 @@ def issue_refund(
 ) -> PaymentRefund:
     """Issue a Stripe refund for ``source`` — full when ``amount_cents`` is ``None``.
 
-    A class signup paid partly or wholly with credit gets its credit part back as credit, written
+    A class signup or a reservation (#1490 part 7) paid partly or wholly with credit gets its credit part back as credit, written
     under the same row lock, and only the card part goes to Stripe; ``all_as_credit`` sends the whole
     amount to credit (#1490 part 4b). A refund with no card part succeeds without calling Stripe.
 
@@ -179,7 +187,7 @@ def issue_refund(
         if credit:
             from billing.credit_spend import give_back
 
-            give_back(cast("Registration", locked), credit)  # only a class signup has a credit part
+            give_back(cast("Registration | EquipmentReservation", locked), credit)  # only these have a credit part
         if refund.card_cents:
             error = _call_stripe(refund, locked)
         else:
