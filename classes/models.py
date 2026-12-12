@@ -847,13 +847,27 @@ class ClassOfferingQuerySet(models.QuerySet["ClassOffering"]):
             qs = qs.exclude(slug__startswith=DEMO_SLUG_PREFIX)
         return qs
 
-    def needs_eventbrite_push(self) -> "ClassOfferingQuerySet":
-        """Classes whose Eventbrite push is pending or failed: the retry set."""
+    def needs_eventbrite_push(self, now: datetime | None = None) -> "ClassOfferingQuerySet":
+        """Classes whose Eventbrite push is pending or failed: the retry set.
+
+        A class leaves it once its last session ended more than :data:`EVENTBRITE_CHECK_AFTER_LAST_SESSION`
+        ago, the same cut-off as the daily check. Without that, a push that never succeeds is retried every
+        hour for good: class 604 failed on Nov 3, class 675 sat pending from Oct 8, and both were still being
+        pushed on Dec 11, weeks after they ran. A class with no session yet stays in, and one that gets new
+        dates comes back. code-testing bugs/2026-12-11-a-retry-set-with-no-way-out.md.
+        """
         return self.filter(
             eventbrite_sync_state__in=[
                 ClassOffering.EventbriteSyncState.PENDING,
                 ClassOffering.EventbriteSyncState.FAILED,
             ]
+        ).not_long_over(now)
+
+    def not_long_over(self, now: datetime | None = None) -> "ClassOfferingQuerySet":
+        """Classes with no session yet, or whose last session ended within :data:`EVENTBRITE_CHECK_AFTER_LAST_SESSION`."""
+        cutoff = (now or timezone.now()) - EVENTBRITE_CHECK_AFTER_LAST_SESSION
+        return self.annotate(eventbrite_last_session_ends_at=Max("sessions__ends_at")).filter(
+            Q(eventbrite_last_session_ends_at__isnull=True) | Q(eventbrite_last_session_ends_at__gte=cutoff)
         )
 
     def eventbrite_listings_to_check(self, now: datetime | None = None) -> "ClassOfferingQuerySet":
@@ -863,13 +877,11 @@ class ClassOfferingQuerySet(models.QuerySet["ClassOffering"]):
         (:data:`EVENTBRITE_FINISHED_STATUSES`), and a class whose last session
         ended more than :data:`EVENTBRITE_CHECK_AFTER_LAST_SESSION` ago. A class with no session yet stays in.
         """
-        cutoff = (now or timezone.now()) - EVENTBRITE_CHECK_AFTER_LAST_SESSION
         return (
             self.exclude(eventbrite_event_id="")
             .exclude(eventbrite_sync_state=ClassOffering.EventbriteSyncState.ENDED)
             .exclude(eventbrite_status__in=EVENTBRITE_FINISHED_STATUSES)
-            .annotate(eventbrite_last_session_ends_at=Max("sessions__ends_at"))
-            .filter(Q(eventbrite_last_session_ends_at__isnull=True) | Q(eventbrite_last_session_ends_at__gte=cutoff))
+            .not_long_over(now)
         )
 
     def mark_eventbrite_gallery_changed(self) -> int:

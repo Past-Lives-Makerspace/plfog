@@ -4,7 +4,7 @@ still holds after the additive migration."""
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pytest
 from django.db import IntegrityError, transaction
@@ -74,6 +74,31 @@ def describe_CommunityEvent_sync_fields():
                 sync_state=CommunityEvent.SyncState.PENDING,
             )
             assert list(CommunityEvent.objects.needs_push()) == []
+
+    def describe_retry_sets_let_a_finished_event_go():
+        # Event 34 (Garden Work Party) ended Nov 11; Discord answered every hourly push with "Cannot
+        # update a finished event" and it was still being pushed on Dec 11, because nothing let it out.
+        @pytest.mark.parametrize(
+            ("queryset", "field"), [("needs_push", "sync_state"), ("needs_discord_push", "discord_sync_state")]
+        )
+        def it_drops_a_one_off_event_a_week_after_it_ended(db, queryset: str, field: str):
+            now = timezone.now()
+            failed = {field: CommunityEvent.SyncState.FAILED}
+            recent = CommunityEventFactory(
+                starts_at=now - timedelta(days=7), ends_at=now - timedelta(days=6, hours=23), **failed
+            )
+            CommunityEventFactory(starts_at=now - timedelta(days=9), ends_at=now - timedelta(days=8), **failed)
+            upcoming = CommunityEventFactory(**failed)
+            repeating = CommunityEventFactory(
+                starts_at=now - timedelta(days=90),
+                ends_at=now - timedelta(days=90) + timedelta(hours=2),
+                recurrence=CommunityEvent.Recurrence.WEEKLY,
+                **failed,
+            )
+
+            result = set(getattr(CommunityEvent.objects, queryset)(now=now))
+
+            assert result == {recent, upcoming, repeating}
 
     def describe_constraint_still_holds():
         def it_still_rejects_end_equal_to_start(db):
