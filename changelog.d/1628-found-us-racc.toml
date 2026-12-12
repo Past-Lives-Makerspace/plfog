@@ -1,0 +1,7 @@
+bump = "patch"
+date = "2026-12-11"
+audience = ["admins"]
+title = "The tour booking form lists RACC as a way people found us"
+changes = [
+  "How did you learn about us? on the tour booking form has a new answer, RACC (Regional Arts & Culture Council), so bookings from RACC's community listings no longer read Other.",
+]
