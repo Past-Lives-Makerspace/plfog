@@ -18,6 +18,9 @@ from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
 
+from urllib.parse import urlsplit
+
+from django.conf import settings
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 HERE = Path(__file__).parent
@@ -36,6 +39,16 @@ WINDOW_XY, PHOTO_XY, PHOTO_PX = (150, 294), (167, 311), 745
 TITLE_FOOT = 264  # the title block ends 30px above the window
 CREST_GAP = 16  # crest to title
 MEASURE = 724  # titles and facts never run wider than the window
+
+
+def book_lines() -> tuple[str, str]:
+    """The booking lines every class slide and catalog page ends on, naming the public classes site.
+
+    Read from ``BOOK_BASE_URL``, the one booking address every channel uses, never typed here: the slides
+    said "members.pastlives.space/classes" while every other channel said classes.pastlives.space
+    (QC, 2026-12-11). That host sends its root to the catalog, so the bare host is the whole address.
+    """
+    return (f"Book at {urlsplit(settings.BOOK_BASE_URL).netloc}", "Class sizes are small. Link in bio.")
 FACTS_TOP, FACTS_SIZE, FACTS_LEADING, FACTS_TRACK = 1103, 26, 1.55, 0.12
 
 
@@ -293,7 +306,7 @@ def _note_blocks(slides: ClassSlides, about_size: int) -> list[_Block]:
     blocks.append(_Block(foot, foot_font, 22 * 1.6 * SS, gap_before=40 * SS))
     blocks.append(
         _Block(
-            ["Book at members.pastlives.space/classes", "Class sizes are small. Link in bio."],
+            list(book_lines()),
             _italic_font(22),
             22 * 1.6 * SS,
         )

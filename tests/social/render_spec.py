@@ -20,7 +20,7 @@ from social.render.catalog import (
     cover,
     cover_layout,
 )
-from social.render.slides import MEASURE, SS, ClassSlides, back, front
+from social.render.slides import MEASURE, SS, ClassSlides, back, book_lines, front
 
 WIDE = Image.new("RGB", (1600, 900), (40, 120, 200))
 
@@ -29,11 +29,11 @@ def _class(**fields: object) -> ClassSlides:
     base: dict[str, object] = {
         "title": "Make a Cup!",
         "photo": WIDE,
-        "when": "Wed Dec 16 · 6 – 7:30 PM",
+        "when": "Wed Dec 16 · 6 to 7:30 PM",
         "who": "Quillon Marbeck",
         "price": "$60",
         "about": "Hand-build a slab cup and turn it into a mug or a tumbler.",
-        "date_lines": ["Wed Dec 16 · 6 – 7:30 PM"],
+        "date_lines": ["Wed Dec 16 · 6 to 7:30 PM"],
     }
     return ClassSlides(**(base | fields))  # type: ignore[arg-type]
 
@@ -188,3 +188,27 @@ def describe_cover_fit():
         _assert_nothing_touches(rows)
         assert max(row.bottom for row in rows) < ART_TOP and rows[0].date.size < 21
         assert cover_layout(_items(JANUARY, 14))[0].date.size == 21
+
+
+def describe_booking_line():
+    """Every slide names the one public booking address, ``BOOK_BASE_URL`` (QC, 2026-12-11: post #20 said
+    "Book at members.pastlives.space/classes" while every other channel said classes.pastlives.space)."""
+
+    def it_names_the_classes_site_by_its_host():
+        assert book_lines() == ("Book at classes.pastlives.space", "Class sizes are small. Link in bio.")
+
+    def it_follows_the_setting_rather_than_a_typed_address(settings):
+        settings.BOOK_BASE_URL = "https://book.example.test/"
+        assert book_lines()[0] == "Book at book.example.test"
+
+    def it_is_what_the_class_back_and_the_catalog_page_both_draw(monkeypatch):
+        drawn: list[str] = []
+
+        def spy() -> tuple[str, str]:
+            drawn.append("asked")
+            return ("Book at x", "y")
+
+        monkeypatch.setattr(slides, "book_lines", spy)
+        back(_class())
+        carousel("December", [CatalogClass("Class 1", "Glass Guild", "Dec 1", WIDE, (50.0, 50.0), "Wed", "Q", "($60)")])
+        assert len(drawn) == 2

@@ -52,7 +52,7 @@ def _klass(title: str, link: str = "https://example.com/c", photo: bool = True) 
     return render.NewsletterClass(
         title=title, guild="Ceramics Guild", first_date="Dec 16",
         photo=Image.new("RGB", (600, 600), (120, 90, 60)) if photo else None,
-        when="Wed Dec 16 · 6 – 7:30 PM", who="Anjali", price="$60", about="Hand-build a cup.", link=link,
+        when="Wed Dec 16 · 6 to 7:30 PM", who="Anjali", price="$60", about="Hand-build a cup.", link=link,
     )  # fmt: skip
 
 
