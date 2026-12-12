@@ -41,6 +41,15 @@ CREST_GAP = 16  # crest to title
 MEASURE = 724  # titles and facts never run wider than the window
 
 
+def taught_by(who: str) -> str:
+    """The instructor line on both slides and under the Edit Layout cropper: "Taught by <name>".
+
+    One wording for every place: the front said "Class with <name>" under a title that often already says
+    "with <name>", right after a dates line that says "class" (QC, 2026-12-11).
+    """
+    return f"Taught by {who}"
+
+
 def book_lines() -> tuple[str, str]:
     """The booking lines every class slide and catalog page ends on, naming the public classes site.
 
@@ -243,7 +252,7 @@ def front(slides: ClassSlides) -> Image.Image:
         line
         for line in (
             slides.when,
-            f"Class with {slides.who}" if slides.who else "",
+            taught_by(slides.who) if slides.who else "",
             f"({slides.price})" if slides.price else "",
         )
         if line
@@ -304,7 +313,7 @@ def _note_blocks(slides: ClassSlides, about_size: int) -> list[_Block]:
         dates += line.split(" · ") if len(line) > 38 else [line]
     blocks.append(_Block(dates, date_font, 25 * 1.6 * SS, gap_before=(10 if slides.date_label else 30) * SS))
     foot_font = _text_font(22)
-    foot = [f"Taught by {slides.who}", f"({slides.price})" if slides.price else ""]
+    foot = [taught_by(slides.who), f"({slides.price})" if slides.price else ""]
     blocks.append(_Block(foot, foot_font, 22 * 1.6 * SS, gap_before=40 * SS))
     blocks.append(
         _Block(
