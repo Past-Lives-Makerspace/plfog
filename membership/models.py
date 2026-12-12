@@ -850,6 +850,7 @@ class Member(models.Model):
         max_length=20,
         choices=PasswordSignIn.choices,
         default=PasswordSignIn.OFF,
+        db_default=PasswordSignIn.OFF,
         help_text=(
             "Whether this account may sign in with email and password. An admin turns it on with a "
             "temporary password; the member then picks their own. Off means login codes only."
@@ -857,6 +858,7 @@ class Member(models.Model):
     )
     shared_device = models.BooleanField(
         default=False,
+        db_default=False,
         help_text=(
             "A dummy account for a shared iPad (the kiln station). It keeps the admin's password "
             "and never asks anyone to pick their own."
