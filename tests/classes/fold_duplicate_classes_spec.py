@@ -376,16 +376,18 @@ def describe_the_migration():
             EventbriteSync.EDIT_SAVED,
         )
 
-    def it_keeps_a_dated_survivor_title_another_class_already_holds():
-        category, billy = CategoryFactory(), InstructorFactory()
-        original = _class("Weld a Gate 9/10 & 9/13", category=category, instructor=billy, days=-400)
-        _class("Weld a Gate 1-5, 1-12", category=category, instructor=billy)
-        _class("Weld a Gate 2-5, 2-12", category=category, instructor=billy)
-        _class("Weld a Gate", category=category, instructor=billy, description="Another gate class.", days=-400)
+    def it_leaves_a_group_alone_when_every_survivor_would_keep_old_dates():
+        category, mona = CategoryFactory(), InstructorFactory()
+        _class("Forge a Chain with Mona", category=category, instructor=mona, description="Another chain.", days=-400)
+        first = _class("Forge a Chain with Mona! 5/24", category=category, instructor=mona)
+        second = _class("Forge a Chain with Mona! 6/1", category=category, instructor=mona)
+        before = list(ClassOffering.objects.order_by("pk").values_list("pk", "class_record_id", "title"))
 
         _migrate()
 
-        assert ClassRecord.objects.get(pk=original.class_record_id).title == "Weld a Gate 9/10 & 9/13"
+        assert list(ClassOffering.objects.order_by("pk").values_list("pk", "class_record_id", "title")) == before
+        assert first.class_record_id != second.class_record_id
+        assert not FoldedClass.objects.exists()
 
     def it_never_folds_or_moves_a_past_class():
         category, glen = CategoryFactory(), InstructorFactory()
@@ -743,6 +745,20 @@ def describe_publishing_a_duplicate():
         )
         assert ClassOffering.objects.get(pk=retired.pk).title == "Introduction to Blacksmithing with Billy"
         assert any(c.args == (sync_class_google_events, retired.pk) for c in enqueue.call_args_list)
+
+    def it_does_not_join_a_class_stuck_with_old_dates_in_its_name():
+        category, mona = CategoryFactory(), InstructorFactory()
+        _class("Forge a Chain with Mona", category=category, instructor=mona, description="Another chain.", days=-400)
+        source = _class(
+            "Forge a Chain with Mona! 5/24", category=category, instructor=mona, description=READY_DESCRIPTION
+        )
+        copy = _copy_of(source, title="Forge a Chain with Mona! 1/10")
+
+        copy.publish(None)
+
+        assert copy.class_record_id != source.class_record_id
+        assert ClassOffering.objects.get(pk=copy.pk).title == "Forge a Chain with Mona! 1/10"
+        assert ClassOffering.objects.get(pk=source.pk).title == "Forge a Chain with Mona! 5/24"
 
     def it_does_not_join_when_an_established_class_is_approved_again():
         source = _source()

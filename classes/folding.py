@@ -161,7 +161,9 @@ def class_to_join(apps: Apps, run_id: int, now: datetime) -> int | None:
     The oldest other class, in any state, with the run's signature and its :func:`base_title`, so a
     Duplicate goes back to the page it was copied from even when that page is past or Retired (the
     join brings it back). Else the oldest other class with the run's signature and a date to book.
-    Else none: a run never joins a past class under another name. Only a run a class page may show
+    A class titled with dates whose base name another class holds (:func:`_stale_name_taken`) is
+    skipped, so the run never goes live under old dates. Else none: a run never joins a past class
+    under another name. Only a run a class page may show
     is matched, so a private or unpublished run never joins.
     """
     offering_model = apps.get_model("classes", "ClassOffering")
@@ -174,11 +176,34 @@ def class_to_join(apps: Apps, run_id: int, now: datetime) -> int | None:
         return None
     titles = dict(record_model._base_manager.exclude(pk=run.class_record_id).values_list("pk", "title"))
     others = class_signatures(apps, category_id=run.category_id, record_ids=set(titles))
-    named = _same_name(others, titles, own, run.title)
+
+    def usable(record_id: int) -> bool:
+        return not _stale_name_taken(apps, record_id, titles[record_id], run.category_id, [run.class_record_id])
+
+    named = [record_id for record_id in sorted(_same_name(others, titles, own, run.title)) if usable(record_id)]
     if named:
-        return min(named)
+        return named[0]
     live = classes_with_date_to_book(apps, now)
-    return min((record_id for record_id, sig in others.items() if sig == own and record_id in live), default=None)
+    matches = sorted(record_id for record_id, sig in others.items() if sig == own and record_id in live)
+    return next((record_id for record_id in matches if usable(record_id)), None)
+
+
+def _stale_name_taken(apps: Apps, record_id: int, title: str, category_id: int, also: Iterable[int] = ()) -> bool:
+    """Whether class ``record_id`` titled ``title`` is stuck with dates in its name.
+
+    True when the title carries dates (it is not its :func:`base_title`) and that base name is already
+    another class's in the Class Type (``also`` names classes that do not count, being folded in), so it
+    cannot be renamed. A run never joins such a class, or it would go live with the old dates.
+    """
+    from classes.grouping import grouping_key_for
+
+    base = base_title(title)
+    if base == title:
+        return False
+    key = grouping_key_for(base, category_id)
+    offering_model = apps.get_model("classes", "ClassOffering")
+    holders = offering_model._base_manager.filter(grouping_key=key).exclude(class_record_id__in=[record_id, *also])
+    return not key or holders.exists()
 
 
 @dataclass
@@ -279,20 +304,18 @@ def _move_runs(apps: Apps, record: Any, survivor: Any, now: datetime, result: Fo
 def _rename_survivor(apps: Apps, survivor: Any, result: FoldResult) -> None:
     """Give ``survivor`` and every run of it its :func:`base_title`, when its title carries dates.
 
-    Left as it is when another class's runs already hold that name in the Class Type, since two
-    classes may not share one (``ClassOffering._refuse_another_classes_title``). A listed run is
+    Left as it is when another class's runs already hold that name in the Class Type
+    (:func:`_stale_name_taken`), since two classes may not share one. A listed run is
     queued to send the new name to Eventbrite; ``result.renamed_run_ids`` names every renamed run.
     """
     from classes.grouping import grouping_key_for
     from core.integrations.eventbrite import EventbriteSync
 
     base = base_title(survivor.title)
-    if not base or base == survivor.title:
+    if base == survivor.title or _stale_name_taken(apps, survivor.pk, survivor.title, survivor.category_id):
         return
     offering_model = apps.get_model("classes", "ClassOffering")
     key = grouping_key_for(base, survivor.category_id)
-    if offering_model._base_manager.filter(grouping_key=key).exclude(class_record_id=survivor.pk).exists():
-        return
     runs = offering_model._base_manager.filter(class_record_id=survivor.pk)
     renamed = runs.exclude(title=base)
     result.eventbrite_marked += (

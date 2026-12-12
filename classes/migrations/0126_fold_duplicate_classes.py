@@ -258,17 +258,15 @@ def _move_runs(apps: Apps, record: Any, survivor: Any, now: datetime, result: Fo
 def _rename_survivor(apps: Apps, survivor: Any, result: FoldResult) -> None:
     """Give ``survivor`` and every run of it its :func:`base_title`, when its title carries dates.
 
-    Left as it is when another class's runs already hold that name in the Class Type, since two
-    classes may not share one (``ClassOffering._refuse_another_classes_title``). A listed run is
+    Left as it is when another class's runs already hold that name in the Class Type
+    (:func:`_stale_name_taken`), since two classes may not share one. A listed run is
     queued to send the new name to Eventbrite; ``result.renamed_run_ids`` names every renamed run.
     """
     base = base_title(survivor.title)
-    if not base or base == survivor.title:
+    if base == survivor.title or _stale_name_taken(apps, survivor.pk, survivor.title, survivor.category_id):
         return
     offering_model = apps.get_model("classes", "ClassOffering")
     key = _grouping_key(base, survivor.category_id)
-    if offering_model._base_manager.filter(grouping_key=key).exclude(class_record_id=survivor.pk).exists():
-        return
     runs = offering_model._base_manager.filter(class_record_id=survivor.pk)
     renamed = runs.exclude(title=base)
     result.eventbrite_marked += (
@@ -351,7 +349,8 @@ def duplicate_groups(apps: Apps, now: datetime) -> list[list[int]]:
 
     Only the classes with a date to book fold. The survivor is the oldest class, in any state, with
     the group's signature and the base title of the group's oldest class with a date to book (Glen's
-    original page, past or Retired), else that oldest class.
+    original page, past or Retired), else that oldest class, skipping one titled with dates whose base
+    name another class holds; a group with no such class is left as it is.
     """
     live = classes_with_date_to_book(apps, now)
     by_signature: dict[Signature, list[int]] = defaultdict(list)
@@ -366,9 +365,25 @@ def duplicate_groups(apps: Apps, now: datetime) -> list[list[int]]:
     folds = []
     for group in groups:
         oldest = group[0]
-        survivor = min([oldest, *_same_name(every, titles, every[oldest], titles[oldest])])
+        category_id = every[oldest][0]
+        candidates = sorted({oldest, *_same_name(every, titles, every[oldest], titles[oldest])})
+        survivor = next((c for c in candidates if not _stale_name_taken(apps, c, titles[c], category_id, group)), None)
+        if survivor is None:
+            continue
         folds.append([survivor, *(record_id for record_id in group if record_id != survivor)])
     return sorted(folds)
+
+
+def _stale_name_taken(apps: Apps, record_id: int, title: str, category_id: int, also: Iterable[int] = ()) -> bool:
+    """Whether class ``record_id`` titled ``title`` is stuck with dates in its name: its title is not
+    its base title and that base name is another class's in the Class Type (``also`` do not count)."""
+    base = base_title(title)
+    if base == title:
+        return False
+    key = _grouping_key(base, category_id)
+    offering_model = apps.get_model("classes", "ClassOffering")
+    holders = offering_model._base_manager.filter(grouping_key=key).exclude(class_record_id__in=[record_id, *also])
+    return not key or holders.exists()
 
 
 def fold_duplicates(apps: Apps, schema_editor: BaseDatabaseSchemaEditor | None) -> None:
