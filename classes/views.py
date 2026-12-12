@@ -141,6 +141,7 @@ from classes.models import (
     ClassSession,
     ClassSettings,
     CmsActivity,
+    FoldedClass,
     DiscountCode,
     InstructorResource,
     PastStudentOptOut,
@@ -559,9 +560,9 @@ def public_class_detail(request: HttpRequest, slug: str) -> HttpResponse:
 
     ``slug`` is a class's address first; ``ClassRecord.page_run`` picks the run it is built from.
     It lists every open date with its own Register and how many times the class was taught. A
-    Retired class 301s to its Class Type page. A slug that is no class's is an old run address: a
-    published or archived run's 301s to its class's page with the query string kept, and anything
-    else is a 404, as before.
+    Retired class 301s to its Class Type page. A folded class's old address 301s to the class it
+    joined (#1617). A slug that is no class's is an old run address: a published or archived run's
+    301s to its class's page with the query string kept, and anything else is a 404, as before.
     """
     record = ClassRecord.objects.filter(slug=slug).first()
     if record is not None:
@@ -572,6 +573,10 @@ def public_class_detail(request: HttpRequest, slug: str) -> HttpResponse:
             category_path = reverse("classes:public_category", kwargs={"slug": record.category.slug})
             return _state_redirect(category_path)
         return _render_class_page(request, offering, times_taught=record.times_taught())
+    query = request.META.get("QUERY_STRING", "")
+    folded = FoldedClass.objects.select_related("into").filter(slug=slug).first()
+    if folded is not None:
+        return _state_redirect(folded.into.public_path + (f"?{query}" if query else ""))
     offering = get_object_or_404(
         ClassOffering.objects.on_class_pages()
         .select_related("category", "area", "class_record")
@@ -579,7 +584,6 @@ def public_class_detail(request: HttpRequest, slug: str) -> HttpResponse:
         slug=slug,
     )
     if offering.class_record_id:
-        query = request.META.get("QUERY_STRING", "")
         return _state_redirect(offering.public_path + (f"?{query}" if query else ""))
     return _render_class_page(request, offering, times_taught=0)
 
