@@ -157,7 +157,7 @@ def describe_when_lines():
         offering = ClassOfferingFactory()
         start = localtime(timezone.now() + timedelta(days=3)).replace(hour=18, minute=0, second=0, microsecond=0)
         ClassSessionFactory(class_offering=offering, starts_at=start, ends_at=start + timedelta(hours=2))
-        assert when_lines(offering) == (date_filter(start, "l, F j, Y"), "6–8 PM")
+        assert when_lines(offering) == (date_filter(start, "l, F j, Y"), "6 to 8 PM")
 
     def it_gives_a_series_its_session_count_and_first_date(db):
         offering = SeriesClassOfferingFactory(session_count=3)

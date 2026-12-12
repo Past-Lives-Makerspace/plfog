@@ -1,4 +1,7 @@
-"""One /sitemap.xml per host (#1259): each surface lists only its own indexable pages, on its own host."""
+"""One /sitemap.xml per host (#1259): each surface lists only its own indexable pages, on its own host.
+
+No host lists a guild page: they are members only (#1616).
+"""
 
 from __future__ import annotations
 
@@ -6,6 +9,7 @@ from datetime import timedelta
 
 import pytest
 from django.test import Client
+from django.urls import reverse
 from django.utils import timezone
 
 from classes.factories import (
@@ -224,15 +228,27 @@ def describe_the_tours_host():
 
 
 def describe_the_guilds_host():
-    def it_lists_the_directory_and_each_listed_guild(client: Client):
-        GuildFactory(name="Wood Guild", slug="wood")
-        GuildFactory(name="Gone Guild", slug="gone", is_active=False)
+    def it_301s_its_sitemap_and_robots_to_the_members_host(client: Client, settings):
+        settings.MEMBER_BASE_URL = f"https://{MEMBERS}"
+        for path in ("/sitemap.xml", "/robots.txt"):
+            response = client.get(path, HTTP_HOST=GUILDS, secure=True)
 
-        body = _sitemap(client, GUILDS)
+            assert response.status_code == 301
+            assert response["Location"] == f"https://{MEMBERS}{path}"
 
-        assert f"<loc>https://{GUILDS}/guilds/</loc>" in body
-        assert f"<loc>https://{GUILDS}/guilds/wood/</loc>" in body
-        assert "/guilds/gone/" not in body
+
+def describe_guild_pages():
+    @pytest.mark.parametrize("host", [CLASSES, MEMBERS, TOURS])
+    def it_lists_no_guild_page_on_any_host(client: Client, host: str):
+        guild = GuildFactory(name="Wood Guild", slug="wood")
+        config = SiteConfiguration.load()
+        config.help_page_enabled = True
+        config.save()
+
+        body = _sitemap(client, host)
+
+        assert reverse("hub_guild_directory") not in body
+        assert reverse("hub_guild_detail", args=[guild.slug]) not in body
 
 
 def describe_the_members_host():

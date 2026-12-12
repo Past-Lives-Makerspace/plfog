@@ -713,8 +713,44 @@ class ClassRecord(models.Model):
             candidate
             for candidate in candidates
             if not cls.objects.filter(slug=candidate).exists()
+            and not FoldedClass.objects.filter(slug=candidate).exists()
             and not ClassOffering.objects.filter(slug=candidate).exclude(pk__in=own).exists()
         )
+
+
+class FoldedClass(models.Model):
+    """A class folded into the same class it duplicated (#1617, ``classes.folding``).
+
+    Its old address answers with a 301 to the class it joined, and is never handed to a new class.
+    The titles its runs had are kept so the fold can be undone (the migration's reverse).
+    """
+
+    slug = models.SlugField(
+        max_length=255,
+        unique=True,
+        help_text="The folded class's old address under /classes/. It now redirects to the class it joined.",
+    )
+    into = models.ForeignKey(
+        ClassRecord,
+        on_delete=models.CASCADE,
+        related_name="folded_classes",
+        help_text="The class it was folded into, which now holds its runs.",
+    )
+    title = models.CharField(max_length=255, help_text="The folded class's title before the fold.")
+    state = models.CharField(
+        max_length=20,
+        choices=ClassRecord.State.choices,
+        help_text="The folded class's state before the fold.",
+    )
+    runs = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text='Each run moved, by id, with its title and grouping key before the fold: {"<id>": {...}}.',
+    )
+    folded_at = models.DateTimeField(help_text="When the class was folded.")
+
+    def __str__(self) -> str:
+        return f"{self.slug} folded into {self.into_id}"
 
 
 # Storage folder + ceiling constants for class hero images. Keys under this prefix are
@@ -2554,6 +2590,7 @@ class ClassOffering(HeroCropMixin, models.Model):
         if old is not None:
             self._carry_to_class(old, update_fields)
             self._queue_google_calendar_sync(old, update_fields)
+            self._join_matching_class(old, update_fields)
         self._refresh_class_state(old)
 
         if creating:
@@ -2584,6 +2621,59 @@ class ClassOffering(HeroCropMixin, models.Model):
             from core.tasks import enqueue_on_commit
 
             enqueue_on_commit(sync_class_google_events, self.pk)
+
+    def _join_matching_class(self, old: "ClassOffering", update_fields: Iterable[str] | None) -> None:
+        """A fresh class's only run, published, joins the class it duplicates (#1617, ``classes.folding``).
+
+        Run when this save published the run of a class that has never been live: its only run, the
+        class never yet Scheduled or Between runs (``state_changed_at`` unset), the run never posted to
+        #classes and holding no signup. So a Duplicate's first publish joins, while an established class
+        unpublished and approved again, or sent back for changes and resubmitted, stays as it is.
+
+        It joins :func:`classes.folding.class_to_join`: the oldest class with the same Class Type,
+        instructors, description and base title, in any state (a Retired one comes back), else the
+        oldest with a date to book. The run moves there and takes the class's title, the fresh class's
+        address redirects to it, and a survivor titled with old dates is renamed to its base title. The
+        fold sends nothing itself: this publish's own Google Calendar task reads the new title, each
+        other renamed live run is queued as a title edit queues it, and the class's posts are refreshed.
+        """
+        written = update_fields is None or "status" in update_fields
+        if not (written and old.status != self.Status.PUBLISHED and self.status == self.Status.PUBLISHED):
+            return
+        own_class_id = self.class_record_id
+        if type(self)._default_manager.filter(class_record_id=own_class_id).exclude(pk=self.pk).exists():
+            return
+        record = ClassRecord.objects.get(pk=own_class_id)
+        if record.state != ClassRecord.State.RETIRED or record.state_changed_at is not None:
+            return
+        if self.channel_announced_at is not None or self.registrations.exists():
+            return
+        from django.apps import apps
+
+        from classes import folding
+
+        now = timezone.now()
+        target_id = folding.class_to_join(apps, self.pk, now)
+        if target_id is None:
+            return
+        result = folding.fold(apps, target_id, [own_class_id], now)
+        moved = type(self)._default_manager.only("title", "grouping_key").get(pk=self.pk)
+        self.title, self.grouping_key = moved.title, moved.grouping_key
+        self.class_record = ClassRecord.objects.get(pk=target_id)
+
+        from classes.tasks import sync_class_google_events
+        from core.tasks import enqueue_on_commit
+        from social.tasks import refresh_class_posts
+
+        renamed_live = (
+            type(self)
+            ._default_manager.filter(pk__in=result.renamed_run_ids, status=self.Status.PUBLISHED, is_private=False)
+            .exclude(pk=self.pk)
+            .values_list("pk", flat=True)
+        )
+        for run_id in renamed_live:
+            enqueue_on_commit(sync_class_google_events, run_id)
+        enqueue_on_commit(refresh_class_posts, target_id)
 
     def _refresh_class_state(self, old: "ClassOffering | None") -> None:
         """Recompute the class's state when this save published, cancelled, archived or moved the run (#1260)."""

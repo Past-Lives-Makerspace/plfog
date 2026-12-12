@@ -3427,38 +3427,33 @@ class Guild(HeroCropMixin, models.Model):
 
     @property
     def public_url(self) -> str:
-        """The guild's public page on the guilds site, the link its Share button passes on (#1137)."""
-        return f"{settings.GUILDS_BASE_URL}{reverse('hub_guild_detail', args=[self.slug])}"
+        """The guild's page on the members host, the link its Share button passes on (#1137).
 
-    def classes_link(self, *, guilds_surface: bool = False) -> VirtualLink:
+        Members only since #1616: someone signed out who opens it is asked to sign in first.
+        """
+        return f"{settings.MEMBER_BASE_URL}{reverse('hub_guild_detail', args=[self.slug])}"
+
+    def classes_link(self) -> VirtualLink:
         """The always-present "[Guild] Classes" link for this guild's detail page.
 
         Virtual (never a stored :class:`GuildLink`): computed each render so its label
         reflects a rename, it needs no migration, and it can't be edited or deleted — it
         exists only in the detail view's ``links`` context, never in the edit Links formset.
         The URL points at the public class catalog pre-filtered to this guild via
-        ``?guild=<slug>``.
-
-        Args:
-            guilds_surface: True when rendering on the guilds host, where the classes app
-                lives on the book host. The path is then prefixed with
-                ``settings.BOOK_BASE_URL`` (mirroring the guild page's existing cross-surface
-                class links); on the members surface it stays root-relative.
+        ``?guild=<slug>``, root-relative: the guild page renders only on the members host.
 
         Returns:
-            A :class:`VirtualLink` with the recomputed label and surface-correct URL.
+            A :class:`VirtualLink` with the recomputed label and URL.
         """
         from django.urls import reverse
 
-        path = f"{reverse('classes:public_list')}?guild={self.slug}"
-        url = f"{settings.BOOK_BASE_URL}{path}" if guilds_surface else path
-        return VirtualLink(label=f"{self.name} Classes", url=url)
+        return VirtualLink(label=f"{self.name} Classes", url=f"{reverse('classes:public_list')}?guild={self.slug}")
 
     @property
     def vanity_url(self) -> str:
         """Absolute, human-typable share URL, e.g. https://members.pastlives.space/g/ceramics/.
 
-        Lives on the member host and 302-redirects to the public guest guild page. It is
+        Lives on the member host and 302-redirects to the guild page, which asks for sign in. It is
         the single source of truth for what the QR encodes and the flyer prints.
         """
         from django.urls import reverse

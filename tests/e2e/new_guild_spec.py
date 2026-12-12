@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from urllib.parse import urlparse
 
 from django.contrib.auth import get_user_model
 from django.urls import reverse
@@ -131,7 +130,7 @@ def describe_admin_guilds_page():
 
 
 def describe_the_pictures():
-    def it_holds_together_on_every_surface_in_both_themes(live_server, page, login_via_code, tmp_path, settings):
+    def it_holds_together_on_every_surface_in_both_themes(live_server, page, login_via_code, tmp_path):
         """Walks every surface the PR shows; the What's New shots land in tmp_path unless capturing."""
         out = SHOTS if CAPTURE else tmp_path
         glass, _weaving = _guilds()
@@ -207,8 +206,7 @@ def describe_the_pictures():
         assert page.evaluate(ONE_LINE_NAMES), "a New Guild's sidebar name wrapped on a phone"
         _capture(page, "sidebar-phone-dark.png")
 
-        # The directory is the guilds host's page (guilds.pastlives.space), so it is shot there.
-        settings.GUILDS_HOSTS = [urlparse(live_server.url).hostname]
+        # The directory, members only since #1616, shot signed in on the members host.
         page.set_viewport_size({"width": 1280, "height": 800})
         page.goto(f"{live_server.url}{reverse('hub_guild_directory')}")
         cards = page.locator(".pl-guild-dir__grid")

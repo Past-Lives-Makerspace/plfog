@@ -2,6 +2,16 @@
 
 The class catalog, registrations and reviews. The app map is `CODEBASE_INDEX.md`; this file carries detail that is not obvious from the code.
 
+## Duplicate classes fold into one (#1617)
+
+Classes with the same Class Type, the same instructors and the same description as plain text (`classes.folding.signature`) are one class. `classes/folding.py` is the live path; migration `0126_fold_duplicate_classes` folded the groups that existed on 2026-12-11 with its own frozen copy of the rules, so editing `folding.py` never changes that migration.
+
+**The join on publish.** `ClassOffering._join_matching_class` runs in `save()` when a save writes `status` to published. It fires only for a class that has never been live: the run is its class's only run, the class is still Retired with `state_changed_at` unset (never Scheduled or Between runs), the run has no `channel_announced_at` and no registration. That is a Duplicate's first publish; an established class unpublished and approved again, or sent back for changes and resubmitted, never joins. `folding.class_to_join` picks the target: the oldest other class, in any state, with the same signature and the same `base_title` (the title without " (copy)", a `strip_date_suffix` date, or a trailing list that is clearly dates: a slash date, or two or more dash dates; one range like "Ages 6-10" stays), else the oldest class with the same signature and a date to book (`classes_with_date_to_book`, the `bookable()` rule), else none. A private or blank-description run never joins.
+
+**The fold.** `folding.fold` moves the runs with queryset updates (no `save`, so no Discord post, email or task from the fold itself): each takes the survivor's title and `grouping_key`, a listed Eventbrite run is marked as an edit save marks it, the folded class's posts move or, when the survivor has that period's post, come off the calendar softly. A survivor titled with old dates is renamed to its base title with every run, unless another class already holds that name. A past or No longer offered survivor comes back Scheduled. The join then queues the Google Calendar sync of each other renamed live run and the survivor's post refresh.
+
+**Old addresses.** Each folded class leaves a `FoldedClass` row (its slug, the class it went `into`, its title, state and each run's title before). `public_class_detail` answers that slug with a 301 to the class it joined (query string kept), `ClassRecord.free_slug` never hands it to a new class, and a later fold into another class repoints it. The migration's reverse brings folded classes back from these rows with their runs; a rename, carried search text, square photo and taken down posts stay.
+
 ## Eventbrite
 
 A class can also sell on Eventbrite (#652, #720, #725). The push and the API client are `core/integrations/eventbrite.py`; orders come back through `classes/eventbrite_orders.py`; the class's Eventbrite tab is `classes.views.teach_class_eventbrite` (`templates/classes/teach/class_eventbrite.html`).

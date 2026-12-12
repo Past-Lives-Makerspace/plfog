@@ -570,6 +570,7 @@ def layout(request: HttpRequest, pk: int) -> HttpResponse:
     """
     from classes.models import ClassImage
     from social import class_posts
+    from social.render import slides
 
     submission = get_object_or_404(
         Submission.objects.complete().filter(
@@ -623,7 +624,7 @@ def layout(request: HttpRequest, pk: int) -> HttpResponse:
     # The framed slide beside the cropper reads as the real one: its dates, instructor and price lines.
     post = class_posts.post_for(submission)
     slide_facts = (
-        [class_posts.when_line(post.runs), f"Class with {post.who}", f"({post.cost})"] if post is not None else []
+        [class_posts.when_line(post.runs), slides.taught_by(post.who), f"({post.cost})"] if post is not None else []
     )
     slide_title = post.title if post is not None else record.title
     box = record.square_box

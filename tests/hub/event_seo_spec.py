@@ -6,22 +6,20 @@ import json
 import re
 
 import pytest
+from django.contrib.auth.models import User
 from django.test import Client
 
 from membership.models import CommunityEvent
-from tests.membership.factories import CommunityEventFactory, GuildFactory
+from tests.membership.factories import CommunityEventFactory, GuildFactory, MembershipPlanFactory
 
 pytestmark = pytest.mark.django_db
 
 MEMBERS = "members.pastlives.space"
-GUILDS = "guilds.pastlives.space"
 
 
 @pytest.fixture(autouse=True)
 def _hosts(settings) -> None:
-    settings.ALLOWED_HOSTS = [MEMBERS, GUILDS, "testserver"]
-    settings.GUILDS_HOSTS = [GUILDS]
-    settings.GUILDS_BASE_URL = f"https://{GUILDS}"
+    settings.ALLOWED_HOSTS = [MEMBERS, "testserver"]
     settings.MEMBER_BASE_URL = f"https://{MEMBERS}"
 
 
@@ -85,18 +83,13 @@ def describe_an_event_page():
         assert 'property="og:image" content="https://testserver/media/events/a.jpg"' in _event_page(client, event)
 
 
-def describe_a_guild_page_on_the_guilds_host():
-    def it_has_one_description_and_one_canonical_there(client: Client):
-        guild = GuildFactory(name="Wood Guild", slug="wood", about="We make chairs.")
-
-        html = client.get("/guilds/wood/", HTTP_HOST=GUILDS).content.decode()
-
-        assert re.findall(r'<meta name="description" content="([^"]*)">', html) == ["We make chairs."]
-        assert re.findall(r'<link rel="canonical" href="([^"]*)">', html) == [f"https://{GUILDS}/guilds/{guild.slug}/"]
-
-    def it_keeps_its_own_address_on_the_members_host(client: Client):
-        GuildFactory(name="Wood Guild", slug="wood")
+def describe_a_guild_page():
+    def it_has_one_canonical_on_its_own_address_and_no_search_description(client: Client):
+        GuildFactory(name="Wood Guild", slug="wood", about="We make chairs.")
+        MembershipPlanFactory()
+        client.force_login(User.objects.create_user(username="seo", password="pw", email="seo@example.com"))
 
         html = client.get("/guilds/wood/").content.decode()
 
         assert re.findall(r'<link rel="canonical" href="([^"]*)">', html) == ["http://testserver/guilds/wood/"]
+        assert 'name="description"' not in html

@@ -1,0 +1,8 @@
+bump = "patch"
+date = "2026-12-11"
+audience = ["admins"]
+title = "Class post fronts say \"Taught by\" like the back"
+changes = [
+  "The front slide of an automatic class post, and the preview under Edit Layout, name the instructor as \"Taught by <name>\" instead of \"Class with <name>\". Posts already drawn keep their slides until their next redraw.",
+]
+feature = "social.team"

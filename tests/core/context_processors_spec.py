@@ -277,42 +277,16 @@ def describe_surface():
         assert result == {
             "surface": "public",
             "is_public_surface": True,
-            "is_guilds_surface": False,
             "is_guest_surface": True,
             "MEMBER_HOST": settings.MEMBER_HOST,
             "MEMBER_BASE_URL": settings.MEMBER_BASE_URL,
             "BOOK_BASE_URL": settings.BOOK_BASE_URL,
-            "GUILDS_BASE_URL": settings.GUILDS_BASE_URL,
             "SIGNAGE_BASE_URL": settings.SIGNAGE_BASE_URL,
             "TOURS_BASE_URL": settings.TOURS_BASE_URL,
             "is_signage_surface": False,
             "is_tours_surface": False,
-            "guilds_page_base": "hub/base.html",
             "signage_page_base": "hub/base.html",
             "parent_template": "classes/base_public.html",
-        }
-
-    def it_reports_guilds_when_request_surface_is_guilds(settings):
-        rf = RequestFactory()
-        request = rf.get("/")
-        request.surface = "guilds"
-        result = surface(request)
-        assert result == {
-            "surface": "guilds",
-            "is_public_surface": False,
-            "is_guilds_surface": True,
-            "is_guest_surface": True,
-            "MEMBER_HOST": settings.MEMBER_HOST,
-            "MEMBER_BASE_URL": settings.MEMBER_BASE_URL,
-            "BOOK_BASE_URL": settings.BOOK_BASE_URL,
-            "GUILDS_BASE_URL": settings.GUILDS_BASE_URL,
-            "SIGNAGE_BASE_URL": settings.SIGNAGE_BASE_URL,
-            "TOURS_BASE_URL": settings.TOURS_BASE_URL,
-            "is_signage_surface": False,
-            "is_tours_surface": False,
-            "guilds_page_base": "guilds/base_public.html",
-            "signage_page_base": "hub/base.html",
-            "parent_template": "guilds/base_public.html",
         }
 
     def it_reports_members_when_request_surface_is_members(settings):
@@ -323,17 +297,14 @@ def describe_surface():
         assert result == {
             "surface": "members",
             "is_public_surface": False,
-            "is_guilds_surface": False,
             "is_guest_surface": False,
             "MEMBER_HOST": settings.MEMBER_HOST,
             "MEMBER_BASE_URL": settings.MEMBER_BASE_URL,
             "BOOK_BASE_URL": settings.BOOK_BASE_URL,
-            "GUILDS_BASE_URL": settings.GUILDS_BASE_URL,
             "SIGNAGE_BASE_URL": settings.SIGNAGE_BASE_URL,
             "TOURS_BASE_URL": settings.TOURS_BASE_URL,
             "is_signage_surface": False,
             "is_tours_surface": False,
-            "guilds_page_base": "hub/base.html",
             "signage_page_base": "hub/base.html",
             "parent_template": "base.html",
         }
@@ -346,17 +317,14 @@ def describe_surface():
         assert result == {
             "surface": "signage",
             "is_public_surface": False,
-            "is_guilds_surface": False,
             "is_guest_surface": False,
             "MEMBER_HOST": settings.MEMBER_HOST,
             "MEMBER_BASE_URL": settings.MEMBER_BASE_URL,
             "BOOK_BASE_URL": settings.BOOK_BASE_URL,
-            "GUILDS_BASE_URL": settings.GUILDS_BASE_URL,
             "SIGNAGE_BASE_URL": settings.SIGNAGE_BASE_URL,
             "TOURS_BASE_URL": settings.TOURS_BASE_URL,
             "is_signage_surface": True,
             "is_tours_surface": False,
-            "guilds_page_base": "hub/base.html",
             "signage_page_base": "signage/base.html",
             "parent_template": "base.html",
         }
@@ -369,17 +337,14 @@ def describe_surface():
         assert result == {
             "surface": "tours",
             "is_public_surface": False,
-            "is_guilds_surface": False,
             "is_guest_surface": True,
             "MEMBER_HOST": settings.MEMBER_HOST,
             "MEMBER_BASE_URL": settings.MEMBER_BASE_URL,
             "BOOK_BASE_URL": settings.BOOK_BASE_URL,
-            "GUILDS_BASE_URL": settings.GUILDS_BASE_URL,
             "SIGNAGE_BASE_URL": settings.SIGNAGE_BASE_URL,
             "TOURS_BASE_URL": settings.TOURS_BASE_URL,
             "is_signage_surface": False,
             "is_tours_surface": True,
-            "guilds_page_base": "hub/base.html",
             "signage_page_base": "hub/base.html",
             "parent_template": "tours/public/base.html",
         }
@@ -393,17 +358,14 @@ def describe_surface():
         assert result == {
             "surface": "members",
             "is_public_surface": False,
-            "is_guilds_surface": False,
             "is_guest_surface": False,
             "MEMBER_HOST": settings.MEMBER_HOST,
             "MEMBER_BASE_URL": settings.MEMBER_BASE_URL,
             "BOOK_BASE_URL": settings.BOOK_BASE_URL,
-            "GUILDS_BASE_URL": settings.GUILDS_BASE_URL,
             "SIGNAGE_BASE_URL": settings.SIGNAGE_BASE_URL,
             "TOURS_BASE_URL": settings.TOURS_BASE_URL,
             "is_signage_surface": False,
             "is_tours_surface": False,
-            "guilds_page_base": "hub/base.html",
             "signage_page_base": "hub/base.html",
             "parent_template": "base.html",
         }
@@ -419,7 +381,7 @@ def describe_theme():
 
     def it_exposes_the_configured_parent_domain(settings):
         # A parent domain such as .pastlives.space shares the theme cookie, and so
-        # the choice, across the hub and guilds surfaces.
+        # the choice, across the hub and the class site.
         settings.THEME_COOKIE_DOMAIN = ".pastlives.space"
         rf = RequestFactory()
         request = rf.get("/")

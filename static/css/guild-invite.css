@@ -2,7 +2,7 @@
    Share is components/share_menu.html (#1223), styled by share-menu.css; only its phone placement
    in the statbar lives here. Invite opens the guild-invite modal, whose body is the composer's Add
    people checklist (.pl-recipient-checklist in hub.css). The invite banner sits under the stat
-   chips. Token fallbacks throughout, since the guilds host draws this page on its own light theme too. */
+   chips. */
 
 /* With Share, Invite, What's New and the CTA the row can outgrow a phone: let it wrap, right aligned. */
 .pl-guild-statbar__actions {

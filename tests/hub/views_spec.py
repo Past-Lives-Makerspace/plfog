@@ -244,10 +244,11 @@ def describe_member_directory():
 
 @pytest.mark.django_db
 def describe_guild_detail():
-    def it_is_accessible_to_anonymous_guests(client: Client):
+    def it_sends_an_anonymous_visitor_to_sign_in(client: Client):
         guild = GuildFactory()
         response = client.get(f"/guilds/{guild.slug}/")
-        assert response.status_code == 200
+        assert response.status_code == 302
+        assert response["Location"] == f"/accounts/login/?next=/guilds/{guild.slug}/"
 
     def it_renders_guild_detail(client: Client):
         User.objects.create_user(username="viewer", password="pass")

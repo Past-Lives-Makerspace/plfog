@@ -1,9 +1,9 @@
-"""BDD specs for the public vanity redirect: members.pastlives.space/g/<slug> → guest guild page.
+"""BDD specs for the public vanity redirect: members.pastlives.space/g/<slug> → the guild page.
 
 The vanity route is public (no @login_required), reachable on the member host pre-login,
-and 302-redirects to the guest guild page on GUILDS_BASE_URL (temporary, so a browser never
-caches the guest host and a host move reaches every printed QR). Unknown or soft-deleted
-slugs 404 (the default Guild manager hides soft-deleted guilds).
+and 302-redirects to the guild page on MEMBER_BASE_URL, which asks for sign in (#1616).
+Temporary, so a browser never caches the target and a move reaches every printed QR.
+Unknown or soft-deleted slugs 404 (the default Guild manager hides soft-deleted guilds).
 """
 
 from __future__ import annotations
@@ -16,10 +16,7 @@ from tests.membership.factories import GuildFactory
 
 pytestmark = pytest.mark.django_db
 
-VANITY_SETTINGS = dict(
-    MEMBER_BASE_URL="https://members.pastlives.space",
-    GUILDS_BASE_URL="https://guilds.pastlives.space",
-)
+VANITY_SETTINGS = dict(MEMBER_BASE_URL="https://members.pastlives.space")
 
 
 def describe_guild_vanity_redirect():
@@ -28,15 +25,15 @@ def describe_guild_vanity_redirect():
         with override_settings(**VANITY_SETTINGS):
             yield
 
-    def it_redirects_an_anonymous_visitor_to_the_guest_page(client: Client):
+    def it_redirects_an_anonymous_visitor_to_the_members_host_guild_page(client: Client):
         guild = GuildFactory(name="Ceramics")
         resp = client.get(f"/g/{guild.slug}/")
         assert resp.status_code == 302
-        assert resp["Location"] == f"https://guilds.pastlives.space/guilds/{guild.slug}/"
+        assert resp["Location"] == f"https://members.pastlives.space/guilds/{guild.slug}/"
 
     def it_reaches_the_view_without_login_on_the_member_host(client: Client):
         # Proves the view carries no @login_required — an anonymous GET yields the
-        # 302 to the guest page (not a bounce to /accounts/login/).
+        # 302 to the guild page (not a bounce to /accounts/login/; the guild page does that).
         guild = GuildFactory(name="Woodworking")
         resp = client.get(f"/g/{guild.slug}/")
         assert resp.status_code == 302

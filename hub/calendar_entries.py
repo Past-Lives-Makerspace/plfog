@@ -561,7 +561,7 @@ def calendar_tab_entries(
     Published events come from :func:`community_event_entries` beside these. Each entry files
     under its owning guild, so it takes that guild's colour and toggles with that guild's chip.
     ``reservations`` is the ``equipment`` feature switch; ``name_reservers`` is whether the viewer
-    is signed in, since the Calendar and the guild pages are public. ``guild`` is a guild page's
+    is signed in, since the Calendar is public. ``guild`` is a guild page's
     calendar, the same items filtered to that guild (#512 part 3). Three queries.
     """
     from membership.models import Equipment

@@ -1,6 +1,6 @@
 """Kiln Tickets is a tab on the Ceramics Guild page (#691), and ``/kiln/`` sends everyone but a guest there.
 
-The tab shows on the kiln guild's page alone, on the members surface, to a signed in maker:
+The tab shows on the kiln guild's page alone, to a signed in maker:
 everyone while the launch switch is on, the crew and site admins while it is off
 (``launch_switch_spec`` covers the off half). A guest keeps ``/kiln/``: the lockout never lets
 them onto a guild page.
@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import pytest
 from django.db import connection
-from django.test import Client, override_settings
+from django.test import Client
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
@@ -27,7 +27,6 @@ pytestmark = pytest.mark.django_db
 
 MINE = reverse("kiln:mine")
 TAB = 'data-guild-tab="kiln"'
-GUILDS_HOST = "guilds.pastlives.space"
 
 
 def _page(client: Client, slug: str = "ceramics-guild", query: str = "?tab=kiln", **extra: str) -> str:
@@ -67,19 +66,9 @@ def describe_the_tab():
         assert "css/kiln-tickets.css" not in body
 
     def it_never_shows_to_a_visitor_who_is_not_signed_in(kiln_guild):
-        assert TAB not in _page(Client())
+        response = Client().get(reverse("hub_guild_detail", args=[kiln_guild.slug]))
 
-    def it_never_shows_on_the_guilds_surface(kiln_guild, crew):
-        settings = dict(
-            ALLOWED_HOSTS=[GUILDS_HOST, "testserver"],
-            GUILDS_HOSTS=[GUILDS_HOST],
-            GUILDS_BASE_URL=f"https://{GUILDS_HOST}",
-        )
-        with override_settings(**settings):
-            response = signed_in(crew).get(f"/guilds/{kiln_guild.slug}/", HTTP_HOST=GUILDS_HOST)
-
-        assert response.status_code == 200
-        assert TAB not in response.content.decode()
+        assert response.status_code == 302
 
     def it_follows_view_as_for_an_admin_while_the_switch_is_off(kiln_guild, make_member):
         from tests.kiln.conftest import set_kiln_open
@@ -87,16 +76,16 @@ def describe_the_tab():
         set_kiln_open(False)
         admin = make_member(fog_role=Member.FogRole.ADMIN)
 
-        as_admin = guild_kiln_home(kiln_guild, admin, guilds_surface=False, show_older=False, acting_admin=True)
-        as_member = guild_kiln_home(kiln_guild, admin, guilds_surface=False, show_older=False, acting_admin=False)
+        as_admin = guild_kiln_home(kiln_guild, admin, show_older=False, acting_admin=True)
+        as_member = guild_kiln_home(kiln_guild, admin, show_older=False, acting_admin=False)
 
         assert as_admin is not None
         assert as_member is None
 
     def it_skips_a_former_member_and_nobody(kiln_guild, make_member):
-        assert guild_kiln_home(kiln_guild, None, guilds_surface=False, show_older=False, acting_admin=False) is None
+        assert guild_kiln_home(kiln_guild, None, show_older=False, acting_admin=False) is None
         former = make_member(status=Member.Status.FORMER)
-        assert guild_kiln_home(kiln_guild, former, guilds_surface=False, show_older=False, acting_admin=False) is None
+        assert guild_kiln_home(kiln_guild, former, show_older=False, acting_admin=False) is None
 
 
 def describe_the_tab_pane():

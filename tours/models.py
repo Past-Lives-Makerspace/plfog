@@ -880,6 +880,9 @@ class FoundUs(models.TextChoices):
     ORG = "Another makerspace or community org", "Another makerspace or community org"
     PASSED_BY = "Walked or drove by", "Walked or drove by"
     EVENT = "Attended an event here", "Attended an event here"
+    # Morlock, 2026-12-11: RACC's community listings sent 24 visitors Nov 27 to Dec 10; without its own answer
+    # their bookings read "Other".
+    RACC = "RACC (Regional Arts & Culture Council)", "RACC (Regional Arts & Culture Council)"
     OTHER = "Other", "Other"
 
 

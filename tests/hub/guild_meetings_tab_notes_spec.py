@@ -146,22 +146,6 @@ def describe_the_meetings_tab():
         GuildMeetingNoteFactory(guild=guild)
         assert DEEP_LINK in _guild_page(client, guild)
 
-    def it_shows_no_tab_to_a_signed_out_visitor(client):
-        guild = GuildFactory()
-        GuildMeetingNoteFactory(guild=guild)
-        assert TAB_BUTTON not in _guild_page(client, guild)
-
-    def it_shows_no_notes_on_the_public_guilds_surface(client, settings):
-        host = settings.GUILDS_HOSTS[0]
-        settings.ALLOWED_HOSTS = [*settings.ALLOWED_HOSTS, host]
-        guild = GuildFactory()
-        GuildMeetingNoteFactory(guild=guild, title="Surface secret zq")
-        response = client.get(f"/guilds/{guild.slug}/", HTTP_HOST=host)
-        assert response.status_code == 200
-        html = response.content.decode()
-        assert TAB_BUTTON not in html
-        assert "Surface secret zq" not in html
-
 
 def describe_the_notes():
     def it_lists_notes_newest_meeting_first_with_date_title_and_rendered_markdown(client):

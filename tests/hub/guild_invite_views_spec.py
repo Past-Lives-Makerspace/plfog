@@ -30,15 +30,6 @@ from tests.membership.factories import (
 
 pytestmark = pytest.mark.django_db
 
-GUILDS_HOST = "guilds.pastlives.space"
-GUILDS_SETTINGS = dict(
-    ALLOWED_HOSTS=["guilds.pastlives.space", "members.pastlives.space", "book.pastlives.space", "testserver"],
-    GUILDS_HOSTS=["guilds.pastlives.space"],
-    GUILDS_BASE_URL="https://guilds.pastlives.space",
-    MEMBER_BASE_URL="https://members.pastlives.space",
-    BOOK_BASE_URL="https://book.pastlives.space",
-)
-
 
 def _account(username: str, name: str, *, fog_role: str = Member.FogRole.MEMBER) -> Member:
     MembershipPlanFactory()
@@ -346,22 +337,13 @@ def describe_guild_page_share_and_invite():
         assert "data-guild-share" not in content
         assert "data-guild-invite-open" not in content
 
-    @override_settings(**GUILDS_SETTINGS)
-    def it_shows_a_guest_on_the_guilds_site_share_with_the_public_link(client: Client):
+    @override_settings(MEMBER_BASE_URL="https://members.pastlives.space")
+    def it_shares_the_members_host_guild_page(client: Client):
         guild = _guild()
-        content = client.get(f"/guilds/{guild.slug}/", HTTP_HOST=GUILDS_HOST).content.decode()
-        assert f'data-share-url="https://guilds.pastlives.space/guilds/{guild.slug}/"' in content
-        assert "data-guild-invite-open" not in content
-
-    @override_settings(**GUILDS_SETTINGS)
-    def it_keeps_invite_off_the_guilds_site_even_for_the_lead(client: Client):
-        lead = _account("lead", "Orla Thistledown")
-        guild = _guild(guild_lead=lead)
-        _login(client, lead)
-        content = client.get(f"/guilds/{guild.slug}/", HTTP_HOST=GUILDS_HOST).content.decode()
-        assert "data-guild-share" in content
-        assert "data-guild-invite-open" not in content
-        assert "data-guild-invite-banner" not in content
+        _login(client, _account("viewer", "Plain Viewer"))
+        content = client.get(f"/guilds/{guild.slug}/").content.decode()
+        assert f'data-share-url="https://members.pastlives.space/guilds/{guild.slug}/"' in content
+        assert "guilds.pastlives.space" not in content
 
 
 def describe_invite_banner():

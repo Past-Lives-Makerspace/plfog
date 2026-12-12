@@ -107,8 +107,13 @@ def describe_the_form():
             "Another makerspace or community org",
             "Walked or drove by",
             "Attended an event here",
+            "RACC (Regional Arts & Culture Council)",
             "Other",
         ]
+
+    def it_takes_racc_as_its_own_answer():
+        """24 visitors came from RACC's listings Nov 27 to Dec 10; with no RACC answer their bookings read "Other"."""
+        assert _form(found_us_through="RACC (Regional Arts & Culture Council)").is_valid()
 
     def it_refuses_a_found_us_answer_off_the_list():
         assert "found_us_through" in _form(found_us_through="TikTok").errors

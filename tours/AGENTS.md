@@ -47,7 +47,7 @@ Never stored: `tours/availability.py` carves the hours on every read, so a chang
 
 ## Public booking (#948)
 
-**Host.** `TOURS_HOSTS` (default `tours.pastlives.space`, auto-added to `ALLOWED_HOSTS` and, as https, `CSRF_TRUSTED_ORIGINS`) is the `tours` surface in `core.middleware.SurfaceMiddleware`: the root's `path_info` is rewritten to `tours_public:book`, and only `TOURS_ALLOWED_VIEW_NAMES` plus allauth's `account_*` sign in views resolve there (everything else 404s). The views also 404 on every other host (`tours_surface_only`). `TOURS_BASE_URL` builds the email links. Chrome is `templates/tours/public/base.html` (the guilds surface's topbar, links off the host absolute; `parent_template` points allauth here on this surface), styles `static/css/tours-public.css`.
+**Host.** `TOURS_HOSTS` (default `tours.pastlives.space`, auto-added to `ALLOWED_HOSTS` and, as https, `CSRF_TRUSTED_ORIGINS`) is the `tours` surface in `core.middleware.SurfaceMiddleware`: the root's `path_info` is rewritten to `tours_public:book`, and only `TOURS_ALLOWED_VIEW_NAMES` plus allauth's `account_*` sign in views resolve there (everything else 404s). The views also 404 on every other host (`tours_surface_only`). `TOURS_BASE_URL` builds the email links. Chrome is `templates/tours/public/base.html` (the public topbar, links off the host absolute; `parent_template` points allauth here on this surface), styles `static/css/tours-public.css`.
 
 | View | URL name | Path |
 |------|----------|------|

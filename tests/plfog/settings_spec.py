@@ -355,6 +355,7 @@ def describe_allowed_hosts():
                 "example.com",
                 "api.example.com",
                 "book.pastlives.space",
+                "guilds.pastlives.space",
                 "calendar.pastlives.space",
                 "tours.pastlives.space",
             ]
@@ -374,6 +375,7 @@ def describe_allowed_hosts():
                 "localhost",
                 "127.0.0.1",
                 "book.pastlives.space",
+                "guilds.pastlives.space",
                 "calendar.pastlives.space",
                 "tours.pastlives.space",
             ]
@@ -407,6 +409,7 @@ def describe_allowed_hosts():
                 assert settings_module.ALLOWED_HOSTS == [
                     "example.com",
                     "book.pastlives.space",
+                    "guilds.pastlives.space",
                     "calendar.pastlives.space",
                     "tours.pastlives.space",
                 ]
@@ -427,6 +430,7 @@ def describe_allowed_hosts():
                     "127.0.0.1",
                     "plfog.onrender.com",
                     "book.pastlives.space",
+                    "guilds.pastlives.space",
                     "calendar.pastlives.space",
                     "tours.pastlives.space",
                 ]
@@ -630,17 +634,19 @@ def describe_default_from_email():
             assert settings_module.DEFAULT_FROM_EMAIL == "noreply@pastlives.space"
 
 
-def describe_guilds_surface_defaults():
-    # Production sets neither variable, so these defaults are the live guest host. The .app
-    # host they once named never got DNS, and every "View public page" link died on it.
-    def it_serves_the_guest_guild_pages_on_pastlives_space(monkeypatch):
+def describe_guilds_host_defaults():
+    # Production sets no variable, so this default is the live retired host (#1616): it must stay
+    # in ALLOWED_HOSTS, or Django answers 400 before the middleware can 301 it to the members host.
+    def it_names_guilds_pastlives_space_and_allows_it(monkeypatch):
         with patch("sentry_sdk.init"):
             settings_module = _reload_settings(
                 monkeypatch,
-                {"GUILDS_HOSTS": None, "GUILDS_BASE_URL": None, "DJANGO_DEBUG": "True", "SENTRY_DSN": None},
+                {"GUILDS_HOSTS": None, "DJANGO_ALLOWED_HOSTS": None, "DJANGO_DEBUG": "True", "SENTRY_DSN": None},
             )
             assert settings_module.GUILDS_HOSTS == ["guilds.pastlives.space"]
-            assert settings_module.GUILDS_BASE_URL == "https://guilds.pastlives.space"
+            assert "guilds.pastlives.space" in settings_module.ALLOWED_HOSTS
+            assert not hasattr(settings_module, "GUILDS_BASE_URL")
+            assert not hasattr(settings_module, "GUILDS_ALLOWED_VIEW_NAMES")
 
 
 def describe_public_surface_defaults():
