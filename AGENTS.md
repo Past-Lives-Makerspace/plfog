@@ -8,34 +8,59 @@ Read before changing code:
 - [CODEBASE_INDEX.md](CODEBASE_INDEX.md): the app map. Each app's own `AGENTS.md` carries its detail.
 - [FRONTEND.md](FRONTEND.md): before touching a template, CSS or a page.
 
+## Ground rules
+
+**Scope.** Build the ticket's acceptance criteria and nothing past them: no option, setting or abstraction nobody asked for. Prefer Django and installed libraries to new code, and reuse what is below and the components in FRONTEND.md.
+
+**Security** (STANDARDS.md section 5):
+- Every view checks who may use it, reads included.
+- CSRF stays on; `csrf_exempt` only for a request that authenticates itself (a signature or a token).
+- HTML a person typed goes through `core/html_sanitize.py`.
+- A public form that sends email or creates rows is rate limited.
+- A view serves only its surface (`request.surface`: members, the public classes host, tours).
+- The repo is public: no secrets, member names, emails or production data in code, specs, fragments or PR text.
+
+**Tests.** Every change ships specs in the same PR, under `tests/<app>/`; CI fails changed lines under 98% covered, branches included. Run what the `affected` check runs: `python .github/scripts/affected_specs.py origin/main | xargs -r pytest`.
+
+**Protected surfaces.** A change to `.github/`, the coverage or pytest settings in `pyproject.toml`, `requirements*.in`, a `conftest.py`, or a migration that deletes data needs an issue that says why.
+
+### Use what exists
+
+| Need | Use |
+|---|---|
+| Permissions | `hub/view_as.py` decorators, `membership/permissions.py`, `classes/access.py`, `Member.has_admin_capability` |
+| Email | `core.email.send` (logs every send) |
+| Notifications | a trigger in `core/triggers.py`, sent with `core.events.emit.emit` |
+| Discord | `core/integrations/discord_channel.py` to post; the bot in `core/events/discord_*.py` |
+| Work after a save | `@task` and `core.tasks.enqueue_on_commit` |
+| Scheduled jobs | a `ScheduledJob` in `core/scheduled_jobs.py` |
+| Sanitizing | `core/html_sanitize.py` |
+| Rate limits | `core/abuse_limits.py`; login codes use allauth's `ACCOUNT_RATE_LIMITS` |
+| Calendar feeds | `membership/ical.py` |
+| Uploads | `core/images.py` to check and normalize, `core/files.py` to clean up |
+
 ## Environments
 
 Production is **Render**, deployed from `main`. There is no staging environment: local dev, which defaults to SQLite, is the only other one. Configuration is environment variables, read in `plfog/settings.py`.
 
 ## Releases
 
-A PR ships one fragment in `changelog.d/` and leaves every version number alone; the version is folded from fragments at import. `changelog.d/README.md` is the contract for writing one, refining it and knowing when it is spent.
+A PR ships one fragment in `changelog.d/` and leaves every version number alone; `changelog.d/README.md` is the contract.
 
-Merging to `main` deploys to Render and `release.yml` announces the fragments that push **added** on Discord, so a merge is always a human's call. When a release went out and members heard nothing, the one lever is `gh workflow run release.yml`, which re-announces the newest member-facing fragment; check first that the post really is missing, because a Discord post cannot be unsent. `python manage.py announce_release` sends the release email and also posts to Discord, so it is a separate announcement, never a retry.
+Merging to `main` deploys to Render and `release.yml` announces the fragments that push **added** on Discord, so a merge is always a human's call. When a release went out and members heard nothing, `gh workflow run release.yml` re-announces the newest member-facing fragment; check first that the post really is missing, because a Discord post cannot be unsent. `python manage.py announce_release` is a separate announcement (email and Discord), never a retry.
 
 ## Review and merge
 
-PastLivesReviewBot reviews a PR against `.github/bot-review-prompt.md` (the single source of truth for blockers) when it is opened as ready, reopened or marked ready, and approves it when nothing blocks. It reads the diff only. The `bot-review` label asks for a re-review; `no-bot-review` opts out.
+PastLivesReviewBot reviews the diff against `.github/bot-review-prompt.md`, the single source of truth for blockers, when a PR is opened ready, reopened or marked ready, and approves it when nothing blocks. The `bot-review` label asks for a re-review; `no-bot-review` opts out.
 
-`main` merges on one approval plus the `lint`, `affected`, `e2e`, `fragment` and `description` checks. `affected` runs the specs a PR's diff can break (`.github/scripts/affected_specs.py`: the spec files it changes and every spec of each app it touches; a change outside any app runs them all) on four runners, and fails when the changed lines are under 98% covered, branches included. The full suite runs nightly on `main` (`nightly.yml`); a red night opens or comments on the one `nightly-red` issue, and fixing it comes before new work. The merge queue is on (back on 2026-12-09, after `main` split its membership migrations three times in one day): a PR merges through **Merge when ready**, which reruns the required checks on top of everything queued ahead of it, so two PRs that are each green cannot break `main` together. Auto-merge is off, and `gh pr merge <n>` fails with "Auto merge is not allowed" even on a clean PR. Queue it through the GraphQL mutation instead: `id=$(gh pr view <n> --json id -q .id); gh api graphql -f query="mutation{enqueuePullRequest(input:{pullRequestId:\"$id\"}){mergeQueueEntry{state position}}}"`. The split it stops is two PRs adding the same migration number to one app: Render's deploy then stops at `migrate` with "multiple leaf nodes" and production keeps the old release. `migration-merge.yml` stays as the net for a merge that bypasses the queue: on every push to `main` it finds a split graph, opens a PR with the merge migration (as PastLivesReviewBot, labelled `no-bot-review`, so a human approves it) and opens or comments on the one `migration-conflict` issue. It never merges; merging that PR is what lets `main` deploy again. Prove it with `gh workflow run migration-merge.yml -f selftest=classes`.
+A push dismisses an approval, and the last push must be approved by someone other than its pusher. After pushing to an approved PR, remove the `bot-review` label and add it again.
+
+`main` merges on that approval plus the `lint`, `affected`, `e2e`, `fragment` and `description` checks. The full suite runs nightly (`nightly.yml`); a red night opens or comments on the one `nightly-red` issue, and fixing it comes before new work.
+
+A PR merges through the merge queue, which reruns the required checks on top of everything ahead of it, so two green PRs that add the same migration number cannot break Render's deploy together. When a maintainer says merge: `gh pr merge <n>` fails with "Auto merge is not allowed", so run `id=$(gh pr view <n> --json id -q .id); gh api graphql -f query="mutation{enqueuePullRequest(input:{pullRequestId:\"$id\"}){mergeQueueEntry{state position}}}"`. A merge that bypasses the queue and splits the graph gets a merge-migration PR from `migration-merge.yml` for a human to approve; merging it lets `main` deploy again (`gh workflow run migration-merge.yml -f selftest=classes` proves the net).
 
 Before editing `.github/workflows/bot-review.yml`, read its header: it runs with secrets on fork PRs and stays safe only by reviewing the diff as text.
 
 ## Agent skills
 
-### Issue tracker
-
-GitHub issues on this repo, written in the Ticket form's shape and placed on the kanban board; `/create-issue` files one. See `docs/agents/issue-tracker.md`.
-
-### Triage labels
-
-The five canonical triage roles use labels of the same name; `bug`, `enhancement` and `wontfix` already exist here. See `docs/agents/triage-labels.md`.
-
-### Domain docs
-
-Single-context: `CONTEXT.md` is the glossary and `docs/adr/` holds the decisions. See `docs/agents/domain.md`.
+Issues: `docs/agents/issue-tracker.md` (`/create-issue` files one). Triage labels: `docs/agents/triage-labels.md`. Domain: `CONTEXT.md` is the glossary and `docs/adr/` holds the decisions (`docs/agents/domain.md`).

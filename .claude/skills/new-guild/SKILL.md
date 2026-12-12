@@ -24,9 +24,9 @@ it public is the Visible switch on the guild editor's Basic tab (admins only). I
 is denied and only admins (Administrator), Guild Officers and the guild's own role see the channel.
 There is no lead role (#1270): the portal gives Guild Officers to every lead, Co-Lead and staff member.
 
-Production writes in steps 3 and 5 run over SSH on the Render web instance. The auto mode classifier
-denies them (Remote Shell Writes), so prepare everything first and ask Felix once to switch auto mode
-off for both.
+Production writes go through `/api/v1` only, never SSH or `manage.py` on the Render instance. Today
+`/api/v1/guilds/` is read only (`GuildViewSet` in `membership/api_views.py`) and nothing uploads a
+banner or sets a lead, so steps 3 and 5 and the lead step stop at filing the missing endpoint.
 
 ## 1. Settle the names
 
@@ -50,11 +50,11 @@ the guild role and the bot are the only allows.
 
 ## 3. Production row
 
-    scp -o BatchMode=yes <scratch>/out/create_guilds.py srv-d6j2331drdic73ak0s30@ssh.oregon.render.com:/tmp/
-    ssh -o BatchMode=yes srv-d6j2331drdic73ak0s30@ssh.oregon.render.com 'cd /app && python /tmp/create_guilds.py > /tmp/cg.out 2>&1; echo exit=$?; tail -5 /tmp/cg.out; rm -f /tmp/create_guilds.py /tmp/cg.out'
-
-It prints the prod host, then `created <pk> <name> <slug> hidden`. It holds the webhook token: never
-in the repo or a PR, and removed from the instance after.
+Check `plfog/api_urls.py`: if `/api/v1/guilds/` takes a `POST`, create each row from
+`out/create_guilds.py`'s `ROWS` (hidden, `is_active` false) and read it back. If it does not, **stop**:
+file an issue for a guild create endpoint with `/create-issue`, tell Felix, and keep the rows in the
+scratchpad. Never run the script over SSH. The rows hold the webhook token: never in the repo, an
+issue or a PR.
 
 ## 4. Logo (a code PR)
 
@@ -83,13 +83,9 @@ Every guild has a photo banner; there is no default. Search free photos with
 scratchpad. Prefer gear, hands or a space over identifiable faces, and skip any photo whose tags name
 people's ethnicity or nationality. Put the picks in the step 4 mockup and get Felix's choice with it.
 
-Then fill `set_banners.py.tmpl` (`BANNERS = [(pk, "<slug>-banner.jpg"), ...]`) into the scratchpad
-and, with the step 3 approval:
-
-    scp -o BatchMode=yes <banners> <scratch>/set_banners.py srv-d6j2331drdic73ak0s30@ssh.oregon.render.com:/tmp/
-    ssh -o BatchMode=yes srv-d6j2331drdic73ak0s30@ssh.oregon.render.com 'cd /app && python /tmp/set_banners.py; rm -f /tmp/set_banners.py /tmp/*-banner.jpg'
-
-Check each printed URL answers 200 with `image/jpeg`.
+Then save Felix's pick onto the guild through `/api/v1` and check its URL answers 200 with
+`image/jpeg`. No endpoint takes a banner today: **stop**, file one with `/create-issue` (or add it to the
+step 3 issue), and tell Felix which photo he picked so the banner can go on once it exists.
 
 ## 6. Verify and report
 
@@ -100,6 +96,7 @@ that the lead gets in through Guild Officers once named, and members through the
 
 ## Later, not now
 
-When Felix names a lead: `manage.py set_guild_lead --guild <pk> --member <email> --by <admin email>`; the portal gives
-them Guild Officers. When the guild goes public: flip Visible on the Basic tab and add a `Member` allow
+When Felix names a lead: set it through `/api/v1`; no endpoint sets a lead today, so stop and file one
+with `/create-issue` rather than running `set_guild_lead` against production. The portal gives the
+lead Guild Officers. When the guild goes public: flip Visible on the Basic tab and add a `Member` allow
 on the channel if everyone should read it.
