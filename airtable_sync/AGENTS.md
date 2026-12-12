@@ -1,34 +1,31 @@
 # airtable_sync app
 
-Bidirectional Airtable sync. Pulls Member/Space/Lease records INTO Django; pushes VotePreference/FundingSnapshot, and a member's Status alone (#1432), OUT to Airtable.
+Two-way Airtable sync. Members and Spaces are pulled IN; a member's Status, a Space, votes and funding snapshots are pushed OUT. Airtable is the system of record for member and space status: a portal change that is not pushed is reverted by the next pull.
 
-## Direction Summary
+## Direction
 
 | Data | Direction | Trigger |
 |------|-----------|---------|
-| Member, Space, Lease | Airtable → Django | `airtable_pull` management command |
-| Member Status only | Django → Airtable | `Member.save()` on a portal status change enqueues `push_member_status` (#1432); never any other field, never a new record |
-| VotePreference | Django → Airtable | `VotePreference.save()` / `VotePreference.delete()` |
-| FundingSnapshot | Django → Airtable | `FundingSnapshot.save()` |
+| Member, Space | Airtable -> Django | `airtable_pull` management command |
+| Member Status only | Django -> Airtable | `Member.save()` on a portal status change enqueues `push_member_status`; never any other field, never a new record |
+| Space | Django -> Airtable | `sync_space_to_airtable`, called by `hub.views._push_space_status_to_airtable` |
+| VotePreference | Django -> Airtable | `VotePreference.save()` / `delete()` |
+| FundingSnapshot | Django -> Airtable | `FundingSnapshot.save()` / `delete()` |
 
-## Service (airtable_sync/service.py)
+## Service (`airtable_sync/service.py`)
 
-- `sync_vote_to_airtable(vote_preference)` — upsert VotePreference row in Airtable
-- `delete_vote_from_airtable(record_id)` — delete VotePreference row from Airtable
-- `sync_snapshot_to_airtable(snapshot)` — upsert FundingSnapshot row in Airtable
+- `push_member_status(member_id)` (task) -> `push_member_status_to_airtable(member)`. The one push that raises on failure, so the task's failure alert reaches the Webmasters.
+- `sync_space_to_airtable(space)`, `sync_vote_to_airtable(vote)`, `delete_vote_from_airtable(record_id)`, `sync_snapshot_to_airtable(snapshot)`, `delete_snapshot_from_airtable(record_id)`: log and swallow errors (Airtable is a secondary store for these).
 
-## Client (airtable_sync/client.py)
+## Client (`airtable_sync/client.py`)
 
-Thin wrapper around pyairtable: `get_api()` and `get_table(table_id)`, configured from settings. Both take `timeout` (connect, read seconds) and `retry`; the nightly pull keeps pyairtable's defaults (no timeout, retries), while a page an admin waits on passes a short timeout and no retries (the New Members lookup, `core/new_members.py`, #1115). Field mappings are in `airtable_sync/config.py`.
+`get_api()` and `get_table(table_id)` wrap pyairtable. Both take `timeout` (connect, read seconds) and `retry`: the nightly pull keeps the defaults (no timeout, retries); a page an admin waits on passes a short timeout and no retries (`core/new_members.py`). Field mappings are in `airtable_sync/config.py`.
 
-## Management Commands
+## `airtable_pull`
 
-- `airtable_pull` — pulls all records from Airtable and upserts into Django (Members, Spaces, Leases). A member it turns Former is queued for removal from Discord by `Member.save` (#898; `membership/AGENTS.md`). It sets `preferred_name` only when it creates a member: after that the portal owns it (members set it in Settings), so a blank in Airtable never clears it.
+Upserts Members and Spaces (`config.py` maps leases, but nothing pulls them). A member it turns Former is queued for Discord removal by `Member.save` (`membership/AGENTS.md`). It sets `preferred_name` only when it creates a member; after that the portal owns it, so a blank in Airtable never clears it. Saves from the pull carry `_skip_airtable_sync`, so they are never pushed back.
 
-## Test Isolation
+## Tests and config
 
-Root `conftest.py` has `_disable_airtable_sync` autouse fixture — sets `AIRTABLE_SYNC_ENABLED=False` in all tests. Models check `getattr(self, '_skip_airtable_sync', False)` to skip sync in tests.
-
-## Config
-
-`AIRTABLE_API_KEY`, `AIRTABLE_BASE_ID` env vars. `AIRTABLE_SYNC_ENABLED=False` disables all outbound syncs (used in tests and local dev).
+- Specs: `tests/airtable_sync/`. Root `conftest.py`'s autouse `_disable_airtable_sync` sets `AIRTABLE_SYNC_ENABLED=False`; models also honour `_skip_airtable_sync`.
+- Settings: `AIRTABLE_API_TOKEN`, `AIRTABLE_BASE_ID`, `AIRTABLE_SYNC_ENABLED` (off unless set to `true`; off turns every push off).
