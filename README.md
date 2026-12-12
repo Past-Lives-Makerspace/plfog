@@ -226,7 +226,7 @@ so each contributor pays for their own reviews. Set this up once, before your fi
 
 With no token stored, the bot does not review your PR. It comments with these steps instead, and the
 PR cannot merge until the token is added and `bot-review` is applied. Dependabot's PRs need no bot
-review: a maintainer approves them by hand. If one does get the `bot-review` label, it is billed to
+review: Felix approves them by hand. If one does get the `bot-review` label, it is billed to
 whoever added it. To replace an expired or revoked token, run step 1 again and
 store the new one under the same name.
 
