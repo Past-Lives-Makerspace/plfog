@@ -70,7 +70,7 @@ click==8.5.1
     # via
     #   -c requirements.txt
     #   x-wr-timezone
-coverage==7.18.0
+coverage[toml]==7.18.0
     # via pytest-cov
 cryptography==51.0.0
     # via
@@ -85,7 +85,7 @@ deprecated==3.0.1
     # via
     #   -c requirements.txt
     #   svix
-diff-cover==11.0.5
+diff-cover==12.0.0
     # via -r requirements-dev.in
 discord-py==2.7.1
     # via
@@ -114,7 +114,7 @@ django-allauth==65.23.0
     # via
     #   -c requirements.txt
     #   -r requirements.in
-django-anymail==15.3
+django-anymail[resend]==15.3
     # via
     #   -c requirements.txt
     #   -r requirements.in
@@ -124,7 +124,7 @@ django-oauth-toolkit==3.4.2
     # via
     #   -c requirements.txt
     #   -r requirements.in
-django-storages==1.14.6
+django-storages[s3]==1.14.6
     # via
     #   -c requirements.txt
     #   -r requirements.in
@@ -313,7 +313,7 @@ protobuf==7.36.2
     #   google-api-core
     #   googleapis-common-protos
     #   proto-plus
-psycopg==3.3.9
+psycopg[binary]==3.3.9
     # via
     #   -c requirements.txt
     #   -r requirements.in
@@ -454,7 +454,6 @@ types-requests==2.33.0.20261030
 typing-extensions==4.16.0
     # via
     #   -c requirements.txt
-    #   anyio
     #   django-stubs
     #   django-stubs-ext
     #   django-tasks-db
