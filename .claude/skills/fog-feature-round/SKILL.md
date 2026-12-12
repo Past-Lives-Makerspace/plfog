@@ -4,7 +4,7 @@ description: >-
   Ship a LARGE plfog feature round — multiple related features, each its own PR — sequentially all the way
   to production: dependency-ordered branches off main, one persistent builder subagent per feature, an
   independent adversarial reviewer per PR with a fix round and delta re-review, PastLivesReviewBot approval,
-  manual squash-merge gated on e2e, deploy verification, and post-deploy config flips. Use when the user says
+  merge through the merge queue gated on the required checks, deploy verification, and post-deploy config flips. Use when the user says
   things like "proceed to the next phases", "build all of these", "take this whole round to production", or
   hands over several agreed features at once. For a single ticket use /drive instead. This skill merges to
   production repeatedly on its own — invoke it only when the user has handed over the whole pipeline.
@@ -123,14 +123,21 @@ This pipeline's reviews found real blockers in 5 of 6 PRs — do not skip or sof
   the bot never sees it. Marking ready with a known open blocker defeats the whole arrangement,
   because ready is the signal Jo merges on.
 
-### 9. Bot approval + merge (manual — repo auto-merge is DISABLED)
-- `set -a; source .env; set +a` then approve as PastLivesReviewBot with `GH_TOKEN="$BOT_PAT"`
-  (see `reference_plfog_pr_ops` memory for the exact form and its classifier fallback).
-- Wait for the **e2e** check in a background poll loop (~3 min; the `test` job is the ~1 h full suite;
-  waiting for it is optional but right for money PRs; the user may merge earlier at their call).
-- `gh pr merge <N>` (the merge queue is off, so the PR lands at once; wait for `state` MERGED before cutting the next branch, and if `migration-merge.yml` opens a merge migration PR after it, that PR goes to Felix before the next merge). A merge whose push **adds a member-facing fragment auto-fires the Discord
-  announce** (`release.yml` diffs for added files), so the fragment must already be right. A push adding
-  no fragment moves no version and is a no-op with a `::warning`, not a red X.
+### 9. Bot approval + merge (through the merge queue; auto-merge is off)
+- Marking the PR ready fires `bot-review.yml`; wait for PastLivesReviewBot's APPROVED review on the
+  head commit. `/pl-bot-review-pr` is the manual path when the workflow did not run.
+- **A push dismisses the approval** (the ruleset dismisses stale reviews and requires the last push
+  approved), so after any push to an approved PR remove and re-add the `bot-review` label.
+- Wait in a background poll loop for the five required checks on the head: `lint`, `affected`, `e2e`,
+  `fragment` and `description`. `affected` fails when the changed lines are under 98% covered.
+- Queue it; `gh pr merge <N>` fails with "Auto merge is not allowed". Use the mutation root `AGENTS.md`
+  gives: `id=$(gh pr view <N> --json id -q .id); gh api graphql -f query="mutation{enqueuePullRequest(input:{pullRequestId:\"$id\"}){mergeQueueEntry{state position}}}"`.
+  The queue reruns the required checks on top of everything ahead of it. Wait for `state` MERGED
+  before cutting the next branch, and if `migration-merge.yml` opens a merge migration PR after it,
+  that PR goes to Felix before the next merge. A merge whose push **adds a member-facing fragment
+  auto-fires the Discord announce** (`release.yml` diffs for added files), so the fragment must
+  already be right. A push adding no fragment moves no version and is a no-op with a `::warning`,
+  not a red X.
 
 ### 10. Close the loop
 - `git checkout main && git pull --ff-only`; mark the task complete; cut the next branch from fresh main.
@@ -138,9 +145,10 @@ This pipeline's reviews found real blockers in 5 of 6 PRs — do not skip or sof
   `git rebase --onto origin/main <old-parent-tip> <branch>` — a plain rebase replays the pre-squash
   commits and conflicts.
 - Post-deploy config: watch `https://members.pastlives.space/accounts/login/` for the new version badge
-  in a background loop, THEN flip any prod settings via
-  `DATABASE_URL="$PROD_DATABASE_URL" .venv/bin/python manage.py shell -c ...` — print the connected host
-  before writing and read the value back after (verify by data, never by exit code).
+  in a background loop, THEN flip any prod settings through `/api/v1` and read the value back after
+  (verify by data, never by exit code). `/api/v1` has no site settings endpoint today (`plfog/api_urls.py`
+  lists them all), so a flip it cannot make is a stop: file an issue for the endpoint with
+  `/create-issue` and tell Felix. Never write production through `manage.py shell` or SSH.
 
 ## Failure modes this pipeline already survived (check for them)
 
@@ -157,12 +165,12 @@ This pipeline's reviews found real blockers in 5 of 6 PRs — do not skip or sof
   button label, a section) MUST grep `tests/e2e/` for the old string and run the affected e2e spec
   locally (`.venv/bin/pytest tests/e2e/<file> -m e2e --no-cov -o addopts="" -q` — Playwright runs in
   this WSL env). Do this in orchestrator verify, BEFORE pushing; otherwise the e2e gate catches it after
-  the PR is up and you burn a fix+re-review+re-approve cycle (bot approval is dismissed by the new commit,
-  so re-approve on the new head before merging). The 2026-08-27 round's Orientations-tab move broke
+  the PR is up and you burn a fix+re-review+re-approve cycle (the new commit dismisses the bot's
+  approval; remove and re-add the `bot-review` label for a review of the new head). The 2026-08-27 round's Orientations-tab move broke
   `tests/e2e/orientation_booking_spec.py` (clicked "Guild Calendar", section had moved to "Orientations").
-- **Coverage/mutation nit on a merge-on-e2e PR**: if a reviewer flags an uncoverable branch (e.g.
-  `if form.is_valid():` on a form that can never be invalid), fix it BEFORE merging — you merge on the
-  e2e gate, not the ~1 h `test` job, so an uncovered branch would turn main's coverage gate red post-merge. The
+- **Uncoverable branch**: if a reviewer flags an uncoverable branch (e.g.
+  `if form.is_valid():` on a form that can never be invalid), fix it before pushing — `affected` fails
+  the PR when its changed lines are under 98% covered, branches included. The
   clean fix for an always-valid single-field form is `form.is_valid(); form.save()` (no branch; `save()`
   raises loudly on the impossible invalid case).
 - **Port 8000 occupied** for the local stack: add a temporary `ports: !override` to the gitignored
@@ -192,12 +200,12 @@ This pipeline's reviews found real blockers in 5 of 6 PRs — do not skip or sof
   local artifact; CI runs e2e on Postgres (MVCC) where it is stable. Reproduce/verify the
   CI way: `DATABASE_URL="postgres://plfog:plfog@localhost:5433/plfog" .venv/bin/pytest
   tests/e2e/<file> -m e2e --no-cov -o addopts="" -q`. Switch to Postgres before assuming
-  a product bug (see `reference_plfog_e2e_sqlite_flake` memory).
+  a product bug.
 
 ## What NOT to do
 
 - No parallel builders in one tree; no worktrees for this flow.
 - Never predict a pending agent's result or act on a checkpoint as if it were the final report.
 - Never merge with an unreviewed diff, and never let the reviewer be the builder.
-- Never edit prod data without printing the connected host first.
+- Never edit prod data outside `/api/v1`; with no endpoint for it, stop and file one.
 - Don't inflate: a one-line fix found in review is yours to make directly; don't spin up an agent for it.
