@@ -13,16 +13,20 @@ can reasonably break, and the nightly full run (``nightly.yml``) catches the res
   which read every template and stylesheet;
 - ``.github/`` and ``scripts/`` run ``tests/scripts/``, where their specs live, except the files
   that decide how the suite itself runs (``FULL_SUITE_FILES``);
-- docs, mockups, changelog fragments, the mobile app and e2e specs run nothing here (the
-  ``fragment`` and ``e2e`` checks cover the last two);
+- a changelog fragment runs the spec files that read the changelog (they name ``CHANGELOG`` or
+  ``changelog.d``), since a fragment changes ``CHANGELOG`` and ``VERSION`` at import (#1632);
+- docs, mockups, the mobile app and e2e specs run nothing here (the ``e2e`` check covers the
+  last);
 - anything else (settings, the root conftest, requirements, shared templates, test factories, the
   CI workflows) runs the full suite, because no folder bounds what it can break.
 
 Prints the pytest paths one per line, ``.`` alone for the full suite, and nothing when no spec
 applies. Stdlib only, so the job that runs it installs nothing.
 
-Usage: ``python .github/scripts/affected_specs.py <base-sha>`` from the repository root, with the
-base commit fetched. The diff is ``<base>...HEAD``, against the merge base.
+Usage: ``python .github/scripts/affected_specs.py <base>`` from the repository root, with the
+base commit fetched. The diff is ``<base>...HEAD``, against the merge base. On a pull request CI
+passes ``HEAD^1``, the first parent of the merge ref, so the files ``main`` gained since the PR's
+event are not counted as the PR's own (#1646); in the merge queue it passes the queue's base.
 """
 
 from __future__ import annotations
@@ -47,6 +51,7 @@ APPS = (
     "kiln",
     "membership",
     "polls",
+    "sell",
     "social",
     "tours",
 )
@@ -62,8 +67,14 @@ FULL_SUITE_FILES = (
     ".github/scripts/affected_specs.py",
 )
 
+#: Changelog fragments, which ``plfog/version.py`` folds into ``CHANGELOG`` and ``VERSION``.
+CHANGELOG_PREFIX = "changelog.d/"
+
+#: What a spec that reads the changelog names in its source.
+CHANGELOG_MARKERS = ("CHANGELOG", "changelog.d")
+
 #: Paths no Python spec reads.
-NO_SPEC_PREFIXES = ("changelog.d/", "docs/", "mockups/", "mobile/", "tests/e2e/", ".claude/")
+NO_SPEC_PREFIXES = ("docs/", "mockups/", "mobile/", "tests/e2e/", ".claude/")
 NO_SPEC_SUFFIXES = (".md",)
 
 SCRIPT_SPECS = "tests/scripts/"
@@ -92,6 +103,10 @@ def _app_paths(app: str, checkout: Checkout) -> list[str]:
     return [path for path in (f"{app}/", f"tests/{app}/") if checkout.exists(path)]
 
 
+def _changelog_readers(checkout: Checkout) -> list[str]:
+    return [spec for marker in CHANGELOG_MARKERS for spec in checkout.specs_naming(marker)]
+
+
 def paths_for(path: str, checkout: Checkout) -> list[str] | None:
     """The pytest paths one changed file asks for: a list (maybe empty), or None for the full suite.
 
@@ -107,8 +122,15 @@ def paths_for(path: str, checkout: Checkout) -> list[str] | None:
         return [SCRIPT_SPECS]
     if path.endswith(NO_SPEC_SUFFIXES):
         return []
+    if path.startswith(CHANGELOG_PREFIX):
+        return _changelog_readers(checkout)
     if is_spec_file(path):
         return [path] if checkout.exists(path) else []
+    return _code_paths(path, checkout)
+
+
+def _code_paths(path: str, checkout: Checkout) -> list[str] | None:
+    """What a file under an app, ``static/``, ``templates/`` or a conftest asks for; else the suite."""
     if (path.startswith("tests/") or "/spec/" in path) and path.endswith("/conftest.py"):
         return [path.removesuffix("conftest.py")]
     parts = path.split("/")
