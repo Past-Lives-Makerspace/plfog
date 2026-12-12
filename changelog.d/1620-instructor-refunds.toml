@@ -1,0 +1,18 @@
+bump = "minor"
+audience = ["instructors", "admins"]
+date = "2026-12-11"
+feature = "classes.teach"
+guidance = "shots"
+target = "classes.cancel-class"
+title = "Instructors can refund their own classes"
+changes = [
+  "If you teach a class, you can refund its students from the roster yourself, no special permission needed.",
+  "Remove Student now asks whether to refund what the student paid, and how much.",
+  "Cancel Class can refund every paid student in one step. Move anyone who wants another date first, from the roster with Move Student.",
+]
+
+[[shots]]
+caption = "On your class's roster, open a student's menu and press Remove Student. Choose Refund them, change the amount for a partial refund, then press Remove."
+
+[[shots]]
+caption = "On your class's Overview, press Cancel class. Move anyone who wants another date first, give a reason, and leave Refund all on to refund every paid student."

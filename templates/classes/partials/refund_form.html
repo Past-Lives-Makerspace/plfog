@@ -2,7 +2,7 @@
 {% comment %}
 Shared refund modal body — one partial, three hosts (billing dashboard,
 CMS registration detail, teach portal). Served by
-classes:admin_registration_refund_form (GET, refund authority required).
+classes:admin_registration_refund_form (GET; full refunders, or the class's instructor, #1613).
 
 When the registration's latest refund attempt FAILED, the only action is
 Retry (spec §5.3): the partial renders the slim retry confirm instead of the
@@ -86,7 +86,7 @@ Refund once the failed one is resolved.
     </div>
     {% endif %}
     {% include "components/form_field.html" with field=form.reason %}
-    {% if form.sent_payout %}{% include "components/radio_group.html" with field=form.share_decision %}{% endif %}
+    {% if form.asks_share_decision %}{% include "components/radio_group.html" with field=form.share_decision %}{% elif form.share_taken_back_note %}<p class="pl-refund-consequence" data-share-taken-back>{{ form.share_taken_back_note }}</p>{% endif %}
     {% if form.send_back %}
     <p class="pl-refund-consequence" x-show="send !== 'credit'">This sends money back to the payer's card and puts the credit part back on their credit. A full refund frees their seat and promotes the waitlist.</p>
     <p class="pl-refund-consequence" x-show="send === 'credit'" x-cloak>This puts the whole amount on their credit; their card gets nothing back. A full refund frees their seat and promotes the waitlist.</p>

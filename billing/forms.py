@@ -655,12 +655,26 @@ class RefundShareDecisionForm(forms.Form):
     refunded part) or Past Lives covers it. Otherwise the field does not exist.
     """
 
-    def _add_share_decision(self, source: Any) -> None:
+    def _add_share_decision(self, source: Any, *, may_choose_share: bool = True) -> None:
+        """Add the share choice when a share was sent; ``may_choose_share=False`` takes it back unasked (#1613).
+
+        A class's instructor refunding without the Refunds permission never sees Past Lives
+        covers it: no field is added, :attr:`chosen_share_decision` answers Take it back,
+        and :attr:`share_taken_back_note` tells them so.
+        """
         from billing.payouts import sent_payouts_for
 
         # Every sent share of the payment: one, or each of a class's instructors (#780). One choice covers them all.
         self.sent_payouts = sent_payouts_for(source)
+        self.share_taken_back_note = ""
         if not self.sent_payouts:
+            return
+        if not may_choose_share:
+            payees = get_text_list([payout.payee.finance_name for payout in self.sent_payouts], "and")
+            self.share_taken_back_note = (
+                f"{payees} already got their share of this payment, so the same part of it is taken back. "
+                "If it was already paid out, it comes off the next payment."
+            )
             return
         if len(self.sent_payouts) == 1:
             payout = self.sent_payouts[0]
@@ -699,9 +713,16 @@ class RefundShareDecisionForm(forms.Form):
         return bool(self.sent_payouts)
 
     @property
+    def asks_share_decision(self) -> bool:
+        """True when the form carries the share choice: a share was sent and this refunder may choose."""
+        return "share_decision" in self.fields
+
+    @property
     def chosen_share_decision(self) -> str:
-        """The validated choice, or Not applicable when no share had been sent."""
+        """The validated choice; Take it back when the refunder may not choose; Not applicable when none was sent."""
         if "share_decision" not in self.fields:
+            if self.sent_payouts:
+                return PaymentRefund.ShareDecision.TAKE_BACK
             return PaymentRefund.ShareDecision.NOT_APPLICABLE
         return str(self.cleaned_data["share_decision"])
 

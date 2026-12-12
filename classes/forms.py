@@ -1964,6 +1964,12 @@ class ClassCancelForm(forms.Form):
         label="Reason",
         help_text="Your reason is emailed to everyone registered.",
     )
+    refund_paid = forms.BooleanField(
+        required=False,
+        initial=True,
+        label="Refund all paid students",
+        help_text="Each gets back what they paid. Refunds can take 5 to 10 days to show on their card.",
+    )
 
     def clean_reason(self) -> str:
         reason = (self.cleaned_data.get("reason") or "").strip()
@@ -3558,7 +3564,8 @@ class PaymentRefundForm(RefundShareDecisionForm):
     amount = forms.DecimalField(max_digits=8, decimal_places=2)
     reason = forms.CharField(required=False, widget=forms.TextInput)
 
-    def __init__(self, *args: Any, registration: Registration, **kwargs: Any) -> None:
+    def __init__(self, *args: Any, registration: Registration, may_choose_share: bool = True, **kwargs: Any) -> None:
+        """Build the form; ``may_choose_share=False`` (an instructor without the Refunds permission) takes a sent share back unasked (#1613)."""
         self.registration = registration
         refundable = (Decimal(self.refund_cap_cents) / 100).quantize(Decimal("0.01"))
         kwargs.setdefault("initial", {})
@@ -3577,7 +3584,7 @@ class PaymentRefundForm(RefundShareDecisionForm):
                 widget=forms.RadioSelect,
                 label="Send it back",
             )
-        self._add_share_decision(registration)  # #662: the required choice once the share was sent
+        self._add_share_decision(registration, may_choose_share=may_choose_share)  # #662, #1613
 
     def clean_amount(self) -> Decimal:
         refundable = Decimal(self.refund_cap_cents) / 100

@@ -28,6 +28,8 @@ Parameters (pass via {% include ... with %}):
   confirm_hx_post      — HTMX POST target; switches the form to hx-post.
   confirm_hx_target    — CSS selector the response swaps (hx-swap=outerHTML).
   confirm_hx_vals      — optional raw JSON for hx-vals (developer-supplied, e.g. resend).
+  confirm_hx_include   — optional CSS selector for hx-include: inputs a rich body renders
+                         (outside this form) that post with it, e.g. Remove's refund amount.
 
   Typed-confirmation mode (optional, plain-POST only — opt-in, backward compatible):
   confirm_typed_value       — when set, a text input appears and the Confirm button stays
@@ -125,6 +127,7 @@ Parameters (pass via {% include ... with %}):
                 <form hx-post="{{ confirm_hx_post }}"
                       {% if confirm_hx_target %}hx-target="{{ confirm_hx_target }}" hx-swap="outerHTML"{% endif %}
                       {% if confirm_hx_vals %}hx-vals='{{ confirm_hx_vals|safe }}'{% endif %}
+                      {% if confirm_hx_include %}hx-include="{{ confirm_hx_include }}"{% endif %}
                       @htmx:after-request="open = false"
                       style="flex:1;">
                     {% csrf_token %}

@@ -109,9 +109,10 @@ def describe_admin_registration_refund():
         reg.refresh_from_db()
         assert reg.status == Registration.Status.CONFIRMED
 
-    def it_forbids_a_non_admin_from_refunding(client):
-        user, offering = _instructor_with_class(username="t-rfforbid@example.com", slug="t-rff")
-        reg = RegistrationFactory(class_offering=offering, status=Registration.Status.CONFIRMED)
+    def it_forbids_an_instructor_from_refunding_another_class(client):
+        user, _own = _instructor_with_class(username="t-rfforbid@example.com", slug="t-rff")
+        _other_user, other = _instructor_with_class(username="t-rfother@example.com", slug="t-rfo")
+        reg = RegistrationFactory(class_offering=other, status=Registration.Status.CONFIRMED)
         client.force_login(user)
         response = client.post(reverse("classes:admin_registration_refund", kwargs={"pk": reg.pk}))
         assert response.status_code == 403

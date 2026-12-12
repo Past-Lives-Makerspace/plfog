@@ -423,7 +423,7 @@ def describe_roster_tab_surfaces():
         assert reverse("classes:admin_registration_refund_form", args=[reg.pk]) in content
         assert "refund-modal" in content
 
-    def it_hides_the_refund_action_from_an_instructor_without_the_grant(client, menu_region):
+    def it_shows_the_refund_action_to_the_classs_instructor_without_the_grant(client, menu_region):
         member = _login_instructor(client, "norefund@example.com", "norefund")
         offering = ClassOfferingFactory(instructor=member)
         reg = RegistrationFactory(
@@ -434,11 +434,17 @@ def describe_roster_tab_surfaces():
         )
         content = client.get(reverse("classes:teach_class_registrations", args=[offering.pk])).content.decode()
         menu = menu_region(content, f"reg-row-{reg.pk}")
-        # "Retry Refund" scoped to the row menu — bare-phrase page negatives are
-        # exposed to unrelated content (the changelog-renders-everywhere gotcha).
-        assert ">Retry Refund</button>" not in menu
-        assert ">Refund</button>" not in menu
-        assert 'hx-get="/classes/admin/registrations/' not in content  # no refund-form loads without the grant
+        # Scoped to the row menu: bare-phrase page negatives are exposed to unrelated content.
+        assert ">Refund</button>" in menu  # #1613: they teach it, so they refund it
+
+    def it_keeps_the_roster_closed_to_a_guild_lead_who_does_not_teach_it(client):
+        from classes.factories import CategoryFactory
+        from tests.membership.factories import GuildFactory
+
+        member = _login_plain_member(client, "norefund-lead@example.com")
+        offering = ClassOfferingFactory(category=CategoryFactory(guild=GuildFactory(guild_lead=member)))
+        response = client.get(reverse("classes:teach_class_registrations", args=[offering.pk]))
+        assert response.status_code == 404
 
     def it_serves_the_admin_table_partial_for_the_refund_refresh(admin_user, client):
         client.force_login(admin_user)
