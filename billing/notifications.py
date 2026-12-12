@@ -12,7 +12,6 @@ import logging
 from typing import TYPE_CHECKING
 
 from django.conf import settings
-from django.tasks import task
 from django.urls import reverse
 from django.utils import timezone
 
@@ -262,12 +261,3 @@ def notify_admins_reversal_failed(refund: PaymentRefund, reason: str, payout: Pa
         url=f"{reverse('billing_admin_dashboard')}?tab=reconciliation",
         period=f"refund:{refund.pk}:take-back-failed",
     )
-
-
-@task
-def alert_piece_fee_waiting(sale_id: int) -> None:
-    """Retired by #1586: a piece sale's shares no longer wait on Stripe's fee, so nothing is alerted.
-
-    Kept for one release so an alert the previous release queued still runs, and does nothing; it goes
-    with ``Sale.fee_wait_alerted_at``.
-    """

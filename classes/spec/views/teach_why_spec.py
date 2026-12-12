@@ -583,9 +583,6 @@ def describe_the_removed_application():
         admin.fog_role = Member.FogRole.ADMIN
         admin.save(update_fields=["fog_role"])
         admin.sync_user_permissions()
-        applicant = _active_member_user("old-applicant@example.com")[1]
-        applicant.teaching_applied_at = timezone.now()  # a stamp the retired application left
-        applicant.save(update_fields=["teaching_applied_at"])
         content = client.get(reverse("classes:admin_overview")).content.decode()
         assert "Interested in Teaching" not in content
         assert "teaching-applications" not in content

@@ -280,7 +280,6 @@ SUMMARIES: dict[str, str] = {
 SYNONYMS: dict[str, tuple[str, ...]] = {
     "core.SiteConfiguration.door_code": ("keypad", "lock", "entry code", "front door"),
     "core.SiteConfiguration.registration_mode": ("invite only", "sign up", "open registration"),
-    "core.SiteConfiguration.general_calendar_url": ("ical", "feed", "google calendar"),
     "core.SiteConfiguration.spotlight_crawl_speed": ("ticker", "marquee", "scroll"),
     "classes.ClassSettings.waitlist_claim_window_hours": ("waitlist", "claim", "hold a spot"),
     "membership.GuildOrientationSettings.late_cancel_fee_cents": ("cancellation", "no show", "penalty"),

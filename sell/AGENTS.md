@@ -122,8 +122,8 @@ it. The issue (#1484) is the full design; it ships in seven parts. Words: **Piec
   that once the fee is taken, so `Sale.split()` starts from the artist's price to the cent. Edit shows
   `Piece.artist_price_cents` and moves the shelf price only when that number changes, so a piece listed before
   #1586 keeps its printed label; the $1 minimum is on the artist's price and checked only when it changes.
-- **No fee wait:** a sale is a `billing.payouts.Earning` from the moment it sells. `Sale.fee_wait_alerted_at`
-  and `billing.notifications.alert_piece_fee_waiting` (a no-op) stay one release for the deploy, then go.
+- **No fee wait:** a sale is a `billing.payouts.Earning` from the moment it sells. `Sale.fee_wait_alerted_at` left the
+  model in `sell 0006` (state only); its column is in `core/AGENTS.md`, Owed column drops.
 - **Payouts:** each artist's part is a `billing.Payout` with `sale` set (one row per artist, `payout_sale_payee_once`),
   through the same `run_payouts` as every other share: due 48 hours after payment (never moves). An artist without
   payouts set up is Owed at month end and gets the Set up payouts invite. Any sale's artists get the Payouts tab
