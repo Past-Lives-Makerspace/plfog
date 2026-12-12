@@ -80,14 +80,14 @@
               <div class="dc-srow">
                 {% if upcoming_sessions|length > 1 %}<span class="dc-snum">{{ forloop.counter }}</span>{% endif %}
                 <span class="dc-sdate">{{ session.starts_at|date:"l, F j, Y" }}</span>
-                <span class="dc-stime">{{ session.starts_at|time:"g:i A" }} – {{ session.ends_at|time:"g:i A" }}</span>
+                <span class="dc-stime">{{ session|session_time_range }}</span>
               </div>
             {% endfor %}
           </div>
         {% else %}
           <div class="dc-sec">
             <div class="dc-lbl">Schedule</div>
-            <div class="dc-txt" style="color:var(--text3)">TBA — {{ offering.public_instructor_names }} will be in touch.</div>
+            <div class="dc-txt" style="color:var(--text3)">TBA: {{ offering.public_instructor_names }} will be in touch.</div>
           </div>
         {% endif %}
 
