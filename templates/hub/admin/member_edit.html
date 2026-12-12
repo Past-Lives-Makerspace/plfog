@@ -169,7 +169,7 @@
     <form method="post" action="{{ password_sign_in_url }}" class="pl-person-form pl-password-sign-in">
       {% csrf_token %}
       {% if member.may_sign_in_with_password %}
-        <p class="pl-form-note pl-password-sign-in__status">
+        <p class="hub-text-muted pl-permissions-hint pl-password-sign-in__status">
           <span class="hub-pill hub-pill--ok">On</span>
           {% if member.password_sign_in == member.PasswordSignIn.CHOSEN %}They picked their own password.{% elif member.shared_device %}Uses the password you set.{% else %}They pick their own password the next time they use it.{% endif %}
         </p>
