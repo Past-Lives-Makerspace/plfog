@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from social import schedule
 from social.render.newsletter import MEASURE as NEWSLETTER_PHOTO_PX
-from social.render.slides import ClassSlides
+from social.render.slides import ClassSlides, taught_by
 
 if TYPE_CHECKING:
     from classes.models import ClassOffering, ClassRecord
@@ -158,6 +158,43 @@ def plain_text(description: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+#: How a list item reads in a caption: its own line, after a bullet (no dash: house style).
+BULLET = "\u2022 "
+
+
+def listed_text(description: str) -> str:
+    """The description as plain text that keeps its lists (QC, 2026-12-11): each list item on its own line
+    after a bullet, and the text after a list on a new line. Everything else reads as :func:`plain_text`.
+
+    An editor's ``<ul><li>`` list and a typed markdown one ("- item", "* item") read the same.
+    """
+    text = re.sub(r"<li[^>]*>", f"\n{BULLET}", description, flags=re.I)
+    text = re.sub(r"</(ul|ol)\s*>", "\n", text, flags=re.I)
+    text = re.sub(r"(?m)^\s*[-*]\s+", f"\n{BULLET}", text)
+    lines = [plain_text(line) for line in text.split("\n")]
+    return "\n".join(
+        line if not line.startswith(BULLET.strip()) else BULLET + line.removeprefix(BULLET.strip()).strip()
+        for line in lines
+        if line and line != BULLET.strip()
+    )
+
+
+def prose(text: str) -> str:
+    """``text`` (:func:`listed_text`) without its lists, for the slide's note and the newsletter: a list read
+    aloud as one run-on sentence is the bug QC caught, and the note has no room for one. The line that
+    introduces a list ("You'll learn:") goes with it, so the note never ends on a colon."""
+    kept: list[str] = []
+    for line in text.split("\n"):
+        if line.startswith(BULLET):
+            if kept and kept[-1].endswith(":"):
+                last = sentences(kept.pop())
+                if len(last) > 1:
+                    kept.append(" ".join(last[:-1]))
+            continue
+        kept.append(line)
+    return " ".join(line for line in kept if line)
+
+
 def sentences(text: str) -> list[str]:
     return [s.strip() for s in re.split(r"(?<=[.!?])\s+(?=[A-Z0-9“\"'(])", text) if s.strip()]
 
@@ -166,7 +203,9 @@ _WELCOME = re.compile(r"\bno (prior|previous)?\s*\w*\s*experience\b|\bno experie
 
 
 def note_text(text: str, limit: int = NOTE_LIMIT) -> str:
-    """The class's own words; past ``limit``, whole sentences from the start plus its 'no experience' line."""
+    """The class's own words without their lists (:func:`prose`); past ``limit``, whole sentences from the start
+    plus its 'no experience' line."""
+    text = prose(text)
     if len(text) <= limit:
         return text
     parts = sentences(text)
@@ -183,7 +222,9 @@ def note_text(text: str, limit: int = NOTE_LIMIT) -> str:
 
 
 def person(names: str) -> str:
-    """A name typed all lowercase on the class ("dylan") gets capitals; anything else is left as written."""
+    """A name typed all lowercase on the class ("dylan") gets capitals; anything else is left as written, its
+    spaces closed up ("Jacqueline Sowell " drew "Sowell  · $185", QC 2026-12-11)."""
+    names = " ".join(names.split())
     return names.title() if names == names.lower() else names
 
 
@@ -223,19 +264,27 @@ def price(cents: int) -> str:
 
 def caption(title: str, about: str, when: str, who: str, cost: str) -> str:
     """Title, the class's full description, when, who and price, then how to book; cut at a sentence to fit."""
-    facts = f"{when}\nClass with {who}" + (f" · {cost}" if cost else "")
+    facts = f"{when}\n{taught_by(who)}" + (f" · {cost}" if cost else "")
     tail = f"{facts}\n\n{BOOK_LINE}"
     if not about:
         return f"{title}\n\n{tail}"
-    room = CAPTION_LIMIT - len(title) - len(tail) - 4
-    if len(about) > room:
-        kept = ""
-        for sentence in sentences(about):
-            if len(f"{kept} {sentence}".strip()) > room:
-                break
-            kept = f"{kept} {sentence}".strip()
-        about = kept
+    about = _cut(about, CAPTION_LIMIT - len(title) - len(tail) - 4)
     return f"{title}\n\n{about}\n\n{tail}"
+
+
+def _cut(about: str, room: int) -> str:
+    """``about`` whole when it fits ``room``, else whole sentences line by line up to the first that doesn't,
+    so a list keeps its line breaks as far as the cut."""
+    kept: list[str] = []
+    for line in about.split("\n"):
+        fitted = ""
+        for sentence in sentences(line):
+            candidate = f"{fitted} {sentence}".strip()
+            if len("\n".join([*kept, candidate])) > room:
+                return "\n".join([*kept, fitted] if fitted else kept)
+            fitted = candidate
+        kept.append(fitted)
+    return "\n".join(kept)
 
 
 # -- From class records -----------------------------------------------------------------------------
@@ -386,7 +435,7 @@ def _build(record: ClassRecord, rows: list[RunRow], post_on: datetime.date | Non
         square=square,
         who=person(lead.public_instructor_names).replace(" and ", " & "),
         cost=price(lead.price_cents),
-        about=plain_text(lead.description),
+        about=listed_text(lead.description),
         open_seats=open_seats,
         registration_closes_at=None if any(c is None for c in closes) else max(closes),  # type: ignore[type-var]
         lead=lead,

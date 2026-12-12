@@ -14,7 +14,17 @@ from django.utils import timezone
 from classes.factories import ClassOfferingFactory, ClassSessionFactory
 from classes.models import ClassOffering
 from social import class_posts
-from social.class_posts import Run, caption, note_dates, note_text, plain_text, time_range, when_line
+from social.class_posts import (
+    Run,
+    caption,
+    listed_text,
+    note_dates,
+    note_text,
+    person,
+    plain_text,
+    time_range,
+    when_line,
+)
 from social.models import Submission
 
 D = datetime.date
@@ -60,7 +70,7 @@ def describe_wording():
     def it_puts_the_full_description_in_the_caption():
         text = caption("Make a Cup!", "Hand-build a cup.", "Wed Dec 16 · 6 to 7:30 PM", "Erin", "$60")
         assert text == (
-            "Make a Cup!\n\nHand-build a cup.\n\nWed Dec 16 · 6 to 7:30 PM\nClass with Erin · $60\n\n"
+            "Make a Cup!\n\nHand-build a cup.\n\nWed Dec 16 · 6 to 7:30 PM\nTaught by Erin · $60\n\n"
             "Sign up at the link in bio. Class sizes are small."
         )
 
@@ -118,7 +128,7 @@ def describe_filing():
         assert post.suggested_day is not None and post.suggested_day >= timezone.localdate()
         assert post.boost_budget_cents and post.boost_starts_on == post.suggested_day
         assert [a.original_name for a in post.assets.order_by("position")] == ["make-a-cup.png", "make-a-cup-2.png"]
-        assert len(bucket.sizes) == 2 and "Class with" in post.caption and "$60" in post.caption
+        assert len(bucket.sizes) == 2 and "Taught by" in post.caption and "$60" in post.caption
         ClassOffering.objects.filter(pk=offering.pk).update(price_cents=6500)
         assert class_posts.file_class_post(offering.class_record_id, day.year, day.month) == "updated"
         post.refresh_from_db()
@@ -290,7 +300,7 @@ def describe_wording_of_other_shapes():
 
     def it_leaves_the_description_out_of_the_caption_when_there_is_none():
         assert caption("Make a Cup!", "", "Wed Dec 16", "Erin", "") == (
-            "Make a Cup!\n\nWed Dec 16\nClass with Erin\n\nSign up at the link in bio. Class sizes are small."
+            "Make a Cup!\n\nWed Dec 16\nTaught by Erin\n\nSign up at the link in bio. Class sizes are small."
         )
 
     def it_cuts_a_long_description_at_a_sentence_to_fit_instagram():
@@ -750,3 +760,57 @@ def describe_house_style():
     def it_writes_a_time_range_with_to():
         day = D(2030, 1, 16)
         assert time_range(_at(day, 10), _at(day, 12)) == "10 AM to 12 PM"
+
+
+LISTED = (
+    "<p>Learn to stitch. No prior experience required.</p><p>You’ll learn:</p>"
+    "<ul><li>A set of foundational stitches</li><li>Starting and ending your stitches</li></ul>"
+    "<p><strong>What's Included:</strong></p><ul><li>3-hour instructed session</li><li>Project samples</li></ul>"
+    "<p>Wear cotton.</p>"
+)
+
+
+def describe_lists_in_a_description():
+    """QC, 2026-12-11: a class's bullet lists ran together into one sentence ("You'll learn: A set of
+    foundational stitches Starting and ending your stitches Shortcuts ..."), in captions and on the back."""
+
+    def it_keeps_each_list_item_on_its_own_line():
+        assert listed_text(LISTED) == (
+            "Learn to stitch. No prior experience required. You’ll learn:\n"
+            "• A set of foundational stitches\n• Starting and ending your stitches\n"
+            "What's Included:\n• 3-hour instructed session\n• Project samples\nWear cotton."
+        )
+
+    def it_reads_a_markdown_list_the_same_way():
+        assert listed_text("Bring:\n- an apron\n* old shoes") == "Bring:\n• an apron\n• old shoes"
+
+    def it_puts_the_lists_in_the_caption_line_by_line():
+        text = caption("Stitch", listed_text(LISTED), "Sat Dec 19 · 10 AM to 1 PM", "Lu", "$85")
+        assert "You’ll learn:\n• A set of foundational stitches\n• Starting and ending" in text
+
+    def it_leaves_the_lists_and_their_lead_ins_off_the_note():
+        assert note_text(listed_text(LISTED)) == "Learn to stitch. No prior experience required. Wear cotton."
+
+    def it_cuts_a_long_caption_between_lines_and_keeps_the_breaks():
+        about = listed_text(LISTED)
+        text = caption("Stitch", about, "Sat", "Lu", "$85")
+        assert about in text
+        cut = class_posts.caption("Stitch", about + "\n" + "Long words here. " * 200, "Sat", "Lu", "$85")
+        assert len(cut) <= class_posts.CAPTION_LIMIT
+        assert "\n• Project samples\n" in cut
+
+
+def describe_instructor_names():
+    """QC, 2026-12-11: "Jacqueline Sowell  · $185", a name saved with a trailing space."""
+
+    def it_trims_and_closes_up_the_spaces_in_a_name():
+        assert person(" Jacqueline  Sowell ") == "Jacqueline Sowell"
+
+    def it_still_capitalises_a_name_typed_in_lowercase():
+        assert person("dylan ") == "Dylan"
+
+    def it_cuts_inside_a_line_when_only_part_of_it_fits():
+        assert class_posts._cut("Short.\nOne. Two. " + "Three is long. " * 40, 20) == "Short.\nOne. Two."
+
+    def it_drops_a_line_whose_first_sentence_alone_does_not_fit():
+        assert class_posts._cut("Short.\n" + "x" * 50 + ".", 20) == "Short."

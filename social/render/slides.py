@@ -61,6 +61,13 @@ def book_lines() -> tuple[str, str]:
 
 
 FACTS_TOP, FACTS_SIZE, FACTS_LEADING, FACTS_TRACK = 1103, 26, 1.55, 0.12
+#: The facts never run past three lines, and their ink stays this clear of the gold swipe arrow, whose top
+#: edge is at ``ARROW_TOP`` on front-plate.png (QC, 2026-12-11: #19's "($250)" sat on the arrow).
+FACTS_MAX_LINES, ARROW_TOP, ARROW_CLEARANCE = 3, 1244, 24
+
+
+class SlideDoesNotFit(ValueError):
+    """The front's facts can't be set in three lines clear of the arrow; the slide is refused, never drawn over."""
 
 
 @dataclass(frozen=True)
@@ -86,8 +93,13 @@ def _font(name: str, size: float, weight: int) -> ImageFont.FreeTypeFont:
     return font
 
 
+#: Baskervville SC with 0-9 mapped to its lining figures (fonts/README.md): upstream draws "101" as short
+#: old-style "ıoı", and Pillow without raqm can't turn on the font's own ``lnum`` (QC, 2026-12-11).
+TITLE_FONT = "BaskervvilleSC-Lining-Variable.ttf"
+
+
 def _title_font(size: float) -> ImageFont.FreeTypeFont:
-    return _font("BaskervvilleSC-Variable.ttf", size, 600)
+    return _font(TITLE_FONT, size, 600)
 
 
 def _text_font(size: float) -> ImageFont.FreeTypeFont:
@@ -248,24 +260,43 @@ def front(slides: ClassSlides) -> Image.Image:
     crest = _asset("front-crest.png")
     canvas.alpha_composite(crest, (W // 2 - crest.width // 2, round(title_top / SS) - CREST_GAP - crest.height + 4))
 
-    facts = [
-        line
-        for line in (
-            slides.when,
-            taught_by(slides.who) if slides.who else "",
-            f"({slides.price})" if slides.price else "",
-        )
-        if line
-    ]
     font, leading, track = _text_font(FACTS_SIZE), FACTS_SIZE * FACTS_LEADING * SS, FACTS_TRACK * FACTS_SIZE * SS
     mask = Image.new("L", (W * SS, H * SS), 0)
     y: float = FACTS_TOP * SS
-    for fact in facts:
-        for line in _balanced(fact, font, track, MEASURE * SS):
-            _draw_line(mask, line, font, W * SS / 2, y, leading, track)
-            y += leading
+    for line in _fact_lines(slides):
+        _draw_line(mask, line, font, W * SS / 2, y, leading, track)
+        y += leading
+    box = mask.getbbox()
+    if box is not None and box[3] / SS > ARROW_TOP - ARROW_CLEARANCE:
+        raise SlideDoesNotFit(f"The facts under the photo reach the arrow: {slides.when!r}.")
     _press(canvas, mask, _ink(mask), depth=(0.5, 0.6, 0.5, 0.7))
     return canvas.convert("RGB")
+
+
+def _fact_lines(slides: ClassSlides) -> list[str]:
+    """The facts under the photo as set lines: the dates line, who teaches, the price, in at most three lines.
+
+    A dates line too long for one line first drops its opening "2-day class" part (the back says it), so
+    "2-day class · Jan 9 to 10 or 23 to 24 · 9 AM to 12 PM" sets as "Jan 9 to 10 or 23 to 24 · 9 AM to 12 PM".
+
+    Raises:
+        SlideDoesNotFit: Still more than three lines.
+    """
+    font, track = _text_font(FACTS_SIZE), FACTS_TRACK * FACTS_SIZE * SS
+    rest = [
+        line
+        for line in (taught_by(slides.who) if slides.who else "", f"({slides.price})" if slides.price else "")
+        if line
+    ]
+    whens = [slides.when] if slides.when else []
+    parts = slides.when.split(" · ")
+    if len(parts) > 2:
+        whens.append(" · ".join(parts[1:]))
+    for when in whens or [""]:
+        lines = [line for fact in [when, *rest] if fact for line in _balanced(fact, font, track, MEASURE * SS)]
+        if len(lines) <= FACTS_MAX_LINES:
+            return lines
+    raise SlideDoesNotFit(f"The facts under the photo run past {FACTS_MAX_LINES} lines: {slides.when!r}.")
 
 
 # -- Back --------------------------------------------------------------------------------------------
@@ -297,11 +328,11 @@ def _note_blocks(slides: ClassSlides, about_size: int) -> list[_Block]:
         )
     ]
     about_font = _text_font(about_size)
-    blocks.append(
-        _Block(
-            _lines(slides.about, about_font, 0, inner), about_font, about_size * 1.5 * SS, gap_before=(26 + 1 + 28) * SS
-        )
-    )
+    about = _lines(slides.about, about_font, 0, inner)
+    if len(about) > 1 and len(about[-1].split()) == 1:
+        # One word alone on the last line (QC, 2026-12-11: "picked / up."): even the lines out instead.
+        about = _balanced(slides.about, about_font, 0, inner)
+    blocks.append(_Block(about, about_font, about_size * 1.5 * SS, gap_before=(26 + 1 + 28) * SS))
     if slides.date_label:
         label_font = _text_font(17)
         blocks.append(

@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from PIL import Image, ImageDraw, ImageFont
 
 from social.render import catalog
-from social.render.slides import INK, SS, H, W, _asset, _draw_line, _font, _lines
+from social.render.slides import INK, SS, TITLE_FONT, H, W, _asset, _draw_line, _font, _lines
 
 #: The email's column, css px; everything is drawn at twice this.
 COLUMN = 480
@@ -66,7 +66,7 @@ class Piece:
 def _px_font(kind: str, px: float) -> ImageFont.FreeTypeFont:
     """A font ``px`` pixels high on the 2x canvas (the slide helpers size for their own SS scale)."""
     name, weight = {
-        "title": ("BaskervvilleSC-Variable.ttf", 600),
+        "title": (TITLE_FONT, 600),
         "text": ("LibreCaslonText-Variable.ttf", 400),
         "italic": ("LibreCaslonText-Italic-Variable.ttf", 400),
     }[kind]
