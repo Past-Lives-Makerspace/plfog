@@ -1,0 +1,10 @@
+# main's ruleset requires a code owner's approval, and PastLivesReviewBot owns everything, so the
+# approval that unblocks a merge is the bot's, run on the author's own Claude account
+# (.github/workflows/bot-review.yml, "Who pays"). A collaborator's approval alone does not merge.
+*                           @PastLivesReviewBot
+
+# migration-merge.yml opens its pull request as the bot, which cannot approve its own, so Felix
+# may approve the merge migration and its internal fragment. Later lines win, so these add him
+# to these paths only.
+**/migrations/*_merge_*.py  @PastLivesReviewBot @HexagonStorms
+changelog.d/                @PastLivesReviewBot @HexagonStorms

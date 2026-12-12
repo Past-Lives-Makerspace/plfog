@@ -9,7 +9,7 @@ name: Bot review
 # The trigger is pull_request_target rather than pull_request so that PRs from
 # forks — anyone on the internet, this repo is public — get reviewed too. A
 # fork's pull_request run gets no secrets and a read-only token, and this job
-# needs both the Claude credential and BOT_PAT.
+# needs both the author's Claude credential and BOT_PAT.
 #
 # pull_request_target is the dangerous trigger: a job holding secrets, running
 # against a pull request an attacker controls. Four rules keep it safe, and
@@ -37,6 +37,15 @@ name: Bot review
 # blocker in its own right. Beyond that, the mitigation is structural — an
 # approval is not a merge, main's ruleset also requires the lint, e2e and
 # fragment checks to pass, and a human still clicks the button.
+#
+# Who pays. Each review runs on the Claude account of the person the pull request
+# belongs to, never on one shared account: their token is the repository secret
+# CLAUDE_TOKEN_<LOGIN> (upper case, anything not a letter or digit becomes `_`,
+# so morlock-ge is CLAUDE_TOKEN_MORLOCK_GE). A pull request a bot opened, such as
+# Dependabot's, is billed to whoever adds the `bot-review` label. With no secret
+# for that person nothing is reviewed or approved, and the post step says how to
+# add one. .github/CODEOWNERS makes the bot's approval the one main accepts, so
+# there is no way round paying for your own review.
 
 on:
   pull_request_target:
@@ -97,12 +106,39 @@ jobs:
             echo "Diff truncated."
           fi
 
+      # The login arrives through env, never spliced into the script. See "Who pays"
+      # in the header.
+      - name: Pick whose Claude account pays for the review
+        id: payer
+        env:
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+          AUTHOR_TYPE: ${{ github.event.pull_request.user.type }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          set -euo pipefail
+          login="$AUTHOR"
+          if [ "$AUTHOR_TYPE" = "Bot" ]; then login="$ACTOR"; fi
+          secret="CLAUDE_TOKEN_$(printf '%s' "$login" | tr '[:lower:]' '[:upper:]' | tr -c 'A-Z0-9' '_')"
+          echo "login=$login" >> "$GITHUB_OUTPUT"
+          echo "secret=$secret" >> "$GITHUB_OUTPUT"
+          echo "This review is billed to @$login through the $secret secret."
+
+      - name: Check the payer has a Claude token on file
+        id: token
+        env:
+          TOKEN: ${{ secrets[steps.payer.outputs.secret] }}
+        run: |
+          if [ -n "$TOKEN" ]; then present=true; else present=false; fi
+          echo "present=$present" >> "$GITHUB_OUTPUT"
+          echo "Token on file: $present"
+
       - name: Review the diff
         id: review
+        if: steps.token.outputs.present == 'true'
         continue-on-error: true
         uses: anthropics/claude-code-action@v1
         with:
-          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          claude_code_oauth_token: ${{ secrets[steps.payer.outputs.secret] }}
           # Read-only, and deliberately not BOT_PAT. Claude posts nothing.
           github_token: ${{ github.token }}
           prompt: |
@@ -148,4 +184,6 @@ jobs:
           GITHUB_REPOSITORY: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           VERDICT_FILE: verdict.json
+          PAYER: ${{ steps.payer.outputs.login }}
+          MISSING_TOKEN_SECRET: ${{ steps.token.outputs.present == 'false' && steps.payer.outputs.secret || '' }}
         run: python .github/scripts/bot_review_post.py
