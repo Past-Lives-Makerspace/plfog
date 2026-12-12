@@ -109,6 +109,10 @@ The issue (#1457) is the full design; it ships in parts.
   it claims it (`class_posts.full_post_ids`); a card says "Not posting: the class is full" (`PostCard.not_posting`).
 - **Redraws after publishing.** A failed, missed or let-go post queues `tasks.redraw_post`; the daily
   `refresh_class_posts` job refreshes every class with a date ahead and rolls the 14-day posts forward.
+- **A class save redraws that class only** (#1647). The `tasks.refresh_class_posts` task files its posts, then
+  queues `tasks.redraw_class_months` (every month with a public class ahead, every open catalog, each once)
+  through `core.tasks.enqueue_unless_waiting`, so a day of saves queues one month redraw while one waits,
+  not one per save: per save month redraws held the one task worker for hours on 2026-12-11.
 - **The one-off refile:** `refile_class_posts` (dry run unless `--apply`; `social.refile`) keys every
   filed post, links the Dec 5 imports, takes down Inbox posts the cadence replaced, then refreshes.
 

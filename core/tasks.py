@@ -148,6 +148,23 @@ def enqueue_at_on_commit(task: Task[..., Any], run_after: datetime, *args: Any, 
     enqueue_on_commit(task.using(run_after=run_after), *args, **kwargs)
 
 
+def enqueue_unless_waiting(task: Task[..., Any]) -> bool:
+    """Enqueue ``task`` (one that takes no arguments) now, unless a run of it already waits; True when queued.
+
+    For work that covers everything at once, such as redrawing every month's catalog (#1647): a run still
+    waiting will see every change made before it starts, so a second request adds nothing. A run already
+    started does not count, because it may have read the rows before this change. The check and the enqueue
+    are not one statement, so two callers at the same moment can queue it twice; the task is safe to run twice.
+    Under pytest nothing waits (the immediate backend runs a task at enqueue), so this always enqueues.
+    """
+    from django_tasks_db.models import DBTaskResult
+
+    if DBTaskResult.objects.filter(status=TaskResultStatus.READY, task_path=task.module_path).exists():
+        return False
+    task.enqueue()
+    return True
+
+
 def _enqueue(task: Task[..., Any], args: list[Any], kwargs: dict[str, Any]) -> None:
     """Enqueue now; a failure is logged and alerts the Webmasters instead of raising."""
     try:
@@ -206,19 +223,23 @@ def error_message_lines(error: TaskError) -> list[str]:
 #: How long a ready task may wait past its due time, or a task run, before the queue counts as stuck.
 STUCK_AFTER = timedelta(hours=1)
 
+#: How long a ready task may wait past its due time before ``check_task_queue`` alerts (#1647). A task
+#: normally starts within seconds; one waiting this long sits behind a slow task or has no worker.
+LATE_AFTER = timedelta(minutes=10)
 
-def stuck_task_counts(now: datetime) -> tuple[int, int]:
-    """How many ready tasks have waited over :data:`STUCK_AFTER` since they were due, and how many have run that long.
 
-    The one rule ``check_task_queue`` fails on and Home's Admin tab (#1360) shows, so the two
-    never disagree. A task is due when enqueued, or at ``run_after`` for a delayed one; the
+def stuck_task_counts(now: datetime, *, waited_over: timedelta = STUCK_AFTER) -> tuple[int, int]:
+    """How many ready tasks have waited over ``waited_over`` since they were due, and how many have run over :data:`STUCK_AFTER`.
+
+    Home's Admin tab (#1360) shows the counts at the defaults; ``check_task_queue`` fails on the
+    same rule with ``waited_over`` at :data:`LATE_AFTER`, so a late task alerts before the tab
+    calls the queue stuck. A task is due when enqueued, or at ``run_after`` for a delayed one; the
     package stores "no delay" as a far future ``run_after``, which must not count.
     """
     from django.db.models import Case, F, When
     from django.db.models.functions import Greatest
     from django_tasks_db.models import DBTaskResult, get_date_max
 
-    cutoff = now - STUCK_AFTER
     waiting = (
         DBTaskResult.objects.ready()
         .annotate(
@@ -227,10 +248,10 @@ def stuck_task_counts(now: datetime) -> tuple[int, int]:
                 default=Greatest("enqueued_at", "run_after"),
             )
         )
-        .filter(due_at__lt=cutoff)
+        .filter(due_at__lt=now - waited_over)
         .count()
     )
-    running = DBTaskResult.objects.running().filter(started_at__lt=cutoff).count()
+    running = DBTaskResult.objects.running().filter(started_at__lt=now - STUCK_AFTER).count()
     return waiting, running
 
 
