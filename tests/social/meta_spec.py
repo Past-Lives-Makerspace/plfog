@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime
 import logging
 from urllib.parse import parse_qs
 
@@ -115,6 +116,44 @@ def describe_publishing():
         assert meta.recent_media(limit=5) == [{"id": "m1"}]
         params = route.calls.last.request.url.params
         assert (params["fields"], params["limit"]) == ("id,caption,permalink", "5")
+
+
+def describe_media_since():
+    SINCE = datetime.datetime(2026, 12, 8, 19, 0, tzinfo=datetime.UTC)
+
+    def _item(media_id: str, stamp: str) -> dict[str, str]:
+        return {"id": media_id, "caption": "Hand Embroidery 101", "permalink": "p", "timestamp": stamp}
+
+    def it_pages_back_until_a_post_older_than_since(graph, on):
+        first = {
+            "data": [_item("m3", "2026-12-09T20:00:00+0000"), _item("m2", "2026-12-08T20:00:02+0000")],
+            "paging": {"cursors": {"after": "AFTER1"}, "next": "https://graph.facebook.com/next"},
+        }
+        second = {"data": [_item("m1", "2026-12-08T19:00:00+0000"), _item("m0", "2026-12-08T18:59:59+0000")]}
+        route = graph.get(f"{GRAPH}/{IG}/media").mock(
+            side_effect=[httpx.Response(200, json=first), httpx.Response(200, json=second)]
+        )
+
+        found = meta.media_since(SINCE)
+
+        assert [item["id"] for item in found] == ["m3", "m2", "m1"]
+        assert route.calls[0].request.url.params["fields"] == "id,caption,permalink,timestamp"
+        assert route.calls[1].request.url.params["after"] == "AFTER1"
+
+    def it_stops_at_the_last_page(graph, on):
+        graph.get(f"{GRAPH}/{IG}/media").respond(
+            json={"data": [_item("m2", "2026-12-08T20:00:02+0000")], "paging": {"cursors": {"after": "A"}}}
+        )
+        assert [item["id"] for item in meta.media_since(SINCE)] == ["m2"]
+
+    def it_returns_nothing_for_an_account_with_no_posts(graph, on):
+        graph.get(f"{GRAPH}/{IG}/media").respond(json={"data": []})
+        assert meta.media_since(SINCE) == []
+
+    def it_reads_metas_timestamp():
+        assert meta.posted_at({"timestamp": "2026-12-08T20:00:02+0000"}) == datetime.datetime(
+            2026, 12, 8, 20, 0, 2, tzinfo=datetime.UTC
+        )
 
 
 def describe_errors():

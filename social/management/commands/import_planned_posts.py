@@ -104,9 +104,9 @@ class Command(BaseCommand):
             self.stdout.write(f"  skip (already on the calendar): {caption.splitlines()[0]}")
             return
         ideal = self._plan(post)
-        # A post whose rule day has passed goes up today, with the same budget squeezed into the days left.
-        # One post a day where a free day is near; a shared day only when none is.
-        day = Submission.best_day(max(ideal.post_on, timezone.localdate()))
+        # A post whose rule day has passed goes up on the first day still ahead, with the same budget squeezed
+        # into the days left. One post a day where a free day is near; a shared day only when none is.
+        day = Submission.best_day(max(ideal.post_on, self._first_open_day()))
         plan = schedule.replan(day, ideal)
         paths = [Path(p) for p in post["files"]]
         specs = [FileSpec(p.name, mimetypes.guess_type(p.name)[0] or "image/png", p.stat().st_size) for p in paths]
@@ -130,6 +130,14 @@ class Command(BaseCommand):
             f" (${plan.cents_per_day / 100:.2f}/day)  "
             f"{caption.splitlines()[0]}"
         )
+
+    @staticmethod
+    def _first_open_day() -> datetime.date:
+        """Today while its posting time is still ahead, else tomorrow. A post filed onto today after its slot
+        has gone is marked missed by the publishing job at once (#39, imported at 11:02 PM onto that day)."""
+        today = timezone.localdate()
+        slot = timezone.make_aware(datetime.datetime.combine(today, schedule.best_post_time(today)))
+        return today if timezone.now() < slot else today + datetime.timedelta(days=1)
 
     @staticmethod
     def _remember_rule(submission: Submission, post: dict[str, Any]) -> None:

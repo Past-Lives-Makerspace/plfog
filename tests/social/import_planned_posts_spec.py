@@ -6,6 +6,10 @@ rule's own plan, whatever day they run.
 
 from __future__ import annotations
 
+from django.utils import timezone
+
+from unittest.mock import patch
+
 import datetime
 import json
 from pathlib import Path
@@ -81,6 +85,22 @@ def describe_import_planned_posts():
         days = sorted(Submission.objects.values_list("scheduled_for", flat=True))
         assert days == [D(2030, 1, 6), D(2030, 1, 7), D(2030, 1, 8)]
         assert Submission.objects.get(caption="Cup two").boost_starts_on == D(2030, 1, 7)
+
+    def it_starts_tomorrow_when_todays_posting_time_has_passed(tmp_path, bucket, poster):
+        # #39 was imported at 11:02 PM on Dec 8 onto Dec 8, whose noon slot had gone: the publishing job marked
+        # it missed at once, although the team had already posted it by hand that noon.
+        today = D(2030, 1, 8)
+        evening = timezone.make_aware(datetime.datetime.combine(today, datetime.time(23, 2)))
+        with patch("django.utils.timezone.now", return_value=evening):
+            _run(tmp_path, {"kind": "single", "first_starts_on": "2030-01-09", "caption": "Late cup"})
+        assert Submission.objects.get(caption="Late cup").scheduled_for == D(2030, 1, 9)
+
+    def it_still_uses_today_while_its_posting_time_is_ahead(tmp_path, bucket, poster):
+        today = D(2030, 1, 8)
+        morning = timezone.make_aware(datetime.datetime.combine(today, datetime.time(8, 0)))
+        with patch("django.utils.timezone.now", return_value=morning):
+            _run(tmp_path, {"kind": "single", "first_starts_on": "2030-01-09", "caption": "Early cup"})
+        assert Submission.objects.get(caption="Early cup").scheduled_for == today
 
     def it_shares_its_own_day_when_no_day_nearby_is_free(tmp_path, bucket, poster):
         for offset in range(3):

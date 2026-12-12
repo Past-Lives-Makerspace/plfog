@@ -17,6 +17,8 @@ the token or a signed file link. A refusal keeps Meta's own words for the reason
 
 from __future__ import annotations
 
+import datetime
+
 from typing import Any
 
 import httpx
@@ -144,6 +146,35 @@ def publish(container_id: str) -> str:
 def permalink(media_id: str) -> str:
     """The live post's link on instagram.com."""
     return str(_call("GET", media_id, params={"fields": "permalink"})["permalink"])
+
+
+def media_since(since: datetime.datetime) -> list[dict[str, Any]]:
+    """Every post on the account from ``since`` on (id, caption, permalink, timestamp), newest first.
+
+    Pages back through Meta's list until it reaches a post older than ``since``, so a post the team put up by
+    hand is found however busy the account has been since.
+
+    Raises:
+        MetaError: Meta refused or could not be reached.
+    """
+    found: list[dict[str, Any]] = []
+    params = {"fields": "id,caption,permalink,timestamp", "limit": "25"}
+    while True:
+        body = _call("GET", f"{_ig_user_id()}/media", params=params)
+        page = list(body.get("data") or [])
+        for item in page:
+            if posted_at(item) < since:
+                return found
+            found.append(item)
+        after = ((body.get("paging") or {}).get("cursors") or {}).get("after")
+        if not page or not after or not (body.get("paging") or {}).get("next"):
+            return found
+        params = {**params, "after": str(after)}
+
+
+def posted_at(item: dict[str, Any]) -> datetime.datetime:
+    """When a listed post went up, from Meta's ``timestamp`` (``2026-12-08T20:00:02+0000``)."""
+    return datetime.datetime.strptime(str(item["timestamp"]), "%Y-%m-%dT%H:%M:%S%z")
 
 
 def recent_media(limit: int = 10) -> list[dict[str, Any]]:

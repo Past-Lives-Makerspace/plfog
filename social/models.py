@@ -21,7 +21,8 @@ from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import urlsplit
 
 from django.db import models, transaction
-from django.db.models import Exists, OuterRef
+from django.db.models import Exists, F, OuterRef, Value
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from social import instagram_limits, schedule
@@ -35,6 +36,9 @@ if TYPE_CHECKING:
 #: How long a run of the publishing job holds a post it claimed before another run may take it over
 #: (``social.autopost``). Each step it finishes renews the hold.
 PUBLISH_LEASE = datetime.timedelta(minutes=10)
+#: How long before a post's first due time the job looks on Instagram for it already up: the team may post a
+#: little early by hand.
+INSTAGRAM_LOOKBACK = datetime.timedelta(hours=1)
 
 #: The hosts a live Instagram post's link may be on.
 INSTAGRAM_HOSTS = frozenset({"instagram.com", "www.instagram.com"})
@@ -214,6 +218,7 @@ class Submission(models.Model):
         PUBLISHED = "published", "Published by the portal"
         FAILED = "failed", "Failed"
         MISSED = "missed", "Missed"
+        ELSEWHERE = "elsewhere", "Posted outside the portal"
 
     submitted_by = models.ForeignKey(
         "membership.Member",
@@ -342,11 +347,20 @@ class Submission(models.Model):
         blank=True,
         help_text=(
             "The portal's own publishing: blank not tried yet, publishing under way, published by the portal, "
-            "failed (Meta's reason in publish_error) or missed (its time passed over 2 hours before the job saw it)."
+            "failed (Meta's reason in publish_error), missed (its time passed over 2 hours before the job saw it) or "
+            "posted outside the portal (the job found it on Instagram already, put up by hand)."
         ),
     )
     publish_error = models.TextField(
         blank=True, default="", db_default="", help_text="Meta's reason the last publish failed, as Meta gave it."
+    )
+    first_due_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text=(
+            "When the post was first due, set when it was missed or failed and kept when it moves, so the job "
+            "looks on Instagram back to then before publishing it: a missed post may have gone up by hand."
+        ),
     )
     publish_claimed_at = models.DateTimeField(
         null=True,
@@ -626,6 +640,10 @@ class Submission(models.Model):
             if self.publish_status == Submission.PublishStatus.PUBLISHED:
                 # Back on the calendar it would be published a second time; the live post stays up regardless.
                 raise SubmissionStatusError("The portal posted this one to Instagram itself, so it can't be unmarked.")
+            if self.publish_status == Submission.PublishStatus.ELSEWHERE:
+                raise SubmissionStatusError(
+                    "The portal found this one already on Instagram, so it can't be unmarked: it would post twice."
+                )
             self.status = Submission.Status.SCHEDULED
             self.posted_at = None
             self.posted_by = None
@@ -841,6 +859,11 @@ class Submission(models.Model):
         return self.publish_status == Submission.PublishStatus.PUBLISHED
 
     @property
+    def posted_outside_portal(self) -> bool:
+        """True when the job found it on Instagram already, put up by hand rather than through the portal."""
+        return self.publish_status == Submission.PublishStatus.ELSEWHERE
+
+    @property
     def publish_note(self) -> str:
         """What the calendar says about the portal publishing a scheduled post; ``""`` when there is nothing to say."""
         if self.status != Submission.Status.SCHEDULED:
@@ -858,12 +881,57 @@ class Submission(models.Model):
 
     def mark_missed(self) -> bool:
         """Mark a post whose time passed long before the job saw it as missed: it is never published, and
-        the calendar says to post it by hand. Returns False when it was not untried and scheduled any more."""
+        the calendar says to post it by hand. Its first due time is kept, so if it is moved the job looks on
+        Instagram back to then before publishing it. Returns False when it was not untried and scheduled any more."""
         return bool(
             Submission.objects.filter(
                 pk=self.pk, status=Submission.Status.SCHEDULED, publish_status=Submission.PublishStatus.NONE
-            ).update(publish_status=Submission.PublishStatus.MISSED)
+            ).update(
+                publish_status=Submission.PublishStatus.MISSED,
+                first_due_at=Coalesce(F("first_due_at"), Value(self.due_at)),
+            )
         )
+
+    @property
+    def instagram_lookback_from(self) -> datetime.datetime:
+        """From when the job looks on Instagram for this post already up: an hour before it was first due, which
+        is before its own time when it was missed or failed and then moved."""
+        return min(self.first_due_at or self.due_at, self.due_at) - INSTAGRAM_LOOKBACK
+
+    def mark_posted_elsewhere(self, instagram_url: str, media_id: str) -> bool:
+        """Record that the job found this post on Instagram already, put up outside the portal: Posted, with its
+        link, by no member, and never published. Returns False when it was not on the calendar waiting any more."""
+        from core.models import SiteActivity
+
+        url = check_instagram_url(instagram_url) if instagram_url else ""
+        with transaction.atomic():
+            now = timezone.now()
+            done = Submission.objects.filter(
+                pk=self.pk,
+                status=Submission.Status.SCHEDULED,
+                publish_status__in=(Submission.PublishStatus.NONE, Submission.PublishStatus.PUBLISHING),
+            ).update(
+                status=Submission.Status.POSTED,
+                posted_at=now,
+                posted_by=None,
+                instagram_url=url,
+                publish_status=Submission.PublishStatus.ELSEWHERE,
+                publish_error="",
+                publish_claimed_at=None,
+                ig_media_id=media_id,
+            )
+            if not done:
+                return False
+            self.status = Submission.Status.POSTED
+            self.posted_at = now
+            self.posted_by = None
+            self.instagram_url = url
+            self.publish_status = Submission.PublishStatus.ELSEWHERE
+            self.ig_media_id = media_id
+            SiteActivity.log(
+                SiteActivity.Kind.SOCIAL_POSTED, actor=None, target=self, payload={"url": url, "by": "elsewhere"}
+            )
+        return True
 
     def redraw_refusal(self, seen_status: str, seen_publish_status: str) -> str:
         """Lock the row for a redraw of its files and say why the redraw must not write, or ``""`` (#1553).
@@ -933,7 +1001,12 @@ class Submission(models.Model):
         Raises:
             LostPublishClaim: Another run holds it now.
         """
-        self.hold_publishing(timezone.now(), publish_status=Submission.PublishStatus.FAILED, publish_error=reason)
+        self.hold_publishing(
+            timezone.now(),
+            publish_status=Submission.PublishStatus.FAILED,
+            publish_error=reason,
+            first_due_at=self.first_due_at or self.due_at,
+        )
 
     def mark_published_by_portal(self, instagram_url: str, media_id: str) -> None:
         """Record that the portal published it: Posted, with its link, by no member. It joins the Archive.

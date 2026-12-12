@@ -33,7 +33,7 @@ import datetime
 import logging
 import time
 from collections.abc import Callable
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from django.conf import settings
 from django.utils import timezone
@@ -136,6 +136,13 @@ def _hold_back(submission: Submission, now: datetime.datetime, due: datetime.dat
         return "not due yet"
     untried = submission.publish_status == Submission.PublishStatus.NONE
     if untried and now - due > LATE_LIMIT:
+        # "Missed" tells the team to post it by hand, so first make sure nobody already has (#39).
+        try:
+            found = _already_on_instagram(submission)
+        except meta.MetaError as error:
+            return f"couldn't check Instagram, will look again: {error.reason}"
+        if found is not None:
+            return _record_elsewhere(submission, found) or "moved since"
         if not submission.mark_missed():
             return "moved since"
         _queue_redraw(submission)
@@ -191,10 +198,10 @@ def _publish(submission: Submission, clock: _Clock, *, fresh: bool) -> str:
         LostPublishClaim: Another run took the post over.
         uploads.PhotoUnreadable: A photo can't be opened.
     """
-    if fresh and submission.ig_container_id and not submission.ig_media_id:
-        if _old_container_published(submission.ig_container_id):
-            return _recover(submission)
-        submission.hold_publishing(timezone.now(), ig_container_id="", ig_child_ids=[])
+    if fresh:
+        up_already = _up_already(submission)
+        if up_already:
+            return up_already
     if submission.ig_media_id:
         return _finish(submission, submission.ig_media_id)
     if not submission.ig_container_id:
@@ -217,6 +224,28 @@ def _publish(submission: Submission, clock: _Clock, *, fresh: bool) -> str:
     Submission.objects.filter(pk=submission.pk).update(ig_media_id=media_id)
     submission.ig_media_id = media_id
     return _finish(submission, media_id)
+
+
+def _up_already(submission: Submission) -> str:
+    """For a fresh claim, what to say when the post turns out to be on Instagram already, or ``""`` to go on.
+
+    An earlier attempt's container may have gone up (recorded, never published again); otherwise its container
+    is dropped. A post the portal never put up may have been posted by hand (#39): found, it is recorded as
+    posted outside the portal.
+
+    Raises:
+        meta.MetaError: Meta could not be reached; nothing is published until it can be asked.
+    """
+    if submission.ig_container_id and not submission.ig_media_id:
+        if _old_container_published(submission.ig_container_id):
+            return _recover(submission)
+        submission.hold_publishing(timezone.now(), ig_container_id="", ig_child_ids=[])
+    if submission.ig_media_id:
+        return ""
+    found = _already_on_instagram(submission)
+    if found is None:
+        return ""
+    return _record_elsewhere(submission, found) or "another run took it over"
 
 
 def _old_container_published(container_id: str) -> bool:
@@ -261,6 +290,43 @@ def _make_container(submission: Submission, assets: Sequence[Asset], clock: _Clo
         if code != "FINISHED":
             raise meta.MetaError(detail or f"Instagram couldn't use a video ({code}).", transient=False)
     return meta.create_carousel(children, caption)
+
+
+def _headline(caption: str) -> str:
+    """A caption's first line with words on it, compared without case: a class post starts with the class name."""
+    return next((line.strip().casefold() for line in caption.splitlines() if line.strip()), "")
+
+
+def _already_on_instagram(submission: Submission) -> dict[str, Any] | None:
+    """The post on Instagram that is this one put up outside the portal, or ``None``.
+
+    A match starts with the same first line and went up no earlier than an hour before the post was first due
+    (:attr:`Submission.instagram_lookback_from`), so the same class's post for a later month, weeks on, is a
+    different post.
+
+    Raises:
+        meta.MetaError: Meta could not be read; the caller publishes nothing and marks nothing on that.
+    """
+    headline = _headline(submission.caption)
+    if not headline:
+        return None
+    since = submission.instagram_lookback_from
+    return next(
+        (
+            item
+            for item in meta.media_since(since)
+            if meta.posted_at(item) >= since and _headline(str(item.get("caption", ""))) == headline
+        ),
+        None,
+    )
+
+
+def _record_elsewhere(submission: Submission, found: dict[str, Any]) -> str:
+    """Record the post as put up outside the portal, and say so; ``""`` when it left the calendar meanwhile."""
+    link = str(found.get("permalink", ""))
+    if not submission.mark_posted_elsewhere(link, str(found.get("id", ""))):
+        return ""
+    return f"already on Instagram, not posting: {link}"
 
 
 def _recover(submission: Submission) -> str:

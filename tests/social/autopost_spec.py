@@ -55,6 +55,7 @@ class FakeMeta:
         self.on_status: Any = None
         self.on_call: Any = None
         self.refuse_status_of: dict[str, meta.MetaError] = {}
+        self.on_instagram: list[dict[str, Any]] = []
 
     def _check(self, name: str) -> None:
         if self.on_call:
@@ -106,8 +107,17 @@ class FakeMeta:
         self.calls.append(("recent",))
         return self.recent
 
+    def media_since(self, since: datetime.datetime) -> list[dict[str, Any]]:
+        self.calls.append(("since", since))
+        self._check("since")
+        return self.on_instagram
+
     def names(self) -> list[str]:
         return [call[0] for call in self.calls]
+
+    def posting(self) -> list[tuple[Any, ...]]:
+        """The calls that make or publish something, leaving out the look at what is on Instagram already."""
+        return [call for call in self.calls if call[0] != "since"]
 
 
 @pytest.fixture
@@ -116,7 +126,16 @@ def fake(settings, monkeypatch) -> FakeMeta:
     settings.META_SYSTEM_USER_TOKEN = "tok-Sennowhatch-secret"
     settings.META_IG_USER_ID = "17841400000000000"
     stand_in = FakeMeta()
-    for name in ("create_child", "create_carousel", "create_single", "status", "publish", "permalink", "recent_media"):
+    for name in (
+        "create_child",
+        "create_carousel",
+        "create_single",
+        "status",
+        "publish",
+        "permalink",
+        "recent_media",
+        "media_since",
+    ):
         monkeypatch.setattr(meta, name, getattr(stand_in, name))
     monkeypatch.setattr(uploads, "publish_url", lambda asset: f"https://r2.test/{asset.key}?signed")
     return stand_in
@@ -251,10 +270,10 @@ def describe_past_due():
     def it_never_publishes_a_post_over_two_hours_past_its_time(fake):
         post = _post()
         assert _run(_at(DAY, 13, 1)) == [f"post {post.pk}: missed, post by hand"]
-        assert fake.calls == []
+        assert fake.posting() == []
         post = _fresh(post)
         assert post.publish_status == P.MISSED and post.publish_note == "Missed, post by hand"
-        assert _run(_at(DAY, 13, 15)) == [] and fake.calls == []
+        assert _run(_at(DAY, 13, 15)) == [] and fake.posting() == []
 
     def it_still_publishes_one_just_under_two_hours_late(fake):
         post = _post()
@@ -266,7 +285,7 @@ def describe_past_due():
         today = _post(post_at=datetime.time(8, 0))
         _run(_at(DAY, 11))
         assert {_fresh(post).publish_status for post in [*old, today]} == {P.MISSED}
-        assert fake.calls == []
+        assert fake.posting() == []
 
     def it_lets_a_post_already_under_way_finish_however_late(fake):
         post = _post(publish_status=P.PUBLISHING, publish_claimed_at=_at(DAY, 11), ig_container_id="single9")
@@ -807,3 +826,97 @@ def describe_a_class_with_no_public_run():
         post, offering = _class_post(capacity=4)
         ClassOffering.objects.filter(pk=offering.pk).update(is_private=True)
         assert _run(_at(DAY, 11)) == [f"post {post.pk}: class has no public dates, not posting"]
+
+
+def _on_instagram(at: datetime.datetime, caption: str = CAPTION, media_id: str = "hand1") -> dict[str, Any]:
+    """One post as Meta lists it, up at ``at``."""
+    stamp = at.astimezone(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%S+0000")
+    return {"id": media_id, "caption": caption, "permalink": LINK, "timestamp": stamp}
+
+
+def describe_a_post_already_on_instagram():
+    """#39 (Hand Embroidery 101) went up by hand at noon on Dec 8, was filed on the calendar that night, was
+    marked "missed, post by hand", was moved to Dec 13, and would have gone up a second time. The portal now
+    looks at Instagram before it calls a post missed and before it publishes one."""
+
+    def it_records_it_as_posted_outside_the_portal_instead_of_missed(fake):
+        post = _post()
+        fake.on_instagram = [_on_instagram(_at(DAY, 11, 0), caption=f"{CAPTION}\n\nDec 12 or 19")]
+        assert _run(_at(DAY, 14)) == [f"post {post.pk}: already on Instagram, not posting: {LINK}"]
+        assert fake.posting() == []
+        post = _fresh(post)
+        assert (post.status, post.publish_status, post.ig_media_id, post.instagram_url, post.posted_by) == (
+            S.POSTED,
+            P.ELSEWHERE,
+            "hand1",
+            LINK,
+            None,
+        )
+        assert not post.published_by_portal
+
+    def it_still_marks_it_missed_when_nothing_like_it_is_up(fake):
+        post = _post()
+        fake.on_instagram = [
+            _on_instagram(_at(DAY, 11), caption="Some other class\n\nGlowmarrow kiln night"),
+            _on_instagram(_at(DAY, 9, 59), media_id="early"),  # over an hour before its time: another post
+        ]
+        assert _run(_at(DAY, 14)) == [f"post {post.pk}: missed, post by hand"]
+        assert _fresh(post).publish_status == P.MISSED
+
+    @pytest.mark.parametrize("transient", [True, False])
+    def it_leaves_it_unmarked_when_instagram_cannot_be_read(fake, transient):
+        post = _post()
+        fake.refuse["since"] = meta.MetaError("Please retry your request later.", transient=transient)
+        assert _run(_at(DAY, 14)) == [
+            f"post {post.pk}: couldn't check Instagram, will look again: Please retry your request later."
+        ]
+        assert _fresh(post).publish_status == P.NONE
+
+    def it_does_not_publish_one_already_put_up_by_hand(fake):
+        post = _post()
+        fake.on_instagram = [_on_instagram(_at(DAY, 10, 30))]
+        assert _run(_at(DAY, 11, 5)) == [f"post {post.pk}: already on Instagram, not posting: {LINK}"]
+        assert "single" not in fake.names() and "publish" not in fake.names()
+        assert _fresh(post).publish_status == P.ELSEWHERE
+
+    def it_publishes_nothing_while_instagram_cannot_be_read(fake):
+        post = _post()
+        fake.refuse["since"] = meta.MetaError("Please retry your request later.", transient=True)
+        assert _run(_at(DAY, 11, 5)) == [f"post {post.pk}: will retry: Please retry your request later."]
+        assert "single" not in fake.names() and "publish" not in fake.names()
+        assert _fresh(post).status == S.SCHEDULED
+
+    def it_looks_back_to_when_a_missed_post_was_first_due_after_it_moves(fake):
+        post = _post()
+        assert _run(_at(DAY, 14)) == [f"post {post.pk}: missed, post by hand"]
+        assert _fresh(post).first_due_at == _at(DAY, 11)
+        fake.on_instagram = [_on_instagram(_at(DAY, 18))]  # the team posted it by hand that evening
+        later = DAY + datetime.timedelta(days=3)
+        with patch("django.utils.timezone.now", return_value=_at(DAY, 19)):
+            _fresh(post).reschedule(later)
+        moved = _fresh(post)
+        assert moved.first_due_at == _at(DAY, 11)
+        _run(timezone.make_aware(datetime.datetime.combine(later, moved.post_time)))
+        assert "single" not in fake.names() and "publish" not in fake.names()
+        assert fake.calls[-1] == ("since", _at(DAY, 10))
+        assert _fresh(post).publish_status == P.ELSEWHERE
+
+    def it_remembers_when_a_failed_post_was_first_due(fake):
+        post = _post(publish_status=P.PUBLISHING, publish_claimed_at=_at(DAY, 11))
+        post.mark_publish_failed("Please retry your request later.")
+        assert _fresh(post).first_due_at == _at(DAY, 11)
+
+    def it_can_not_be_unmarked_back_onto_the_calendar(fake):
+        post = _post()
+        fake.on_instagram = [_on_instagram(_at(DAY, 11))]
+        _run(_at(DAY, 14))
+        with pytest.raises(SubmissionStatusError, match="already on Instagram"):
+            _fresh(post).unmark_posted()
+
+    def it_still_publishes_a_repeat_post_for_the_same_class_weeks_later(fake):
+        later = DAY + datetime.timedelta(days=14)
+        post = _post(scheduled_for=later)
+        fake.on_instagram = [_on_instagram(_at(DAY, 11))]
+        _run(_at(later, 11, 5))
+        assert fake.calls[0] == ("since", _at(later, 10))
+        assert _fresh(post).publish_status == P.PUBLISHED

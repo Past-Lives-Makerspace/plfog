@@ -853,6 +853,14 @@ def describe_auto_posting():
         page = signed_in(_manager()).get(reverse("social:post", kwargs={"pk": post.pk})).content.decode()
         assert "data-social-by-portal" in page and "by the portal" in page
 
+    def it_shows_a_post_found_on_instagram_as_posted_outside_the_portal(r2):
+        post = _posted(publish_status=Submission.PublishStatus.ELSEWHERE, posted_by=None)
+        content = signed_in(_viewer()).get(ARCHIVE).content.decode()
+        assert "by <strong>someone outside the portal</strong>" in content and "a former member" not in content
+        page = signed_in(_manager()).get(reverse("social:post", kwargs={"pk": post.pk})).content.decode()
+        assert "data-social-elsewhere" in page and "Posted outside the portal" in page
+        assert "a former member" not in page
+
 
 def describe_remove():
     """Taking a post off the calendar, or out of the Inbox, is one visible button and a confirm (#1551, AC6)."""
