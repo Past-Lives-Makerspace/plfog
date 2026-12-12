@@ -49,6 +49,8 @@ def book_lines() -> tuple[str, str]:
     (QC, 2026-12-11). That host sends its root to the catalog, so the bare host is the whole address.
     """
     return (f"Book at {urlsplit(settings.BOOK_BASE_URL).netloc}", "Class sizes are small. Link in bio.")
+
+
 FACTS_TOP, FACTS_SIZE, FACTS_LEADING, FACTS_TRACK = 1103, 26, 1.55, 0.12
 
 
