@@ -223,6 +223,7 @@ class Command(BaseCommand):
                 charge.retry_count += 1
                 if charge.retry_count >= settings.max_retry_attempts:
                     charge.next_retry_at = None
+                    charge.gave_up_at = timezone.now()
                     charge.save()
                     tab.lock(f"Payment failed after {charge.retry_count} attempts")
                     notify_admin_charge_failed(charge)

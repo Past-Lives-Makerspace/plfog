@@ -1244,6 +1244,14 @@ class TabCharge(models.Model):
         blank=True,
         help_text="When to attempt the next retry.",
     )
+    gave_up_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text=(
+            "When the retries ran out and the tab was locked (#1490 part 7). Any credit the charge took counts "
+            "as spent from then in Reconciliation's Gift Credit card."
+        ),
+    )
     receipt_sent_at = models.DateTimeField(
         null=True,
         blank=True,

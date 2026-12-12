@@ -349,3 +349,46 @@ def describe_credit_sources():
         tab = _tab("10.00", credit=1000)
         _bill(tab)
         assert refund_home(TabCharge.objects.get(tab=tab)) == (tab.member_id, None)
+
+
+def describe_a_locked_tab_charge_in_gift_credit():
+    @patch("billing.stripe_utils.create_payment_intent", side_effect=RuntimeError("card declined"))
+    def it_counts_its_credit_spent_from_when_it_locked_and_never_again(mock_stripe):
+        BillingSettingsFactory(max_retry_attempts=1)
+        member = MemberFactory(status="active")
+        certificate = GiftCertificate.objects.create(
+            amount_cents=5000,
+            recipient_name="Odessa Fennick",
+            recipient_email="odessa@example.com",
+            from_name="Brin",
+            buyer_name="Brin Halloway",
+            buyer_email="brin@example.com",
+            code="PL-TEST-T7L1",
+            stripe_payment_id="pi_cert_t7l",
+            issued_at=timezone.now() - timedelta(days=5),
+        )
+        Credit.objects.create(unit=Credit.Unit.DOLLARS, amount=5000, certificate=certificate, kind=Credit.Kind.BOUGHT)
+        Credit.objects.create(
+            unit=Credit.Unit.DOLLARS, amount=5000, member=member, certificate=certificate, kind=Credit.Kind.REDEEMED
+        )
+        tab = _tab("65.50", member=member)
+        _bill(tab)
+        charge = TabCharge.objects.get(tab=tab)
+        TabCharge.objects.filter(pk=charge.pk).update(next_retry_at=timezone.now() - timedelta(minutes=1))
+        Command()._process_retries(BillingSettings.load())
+        charge.refresh_from_db()
+        tab.refresh_from_db()
+        assert (charge.status, tab.is_locked, charge.credit_cents) == (TabCharge.Status.FAILED, True, 5000)
+        assert charge.gave_up_at is not None
+        today = timezone.localdate()
+        window = PanelWindow(start=today - timedelta(days=1), end=today + timedelta(days=1))
+
+        summary = gift_credit_summary(window)
+
+        assert summary is not None
+        assert (summary.spent_cents, summary.spent_count, summary.end_members_cents) == (5000, 1, 0)
+        # A later success after the lock is the same spend: it is not counted a second time.
+        TabCharge.objects.filter(pk=charge.pk).update(status=TabCharge.Status.SUCCEEDED, charged_at=timezone.now())
+        summary = gift_credit_summary(window)
+        assert summary is not None
+        assert (summary.spent_cents, summary.end_members_cents) == (5000, 0)

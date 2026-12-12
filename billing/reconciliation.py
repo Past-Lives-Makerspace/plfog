@@ -1851,7 +1851,9 @@ def _spent_q(start: datetime | None, end: datetime) -> Q:
 
     A class signup's spend counts from its confirmation, a reservation's from its creation once its
     card hold is paid (as its line is dated), and a tab charge's once the charge succeeded (#1490
-    parts 5 and 7). A hold not yet paid is still owed.
+    parts 5 and 7). A tab charge whose retries ran out and locked the tab counts from then
+    (``TabCharge.gave_up_at``, Felix 2026-12-12): its credit stays with the charge, so it is no
+    longer owed, and a later success never counts it again. A hold not yet paid is still owed.
     """
     from billing.models import Credit, TabCharge
     from membership.models import EquipmentReservation
@@ -1863,7 +1865,11 @@ def _spent_q(start: datetime | None, end: datetime) -> Q:
     paid = (
         within("registration__confirmed_at")
         | (within("reservation__created_at") & ~Q(reservation__status=EquipmentReservation.Status.PENDING_PAYMENT))
-        | (within("tab_charge__charged_at") & Q(tab_charge__status=TabCharge.Status.SUCCEEDED))
+        | (
+            within("tab_charge__charged_at")
+            & Q(tab_charge__status=TabCharge.Status.SUCCEEDED, tab_charge__gave_up_at__isnull=True)
+        )
+        | within("tab_charge__gave_up_at")
     )
     return Q(kind=Credit.Kind.SPENT) & paid
 
