@@ -1,0 +1,11 @@
+bump = "patch"
+date = "2026-12-11"
+audience = ["admins"]
+title = "Automatic class posts read cleaner"
+changes = [
+  "Numbers in class names, like the 101 in Hand Embroidery 101, are full height on the slides, the catalog and the newsletter.",
+  "A class description's lists keep their line breaks in the caption, one item per line, and the back slide keeps to the description's own sentences.",
+  "Captions name the instructor the way the slides do, \"Taught by\", with no stray double space after a name.",
+  "The facts under the photo stay on three lines and clear of the arrow; a long dates line drops its \"2-day class\" opening, which the back already says.",
+  "The back slide no longer leaves one word alone on the last line of the description.",
+]
