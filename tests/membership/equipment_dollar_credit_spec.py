@@ -463,3 +463,20 @@ def describe_payee_and_reconciliation():
         summary = gift_credit_summary(window)
         assert summary is not None
         assert (summary.spent_cents, summary.spent_count) == (6000, 1)
+
+
+def describe_refund_home():
+    def it_homes_a_bookings_extra_credit_with_its_member():
+        from billing.credit_spend import refund_home
+
+        member = _member()
+        booking = _paid(_hourly(), member, card=3000, credit=0)
+        assert refund_home(booking) == (member.pk, None)
+
+    def it_homes_a_signups_extra_credit_with_its_payer():
+        from billing.credit_spend import refund_home
+        from classes.factories import RegistrationFactory
+
+        member = _member()
+        registration = RegistrationFactory(member=member)
+        assert refund_home(registration) == (registration.payer_member_id, None)

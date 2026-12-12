@@ -399,6 +399,21 @@ def describe_book_a_time_with_credit():
             "Your credit covers this time, so nothing is charged and your reservation confirms right away." in content
         )
 
+    def it_names_dollar_credit_after_the_hours_in_the_option(client: Client):
+        # #1490 part 7: dollar credit pays what the hours leave, so the option names both.
+        router = _hourly()
+        member = _login(client, "hoursanddollars")
+        _give(router, member, 120)
+        Credit.objects.create(unit=Credit.Unit.DOLLARS, member=member, amount=3000, kind=Credit.Kind.REFUNDED)
+        content = _schedule(client, router)
+        option = next(o for o in _durations(content)[_at(_day(), 8).isoformat()] if o["v"] == 240)
+        assert (option["credit"], option["pay"], option["covered"]) == (
+            "2 hours of credit and $30.00 credit",
+            "$20.00",
+            False,
+        )
+        assert (option["bill"]["11"]["dollars"], option["bill"]["01"]["card"]) == ("$30.00", "$70.00")
+
     def it_says_nothing_about_credit_without_any(client: Client):
         router = _hourly()
         _login(client, "nocredit")
