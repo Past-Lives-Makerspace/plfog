@@ -281,7 +281,8 @@ def _guild_slides(config: SiteConfiguration, default: int) -> list[SignageSlideV
     now = timezone.localtime()
     slides: list[SignageSlideVM] = []
     for guild in Guild.objects.visible().order_by("name"):
-        url = settings.GUILDS_BASE_URL + reverse("hub_guild_detail", args=[guild.slug])
+        # The members host guild page (#1616): a scan lands on sign in, then the guild.
+        url = settings.MEMBER_BASE_URL + reverse("hub_guild_detail", args=[guild.slug])
         upcoming = _guild_next_item(guild, now)
         if upcoming is None:
             meta_lead = ""

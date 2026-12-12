@@ -79,9 +79,9 @@ def describe_get_login_redirect_url():
             adapter = AdminRedirectAccountAdapter()
             assert adapter.get_login_redirect_url(members_request(user)) == reverse("hub_home")
 
-        def it_never_routes_the_guilds_surface_to_the_prompt(rf, db):
+        def it_never_routes_the_tours_surface_to_the_prompt(rf, db):
             # The interstitial is members-hub chrome and its URL is not in the
-            # guilds-host allowlist — a login on the guest host must land where it
+            # tours-host allowlist: a login on the guest host must land where it
             # always did (hub home), even for a prompt-eligible member.
             from plfog.adapters import AdminRedirectAccountAdapter
 
@@ -91,7 +91,7 @@ def describe_get_login_redirect_url():
             user = UserFactory()
             assert user.member.needs_guild_updates_prompt is True
             req = rf.get("/accounts/login/")
-            req.surface = "guilds"
+            req.surface = "tours"
             req.user = user
             adapter = AdminRedirectAccountAdapter()
             assert adapter.get_login_redirect_url(req) == reverse("hub_home")

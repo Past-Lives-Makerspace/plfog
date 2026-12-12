@@ -20,7 +20,6 @@ the class site), since only the tour pages and sign in resolve here. Children fi
     </a>
     <nav class="cp-topbar__nav" aria-label="Public navigation">
       <a href="{{ brand_website_url }}" class="cp-topbar__link" hx-boost="false">Home</a>
-      <a href="{{ GUILDS_BASE_URL }}/guilds/" class="cp-topbar__link" hx-boost="false">Guilds</a>
       <a href="{{ brand_website_url }}/membership" class="cp-topbar__link" hx-boost="false">Membership</a>
       <a href="{{ BOOK_BASE_URL }}{% url 'classes:public_list' %}" class="cp-topbar__link" hx-boost="false">Classes</a>
       <a href="/" class="cp-topbar__link cp-topbar__link--current" aria-current="page">Tours</a>
@@ -82,7 +81,6 @@ the class site), since only the tour pages and sign in resolve here. Children fi
   </div>
   <div class="cp-topbar__drawer" :class="{ 'cp-topbar__drawer--open': drawerOpen }">
     <a href="{{ brand_website_url }}" class="cp-topbar__drawer-link" hx-boost="false">Home</a>
-    <a href="{{ GUILDS_BASE_URL }}/guilds/" class="cp-topbar__drawer-link" hx-boost="false">Guilds</a>
     <a href="{{ brand_website_url }}/membership" class="cp-topbar__drawer-link" hx-boost="false">Membership</a>
     <a href="{{ BOOK_BASE_URL }}{% url 'classes:public_list' %}" class="cp-topbar__drawer-link" hx-boost="false">Classes</a>
     <a href="/" class="cp-topbar__drawer-link cp-topbar__drawer-link--current">Tours</a>

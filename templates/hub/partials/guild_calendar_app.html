@@ -105,7 +105,7 @@ even when it is empty.
                     {{ g.name }}
                 </span>
                 {% endfor %}
-                <a href="{% if is_guilds_surface %}{{ MEMBER_BASE_URL }}{% endif %}{% url 'hub_community_calendar' %}"{% if is_guilds_surface %} hx-boost="false"{% endif %} class="pl-calendar-filter-group__link">See Every Guild on the Calendar →</a>
+                <a href="{% url 'hub_community_calendar' %}" class="pl-calendar-filter-group__link">See Every Guild on the Calendar →</a>
             </div>
         </div>
         {% include "hub/partials/_calendar_what_google.html" with what_chips=cal.what_chips calendar_feeds=cal.calendar_feeds %}

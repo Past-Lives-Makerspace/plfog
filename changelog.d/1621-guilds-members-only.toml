@@ -1,0 +1,8 @@
+bump = "patch"
+audience = ["guild-staff", "admins"]
+date = "2026-12-11"
+title = "Guild pages are for members"
+changes = [
+  "A guild's page and the guild directory now ask anyone who is not signed in to sign in first, and then open the page they asked for.",
+  "Links to guilds.pastlives.space still work: they open the same page on the members site.",
+]

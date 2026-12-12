@@ -24,7 +24,7 @@ pytestmark = pytest.mark.django_db
 
 MEMBERS = "members.pastlives.space"
 CLASSES = "classes.pastlives.space"
-GUILDS = "guilds.pastlives.space"
+TOURS = "tours.pastlives.space"
 SCRIPT_GUARD = "window.plBusySubmitBound"
 
 
@@ -70,9 +70,9 @@ def _assert_busy_forms(html: str, label: str) -> None:
 @pytest.fixture
 def hosts(settings):
     settings.PUBLIC_HOSTS = [CLASSES]
-    settings.GUILDS_HOSTS = [GUILDS]
+    settings.TOURS_HOSTS = [TOURS]
     settings.MEMBER_HOST = MEMBERS
-    settings.ALLOWED_HOSTS = [MEMBERS, CLASSES, GUILDS, "testserver"]
+    settings.ALLOWED_HOSTS = [MEMBERS, CLASSES, TOURS, "testserver"]
     cache.clear()  # the request code rate limit lives in the cache
 
 
@@ -80,7 +80,7 @@ def _client(host: str) -> Client:
     return Client(HTTP_HOST=host)
 
 
-ALL_HOSTS = pytest.mark.parametrize("host", [MEMBERS, CLASSES, GUILDS])
+ALL_HOSTS = pytest.mark.parametrize("host", [MEMBERS, CLASSES, TOURS])
 
 
 def describe_the_send_code_forms():

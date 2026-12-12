@@ -212,76 +212,46 @@ def describe_SurfaceMiddleware():
             assert response.status_code == 200
 
 
-def describe_guilds_surface():
+def describe_retired_guilds_host():
+    """#1616: guild pages are members only, so the guilds host forwards everything to the members host."""
+
     @pytest.fixture(autouse=True)
     def _guilds_settings():
         with override_settings(
-            ALLOWED_HOSTS=[
-                "guilds.pastlives.space",
-                "book.pastlives.space",
-                "members.pastlives.space",
-                "testserver",
-            ],
+            ALLOWED_HOSTS=["guilds.pastlives.space", "members.pastlives.space", "testserver"],
             GUILDS_HOSTS=["guilds.pastlives.space"],
-            GUILDS_BASE_URL="https://guilds.pastlives.space",
-            PUBLIC_HOSTS=["book.pastlives.space"],
-            MEMBER_HOST="members.pastlives.space",
+            MEMBER_BASE_URL="https://members.pastlives.space",
         ):
             yield
 
-    def it_sets_surface_to_guilds_for_the_guilds_host():
+    @pytest.mark.parametrize(
+        ("path", "query", "target"),
+        [
+            ("/guilds/woodworking/", "x=1", "https://members.pastlives.space/guilds/woodworking/?x=1"),
+            ("/guilds/", "", "https://members.pastlives.space/guilds/"),
+            ("/", "", "https://members.pastlives.space/"),
+            ("/robots.txt", "", "https://members.pastlives.space/robots.txt"),
+            ("/sitemap.xml", "", "https://members.pastlives.space/sitemap.xml"),
+            ("/totally/unknown/xyz/", "", "https://members.pastlives.space/totally/unknown/xyz/"),
+        ],
+    )
+    def it_301s_a_read_to_the_same_path_and_query_on_the_members_host(path, query, target):
+        request, middleware = _build("guilds.pastlives.space", path, query=query)
+        response = middleware(request)
+        assert response.status_code == 301
+        assert response["Location"] == target
+
+    @pytest.mark.parametrize("method", ["head", "post", "put", "delete"])
+    def it_301s_every_other_method_too(method):
+        request = getattr(RequestFactory(), method)("/guilds/1/join/", HTTP_HOST="guilds.pastlives.space")
+        response = SurfaceMiddleware(_ok)(request)
+        assert response.status_code == 301
+        assert response["Location"] == "https://members.pastlives.space/guilds/1/join/"
+
+    def it_never_tags_a_surface_or_reaches_a_view():
         request, middleware = _build("guilds.pastlives.space", "/guilds/")
         middleware(request)
-        assert request.surface == "guilds"
-
-    def it_redirects_root_to_the_directory():
-        request, middleware = _build("guilds.pastlives.space", "/")
-        response = middleware(request)
-        assert response.status_code == 302
-        assert response["Location"] == "/guilds/"
-
-    @pytest.mark.parametrize(
-        "path",
-        [
-            "/guilds/",
-            "/guilds/woodworking/",
-            "/guilds/1/",
-            "/orientation/slots/1/book/",
-            "/guilds/1/orientation/request-custom/",
-            "/orientation/bookings/1/cancel/",
-            "/spaces/",
-            "/help/",
-            "/accounts/login/",
-            "/accounts/signup/",
-            "/accounts/login/code/",
-            "/accounts/login/code/confirm/",
-        ],
-    )
-    def it_allows_guest_appropriate_views(path):
-        request, middleware = _build("guilds.pastlives.space", path)
-        response = middleware(request)
-        assert response.status_code == 200
-
-    @pytest.mark.parametrize(
-        "path",
-        [
-            "/settings/",  # hub_user_settings
-            "/members/",  # hub_member_directory
-            "/guilds/1/edit/",  # guild editor
-            "/guilds/1/products/add/",  # product admin
-            "/guilds/1/cart/confirm/",  # cart
-            "/account/lookup/",  # book-only namespaced account view
-        ],
-    )
-    def it_404s_views_that_are_not_guest_appropriate(path):
-        request, middleware = _build("guilds.pastlives.space", path)
-        with pytest.raises(Http404):
-            middleware(request)
-
-    def it_404s_a_path_that_does_not_resolve():
-        request, middleware = _build("guilds.pastlives.space", "/totally/unknown/xyz/")
-        with pytest.raises(Http404):
-            middleware(request)
+        assert not hasattr(request, "surface")
 
 
 def describe_tours_surface():

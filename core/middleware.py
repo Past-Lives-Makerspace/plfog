@@ -11,11 +11,9 @@ Plfog answers to three kinds of hostname:
   ``request.surface == "public"``. A retired public host (``book.pastlives.space``,
   ``PUBLIC_REDIRECT_HOSTS``) 301s every GET and HEAD to the same path on
   ``BOOK_BASE_URL`` and serves any other method as this surface.
-- ``guilds.pastlives.space``: a public guild directory + guest guild pages.
-  ``request.surface == "guilds"``. Only the guest-appropriate views in
-  ``GUILDS_ALLOWED_VIEW_NAMES`` (plus allauth's ``account_*`` login views)
-  resolve here; everything else 404s, so the guild editor / product / cart
-  endpoints never leak onto the guest surface. Root redirects to ``/guilds/``.
+- ``guilds.pastlives.space`` (``GUILDS_HOSTS``): retired (#1616). Every request, any method,
+  301s to the same path and query on ``MEMBER_BASE_URL``, so an old Discord or email link lands
+  on the members host, where guild pages ask for sign in.
 - ``tours.pastlives.space``: facility tour booking for visitors (#948).
   ``request.surface == "tours"``. The root serves the booking page; only
   ``TOURS_ALLOWED_VIEW_NAMES`` (plus allauth's ``account_*`` sign in views) resolve,
@@ -26,10 +24,8 @@ views can branch on the chrome they should render, and short-circuits any
 request to a member-only path that arrives on the public surface.
 
 Member auth (``/accounts/*``) is served on all surfaces. Session cookies are
-host-only unless ``COOKIE_DOMAIN`` is set (production leaves it unset), so
-login-in-place resolves on the guilds host with no extra plumbing. Setting
-``COOKIE_DOMAIN=.pastlives.space`` would share one login across members, book
-and guilds.
+host-only unless ``COOKIE_DOMAIN`` is set (production leaves it unset). Setting
+``COOKIE_DOMAIN=.pastlives.space`` would share one login across members and book.
 
 The root path on the public surface redirects to ``/classes/`` so the bare
 domain lands on the catalog rather than the member hub home.
@@ -69,7 +65,7 @@ class SiteConfigurationScopeMiddleware:
 
 
 class SurfaceMiddleware:
-    """Route by hostname into one of five surfaces: signage, guilds, tours, public, or members."""
+    """Route by hostname into one of four surfaces: signage, tours, public, or members."""
 
     def __init__(self, get_response: Callable[[HttpRequest], HttpResponse]) -> None:
         self.get_response = get_response
@@ -82,7 +78,6 @@ class SurfaceMiddleware:
         if host_redirect is not None:
             return host_redirect
 
-        guilds_hosts: set[str] = set(getattr(settings, "GUILDS_HOSTS", []))
         signage_hosts: set[str] = set(getattr(settings, "SIGNAGE_HOSTS", []))
 
         if host in signage_hosts:
@@ -95,13 +90,6 @@ class SurfaceMiddleware:
         if host in set(getattr(settings, "TOURS_HOSTS", [])):
             request.surface = "tours"  # type: ignore[attr-defined]
             self._handle_tours_surface(request)
-            return self.get_response(request)
-
-        if host in guilds_hosts:
-            request.surface = "guilds"  # type: ignore[attr-defined]
-            short_circuit = self._handle_guilds_surface(request)
-            if short_circuit is not None:
-                return short_circuit
             return self.get_response(request)
 
         # A retired public host's reads redirected above; its writes are served as the public site.
@@ -134,6 +122,12 @@ class SurfaceMiddleware:
         if host in set(getattr(settings, "CALENDAR_REDIRECT_HOSTS", [])):
             return HttpResponseRedirect(f"https://{settings.MEMBER_HOST}/calendar/?public=1")
 
+        # The retired guilds host (#1616) forwards everything, any method, to the same path and
+        # query on the members host: guild pages are members only, and an old link should land
+        # on sign in there. Nothing is served on it, so no form here can still be open to post.
+        if host in set(getattr(settings, "GUILDS_HOSTS", [])):
+            return HttpResponsePermanentRedirect(f"{settings.MEMBER_BASE_URL}{request.get_full_path()}")
+
         # A retired public host (in PUBLIC_REDIRECT_HOSTS, not PUBLIC_HOSTS) 301s a read to the same
         # path on the class site. Only GET and HEAD: a form opened before the move must still
         # submit, and nothing that POSTs here may be lost to a redirect.
@@ -141,31 +135,6 @@ class SurfaceMiddleware:
         if host in retired_hosts and request.method in ("GET", "HEAD"):
             return HttpResponsePermanentRedirect(f"{settings.BOOK_BASE_URL.rstrip('/')}{request.get_full_path()}")
         return None
-
-    def _handle_guilds_surface(self, request: HttpRequest) -> HttpResponse | None:
-        """Redirect the root to /guilds/ and gate every other path to an allowlist.
-
-        Returns a redirect for ``/``; raises :class:`~django.http.Http404` for any
-        path whose resolved view name is not guest-appropriate (so the guild editor,
-        product/cart, and book-only account routes never render on ``.app``); returns
-        ``None`` when the request may continue to the view.
-        """
-        from django.urls import Resolver404, resolve
-
-        if request.path == "/":
-            return HttpResponseRedirect("/guilds/")
-
-        allowed: frozenset[str] = frozenset(getattr(settings, "GUILDS_ALLOWED_VIEW_NAMES", ()))
-        try:
-            match = resolve(request.path)
-        except Resolver404:
-            raise Http404("Not available on this surface.")
-        # ``view_name`` carries the namespace (e.g. "account:lookup"), so allauth's
-        # built-in ``account_*`` login views are allowed while the book-only
-        # namespaced ``account:`` routes are not.
-        if match.view_name in allowed or match.view_name.startswith("account_"):
-            return None
-        raise Http404("Not available on this surface.")
 
     @staticmethod
     def _handle_tours_surface(request: HttpRequest) -> None:
@@ -352,7 +321,7 @@ class MemberLockoutMiddleware:
     - Book surface: only ``settings.LOCKED_OUT_BOOK_PATH_PREFIXES`` is served, less
       ``settings.LOCKED_OUT_BOOK_BLOCKED_PREFIXES`` (registration management); anything else
       goes to the lockout page on book (``/accounts/`` is on that list, so it cannot loop).
-    - Guilds and signage surfaces are guest surfaces with their own allowlists: untouched.
+    - The signage surface is a guest surface with its own allowlist: untouched.
     - Two exceptions for a guest account on the members surface. The public event pages
       (``GUEST_EVENT_URL_NAMES``: one event's page, its flyer, its calendar file and the guest RSVP
       post) are served to a guest always, since a signed-out visitor already opens them. And (#691)
@@ -436,21 +405,13 @@ MEMBERS_HOST_URL_NAMES = frozenset(
     }
 )
 
-#: The guild pages the guilds host serves to a signed out visitor (#1259). Read signed out on the members host
-#: they 301 there; a signed in member keeps them on the members host, where the guild tools are.
-GUILDS_HOST_URL_NAMES = frozenset(
-    {"hub_guild_directory", "hub_guild_detail", "hub_guild_detail_by_id", "hub_guild_announcements"}
-)
-
 
 class CanonicalHostMiddleware:
     """301 a public page read on the wrong host to the host it belongs to, same path and query (#1259).
 
-    - Classes host: :data:`MEMBERS_HOST_URL_NAMES` go to ``MEMBER_BASE_URL``, for everyone.
-    - Members host (``MEMBER_HOST`` itself, so local dev and previews are untouched), signed out:
-      :data:`GUILDS_HOST_URL_NAMES` go to ``GUILDS_BASE_URL``. That redirect depends on who is
-      asking, so it carries ``no-store``: a browser that cached it would keep sending a member who
-      once visited signed out away from their guild tools.
+    The classes host's :data:`MEMBERS_HOST_URL_NAMES` go to ``MEMBER_BASE_URL``, for everyone. The
+    guild pages once went the other way, signed out, to the guilds host; that host is retired and
+    the guild pages are members only (#1616).
 
     Only GET and HEAD move; a form post is served where it lands. Runs after
     ``MemberLockoutMiddleware``, so a locked out member is sent to the lockout page first.
@@ -462,31 +423,17 @@ class CanonicalHostMiddleware:
     def __call__(self, request: HttpRequest) -> HttpResponse:
         if request.method not in ("GET", "HEAD"):
             return self.get_response(request)
-        surface = getattr(request, "surface", None)
-        if surface == "public":
-            return self._redirect(request, MEMBERS_HOST_URL_NAMES, settings.MEMBER_BASE_URL, cacheable=True)
-        host = request.get_host().split(":", 1)[0].lower()
-        if surface == "members" and host == settings.MEMBER_HOST and not request.user.is_authenticated:
-            return self._redirect(request, GUILDS_HOST_URL_NAMES, settings.GUILDS_BASE_URL, cacheable=False)
-        return self.get_response(request)
-
-    def _redirect(
-        self, request: HttpRequest, url_names: frozenset[str], base_url: str, *, cacheable: bool
-    ) -> HttpResponse:
-        """The 301 to ``base_url`` when the request resolves to one of ``url_names``, else the page itself."""
+        if getattr(request, "surface", None) != "public":
+            return self.get_response(request)
         from django.urls import Resolver404, resolve
-        from django.utils.cache import add_never_cache_headers
 
         try:
             match = resolve(request.path_info)
         except Resolver404:
             return self.get_response(request)
-        if match.view_name not in url_names:
+        if match.view_name not in MEMBERS_HOST_URL_NAMES:
             return self.get_response(request)
-        response = HttpResponsePermanentRedirect(f"{base_url}{request.get_full_path()}")
-        if not cacheable:
-            add_never_cache_headers(response)
-        return response
+        return HttpResponsePermanentRedirect(f"{settings.MEMBER_BASE_URL}{request.get_full_path()}")
 
 
 class MemberAgreementMiddleware:
@@ -556,7 +503,7 @@ class MemberAgreementMiddleware:
 
 #: ``request.surface`` to the surface a page view records (#1078). The kiosk (signage) is absent on purpose: it
 #: is never a signed in member's page view.
-PAGE_VIEW_SURFACES = {"members": "members", "public": "classes", "tours": "tours", "guilds": "guilds"}
+PAGE_VIEW_SURFACES = {"members": "members", "public": "classes", "tours": "tours"}
 
 #: The token the Android and iOS apps append to their user agent (``mobile/capacitor.config.ts``).
 APP_USER_AGENT_TOKEN = "PastLivesApp"

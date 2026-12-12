@@ -87,8 +87,8 @@ class AdminRedirectAccountAdapter(DefaultAccountAdapter):
     After login (no ``?next=``), the public/book surface lands on the /account/
     overview; the members surface lands on the member Home — except a member who
     has never chosen their guild updates, who gets the one-time
-    /welcome/guild-updates/ prompt; any other surface (e.g. the guilds guest
-    host) lands on the member Home. See ``get_login_redirect_url``.
+    /welcome/guild-updates/ prompt; any other surface (e.g. the tours host)
+    lands on the member Home. See ``get_login_redirect_url``.
 
     Signup gating: when registration_mode is invite_only, only emails with
     a pending Invite record can sign up.
@@ -207,9 +207,9 @@ class AdminRedirectAccountAdapter(DefaultAccountAdapter):
           everyone else → the member Home / Dashboard. Known, accepted gap: allauth
           only consults this when no ``?next=`` is present, so a deep-linked login
           skips the prompt that session (the onboarding checklist is the backstop).
-        - Any other surface (e.g. the guilds guest host) → the member Home /
+        - Any other surface (e.g. the tours host) → the member Home /
           Dashboard, never the prompt: the interstitial renders members-hub chrome
-          and its URL is not in the guilds-host allowlist, so routing there from
+          and its URL is not in that host's allowlist, so routing there from
           the guest surface would 404.
         """
         surface = getattr(request, "surface", "members")

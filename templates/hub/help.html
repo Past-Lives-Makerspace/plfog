@@ -1,4 +1,4 @@
-{% extends guilds_page_base|default:"hub/base.html" %}
+{% extends "hub/base.html" %}
 {% load classes_tags %}
 {% load membership_md %}
 {% block title %}Help{% endblock %}
@@ -39,7 +39,7 @@ OrgInfoPage.intro_parts, and admins keep Edit this page / Adjust in the top corn
      })"
      {% endif %}>
     {% if page.banner_image %}
-    {# Frame shapes, width over height (heroPlacement), as measured: widest 3.26 on the members site (1240 by 380, .pl-guild-hero in hub.css) and 2.98 on the guilds site; at 320px 0.79 with the default intro and 0.44 with a 400 character one, and the intro has no length limit, so the floor is 0.25. tests/e2e/hero_placement_slack_spec.py checks these. #}
+    {# Frame shapes, width over height (heroPlacement), as measured: widest 3.26 on the members site (1240 by 380, .pl-guild-hero in hub.css); at 320px 0.79 with the default intro and 0.44 with a 400 character one, and the intro has no length limit, so the floor is 0.25. tests/e2e/hero_placement_slack_spec.py checks these. #}
     <img class="pl-guild-hero__img"
          src="{{ page.banner_image.url }}"
          alt="Past Lives Makerspace"

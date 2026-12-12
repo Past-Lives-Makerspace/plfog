@@ -1,7 +1,8 @@
 """BDD specs for #952: the guild page shows one announcement card, and a Past Announcements page lists them all.
 
 Assertions anchor on markup (data attributes, URLs) and factory strings no changelog entry could
-contain, because the changelog renders on every page (STANDARDS.md 8).
+contain, because the changelog renders on every page (STANDARDS.md 8). Both pages are members only
+(#1616), so every spec reads them signed in as a plain member unless it signs in an admin.
 """
 
 from __future__ import annotations
@@ -10,12 +11,11 @@ from datetime import timedelta
 
 import pytest
 from django.contrib.auth.models import User
-from django.test import Client, override_settings
+from django.test import Client
 from django.urls import reverse
 from django.utils import dateformat, timezone
 
 from membership.models import GuildAnnouncement, Member
-from tests.hub.guild_guest_surface_spec import GUILDS_HOST, GUILDS_SETTINGS
 from tests.membership.factories import GuildAnnouncementFactory, GuildFactory, MembershipPlanFactory
 
 pytestmark = pytest.mark.django_db
@@ -29,6 +29,14 @@ def _posted(days_ago: int, **kwargs: object) -> GuildAnnouncement:
     GuildAnnouncement.objects.filter(pk=announcement.pk).update(published_at=timezone.now() - timedelta(days=days_ago))
     announcement.refresh_from_db()
     return announcement
+
+
+@pytest.fixture
+def client(client: Client) -> Client:
+    """A plain member's client: the guild pages ask anyone signed out to sign in (#1616)."""
+    MembershipPlanFactory()
+    client.force_login(User.objects.create_user(username="zqmember", email="zqmember@example.com", password="pw"))
+    return client
 
 
 def _sign_in_admin(client: Client) -> None:
@@ -108,7 +116,7 @@ def describe_guild_page_announcement():
         assert f'href="{reverse("hub_guild_announcements", args=[guild.slug])}"' in html
         assert "data-past-announcements" in html
 
-    def it_shows_a_guest_no_current_announcements_and_the_past_link_when_all_expired(client: Client):
+    def it_shows_a_member_no_current_announcements_and_the_past_link_when_all_expired(client: Client):
         guild = GuildFactory()
         expired = timezone.localdate() - timedelta(days=5)
         _posted(10, guild=guild, expires_at=expired)
@@ -142,13 +150,14 @@ def describe_guild_page_announcement():
         assert "No announcements yet. Use Email Members to post one." in html
         assert "data-no-current-announcements" not in html
 
-    def it_hides_the_section_from_a_guest_when_the_guild_has_none(client: Client):
+    def it_tells_a_member_the_guild_has_none_yet(client: Client):
         guild = GuildFactory()
 
         html = _guild_page(client, guild)
 
         assert "data-past-announcements" not in html
-        assert "No announcements yet." not in html
+        assert "No announcements yet." in html
+        assert "Use Email Members to post one." not in html
 
 
 def describe_body_is_long():
@@ -211,7 +220,7 @@ def describe_past_announcements_page():
 
         assert "<ul><li>Zq a</li><li>Zq b</li></ul>" in _past_page(client, guild)
 
-    def it_opens_for_an_anonymous_visitor_on_the_members_host(client: Client):
+    def it_opens_for_a_member_and_links_back_to_the_guild_page(client: Client):
         guild = GuildFactory()
 
         response = client.get(reverse("hub_guild_announcements", args=[guild.slug]))
@@ -219,15 +228,14 @@ def describe_past_announcements_page():
         assert response.status_code == 200
         assert f'href="{reverse("hub_guild_detail", args=[guild.slug])}"' in response.content.decode()
 
-    def it_opens_on_the_guilds_surface_like_the_guild_page(client: Client):
+    def it_asks_a_signed_out_visitor_to_sign_in(client: Client):
         guild = GuildFactory()
-        _posted(1, guild=guild, title="Zq guest readable")
+        client.logout()
 
-        with override_settings(**GUILDS_SETTINGS):
-            response = client.get(f"/guilds/{guild.slug}/announcements/", HTTP_HOST=GUILDS_HOST)
+        response = client.get(reverse("hub_guild_announcements", args=[guild.slug]))
 
-        assert response.status_code == 200
-        assert "Zq guest readable" in response.content.decode()
+        assert response.status_code == 302
+        assert response["Location"].startswith(reverse("account_login"))
 
     def it_is_404_for_an_unknown_guild(client: Client):
         assert client.get(reverse("hub_guild_announcements", args=["no-such-guild"])).status_code == 404

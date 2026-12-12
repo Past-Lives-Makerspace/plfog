@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from django.contrib.auth.models import User
 from django.db import connection
-from django.test import Client, override_settings
+from django.test import Client
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
@@ -27,7 +27,6 @@ pytestmark = pytest.mark.django_db
 
 PORTLAND = ZoneInfo("America/Los_Angeles")
 NOW = datetime(2026, 10, 8, 9, 0, tzinfo=PORTLAND)
-GUILDS_HOST = "guilds.pastlives.space"
 
 
 def _user() -> User:
@@ -227,22 +226,6 @@ def describe_the_polls_tab():
         poll_with("Laser", "Lathe", question="Zorblax elsewhere?", guild=GuildFactory(name="Zorblax There"))
 
         assert "Zorblax elsewhere?" not in _page(client, guild)
-
-    @override_settings(
-        ALLOWED_HOSTS=["guilds.pastlives.space", "testserver"],
-        GUILDS_HOSTS=["guilds.pastlives.space"],
-        GUILDS_BASE_URL="https://guilds.pastlives.space",
-    )
-    def it_hides_the_tab_on_the_guilds_surface(client: Client):
-        lead = _login(client, "zorblaxsurface")
-        guild = GuildFactory(guild_lead=lead)
-        poll_with("Laser", "Lathe", question="Zorblax surface?", guild=guild)
-
-        response = client.get(f"/guilds/{guild.slug}/", HTTP_HOST=GUILDS_HOST)
-
-        assert response.status_code == 200
-        assert 'data-guild-tab="polls"' not in response.content.decode()
-        assert "Zorblax surface?" not in response.content.decode()
 
 
 def describe_who_posts():

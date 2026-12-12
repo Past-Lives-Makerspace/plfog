@@ -1,13 +1,14 @@
 """One ``/sitemap.xml`` per host (#1259), built on Django's sitemaps framework.
 
 Each surface lists only its own indexable pages, on the host the request came in on, so the
-classes, tours, guilds and members hosts each hand a search engine their own map:
+classes, tours and members hosts each hand a search engine their own map:
 
 - classes: the catalog, every Class Type page and each class with a date to book (#1260, #1615);
   instructor pages are noindex and left out (#1614);
 - tours: the booking page at the root;
-- guilds: the directory and every guild it lists;
 - members: upcoming published events and the published, listed Help guides.
+
+Guild pages are members only (#1616), so no map lists one.
 
 ``lastmod`` is the row's ``updated_at`` where the row has one (classes and events).
 """
@@ -27,7 +28,7 @@ if TYPE_CHECKING:
     from django.db.models import QuerySet
 
     from classes.models import Category, ClassRecord
-    from membership.models import CommunityEvent, Guild, WikiArticle
+    from membership.models import CommunityEvent, WikiArticle
 
 
 class HostSitemap(Sitemap):
@@ -99,18 +100,6 @@ class ClassSitemap(HostSitemap):
         return item.last_run_edit  # type: ignore[attr-defined]  # the annotation above
 
 
-class GuildSitemap(HostSitemap):
-    """Every guild the public directory lists."""
-
-    def items(self) -> QuerySet[Guild]:
-        from membership.models import Guild
-
-        return Guild.objects.directory().exclude(slug="").order_by("pk")
-
-    def location(self, item: Guild) -> str:
-        return reverse("hub_guild_detail", kwargs={"slug": item.slug})
-
-
 class EventSitemap(HostSitemap):
     """Every published event that has not ended, a repeating series included."""
 
@@ -158,10 +147,6 @@ def sitemaps_for(surface: str, host: str) -> dict[str, Any]:
             "classes": ClassSitemap(host),
         },
         "tours": {"tours": PathsSitemap(host, ["/"])},
-        "guilds": {
-            "directory": PathsSitemap(host, [reverse("hub_guild_directory")]),
-            "guilds": GuildSitemap(host),
-        },
         "members": {"events": EventSitemap(host), "help": HelpSitemap(host)},
     }
     return sections[surface]

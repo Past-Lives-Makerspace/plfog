@@ -101,13 +101,14 @@ def describe_the_member_directory_card():
 
 def describe_a_page_signed_out_visitors_reach():
     def it_never_shows_them_a_legal_name_a_member_chose_to_show_members(client: Client):
+        # The guild page, which once named its lead to them, is members only since #1616.
         lead = MemberFactory(full_legal_name="Quinn Ashdown", preferred_name="Wren", name_shown_to_members="full")
         guild = GuildFactory(guild_lead=lead, is_active=True)
 
-        html = client.get(reverse("hub_guild_detail", args=[guild.slug])).content.decode()
+        response = client.get(reverse("hub_guild_detail", args=[guild.slug]))
 
-        assert "Led by Wren<" in html
-        assert "Quinn Ashdown" not in html
+        assert response.status_code == 302
+        assert "Quinn Ashdown" not in response.content.decode()
 
     def it_names_by_the_members_choice_for_a_signed_in_viewer():
         lead = MemberFactory(full_legal_name="Quinn Ashdown", preferred_name="Wren", name_shown_to_members="initial")

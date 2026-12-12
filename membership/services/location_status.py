@@ -33,7 +33,7 @@ if TYPE_CHECKING:
     from membership.models import Guild, Location
 
 #: What a private class is called on the light. It still takes the area, but its title stays off the
-#: guild page, which also renders on the public guilds site, as it stays off every other public surface.
+#: guild page, as it stays off every public surface.
 PRIVATE_CLASS_TITLE = "Private class"
 
 #: The longest a class session can run and still be a session. Legacy "pick your date" classes store

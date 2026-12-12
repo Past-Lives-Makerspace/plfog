@@ -73,7 +73,7 @@ One set of orientations that, all completed, lets a member reserve a piece of eq
 _Avoid_: path, route, requirement set, option.
 
 **Private guild** (removed concept):
-There is no such thing — every active Guild is visible on every surface (hub, public guilds site, Discord). The `is_public` flag was stripped in v22 as unused (0 of 15 guilds ever set it); "hide a guild" is `is_active` off, which removes it everywhere.
+There is no such thing — every active Guild is visible everywhere members look (hub, Discord); guild pages are members only (#1616). The `is_public` flag was stripped in v22 as unused (0 of 15 guilds ever set it); "hide a guild" is `is_active` off, which removes it everywhere.
 _Avoid_: private guild, hidden guild, gating anything on guild visibility.
 
 **Class Type**:

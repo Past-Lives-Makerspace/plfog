@@ -69,6 +69,13 @@ def describe_the_host():
         assert response.status_code == 200
         assert 'data-tour-page="book"' in response.content.decode()
 
+    def it_links_to_no_guild_page_in_the_top_bar_or_the_drawer(guide: Member, hours: Any):
+        # Guild pages are members only (#1616), so the tours chrome no longer offers them.
+        body = _client().get("/").content.decode()
+        assert "guilds.pastlives.space" not in body
+        assert ">Guilds</a>" not in body
+        assert "/guilds/" not in body
+
     def it_404s_members_and_class_site_paths(guide: Member):
         client = _client()
         for path in ("/members/", "/classes/", "/facility-tours/", "/guilds/", "/account/", "/settings/"):
@@ -86,7 +93,7 @@ def describe_the_host():
             reverse("tours_public:reschedule", args=[booking.self_serve_token]),
             reverse("tours_public:cancel", args=[booking.self_serve_token]),
         ]
-        for host in ("members.pastlives.space", "classes.pastlives.space", "guilds.pastlives.space", "localhost"):
+        for host in ("members.pastlives.space", "classes.pastlives.space", "localhost"):
             for path in paths:
                 assert Client(HTTP_HOST=host).get(path).status_code == 404, (host, path)
 
