@@ -73,9 +73,12 @@ def _clock(moment: datetime.datetime) -> tuple[str, str]:
 
 
 def time_range(starts_at: datetime.datetime, ends_at: datetime.datetime) -> str:
-    """ "3 – 5 PM", "6 – 7:30 PM" or "10 AM – 1 PM": the meridiem once when both ends share it."""
+    """ "3 to 5 PM", "6 to 7:30 PM" or "10 AM to 1 PM": the meridiem once when both ends share it.
+
+    "to", never a dash: PLM's outbound copy has no en or em dashes (QC, 2026-12-11).
+    """
     (start, start_m), (end, end_m) = _clock(starts_at), _clock(ends_at)
-    return f"{start} – {end} {end_m}" if start_m == end_m else f"{start} {start_m} – {end} {end_m}"
+    return f"{start} to {end} {end_m}" if start_m == end_m else f"{start} {start_m} to {end} {end_m}"
 
 
 def _or(parts: list[str]) -> str:
@@ -91,7 +94,7 @@ def _gaps(runs: list[Run]) -> set[int]:
 
 
 def when_line(runs: list[Run]) -> str:
-    """The front's dates line: "2-day class · Dec 5–6 or 19–20", "Wed Dec 16 · 6 – 7:30 PM"."""
+    """The front's dates line: "2-day class · Dec 5 to 6 or 19 to 20", "Wed Dec 16 · 6 to 7:30 PM"."""
     first = runs[0].days[0]
     abbr, month = first.strftime("%b"), first.strftime("%B")
     times = {run.time for run in runs}
@@ -106,7 +109,7 @@ def when_line(runs: list[Run]) -> str:
     gaps, many = _gaps(runs), len(runs) > 2
     if gaps == {1}:
         kind = f"{n}-day class"
-        ranges = [f"{run.days[0].day}–{run.days[-1].day}" for run in runs]
+        ranges = [f"{run.days[0].day} to {run.days[-1].day}" for run in runs]
         dates = f"offered {len(runs)} times in {month}" if many else f"{abbr} " + _or(ranges)
     elif gaps == {7}:
         kind = f"{n}-week series"
@@ -115,7 +118,7 @@ def when_line(runs: list[Run]) -> str:
         kind = f"{n}-session class"
 
         def span(days: tuple[datetime.date, ...]) -> str:
-            return " & ".join(str(d.day) for d in days) if len(days) == 2 else f"{days[0].day}–{days[-1].day}"
+            return " & ".join(str(d.day) for d in days) if len(days) == 2 else f"{days[0].day} to {days[-1].day}"
 
         dates = f"offered {len(runs)} times in {month}" if many else f"{abbr} " + _or([span(run.days) for run in runs])
     return " · ".join(part for part in (kind, dates, time) if part)

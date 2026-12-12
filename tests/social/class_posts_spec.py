@@ -28,22 +28,22 @@ def _at(day: datetime.date, hour: int, minute: int = 0) -> datetime.datetime:
 def describe_wording():
     def it_writes_times_with_one_meridiem_when_both_ends_share_it():
         day = D(2030, 1, 16)
-        assert time_range(_at(day, 15), _at(day, 17)) == "3 – 5 PM"
-        assert time_range(_at(day, 18), _at(day, 19, 30)) == "6 – 7:30 PM"
-        assert time_range(_at(day, 10), _at(day, 13)) == "10 AM – 1 PM"
+        assert time_range(_at(day, 15), _at(day, 17)) == "3 to 5 PM"
+        assert time_range(_at(day, 18), _at(day, 19, 30)) == "6 to 7:30 PM"
+        assert time_range(_at(day, 10), _at(day, 13)) == "10 AM to 1 PM"
 
     def it_words_a_single_session_and_its_choices():
-        assert when_line([Run((D(2026, 12, 16),), "6 – 7:30 PM")]) == "Wed Dec 16 · 6 – 7:30 PM"
-        runs = [Run((D(2026, 12, 12),), "10 AM – 1 PM"), Run((D(2026, 12, 19),), "10 AM – 1 PM")]
-        assert when_line(runs) == "Dec 12 or 19 · 10 AM – 1 PM"
-        assert note_dates(runs) == ("Choose one", ["Sat Dec 12 · 10 AM – 1 PM", "Sat Dec 19 · 10 AM – 1 PM"])
+        assert when_line([Run((D(2026, 12, 16),), "6 to 7:30 PM")]) == "Wed Dec 16 · 6 to 7:30 PM"
+        runs = [Run((D(2026, 12, 12),), "10 AM to 1 PM"), Run((D(2026, 12, 19),), "10 AM to 1 PM")]
+        assert when_line(runs) == "Dec 12 or 19 · 10 AM to 1 PM"
+        assert note_dates(runs) == ("Choose one", ["Sat Dec 12 · 10 AM to 1 PM", "Sat Dec 19 · 10 AM to 1 PM"])
 
     def it_words_a_two_day_class_and_a_weekly_series():
         days = [Run((D(2026, 12, 5), D(2026, 12, 6)), ""), Run((D(2026, 12, 19), D(2026, 12, 20)), "")]
-        assert when_line(days) == "2-day class · Dec 5–6 or 19–20"
-        series = [Run((D(2026, 12, 13), D(2026, 12, 20)), "3 – 5 PM")]
-        assert when_line(series) == "2-week series · starts Sun Dec 13 · 3 – 5 PM"
-        assert note_dates(series) == ("Two-week series", ["Sundays Dec 13 & 20 · 3 – 5 PM"])
+        assert when_line(days) == "2-day class · Dec 5 to 6 or 19 to 20"
+        series = [Run((D(2026, 12, 13), D(2026, 12, 20)), "3 to 5 PM")]
+        assert when_line(series) == "2-week series · starts Sun Dec 13 · 3 to 5 PM"
+        assert note_dates(series) == ("Two-week series", ["Sundays Dec 13 & 20 · 3 to 5 PM"])
 
     def it_keeps_the_no_experience_line_when_it_trims_a_long_description():
         text = " ".join(f"Sentence {i} about the class goes here." for i in range(30)) + " No experience needed."
@@ -58,9 +58,9 @@ def describe_wording():
         assert plain_text("<p>Make a <b>cup</b>!</p><p>Glaze &amp; fire.</p>") == "Make a cup ! Glaze & fire."
 
     def it_puts_the_full_description_in_the_caption():
-        text = caption("Make a Cup!", "Hand-build a cup.", "Wed Dec 16 · 6 – 7:30 PM", "Erin", "$60")
+        text = caption("Make a Cup!", "Hand-build a cup.", "Wed Dec 16 · 6 to 7:30 PM", "Erin", "$60")
         assert text == (
-            "Make a Cup!\n\nHand-build a cup.\n\nWed Dec 16 · 6 – 7:30 PM\nClass with Erin · $60\n\n"
+            "Make a Cup!\n\nHand-build a cup.\n\nWed Dec 16 · 6 to 7:30 PM\nClass with Erin · $60\n\n"
             "Sign up at the link in bio. Class sizes are small."
         )
 
@@ -263,19 +263,19 @@ def describe_wording_of_other_shapes():
 
     def it_words_sessions_on_uneven_days_as_a_session_class():
         assert (
-            when_line([Run((D(2026, 12, 3), D(2026, 12, 5)), "6 – 8 PM")]) == "2-session class · Dec 3 & 5 · 6 – 8 PM"
+            when_line([Run((D(2026, 12, 3), D(2026, 12, 5)), "6 to 8 PM")]) == "2-session class · Dec 3 & 5 · 6 to 8 PM"
         )
         two = [
             Run((D(2026, 12, 3), D(2026, 12, 5), D(2026, 12, 8)), ""),
             Run((D(2026, 12, 10), D(2026, 12, 12), D(2026, 12, 15)), ""),
         ]
-        assert when_line(two) == "3-session class · Dec 3–8 or 10–15"
+        assert when_line(two) == "3-session class · Dec 3 to 8 or 10 to 15"
         three = [*two, Run((D(2026, 12, 17), D(2026, 12, 19), D(2026, 12, 22)), "")]
         assert when_line(three) == "3-session class · offered 3 times in December"
 
     def it_spells_out_every_day_on_the_back_for_day_and_session_classes():
-        days = [Run((D(2026, 12, 5), D(2026, 12, 6)), "10 AM – 1 PM")]
-        assert note_dates(days) == ("Two-day class", ["Sat Dec 5 & Sun Dec 6 · 10 AM – 1 PM"])
+        days = [Run((D(2026, 12, 5), D(2026, 12, 6)), "10 AM to 1 PM")]
+        assert note_dates(days) == ("Two-day class", ["Sat Dec 5 & Sun Dec 6 · 10 AM to 1 PM"])
         sessions = [Run((D(2026, 12, 3), D(2026, 12, 5)), ""), Run((D(2026, 12, 10), D(2026, 12, 12)), "")]
         assert note_dates(sessions) == (
             "Two-session class · choose one",
@@ -722,3 +722,31 @@ def describe_a_post_published_while_it_redraws():
         _still_posted(catalog)
         catalog.refresh_from_db()
         assert catalog.render_error == ""
+
+
+def describe_house_style():
+    """No en or em dash in anything a post says (QC, 2026-12-11: post #20's slides read "10 AM – 12 PM")."""
+
+    @pytest.mark.parametrize(
+        "runs",
+        [
+            [Run((D(2026, 12, 16),), "")],
+            [Run((D(2026, 12, 12),), ""), Run((D(2026, 12, 19),), "")],
+            [Run((D(2026, 12, 5), D(2026, 12, 6)), ""), Run((D(2026, 12, 19), D(2026, 12, 20)), "")],
+            [Run((D(2026, 12, 13), D(2026, 12, 20)), "")],
+            [
+                Run((D(2026, 12, 3), D(2026, 12, 5), D(2026, 12, 8)), ""),
+                Run((D(2026, 12, 10), D(2026, 12, 12), D(2026, 12, 15)), ""),
+            ],
+        ],
+    )
+    def it_writes_no_dash_in_a_dates_line_a_back_or_a_caption(runs: list[Run]):
+        day = runs[0].days[0]
+        timed = [Run(run.days, time_range(_at(day, 10), _at(day, 12))) for run in runs]
+        label, lines = note_dates(timed)
+        words = [when_line(timed), label, *lines, caption("Make Two Mugs", "Throw.", when_line(timed), "Erin", "$95")]
+        assert not [w for w in words if "\u2013" in w or "\u2014" in w]
+
+    def it_writes_a_time_range_with_to():
+        day = D(2030, 1, 16)
+        assert time_range(_at(day, 10), _at(day, 12)) == "10 AM to 12 PM"
