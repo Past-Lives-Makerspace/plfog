@@ -179,6 +179,15 @@ def describe_the_refund_task():
     def it_passes_the_share_choice_through(db):
         offering = _live(_instructor("task-1613c@example.com"))
         registration = _paid(offering)
-        with patch("classes.models.Registration.issue_refund") as issue_refund:
+        Payout.objects.create(
+            registration=registration,
+            payee=offering.instructor,
+            amount_cents=3500,
+            due_at=timezone.now() - timedelta(days=1),
+            status=Payout.Status.SENT,
+            stripe_transfer_id="tr_1613t",
+            sent_at=timezone.now() - timedelta(days=1),
+        )
+        with patch("billing.stripe_utils.create_refund", return_value=SUCCEEDED):
             refund_cancelled_class_payment.call(registration.pk, TAKE_BACK)
-        assert issue_refund.call_args.kwargs["share_decision"] == TAKE_BACK
+        assert registration.refunds.get().share_decision == TAKE_BACK

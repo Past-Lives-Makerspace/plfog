@@ -193,7 +193,7 @@ an admin reading a queue wants the glance.{% endcomment %}
     member, and none of that is undone by a revert. The mockup moved it out of the destructive
     group to sit beside Archive and Delete's rule, which is a layout decision; it did not
     intend to quieten the warning.{% endcomment %}
-        <button type="button" class="pl-btn pl-btn--danger pl-btn--sm" @click="$dispatch('open-modal', 'cancel-class')">Cancel class</button>
+        <button type="button" class="pl-btn pl-btn--danger pl-btn--sm" data-guidance-target="classes.cancel-class" @click="$dispatch('open-modal', 'cancel-class')">Cancel class</button>
     {% endif %}
     {% if access.can_administer or can_delete_now %}
         {% comment %}Archive and Delete sit past the rule: one takes the class out of every list,

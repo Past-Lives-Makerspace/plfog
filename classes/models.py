@@ -3221,9 +3221,8 @@ class ClassOffering(HeroCropMixin, models.Model):
     def refund_all_cents(self) -> int:
         """What Refund all would send back: every refundable paid signup's remainder, for the Cancel class box (#1613)."""
         refundable, _left = self.paid_seat_refunds()
-        return sum(
-            registration.refundable_here_cents for registration in Registration.objects.filter(pk__in=refundable)
-        )
+        registrations = Registration.objects.filter(pk__in=refundable).prefetch_related("refunds")
+        return sum(registration.refundable_here_cents for registration in registrations)
 
     def _queue_cancel_refunds(self, actor: "User | None", share_decision: str) -> None:
         """Refund all on a cancel (#1613): queue a full refund per paid site signup, tell the refunders about the rest.
