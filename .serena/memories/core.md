@@ -1,31 +1,3 @@
-# plfog — Source Map
+# plfog
 
-Django 5 app for Past Lives Makerspace (Portland, OR). Repo: github.com/Past-Lives-Makerspace/plfog.
-
-## Apps
-
-| App | Role |
-|-----|------|
-| `core` | SiteConfiguration singleton (`SiteConfiguration.load()`), auth/invite flow, Web Push, event notification infrastructure (`core/events/`) |
-| `membership` | All domain models: Member, Guild, Meeting, CommunityEvent, FundingSnapshot, Space, Lease, VotePreference, etc. |
-| `hub` | All hub views and templates: `views.py`, `notification_views.py`, `forms.py`, calendar/Discord integrations |
-| `billing` | Stripe billing |
-| `classes` | Class offerings, sessions, orientation |
-| `airtable_sync` | Read-only pull from Airtable (Member, Space, Lease) |
-| `api` | DRF API endpoints |
-
-## Key reference files
-
-- `STANDARDS.md` — coding standards (fat models, skinny views, type hints, coverage) and known traps
-- `FRONTEND.md` — component library and design system rules
-- `CODEBASE_INDEX.md` — full app/model/URL map
-
-## Environments
-
-- **Production**: Render.com (PostgreSQL via DATABASE_URL)
-- **Local**: WSL2, SQLite by default
-
-## Related memories
-
-Conventions, commands, tooling and the definition of done all live in `AGENTS.md` and `STANDARDS.md`, which are the
-single source of truth. Do not duplicate them here.
+Read `AGENTS.md` first (ground rules, review, releases), then `CODEBASE_INDEX.md` for the app map and `STANDARDS.md` for how code is built and tested. They are the source of truth; do not copy them here.
