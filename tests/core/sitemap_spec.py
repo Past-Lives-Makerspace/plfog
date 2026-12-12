@@ -1,4 +1,7 @@
-"""One /sitemap.xml per host (#1259): each surface lists only its own indexable pages, on its own host."""
+"""One /sitemap.xml per host (#1259): each surface lists only its own indexable pages, on its own host.
+
+No host lists a guild page: they are members only (#1616).
+"""
 
 from __future__ import annotations
 
@@ -6,9 +9,16 @@ from datetime import timedelta
 
 import pytest
 from django.test import Client
+from django.urls import reverse
 from django.utils import timezone
 
-from classes.factories import CategoryFactory, ClassOfferingFactory, ClassSessionFactory, InstructorFactory
+from classes.factories import (
+    CategoryFactory,
+    ClassOfferingFactory,
+    ClassSessionFactory,
+    InstructorFactory,
+    RegistrationFactory,
+)
 from classes.models import ClassOffering
 from core.models import SiteConfiguration
 from tests.membership.factories import CommunityEventFactory, GuildFactory, WikiArticleFactory
@@ -53,7 +63,7 @@ def _class(slug: str, *, days: int, **kwargs) -> ClassOffering:
 
 
 def describe_the_classes_host():
-    def it_lists_the_catalog_class_types_upcoming_classes_and_instructors(client: Client):
+    def it_lists_the_catalog_class_types_and_upcoming_classes(client: Client):
         instructor = InstructorFactory(instructor_slug="ada-lovelace")
         _class("forge-basics", days=5, category=CategoryFactory(slug="metal"), instructor=instructor)
         ClassOfferingFactory(
@@ -69,7 +79,7 @@ def describe_the_classes_host():
         assert f"<loc>https://{CLASSES}/classes/category/metal/</loc>" in body
         assert f"<loc>https://{CLASSES}/classes/forge-basics/</loc>" in body
         assert f"<loc>https://{CLASSES}/classes/flex-open/</loc>" in body
-        assert f"<loc>https://{CLASSES}/classes/instructors/ada-lovelace/</loc>" in body
+        assert "/classes/instructors/" not in body  # noindex, reached from a class page only (#1614)
 
     def it_dates_a_class_by_its_last_update(client: Client):
         offering = _class("forge-basics", days=5)
@@ -112,10 +122,59 @@ def describe_the_classes_host():
 
         assert "/classes/demo-forge/" not in _sitemap(client, CLASSES)
 
-    def it_lists_a_class_between_runs(client: Client):
-        _class("lately", days=-30)
+    def it_leaves_out_a_class_between_runs_whose_last_date_was_yesterday(client: Client):
+        # Nothing on its page to book, so search should not send anyone there (#1615).
+        _class("lately", days=-1)
+
+        assert "/classes/lately/" not in _sitemap(client, CLASSES)
+
+    def it_lists_a_class_with_a_past_run_and_one_to_come(client: Client):
+        first = _class("lately", days=-30)
+        _class("lately-again", days=20, title="Lately", category=first.category)
 
         assert f"<loc>https://{CLASSES}/classes/lately/</loc>" in _sitemap(client, CLASSES)
+
+    def it_lists_a_class_again_once_a_run_with_a_date_to_come_is_published(client: Client):
+        first = _class("lately", days=-1)
+        draft = _class(
+            "lately-again", days=20, title="Lately", category=first.category, status=ClassOffering.Status.DRAFT
+        )
+        assert "/classes/lately/" not in _sitemap(client, CLASSES)
+
+        draft.status = ClassOffering.Status.PUBLISHED
+        draft.save()
+
+        assert f"<loc>https://{CLASSES}/classes/lately/</loc>" in _sitemap(client, CLASSES)
+
+    def it_keeps_a_full_class_with_a_date_to_come(client: Client):
+        # People search for a full class too: its page offers the waitlist and the next date.
+        offering = _class("packed", days=5, capacity=1)
+        RegistrationFactory(class_offering=offering)
+
+        assert f"<loc>https://{CLASSES}/classes/packed/</loc>" in _sitemap(client, CLASSES)
+
+    def it_lists_a_flexible_class_while_its_window_is_open_and_not_after(client: Client):
+        today = timezone.localdate()
+        for slug, ends_on in (("flex-today", today), ("flex-ended", today - timedelta(days=1))):
+            ClassOfferingFactory(
+                title=slug.replace("-", " ").title(),
+                slug=slug,
+                status=ClassOffering.Status.PUBLISHED,
+                scheduling_model=ClassOffering.SchedulingModel.FLEXIBLE,
+                flexible_starts_on=today - timedelta(days=30),
+                flexible_ends_on=ends_on,
+            )
+
+        body = _sitemap(client, CLASSES)
+
+        assert f"<loc>https://{CLASSES}/classes/flex-today/</loc>" in body
+        assert "/classes/flex-ended/" not in body
+
+    def it_leaves_out_a_class_whose_only_date_to_come_is_private(client: Client):
+        first = _class("lately", days=-1)
+        _class("lately-private", days=20, title="Lately", category=first.category, is_private=True)
+
+        assert "/classes/lately/" not in _sitemap(client, CLASSES)
 
     def it_leaves_out_retired_no_longer_offered_draft_private_and_cancelled_classes(client: Client):
         _class("long-gone", days=-400)
@@ -154,11 +213,6 @@ def describe_the_classes_host():
         assert "/classes/category/past-only/" not in body
         assert f"<loc>https://{CLASSES}/classes/category/booking-now/</loc>" in body
 
-    def it_leaves_out_a_former_instructor(client: Client):
-        InstructorFactory(instructor_slug="moved-away", status="former")
-
-        assert "/instructors/moved-away/" not in _sitemap(client, CLASSES)
-
     def it_lists_nothing_from_the_other_hosts(client: Client):
         CommunityEventFactory(community=True)
 
@@ -174,15 +228,27 @@ def describe_the_tours_host():
 
 
 def describe_the_guilds_host():
-    def it_lists_the_directory_and_each_listed_guild(client: Client):
-        GuildFactory(name="Wood Guild", slug="wood")
-        GuildFactory(name="Gone Guild", slug="gone", is_active=False)
+    def it_301s_its_sitemap_and_robots_to_the_members_host(client: Client, settings):
+        settings.MEMBER_BASE_URL = f"https://{MEMBERS}"
+        for path in ("/sitemap.xml", "/robots.txt"):
+            response = client.get(path, HTTP_HOST=GUILDS, secure=True)
 
-        body = _sitemap(client, GUILDS)
+            assert response.status_code == 301
+            assert response["Location"] == f"https://{MEMBERS}{path}"
 
-        assert f"<loc>https://{GUILDS}/guilds/</loc>" in body
-        assert f"<loc>https://{GUILDS}/guilds/wood/</loc>" in body
-        assert "/guilds/gone/" not in body
+
+def describe_guild_pages():
+    @pytest.mark.parametrize("host", [CLASSES, MEMBERS, TOURS])
+    def it_lists_no_guild_page_on_any_host(client: Client, host: str):
+        guild = GuildFactory(name="Wood Guild", slug="wood")
+        config = SiteConfiguration.load()
+        config.help_page_enabled = True
+        config.save()
+
+        body = _sitemap(client, host)
+
+        assert reverse("hub_guild_directory") not in body
+        assert reverse("hub_guild_detail", args=[guild.slug]) not in body
 
 
 def describe_the_members_host():

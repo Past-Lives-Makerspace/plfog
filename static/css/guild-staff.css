@@ -1,8 +1,7 @@
 /* The Guild Staff list (#1535), lifted from mockups/1535-*.html: the guild page's Guild Staff card
    (hub/guild_detail.html) and Guild Settings > Staff (hub/guild_edit.html). The Staff tab's rows are
    hub.css's Slideshow row classes (.pl-slide-card, .pl-slide-grip, .pl-slide-move__btn), as the
-   Leadership Directory editor uses them. Token fallbacks: the guilds host draws the guild page with
-   no hub tokens. */
+   Leadership Directory editor uses them. */
 
 /* The card: one row per title. A long name and its title badge wrap under each other on a phone. */
 .pl-staff-card-row .hub-member-info {

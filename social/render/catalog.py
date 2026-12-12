@@ -16,6 +16,7 @@ from dataclasses import dataclass
 
 from PIL import Image, ImageDraw
 
+from social.render import slides
 from social.render.slides import (
     INK,
     SS,
@@ -319,7 +320,7 @@ def _book_line(canvas: Image.Image, bottom: float) -> None:
     font, leading = _italic_font(22), 22 * 1.6 * SS
     mask = Image.new("L", (W * SS, H * SS), 0)
     top = (H - bottom) * SS - 2 * leading
-    for i, line in enumerate(("Book at members.pastlives.space/classes", "Class sizes are small. Link in bio.")):
+    for i, line in enumerate(slides.book_lines()):
         _draw_line(mask, line, font, W * SS / 2, top + i * leading, leading, 0)
     _plain_ink(canvas, mask, (58, 58, 58))
 

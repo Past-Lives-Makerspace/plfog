@@ -45,6 +45,7 @@ from classes.models import (
     InstructorResource,
     Registration,
     RegistrationAnswer,
+    RegistrationGift,
     RegistrationQuestion,
     Waiver,
     _unique_slug,
@@ -2442,6 +2443,19 @@ class RegistrationQuestionForm(forms.ModelForm):
 MEMBERS_ONLY_REFUSAL = "This code is for members. Sign in to use it."
 
 
+GIFT_FIELDS = ("is_gift", "gift_first_name", "gift_last_name", "gift_email", "gift_message")
+"""The This is a gift box's fields (#1490 part 6), offered only where a gift may be made."""
+
+GIFT_REQUIRED = {
+    "gift_first_name": "Enter their first name.",
+    "gift_last_name": "Enter their last name.",
+    "gift_email": "Enter their email, so we can send them the class.",
+}
+"""What a ticked gift box must name, and what each blank says."""
+
+GIFT_TO_SELF_REFUSAL = "That is your own email. To sign yourself up, untick This is a gift."
+
+
 class RegistrationForm(forms.ModelForm):
     """Public registration form — collects registrant + waiver signatures.
 
@@ -2484,6 +2498,17 @@ class RegistrationForm(forms.ModelForm):
     # The gift code the page applied and what it showed coming off the code (#1490 part 4c).
     gift_code = forms.CharField(max_length=40, required=False, widget=forms.HiddenInput)
     gift_shown_cents = forms.IntegerField(required=False, min_value=0, widget=forms.HiddenInput)
+    # This is a gift (#1490 part 6): the recipient takes the seat, and the name and email above become the buyer's.
+    is_gift = forms.BooleanField(required=False, label="This is a gift")
+    gift_first_name = forms.CharField(max_length=100, required=False, label="Their first name")
+    gift_last_name = forms.CharField(max_length=100, required=False, label="Their last name")
+    gift_email = forms.EmailField(required=False, label="Their email")
+    gift_message = forms.CharField(
+        max_length=500,
+        required=False,
+        label="A note for them (optional)",
+        widget=forms.Textarea(attrs={"rows": 3}),
+    )
 
     class Meta:
         model = Registration
@@ -2574,6 +2599,7 @@ class RegistrationForm(forms.ModelForm):
             if not self.is_bound:
                 self.fields["create_account"].initial = True
         self._drop_money_fields_not_offered()
+        self._wire_gift_box()
         # A non-stacking sale can't be combined with discount codes — drop the
         # code box entirely so the buyer is told up-front on the page, never
         # rejected after submit.
@@ -2607,6 +2633,17 @@ class RegistrationForm(forms.ModelForm):
             # A gift code pays for a seat, and only while the Gift certificates switch is on (#1490 part 4c).
             self.fields.pop("gift_code")
             self.fields.pop("gift_shown_cents")
+            # So is This is a gift, which never lands on a waitlist: a claim or a promotion would ask the recipient to pay (#1490 part 6).
+            for name in GIFT_FIELDS:
+                self.fields.pop(name)
+
+    def _wire_gift_box(self) -> None:
+        """Bind This is a gift and the recipient's name to the form's Alpine scope (``templates/classes/public/register.html``)."""
+        if not self.offers_gift:
+            return
+        self.fields["is_gift"].widget.attrs["x-model"] = "gift"
+        self.fields["gift_first_name"].widget.attrs["x-model"] = "giftFirst"
+        self.fields["gift_last_name"].widget.attrs["x-model"] = "giftLast"
 
     def _wire_price_refresh(self) -> None:
         """Re-fetch the price summary when the email or the code box changes.
@@ -2690,6 +2727,8 @@ class RegistrationForm(forms.ModelForm):
 
     def clean(self) -> dict:
         data = super().clean() or {}
+        if self.gifting:
+            self._clean_gift()
         # None is a flexible class: no seat cap, so it is never sold out (#545).
         spots = self.offering.spots_remaining
         if not self.is_waitlist and not self.holds_seat and spots is not None and spots <= 0:
@@ -2709,6 +2748,36 @@ class RegistrationForm(forms.ModelForm):
                 # A balance moved since the page was drawn (another tab spent the code or the credit).
                 raise forms.ValidationError(str(CreditChangedError()))
         return data
+
+    def _clean_gift(self) -> None:
+        """A gift names the recipient, and the recipient is not the buyer."""
+        for name, missing in GIFT_REQUIRED.items():
+            # A malformed email is already refused by its own field, so it is not refused twice.
+            if not self.cleaned_data.get(name) and name not in self.errors:
+                self.add_error(name, missing)
+        gift_email = self.cleaned_data.get("gift_email", "")
+        if gift_email and gift_email.lower() == self.cleaned_data.get("email", "").lower():
+            self.add_error("gift_email", GIFT_TO_SELF_REFUSAL)
+
+    @property
+    def offers_gift(self) -> bool:
+        """Whether the page draws This is a gift: the Gift certificates switch is on and this is no waitlist signup."""
+        return "is_gift" in self.fields
+
+    @property
+    def gifting(self) -> bool:
+        """Whether this validated submission signs someone else up as a gift (#1490 part 6)."""
+        return self.offers_gift and bool(self.cleaned_data["is_gift"])
+
+    @property
+    def gift_ticked(self) -> bool:
+        """Whether the page renders This is a gift ticked, as posted; False on a first render."""
+        return self.offers_gift and bool(self["is_gift"].value())
+
+    @property
+    def attendee_email(self) -> str:
+        """The validated address of the person taking the class: a gift's recipient, else the email typed."""
+        return str(self.cleaned_data["gift_email"] if self.gifting else self.cleaned_data["email"])
 
     @cached_property
     def credit_balance_cents(self) -> int:
@@ -2865,15 +2934,41 @@ class RegistrationForm(forms.ModelForm):
             # read one honest field instead of re-deriving what the form decided.
             registration.wants_newsletter = True
         registration.amount_paid_cents = 0  # set on payment success or, for a $0 total, on confirm
+        gift = self._take_buyer_off(registration) if self.gifting else None
         if self.is_waitlist:
             # Create the row already on the waitlist so Registration.save logs
             # WAITLIST_JOINED at creation time rather than REGISTRATION_CREATED.
             registration.status = Registration.Status.WAITLISTED
         if commit:
             registration.save()
+            if gift is not None:
+                gift.registration = registration
+                gift.save()
             self._create_waivers(registration)
             self._create_custom_answers(registration)
         return registration
+
+    def _take_buyer_off(self, registration: Registration) -> RegistrationGift:
+        """Make the recipient the person on the row and return the buyer as an unsaved gift (#1490 part 6).
+
+        The fields above the gift box were the buyer's. The questions only the person taking the class
+        can answer were not asked, and the newsletter and account boxes were not shown, so neither
+        subscribes nor makes an account for the recipient.
+        """
+        gift = RegistrationGift(
+            buyer_first_name=registration.first_name,
+            buyer_last_name=registration.last_name,
+            buyer_email=registration.email,
+            buyer_phone=registration.phone,
+            buyer_member=self.member,
+            message=self.cleaned_data["gift_message"],
+        )
+        registration.first_name = self.cleaned_data["gift_first_name"]
+        registration.last_name = self.cleaned_data["gift_last_name"]
+        registration.email = self.cleaned_data["gift_email"]
+        registration.phone = registration.pronouns = registration.prior_experience = registration.looking_for = ""
+        registration.wants_newsletter = registration.create_account = False
+        return gift
 
     def custom_answers(self) -> dict[int, str]:
         """Non-empty answers to the custom questions, keyed by question id.
@@ -2902,24 +2997,36 @@ class RegistrationForm(forms.ModelForm):
 
     def _create_waivers(self, registration: Registration) -> None:
         create_waivers(
-            registration, settings_obj=self.settings_obj, cleaned_data=self.cleaned_data, client_ip=self.client_ip
+            registration,
+            settings_obj=self.settings_obj,
+            cleaned_data=self.cleaned_data,
+            client_ip=self.client_ip,
+            # The buyer signs a gift for the recipient; the record says for whom (#1490 part 6).
+            signed_for=registration.full_name if self.gifting else "",
         )
 
 
 def create_waivers(
-    registration: Registration, *, settings_obj: ClassSettings, cleaned_data: dict[str, Any], client_ip: str
+    registration: Registration,
+    *,
+    settings_obj: ClassSettings,
+    cleaned_data: dict[str, Any],
+    client_ip: str,
+    signed_for: str = "",
 ) -> None:
     """Record the signed liability waiver, and the photo release when the class asks for one.
 
     The one place a Waiver row is written, so the site's registration form and the
     Eventbrite finish page (#652) record a signature identically: the text as shown, the
-    typed name and the signer's IP.
+    typed name and the signer's IP. ``signed_for`` names the person taking the class when
+    someone else signed for them (a gift's buyer, #1490 part 6).
     """
     Waiver.objects.create(
         registration=registration,
         kind=Waiver.Kind.LIABILITY,
         waiver_text=settings_obj.liability_waiver_text,
         signature_text=cleaned_data["liability_signature"],
+        signed_for=signed_for,
         ip_address=client_ip or None,
     )
     if registration.class_offering.requires_model_release:
@@ -2928,6 +3035,7 @@ def create_waivers(
             kind=Waiver.Kind.MODEL_RELEASE,
             waiver_text=settings_obj.model_release_waiver_text,
             signature_text=cleaned_data["model_release_signature"],
+            signed_for=signed_for,
             ip_address=client_ip or None,
         )
 

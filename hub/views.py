@@ -423,7 +423,8 @@ def member_directory(request: HttpRequest) -> HttpResponse:
     from membership.models import GuildMembership
 
     members = (
-        member_qs.select_related("membership_plan", "user")
+        member_qs.with_open_shop()
+        .select_related("membership_plan", "user")
         .prefetch_related(
             Prefetch(
                 "user__emailaddress_set",
@@ -466,6 +467,8 @@ def member_directory(request: HttpRequest) -> HttpResponse:
             "members": members,
             "current_member": current_member,
             "is_admin": is_admin,
+            # The Shop link (#1609) follows the Piece sales switch, like every Sell Your Work page.
+            "shops_on": BillingSettings.piece_sales_on(),
             "skill_categories": _skill_categories_with_approved(),
             "selected_skill": skill_slug,
             "guilds": guilds,
@@ -579,18 +582,16 @@ def _guild_pulse(guild: "Guild", limit: int = 6) -> list[dict[str, Any]]:
     return items[:limit]
 
 
+@login_required
 def guild_detail_redirect(request: HttpRequest, pk: int) -> HttpResponse:
     """301 an old numeric guild URL (/guilds/<id>/) to its slug URL — keeps shared links alive."""
     guild = get_object_or_404(Guild, pk=pk)
     return redirect("hub_guild_detail", slug=guild.slug, permanent=True)
 
 
+@login_required
 def guild_directory(request: HttpRequest) -> HttpResponse:
-    """Public guild directory — featured guilds first, then alphabetical.
-
-    Renders in guest chrome on the guilds surface (guilds.pastlives.space); the
-    sidebar context is ignored there but keeps parity on the members host.
-    """
+    """The guild directory, members only (#1616): featured guilds first, then alphabetical."""
     guilds = Guild.objects.directory().select_related("guild_lead").annotate(member_total=Count("memberships"))
     ctx = _get_hub_context(request)
     hero_stats = {
@@ -696,12 +697,13 @@ def _orientation_sections(
 GUILD_ANNOUNCEMENTS_PAGE_SIZE = 10
 
 
+@login_required
 def guild_announcements(request: HttpRequest, slug: str) -> HttpResponse:
     """Every published announcement one guild has posted, newest first, expired ones too (#952).
 
-    Gated exactly like :func:`guild_detail`, which is open to anyone with the link on the members
-    and guilds surfaces, so whoever can read the guild page can read its past posts. Only
-    Published rows: a pending, changes requested or declined proposal never shows.
+    Gated like :func:`guild_detail`, members only (#1616), so whoever can read the guild page can
+    read its past posts. Only Published rows: a pending, changes requested or declined proposal
+    never shows.
     """
     from django.core.paginator import Paginator
 
@@ -737,8 +739,9 @@ def _custom_request_forms(orientation_type: OrientationType) -> tuple[Any, Any]:
     return OrientationCustomRequestForm(auto_id=auto_id), amount_form
 
 
+@login_required
 def guild_detail(request: HttpRequest, slug: str) -> HttpResponse:
-    """Guild detail page — shows about text, active products, and cart interface."""
+    """Guild detail page, members only (#1616): about text, active products, and cart interface."""
     from billing.forms import CONTEXT_MEMBER_GUILD_PAGE, TabItemForm, build_product_split_formset
     from billing.models import Product
 
@@ -763,12 +766,9 @@ def guild_detail(request: HttpRequest, slug: str) -> HttpResponse:
 
     eyop_form = TabItemForm(context=CONTEXT_MEMBER_GUILD_PAGE, user=request.user, guild=guild)
 
-    # Editor affordances never render on the guest guilds surface: a logged-in
-    # lead there would otherwise see Edit / Adjust / product-admin buttons that
-    # 404 (the editor endpoints aren't in the guilds allowlist). Leads edit on FOG.
-    can_edit_this_guild = _can_edit_guild(request, guild) and getattr(request, "surface", "members") != "guilds"
-    # The Cubbies tab's Set Up Cubbies link (#1015): the guild's lead and staff, and admins, never on the guilds surface.
-    can_manage_cubbies_here = can_manage_cubbies(request, guild) and getattr(request, "surface", "members") != "guilds"
+    can_edit_this_guild = _can_edit_guild(request, guild)
+    # The Cubbies tab's Set Up Cubbies link (#1015): the guild's lead and staff, and admins.
+    can_manage_cubbies_here = can_manage_cubbies(request, guild)
     product_form = None
     product_splits_formset = None
     all_guilds = None
@@ -784,8 +784,7 @@ def guild_detail(request: HttpRequest, slug: str) -> HttpResponse:
     # Prepend the always-present, virtual "[Guild] Classes" link so it leads the Links card.
     # Only here in the detail view — never in the edit Links formset (which iterates
     # guild.links directly), so it's structurally non-editable and non-deletable.
-    guilds_surface = getattr(request, "surface", "members") == "guilds"
-    links = [guild.classes_link(guilds_surface=guilds_surface), *guild.links.all()]
+    links = [guild.classes_link(), *guild.links.all()]
     # One announcement, the newest still showing (#952); the rest live on the Past Announcements page,
     # linked once the guild has published more than one (expired ones count).
     published_announcements = guild.announcements.published()
@@ -794,29 +793,21 @@ def guild_detail(request: HttpRequest, slug: str) -> HttpResponse:
     has_past_announcements = published_announcement_count > 1
     # The Meetings tab (#891) holds the guild's meeting notes (the ones leads post in the editor),
     # for signed in viewers, newest meeting first (Meta.ordering), attachments in the same prefetch.
-    # It shows on the members surface when the guild has notes or the viewer can edit it, so a
-    # lead's empty state can point at the editor.
-    meeting_notes = (
-        list(guild.meeting_notes.prefetch_related("attachments"))
-        if not guilds_surface and request.user.is_authenticated
-        else []
-    )
-    show_meetings_tab = not guilds_surface and (bool(meeting_notes) or can_edit_this_guild)
+    # It shows when the guild has notes or the viewer can edit it, so a lead's empty state can
+    # point at the editor.
+    meeting_notes = list(guild.meeting_notes.prefetch_related("attachments"))
+    show_meetings_tab = bool(meeting_notes) or can_edit_this_guild
     # Gate the roster on the viewer, not just the guild opt-in: an anonymous guest
     # must never see member names/avatars (the count-only chip lives in the hero).
     roster = guild.roster_members() if guild.show_members and member is not None else None
     is_member_of_guild = member is not None and guild.memberships.filter(member=member).exists()
     # Share and Invite (#1137) show only on a guild members can see: a hidden guild's public link
-    # opens for nobody but its leaders. Invite is the guild's lead, staff and admins, members surface only.
+    # opens for nobody but its leaders. Invite is the guild's lead, staff and admins.
     shows_share = guild.is_active
-    can_invite_here = guild.is_active and can_manage_cubbies_here  # can_invite_to_guild, already off the guilds surface
+    can_invite_here = guild.is_active and can_manage_cubbies_here  # can_invite_to_guild
     from membership.guild_invites import banner_invite
 
-    guild_invite = (
-        banner_invite(guild, member, is_member=is_member_of_guild)
-        if member is not None and not guilds_surface
-        else None
-    )
+    guild_invite = banner_invite(guild, member, is_member=is_member_of_guild) if member is not None else None
 
     from classes.models import ClassOffering
 
@@ -922,11 +913,9 @@ def guild_detail(request: HttpRequest, slug: str) -> HttpResponse:
     # The block until paid (#456): the orientation section shows the fee with a Pay button.
     unpaid_late_fee = unpaid_fee_for(member) if member is not None and show_orientation else None
 
-    # The Wiki tab (spec B). Three gates: the feature flag, the members surface (the guest
-    # guilds surface does not resolve wiki URLs, so a tab of links nobody can follow is a
-    # dead end), and a linked Member — the wiki is login-required. The context builder runs
-    # ONLY inside this guard, so a wiki that is off or raising cannot take a guild page down.
-    wiki_tab_enabled = is_on("wiki") and getattr(request, "surface", "members") != "guilds" and member is not None
+    # The Wiki tab (spec B). Two gates: the feature flag and a linked Member. The context builder
+    # runs ONLY inside this guard, so a wiki that is off or raising cannot take a guild page down.
+    wiki_tab_enabled = is_on("wiki") and member is not None
     wiki_tab_context: dict[str, Any] = {}
     if wiki_tab_enabled:
         from hub.wiki_views import guild_wiki_tab_block
@@ -934,24 +923,20 @@ def guild_detail(request: HttpRequest, slug: str) -> HttpResponse:
         wiki_tab_context = guild_wiki_tab_block(request, guild)
 
     # The Reservations tab (#502): the guild's items as the Reservations page's own cards, while
-    # the guild has the tab on. Two gates, as the Wiki tab has: the members surface (the guest
-    # guilds surface does not resolve the item pages or the Reservations page) and a linked
-    # Member (an anonymous visitor would see every card read "Membership inactive", and the
-    # pages behind them are login required).
+    # the guild has the tab on, for a linked Member (a user with no Member would see every card
+    # read "Membership inactive").
     from hub.equipment_views import _equipment_queryset, reservation_cards
 
     guild_reservation_cards = (
-        reservation_cards(member, _equipment_queryset().on_guild_page(guild))
-        if member is not None and not guilds_surface
-        else []
+        reservation_cards(member, _equipment_queryset().on_guild_page(guild)) if member is not None else []
     )
 
-    # The Cubbies tab (#977): while the guild has it on, on the members surface, for a linked Member
-    # (the Reservations tab's two gates). With the switch off it still shows the viewer's own Your
+    # The Cubbies tab (#977): while the guild has it on, for a linked Member (the Reservations
+    # tab's gate). With the switch off it still shows the viewer's own Your
     # Cubby cards while they rent here (#978), so they can always cancel or fix their card.
     from membership.cubbies import CubbyTab
 
-    cubby_tab = CubbyTab.for_page(guild, member) if member is not None and not guilds_surface else None
+    cubby_tab = CubbyTab.for_page(guild, member) if member is not None else None
 
     # The Kiln Tickets tab (#691): the kiln guild's page only; None (no query) on every other guild.
     from kiln.services import guild_kiln_home
@@ -959,19 +944,17 @@ def guild_detail(request: HttpRequest, slug: str) -> HttpResponse:
     kiln_home = guild_kiln_home(
         guild,
         member,
-        guilds_surface=guilds_surface,
         show_older=request.GET.get("older") == "1",
         acting_admin=bool(getattr(getattr(request, "view_as", None), "is_admin", False)),
     )
 
-    # The Polls tab (#925 part 2): members surface only (the guest guilds surface allowlists no
-    # poll view, so it could not vote or post there), shown when the guild has a poll or the viewer
-    # may post one (can_edit_guild). Three queries with polls, one without; none on the guilds surface.
+    # The Polls tab (#925 part 2): shown when the guild has a poll or the viewer may post one
+    # (can_edit_guild). Three queries with polls, one without.
     from polls.forms import NewPollForm
     from polls.models import ANSWER_MAX_LENGTH, MAX_CHOICES, GuildPolls
 
-    guild_polls = None if guilds_surface else GuildPolls.load(guild, member, dj_timezone.now())
-    show_polls_tab = guild_polls is not None and (bool(guild_polls) or can_edit_this_guild)
+    guild_polls = GuildPolls.load(guild, member, dj_timezone.now())
+    show_polls_tab = bool(guild_polls) or can_edit_this_guild
     poll_form_context = (
         {"poll_form": NewPollForm(), "max_choices": MAX_CHOICES, "answer_max_length": ANSWER_MAX_LENGTH}
         if show_polls_tab and can_edit_this_guild
@@ -7606,7 +7589,7 @@ def guild_mailing_list_import(request: HttpRequest, pk: int) -> HttpResponse:
 def spaces(request: HttpRequest) -> HttpResponse:
     """Public Spaces page — the interactive map (tab 1) and the full space listings (tab 2).
 
-    Public-read like ``guild_detail`` (no ``@login_required``), but occupant identity is
+    Public-read (no ``@login_required``), but occupant identity is
     doubly gated: a guest sees only occupancy *status* (a space reads "Occupied" with no
     name), while occupant names/cards render only for logged-in members AND only for
     occupants who opted in via ``Member.show_on_space_map`` (default off — see
@@ -9300,6 +9283,7 @@ def calendar_events_partial(request: HttpRequest) -> HttpResponse:
     return render(request, "hub/partials/calendar_content.html", cal_ctx)
 
 
+@login_required
 def guild_calendar_events_partial(request: HttpRequest, pk: int) -> HttpResponse:
     """HTMX partial — calendar grid/list scoped to one guild (its iCal events plus the
     guild's CMS classes and orientation slots). Drives the Guild Calendar tab's nav."""

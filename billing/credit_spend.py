@@ -272,12 +272,13 @@ def plan_refund(amount_cents: int, *, card_left: int, credit_left: int, all_as_c
 
 
 def refund_home(registration: Registration) -> tuple[int | None, int | None] | None:
-    """Who holds money refunded as credit beyond what the signup spent: its spender, its member, or its code.
+    """Who holds money refunded as credit beyond what the signup spent: its spender, its payer, or its code.
 
+    The payer is a gift's signed in buyer, never the recipient (#1490 part 6), else the signup's member.
     Returns ``(member_id, certificate_id)`` with one of the two set, or None when there is nobody, a guest who paid with no code, so All as credit is not offered.
     """
     spent = list(Credit.objects.held_by(registration).order_by("pk").values_list("member_id", "certificate_id"))
-    member_id = next((member for member, _ in spent if member is not None), registration.member_id)
+    member_id = next((member for member, _ in spent if member is not None), registration.payer_member_id)
     if member_id is not None:
         return (member_id, None)
     certificate_id = next((certificate for _, certificate in spent if certificate is not None), None)

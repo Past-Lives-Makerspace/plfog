@@ -145,8 +145,8 @@ def can_view_guild(request: HttpRequest, guild: Guild) -> bool:
     """True when this request may open the guild's page.
 
     A hidden guild (``is_active=False``) is private to admins (``view_as`` aware) and the
-    guild's own lead and staff, on both surfaces. The Help Center's example guild stays
-    open to everyone: it is hidden by design and the guides link straight to it.
+    guild's own lead and staff. The Help Center's example guild stays open to every signed
+    in member: it is hidden by design and the guides link straight to it.
     """
     from membership.models import EXAMPLE_GUILD_SLUG
 

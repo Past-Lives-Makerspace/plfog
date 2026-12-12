@@ -2732,6 +2732,7 @@ class PageView(models.Model):
         MEMBERS = "members", "Members"
         CLASSES = "classes", "Classes"
         TOURS = "tours", "Tours"
+        # Rows from before #1616 only: the guilds host now 301s every request to the members host.
         GUILDS = "guilds", "Guilds"
 
     user = models.ForeignKey(

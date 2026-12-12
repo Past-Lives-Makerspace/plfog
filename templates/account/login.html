@@ -30,7 +30,7 @@
       <div class="bk-auth-divider">or</div>
       <div class="bk-auth-links">
         <p>New to Past Lives? <a href="{% url 'account_signup' %}">Create an account</a></p>
-        {% if not is_guilds_surface %}<p>Booked as a guest? <a href="{% url 'account:lookup' %}">Look up your class.</a></p>{% endif %}
+        <p>Booked as a guest? <a href="{% url 'account:lookup' %}">Look up your class.</a></p>
       </div>
       <div class="bk-auth-foot">
         <b>Heads up:</b> if you registered for a class as a guest, use the same email you signed up with — that's how we find your bookings.

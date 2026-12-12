@@ -13,7 +13,7 @@ from unittest.mock import patch
 import pytest
 from django.contrib.auth.models import User
 from django.db import connection
-from django.test import Client, override_settings
+from django.test import Client
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
@@ -35,15 +35,6 @@ from tests.membership.factories import (
 )
 
 pytestmark = pytest.mark.django_db
-
-GUILDS_HOST = "guilds.pastlives.space"
-GUILDS_SETTINGS = dict(
-    ALLOWED_HOSTS=[GUILDS_HOST, "testserver"],
-    GUILDS_HOSTS=[GUILDS_HOST],
-    GUILDS_BASE_URL=f"https://{GUILDS_HOST}",
-    BOOK_BASE_URL="https://book.pastlives.space",
-    MEMBER_BASE_URL="https://members.pastlives.space",
-)
 
 
 def _login(client: Client, username: str, *, fog_role: str = Member.FogRole.MEMBER) -> User:
@@ -447,28 +438,6 @@ def describe_the_guild_page():
         assert "On now: Private class until" in block
         assert "Secret Workshop Qv" not in html
 
-    def it_renders_the_lights_on_the_public_guilds_site_without_private_titles(client: Client):
-        guild = GuildFactory()
-        location = LocationFactory(name="Print Studio", guild=guild)
-        private = ClassOfferingFactory(
-            title="Secret Workshop Qw", status=ClassOffering.Status.PUBLISHED, is_private=True, area=location
-        )
-        ClassSessionFactory(class_offering=private, starts_at=timezone.now() - timedelta(minutes=10))
-        EquipmentReservationFactory(
-            equipment=EquipmentFactory(name="Etching Press", area=location),
-            starts_at=timezone.now() + timedelta(minutes=20),
-            ends_at=timezone.now() + timedelta(minutes=80),
-        )
-        with override_settings(**GUILDS_SETTINGS):
-            response = client.get(f"/guilds/{guild.slug}/", HTTP_HOST=GUILDS_HOST)
-        assert response.status_code == 200
-        html = response.content.decode()
-        assert "css/locations.css" in html
-        block = html.split("data-area-status")[1].split("</section>")[0]
-        assert 'data-area-light="open"' in block
-        assert "On now: Private class until" in block
-        assert "Secret Workshop Qw" not in html
-
     def it_lays_the_lights_out_as_one_wrapping_row():
         # #892: several lights share a row and wrap, each sized to its words, never stretched.
         from django.conf import settings
@@ -491,14 +460,6 @@ def describe_the_guild_page():
             assert response.status_code == 200
             statuses.assert_not_called()
             assert response.context["location_statuses"] == []
-            assert "data-area-status" not in response.content.decode()
-
-        def it_drops_the_section_on_the_public_guilds_site_too(client: Client):
-            guild = GuildFactory(show_location_status=False)
-            LocationFactory(name="Print Studio", guild=guild)
-            with override_settings(**GUILDS_SETTINGS):
-                response = client.get(f"/guilds/{guild.slug}/", HTTP_HOST=GUILDS_HOST)
-            assert response.status_code == 200
             assert "data-area-status" not in response.content.decode()
 
         def it_shows_them_again_when_turned_back_on(client: Client):

@@ -484,6 +484,22 @@ class ClassRecord(models.Model):
         """Whether search engines should index this class's page: Scheduled or Between runs (#1260)."""
         return self.state in (self.State.SCHEDULED, self.State.BETWEEN_RUNS) and not self.no_longer_offered
 
+    @classmethod
+    def with_date_to_book(cls) -> "models.QuerySet[ClassRecord]":
+        """Classes with a run open to book (#1615): the one rule for whether search should see a class page now.
+
+        A run is ``bookable()``: published, not private, not a hidden demo, with its first session
+        to come or its flexible window open. Seats are never read, so a full class with a date to
+        come stays. The sitemap filters on this, and :attr:`has_date_to_book` asks it about one class,
+        so the sitemap and the page's robots tag never disagree.
+        """
+        return cls.objects.filter(Exists(ClassOffering.objects.bookable().filter(class_record=OuterRef("pk"))))
+
+    @property
+    def has_date_to_book(self) -> bool:
+        """Whether this class has a run open to book (:meth:`with_date_to_book`); one query."""
+        return type(self).with_date_to_book().filter(pk=self.pk).exists()
+
     def course_json_ld(
         self, page_run: "ClassOffering", dates: "Sequence[ClassOffering]", *, register_links: bool
     ) -> dict[str, Any]:
@@ -697,8 +713,44 @@ class ClassRecord(models.Model):
             candidate
             for candidate in candidates
             if not cls.objects.filter(slug=candidate).exists()
+            and not FoldedClass.objects.filter(slug=candidate).exists()
             and not ClassOffering.objects.filter(slug=candidate).exclude(pk__in=own).exists()
         )
+
+
+class FoldedClass(models.Model):
+    """A class folded into the same class it duplicated (#1617, ``classes.folding``).
+
+    Its old address answers with a 301 to the class it joined, and is never handed to a new class.
+    The titles its runs had are kept so the fold can be undone (the migration's reverse).
+    """
+
+    slug = models.SlugField(
+        max_length=255,
+        unique=True,
+        help_text="The folded class's old address under /classes/. It now redirects to the class it joined.",
+    )
+    into = models.ForeignKey(
+        ClassRecord,
+        on_delete=models.CASCADE,
+        related_name="folded_classes",
+        help_text="The class it was folded into, which now holds its runs.",
+    )
+    title = models.CharField(max_length=255, help_text="The folded class's title before the fold.")
+    state = models.CharField(
+        max_length=20,
+        choices=ClassRecord.State.choices,
+        help_text="The folded class's state before the fold.",
+    )
+    runs = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text='Each run moved, by id, with its title and grouping key before the fold: {"<id>": {...}}.',
+    )
+    folded_at = models.DateTimeField(help_text="When the class was folded.")
+
+    def __str__(self) -> str:
+        return f"{self.slug} folded into {self.into_id}"
 
 
 # Storage folder + ceiling constants for class hero images. Keys under this prefix are
@@ -2538,6 +2590,7 @@ class ClassOffering(HeroCropMixin, models.Model):
         if old is not None:
             self._carry_to_class(old, update_fields)
             self._queue_google_calendar_sync(old, update_fields)
+            self._join_matching_class(old, update_fields)
         self._refresh_class_state(old)
 
         if creating:
@@ -2568,6 +2621,59 @@ class ClassOffering(HeroCropMixin, models.Model):
             from core.tasks import enqueue_on_commit
 
             enqueue_on_commit(sync_class_google_events, self.pk)
+
+    def _join_matching_class(self, old: "ClassOffering", update_fields: Iterable[str] | None) -> None:
+        """A fresh class's only run, published, joins the class it duplicates (#1617, ``classes.folding``).
+
+        Run when this save published the run of a class that has never been live: its only run, the
+        class never yet Scheduled or Between runs (``state_changed_at`` unset), the run never posted to
+        #classes and holding no signup. So a Duplicate's first publish joins, while an established class
+        unpublished and approved again, or sent back for changes and resubmitted, stays as it is.
+
+        It joins :func:`classes.folding.class_to_join`: the oldest class with the same Class Type,
+        instructors, description and base title, in any state (a Retired one comes back), else the
+        oldest with a date to book. The run moves there and takes the class's title, the fresh class's
+        address redirects to it, and a survivor titled with old dates is renamed to its base title. The
+        fold sends nothing itself: this publish's own Google Calendar task reads the new title, each
+        other renamed live run is queued as a title edit queues it, and the class's posts are refreshed.
+        """
+        written = update_fields is None or "status" in update_fields
+        if not (written and old.status != self.Status.PUBLISHED and self.status == self.Status.PUBLISHED):
+            return
+        own_class_id = self.class_record_id
+        if type(self)._default_manager.filter(class_record_id=own_class_id).exclude(pk=self.pk).exists():
+            return
+        record = ClassRecord.objects.get(pk=own_class_id)
+        if record.state != ClassRecord.State.RETIRED or record.state_changed_at is not None:
+            return
+        if self.channel_announced_at is not None or self.registrations.exists():
+            return
+        from django.apps import apps
+
+        from classes import folding
+
+        now = timezone.now()
+        target_id = folding.class_to_join(apps, self.pk, now)
+        if target_id is None:
+            return
+        result = folding.fold(apps, target_id, [own_class_id], now)
+        moved = type(self)._default_manager.only("title", "grouping_key").get(pk=self.pk)
+        self.title, self.grouping_key = moved.title, moved.grouping_key
+        self.class_record = ClassRecord.objects.get(pk=target_id)
+
+        from classes.tasks import sync_class_google_events
+        from core.tasks import enqueue_on_commit
+        from social.tasks import refresh_class_posts
+
+        renamed_live = (
+            type(self)
+            ._default_manager.filter(pk__in=result.renamed_run_ids, status=self.Status.PUBLISHED, is_private=False)
+            .exclude(pk=self.pk)
+            .values_list("pk", flat=True)
+        )
+        for run_id in renamed_live:
+            enqueue_on_commit(sync_class_google_events, run_id)
+        enqueue_on_commit(refresh_class_posts, target_id)
 
     def _refresh_class_state(self, old: "ClassOffering | None") -> None:
         """Recompute the class's state when this save published, cancelled, archived or moved the run (#1260)."""
@@ -7100,6 +7206,14 @@ class Waiver(models.Model):
     kind = models.CharField(max_length=20, choices=Kind.choices, help_text="Which waiver was signed.")
     waiver_text = models.TextField(help_text="Full text as shown at time of signing (audit record).")
     signature_text = models.CharField(max_length=255, help_text="Name typed as signature.")
+    signed_for = models.CharField(
+        max_length=201,
+        blank=True,
+        help_text=(
+            "Who the signer signed for, when a buyer signs for the person taking a gifted class (#1490 part 6). "
+            "Blank when the person taking the class signed."
+        ),
+    )
     ip_address = models.GenericIPAddressField(null=True, blank=True, help_text="Client IP at time of signing.")
     signed_at = models.DateTimeField(auto_now_add=True)
 
@@ -7111,6 +7225,44 @@ class Waiver(models.Model):
 
     def __str__(self) -> str:
         return f"{self.get_kind_display()} for registration {self.registration_id}"
+
+
+class RegistrationGift(models.Model):
+    """The buyer behind a gifted seat (#1490 part 6).
+
+    The registration's own name and email are the recipient's, who takes the seat and gets the class
+    emails. This row is the buyer, who paid, gets the receipt and any refund, and signed the waiver
+    for the recipient. A registration with no gift row was bought by the person taking the class.
+    """
+
+    registration = models.OneToOneField(
+        "Registration",
+        on_delete=models.CASCADE,
+        related_name="gift",
+        help_text="The gifted seat.",
+    )
+    buyer_first_name = models.CharField(max_length=100, help_text="The buyer's first name.")
+    buyer_last_name = models.CharField(max_length=100, help_text="The buyer's last name.")
+    buyer_email = models.EmailField(help_text="Where the buyer's receipt, refund receipt and any payment link go.")
+    buyer_phone = models.CharField(max_length=20, blank=True, help_text="The buyer's phone, if they gave one.")
+    buyer_member = models.ForeignKey(
+        "membership.Member",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="class_gifts_bought",
+        help_text="The signed in member who bought it, whose credit it spent and gets back; blank for a guest.",
+    )
+    message = models.TextField(max_length=500, blank=True, help_text="The buyer's note to the recipient.")
+    created_at = models.DateTimeField(auto_now_add=True, help_text="When the gift was made.")
+
+    def __str__(self) -> str:
+        return f"Gift from {self.buyer_name} for registration {self.registration_id}"
+
+    @property
+    def buyer_name(self) -> str:
+        """The buyer's full name."""
+        return f"{self.buyer_first_name} {self.buyer_last_name}".strip()
 
 
 class RegistrationStatus(models.TextChoices):
@@ -7632,6 +7784,50 @@ class Registration(models.Model):
 
     def __str__(self) -> str:
         return f"{self.email} → {self.class_offering.title}"
+
+    # --- Who pays: the buyer of a gift, else the person taking the class (#1490 part 6) -----
+
+    @property
+    def gift_or_none(self) -> RegistrationGift | None:
+        """This seat's gift row, or None when the person taking the class bought it."""
+        try:
+            return self.gift
+        except RegistrationGift.DoesNotExist:
+            return None
+
+    @property
+    def is_gift(self) -> bool:
+        """Whether someone else bought this seat for the person taking the class."""
+        return self.gift_or_none is not None
+
+    @property
+    def full_name(self) -> str:
+        """The name of the person taking the class."""
+        return f"{self.first_name} {self.last_name}".strip()
+
+    @property
+    def payer_email(self) -> str:
+        """Where money mail goes: Stripe's receipt, a payment link and the refund receipt."""
+        gift = self.gift_or_none
+        return gift.buyer_email if gift is not None else self.email
+
+    @property
+    def payer_first_name(self) -> str:
+        """The first name money mail greets."""
+        gift = self.gift_or_none
+        return gift.buyer_first_name if gift is not None else self.first_name
+
+    @property
+    def payer_member(self) -> Member | None:
+        """The member whose credit this seat spends and gets back: a gift's signed in buyer, else the attendee's member."""
+        gift = self.gift_or_none
+        return gift.buyer_member if gift is not None else self.member
+
+    @property
+    def payer_member_id(self) -> int | None:
+        """The pk of :attr:`payer_member`, read without loading the member."""
+        gift = self.gift_or_none
+        return gift.buyer_member_id if gift is not None else self.member_id
 
     def describe_activity(self, activity: SiteActivity) -> ActivityLine:
         """The Activity Feed's line for a row about this seat (#1330): what happened, and in which class.
@@ -8373,20 +8569,30 @@ class Registration(models.Model):
 
     def refund_receipt_context(self) -> dict[str, Any]:
         """The documented context keys the shared refund service reads (see the protocol)."""
-        from django.urls import reverse
 
         from classes.emails import _absolute_url
 
-        guest_name = f"{self.first_name} {self.last_name}".strip()
+        # A gift's buyer paid, so the buyer gets the refund receipt and is named as the payer (#1490 part 6).
+        gift = self.gift_or_none
+        payer = self.payer_member
+        guest_name = gift.buyer_name if gift is not None else self.full_name
         return {
             "item_title": self.class_offering.title,
-            "recipient_email": self.email,
-            "recipient_name": self.first_name or "there",
-            "payer_name": self.member.staff_label if self.member is not None else (guest_name or self.email),
-            "member": self.member,
-            "manage_url": _absolute_url(reverse("classes:my_registration", kwargs={"token": self.self_serve_token})),
-            "in_app_url": reverse("classes:my_registration", kwargs={"token": self.self_serve_token}),
+            "recipient_email": self.payer_email,
+            "recipient_name": self.payer_first_name or "there",
+            "payer_name": payer.staff_label if payer is not None else (guest_name or self.payer_email),
+            "member": payer,
+            # A gift's buyer never gets the recipient's manage link, which can cancel their seat: the class page instead.
+            "manage_url": self.class_offering.public_url if gift is not None else _absolute_url(self.manage_path),
+            "in_app_url": self.class_offering.public_path if gift is not None else self.manage_path,
         }
+
+    @property
+    def manage_path(self) -> str:
+        """The self-serve page's path, which can cancel this seat: only ever for the person taking the class."""
+        from django.urls import reverse
+
+        return reverse("classes:my_registration", kwargs={"token": self.self_serve_token})
 
     def on_fully_refunded(self, reason: str, actor: "User | None") -> None:
         """Full-refund bookkeeping: status to REFUNDED, seat freed, waitlist promoted."""
@@ -8720,6 +8926,18 @@ class Registration(models.Model):
             **{name: getattr(self, name) for name in copied},
         )
         fresh._restore_save()
+        gift = self.gift_or_none
+        if gift is not None:
+            # Still a gift: its buyer pays the link and gets any refund, never the recipient (#1490 part 6).
+            RegistrationGift.objects.create(
+                registration=fresh,
+                buyer_first_name=gift.buyer_first_name,
+                buyer_last_name=gift.buyer_last_name,
+                buyer_email=gift.buyer_email,
+                buyer_phone=gift.buyer_phone,
+                buyer_member=gift.buyer_member,
+                message=gift.message,
+            )
         RegistrationAnswer.objects.bulk_create(
             RegistrationAnswer(registration=fresh, question_id=answer.question_id, answer_text=answer.answer_text)
             for answer in self.custom_answers.all()
@@ -8730,6 +8948,7 @@ class Registration(models.Model):
                 kind=waiver.kind,
                 waiver_text=waiver.waiver_text,
                 signature_text=waiver.signature_text,
+                signed_for=waiver.signed_for,
                 ip_address=waiver.ip_address,
             )
             # signed_at is auto_now_add; the copy keeps when the person actually signed.

@@ -3,6 +3,8 @@
 {% block title %}Sell Your Work{% endblock %}
 {% block extra_head %}
 <link rel="stylesheet" href="{% static 'css/sell.css' %}">
+<link rel="stylesheet" href="{% static 'css/share-menu.css' %}">
+<script defer src="{% static 'js/class_share.js' %}"></script>
 {% endblock %}
 
 {% block content %}
@@ -16,6 +18,18 @@ Context: pieces (Piece rows with photos prefetched), rows ((piece, its billing.p
 {% url 'sell:new' as new_url %}
 {% include "components/page_header.html" with title="Sell Your Work" description="List pieces you made to sell from the shelf." new_key="sell.your-work" action_url=new_url action_label="+ New Piece" action_class="pl-btn pl-btn--primary" action_help_key="sell.new-piece" %}
 <div class="pl-sell-walkthrough" data-sell-walkthrough>{% walkthrough_button "sell-your-work" %}</div>
+
+{# The shop setting and Share My Shop (#1609); Share hides while the shop is Off. #}
+<div class="hub-card pl-sell-shop" data-sell-shop>
+    <form method="post" action="{% url 'sell:shop' %}" class="pl-sell-shop__form">
+        {% csrf_token %}
+        {% include "components/radio_group.html" with field=shop_form.shop_visibility choice_hints=shop_form.choice_hints %}
+        <div class="pl-sell-shop__actions">
+            <button type="submit" class="pl-btn pl-btn--primary" data-sell-shop-save>Save</button>
+            {% if shop_shareable %}{% include "components/share_menu.html" with share_url=artist.shop_url share_title="Shop: "|add:artist.public_name share_text="My pieces for sale at Past Lives Makerspace" share_dialog="Share my shop" share_menu_label="Share my shop" share_link_label="Shop link" share_hook="data-sell-shop-share" share_label="Share My Shop" %}{% endif %}
+        </div>
+    </form>
+</div>
 
 <div class="hub-card">
     {% if pieces %}

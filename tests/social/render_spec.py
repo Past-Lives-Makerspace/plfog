@@ -20,7 +20,7 @@ from social.render.catalog import (
     cover,
     cover_layout,
 )
-from social.render.slides import MEASURE, SS, ClassSlides, back, front
+from social.render.slides import MEASURE, SS, ClassSlides, back, book_lines, front, taught_by
 
 WIDE = Image.new("RGB", (1600, 900), (40, 120, 200))
 
@@ -29,11 +29,11 @@ def _class(**fields: object) -> ClassSlides:
     base: dict[str, object] = {
         "title": "Make a Cup!",
         "photo": WIDE,
-        "when": "Wed Dec 16 · 6 – 7:30 PM",
+        "when": "Wed Dec 16 · 6 to 7:30 PM",
         "who": "Quillon Marbeck",
         "price": "$60",
         "about": "Hand-build a slab cup and turn it into a mug or a tumbler.",
-        "date_lines": ["Wed Dec 16 · 6 – 7:30 PM"],
+        "date_lines": ["Wed Dec 16 · 6 to 7:30 PM"],
     }
     return ClassSlides(**(base | fields))  # type: ignore[arg-type]
 
@@ -188,3 +188,128 @@ def describe_cover_fit():
         _assert_nothing_touches(rows)
         assert max(row.bottom for row in rows) < ART_TOP and rows[0].date.size < 21
         assert cover_layout(_items(JANUARY, 14))[0].date.size == 21
+
+
+def describe_booking_line():
+    """Every slide names the one public booking address, ``BOOK_BASE_URL`` (QC, 2026-12-11: post #20 said
+    "Book at members.pastlives.space/classes" while every other channel said classes.pastlives.space)."""
+
+    def it_names_the_classes_site_by_its_host():
+        assert book_lines() == ("Book at classes.pastlives.space", "Class sizes are small. Link in bio.")
+
+    def it_follows_the_setting_rather_than_a_typed_address(settings):
+        settings.BOOK_BASE_URL = "https://book.example.test/"
+        assert book_lines()[0] == "Book at book.example.test"
+
+    def it_is_what_the_class_back_and_the_catalog_page_both_draw(monkeypatch):
+        drawn: list[str] = []
+
+        def spy() -> tuple[str, str]:
+            drawn.append("asked")
+            return ("Book at x", "y")
+
+        monkeypatch.setattr(slides, "book_lines", spy)
+        back(_class())
+        carousel("December", [CatalogClass("Class 1", "Glass Guild", "Dec 1", WIDE, (50.0, 50.0), "Wed", "Q", "($60)")])
+        assert len(drawn) == 2
+
+
+def describe_instructor_line():
+    """The front names the instructor the way the back does (QC, 2026-12-11: "2-session class · ... / Class with
+    Erin Horgan Corrales" said "class" twice under a title that already says "with Erin")."""
+
+    def it_reads_taught_by():
+        assert taught_by("Erin Horgan Corrales") == "Taught by Erin Horgan Corrales"
+
+    def it_is_the_line_both_slides_draw(monkeypatch):
+        asked: list[str] = []
+
+        def spy(who: str) -> str:
+            asked.append(who)
+            return f"Taught by {who}"
+
+        monkeypatch.setattr(slides, "taught_by", spy)
+        front(_class())
+        back(_class())
+        assert asked == ["Quillon Marbeck", "Quillon Marbeck"]
+
+
+def describe_title_numerals():
+    """QC, 2026-12-11: "101" in a title drew as short old-style figures ("ıoı"). Pillow here has no raqm, so the
+    font's ``lnum`` feature can't be asked for; the title font itself must map 0-9 to its lining figures."""
+
+    def _ink_height(text: str, font: object) -> int:
+        image = Image.new("L", (2000, 400), 0)
+        from PIL import ImageDraw
+
+        ImageDraw.Draw(image).text((20, 300), text, font=font, fill=255, anchor="ls")  # type: ignore[arg-type]
+        box = image.getbbox()
+        assert box is not None
+        return box[3] - box[1]
+
+    @pytest.mark.parametrize("digits", ["101", "0123456789"])
+    def it_sets_digits_as_tall_as_capitals(digits: str):
+        font = slides._title_font(42)
+        assert abs(_ink_height(digits, font) - _ink_height("HIE", font)) <= 2
+
+    def it_is_the_title_font_the_catalog_draws_too():
+        from social.render import catalog
+
+        assert catalog._title_font is slides._title_font
+
+
+def describe_front_facts_fit():
+    """QC, 2026-12-11: #19's facts ran to four lines and "($250)" sat on the gold arrow."""
+
+    def it_drops_the_kind_of_class_when_the_dates_line_would_wrap():
+        long_when = "2-day class · Jan 9 to 10 or 23 to 24 · 9 AM to 12 PM"
+        assert slides._fact_lines(_class(when=long_when, who="Alex Wendt", price="$250")) == [
+            "Jan 9 to 10 or 23 to 24 · 9 AM to 12 PM",
+            "Taught by Alex Wendt",
+            "($250)",
+        ]
+
+    def it_keeps_a_dates_line_that_fits_whole():
+        when = "4-session class · Mar 2 to 11 · 6 to 9 PM"
+        assert slides._fact_lines(_class(when=when))[0] == when
+
+    def it_keeps_the_facts_clear_of_the_arrow():
+        image = front(_class(when="2-day class · Jan 9 to 10 or 23 to 24 · 9 AM to 12 PM", price="$250"))
+        assert image.size == (1080, 1350)
+
+    def it_refuses_facts_that_cannot_fit_in_three_lines():
+        endless = "Mon Jan 4, 11, 18, 25 and Feb 1, 8, 15, 22 and Mar 1, 8, 15, 22, 29 or Tue Jan 5, 12, 19, 26"
+        with pytest.raises(slides.SlideDoesNotFit):
+            front(_class(when=f"{endless} · {endless} · 6 to 9 PM"))
+
+    def it_refuses_ink_that_reaches_the_arrow(monkeypatch):
+        monkeypatch.setattr(slides, "ARROW_TOP", slides.FACTS_TOP + 40)
+        with pytest.raises(slides.SlideDoesNotFit):
+            front(_class())
+
+
+def describe_note_widows():
+    """QC, 2026-12-11: #27 and #38's backs ended their description on "up." alone on the last line."""
+
+    def _widowed() -> str:
+        font = slides._text_font(25)
+        inner = (slides.NOTE_W - 2 * slides.NOTE_PAD[1]) * SS
+        for n in range(4, 80):
+            text = " ".join(["Roll sushi with friends"] * n) + " and get it picked up."
+            if len(slides._lines(text, font, 0, inner)[-1].split()) == 1:
+                return text
+        raise AssertionError("no widowed text found")
+
+    def it_never_leaves_one_word_alone_on_the_last_line():
+        about = slides._note_blocks(_class(about=_widowed()), 25)[1]
+        assert len(about.lines[-1].split()) >= 2
+
+    def it_leaves_a_text_with_no_widow_wrapped_as_before():
+        font = slides._text_font(25)
+        inner = (slides.NOTE_W - 2 * slides.NOTE_PAD[1]) * SS
+        text = next(
+            t
+            for t in (" ".join(["Hand-build a slab cup"] * n) for n in range(3, 40))
+            if len(slides._lines(t, font, 0, inner)) > 1 and len(slides._lines(t, font, 0, inner)[-1].split()) > 1
+        )
+        assert slides._note_blocks(_class(about=text), 25)[1].lines == slides._lines(text, font, 0, inner)

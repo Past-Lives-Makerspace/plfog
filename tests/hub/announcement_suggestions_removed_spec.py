@@ -48,14 +48,14 @@ def describe_the_guild_page():
         assert "be the first to suggest one" not in html
         assert "No announcements yet." in html
 
-    def it_still_shows_an_editor_the_public_page_button():
+    def it_shows_an_editor_no_public_page_button_now_guild_pages_are_members_only():
         guild = GuildFactory(name="Zorblax Public Guild")
         html = (
             _client("zsr_admin", fog_role=Member.FogRole.ADMIN)
             .get(reverse("hub_guild_detail", args=[guild.slug]))
             .content.decode()
         )
-        assert "public page as a guest" in html
+        assert "public page as a guest" not in html
 
     def it_still_shows_a_lead_post():
         guild = GuildFactory(name="Zorblax Posted Guild")

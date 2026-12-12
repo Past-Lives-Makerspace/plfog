@@ -54,6 +54,10 @@ def describe_the_instructor_page():
     def instructor() -> Member:
         return InstructorFactory(instructor_slug="qzx-teacher")
 
+    def it_asks_search_engines_to_leave_it_out(client, instructor):
+        # Reached from a class page, never by search (#1614).
+        assert '<meta name="robots" content="noindex">' in _instructor_page(client, instructor)
+
     def it_shows_a_class_with_two_dates_once_at_its_soonest(client, instructor):
         first = _run("Qzx Two Dates", days=20, instructor=instructor)
         _second_run(first, days=5, instructor=instructor)

@@ -25,7 +25,7 @@ The home "Get started" checklist a new Member works through (`Member.onboarding`
 _Avoid_: onboarding wizard, onboarding questions, onboarding form.
 
 **Class**:
-One class across every date it runs (`classes.ClassRecord`, #1260): one permanent address under `/classes/`, its title and its Class Type. Run it again and splitting dates add a run to the same class; Duplicate starts a new one. Editing a run's title or Class Type edits the class and every run of it.
+One class across every date it runs (`classes.ClassRecord`, #1260): one permanent address under `/classes/`, its title and its Class Type. Run it again and splitting dates add a run to the same class; Duplicate starts a new one, which joins the class it copied when its first publish leaves it the same class (same Class Type, instructors and description, #1617). Editing a run's title or Class Type edits the class and every run of it.
 _Avoid_: "class record" in member-facing copy (it is the class); "course".
 
 **Class offering**:
@@ -73,7 +73,7 @@ One set of orientations that, all completed, lets a member reserve a piece of eq
 _Avoid_: path, route, requirement set, option.
 
 **Private guild** (removed concept):
-There is no such thing — every active Guild is visible on every surface (hub, public guilds site, Discord). The `is_public` flag was stripped in v22 as unused (0 of 15 guilds ever set it); "hide a guild" is `is_active` off, which removes it everywhere.
+There is no such thing — every active Guild is visible everywhere members look (hub, Discord); guild pages are members only (#1616). The `is_public` flag was stripped in v22 as unused (0 of 15 guilds ever set it); "hide a guild" is `is_active` off, which removes it everywhere.
 _Avoid_: private guild, hidden guild, gating anything on guild visibility.
 
 **Class Type**:
@@ -155,6 +155,10 @@ _Avoid_: store credit, gift balance, points; EquipmentCredit (the old hours only
 **Gift certificate**:
 Dollar credit anyone can buy for someone, signed in or not (`billing.GiftCertificate`, #1490 part 2): an amount, the recipient, a message and, once paid, a **code** like `PL-7KQM-3VXA` that holds the amount as a dollar line in the credit ledger until it is redeemed. It never expires and carries no fees.
 _Avoid_: gift card, voucher, coupon (a discount code is something else).
+
+**Gift (a gifted class)**:
+A class seat one person buys for another on Register's This is a gift (`classes.RegistrationGift`, #1490 part 6). The **recipient** is the registration's own name and email: they hold the seat and get every class email. The **buyer** is the gift row: they pay, get the receipt, any payment link and any refund, and sign the waiver for the recipient (`Waiver.signed_for`). `Registration.payer_email` and `payer_member` answer who pays, for a gift or not.
+_Avoid_: gift certificate (dollar credit with a code, something else), sponsor, payer seat.
 
 **Piece**:
 One item a Member sells from a shelf by its QR code (`sell.Piece`, #1484): photos with one cover, a title, a short description, a price of at least $1, how many are left, and its artists (the Member who listed it and any co-artists), each with a **share**: a whole percent of the artists' portion of a sale, the shares totalling 100. Its status is Listed, Hidden or Sold (none left). Hide takes it off sale until it is relisted; Delete removes it for good.

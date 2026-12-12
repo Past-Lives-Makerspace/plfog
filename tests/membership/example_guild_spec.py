@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from io import StringIO
 
+from django.contrib.auth.models import User
 from django.core.management import call_command
 
 from membership.example_guild import EXAMPLE_GUILD_SLUG, seed_example_guild
@@ -139,6 +140,7 @@ def describe_seed_example_guild():
         def it_stays_out_of_listings_but_renders_by_direct_link(client, db):
             guild = seed_example_guild()
             assert guild not in Guild.objects.directory()
+            client.force_login(User.objects.create_user(username="example-reader"))
             response = client.get(f"/guilds/{EXAMPLE_GUILD_SLUG}/")
             assert response.status_code == 200
             assert b"Cartographers Guild" in response.content

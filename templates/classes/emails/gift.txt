@@ -1,0 +1,30 @@
+{% load classes_tags %}A GIFT FOR YOU
+
+Hi {{ registration.first_name }},
+
+{{ gift.buyer_name }} booked you a seat in "{{ offering.title }}" with {{ offering.public_instructor_names }}.{% if not balance_due_cents %} It's paid for; all you need to do is show up.{% endif %}
+{% if gift.message %}
+A note from {{ gift.buyer_first_name }}:
+"{{ gift.message }}"
+{% endif %}
+When:
+{% for session in upcoming_sessions %}{{ session.starts_at|date:"l, F j, Y" }}, {{ session|session_time_range }}
+{% empty %}To be announced. {{ offering.public_instructor_names }} will be in touch with dates.
+{% endfor %}
+Where:
+Past Lives Makerspace, 2808 SE 9th Ave, Portland, OR 97202
+{% if offering.materials_to_bring %}
+What to bring:
+{{ offering.materials_to_bring }}
+{% endif %}
+{% if balance_due_cents %}{{ gift.buyer_first_name }} signed the Past Lives waiver for you when booking.{% else %}{{ gift.buyer_first_name }} paid for your seat and signed the Past Lives waiver for you when booking. Nothing is owed.{% endif %}
+
+Manage your registration:
+{{ self_serve_url }}
+
+See the class page:
+{{ class_url }}
+
+Can't make it? Cancel from Manage Registration. With 48 hours' notice or more, the class is refunded to {{ gift.buyer_first_name }}.
+Questions about the class? Email classes@pastlives.space.
+{% include "membership/emails/_footer.txt" %}

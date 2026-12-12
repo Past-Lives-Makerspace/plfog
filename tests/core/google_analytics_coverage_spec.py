@@ -4,8 +4,8 @@ Two invariants, both learned the hard way:
 
 1. **Every surface is measured.** FOG is tracked end to end, the Django admin included.
    There is no path exclusion in the context processor.
-2. **Exactly once per page.** ``classes/base_public.html`` and ``guilds/base_public.html``
-   extend ``hub/base.html``. Once the shared partial moved into that parent's ``<head>``,
+2. **Exactly once per page.** ``classes/base_public.html`` (and once the guilds host's own
+   base) extend ``hub/base.html``. Once the shared partial moved into that parent's ``<head>``,
    their own copies became duplicates and double-counted every pageview, on load and again
    on each hx-boost navigation. The count assertions below are what catch a regression.
 """

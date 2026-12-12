@@ -254,9 +254,11 @@ def initials(name: str | None) -> str:
 
 @register.filter
 def session_time_range(session) -> str:
-    """Format a session's time window as '6–8 PM' or '10:30 AM–12:30 PM'.
+    """Format a session's time window as '6 to 8 PM' or '10:30 AM to 12:30 PM'.
 
-    Drops the period from the start when both times share the same AM/PM half.
+    Drops the period from the start when both times share the same AM/PM half. "to", never a
+    dash: the class pages, the flyer and the Instagram story pictures are outbound copy, and
+    PLM's has no en or em dashes (QC, 2026-12-11).
     Returns empty string when starts_at is missing.
     """
     from django.utils.timezone import localtime
@@ -273,10 +275,10 @@ def session_time_range(session) -> str:
 
     end = localtime(session.ends_at)
     if start.strftime("%p") == end.strftime("%p"):
-        return f"{_compact(start)}–{_compact(end)} {end.strftime('%p')}"
+        return f"{_compact(start)} to {_compact(end)} {end.strftime('%p')}"
     start_str = start.strftime("%-I %p") if start.minute == 0 else start.strftime("%-I:%M %p")
     end_str = end.strftime("%-I %p") if end.minute == 0 else end.strftime("%-I:%M %p")
-    return f"{start_str}–{end_str}"
+    return f"{start_str} to {end_str}"
 
 
 @register.filter

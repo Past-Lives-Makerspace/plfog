@@ -304,6 +304,16 @@ def describe_guild_slides():
         assert titles == ["Blacksmiths", "Weavers"]  # one slide EACH, alphabetical, active only
         assert all(vm.qr_svg is not None for vm in _guild_vms(zone))
 
+    def it_encodes_the_members_host_guild_page_in_the_qr(settings):
+        # #1616: the guilds host is retired; a scan lands on the members host, which asks for sign in.
+        settings.MEMBER_BASE_URL = "https://members.example.test"
+        _config(signage_show_guilds=True)
+        zone = SlideshowZoneFactory()
+        GuildFactory(name="Blacksmiths", slug="blacksmiths")
+        (vm,) = _guild_vms(zone)
+        assert vm.qr_svg == qr_svg("https://members.example.test/guilds/blacksmiths/")
+        assert vm.url_display == "members.example.test/guilds/blacksmiths"
+
     def it_labels_the_next_thing_so_it_does_not_read_as_a_tagline():
         _config(signage_show_guilds=True)
         zone = SlideshowZoneFactory()

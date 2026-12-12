@@ -1,0 +1,21 @@
+{% load classes_tags %}GIFT RECEIPT
+
+Hi {{ gift.buyer_first_name }},
+
+Thanks. Your gift is on its way to {{ registration.full_name }}. We emailed them the class details{% if gift.message %} and your note{% endif %} at {{ registration.email }}. Their reminders go to them too.
+
+{{ offering.title }}, for {{ registration.full_name }}
+{% if first_session %}{{ first_session.starts_at|date:"l, F j" }}, {{ first_session.starts_at|time:"g:i A" }}
+{% endif %}Order {{ registration.order_number }}
+
+Class: {{ price_cents|cents_as_dollars }}{% if credit_cents %}
+Your credit: -{{ credit_cents|cents_as_dollars }}{% endif %}{% if code_cents %}
+Gift code: -{{ code_cents|cents_as_dollars }}{% endif %}{% if card_cents %}
+Card: {{ card_cents|cents_as_dollars }}{% endif %}{% if balance_due_cents %}
+Still to pay: {{ balance_due_cents|cents_as_dollars }}{% endif %}
+Total: {{ price_cents|cents_as_dollars }}
+
+You signed the waiver for {{ registration.first_name }}. If {{ registration.first_name }} cancels with 48 hours' notice or more, or the class is cancelled, {% if refund_to %}the refund goes back to {{ refund_to }}.{% else %}we let you know.{% endif %}
+
+Need to change something? Email classes@pastlives.space.
+{% include "membership/emails/_footer.txt" %}

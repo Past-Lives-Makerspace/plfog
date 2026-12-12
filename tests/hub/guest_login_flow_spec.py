@@ -1,8 +1,8 @@
-"""BDD spec for the guest ?next= login handoff on the guilds surface (MUST-FIX #2).
+"""BDD spec for the ?next= sign in handoff from a guild page (#1616, once MUST-FIX #2).
 
-Proves a guest who clicks "Log in to join" on a guild page lands back on that exact
-guild page after the allauth email-code login — with the hidden ``next`` wired on both
-the request-code and confirm-code forms, not merely relying on allauth carrying it.
+Guild pages are members only: a signed out visitor is sent to sign in carrying the page as
+``next``, and lands back on that exact guild page after the allauth email-code login, with
+the hidden ``next`` wired on both the request-code and confirm-code forms.
 """
 
 from __future__ import annotations
@@ -17,30 +17,23 @@ from tests.membership.factories import GuildFactory, MembershipPlanFactory
 
 pytestmark = pytest.mark.django_db
 
-GUILDS_HOST = "guilds.pastlives.space"
-GUILDS_SETTINGS = dict(
-    ALLOWED_HOSTS=["guilds.pastlives.space", "testserver"],
-    GUILDS_HOSTS=["guilds.pastlives.space"],
-    GUILDS_BASE_URL="https://guilds.pastlives.space",
-    EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
-)
-
 
 def describe_guest_login_flow():
     @pytest.fixture(autouse=True)
-    def _guilds_settings():
-        with override_settings(**GUILDS_SETTINGS):
+    def _mail_settings():
+        with override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend"):
             yield
 
-    def it_offers_a_login_link_carrying_the_guild_page_as_next(client: Client):
+    def it_sends_a_signed_out_visitor_to_sign_in_carrying_the_guild_page_as_next(client: Client):
         guild = GuildFactory(name="Join Guild")
-        page = client.get(f"/guilds/{guild.slug}/", HTTP_HOST=GUILDS_HOST).content.decode()
-        assert f"/accounts/login/?next=/guilds/{guild.slug}/" in page
+        response = client.get(f"/guilds/{guild.slug}/")
+        assert response.status_code == 302
+        assert response["Location"] == f"/accounts/login/?next=/guilds/{guild.slug}/"
 
     def it_renders_a_hidden_next_on_the_login_form(client: Client):
         guild = GuildFactory(name="Join Guild")
         next_path = f"/guilds/{guild.slug}/"
-        page = client.get(f"/accounts/login/?next={next_path}", HTTP_HOST=GUILDS_HOST).content.decode()
+        page = client.get(f"/accounts/login/?next={next_path}").content.decode()
         assert f'name="next" value="{next_path}"' in page
 
     def it_carries_next_through_both_steps_back_to_the_guild(client: Client):
@@ -58,12 +51,11 @@ def describe_guest_login_flow():
         resp = client.post(
             "/accounts/login/code/",
             {"email": "guest@example.com", "next": next_path},
-            HTTP_HOST=GUILDS_HOST,
         )
         assert resp.status_code == 302
 
         # The confirm page carries the hidden next too (belt-and-suspenders wiring).
-        confirm_page = client.get(resp["Location"], HTTP_HOST=GUILDS_HOST).content.decode()
+        confirm_page = client.get(resp["Location"]).content.decode()
         assert f'name="next" value="{next_path}"' in confirm_page
 
         # Submit the emailed code with next → land back on the exact guild page.
@@ -71,7 +63,6 @@ def describe_guest_login_flow():
         done = client.post(
             "/accounts/login/code/confirm/",
             {"code": code, "next": next_path},
-            HTTP_HOST=GUILDS_HOST,
         )
         assert done.status_code == 302
         assert done["Location"] == next_path

@@ -11,9 +11,12 @@ import logging
 from typing import TYPE_CHECKING
 
 from django.contrib import messages
+from django.http import Http404
 from django.shortcuts import redirect, render
 from django.views.decorators.http import require_POST, require_safe
 
+from billing.models import BillingSettings
+from membership.models import Member
 from sell import sales
 from sell.models import Piece
 
@@ -100,3 +103,35 @@ def label_sheet(request: HttpRequest, token: str) -> HttpResponse:
     if piece is None or piece.is_hidden:
         return _not_for_sale(request, piece)
     return render(request, "sell/public/label_sheet.html", {"piece": piece, "qr_svg": piece.qr_svg()})
+
+
+def _shops_on() -> None:
+    """Shop pages exist only while the Piece sales switch is on, like every Sell Your Work page (#1609).
+
+    Raises:
+        Http404: The switch is off.
+    """
+    if not BillingSettings.piece_sales_on():
+        raise Http404
+
+
+@require_safe
+def artist_shop(request: HttpRequest, artist_slug: str) -> HttpResponse:
+    """``/shop/<artist>/``: an artist's pieces for sale, each opening its piece page (#1609).
+
+    A 404 for an address no artist has, an artist whose shop is Off, or the switch off. Unlisted still opens.
+    """
+    _shops_on()
+    artist = Member.objects.shop_owner(artist_slug)
+    if artist is None:
+        raise Http404
+    pieces = Piece.objects.in_shop_of(artist)
+    return render(request, "sell/public/shop.html", {"artist": artist, "pieces": pieces, **NAV})
+
+
+@require_safe
+def past_lives_shop(request: HttpRequest) -> HttpResponse:
+    """``/shop/``: every Listed artist's pieces for sale, each card naming its artists (#1609)."""
+    _shops_on()
+    pieces = Piece.objects.in_past_lives_shop()
+    return render(request, "sell/public/shop.html", {"artist": None, "pieces": pieces, **NAV})

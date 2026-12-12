@@ -28,7 +28,7 @@ urlpatterns = [
     ),
     # Home page
     path("", views.home, name="home"),
-    # Short, human-typable vanity share URL → 302 to the public guest guild page.
+    # Short, human-typable vanity share URL → 302 to the guild page (members only, #1616).
     path("g/<slug:slug>/", views.guild_vanity_redirect, name="guild_vanity"),
     # Clear pending login stage and restart
     path("accounts/restart-login/", views.restart_login, name="restart_login"),

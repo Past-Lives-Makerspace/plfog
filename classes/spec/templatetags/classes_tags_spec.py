@@ -473,20 +473,25 @@ def describe_session_time_range():
         assert session_time_range(SimpleNamespace(starts_at=None, ends_at=None)) == ""
 
     def it_formats_same_period_range_without_start_period():
-        # 18:00–20:00 UTC → both PM in any timezone west of UTC
+        # 18:00 to 20:00 UTC → both PM in any timezone west of UTC
         session = _session(18, 0, 20, 0)
         result = session_time_range(session)
-        assert "–" in result
+        assert " to " in result
         assert "PM" in result
         # The start hour should NOT have "PM" (it's dropped for same-period ranges)
-        parts = result.split("–")
+        parts = result.split(" to ")
         assert "PM" not in parts[0]
 
     def it_formats_cross_period_range_with_both_periods():
-        # 14:00–23:00 UTC → AM on one side, PM on the other (depending on timezone)
-        session = _session(8, 0, 20, 0)  # 1 AM – 1 PM Pacific
+        # 14:00 to 23:00 UTC → AM on one side, PM on the other (depending on timezone)
+        session = _session(8, 0, 20, 0)  # 1 AM to 1 PM Pacific
         result = session_time_range(session)
-        assert "–" in result
+        assert result == "1 AM to 1 PM"
+
+    def it_joins_the_times_with_to_never_a_dash():
+        # PLM's outbound copy has no en or em dashes (QC, 2026-12-11): pages, flyer, story pictures, gift email.
+        assert session_time_range(_session(1, 0, 3, 0)) == "6 to 8 PM"
+        assert session_time_range(_session(17, 30, 19, 30)) == "10:30 AM to 12:30 PM"
 
     def it_formats_on_the_hour_without_minutes():
         session = _session(18, 0, 20, 0)

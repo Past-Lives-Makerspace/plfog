@@ -122,17 +122,6 @@ def describe_the_guild_page_tab():
         content = _page(client, guild)
         assert "Gone Rack" not in content and 'data-cubby="X7"' not in content
 
-    def it_shows_nothing_on_the_guilds_surface_even_signed_in(client: Client, settings):
-        _login(client, "tab_guilds_surface")
-        settings.ALLOWED_HOSTS = ["guilds.pastlives.space", "testserver"]
-        settings.GUILDS_HOSTS = ["guilds.pastlives.space"]
-        guild = GuildFactory(show_cubbies_tab=True)
-        _shelf(guild)
-        response = client.get(f"/guilds/{guild.slug}/", HTTP_HOST="guilds.pastlives.space")
-        assert response.status_code == 200
-        assert response.wsgi_request.surface == "guilds"
-        assert response.context["cubby_tab"] is None
-
 
 def _cubby_queries(client: Client, guild) -> list[str]:
     """Every query the guild page ran that reads a shelf unit or a cubby."""

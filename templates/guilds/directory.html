@@ -1,4 +1,4 @@
-{% extends guilds_page_base %}
+{% extends "hub/base.html" %}
 {% load static %}
 {% block title %}Guilds{% endblock %}
 {% block extra_head %}{{ block.super }}
@@ -9,7 +9,7 @@
 <div class="cp-page">
   <section id="hero">
     <h1>Find your <span>guild</span>.</h1>
-    <p>Every Past Lives guild — what they make, when they meet, and how to jump in. No login needed to look around.</p>
+    <p>Every Past Lives guild: what they make, when they meet, and how to jump in.</p>
     <div id="hero-stats">
       <div>
         <div class="hs-n">{{ hero_stats.guilds }}</div>

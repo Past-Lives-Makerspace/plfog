@@ -12,10 +12,7 @@ from tests.membership.factories import GuildFactory, MembershipPlanFactory
 
 pytestmark = pytest.mark.django_db
 
-FLYER_SETTINGS = dict(
-    MEMBER_BASE_URL="https://members.pastlives.space",
-    GUILDS_BASE_URL="https://guilds.pastlives.space",
-)
+FLYER_SETTINGS = dict(MEMBER_BASE_URL="https://members.pastlives.space")
 
 
 def _user_with_role(username: str, *, fog_role: str = Member.FogRole.MEMBER) -> User:

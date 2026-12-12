@@ -1268,16 +1268,6 @@ a.cp-detail__cat-chip:hover { background: #f5ca6e; color: var(--color-navy); tex
   border: 1px solid rgba(238,180,75,0.30);
   border-radius: var(--r2);
 }
-.cp-detail__guild-link {
-  display: inline-block;
-  margin-top: 10px;
-  font-size: 14px;
-  font-weight: 700;
-  color: var(--gold-text);
-  text-decoration: none;
-  letter-spacing: 0.02em;
-}
-.cp-detail__guild-link:hover { color: var(--gold-text); }
 
 /* ── FAQ ─────────────────────────────────────── */
 .cp-detail__faq-item {

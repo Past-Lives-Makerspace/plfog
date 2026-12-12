@@ -103,6 +103,8 @@ urlpatterns = admin_custom_urls + [
     path("sell/", include("sell.urls")),
     # A piece's public page, the address its QR label carries (#1484); the members host sends it to the classes host.
     path("p/", include("sell.public_urls")),
+    # Shop pages (#1609): an artist's pieces and every Listed artist's; the members host sends them to the classes host.
+    path("shop/", include("sell.shop_urls")),
     # The visitor's tour pages: only on tours.pastlives.space, whose root is the booking page (#948).
     path("tour/", include("tours.public_urls")),
     # The front desk kiosk on the same host, for a device holding the kiosk key (#950).

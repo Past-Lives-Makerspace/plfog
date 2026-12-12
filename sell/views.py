@@ -17,13 +17,12 @@ from django.utils.text import slugify
 from django.views.decorators.http import require_POST
 
 from hub.view_as import piece_sales_access_required
-from sell.forms import PieceForm
+from membership.models import Member
+from sell.forms import PieceForm, ShopForm
 from sell.models import Piece
 
 if TYPE_CHECKING:
     from django.http import HttpRequest
-
-    from membership.models import Member
 
 
 def _member(request: HttpRequest) -> Member:
@@ -53,7 +52,31 @@ def pieces(request: HttpRequest) -> HttpResponse:
     member = _member(request)
     mine = list(Piece.objects.for_artist(member).prefetch_related("photos", "artist_shares__member"))
     sales = artist_sales(member)
-    return render(request, "sell/pieces.html", {"pieces": mine, "rows": [(piece, sales[piece.pk]) for piece in mine]})
+    shop_form = ShopForm(initial={"shop_visibility": member.shop_visibility})
+    return render(
+        request,
+        "sell/pieces.html",
+        {
+            "pieces": mine,
+            "rows": [(piece, sales[piece.pk]) for piece in mine],
+            "artist": member,
+            "shop_form": shop_form,
+            "shop_shareable": bool(member.artist_slug) and member.shop_visibility != Member.ShopVisibility.OFF,
+        },
+    )
+
+
+@piece_sales_access_required
+@require_POST
+def shop_setting(request: HttpRequest) -> HttpResponse:
+    """Save the viewer's shop setting, Listed, Unlisted or Off (#1609), and go back to Sell Your Work."""
+    form = ShopForm(request.POST)
+    if form.is_valid():
+        _member(request).set_shop_visibility(form.cleaned_data["shop_visibility"])
+        messages.success(request, "Shop setting saved.")
+    else:
+        messages.error(request, "Pick Listed, Unlisted or Off.")
+    return redirect("sell:pieces")
 
 
 @piece_sales_access_required

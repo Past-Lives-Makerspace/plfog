@@ -81,21 +81,6 @@ def describe_the_tab_button():
         # A stray ?tab mapping on a guild with no pane would blank every pane.
         assert "t === 'wiki'" not in html
 
-    def it_is_absent_for_an_anonymous_visitor(db, client):
-        html = _guild_page(client, GuildFactory())
-        assert _WIKI_TAB not in html
-
-    def it_is_absent_on_the_guest_guilds_surface(db, client, settings):
-        """The guilds surface does not resolve wiki URLs, so a tab of links nobody can
-        follow would be a dead end rather than a teaser."""
-        host = settings.GUILDS_HOSTS[0]
-        settings.ALLOWED_HOSTS = [*settings.ALLOWED_HOSTS, host]
-        _login(client, "tab_guest_surface")
-        guild = GuildFactory()
-        response = client.get(f"/guilds/{guild.slug}/", HTTP_HOST=host)
-        assert response.status_code == 200
-        assert _WIKI_TAB not in response.content.decode()
-
     def it_maps_the_tab_deep_link_only_when_the_tab_exists(db, client):
         _login(client, "tab_deeplink")
         assert "t === 'wiki'" in _guild_page(client, GuildFactory())

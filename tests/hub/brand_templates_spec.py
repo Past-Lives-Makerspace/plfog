@@ -1,6 +1,7 @@
 """Acceptance spec for PLAT-1: the brand() context processor's configured values render
-across the four de-branded templates (hub/base.html, classes/base_public.html,
-guilds/base_public.html, core/privacy_policy.html), with the logo fallback proven too.
+across the de-branded templates (hub/base.html, classes/base_public.html,
+core/privacy_policy.html), with the logo fallback proven too. The guilds host's own base left
+in #1616.
 
 Assertions that check for the ABSENCE of "Past Lives" strings are scoped to the HTML each
 template actually controls, not the full response body: ``hub/home.html``'s own dashboard
@@ -17,7 +18,7 @@ from __future__ import annotations
 import pytest
 from django.contrib.auth.models import User
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import Client, override_settings
+from django.test import Client
 from django.urls import reverse
 
 from core.models import SiteConfiguration
@@ -29,15 +30,6 @@ _PNG = (
     b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
     b"\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\nIDATx\x9cc\x00\x01"
     b"\x00\x00\x05\x00\x01\r\n-\xb4\x00\x00\x00\x00IEND\xaeB`\x82"
-)
-
-GUILDS_HOST = "guilds.pastlives.space"
-GUILDS_SETTINGS = dict(
-    ALLOWED_HOSTS=["guilds.pastlives.space", "testserver"],
-    GUILDS_HOSTS=["guilds.pastlives.space"],
-    GUILDS_BASE_URL="https://guilds.pastlives.space",
-    BOOK_BASE_URL="https://book.pastlives.space",
-    MEMBER_BASE_URL="https://members.pastlives.space",
 )
 
 
@@ -116,27 +108,6 @@ def describe_classes_public_base():
     def it_renders_the_configured_name_in_the_meta_description():
         body = Client().get(reverse("classes:public_list")).content.decode()
         assert 'content="Fletcher Test Space — Portland' in body
-
-
-def describe_guilds_public_base():
-    @pytest.fixture(autouse=True)
-    def _branded():
-        _set_brand(org_name="Fletcher Test Space", org_short_name="Fletcher", org_website_url="https://fletcher.test")
-
-    @pytest.fixture(autouse=True)
-    def _guilds_settings():
-        with override_settings(**GUILDS_SETTINGS):
-            yield
-
-    def it_renders_the_configured_wordmark_and_nav_links():
-        body = Client().get(reverse("hub_guild_directory"), HTTP_HOST=GUILDS_HOST).content.decode()
-        assert 'cp-topbar__wordmark">Fletcher<' in body
-        assert 'href="https://fletcher.test"' in body
-        assert 'href="https://fletcher.test/membership"' in body
-
-    def it_renders_the_configured_name_in_the_meta_description():
-        body = Client().get(reverse("hub_guild_directory"), HTTP_HOST=GUILDS_HOST).content.decode()
-        assert "Browse every guild at Fletcher Test Space in Portland, OR" in body
 
 
 def describe_privacy_policy():

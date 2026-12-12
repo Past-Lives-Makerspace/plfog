@@ -256,21 +256,15 @@ def describe_the_frame_range_each_template_states():
     """Each template hand copies the shapes its CSS can give the hero; a CSS change that leaves
     them stale (a new min-height, a wider column) fails here rather than misjudging a slider."""
 
-    def it_holds_for_the_guild_banner_with_a_long_name(live_server, page: Page, login_via_code, serve_media, settings):
+    def it_holds_for_the_guild_banner_with_a_long_name(live_server, page: Page, login_via_code, serve_media):
         guild = cast(Guild, GuildFactory(name=LONG_GUILD_NAME, banner_image=_png("range-banner.png", 1000, 500)))
         _sign_in_as_admin(login_via_code)
         _assert_frames_in_range(page, _guild_url(live_server, guild), "guild")
-        settings.GUILDS_HOSTS = [urlparse(live_server.url).hostname]
-        _assert_frames_in_range(page, _guild_url(live_server, guild), "guilds site guild")
 
-    def it_holds_for_the_help_center_banner_with_a_long_intro(
-        live_server, page: Page, login_via_code, serve_media, settings
-    ):
+    def it_holds_for_the_help_center_banner_with_a_long_intro(live_server, page: Page, login_via_code, serve_media):
         OrgInfoPageFactory(banner_image=_png("range-help.png", 1000, 500), intro=LONG_HELP_INTRO)
         _sign_in_as_admin(login_via_code)
         _assert_frames_in_range(page, f"{live_server.url}{reverse('hub_help')}", "help")
-        settings.GUILDS_HOSTS = [urlparse(live_server.url).hostname]
-        _assert_frames_in_range(page, f"{live_server.url}{reverse('hub_help')}", "guilds site help")
 
     def it_holds_for_the_class_page_category_hero_with_a_long_title_and_subtitle(
         live_server, page: Page, login_via_code, serve_media, settings
