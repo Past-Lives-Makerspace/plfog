@@ -146,6 +146,27 @@ def describe_import_planned_posts():
         _run(tmp_path, dict(post))
         assert Submission.objects.count() == 1
 
+    def it_skips_a_reworded_post_for_runs_a_live_post_already_covers(tmp_path, bucket, poster):
+        # #39: Hand Embroidery 101 was filed a second time for the same Dec 12 and 19 runs, under new copy,
+        # while the first post for them was already up on Instagram. Only the caption was compared.
+        first = {"kind": "single", "first_starts_on": "2030-01-16", "last_starts_on": "2030-01-23"}
+        _run(tmp_path, {**first, "caption": "Hand Embroidery 101\n\nLearn the basics."})
+        Submission.objects.update(status=Submission.Status.POSTED)
+        _run(tmp_path, {**first, "caption": "Hand Embroidery 101\r\n\r\nIn this 3-hour workshop, you'll learn."})
+        assert Submission.objects.count() == 1
+
+    def it_still_files_the_same_class_for_later_runs(tmp_path, bucket, poster):
+        _run(tmp_path, {"kind": "single", "first_starts_on": "2030-01-16", "caption": "Make a Cup!\n\nJanuary."})
+        _run(tmp_path, {"kind": "single", "first_starts_on": "2030-02-13", "caption": "Make a Cup!\n\nFebruary."})
+        assert Submission.objects.count() == 2
+
+    def it_files_runs_whose_only_post_was_declined(tmp_path, bucket, poster):
+        post = {"kind": "single", "first_starts_on": "2030-01-16"}
+        _run(tmp_path, {**post, "caption": "Make a Cup!\n\nOne."})
+        Submission.objects.update(status=Submission.Status.DECLINED)
+        _run(tmp_path, {**post, "caption": "Make a Cup!\n\nTwo."})
+        assert Submission.objects.exclude(status=Submission.Status.DECLINED).count() == 1
+
     def it_refuses_a_member_it_cannot_find(tmp_path, bucket):
         from django.core.management.base import CommandError
 
