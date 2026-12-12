@@ -8,3 +8,11 @@
 # to these paths only.
 **/migrations/*_merge_*.py  @PastLivesReviewBot @HexagonStorms
 changelog.d/                @PastLivesReviewBot @HexagonStorms
+
+# Dependabot's bumps touch only these files, and Felix may approve them himself instead of paying
+# for a bot review. A PR that also changes other files still needs the bot for those.
+requirements*.in            @PastLivesReviewBot @HexagonStorms
+requirements*.txt           @PastLivesReviewBot @HexagonStorms
+mobile/package.json         @PastLivesReviewBot @HexagonStorms
+mobile/package-lock.json    @PastLivesReviewBot @HexagonStorms
+.github/workflows/          @PastLivesReviewBot @HexagonStorms
