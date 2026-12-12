@@ -348,6 +348,8 @@ MIDDLEWARE = [
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
     "allauth.account.middleware.AccountMiddleware",
     "hub.view_as.ViewAsMiddleware",
+    # Before the lockout and the agreement: Set your password comes before any other page (#1659).
+    "plfog.password_sign_in.PasswordChoiceMiddleware",
     "core.middleware.MemberLockoutMiddleware",
     "core.middleware.MemberAgreementMiddleware",
     # After the lockout: an event, calendar or Help page on the classes host 301s to the members host (#1259).
@@ -641,9 +643,12 @@ ANDROID_APP_LINK_SHA256 = os.environ.get("ANDROID_APP_LINK_SHA256", "")
 SITE_ID = 1
 
 # Authentication
+# allauth's email backend, refusing a password unless an admin turned password sign in on for
+# that account (#1659, plfog/password_sign_in.py). ModelBackend serves username sign in, which no
+# page offers (/admin/login/ is replaced); the test suite's client.login uses it.
 AUTHENTICATION_BACKENDS = [
     "django.contrib.auth.backends.ModelBackend",
-    "allauth.account.auth_backends.AuthenticationBackend",
+    "plfog.password_sign_in.PasswordSignInBackend",
 ]
 
 # Allauth (v65+ format)
@@ -660,6 +665,8 @@ ACCOUNT_ADAPTER = "plfog.adapters.AdminRedirectAccountAdapter"
 
 ACCOUNT_EMAIL_SUBJECT_PREFIX = ""
 ACCOUNT_FORMS = {
+    # Log in with password (#1659); the backend refuses accounts without password sign in on.
+    "login": "plfog.password_sign_in.PasswordLoginForm",
     "signup": "plfog.adapters.MarketingOptInSignupForm",
     "request_login_code": "plfog.adapters.AutoCreateUserLoginCodeForm",
     "confirm_login_code": "plfog.adapters.GoldenTicketConfirmLoginCodeForm",

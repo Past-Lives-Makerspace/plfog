@@ -989,6 +989,11 @@ urlpatterns = [
         name="hub_admin_member_teaching",
     ),
     path(
+        "manage/members/<int:pk>/password-sign-in/",
+        views.admin_member_password_sign_in,
+        name="hub_admin_member_password_sign_in",
+    ),
+    path(
         "manage/members/<int:pk>/guild-staff/add/",
         views.admin_member_guild_staff_add,
         name="hub_admin_member_guild_staff_add",

@@ -145,9 +145,12 @@ class AdminRedirectAccountAdapter(DefaultAccountAdapter):
             exit_allauth_signup()
 
     def login(self, request: HttpRequest, user: object) -> None:
-        """Sync permissions from Member role (and admin-domain override), then log in."""
+        """Sync permissions from the Member role, log in, and mark a password sign in (#1659)."""
+        from plfog.password_sign_in import mark_password_session
+
         self._sync_permissions(user)
         super().login(request, user)
+        mark_password_session(request, user)  # type: ignore[arg-type]  # allauth passes the User as object
 
     def pre_login(
         self,

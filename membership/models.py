@@ -678,6 +678,13 @@ class Member(models.Model):
         MEMBER = "member", "Member"
         ADMIN = "admin", "Admin"
 
+    class PasswordSignIn(models.TextChoices):
+        """Whether this account may sign in with a password, and whose password it is (#1659)."""
+
+        OFF = "off", "Off"
+        TEMPORARY = "temporary", "Temporary password from an admin"
+        CHOSEN = "chosen", "Password the member chose"
+
     # TeachingContactMethod to TeachingAvailability are the retired application's choices: their
     # columns stay one release (#1295), so they stay with them.
     class TeachingContactMethod(models.TextChoices):
@@ -838,6 +845,24 @@ class Member(models.Model):
         choices=FogRole.choices,
         default=FogRole.MEMBER,
         help_text="FOG access level: admin (full access) or member. Guild authority comes from leading or staffing a guild.",
+    )
+    password_sign_in = models.CharField(
+        max_length=20,
+        choices=PasswordSignIn.choices,
+        default=PasswordSignIn.OFF,
+        db_default=PasswordSignIn.OFF,
+        help_text=(
+            "Whether this account may sign in with email and password. An admin turns it on with a "
+            "temporary password; the member then picks their own. Off means login codes only."
+        ),
+    )
+    shared_device = models.BooleanField(
+        default=False,
+        db_default=False,
+        help_text=(
+            "A dummy account for a shared iPad (the kiln station). It keeps the admin's password "
+            "and never asks anyone to pick their own."
+        ),
     )
     join_date = models.DateField(null=True, blank=True)
     cancellation_date = models.DateField(null=True, blank=True)
@@ -2310,6 +2335,80 @@ class Member(models.Model):
         self.revoke_teaching(revoked_by=Member.objects.filter(user=by).first())
         if had_either:
             log_change(self, AdminCapability.INSTRUCTOR, REMOVED, by=by)
+
+    @property
+    def may_sign_in_with_password(self) -> bool:
+        """Whether an admin turned on password sign in for this account (#1659)."""
+        return self.password_sign_in != self.PasswordSignIn.OFF
+
+    @property
+    def needs_password_choice(self) -> bool:
+        """Still on the admin's temporary password, on an account that is not a shared iPad (#1659)."""
+        return self.password_sign_in == self.PasswordSignIn.TEMPORARY and not self.shared_device
+
+    def set_password_sign_in(self, *, password: str, shared_device: bool, by: "User") -> None:
+        """Turn on password sign in, or change its temporary password or its dummy account box (#1659).
+
+        A typed ``password`` becomes the account's temporary password, without Django's password
+        rules (those apply to the one the member picks), and the member is asked to pick their own
+        at their next password sign in. A blank one keeps the current password; it is only allowed
+        while password sign in is already on. Turning it on writes one Granted row naming ``by``,
+        which also posts to #member-portal-activity; a change while it is on writes none.
+
+        Raises:
+            ValueError: The member has no login account, or the password is blank while it is off.
+        """
+        from membership.permission_grants import GRANTED, PASSWORD_SIGN_IN, log_change
+
+        if self.user is None:
+            raise ValueError(f"Member {self.pk} has no login account for password sign in")
+        was_on = self.may_sign_in_with_password
+        if not password and not was_on:
+            raise ValueError(f"Member {self.pk} needs a password to turn on password sign in")
+        with transaction.atomic():
+            if password:
+                self.user.set_password(password)
+                self.user.save(update_fields=["password"])
+                self.password_sign_in = self.PasswordSignIn.TEMPORARY
+            self.shared_device = shared_device
+            self.save(update_fields=["password_sign_in", "shared_device"])
+            if not was_on:
+                log_change(self, PASSWORD_SIGN_IN, GRANTED, by=by)
+
+    def turn_off_password_sign_in(self, *, by: "User") -> None:
+        """Back to login codes only: an unusable password, the switch off, the dummy box cleared (#1659).
+
+        Writes one Removed row naming ``by`` when it was on; turning off an account that was
+        already off writes none, though its password is still made unusable.
+        """
+        from membership.permission_grants import PASSWORD_SIGN_IN, REMOVED, log_change
+
+        was_on = self.may_sign_in_with_password
+        with transaction.atomic():
+            if self.user is not None:
+                self.user.set_unusable_password()
+                self.user.save(update_fields=["password"])
+            self.password_sign_in = self.PasswordSignIn.OFF
+            self.shared_device = False
+            self.save(update_fields=["password_sign_in", "shared_device"])
+            if was_on:
+                log_change(self, PASSWORD_SIGN_IN, REMOVED, by=by)
+
+    def choose_password(self, password: str) -> None:
+        """Store the password the member picked on Set your password, replacing the temporary one (#1659).
+
+        The caller has already checked it against Django's password rules (``SetPasswordForm``).
+
+        Raises:
+            ValueError: Password sign in is off for this account, or it has no login account.
+        """
+        if self.user is None or not self.may_sign_in_with_password:
+            raise ValueError(f"Member {self.pk} does not have password sign in turned on")
+        with transaction.atomic():
+            self.user.set_password(password)
+            self.user.save(update_fields=["password"])
+            self.password_sign_in = self.PasswordSignIn.CHOSEN
+            self.save(update_fields=["password_sign_in"])
 
     def completed_orientation_type_ids(self, orientation_types: Iterable[OrientationType] | None = None) -> set[int]:
         """Pks of every orientation type this member has completed, by booking or by admin record.

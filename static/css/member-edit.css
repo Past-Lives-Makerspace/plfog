@@ -454,3 +454,11 @@
         flex-basis: 100%;
     }
 }
+
+/* Password Sign In (#1659): the On pill and its line sit above the password field. */
+.pl-password-sign-in__status {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-top: 0;
+}
