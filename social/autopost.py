@@ -33,12 +33,12 @@ import datetime
 import logging
 import time
 from collections.abc import Callable
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from django.conf import settings
 from django.utils import timezone
 
-from social import class_posts, meta, uploads
+from social import class_posts, instagram_sync, meta, uploads
 from social.models import Asset, LostPublishClaim, Submission
 
 if TYPE_CHECKING:
@@ -136,6 +136,13 @@ def _hold_back(submission: Submission, now: datetime.datetime, due: datetime.dat
         return "not due yet"
     untried = submission.publish_status == Submission.PublishStatus.NONE
     if untried and now - due > LATE_LIMIT:
+        # "Missed" tells the team to post it by hand, so first make sure nobody already has (#39).
+        try:
+            found = _already_on_instagram(submission)
+        except meta.MetaError as error:
+            return f"couldn't check Instagram, will look again: {error.reason}"
+        if found is not None:
+            return _record_elsewhere(submission, found) or "moved since"
         if not submission.mark_missed():
             return "moved since"
         _queue_redraw(submission)
@@ -191,10 +198,9 @@ def _publish(submission: Submission, clock: _Clock, *, fresh: bool) -> str:
         LostPublishClaim: Another run took the post over.
         uploads.PhotoUnreadable: A photo can't be opened.
     """
-    if fresh and submission.ig_container_id and not submission.ig_media_id:
-        if _old_container_published(submission.ig_container_id):
-            return _recover(submission)
-        submission.hold_publishing(timezone.now(), ig_container_id="", ig_child_ids=[])
+    up_already = _up_already(submission) if fresh else ""
+    if up_already:
+        return up_already
     if submission.ig_media_id:
         return _finish(submission, submission.ig_media_id)
     if not submission.ig_container_id:
@@ -261,6 +267,56 @@ def _make_container(submission: Submission, assets: Sequence[Asset], clock: _Clo
         if code != "FINISHED":
             raise meta.MetaError(detail or f"Instagram couldn't use a video ({code}).", transient=False)
     return meta.create_carousel(children, caption)
+
+
+def _up_already(submission: Submission) -> str:
+    """For a fresh claim, what to say when the post is on Instagram already, or ``""`` to go on: an earlier
+    attempt's container went up, or someone posted it by hand (#39). Meta unreachable raises: nothing goes up."""
+    if submission.ig_container_id and not submission.ig_media_id:
+        if _old_container_published(submission.ig_container_id):
+            return _recover(submission)
+        submission.hold_publishing(timezone.now(), ig_container_id="", ig_child_ids=[])
+    if submission.ig_media_id:
+        return ""
+    found = _already_on_instagram(submission)
+    if found is None:
+        return ""
+    return _record_elsewhere(submission, found) or "another run took it over"
+
+
+def _headline(caption: str) -> str:
+    """A caption's first line with words on it, without case: a class post starts with the class name."""
+    return next((line.strip().casefold() for line in caption.splitlines() if line.strip()), "")
+
+
+def _already_on_instagram(submission: Submission) -> dict[str, Any] | None:
+    """The post on Instagram with this one's first line that went up from an hour before it was due, or ``None``.
+    The same class's post weeks earlier is a different post.
+
+    Raises:
+        meta.MetaError: Meta could not be read; the caller publishes nothing and marks nothing on that.
+    """
+    headline = _headline(submission.caption)
+    if not headline:
+        return None
+    since = submission.due_at - datetime.timedelta(hours=1)
+    return next(
+        (
+            item
+            for item in meta.posted_media(instagram_sync.RECENT_LIMIT)
+            if datetime.datetime.fromisoformat(item["timestamp"]) >= since
+            and _headline(str(item.get("caption", ""))) == headline
+        ),
+        None,
+    )
+
+
+def _record_elsewhere(submission: Submission, found: dict[str, Any]) -> str:
+    """Record the post as put up outside the portal; ``""`` when it left the calendar meanwhile."""
+    posted_at = datetime.datetime.fromisoformat(found["timestamp"])
+    if not submission.mark_found_on_instagram(found["permalink"], found["id"], posted_at):
+        return ""
+    return f"already on Instagram, not posting: {found['permalink']}"
 
 
 def _recover(submission: Submission) -> str:
