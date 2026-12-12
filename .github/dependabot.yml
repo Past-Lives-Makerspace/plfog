@@ -1,8 +1,8 @@
 # Upgrades arrive as reviewable PRs (#1434). Python packages are pinned in requirements.txt and
 # requirements-dev.txt, compiled from the .in files by `make lock`; when a Dependabot PR fails
 # the lint job's "Compiled requirements match the .in files" step, run `make lock` on its branch
-# and push the result. A Dependabot PR also needs an internal changelog.d fragment (bump = "patch",
-# audience = "internal") before the required fragment check passes.
+# and push the result. A Dependabot PR needs no changelog.d fragment: the fragment check skips
+# bot-authored PRs.
 version: 2
 updates:
   - package-ecosystem: pip
