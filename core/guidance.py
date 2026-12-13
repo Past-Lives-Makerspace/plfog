@@ -185,6 +185,7 @@ TAB_NAMES = {
     "settings": "Settings",
     "staff": "Staff",
     "stripe": "Stripe",
+    "teachers": "Teachers",
     "students": "My Past Students",
     "studio_hours": "Studio Hours",
     "welcome_email": "Welcome Email",
