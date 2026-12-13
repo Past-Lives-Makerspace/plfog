@@ -85,7 +85,7 @@ deprecated==3.0.1
     # via
     #   -c requirements.txt
     #   svix
-diff-cover==11.0.5
+diff-cover==12.0.0
     # via -r requirements-dev.in
 discord-py==2.7.1
     # via
