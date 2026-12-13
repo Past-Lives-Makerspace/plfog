@@ -51,7 +51,18 @@ hides the Orientations tab otherwise), so there is no empty state here. Context:
         <span class="hub-text-muted" style="font-size:0.85rem;">{{ sec.type.duration_minutes }} min</span>
       </div>
       {% if sec.booking_notice_sentence %}<p class="pl-orient-card__note">{{ sec.booking_notice_sentence }}</p>{% endif %}
-      {% if sec.type.description %}<p class="hub-text-muted" style="margin:0.25rem 0 0.75rem; font-size:0.9rem;">{{ sec.type.description|truncatewords:40 }}</p>{% endif %}
+      {% if sec.type.description %}{% if sec.type.description|wordcount > 40 %}
+      {# A long description folds like a guild announcement (#1675): about seven lines, Read More only when it overflows. #}
+      <div x-data="{ open: false, overflows: true }" style="margin:0.25rem 0 0.75rem;">
+        <p class="hub-text-muted pl-guild-announcement__body--clamp" id="orientation-description-{{ sec.type.pk }}" style="margin:0; font-size:0.9rem;"
+           :class="{ 'pl-guild-announcement__body--open': open, 'pl-guild-announcement__body--fits': !overflows }"
+           x-init="new ResizeObserver(() => { if (!open && $el.clientHeight) overflows = $el.scrollHeight > $el.clientHeight + 1 }).observe($el)"
+           data-orientation-description>{{ sec.type.description|linebreaksbr }}</p>
+        <button type="button" class="pl-guild-announcement__more" x-show="overflows || open" @click="open = !open"
+                :aria-expanded="open ? 'true' : 'false'" aria-controls="orientation-description-{{ sec.type.pk }}"
+                x-text="open ? 'Show Less' : 'Read More'" data-orientation-more>Read More</button>
+      </div>
+      {% else %}<p class="hub-text-muted" style="margin:0.25rem 0 0.75rem; font-size:0.9rem;" data-orientation-description>{{ sec.type.description|linebreaksbr }}</p>{% endif %}{% endif %}
 
       {% if sec.is_oriented %}
       <p style="margin:0; font-size:0.95rem; color:var(--hub-text);">✓ You've completed this orientation.</p>

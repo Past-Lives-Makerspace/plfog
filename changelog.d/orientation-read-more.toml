@@ -1,0 +1,7 @@
+bump = "patch"
+date = "2026-12-13"
+title = "Read an orientation's whole description before you book"
+changes = [
+  "Orientation cards on guild and equipment pages no longer cut the description off. A long one opens with Read More, and Show Less folds it back.",
+]
+requests = [69]
