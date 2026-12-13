@@ -216,6 +216,7 @@ def describe_bot_review_post():
             monkeypatch.setenv("PR_NUMBER", "354")
             monkeypatch.setenv("GITHUB_TOKEN", "ghp_token")
             monkeypatch.setenv("VERDICT_FILE", str(tmp_path / "verdict.json"))
+            monkeypatch.setenv("MISSING_TOKEN_SECRET", "")
             return tmp_path / "verdict.json"
 
         def it_posts_the_approval_and_exits_zero(module, monkeypatch, env):
@@ -250,6 +251,26 @@ def describe_bot_review_post():
                 assert posted[0][0] == "COMMENT"
                 assert "No approval has been given" in posted[0][1]
                 # Non-zero, so the failure is visible in Actions and not only on the PR.
+                assert excinfo.value.code != 0
+
+        def describe_when_the_payer_has_no_claude_token():
+            def it_comments_how_to_add_one_and_fails_the_job(module, monkeypatch, env):
+                # A leftover approve verdict must not be posted: nothing was reviewed this run.
+                env.write_text(json.dumps({"verdict": "approve", "body": "Good."}), encoding="utf-8")
+                monkeypatch.setenv("MISSING_TOKEN_SECRET", "CLAUDE_TOKEN_MORLOCK_GE")
+                monkeypatch.setenv("PAYER", "morlock-ge")
+                posted: list[tuple[str, str]] = []
+                monkeypatch.setattr(module, "post_review", lambda *args: posted.append((args[3], args[4])))
+
+                with pytest.raises(SystemExit) as excinfo:
+                    module.main()
+
+                assert [event for event, _ in posted] == ["COMMENT"]
+                body = posted[0][1]
+                assert "@morlock-ge" in body
+                assert "gh secret set CLAUDE_TOKEN_MORLOCK_GE --repo org/repo" in body
+                assert "no approval has been given" in body
+                assert "https://github.com/org/repo#getting-your-pr-reviewed" in body
                 assert excinfo.value.code != 0
 
         def describe_when_a_required_env_var_is_missing():

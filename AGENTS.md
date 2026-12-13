@@ -51,7 +51,7 @@ Merging to `main` deploys to Render and `release.yml` announces the fragments th
 
 ## Review and merge
 
-PastLivesReviewBot reviews the diff against `.github/bot-review-prompt.md`, the single source of truth for blockers, when a PR is opened ready, reopened or marked ready, and approves it when nothing blocks. The `bot-review` label asks for a re-review; `no-bot-review` opts out.
+PastLivesReviewBot reviews the diff against `.github/bot-review-prompt.md`, the single source of truth for blockers, when a PR is opened ready, reopened or marked ready, and approves it when nothing blocks. The `bot-review` label asks for a re-review; `no-bot-review` opts out. Each review runs on the PR author's own Claude account, the repository secret `CLAUDE_TOKEN_<LOGIN>` (Dependabot's PRs bill whoever adds `bot-review`); with none on file the bot reviews nothing and says how to add one. `.github/CODEOWNERS` and the ruleset's code owner rule make an approval from the bot or Felix the only one that merges; Felix approves the PRs the bot cannot, such as Dependabot's and merge migrations.
 
 A push dismisses an approval, and the last push must be approved by someone other than its pusher. After pushing to an approved PR, remove the `bot-review` label and add it again.
 
