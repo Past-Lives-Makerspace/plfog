@@ -186,6 +186,13 @@ def describe_booking_sentence():
     def it_is_empty_with_no_fee():
         assert booking_sentence(LateCancelPolicy(fee_cents=0, notice_hours=24, grace_hours=2)) == ""
 
+    def it_mentions_not_showing_up_for_an_orientation():
+        policy = LateCancelPolicy(fee_cents=2500, notice_hours=24, grace_hours=2)
+        assert booking_sentence(policy, no_show=True) == (
+            "Cancel at least 24 hours ahead. Cancelling later, or not showing up, costs a $25.00 late fee."
+        )
+        assert booking_sentence(LateCancelPolicy(fee_cents=0, notice_hours=24, grace_hours=2), no_show=True) == ""
+
 
 def describe_cancel_sentence():
     def it_names_the_window_and_the_fee():

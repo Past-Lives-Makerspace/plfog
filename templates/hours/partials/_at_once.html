@@ -1,0 +1,18 @@
+{% comment %}
+My Hours' Orientations at Once card (#1681, hours.views.at_once_save): how many members this person can
+orient at the same time, across every orientation they give, from 1 (one at a time, the default) to 10.
+Built like Booking Notice: one select that saves itself on change (#1279), its pill beside the title; Save
+shows only without the script. Shown only to someone who gives orientations. Must sit inside my_hours.html's
+plGuildAutosave root. Context: at_once_form, target, is_self.
+{% endcomment %}
+<form method="post" action="{% url 'hours:at_once_save' %}" class="hub-card pl-tours-panel" data-hours-at-once-card data-autosave data-autosave-key="at-once" data-guidance-target="hours.at-once">
+  {% csrf_token %}
+  <input type="hidden" name="member" value="{{ target.pk }}">
+  <div class="pl-tours-panel__head" data-card-head>
+    <h2 class="hub-detail-label pl-tours-panel__title">Orientations at Once</h2>
+    {% include "tours/partials/_save_status.html" with key="at-once" %}
+  </div>
+  <p class="hub-text-muted pl-tours-panel__intro">How many members can book orientations with {% if is_self %}you{% else %}{{ target.staff_label }}{% endif %} for the same time, of any kind. Each member booked counts as one.</p>
+  {% include "components/form_field.html" with field=at_once_form.limit %}
+  <noscript><button type="submit" class="pl-btn pl-btn--primary pl-btn--sm pl-btn--spaced" data-hours-at-once-save>Save</button></noscript>
+</form>

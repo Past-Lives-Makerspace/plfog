@@ -1129,11 +1129,11 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
         "page": _selling("sell:new", "co-artist", "share", "split", "collaborator"),
     },
     "sell.save": {
-        "title": "Save a piece",
-        "short_text": "Save lists the piece. Print its label from the ... menu on Sell Your Work.",
+        "title": "Post or save a draft",
+        "short_text": "Post puts the piece on sale. Save Draft keeps it hidden until you post it from the ... menu.",
         "article_slug": None,
         "anchor": None,
-        "page": _selling("sell:new", "save", "list it", "publish piece"),
+        "page": _selling("sell:new", "save", "post", "draft", "list it", "publish piece"),
     },
 }
 

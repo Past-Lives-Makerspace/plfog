@@ -705,10 +705,10 @@ TOURS: dict[str, Tour] = {
             ),
             TourStep(
                 target='[data-help-key="sell.save"]',
-                title="Save, Then Print",
+                title="Post, Then Print",
                 body=(
-                    "Save lists the piece. Print its label from the ... menu on Sell Your Work, "
-                    "and each sale shows under the piece."
+                    "Post puts the piece on sale. Save Draft keeps it hidden until you post it. Print its label "
+                    "from the ... menu on Sell Your Work, and each sale shows under the piece."
                 ),
             ),
         ),

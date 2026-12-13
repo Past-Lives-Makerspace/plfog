@@ -24,7 +24,7 @@ from django.db.models import Prefetch
 from django.utils import timezone
 
 from hours.edit import TIME, TOURS, HoursEdit, OrientationOffer, Owner, TourOffer
-from hours.models import Hours, TimeKey
+from hours.models import MAX_AT_ONCE, Hours, OrientationsAtOnce, TimeKey
 from hub.forms import (
     _ORIENTATION_BUFFER_CHOICES,
     _SLOT_DURATION_CHOICES,
@@ -529,3 +529,29 @@ class AddDatesForm(HoursSetForm):
     def save(self) -> list[Hours]:  # type: ignore[override]
         """Write every picked date's hours (after ``is_valid()``, under the person's lock)."""
         return [edit.save() for edit in self.edits]
+
+
+class AtOnceForm(forms.ModelForm):
+    """My Hours' Orientations at Once card (#1681): how many members one person orients at the same time.
+
+    A select from 1 (one at a time, the default) to :data:`hours.models.MAX_AT_ONCE`, across every
+    orientation they give.
+    """
+
+    limit = forms.TypedChoiceField(
+        coerce=int,
+        label="Orientations at once",
+        choices=[(str(n), "1, one at a time" if n == 1 else str(n)) for n in range(1, MAX_AT_ONCE + 1)],
+        help_text=(
+            "1 keeps you to one booking at a time. Tours, classes, days off and Google Calendar busy times "
+            "still close the time whatever you pick."
+        ),
+    )
+
+    class Meta:
+        model = OrientationsAtOnce
+        fields = ("limit",)
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.fields["limit"].widget.attrs.update({"class": "pl-tours-input--choice", "data-hours-at-once": ""})

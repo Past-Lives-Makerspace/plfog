@@ -1,0 +1,19 @@
+bump = "minor"
+date = "2026-12-13"
+audience = ["orientors", "admins"]
+feature = "hours.my-hours"
+guidance = "shots"
+target = "hours.at-once"
+requests = [72]
+title = "Run more than one orientation at the same time"
+changes = [
+  "My Hours has an Orientations at Once card for anyone who gives orientations. Pick how many members can book you for the same time, from 1 to 10, across every orientation you give.",
+  "Until that many are booked, your other orientations at that time stay open, fixed times and Any time in the window alike.",
+  "It starts at 1, one at a time, so nothing changes until you raise it. Tours, classes you teach, days off and Google Calendar busy times still close the time.",
+]
+
+[[shots]]
+caption = "On My Hours, find Orientations at Once. It starts at 1, one at a time."
+
+[[shots]]
+caption = "Pick how many members you can orient at the same time. It saves as soon as you pick."
