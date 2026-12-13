@@ -5,7 +5,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("membership", "0320_member_password_sign_in"),
+        ("membership", "0321_orientation_no_show"),
     ]
 
     operations = [
