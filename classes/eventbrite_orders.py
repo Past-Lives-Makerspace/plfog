@@ -222,6 +222,10 @@ def _create_confirmed(
         first_name=str(field(profile, "first_name"))[:100],
         last_name=str(field(profile, "last_name"))[:100],
         email=free_seat_email(offering, email),
+        # Where on Eventbrite the buyer found it (search, the app, our organizer page...), as
+        # Eventbrite's own code; not every ticket carries one, so a missing code is blank.
+        came_from_source="eventbrite",
+        came_from_campaign=str(attendee.get("affiliate") or "")[:100],
     )
     with transaction.atomic():
         registration.save()
