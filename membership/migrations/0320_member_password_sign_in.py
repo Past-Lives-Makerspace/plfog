@@ -28,7 +28,7 @@ SHARED_DEVICE = models.BooleanField(
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("membership", "0318_reservation_credit_cents"),
+        ("membership", "0319_drop_retired_columns"),
     ]
 
     operations = [

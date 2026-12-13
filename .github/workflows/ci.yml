@@ -22,6 +22,10 @@ jobs:
   # across four runners (specs.yml), and `affected` gates on them and on the changed lines' branch
   # coverage. `affected` is the required check, so it runs in the merge queue too. The full suite
   # runs nightly on main instead (nightly.yml), and a red night opens an issue (#1192).
+  # Both the selection and diff-cover compare against the PR's real base: in the queue the queue's
+  # base, on a PR the first parent of the merge ref (HEAD^1, present with fetch-depth 0). Not
+  # pull_request.base.sha, which can be older than the merge ref, so every file main gained since
+  # counted as the PR's own and small PRs ran the full suite (#1646).
   select:
     if: github.event.action != 'closed' && github.event_name != 'push'
     runs-on: ubuntu-latest
@@ -41,8 +45,9 @@ jobs:
       - name: Pick the specs this diff can break
         id: select
         env:
-          BASE: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
+          BASE: ${{ github.event.merge_group.base_sha || 'HEAD^1' }}
         run: |
+          echo "Comparing against $(git rev-parse "$BASE") ($BASE)."
           paths=$(python .github/scripts/affected_specs.py "$BASE")
           echo "${paths:-No spec applies to this diff.}"
           { echo "paths<<EOF"; echo "$paths"; echo "EOF"; } >> "$GITHUB_OUTPUT"
@@ -71,7 +76,7 @@ jobs:
         run: |
           [ "$SELECTED" = success ] || { echo "Picking the specs failed; see the select job."; exit 1; }
           if [ -z "$PATHS" ]; then
-            echo "No spec applies to this diff (docs, fragments, mockups or e2e specs only)."
+            echo "No spec applies to this diff (docs, mockups or e2e specs only)."
             exit 0
           fi
           [ "$SPECS" = success ] || { echo "A spec shard failed; see the specs jobs."; exit 1; }
@@ -101,7 +106,7 @@ jobs:
       - name: Changed lines are at least 98% covered, branches included
         if: steps.shards.outputs.ran == 'true'
         env:
-          BASE: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
+          BASE: ${{ github.event.merge_group.base_sha || 'HEAD^1' }}
         run: |
           coverage combine
           coverage xml -o coverage.xml --fail-under=0
@@ -114,9 +119,10 @@ jobs:
   # Specs marked postgres_only assert row locks or provoke a real race, which SQLite cannot do,
   # so the spec shards skip them (root conftest.py). This job runs only those, on the
   # PostgreSQL 18 production uses. PLFOG_POSTGRES_ONLY_JOB makes a non-Postgres database an
-  # error here instead of a skip, so the job can never pass having run nothing.
+  # error here instead of a skip, so the job can never pass having run nothing. It runs in the
+  # merge queue too, so it can be a required check (#1646).
   postgres-only:
-    if: github.event.action != 'closed' && github.event_name != 'merge_group'
+    if: github.event.action != 'closed'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:

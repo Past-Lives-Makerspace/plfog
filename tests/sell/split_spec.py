@@ -60,7 +60,13 @@ def describe_sale_split():
     def it_takes_the_fee_first_then_past_lives_percent():
         sale = _sold(_piece([100]))
         split = sale.split()
-        assert (split.price_cents, split.fee_cents, split.net_cents, split.past_lives_cents, split.artists_cents) == (
+        assert (
+            split.price_cents,
+            split.fee_cents,
+            split.net_cents,
+            split.past_lives_cents,
+            sum(c for _, c in split.artists),
+        ) == (
             2800,
             111,
             2689,

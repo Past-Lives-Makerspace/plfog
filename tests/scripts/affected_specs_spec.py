@@ -65,8 +65,16 @@ _CHECKOUT = _FakeCheckout(
         "api/permissions.py",
         "tests/api/permissions_spec.py",
         "polls/models.py",
+        "sell/models.py",
+        "tests/sell/checkout_spec.py",
     ],
-    sources={"tests/hub/views_spec.py": 'CSS = "static/css/hub.css"', "tests/classes/models_spec.py": "nothing"},
+    sources={
+        "tests/hub/views_spec.py": 'CSS = "static/css/hub.css"',
+        "tests/classes/models_spec.py": "nothing",
+        "tests/core/whats_new_spec.py": "from plfog.version import CHANGELOG",
+        "tests/scripts/sweep_changelog_spec.py": 'FRAGMENTS = "changelog.d"',
+        "tests/plfog/changelog_spec.py": "CHANGELOG from changelog.d",
+    },
 )
 
 
@@ -120,6 +128,17 @@ def describe_select():
     def it_maps_the_api_folder_like_an_app():
         assert _select("api/permissions.py") == ["api/", "tests/api/"]
 
+    def it_runs_only_the_sell_app_for_a_sell_change():
+        assert _select("sell/models.py") == ["sell/", "tests/sell/"]
+
+    def it_runs_the_specs_that_read_the_changelog_for_a_fragment():
+        # A fragment changes CHANGELOG and VERSION at import; #1632 went red on one no PR ran.
+        assert _select("changelog.d/1192-ci.toml") == [
+            "tests/core/whats_new_spec.py",
+            "tests/plfog/changelog_spec.py",
+            "tests/scripts/sweep_changelog_spec.py",
+        ]
+
     def it_runs_the_app_and_the_lint_specs_for_a_template_in_the_app_folder():
         assert _select("templates/hub/page.html") == sorted(["hub/", "tests/hub/", *_LINT])
 
@@ -138,7 +157,7 @@ def describe_select():
     @pytest.mark.parametrize(
         "path",
         [
-            "changelog.d/1192-ci.toml",
+            "changelog.d/README.md",
             "docs/GUIDANCE.md",
             "mockups/page.html",
             "mobile/android/app/build.gradle",
@@ -224,6 +243,49 @@ def describe_DiskCheckout():
         checkout.specs_naming("hub.css")
         (root / "tests/hub/late_spec.py").write_text("hub.css")
         assert "tests/hub/late_spec.py" not in checkout.specs_naming("hub.css")
+
+
+def _git(repo: pathlib.Path, *argv: str) -> str:
+    return subprocess.run(["git", *argv], cwd=repo, capture_output=True, text=True, check=True).stdout.strip()
+
+
+def _commit(repo: pathlib.Path, path: str) -> str:
+    (repo / path).parent.mkdir(parents=True, exist_ok=True)
+    (repo / path).write_text(path)
+    _git(repo, "add", path)
+    _git(repo, "commit", "-q", "-m", path)
+    return _git(repo, "rev-parse", "HEAD")
+
+
+@pytest.fixture
+def merge_ref(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> str:
+    """A pull request's merge ref built on a main that moved on after the PR's base was recorded.
+
+    Returns the stale base (what ``pull_request.base.sha`` named); HEAD is the merge commit, whose
+    first parent is the newer main.
+    """
+    for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
+        monkeypatch.delenv(key, raising=False)
+    _git(tmp_path, "init", "-q", "-b", "main")
+    _git(tmp_path, "config", "user.email", "ci@example.com")
+    _git(tmp_path, "config", "user.name", "CI")
+    stale_base = _commit(tmp_path, "core/models.py")
+    _git(tmp_path, "checkout", "-q", "-b", "pr")
+    _commit(tmp_path, "sell/models.py")
+    _git(tmp_path, "checkout", "-q", "main")
+    _commit(tmp_path, "hub/views.py")
+    _git(tmp_path, "merge", "-q", "--no-ff", "-m", "merge ref", "pr")
+    monkeypatch.chdir(tmp_path)
+    return stale_base
+
+
+def describe_changed_files_on_a_merge_ref():
+    def it_counts_only_the_pull_requests_own_files_against_the_first_parent(merge_ref):
+        assert affected.changed_files("HEAD^1") == ["sell/models.py"]
+
+    def it_counts_mains_newer_files_against_a_stale_base(merge_ref):
+        # What pull_request.base.sha did before #1646: hub/views.py is main's, not the PR's.
+        assert affected.changed_files(merge_ref) == ["hub/views.py", "sell/models.py"]
 
 
 class _Completed:

@@ -6,8 +6,8 @@ import pytest
 from django.contrib.auth import get_user_model
 from django.test import Client
 
-from core.admin import SiteConfigurationAdmin, _SiteConfigurationAdminForm
-from core.models import SiteConfiguration
+from core.admin import SiteConfigurationAdmin
+from core.models import CalendarFeed, SiteConfiguration
 
 User = get_user_model()
 
@@ -81,18 +81,6 @@ def describe_SiteConfigurationAdmin():
             assert admin_instance.has_add_permission(staff_request) is False
 
 
-def describe_SiteConfigurationAdminForm():
-    def it_renders_with_tooltip_label_on_general_calendar_url():
-        form = _SiteConfigurationAdminForm()
-        label = str(form.fields["general_calendar_url"].label)
-        assert "General Calendar iCal URL" in label
-        assert "?" in label
-
-    def it_clears_help_text_on_general_calendar_url():
-        form = _SiteConfigurationAdminForm()
-        assert form.fields["general_calendar_url"].help_text == ""
-
-
 def describe_save_model():
     @pytest.fixture()
     def superuser():
@@ -104,8 +92,12 @@ def describe_save_model():
         c.force_login(superuser)
         return c
 
-    def _post_config(admin_client, url: str) -> object:
-        """POST the SiteConfiguration change form with the given calendar URL."""
+    @pytest.fixture()
+    def feed():
+        return CalendarFeed.objects.create(name="General", ical_url="https://example.com/general.ics")
+
+    def _post_config(admin_client) -> object:
+        """POST the SiteConfiguration change form."""
         config = SiteConfiguration.load()
         return admin_client.post(
             f"/admin/core/siteconfiguration/{config.pk}/change/",
@@ -115,7 +107,6 @@ def describe_save_model():
                 # change form too.
                 "org_name": "Past Lives Makerspace",
                 "registration_mode": "open",
-                "general_calendar_url": url,
                 "general_calendar_color": "#4B9FEE",
                 "classes_calendar_color": "#F59E0B",
                 "sync_classes_enabled": "",
@@ -123,18 +114,18 @@ def describe_save_model():
             },
         )
 
-    def it_syncs_general_calendar_on_save_when_url_is_set(admin_client):
+    def it_syncs_the_calendar_feeds_on_save(admin_client, feed):
         with patch("hub.calendar_service.sync_general_calendar", return_value=3) as mock_sync:
-            _post_config(admin_client, "https://example.com/general.ics")
+            _post_config(admin_client)
         mock_sync.assert_called_once()
 
-    def it_shows_success_message_after_successful_sync(admin_client):
+    def it_shows_success_message_after_successful_sync(admin_client, feed):
         with patch("hub.calendar_service.sync_general_calendar", return_value=7):
-            response = _post_config(admin_client, "https://example.com/general2.ics")
+            response = _post_config(admin_client)
         # Successful save redirects
         assert response.status_code == 302
 
-    def it_shows_warning_on_general_sync_404_error(admin_client):
+    def it_shows_warning_on_general_sync_404_error(admin_client, feed):
         import urllib.error
 
         http_error = urllib.error.HTTPError(
@@ -145,16 +136,16 @@ def describe_save_model():
             fp=None,
         )
         with patch("hub.calendar_service.sync_general_calendar", side_effect=http_error):
-            response = _post_config(admin_client, "https://example.com/notfound.ics")
+            response = _post_config(admin_client)
         # Still redirects (warning is set via messages)
         assert response.status_code == 302
 
-    def it_shows_generic_warning_on_other_sync_error(admin_client):
+    def it_shows_generic_warning_on_other_sync_error(admin_client, feed):
         with patch("hub.calendar_service.sync_general_calendar", side_effect=ValueError("bad data")):
-            response = _post_config(admin_client, "https://example.com/broken.ics")
+            response = _post_config(admin_client)
         assert response.status_code == 302
 
-    def it_skips_sync_when_url_is_empty(admin_client):
+    def it_skips_sync_when_there_is_no_feed(admin_client):
         with patch("hub.calendar_service.sync_general_calendar") as mock_sync:
-            _post_config(admin_client, "")
+            _post_config(admin_client)
         mock_sync.assert_not_called()

@@ -14,7 +14,9 @@ one, and a blocking review would only strand the pull request behind something t
 bot can dismiss.
 
 Reads ``GITHUB_REPOSITORY``, ``PR_NUMBER``, ``GITHUB_TOKEN`` (the bot's PAT) and
-``VERDICT_FILE`` from the environment. Exits non-zero when there was no clean verdict to post,
+``VERDICT_FILE`` from the environment. When ``MISSING_TOKEN_SECRET`` is set, the person the review
+is billed to (``PAYER``) has no Claude token on file, nothing was reviewed, and the comment says
+how to add one. Exits non-zero when there was no clean verdict to post,
 so the failure shows up in the Actions tab as well as on the pull request.
 """
 
@@ -38,6 +40,13 @@ _UNREADABLE = (
     f"PastLivesReviewBot produced a verdict that could not be read as JSON. **No approval has been given.** {_RETRY}"
 )
 _NO_BODY = f"PastLivesReviewBot produced a verdict with no review text. **No approval has been given.** {_RETRY}"
+_NO_TOKEN = (
+    "PastLivesReviewBot reviews each pull request on its author's own Claude account, and there is no "
+    "`{secret}` secret for @{payer}, so **this pull request was not reviewed and no approval has been given.** "
+    "To add one, @{payer} runs `claude setup-token` (it needs a Claude Pro or Max plan) and a repository admin "
+    "stores the token it prints with `gh secret set {secret} --repo {repo}`. Then add the `bot-review` label. "
+    "Full steps: [Getting your PR reviewed](https://github.com/{repo}#getting-your-pr-reviewed)."
+)
 _UNKNOWN = "PastLivesReviewBot returned an unrecognised verdict, so **no approval has been given**. Its review follows."
 
 #: Fifty funny LGTM, ship it and thumbs up GIFs, each looked at before it was added (2026-09-19). The pull request number
@@ -150,6 +159,20 @@ def decide(raw: str | None) -> tuple[str, str, bool]:
     return "COMMENT", f"{_UNKNOWN}\n\n{body}", False
 
 
+def no_token_body(repo: str, payer: str, secret: str) -> str:
+    """The comment posted when the person a review is billed to has no Claude token on file.
+
+    Args:
+        repo: The ``owner/name`` of the repository.
+        payer: The GitHub login the review is billed to.
+        secret: The repository secret that would hold their token.
+
+    Returns:
+        The Markdown comment, which says how to add the token.
+    """
+    return _NO_TOKEN.format(repo=repo, payer=payer, secret=secret)
+
+
 def with_lgtm(body: str, pull_request: str) -> str:
     """Open an approval with "LGTM" and a GIF.
 
@@ -211,6 +234,11 @@ def main() -> None:
     pull_request = os.environ["PR_NUMBER"]
     token = os.environ["GITHUB_TOKEN"]
     path = pathlib.Path(os.environ["VERDICT_FILE"])
+
+    missing = os.environ["MISSING_TOKEN_SECRET"]
+    if missing:
+        post_review(repo, pull_request, token, "COMMENT", no_token_body(repo, os.environ["PAYER"], missing))
+        sys.exit(f"No Claude token on file in {missing}, so nothing was reviewed or approved.")
 
     event, body, clean = decide(read_verdict(path))
     if event == "APPROVE":

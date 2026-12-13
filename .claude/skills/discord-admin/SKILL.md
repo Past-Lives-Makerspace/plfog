@@ -1,6 +1,6 @@
 ---
 name: discord-admin
-description: Act as server admin for the Past Lives Makerspace Discord — manage channels, roles, messages, polls, scheduled events, webhooks, and (once granted) member moderation, via the Fog Bot REST API. Use when the user asks to inspect or change anything on the Discord server.
+description: Act as server admin for the Past Lives Makerspace Discord — manage channels, roles, messages, polls, scheduled events, webhooks, and member moderation, via the Fog Bot REST API. Use when the user asks to inspect or change anything on the Discord server.
 ---
 
 # Discord Admin — Past Lives Makerspace
@@ -19,11 +19,11 @@ AUTH="Authorization: Bot $DISCORD_BOT_TOKEN"
 - Bot: **Fog Bot** (`1520295376727572661`) — the plfog production bot. Its actions are live on the real server; there is no staging Discord.
 - If `.env` is missing the token, it also exists in Render env for the `plfog` service.
 
-## Permissions held (verified 2026-07-28)
+## Permissions held (verified 2026-12-12)
 
-Fog Bot's role has: create_invite, manage_channels, manage_messages, manage_roles, manage_webhooks, manage_events, send_polls.
+Fog Bot's role has: create_invite, manage_channels, manage_messages, manage_roles, manage_webhooks, manage_events, send_polls, kick, ban, moderate_members (timeout), manage_guild. It holds no Administrator.
 
-**NOT held:** kick, ban, moderate_members (timeout), manage_guild. Those need Jo to toggle them on the Fog Bot role in Server Settings → Roles first — a bot cannot self-grant. If a call returns 403 `Missing Permissions`, report which grant is missing instead of retrying.
+The app itself kicks suspended members through this bot (`membership/discord_removal.py`, `kick_suspended_member`), so a kick here is the same power; it still needs the user's yes first (ground rule 2). A bot cannot self-grant: if a call returns 403 `Missing Permissions`, report which grant is missing instead of retrying.
 
 Role operations only work on roles BELOW Fog Bot's top role in the hierarchy.
 
