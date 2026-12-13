@@ -179,10 +179,7 @@ class SubmissionQuerySet(models.QuerySet["Submission"]):
         )
 
 
-_SubmissionManagerBase = models.Manager.from_queryset(SubmissionQuerySet)
-
-
-class SubmissionManager(_SubmissionManagerBase):  # type: ignore[valid-type,misc]
+class SubmissionManager(models.Manager.from_queryset(SubmissionQuerySet)):  # type: ignore[misc]
     """Submissions not deleted, with :class:`SubmissionQuerySet`'s filters. ``all_objects`` includes the deleted ones."""
 
     def get_queryset(self) -> SubmissionQuerySet:  # type: ignore[override]
