@@ -26,7 +26,8 @@ Context: form (sell.forms.PieceForm), piece (None on New Piece).
 <div class="hub-card">
     <form method="post" {% if form.takes_photos %}enctype="multipart/form-data" {% endif %}novalidate data-pl-busy-submit data-sell-form x-data>
         {% csrf_token %}
-        {% if form.takes_photos %}<input type="hidden" name="intent" value="post" x-ref="intent" data-sell-intent>{% endif %}
+        {% if form.takes_photos %}{# Defaults to draft, so a page whose scripts failed saves a draft rather than putting the piece on sale. #}
+        <input type="hidden" name="intent" value="draft" x-ref="intent" data-sell-intent>{% endif %}
         <div class="pl-form-group" data-help-key="sell.photos">
             <p class="pl-form-label">Photos
                 <span class="pl-help">

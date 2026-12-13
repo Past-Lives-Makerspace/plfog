@@ -70,8 +70,9 @@ class PieceQuerySet(models.QuerySet["Piece"]):
         return self.filter(uuid=key).prefetch_related("artist_shares__member")
 
     def for_sale(self) -> PieceQuerySet:
-        """Pieces a Shopper may buy now: not hidden and a copy left (#1609). The switch is the page's to check."""
-        return self.filter(is_hidden=False, quantity__gt=0)
+        """Pieces a Shopper may buy now: not hidden, not a draft (#1679) and a copy left (#1609). The switch is the
+        page's to check. A draft is always hidden too, but an admin may untick Hidden on one in the admin."""
+        return self.filter(is_hidden=False, is_draft=False, quantity__gt=0)
 
     def in_shop_of(self, member: Member) -> PieceQuerySet:
         """``member``'s shop page (#1609): their pieces for sale, a co-artist's included, newest first,

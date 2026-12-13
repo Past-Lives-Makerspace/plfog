@@ -45,7 +45,7 @@ def describe_new_piece():
         html = signed_in(SellerFactory()).get(NEW).content.decode()
         assert "data-sell-save-draft>Save Draft</button>" in html
         assert "data-sell-post>Post</button>" in html
-        assert 'name="intent"' in html
+        assert 'name="intent" value="draft"' in html
 
     def it_saves_a_hidden_draft_with_save_draft(piece_sales_on):
         data = _fields(intent="draft")
@@ -206,6 +206,12 @@ def describe_shoppers():
     def _hosts(settings) -> None:
         settings.ALLOWED_HOSTS = [CLASSES, "testserver"]
         settings.PUBLIC_HOSTS = [CLASSES]
+
+    def it_keeps_a_draft_an_admin_unhid_out_of_both_shops(piece_sales_on):
+        member = SellerFactory()
+        draft = PieceFactory(created_by=member, is_draft=True, is_hidden=False)
+        assert draft not in Piece.objects.for_sale()
+        assert draft not in Piece.objects.in_shop_of(member)
 
     def it_keeps_a_draft_out_of_both_shops(piece_sales_on):
         member = SellerFactory()
