@@ -51,6 +51,10 @@ def describe_welcomes_teacher():
         admin = MemberFactory(fog_role=Member.FogRole.ADMIN)
         assert _restricted().welcomes_teacher(admin) is True
 
+    def it_leaves_the_admin_role_out_when_asked():
+        admin = MemberFactory(fog_role=Member.FogRole.ADMIN)
+        assert _restricted().welcomes_teacher(admin, admin_counts=False) is False
+
     def it_does_not_carry_approval_to_another_guild():
         teacher = MemberFactory()
         _restricted().approved_teachers.add(teacher)

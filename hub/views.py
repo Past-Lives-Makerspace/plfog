@@ -999,7 +999,9 @@ def guild_detail(request: HttpRequest, slug: str) -> HttpResponse:
             "shows_share": shows_share,
             "can_invite_to_guild": can_invite_here,
             # Only approved teachers (#1677): Teach a Class opens the guild's message instead of the form.
-            "teach_locked": not can_edit_this_guild and not guild.welcomes_teacher(member),
+            # can_edit_this_guild already lets admins through by the View As role, so the admin role
+            # is left out here and a preview as a member shows that member's button.
+            "teach_locked": not can_edit_this_guild and not guild.welcomes_teacher(member, admin_counts=False),
             "guild_invite": guild_invite,
             "member_count": member_count,
             "current_class_count": current_class_count,

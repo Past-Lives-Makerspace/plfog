@@ -10,8 +10,9 @@ from __future__ import annotations
 import pytest
 
 from classes.factories import CategoryFactory, ClassOfferingFactory, InstructorFactory
-from classes.forms import ClassOfferingForm, TeachClassOfferingForm
+from classes.forms import ClassOfferingForm, TeachClassOfferingForm, TeachPublishedClassForm
 from classes.models import ClassOffering
+from classes.spec.live_edit import live_facts
 from tests.membership.factories import GuildFactory, GuildStaffMembershipFactory
 
 pytestmark = pytest.mark.django_db
@@ -96,6 +97,30 @@ def describe_an_existing_class():
         form = _form(clay, teacher, instance=offering)
         assert not form.is_valid()
         assert "category" in form.errors
+
+
+def _live_form(offering: ClassOffering, teacher, category) -> TeachPublishedClassForm:
+    data = {**live_facts(offering, category=str(category.pk)), "description": "A hands-on class."}
+    return TeachPublishedClassForm(data, instance=offering, can_edit_instructors=False, teaching_member=teacher)
+
+
+def describe_a_live_class():
+    def it_refuses_moving_it_under_the_guild():
+        _guild, clay = _clay()
+        teacher = InstructorFactory()
+        offering = ClassOfferingFactory(
+            category=CategoryFactory(name="Qzx Metal"), instructor=teacher, status=ClassOffering.Status.PUBLISHED
+        )
+        form = _live_form(offering, teacher, clay)
+        assert not form.is_valid()
+        assert "Qzx Clay Guild" in form.errors["category"][0]
+
+    def it_saves_one_already_under_the_guild():
+        _guild, clay = _clay()
+        teacher = InstructorFactory()
+        offering = ClassOfferingFactory(category=clay, instructor=teacher, status=ClassOffering.Status.PUBLISHED)
+        form = _live_form(offering, teacher, clay)
+        assert form.is_valid(), form.errors
 
 
 def describe_the_admin_composer():

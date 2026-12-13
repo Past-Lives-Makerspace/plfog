@@ -221,3 +221,11 @@ def describe_the_guild_page_button():
         assert "data-teach-locked" not in _guild_page(client, guild)
         _signed_in(client, "tt_adminpage", fog_role=Member.FogRole.ADMIN)
         assert "data-teach-locked" not in _guild_page(client, guild)
+
+    def it_shows_an_admin_previewing_as_a_member_what_that_member_sees(client: Client):
+        guild = GuildFactory(teachers_approved_only=True)
+        _signed_in(client, "tt_preview", fog_role=Member.FogRole.ADMIN)
+        session = client.session
+        session["view_as_role"] = "member"
+        session.save()
+        assert "data-teach-locked" in _guild_page(client, guild)

@@ -225,6 +225,42 @@ class _AlsoListedUnderMixin:
         return [category for category in cleaned["also_listed_under"] if category != main]
 
 
+class _GuildTeachersMixin:
+    """Refuses a Class Type whose guild has not approved the member filing the class (#1677).
+
+    Shared by the instructor composer and the live class edit form, both of which carry the
+    member saving as ``teaching_member``. The admin composer has no such check.
+    """
+
+    teaching_member: Member | None
+
+    def clean_guild_teachers(self) -> None:
+        """Add an error for each Class Type newly chosen under a guild that has not approved the member.
+
+        Only a Class Type the class is newly put under counts (main or also listed), so saving a
+        class without changing its Class Types is never refused. The rule is
+        :meth:`membership.models.Guild.welcomes_teacher`; the admin composer has no such check.
+        """
+        cleaned = cast(dict[str, Any], getattr(self, "cleaned_data"))
+        instance = cast(ClassOffering, getattr(self, "instance"))
+        main = cleaned.get("category")
+        if self.teaching_member is None or main is None:
+            return
+        before: set[int] = set()
+        if instance.pk:
+            before = {instance.category_id, *instance.also_listed_under.values_list("pk", flat=True)}
+        chosen = [("category", main), *(("also_listed_under", c) for c in cleaned.get("also_listed_under", []))]
+        for field, category in chosen:
+            guild = category.guild
+            if category.pk in before or guild is None or guild.welcomes_teacher(self.teaching_member):
+                continue
+            getattr(self, "add_error")(
+                field,
+                f"Only teachers approved by {guild.name} can file a class under {category.name}. "
+                f"{guild.teacher_request_text}",
+            )
+
+
 class _CardFocusMixin:
     """Adds a hidden ``card_focus`` JSON field bound to ``card_focus_x`` / ``card_focus_y``.
 
@@ -1372,6 +1408,7 @@ class TeachClassOfferingForm(
     _FlexibleWindowMixin,
     _RegistrationCutoffMixin,
     _MinimumSignupsMixin,
+    _GuildTeachersMixin,
     forms.ModelForm,
 ):
     """Class form for teaching members — no `is_private`, slug auto-generated.
@@ -1475,33 +1512,6 @@ class TeachClassOfferingForm(
         self.clean_eventbrite()
         self.clean_guild_teachers()
         return data
-
-    def clean_guild_teachers(self) -> None:
-        """Refuse a Class Type whose guild has not approved the member filing the class (#1677).
-
-        Only a Class Type the class is newly put under counts (main or also listed), so saving a
-        class without changing its Class Types is never refused. The rule is
-        :meth:`membership.models.Guild.welcomes_teacher`; the admin composer has no such check.
-        """
-        main = self.cleaned_data.get("category")
-        if self.teaching_member is None or main is None:
-            return
-        before: set[int] = set()
-        if self.instance.pk:
-            before = {self.instance.category_id, *self.instance.also_listed_under.values_list("pk", flat=True)}
-        chosen = [
-            ("category", main),
-            *(("also_listed_under", c) for c in self.cleaned_data.get("also_listed_under", [])),
-        ]
-        for field, category in chosen:
-            guild = category.guild
-            if category.pk in before or guild is None or guild.welcomes_teacher(self.teaching_member):
-                continue
-            self.add_error(
-                field,
-                f"Only teachers approved by {guild.name} can file a class under {category.name}. "
-                f"{guild.teacher_request_text}",
-            )
 
     def save(self, commit: bool = True) -> ClassOffering:
         offering = super().save(commit=False)
@@ -1841,6 +1851,7 @@ class TeachPublishedClassForm(
     _PricingRulesMixin,
     _LiveSaleGuardMixin,
     _MinimumSignupsMixin,
+    _GuildTeachersMixin,
     forms.ModelForm,
 ):
     """What may be edited on a LIVE class without re-review.
@@ -1908,8 +1919,14 @@ class TeachPublishedClassForm(
         help_texts = {"subtitle": SUBTITLE_HELP_TEXT}
 
     def __init__(
-        self, *args: Any, can_edit_instructors: bool = True, can_edit_dates: bool = False, **kwargs: Any
+        self,
+        *args: Any,
+        can_edit_instructors: bool = True,
+        can_edit_dates: bool = False,
+        teaching_member: Member | None = None,
+        **kwargs: Any,
     ) -> None:
+        self.teaching_member = teaching_member
         super().__init__(*args, **kwargs)
         self.fields["category"].label = "Class Type"
         self.setup_also_listed_under_field()
@@ -1967,6 +1984,7 @@ class TeachPublishedClassForm(
         starts_on, ends_on = data.get("flexible_starts_on"), data.get("flexible_ends_on")
         if starts_on is not None and ends_on is not None and ends_on < starts_on:
             self.add_error("flexible_ends_on", FLEXIBLE_WINDOW_ORDER_MESSAGE)
+        self.clean_guild_teachers()
         return data
 
     def save(self, commit: bool = True) -> ClassOffering:

@@ -3713,19 +3713,21 @@ class Guild(HeroCropMixin, models.Model):
         """True when ``member`` holds any staff role on this guild (separate from the lead FK)."""
         return self.staff_memberships.filter(member=member).exists()
 
-    def welcomes_teacher(self, member: Member | None) -> bool:
+    def welcomes_teacher(self, member: Member | None, *, admin_counts: bool = True) -> bool:
         """Whether ``member`` may file a class under this guild's Class Types (#1677).
 
         Everyone may while :attr:`teachers_approved_only` is off. While it is on: an admin, the
         guild's lead, its staff, and the members on :attr:`approved_teachers`. Nobody signed in
         as a member (``None``) is not approved. This is an extra gate on top of the site wide
         teaching unlock (:attr:`Member.can_create_classes`), never a replacement for it.
+        ``admin_counts=False`` leaves the admin role out, for a page whose own gate already
+        decided it through View As (an admin previewing as a member sees what that member sees).
         """
         if not self.teachers_approved_only:
             return True
         if member is None:
             return False
-        if member.is_fog_admin or self.guild_lead_id == member.pk or self.is_staffed_by(member):
+        if (admin_counts and member.is_fog_admin) or self.guild_lead_id == member.pk or self.is_staffed_by(member):
             return True
         return self.approved_teachers.filter(pk=member.pk).exists()
 

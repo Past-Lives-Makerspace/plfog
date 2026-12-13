@@ -3110,7 +3110,11 @@ def _teach_published_class_edit(request: HttpRequest, offering: ClassOffering, t
     dates_before = offering.date_lines if request.method == "POST" else []
     data = request.POST or None
     form = TeachPublishedClassForm(
-        data, instance=offering, can_edit_instructors=is_own_class, can_edit_dates=is_own_class
+        data,
+        instance=offering,
+        can_edit_instructors=is_own_class,
+        can_edit_dates=is_own_class,
+        teaching_member=teaching_member,
     )
     # A POST that carries no scheduler (one from before #1186, or a crafted one) leaves the dates alone.
     binds_sessions = request.method != "POST" or "sessions-TOTAL_FORMS" in request.POST
