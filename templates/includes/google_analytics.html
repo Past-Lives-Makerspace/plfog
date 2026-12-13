@@ -1,4 +1,5 @@
-{% if google_analytics_measurement_id %}
+{% if google_analytics_measurement_id %}{% load ga_privacy %}
+{% ga_token_paths %}
 <script async src="https://www.googletagmanager.com/gtag/js?id={{ google_analytics_measurement_id }}"></script>
 <script>
   window.dataLayer = window.dataLayer || [];
@@ -12,6 +13,8 @@
   // Deliberately implemented here rather than server-side: hx-boost navigations build
   // the URL client-side, so a server-rendered flag would only ever protect the first
   // page of a hub session.
+  var plSecretParams = {% ga_secret_params %};
+  var plTokenPaths = JSON.parse(document.getElementById('pl-ga-token-paths').textContent);
   function plCleanUrl(href) {
     if (!href) { return href; }
     try {
@@ -26,17 +29,22 @@
       //   q      free-text search (member directory, class catalog)
       //   email  prefilled on the login-code and invite-signup links FOG emails out,
       //          e.g. /accounts/login/code/?email=<member email>
+      // plus the ones that carry a token (core.analytics.GA_SECRET_QUERY_PARAMS), like
+      // ?reg=<a registration's self-serve token> on the page after checkout.
       var stripped = false;
-      ['q', 'email'].forEach(function (key) {
+      ['q', 'email'].concat(plSecretParams).forEach(function (key) {
         if (u.searchParams.has(key)) { u.searchParams.delete(key); stripped = true; }
       });
-      //   /tour/b/<token>/  a facility tour visitor's booking link (#948): the token alone
-      //          moves or cancels their tour, so it is replaced before the path is sent.
-      var tourToken = /^\/tour\/b\/[^\/]+/;
-      if (tourToken.test(u.pathname)) {
-        u.pathname = u.pathname.replace(tourToken, '/tour/b/redacted');
-        stripped = true;
-      }
+      // A token in a path is a key (/classes/my/<token>/ cancels a seat, /tour/b/<token>/
+      // moves a tour), so its segment becomes "redacted". The patterns are built from the
+      // URL routes (core.analytics.ga_token_path_patterns), so a new token route is covered.
+      plTokenPaths.forEach(function (source) {
+        var re = new RegExp(source);
+        if (re.test(u.pathname)) {
+          u.pathname = u.pathname.replace(re, '$1redacted');
+          stripped = true;
+        }
+      });
       return stripped ? u.href : href;
     } catch (e) {
       // Fail closed. This is a privacy control, so a URL we cannot parse loses its query

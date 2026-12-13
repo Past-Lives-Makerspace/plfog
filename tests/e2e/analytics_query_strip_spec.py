@@ -86,3 +86,38 @@ def describe_analytics_query_stripping():
         # string here would silently break attribution on any campaign link with a search.
         assert all(SEARCH_TERM not in location for location in locations)
         assert any("utm_source=discord" in location for location in locations)
+
+
+def describe_registration_tokens():
+    """A registration's self-serve token is a key to the seat: it must never reach GA."""
+
+    def _registration():
+        from classes.factories import ClassOfferingFactory, RegistrationFactory
+        from classes.models import ClassOffering
+
+        offering = ClassOfferingFactory(status=ClassOffering.Status.PUBLISHED)
+        return RegistrationFactory(class_offering=offering, member=None)
+
+    def it_redacts_the_token_in_the_my_registration_path(live_server, page, settings):
+        settings.PUBLIC_HOSTS = [urlparse(live_server.url).hostname]
+        _configure_ga()
+        token = _registration().self_serve_token
+
+        page.goto(f"{live_server.url}{reverse('classes:my_registration', args=[token])}")
+
+        locations = _page_locations(page)
+        assert locations, "expected at least one page_location queued into dataLayer"
+        assert all(token not in location for location in locations)
+        assert any("/classes/my/redacted/" in location for location in locations)
+
+    def it_strips_the_reg_parameter_from_the_class_page(live_server, page, settings):
+        settings.PUBLIC_HOSTS = [urlparse(live_server.url).hostname]
+        _configure_ga()
+        token = _registration().self_serve_token
+
+        page.goto(f"{live_server.url}{reverse('classes:public_list')}?reg={token}&utm_source=email")
+
+        locations = _page_locations(page)
+        assert locations, "expected at least one page_location queued into dataLayer"
+        assert all(token not in location for location in locations)
+        assert any("utm_source=email" in location for location in locations)

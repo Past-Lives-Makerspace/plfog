@@ -1,0 +1,6 @@
+bump = "patch"
+date = "2026-12-12"
+title = "Private links stay private from analytics"
+changes = [
+  "The private links we email you, like the one to manage your class registration, your tour or a password reset, no longer show up in the site's visitor statistics.",
+]

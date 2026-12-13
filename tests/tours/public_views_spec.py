@@ -441,5 +441,6 @@ def describe_google_analytics():
         config.google_analytics_measurement_id = "G-TOURS948"
         config.save()
         content = _client().get(_url("manage", booking)).content.decode()
-        assert "var tourToken = /^\\/tour\\/b\\/[^\\/]+/;" in content
-        assert "u.pathname.replace(tourToken, '/tour/b/redacted')" in content
+        # The patterns come from the routes (core.analytics); the tour's is among them.
+        assert '"^(\\\\/tour\\\\/b\\\\/)[^\\\\/]+"' in content
+        assert "u.pathname.replace(re, '$1redacted')" in content
