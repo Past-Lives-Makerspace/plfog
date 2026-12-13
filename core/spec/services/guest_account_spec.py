@@ -343,3 +343,48 @@ def describe_finding_the_account_for_an_address():
         status = Member.objects.get(user=user).status
         assert find_user_for_email(" Known@example.com ") == user
         assert Member.objects.get(user=user).status == status
+
+
+def describe_guest_user_for_email():
+    """The kiln station's typed email (#1659): the account it belongs to, or a new guest one."""
+
+    def it_makes_a_guest_account_named_by_the_name_typed(membership_plan):
+        from core.services.guest_account import guest_user_for_email
+
+        user = guest_user_for_email(" new.potter@example.com ", name="Kit Ottley Rowe")
+
+        assert user.email == "new.potter@example.com"
+        assert (user.first_name, user.last_name) == ("Kit", "Ottley Rowe")
+        assert Member.objects.get(user=user).status == Member.Status.GUEST
+        assert EmailAddress.objects.get(user=user).email == "new.potter@example.com"
+
+    def it_makes_one_even_while_registration_is_invite_only(membership_plan):
+        from core.services.guest_account import guest_user_for_email
+
+        site = SiteConfiguration.load()
+        site.registration_mode = SiteConfiguration.RegistrationMode.INVITE_ONLY
+        site.save()
+
+        user = guest_user_for_email("invited.potter@example.com", name="Kit")
+
+        assert (user.first_name, user.last_name) == ("Kit", "")
+        assert Member.objects.get(user=user).status == Member.Status.GUEST
+
+    def it_returns_the_existing_account_and_ignores_the_name(membership_plan):
+        from core.services.guest_account import guest_user_for_email
+
+        existing = User.objects.create_user(username="known@example.com", email="known@example.com", first_name="Ada")
+
+        assert guest_user_for_email("KNOWN@example.com", name="Someone Else") == existing
+        existing.refresh_from_db()
+        assert existing.first_name == "Ada"
+        assert User.objects.filter(email__iexact="known@example.com").count() == 1
+
+    def it_raises_when_no_account_can_be_found_or_made(membership_plan):
+        from core.services.guest_account import guest_user_for_email
+
+        # The username is taken under another email, so the create clashes and nothing resolves.
+        User.objects.create_user(username="clash@example.com", email="different@example.com")
+
+        with pytest.raises(ValueError, match="clash@example.com"):
+            guest_user_for_email("clash@example.com", name="Kit")

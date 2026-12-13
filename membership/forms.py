@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from typing import Any
 
 from django import forms
@@ -54,17 +54,24 @@ def member_picker_key(text: str) -> str:
     return tidy_name(text).casefold()
 
 
-def member_picker_labels(members: Iterable[Member]) -> dict[str, Member]:
+def _staff_label(member: Member) -> str:
+    return member.staff_label
+
+
+def member_picker_labels(
+    members: Iterable[Member], *, name_of: Callable[[Member], str] = _staff_label
+) -> dict[str, Member]:
     """The labels a member picker offers for ``members``, each to its member.
 
-    A member is labelled by their staff label ("Wren (Quinn Ashdown)") with its spaces collapsed and trimmed (#805:
+    A member is labelled by ``name_of``, their staff label ("Wren (Quinn Ashdown)") unless a picker
+    shown to everyone asks for less (the kiln station passes the public name, #1659), with its spaces collapsed and trimmed (#805:
     36 stored names end in a space); two whose names then match get their member number
     after it (``"Sam Lee (#42)"``), so every label names exactly one person. The keys keep
     the members' order; look a posted value up with :func:`member_picker_key` against
     :func:`member_picker_lookup`. The Record Orientation and Give Credit pickers and the
     Add Inquiry picker (#794) share it.
     """
-    named = [(tidy_name(m.staff_label), m) for m in members]
+    named = [(tidy_name(name_of(m)), m) for m in members]
     name_counts = Counter(name.casefold() for name, _ in named)
     labels: dict[str, Member] = {}
     for name, candidate in named:

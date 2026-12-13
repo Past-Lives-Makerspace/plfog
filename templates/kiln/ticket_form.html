@@ -12,6 +12,17 @@
 <h1 class="hub-page-title">{% if not ticket %}New Ticket{% elif ticket.status == "draft" %}Draft Ticket{% else %}Ticket {{ ticket.pk }}{% endif %}</h1>
 <p class="hub-text-muted">{% if ticket and ticket.status != "draft" %}You can change this ticket until the crew loads it. Saving checks the flags again.{% else %}Save as a draft to finish later, or submit to put it in the queue.{% endif %}</p>
 
+{% if station_for %}
+{# A kiln station (#1659): whose piece this is, and Start Over to choose someone else. #}
+<div class="pl-kiln-station-for" role="status" data-kiln-station-for>
+    <p class="pl-kiln-station-for__text">Filing for <strong>{{ station_for.public_name }}</strong></p>
+    <form method="post" action="{% url 'kiln:station_clear' %}" hx-boost="false" data-kiln-station-clear>
+        {% csrf_token %}
+        <button type="submit" class="pl-btn pl-btn--secondary pl-btn--sm">Start Over</button>
+    </form>
+</div>
+{% endif %}
+
 {% if copied_from %}
 <div class="pl-kiln-copied" role="status">
     <svg class="pl-kiln-ico" aria-hidden="true"><use href="#kiln-i-copy"/></svg>

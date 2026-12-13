@@ -10,6 +10,7 @@ Every rule lives in `kiln/access.py`.
 - **Crew**: the guild's `guild_lead` plus its `GuildStaffMembership` rows (`is_crew`). Crew notifications (`Recipients.KILN_CREW`), the `staff` maker type and the crew row on the settings page follow `is_crew` alone.
 - **Site admins** (`is_fog_admin`) reach every crew screen, switch or no switch, through `can_run_kiln` (read by `crew_required`, `can_reach_kiln` and the views' crew branches). They are not crew: no crew notifications, no staff maker type.
 - **Makers**: any member the portal admits plus any **guest** account. A guest reaches `/kiln/` only: `core.middleware.MemberLockoutMiddleware` sends every other members page to `kiln:mine`, and `AdminRedirectAccountAdapter.pre_login` lets a guest sign in. Former and suspended stay out. A guest's sidebar is Kiln Tickets and Sign out (`KilnNav.guest_only`).
+- **Kiln station** (#1659): a dummy account (`Member.shared_device`, set on the member edit page's Password Sign In) is a shared iPad. `kiln.access.Station` keeps whose piece it is filing in the session (`kiln-station`: the maker's pk and the tickets started for them), never in a form field. `kiln:mine` on a station is "Whose piece is this?" (`kiln/station.html`, `StationMakerForm`): a member picked by public name (the shared picker, never a legal name or email), or an email that finds its account or, pressed twice, makes a guest one (`core.services.guest_account.guest_user_for_email`, even under invite only). Opening it changes nothing (a GET can be a prefetch); `kiln:station` chooses, replacing any earlier choice, `kiln:station_clear` is Start Over. `ticket_new`, `ticket_edit` and `ticket_photo_add` take the maker from `Station.filing_for()`, and on a station edit only `Station.tickets` (the ones started under the choice). A save or submit forgets the choice and lands on the start. The dummy owns no ticket, so every other kiln read shows it nothing.
 - **Launch switch** `SiteConfiguration.kiln_tickets_open` (off by default). Off: only crew and admins reach `/kiln/` (`kiln_open_required` 404s everyone else) and guests are locked out (`guest_may_use_kiln`).
 - **Where it lives**: a tab on the Ceramics Guild page (`?tab=kiln`, `kiln_home_url`), not a sidebar entry. `kiln.services.guild_kiln_home` returns None, before any query, on every other guild. The tab renders `kiln/partials/_guild_tab.html`. `kiln:mine` redirects everyone but a guest to the tab (keeping `?older=1`).
 
@@ -51,7 +52,8 @@ All in `kiln/urls.py` under `/kiln/`.
 
 | URL name | Who |
 |----------|-----|
-| `kiln:mine` | Guest's My Tickets; everyone else redirected to the guild tab |
+| `kiln:mine` | Guest's My Tickets; a station's "Whose piece is this?"; everyone else redirected to the guild tab |
+| `kiln:station`, `kiln:station_clear` | POST; a kiln station only (404 otherwise) |
 | `kiln:new` (`?from=<pk>`), `kiln:edit`, `kiln:detail` | Maker on own ticket; crew open any (`ticket_detail_crew.html`) |
 | `kiln:photo_add`, `kiln:photo_new` | POST, JSON; 400 refused photo, 409 loaded or deleted ticket |
 | `kiln:reply`, `kiln:reply_edit`, `kiln:reply_delete` | Maker on own, crew on any |

@@ -1,0 +1,52 @@
+{% extends "hub/base.html" %}
+{% load static %}
+{% block title %}Whose Piece Is This?{% endblock %}
+
+{% block extra_head %}
+<link rel="stylesheet" href="{% static 'css/kiln-tickets.css' %}">
+{% endblock %}
+
+{% block content %}
+{% comment %}
+A kiln station's blank start (#1659): a shared iPad's dummy account asks whose piece the next ticket
+is before the ticket form opens. A member picks their name (inquiryMemberPicker, public names only,
+never an email); anyone else types an email and a name. An email nobody has yet is shown back once
+for checking (confirmed_email) before Continue makes its guest account. It never lists any tickets.
+{% endcomment %}
+<div class="pl-kiln-head">
+    <h1 class="hub-page-title">Whose Piece Is This?</h1>
+    <p class="pl-kiln-head__lead">Each ticket is filed under the person whose piece it is. The crew tells them when it is ready.</p>
+</div>
+
+<div class="pl-kiln-station" data-guidance-target="kiln.station" data-kiln-station>
+    <section class="hub-card pl-kiln-station__card" aria-labelledby="kiln-station-members">
+        <h2 class="pl-kiln-step" id="kiln-station-members">Members</h2>
+        <form method="post" action="{% url 'kiln:station' %}" class="hub-form-group" hx-boost="false" novalidate data-kiln-station-member>
+            {% csrf_token %}
+            <input type="hidden" name="path" value="member">
+            <div class="pl-member-picker" x-data="inquiryMemberPicker" @input="filter()" @keydown="onKey($event)" data-member-picker>
+                {% include "components/form_field.html" with field=form.member %}
+                <ul id="{{ form.MEMBER_LIST_ID }}" class="pl-member-picker__list" role="listbox" aria-label="Members" @click="pick($event)" data-member-picker-list>
+                    {% for label in form.member_options %}<li id="{{ form.MEMBER_LIST_ID }}-{{ forloop.counter }}" class="pl-member-picker__option" role="option" aria-selected="false" data-member-option="{{ label }}">{{ label }}</li>{% endfor %}
+                </ul>
+                <p class="pl-member-picker__none" data-member-picker-none hidden>No members match.</p>
+            </div>
+            <button type="submit" class="pl-btn pl-btn--primary pl-kiln-station__go">Continue</button>
+        </form>
+    </section>
+
+    <section class="hub-card pl-kiln-station__card" aria-labelledby="kiln-station-email">
+        <h2 class="pl-kiln-step" id="kiln-station-email">Not a Member?</h2>
+        <p class="pl-kiln-q__hint">Class students and visitors: type your email and name.</p>
+        <form method="post" action="{% url 'kiln:station' %}" class="hub-form-group pl-kiln-station__email" hx-boost="false" novalidate data-kiln-station-email>
+            {% csrf_token %}
+            <input type="hidden" name="path" value="email">
+            {% if form.needs_confirm %}<input type="hidden" name="confirmed_email" value="{{ form.email.value }}" data-kiln-station-confirmed>{% endif %}
+            {% include "components/form_field.html" with field=form.email %}
+            {% include "components/form_field.html" with field=form.name %}
+            <p class="pl-form-note">A new email gets an account, so the crew can tell them when the piece is ready. Nothing is sent now.</p>
+            <button type="submit" class="pl-btn pl-btn--primary pl-kiln-station__go">{% if form.needs_confirm %}Make Account and Continue{% else %}Continue{% endif %}</button>
+        </form>
+    </section>
+</div>
+{% endblock %}

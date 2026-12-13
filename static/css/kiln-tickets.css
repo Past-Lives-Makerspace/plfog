@@ -395,3 +395,13 @@ a.pl-kiln-row__title { color: var(--hub-link); text-decoration: none; }
 @media (min-width: 769px) { .pl-kiln-unload__main--split { grid-template-columns: 96px 1fr; } }
 .pl-kiln-unload__main--link { display: block; align-self: stretch; padding: 0.25rem 0; color: var(--hub-text); text-decoration: none; }
 .pl-kiln-unload__main--link:focus-visible { outline: 3px solid var(--hub-blue); outline-offset: 2px; border-radius: 6px; }
+
+/* Kiln station (#1659): "Whose piece is this?" on a shared iPad, and who the ticket form is filing for. */
+.pl-kiln-station { display: grid; gap: 1.5rem; align-items: start; }
+@media (min-width: 900px) { .pl-kiln-station { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.pl-kiln-station__card { margin: 0; }
+.pl-kiln-station__card .pl-kiln-q__hint { display: block; margin: 0 0 1rem; }
+.pl-kiln-station .pl-member-picker__list { max-height: 18rem; }
+.pl-kiln-station__go { margin-top: 1.5rem; }
+.pl-kiln-station-for { display: flex; flex-wrap: wrap; gap: 0.75rem 1rem; align-items: center; justify-content: space-between; padding: 0.875rem 1rem; margin: 0 0 1rem; border-radius: 10px; border: 1px solid var(--color-tuscan-yellow); background: var(--hub-elevated); }
+.pl-kiln-station-for__text { margin: 0; font-size: 1.05rem; }
