@@ -7,7 +7,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("core", "0165_drop_retired_columns"),
+        ("core", "0166_orientation_no_show"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 
