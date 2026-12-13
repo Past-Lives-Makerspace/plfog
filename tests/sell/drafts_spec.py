@@ -172,7 +172,7 @@ def describe_edit_a_posted_piece():
         piece = PieceFactory(created_by=member)
         html = signed_in(member).get(_url("edit", piece)).content.decode()
         assert "data-sell-photos-locked" in html
-        assert "Save Draft" not in html
+        assert "data-sell-save-draft" not in html
         assert 'name="intent"' not in html
 
     def it_never_turns_a_hidden_piece_into_a_draft_or_posts_it(piece_sales_on):

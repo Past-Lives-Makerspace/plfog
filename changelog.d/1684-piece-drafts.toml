@@ -1,0 +1,12 @@
+bump = "minor"
+date = "2026-12-13"
+audience = "members"
+feature = "sell.your-work"
+guidance = "link"
+requests = [70]
+title = "Save a piece as a draft before you post it"
+changes = [
+  "New Piece has Save Draft beside Post. A draft stays hidden from shoppers until you post it.",
+  "Post a draft from its ... menu on Sell Your Work, or from its Edit page.",
+  "While a piece is a draft you can still change its photos.",
+]
