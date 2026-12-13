@@ -166,7 +166,7 @@
       login code emails never arrive, or for a shared iPad.
     </p>
     {% if has_user %}
-    <form method="post" action="{{ password_sign_in_url }}" class="pl-person-form pl-password-sign-in">
+    <form method="post" action="{{ password_sign_in_url }}" class="pl-person-form pl-password-sign-in" data-guidance-target="members.password-sign-in">
       {% csrf_token %}
       {% if member.may_sign_in_with_password %}
         <p class="hub-text-muted pl-permissions-hint pl-password-sign-in__status">
