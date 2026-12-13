@@ -5619,6 +5619,55 @@ class GuildReservationsSettingsForm(forms.ModelForm):
         labels = {"show_reservations_tab": "Show a Reservations tab on the guild page"}
 
 
+class GuildTeachersSettingsForm(forms.ModelForm):
+    """The Teachers tab's switch and message on the guild editor (#1677).
+
+    "Only approved teachers can teach for this guild" and what a member who is not approved
+    sees on the guild page's Teach a Class button. A cleared message falls back to the default
+    sentence (:attr:`Guild.teacher_request_text`).
+    """
+
+    teacher_request_message = forms.CharField(
+        required=False,
+        max_length=500,
+        label="Message for members who are not approved",
+        help_text="Shown when someone not approved clicks Teach a Class on the guild page.",
+        widget=forms.Textarea(attrs={"rows": 3}),
+    )
+
+    class Meta:
+        model = Guild
+        fields = ["teachers_approved_only", "teacher_request_message"]
+        labels = {"teachers_approved_only": "Only approved teachers can teach for this guild"}
+
+
+class GuildApprovedTeacherAddForm(forms.Form):
+    """Adds one member to a guild's approved teachers list (#1677), from the Teachers tab.
+
+    Offers active members who are not already on the list. Adding sends nothing.
+    """
+
+    member = forms.ModelChoiceField(queryset=Member.objects.none(), label="Member")
+
+    def __init__(self, *args: Any, guild: Guild, **kwargs: Any) -> None:
+        # Its own ids: the Staff tab's add form on the same page already has an id_member.
+        kwargs.setdefault("auto_id", "id_teacher_%s")
+        super().__init__(*args, **kwargs)
+        self.guild = guild
+        cast(forms.ModelChoiceField, self.fields["member"]).queryset = (
+            Member.objects.filter(status=Member.Status.ACTIVE)
+            .without_hidden()
+            .exclude(pk__in=guild.approved_teachers.values("pk"))
+            .order_by("full_legal_name")
+        )
+
+    def save(self, *, by: User | None) -> Member:
+        """Put the chosen member on the guild's list (:meth:`Guild.approve_teacher`) and return them."""
+        member: Member = self.cleaned_data["member"]
+        self.guild.approve_teacher(member, by=by)
+        return member
+
+
 class GuildVisibilityForm(forms.ModelForm):
     """Admin-only switches for a guild: Visible to members and New Guild (#1086).
 

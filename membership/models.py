@@ -3050,6 +3050,12 @@ class GuildManager(models.Manager["Guild"]):
         return self.filter(is_active=True).filter(models.Q(name__icontains=query) | models.Q(slug__icontains=query))
 
 
+# What a member who is not approved to teach for a guild sees on its Teach a Class button (#1677, request #68).
+DEFAULT_TEACHER_REQUEST_MESSAGE = (
+    "Please reach out to the Guild Lead or Guild Secretary to begin the process of becoming a teacher."
+)
+
+
 class Guild(HeroCropMixin, models.Model):
     # Queryset annotation (set by GuildAdmin.get_queryset)
     sublet_count: int
@@ -3277,6 +3283,32 @@ class Guild(HeroCropMixin, models.Model):
         default=False,
         db_default=False,
         help_text="Show a Cubbies tab on the guild page with this guild's shelf units and cubbies (#977).",
+    )
+    teachers_approved_only = models.BooleanField(
+        default=False,
+        db_default=False,
+        help_text=(
+            "Only approved teachers can teach for this guild (#1677): when on, only the guild's lead, its "
+            "staff, admins and the members on its approved teachers list may file a class under its Class Types."
+        ),
+    )
+    teacher_request_message = models.TextField(
+        blank=True,
+        default=DEFAULT_TEACHER_REQUEST_MESSAGE,
+        db_default=DEFAULT_TEACHER_REQUEST_MESSAGE,
+        help_text=(
+            "What a member who is not an approved teacher sees when they click Teach a Class on this guild's "
+            "page while only approved teachers can teach (#1677). Blank shows the default sentence."
+        ),
+    )
+    approved_teachers: models.ManyToManyField[Member, Any] = models.ManyToManyField(
+        "Member",
+        blank=True,
+        related_name="approved_teacher_guilds",
+        help_text=(
+            "Members this guild has approved to teach for it (#1677). Read only while Only approved "
+            "teachers is on; the guild's lead and staff are always approved and need not be listed."
+        ),
     )
     cubby_floor_cents = models.PositiveIntegerField(
         default=1500,
@@ -3680,6 +3712,55 @@ class Guild(HeroCropMixin, models.Model):
     def is_staffed_by(self, member: Member) -> bool:
         """True when ``member`` holds any staff role on this guild (separate from the lead FK)."""
         return self.staff_memberships.filter(member=member).exists()
+
+    def welcomes_teacher(self, member: Member | None, *, admin_counts: bool = True) -> bool:
+        """Whether ``member`` may file a class under this guild's Class Types (#1677).
+
+        Everyone may while :attr:`teachers_approved_only` is off. While it is on: an admin, the
+        guild's lead, its staff, and the members on :attr:`approved_teachers`. Nobody signed in
+        as a member (``None``) is not approved. This is an extra gate on top of the site wide
+        teaching unlock (:attr:`Member.can_create_classes`), never a replacement for it.
+        ``admin_counts=False`` leaves the admin role out, for a page whose own gate already
+        decided it through View As (an admin previewing as a member sees what that member sees).
+        """
+        if not self.teachers_approved_only:
+            return True
+        if member is None:
+            return False
+        if (admin_counts and member.is_fog_admin) or self.guild_lead_id == member.pk or self.is_staffed_by(member):
+            return True
+        return self.approved_teachers.filter(pk=member.pk).exists()
+
+    def approve_teacher(self, member: Member, *, by: User | None) -> bool:
+        """Put ``member`` on this guild's approved teachers list (#1677); False when already there.
+
+        Sends the member nothing. A change writes one permission row naming ``by`` (#1361).
+        """
+        from membership.permission_grants import GRANTED, GUILD_TEACHER, log_change
+
+        if self.approved_teachers.filter(pk=member.pk).exists():
+            return False
+        self.approved_teachers.add(member)
+        log_change(member, GUILD_TEACHER, GRANTED, by=by, guild=self)
+        return True
+
+    def unapprove_teacher(self, member: Member, *, by: User | None) -> bool:
+        """Take ``member`` off this guild's approved teachers list (#1677); False when not on it.
+
+        Their classes are untouched. A change writes one permission row naming ``by`` (#1361).
+        """
+        from membership.permission_grants import GUILD_TEACHER, REMOVED, log_change
+
+        if not self.approved_teachers.filter(pk=member.pk).exists():
+            return False
+        self.approved_teachers.remove(member)
+        log_change(member, GUILD_TEACHER, REMOVED, by=by, guild=self)
+        return True
+
+    @property
+    def teacher_request_text(self) -> str:
+        """The message a member who is not approved to teach here sees (#1677); the default when left blank."""
+        return self.teacher_request_message.strip() or DEFAULT_TEACHER_REQUEST_MESSAGE
 
     def staff_by_role(self) -> list[tuple[str, list[GuildStaffMembership]]]:
         """Staff memberships grouped by display title, for display.

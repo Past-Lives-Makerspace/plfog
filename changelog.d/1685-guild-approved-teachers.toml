@@ -1,0 +1,19 @@
+bump = "minor"
+date = "2026-12-13"
+title = "Guilds can choose who teaches for them"
+audience = ["guild-staff", "instructors", "members"]
+feature = "guild.teachers"
+guidance = "shots"
+target = "guild.teachers"
+requests = [68]
+changes = [
+  "Guild leads and staff have a new Teachers tab in guild settings. Turn on Only approved teachers can teach for this guild and add the members you approve.",
+  "With it on, anyone else who presses Teach a Class on the guild page sees the guild's message about how to become a teacher, and the class form will not file a class under that guild for them.",
+  "It is off for every guild until its lead or staff turn it on, and classes already filed are not affected.",
+]
+
+[[shots]]
+caption = "Open your guild's settings, press the Teachers tab, turn on the switch and add your approved teachers."
+
+[[shots]]
+caption = "A member who is not approved presses Teach a Class on the guild page and sees your message."
