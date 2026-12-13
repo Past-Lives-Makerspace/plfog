@@ -78,11 +78,12 @@ class FeedbackRequestViewSet(viewsets.ReadOnlyModelViewSet):
     def partial_update(self, request: Request, pk: str | None = None) -> Response:
         """Save any of ``status``, ``comment``, ``github_issue_url`` and ``assignee``, as the request page does.
 
-        ``assignee`` (a user id, or null to unassign) goes through :meth:`FeedbackRequest.assign`,
+        ``assignee`` (a user id, or null to unassign), only when sent, goes through :meth:`FeedbackRequest.assign`,
         so it emails exactly as the page's Assign does.
         """
         feedback_request = self.get_object()
-        data = _cleaned(FeedbackApiUpdateForm(request.data, feedback_request=feedback_request))
+        form = FeedbackApiUpdateForm(request.data, feedback_request=feedback_request)
+        data = _cleaned(form)
         actor = cast("User", request.user)
         try:
             feedback_request.apply_admin_update(
@@ -93,7 +94,8 @@ class FeedbackRequestViewSet(viewsets.ReadOnlyModelViewSet):
             )
         except FeedbackRequestError as refusal:
             raise ValidationError({"detail": str(refusal)}) from refusal
-        feedback_request.assign(assignee=data["assignee"], actor=actor)
+        if form.changes_assignee:
+            feedback_request.assign(assignee=data["assignee"], actor=actor)
         return Response(self._fresh(feedback_request))
 
     @action(detail=True, methods=["post"])

@@ -398,3 +398,20 @@ def describe_assignee():
         request.refresh_from_db()
         assert request.assignee is None
         assert _assigned_mail() == []
+
+    def it_keeps_a_deactivated_assignee_on_a_patch_that_leaves_assignee_out(admin_client, admin_member):
+        request = FeedbackRequestFactory()
+        owner = _person("apilater")
+        request.assign(assignee=owner, actor=admin_member.user)
+        owner.is_active = False
+        owner.save()
+
+        kept = admin_client.patch(_detail(request), {"status": "planned"}, format="json")
+        explicit = admin_client.patch(_detail(request), {"assignee": owner.pk}, format="json")
+
+        assert kept.status_code == status.HTTP_200_OK
+        assert (kept.data["status"], kept.data["assignee"]) == ("planned", owner.pk)
+        assert explicit.status_code == status.HTTP_400_BAD_REQUEST
+        assert explicit.data["assignee"] == ["No active account has that id."]
+        request.refresh_from_db()
+        assert request.assignee == owner
