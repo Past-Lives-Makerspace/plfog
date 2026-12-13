@@ -121,13 +121,16 @@ def _hours(count: int) -> str:
     return f"{count} hour" if count == 1 else f"{count} hours"
 
 
-def booking_sentence(policy: LateCancelPolicy) -> str:
-    """The line members see before they commit and in their confirmation, or "" with no fee."""
+def booking_sentence(policy: LateCancelPolicy, *, no_show: bool = False) -> str:
+    """The line members see before they commit and in their confirmation, or "" with no fee.
+
+    ``no_show`` is for an orientation booking, where an orientor can mark a member who never
+    came and charge the same fee (#1680); an equipment reservation has no no-show and leaves it off.
+    """
     if not policy.applies:
         return ""
-    return (
-        f"Cancel at least {_hours(policy.notice_hours)} ahead. Cancelling later costs a {policy.fee_display} late fee."
-    )
+    later = "Cancelling later, or not showing up," if no_show else "Cancelling later"
+    return f"Cancel at least {_hours(policy.notice_hours)} ahead. {later} costs a {policy.fee_display} late fee."
 
 
 def cancel_sentence(policy: LateCancelPolicy) -> str:

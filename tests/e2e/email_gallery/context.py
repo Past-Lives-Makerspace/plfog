@@ -709,6 +709,15 @@ def orientation_moved_context(data: SampleData) -> dict[str, Any]:
     }
 
 
+def orientation_no_show_context(data: SampleData) -> dict[str, Any]:
+    """Mirrors ``membership.orientations.mark_no_show`` for a booking with no fee (no fee line)."""
+    owner_name = data.booking.orientation_type.owner_name
+    return {
+        "subject": f"You missed your orientation for {owner_name}",
+        "template_context": _orientation_context(data),
+    }
+
+
 def orientation_time_proposed_context(data: SampleData) -> dict[str, Any]:
     """Mirrors ``membership.orientations.propose_orientation_time``: a time two days later."""
     from datetime import timedelta

@@ -1,0 +1,15 @@
+Hi {{ greeting_name }},
+
+You were marked as missing your orientation for {{ owner_name }}.
+
+{% if orientation_type %}  Orientation: {{ orientation_type.name }}
+{% endif %}  Was: {{ slot.starts_at|date:"l, F j" }} at {{ slot.starts_at|time:"g:i A" }}{% if slot.with_label %} {{ slot.with_label }}{% endif %}
+
+{% if late_fee %}A {{ late_fee.amount_display }} late cancellation fee applies to a missed orientation. Pay it here:
+{{ late_fee_pay_url }}
+You can book again once it's paid, and you'll get a receipt.
+
+{% endif %}If this is a mistake, reply on the booking's messages:
+{{ messages_url }}
+
+{% include "membership/emails/_footer.txt" %}
