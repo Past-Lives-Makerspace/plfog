@@ -149,6 +149,23 @@ def _find_or_create_user(email: str, *, first_name: str, last_name: str):  # noq
         return _find_user_for_email(email)
 
 
+def guest_user_for_email(email: str, *, name: str) -> User:
+    """The account ``email`` belongs to, or a new passwordless guest one named ``name`` (#1659).
+
+    The kiln station's "Whose piece is this?" calls it for a typed email. It makes the account a
+    class booking makes, whatever the registration mode: Felix decided the station always files
+    the piece under someone the crew can tell. ``name`` is used only when the account is new.
+
+    Raises:
+        ValueError: No account could be found or made for ``email``.
+    """
+    first_name, _, last_name = name.strip().partition(" ")
+    user = _find_or_create_user(email.strip(), first_name=first_name, last_name=last_name.strip())
+    if user is None:
+        raise ValueError(f"No account could be made for '{email}'")
+    return user  # type: ignore[no-any-return]  # _find_or_create_user returns the User model
+
+
 def find_user_for_email(email: str) -> User | None:
     """The existing account ``email`` belongs to (its login email or any allauth address), or None."""
     return _find_user_for_email(email.strip()) if email.strip() else None
