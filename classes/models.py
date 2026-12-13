@@ -8951,7 +8951,12 @@ class Registration(models.Model):
                 message=gift.message,
             )
         RegistrationAnswer.objects.bulk_create(
-            RegistrationAnswer(registration=fresh, question_id=answer.question_id, answer_text=answer.answer_text)
+            RegistrationAnswer(
+                registration=fresh,
+                question_id=answer.question_id,
+                answer_text=answer.answer_text,
+                carried_over=answer.carried_over,
+            )
             for answer in self.custom_answers.all()
         )
         for waiver in self.waivers.all():
@@ -9086,7 +9091,11 @@ class RegistrationAnswer(models.Model):
         help_text="The question being answered.",
     )
     answer_text = models.TextField(blank=True, help_text="Free-form answer text.")
-    created_at = models.DateTimeField(auto_now_add=True)
+    carried_over = models.BooleanField(
+        default=False,
+        help_text="True when the answer is the one pre-filled from an earlier sign-up, sent unchanged.",
+    )
+    created_at = models.DateTimeField(auto_now_add=True, help_text="When the answer was given.")
 
     class Meta:
         ordering = ["question__sort_order", "id"]

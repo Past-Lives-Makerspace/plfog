@@ -432,7 +432,9 @@ def describe_restore():
         def it_copies_the_answers_and_waivers_keeping_when_they_signed(staff):
             registration = _refunded(_class())
             question = RegistrationQuestion.objects.create(prompt="Any allergies?")
-            RegistrationAnswer.objects.create(registration=registration, question=question, answer_text="Pollen")
+            RegistrationAnswer.objects.create(
+                registration=registration, question=question, answer_text="Pollen", carried_over=True
+            )
             waiver = Waiver.objects.create(
                 registration=registration,
                 kind=Waiver.Kind.values[0],
@@ -444,7 +446,9 @@ def describe_restore():
 
             seat = registration.restore(actor=staff, charge=RestoreCharge.PAYMENT_LINK)
 
-            assert list(seat.custom_answers.values_list("question_id", "answer_text")) == [(question.pk, "Pollen")]
+            assert list(seat.custom_answers.values_list("question_id", "answer_text", "carried_over")) == [
+                (question.pk, "Pollen", True)
+            ]
             copy = seat.waivers.get()
             assert (copy.kind, copy.signature_text, copy.signed_at) == (waiver.kind, "Rae Test", signed)
 

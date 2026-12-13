@@ -14,6 +14,7 @@ Site configuration, auth plumbing, notifications and push, scheduled jobs and th
 | `Announcement` | Home ticker (Spotlight). `body` sanitized by `sanitize_announcement_html`, at most `ANNOUNCEMENT_MAX_CHARS` visible characters. `Announcement.objects.live(now)`; `reorder(pks)` uses `bulk_update` so `updated_at` (and a member's closed ticker) holds. Shown, never sent. API: `SpotlightViewSet` at `/api/v1/spotlight/`, fog admins, through `hub.spotlight_forms.SpotlightApiForm` |
 | `QueuedDiscordMessage`, `DiscordChannelCursor` | Discord @everyone or guild role pings awaiting review (job `queue_discord_pings`). Never live until approved; a discarded row stays so the message never returns. `approve` builds the `Announcement` and `GuildAnnouncement` rows directly so `notify_members` never runs. A row no longer waiting raises `QueuedMessageHandledError` |
 | `PageView`, `PageViewWeek` | Usage log (below) |
+| `ClassVisit` | Class page visit log (below) |
 | `FeedbackRequest`, `FeedbackComment`, `FeedbackRequestPhoto` | Feedback inbox (below) |
 | `MailchimpSeriesEntry` | A contact entered a Mailchimp series; unique on email and series |
 
@@ -62,6 +63,10 @@ Drop them the way classes `0127`, core `0165` and membership `0319` drop theirs:
 ## Usage log
 
 `core.middleware.PageViewMiddleware` (last in `MIDDLEWARE`) writes one `PageView` per signed in full page 200 HTML GET (never htmx partials, static, `api/`, `/health/`, the kiosk or anonymous). It stores the view name only, never the path, ids or query string. A write failure is logged and swallowed. `rollup_page_views` folds finished weeks into `PageViewWeek`, then prunes raw rows after 90 days. Read by `hub/usage_views.py`, counts only.
+
+## Class page visits (`core/visit_source.py`)
+
+`VisitSourceMiddleware` also writes one `ClassVisit` per GET under `/classes/` that answers 200 or 3xx (never `/classes/admin/`, `/classes/teach/`, htmx partials, bots or an unresolved path), keyed by the random `pl_visit` cookie (90 days, HttpOnly, Lax). It keeps the path with any `token` URL kwarg hidden, the sending host by name and the three `utm_` labels; never an IP, a user agent or the rest of the query. `attach_visits` hands a browser's unclaimed visits to the registration the public register flow just created (`Registration.journey`); admins see them on the registration's How They Found Us panel. `rollup_page_views` prunes unclaimed visits after 90 days and claimed ones after 730.
 
 ## Mailchimp series tags (`core/mailchimp_tags.py`)
 

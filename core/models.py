@@ -2908,6 +2908,70 @@ class PageViewWeek(models.Model):
         return written
 
 
+class ClassVisit(models.Model):
+    """One class page a browser opened, kept so a sign-up shows how the person found us (Morlock, 2026-12-13).
+
+    Written by ``core.visit_source.VisitSourceMiddleware`` for each page load on the class pages and
+    the classes host's front door. A browser is a random id in the ``pl_visit`` cookie, never an IP
+    address, a user agent or an account. The path is stored without its query string and with any
+    token hidden; only the three ``utm_`` labels of the query are kept. When the browser signs up,
+    its visits so far are handed to the registration (``core.visit_source.attach_visits``).
+
+    A visit no sign-up claimed goes after ``UNATTACHED_RETENTION_DAYS``, a claimed one after
+    ``ATTACHED_RETENTION_DAYS`` (``rollup_page_views`` prunes both).
+    """
+
+    UNATTACHED_RETENTION_DAYS: ClassVar[int] = 90
+    ATTACHED_RETENTION_DAYS: ClassVar[int] = 730
+
+    visitor = models.CharField(max_length=32, help_text="The random id in the browser's pl_visit cookie.")
+    path = models.CharField(
+        max_length=300, help_text="The page's path, without its query string and with any token hidden."
+    )
+    site = models.CharField(
+        max_length=253,
+        blank=True,
+        default="",
+        help_text="The website that sent the browser to this page, by name only (google.com). Blank inside the portal.",
+    )
+    utm_source = models.CharField(max_length=100, blank=True, default="", help_text="The link's utm_source, if any.")
+    utm_medium = models.CharField(max_length=100, blank=True, default="", help_text="The link's utm_medium, if any.")
+    utm_campaign = models.CharField(
+        max_length=100, blank=True, default="", help_text="The link's utm_campaign, if any."
+    )
+    visited_at = models.DateTimeField(default=timezone.now, db_index=True, help_text="When the page was opened.")
+    registration = models.ForeignKey(
+        "classes.Registration",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="journey",
+        help_text="The sign-up this browser made after the visit. Blank until it signs up.",
+    )
+
+    class Meta:
+        ordering = ["visited_at", "id"]
+        indexes = [models.Index(fields=["visitor", "visited_at"], name="core_classvisit_visitor_at")]
+
+    def __str__(self) -> str:
+        return f"{self.path} @ {timezone.localtime(self.visited_at):%Y-%m-%d %H:%M}"
+
+    @property
+    def came_by(self) -> str:
+        """The link's tags (``instagram · social``), else the sending site, else blank."""
+        if self.utm_source:
+            return " · ".join(part for part in (self.utm_source, self.utm_medium, self.utm_campaign) if part)
+        return self.site
+
+    @classmethod
+    def prune(cls, now: datetime) -> int:
+        """Delete unclaimed visits past 90 days and claimed ones past 730; returns how many went."""
+        loose = models.Q(registration__isnull=True, visited_at__lt=now - timedelta(days=cls.UNATTACHED_RETENTION_DAYS))
+        claimed = models.Q(registration__isnull=False, visited_at__lt=now - timedelta(days=cls.ATTACHED_RETENTION_DAYS))
+        deleted, _ = cls.objects.filter(loose | claimed).delete()
+        return deleted
+
+
 class NotificationQuerySet(models.QuerySet["Notification"]):
     """Querysets for the member Notifications page — filters live here, not in the view."""
 

@@ -158,7 +158,7 @@ from core.htmx import wants_fragment
 from core.integrations.eventbrite import EVENTBRITE_RULE_PARTS, EventbriteClient, EventbriteSync, fee_breakdown
 from core.models import SiteConfiguration
 from core.urls_util import book_absolute_url
-from core.visit_source import stamp_visit_source
+from core.visit_source import attach_visits, stamp_visit_source
 from core.images import image_upload_refusal
 
 logger = logging.getLogger(__name__)
@@ -1364,6 +1364,8 @@ def _submit_registration(
         stamp_visit_source(request, form.instance)
         registration, created = _save_registration(form, offering, form.attendee_email)
         if created:
+            # The class pages this browser opened before signing up become the sign-up's journey.
+            attach_visits(request, registration)
             # This browser made it, so this browser may resume it. Written before any Stripe
             # round trip, so a registrant who abandons checkout and clicks again still owns
             # the row they are coming back to.
@@ -6130,13 +6132,14 @@ def admin_registrations_export(request: HttpRequest) -> StreamingHttpResponse | 
 @classes_registrations_access_required
 def admin_registration_detail(request: HttpRequest, pk: int) -> HttpResponse:
     from classes.forms import RegistrationMoveForm
+    from classes.marketing import came_from
 
     from hub.view_as import has_class_refund_authority
 
     registration = get_object_or_404(
         _scoped_registrations(request)
         .select_related("discount_code")
-        .prefetch_related("waivers", "custom_answers__question", _refunds_prefetch()),
+        .prefetch_related("waivers", "custom_answers__question", "journey", _refunds_prefetch()),
         pk=pk,
     )
     duplicate_payment = (
@@ -6151,6 +6154,7 @@ def admin_registration_detail(request: HttpRequest, pk: int) -> HttpResponse:
             "move_form": RegistrationMoveForm(current=registration.class_offering),
             "viewer_has_refund_authority": has_class_refund_authority(request, registration.class_offering),
             "duplicate_payment": duplicate_payment,
+            "came_from": came_from(registration),
         },
     )
 

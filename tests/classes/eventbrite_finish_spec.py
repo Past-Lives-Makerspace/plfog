@@ -254,6 +254,15 @@ def describe_finishing():
             RegistrationAnswer.objects.filter(registration=registration).values_list("answer_text", flat=True)
         ) == ["Some brazing"]
 
+    def it_marks_no_answer_carried_over_since_the_page_prefills_nothing(client: Client):
+        # The finish page asks fresh: nothing is pre-filled there, so nothing was carried over (2026-12-13).
+        question = RegistrationQuestion.objects.create(prompt="Experience?")
+        registration = _ticket()
+
+        _finish(client, registration, **{f"custom_q_{question.pk}": "Some brazing"})
+
+        assert RegistrationAnswer.objects.get(registration=registration).carried_over is False
+
     def it_shows_the_form_again_with_errors_when_the_signature_is_missing(client: Client):
         registration = _ticket()
 
