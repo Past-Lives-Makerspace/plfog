@@ -157,6 +157,7 @@ def describe_retrieve():
         assert data["subject"] == "Door sticks"
         assert data["message"] == "The door sticks."
         assert data["sender_name"] == request.sender_label
+        assert (data["assignee"], data["assignee_name"]) == (None, "")
         assert data["github_issue_url"] == "https://github.com/example/repo/issues/1"
         assert data["created_at"] and data["status_changed_at"]
         photo = FeedbackRequestPhoto.objects.get(request=request)
@@ -321,3 +322,96 @@ def describe_partial_update():
         assert "status" in bad_status.data
         assert bad_link.status_code == status.HTTP_400_BAD_REQUEST
         assert "github_issue_url" in bad_link.data
+
+
+def describe_assignee():
+    """#1678: ``assignee`` reads on every request and PATCHes through ``FeedbackRequest.assign``."""
+
+    def _assigned_mail() -> list:
+        return [message for message in mail.outbox if message.subject.startswith("Assigned to you:")]
+
+    def _person(username: str) -> User:
+        return User.objects.create_user(username=username, email=f"{username}@example.com", first_name="Zz" + username)
+
+    def it_assigns_and_emails_and_reads_back_the_assignee(admin_client):
+        request = FeedbackRequestFactory()
+        owner = _person("apiowner")
+
+        response = admin_client.patch(_detail(request), {"assignee": owner.pk}, format="json")
+
+        assert response.status_code == status.HTTP_200_OK
+        assert (response.data["assignee"], response.data["assignee_name"]) == (owner.pk, "Zzapiowner")
+        [message] = _assigned_mail()
+        assert message.to == ["apiowner@example.com"]
+        assert admin_client.get(URL).data["results"][0]["assignee"] == owner.pk
+
+    def it_reassigns_and_emails_the_new_person(admin_client, admin_member):
+        request = FeedbackRequestFactory()
+        request.assign(assignee=_person("apifirst"), actor=admin_member.user)
+        second = _person("apisecond")
+
+        response = admin_client.patch(_detail(request), {"assignee": second.pk}, format="json")
+
+        assert response.data["assignee"] == second.pk
+        assert [message.to for message in _assigned_mail()] == [["apifirst@example.com"], ["apisecond@example.com"]]
+
+    def it_unassigns_with_null(admin_client, admin_member):
+        request = FeedbackRequestFactory()
+        request.assign(assignee=_person("apigone"), actor=admin_member.user)
+
+        response = admin_client.patch(_detail(request), {"assignee": None}, format="json")
+
+        assert response.status_code == status.HTTP_200_OK
+        assert (response.data["assignee"], response.data["assignee_name"]) == (None, "")
+        assert len(_assigned_mail()) == 1
+
+    def it_keeps_the_assignee_when_the_patch_leaves_it_out(admin_client, admin_member):
+        request = FeedbackRequestFactory()
+        owner = _person("apikept")
+        request.assign(assignee=owner, actor=admin_member.user)
+
+        response = admin_client.patch(_detail(request), {"status": "planned"}, format="json")
+
+        assert response.data["assignee"] == owner.pk
+        assert len(_assigned_mail()) == 1
+
+    def it_sends_nothing_when_the_caller_assigns_themselves(admin_client, admin_member):
+        request = FeedbackRequestFactory()
+
+        response = admin_client.patch(_detail(request), {"assignee": admin_member.user.pk}, format="json")
+
+        assert response.data["assignee"] == admin_member.user.pk
+        assert _assigned_mail() == []
+
+    @pytest.mark.parametrize("bad", ["unknown", "inactive", "text"])
+    def it_refuses_an_unknown_or_inactive_id_naming_assignee(admin_client, bad):
+        request = FeedbackRequestFactory()
+        gone = _person("apiinactive")
+        gone.is_active = False
+        gone.save()
+        value = {"unknown": 999999, "inactive": gone.pk, "text": "abc"}[bad]
+
+        response = admin_client.patch(_detail(request), {"assignee": value}, format="json")
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.data["assignee"] == ["No active account has that id."]
+        request.refresh_from_db()
+        assert request.assignee is None
+        assert _assigned_mail() == []
+
+    def it_keeps_a_deactivated_assignee_on_a_patch_that_leaves_assignee_out(admin_client, admin_member):
+        request = FeedbackRequestFactory()
+        owner = _person("apilater")
+        request.assign(assignee=owner, actor=admin_member.user)
+        owner.is_active = False
+        owner.save()
+
+        kept = admin_client.patch(_detail(request), {"status": "planned"}, format="json")
+        explicit = admin_client.patch(_detail(request), {"assignee": owner.pk}, format="json")
+
+        assert kept.status_code == status.HTTP_200_OK
+        assert (kept.data["status"], kept.data["assignee"]) == ("planned", owner.pk)
+        assert explicit.status_code == status.HTTP_400_BAD_REQUEST
+        assert explicit.data["assignee"] == ["No active account has that id."]
+        request.refresh_from_db()
+        assert request.assignee == owner

@@ -122,6 +122,7 @@ PAGE_NAMES = {
     "hub_admin_voting_settings": "Admin Tools › Voting Settings",
     "hub_announcements": "Email Members",
     "hub_beta_feedback": "Feedback",
+    "hub_admin_feedback_inbox": "Admin Tools › Feedback Inbox",
     "hub_community_calendar": "Calendar",
     "hub_event_review_queue": "Events Awaiting Review",
     "hub_compose": "Email Members",
@@ -1358,6 +1359,20 @@ _GUIDANCE_LIST = (
             "Open Suggest A Feature or Leave Feedback in the sidebar.",
             "Each of your requests has a conversation. When the team replies you get a notice, and you can reply back with photos.",
             "A closed request says what to do instead. You can still reply if you need more help.",
+        ),
+    ),
+    # Assign a feedback request to the one person who can act on it (#1678): admins, from the request page.
+    Guidance(
+        key="feedback.inbox-assign",
+        audiences=("admins",),
+        title="Assign a Feedback Request",
+        keywords=("assign", "assignee", "hand off", "feedback inbox"),
+        summary="Hand a feedback request to the person who can fix it; they are emailed and can reply.",
+        url_name="hub_admin_feedback_inbox",
+        steps=(
+            "Open a request in the Feedback Inbox and press Assign on the Assigned To card.",
+            "Type to narrow the list, pick a person, then press Assign and Email. They get an email with the request and a link to it.",
+            "They can open that request and reply to the sender, even when they are not an admin. The inbox shows who has each one.",
         ),
     ),
     # Edit or delete a posted message on any thread (#1140): the Feedback page is every member's own thread.
