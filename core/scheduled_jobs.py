@@ -170,7 +170,8 @@ SCHEDULED_JOBS: list[ScheduledJob] = [
         key="rollup_page_views",
         name="Usage rollup",
         description=(
-            "Folds each finished week of page views into the weekly usage table, then deletes page views older than 90 days."
+            "Folds each finished week of page views into the weekly usage table, then deletes page views older than 90 days,"
+            " class page visits no sign-up claimed after 90 days and claimed ones after two years."
         ),
         command="rollup_page_views",
         schedule_label="Every 15 min",

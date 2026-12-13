@@ -1,0 +1,9 @@
+bump = "minor"
+audience = ["admins"]
+date = "2026-12-13"
+title = "A sign-up shows how the person found us"
+changes = [
+  "A registration's page has a How They Found Us panel: the first class page the person opened, which website or tagged link sent them, and every class page they opened before signing up, with times.",
+  "Each answer to a sign-up question shows when it was given, and says so when it was carried over unchanged from an earlier sign-up.",
+  "A tagged link to classes.pastlives.space itself now really keeps its tags on the way to the class list.",
+]

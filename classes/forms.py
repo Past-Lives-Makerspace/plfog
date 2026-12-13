@@ -51,7 +51,7 @@ from classes.models import (
     _unique_slug,
     is_locked_class_faq,
 )
-from classes.questions import active_questions, collect_answers, inject_fields
+from classes.questions import active_questions, answer_rows, collect_answers, inject_fields
 from classes.video_providers import validate_video_url
 from membership.forms import (
     setup_location_field,
@@ -2979,10 +2979,7 @@ class RegistrationForm(forms.ModelForm):
         return collect_answers(self, self._custom_questions)
 
     def _create_custom_answers(self, registration: Registration) -> None:
-        rows = [
-            RegistrationAnswer(registration=registration, question_id=qid, answer_text=text)
-            for qid, text in self.custom_answers().items()
-        ]
+        rows = answer_rows(self, self._custom_questions, registration)
         if rows:
             RegistrationAnswer.objects.bulk_create(rows)
 
@@ -3093,11 +3090,7 @@ class FinishRegistrationForm(forms.Form):
     def save_to(self, registration: Registration, *, settings_obj: ClassSettings, client_ip: str) -> None:
         """Write the signatures and answers onto ``registration``, as :class:`RegistrationForm` does."""
         create_waivers(registration, settings_obj=settings_obj, cleaned_data=self.cleaned_data, client_ip=client_ip)
-        rows = [
-            RegistrationAnswer(registration=registration, question_id=qid, answer_text=text)
-            for qid, text in collect_answers(self, self._custom_questions).items()
-        ]
-        RegistrationAnswer.objects.bulk_create(rows)
+        RegistrationAnswer.objects.bulk_create(answer_rows(self, self._custom_questions, registration))
 
 
 class ClassSettingsForm(forms.ModelForm):

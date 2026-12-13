@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 
 from django import forms
 
-from classes.models import RegistrationAnswer, RegistrationQuestion
+from classes.models import Registration, RegistrationAnswer, RegistrationQuestion
 
 if TYPE_CHECKING:
     from django.contrib.auth.base_user import AbstractBaseUser
@@ -77,6 +77,28 @@ def collect_answers(form: forms.BaseForm, questions: list[RegistrationQuestion])
             continue
         answers[question.pk] = str(raw)
     return answers
+
+
+def answer_rows(
+    form: forms.BaseForm, questions: list[RegistrationQuestion], registration: Registration
+) -> list[RegistrationAnswer]:
+    """Unsaved answer rows for ``registration``, one per non-empty answer on ``form``.
+
+    An answer is ``carried_over`` when it is exactly what :func:`inject_fields` pre-filled from an
+    earlier sign-up: the person left it as it was rather than typing it for this one.
+    """
+    rows = []
+    for question_id, text in collect_answers(form, questions).items():
+        prefilled = form.fields[f"custom_q_{question_id}"].initial
+        rows.append(
+            RegistrationAnswer(
+                registration=registration,
+                question_id=question_id,
+                answer_text=text,
+                carried_over=prefilled is not None and str(prefilled) == text,
+            )
+        )
+    return rows
 
 
 def _latest_answers(answer_qs: "QuerySet[RegistrationAnswer]") -> dict[int, str]:

@@ -1,0 +1,44 @@
+{# How They Found Us (2026-12-13): the class pages this browser opened before signing up (core.models.ClassVisit), the source the sign-up recorded, and when each question was answered. Times are Pacific: the date filter shows the site's time zone. #}
+{% with journey=registration.journey.all answers=registration.custom_answers.all %}
+<section class="admin-table-wrap pl-journey" data-journey>
+<table>
+    <thead><tr><th colspan="2">How They Found Us</th></tr></thead>
+    <tbody>
+        <tr>
+            <td class="pl-journey__label">First visit</td>
+            <td>{% if journey %}{% with first=journey.0 %}<span data-journey-first>{{ first.visited_at|date:"M j, Y g:i A" }}</span> · <code>{{ first.path }}</code>{% if first.came_by %} from {{ first.came_by }}{% endif %}{% endwith %}{% else %}<span class="pl-journey__muted">Not recorded</span>{% endif %}</td>
+        </tr>
+        <tr>
+            <td class="pl-journey__label">Came from</td>
+            <td>{{ came_from }}</td>
+        </tr>
+        <tr>
+            <td class="pl-journey__label">Pages</td>
+            <td>
+                {% if journey %}
+                <ol class="pl-journey__steps">
+                    {% for visit in journey %}
+                    <li data-journey-step><time class="pl-journey__time" datetime="{{ visit.visited_at|date:'c' }}">{{ visit.visited_at|date:"M j, g:i A" }}</time> <code>{{ visit.path }}</code>{% if visit.came_by %} <span class="pl-journey__muted">from {{ visit.came_by }}</span>{% endif %}</li>
+                    {% endfor %}
+                </ol>
+                {% else %}
+                <span class="pl-journey__muted" data-journey-empty>No class pages were recorded before this sign-up.</span>
+                {% endif %}
+            </td>
+        </tr>
+        {% if answers %}
+        <tr>
+            <td class="pl-journey__label">Answers</td>
+            <td>
+                <ol class="pl-journey__steps">
+                    {% for ans in answers %}
+                    <li data-journey-answer><time class="pl-journey__time" datetime="{{ ans.created_at|date:'c' }}">{{ ans.created_at|date:"M j, g:i A" }}</time> {{ ans.question.prompt }} — {{ ans.answer_text|truncatechars:80 }}{% if ans.carried_over %} <span class="pl-status-badge pl-status-badge--muted" data-carried-over>carried over from an earlier sign-up</span>{% endif %}</li>
+                    {% endfor %}
+                </ol>
+            </td>
+        </tr>
+        {% endif %}
+    </tbody>
+</table>
+</section>
+{% endwith %}

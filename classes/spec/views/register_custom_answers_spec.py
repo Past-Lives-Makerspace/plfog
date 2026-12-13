@@ -80,3 +80,40 @@ def describe_register_account_band():
         resp = client.get(free_offering.register_path)
 
         assert "reg-account-band" not in resp.content.decode()
+
+
+def describe_answers_carried_over():
+    """``RegistrationAnswer.carried_over``: the answer is the one pre-filled from an earlier sign-up (2026-12-13)."""
+
+    def it_marks_an_answer_left_as_it_was_prefilled(free_offering, client):
+        question = RegistrationQuestion.objects.create(prompt="Experience?")
+        prior = RegistrationFactory(email="repeat@example.com")
+        RegistrationAnswer.objects.create(registration=prior, question=question, answer_text="Some")
+
+        client.post(
+            free_offering.register_path,
+            data=_post_data(email="repeat@example.com", **{f"custom_q_{question.pk}": "Some"}),
+        )
+
+        answer = RegistrationAnswer.objects.get(question=question, registration__class_offering=free_offering)
+        assert answer.carried_over is True
+
+    def it_leaves_a_changed_answer_unmarked(free_offering, client):
+        question = RegistrationQuestion.objects.create(prompt="Experience?")
+        prior = RegistrationFactory(email="repeat@example.com")
+        RegistrationAnswer.objects.create(registration=prior, question=question, answer_text="Some")
+
+        client.post(
+            free_offering.register_path,
+            data=_post_data(email="repeat@example.com", **{f"custom_q_{question.pk}": "Lots now"}),
+        )
+
+        answer = RegistrationAnswer.objects.get(question=question, registration__class_offering=free_offering)
+        assert (answer.answer_text, answer.carried_over) == ("Lots now", False)
+
+    def it_leaves_a_first_time_answer_unmarked(free_offering, client):
+        question = RegistrationQuestion.objects.create(prompt="Experience?")
+
+        client.post(free_offering.register_path, data=_post_data(**{f"custom_q_{question.pk}": "None"}))
+
+        assert RegistrationAnswer.objects.get(question=question).carried_over is False

@@ -1,0 +1,38 @@
+/* A registration's How They Found Us panel (2026-12-13): the class pages the browser opened before
+   signing up, oldest first, and when each question was answered. The table chrome is the page's
+   own .admin-table-wrap; this only spaces the label column and the two timelines. */
+
+.pl-journey {
+    margin-bottom: 1rem;
+}
+
+.pl-journey__label {
+    width: 140px;
+    font-weight: 600;
+    color: var(--hub-text-muted);
+    vertical-align: top;
+}
+
+.pl-journey__steps {
+    margin: 0;
+    padding-left: 1.25rem;
+    display: grid;
+    gap: 0.25rem;
+}
+
+.pl-journey__time {
+    display: inline-block;
+    min-width: 7.5rem;
+    font-size: 0.85rem;
+    color: var(--hub-text-muted);
+    font-variant-numeric: tabular-nums;
+}
+
+.pl-journey__muted {
+    color: var(--hub-text-muted);
+}
+
+.pl-journey code {
+    font-size: 0.85rem;
+    overflow-wrap: anywhere;
+}

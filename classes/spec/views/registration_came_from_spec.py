@@ -95,3 +95,23 @@ def it_finds_registrations_by_where_they_came_from_in_the_registrations_search(a
 
     assert "from-craigslist@example.com" in html
     assert "from-google@example.com" not in html
+
+
+@patch("billing.stripe_utils.create_class_checkout_session")
+def it_keeps_the_pages_this_browser_opened_with_the_new_registration(mock_checkout, client):
+    from core.models import ClassVisit
+
+    mock_checkout.return_value = {"id": "cs_test_1", "url": "https://checkout.stripe.com/c/pay/cs_test_1"}
+    run = _run()
+    ClassVisit.objects.create(visitor="someone-else-entirely", path="/classes/")
+    client.get("/classes/", HTTP_REFERER="https://www.google.com/")
+    client.get(run.public_path)
+
+    client.post(run.register_path, data=_SIGN_UP)
+
+    registration = Registration.objects.get(class_offering=run)
+    assert [(v.path, v.site) for v in registration.journey.all()] == [
+        ("/classes/", "google.com"),
+        (run.public_path, ""),
+    ]
+    assert ClassVisit.objects.get(visitor="someone-else-entirely").registration is None

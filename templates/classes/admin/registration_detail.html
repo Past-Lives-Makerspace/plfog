@@ -1,5 +1,8 @@
 {% extends "classes/admin/base.html" %}
-{% load classes_tags %}
+{% load static classes_tags %}
+{% block extra_head %}
+<link rel="stylesheet" href="{% static 'css/registration-journey.css' %}">
+{% endblock %}
 {% block tab_content %}
 <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:1rem; flex-wrap:wrap; margin-bottom:1.25rem;">
     <div>
@@ -96,6 +99,9 @@
     </tbody>
 </table>
 </div>
+
+{# The browsing path is for admins only; an instructor sees their students' answers in the table below. #}
+{% if request.view_as.actual_is_admin %}{% include "classes/admin/partials/registration_journey.html" %}{% endif %}
 
 {% if registration.address_line1 %}
 <div class="admin-table-wrap" style="margin-bottom:1rem;">

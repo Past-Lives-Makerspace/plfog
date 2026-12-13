@@ -84,3 +84,16 @@ def describe_rollup_page_views():
         call_command("rollup_page_views")
         assert not PageViewWeek.objects.exists()
         assert "Folded 0 weekly usage rows; deleted 0 old page views." in capsys.readouterr().out
+
+
+def describe_class_visits():
+    def it_prunes_old_class_visits_on_the_same_tick(capsys):
+        from core.models import ClassVisit
+
+        ClassVisit.objects.create(visitor="v" * 16, path="/classes/", visited_at=_NOW - timedelta(days=91))
+        ClassVisit.objects.create(visitor="v" * 16, path="/classes/", visited_at=_NOW - timedelta(days=1))
+
+        call_command("rollup_page_views")
+
+        assert ClassVisit.objects.count() == 1
+        assert "Deleted 1 old class page visit." in capsys.readouterr().out
