@@ -118,6 +118,13 @@ def describe_SurfaceMiddleware():
             assert response.status_code == 302
             assert response["Location"] == "/classes/"
 
+        def it_keeps_the_links_tags_on_the_way_to_the_catalog():
+            # The visit source is read after this middleware, so a redirect that dropped the query
+            # lost every tagged link to the classes host's front door (2026-12-13).
+            request, middleware = _build("book.pastlives.space", "/", query="utm_source=website&utm_medium=nav")
+            response = middleware(request)
+            assert response["Location"] == "/classes/?utm_source=website&utm_medium=nav"
+
         def it_does_not_redirect_root_on_members_host():
             request, middleware = _build("members.pastlives.space", "/")
             response = middleware(request)
