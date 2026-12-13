@@ -88,6 +88,7 @@ def describe_the_blank_start():
         body = response.content.decode()
         assert "Whose Piece Is This?" in body
         assert "data-kiln-station" in body
+        assert '<p class="pl-field-hint" data-kiln-station-note>' in body
         assert reverse("kiln:detail", args=[ticket.pk]) not in body
         assert reverse("kiln:edit", args=[ticket.pk]) not in body
 
