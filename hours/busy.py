@@ -15,20 +15,29 @@ One person, one calendar: a time is busy for someone while any of these holds it
 :class:`Hold` per row (My Hours draws them, #1300 part 3); :func:`busy_spans` merges those;
 :func:`busy_q` is its SQL twin, for a queryset that must drop busy rows (bookable orientation
 slots). Both read the same rules; change one, change the other.
+
+Orientations at once (#1681): a person may set how many orientations they run at the same time
+(:class:`hours.models.OrientationsAtOnce`, 1 when unset). Their orientation bookings then hold
+their time for another orientation only where the seats held at one moment reach that limit:
+:func:`is_busy` and open windows read the peak (:func:`orientation_loads`, :func:`crowded`), and
+:func:`busy_q` the sum of every overlapping booking, so a list can only hide more than the write
+path refuses, never offer less. With the limit at 1 both are the one booking rule above. Tours
+keep it whatever the limit: any booked orientation closes the guide's tour time.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterable
 from datetime import date, datetime, time, timedelta
-from typing import NamedTuple, cast
+from typing import Any, NamedTuple, cast
 
-from django.db.models import DateTimeField, Exists, ExpressionWrapper, OuterRef, Q
-from django.db.models.functions import TruncDate
+from django.db.models import Count, DateTimeField, Exists, ExpressionWrapper, OuterRef, Q, Subquery, Value
+from django.db.models.functions import Coalesce, TruncDate
+from django.db.models.lookups import GreaterThan, GreaterThanOrEqual
 from django.utils import timezone
 
 from classes.models import ClassOffering, ClassSession
-from hours.models import DayOff
+from hours.models import DayOff, OrientationsAtOnce
 from membership.models import OrientationBooking, OrientationSlot
 from tours import google
 from tours.models import CalendarBusySpan, TourBooking, TourCalendarConnection
@@ -93,6 +102,7 @@ def busy_holds(
     tours: bool = True,
     google_busy: bool = True,
     except_slot: int | None = None,
+    orientations: bool = True,
 ) -> list[Hold]:
     """Everything holding the listed people's time from ``first`` to ``before``, unmerged (My Hours' week, #1300).
 
@@ -112,12 +122,13 @@ def busy_holds(
             .values_list("guide_id", "starts_at", "ends_at", "pk")
         )
         holds += _as_holds(tour_rows, TOUR)
-    slots = OrientationSlot.objects.filter(
-        orienter_id__in=ids, is_cancelled=False, bookings__status__in=SEAT_HOLDING, **overlap
-    )
-    if except_slot is not None:
-        slots = slots.exclude(pk=except_slot)
-    holds += _as_holds(slots.values_list("orienter_id", "starts_at", "ends_at", "pk").distinct(), ORIENTATION)
+    if orientations:
+        slots = OrientationSlot.objects.filter(
+            orienter_id__in=ids, is_cancelled=False, bookings__status__in=SEAT_HOLDING, **overlap
+        )
+        if except_slot is not None:
+            slots = slots.exclude(pk=except_slot)
+        holds += _as_holds(slots.values_list("orienter_id", "starts_at", "ends_at", "pk").distinct(), ORIENTATION)
     class_rows = (
         ClassSession.objects.filter(class_offering__instructor_rows__member_id__in=ids, **overlap)
         .exclude(class_offering__status__in=IDLE_CLASSES)
@@ -148,6 +159,7 @@ def busy_spans(
     tours: bool = True,
     google_busy: bool = True,
     except_slot: int | None = None,
+    orientations: bool = True,
 ) -> dict[int, list[Span]]:
     """Each listed person's busy time overlapping ``first`` to ``before``, merged and in order.
 
@@ -160,6 +172,8 @@ def busy_spans(
         google_busy: count their Google Calendar's busy times. Staff choosing a time pass False,
             as tours always have (#951).
         except_slot: an orientation slot whose own seats never block it (the slot being booked).
+        orientations: count their seat holding orientation slots. Open windows pass False and read
+            :func:`orientation_loads` themselves, to apply the person's Orientations at once (#1681).
 
     Returns:
         A list for every listed person, empty when nothing holds their time. At most five queries
@@ -167,10 +181,68 @@ def busy_spans(
     """
     ids = set(member_ids)
     found: dict[int, list[Span]] = {member_id: [] for member_id in ids}
-    holds = busy_holds(ids, first, before, tours=tours, google_busy=google_busy, except_slot=except_slot)
+    holds = busy_holds(
+        ids, first, before, tours=tours, google_busy=google_busy, except_slot=except_slot, orientations=orientations
+    )
     for hold in holds:
         found[hold.member_id].append((hold.starts_at, hold.ends_at))
     return {member_id: _merge(spans) for member_id, spans in found.items()}
+
+
+class Load(NamedTuple):
+    """One orientation slot's seats held over its span: what Orientations at once counts (#1681)."""
+
+    slot: int
+    starts_at: datetime
+    ends_at: datetime
+    seats: int
+
+
+def orientation_loads(
+    member_ids: Iterable[int], first: datetime, before: datetime, *, except_slot: int | None = None
+) -> dict[int, list[Load]]:
+    """Each listed person's seat holding orientation slots overlapping ``first`` to ``before``, with seats held.
+
+    One :class:`Load` per uncancelled slot holding at least one seat (:data:`SEAT_HOLDING`), any
+    guild or tool; ``except_slot`` is left out. A list for every listed person. One query.
+    """
+    ids = set(member_ids)
+    found: dict[int, list[Load]] = {member_id: [] for member_id in ids}
+    slots = OrientationSlot.objects.filter(
+        orienter_id__in=ids, is_cancelled=False, starts_at__lt=before, ends_at__gt=first
+    )
+    if except_slot is not None:
+        slots = slots.exclude(pk=except_slot)
+    rows = (
+        slots.annotate(held=Count("bookings", filter=Q(bookings__status__in=SEAT_HOLDING)))
+        .filter(held__gt=0)
+        .values_list("orienter_id", "pk", "starts_at", "ends_at", "held")
+    )
+    for member_id, pk, starts_at, ends_at, held in rows:
+        found[member_id].append(Load(pk, starts_at, ends_at, held))
+    return found
+
+
+def crowded(loads: Iterable[Load], at_least: int) -> list[Span]:
+    """Where the seats held at the same moment reach ``at_least``, merged and in order.
+
+    One slot ending as another starts never overlaps it, so touching ends do not add up: at one
+    moment the ends are read before the starts, so no span opens and closes at the same moment.
+    """
+    edges = sorted(
+        [(load.starts_at, 1, load.seats) for load in loads] + [(load.ends_at, 0, -load.seats) for load in loads]
+    )
+    spans: list[Span] = []
+    held = 0
+    opened: datetime | None = None
+    for moment, _, change in edges:
+        held += change
+        if held >= at_least and opened is None:
+            opened = moment
+        elif held < at_least and opened is not None:
+            spans.append((opened, moment))
+            opened = None
+    return _merge(spans)
 
 
 def is_busy(
@@ -180,13 +252,28 @@ def is_busy(
     *,
     google_busy: bool = True,
     except_slot: int | None = None,
+    own_seats: int = 0,
 ) -> bool:
-    """Whether anything in :func:`busy_spans` holds ``member_id``'s time from ``starts_at`` to ``ends_at``.
+    """Whether ``member_id``'s time from ``starts_at`` to ``ends_at`` is held for one more orientation booking.
 
-    Touching ends do not count. The keywords are :func:`busy_spans`'s.
+    Anything in :func:`busy_spans` but orientations holds it. Their other orientation bookings hold
+    it where, at one moment, they reach their Orientations at once less ``own_seats`` (the seats the
+    slot being booked already holds), and never less than one (#1681): with the limit at 1, any other
+    booking does, and a slot alone keeps selling its own seats. Touching ends do not count. The other
+    keywords are :func:`busy_spans`'s.
     """
-    spans = busy_spans([member_id], starts_at, ends_at, google_busy=google_busy, except_slot=except_slot)
+    spans = busy_spans(
+        [member_id], starts_at, ends_at, google_busy=google_busy, except_slot=except_slot, orientations=False
+    )
+    loads = orientation_loads([member_id], starts_at, ends_at, except_slot=except_slot)[member_id]
+    limit = OrientationsAtOnce.limits([member_id])[member_id]
+    spans[member_id] += crowded(loads, max(limit - own_seats, 1))
     return any(start < ends_at and starts_at < end for start, end in spans[member_id])
+
+
+def _count(rows: Any, by: str) -> Subquery:
+    """A subquery counting ``rows`` (already filtered to one outer row), grouped on ``by`` so it is one value."""
+    return Subquery(rows.order_by().values(by).annotate(found=Count("pk")).values("found")[:1])
 
 
 def busy_q(member: str, starts_at: str, ends_at: str, *, except_slot: str | None = None) -> Q:
@@ -197,21 +284,36 @@ def busy_q(member: str, starts_at: str, ends_at: str, *, except_slot: str | None
     whose own seats never block it. True where the person's time is busy; a row with no person
     (a shared slot) is never busy. A day off is busy from its first local day to its last, so a
     row is caught when it starts on one, or runs into one.
+
+    Other orientation bookings make the row busy when there is at least one and, with the seats
+    the row's own slot holds, they reach the person's Orientations at once (#1681). It adds every
+    booking overlapping the row, where :func:`is_busy` takes the peak at one moment, so it can only
+    hide a time the write path would take, never show one it refuses.
     """
     person, start, end = OuterRef(member), OuterRef(starts_at), OuterRef(ends_at)
     overlap = {"starts_at__lt": end, "ends_at__gt": start}
-    slots = OrientationSlot.objects.filter(
-        orienter_id=person, is_cancelled=False, bookings__status__in=SEAT_HOLDING, **overlap
+    held = OrientationBooking.objects.filter(
+        status__in=SEAT_HOLDING,
+        slot__orienter_id=person,
+        slot__is_cancelled=False,
+        slot__starts_at__lt=end,
+        slot__ends_at__gt=start,
     )
+    own: Any = Value(0)
     if except_slot is not None:
-        slots = slots.exclude(pk=OuterRef(except_slot))
+        held = held.exclude(slot_id=OuterRef(except_slot))
+        own_held = OrientationBooking.objects.filter(status__in=SEAT_HOLDING, slot_id=OuterRef(except_slot))
+        own = Coalesce(_count(own_held, "slot_id"), 0)
+    others = Coalesce(_count(held, "slot__orienter_id"), 0)
+    limit = Coalesce(Subquery(OrientationsAtOnce.objects.filter(member_id=person).values("limit")[:1]), 1)
+    orientations = Q(GreaterThan(others, 0)) & Q(GreaterThanOrEqual(others + own, limit))
     first_instant = ExpressionWrapper(start, output_field=DateTimeField())
     last_instant = ExpressionWrapper(end - timedelta(microseconds=1), output_field=DateTimeField())
     # ``Exists | Exists`` is a Q at runtime; django-stubs widens the chain to Combinable.
     found = cast(
         Q,
         Exists(TourBooking.objects.holding_seats().filter(guide_id=person, **overlap))
-        | Exists(slots)
+        | orientations
         | Exists(
             ClassSession.objects.filter(class_offering__instructor_rows__member_id=person, **overlap).exclude(
                 class_offering__status__in=IDLE_CLASSES

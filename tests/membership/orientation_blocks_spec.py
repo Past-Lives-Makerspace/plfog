@@ -134,10 +134,11 @@ def describe_OrientationAvailabilityBlock():  # noqa: N802
                 (busy.ends_at, elsewhere.ends_at),
             ]
 
-        def it_reads_every_window_in_five_queries(django_assert_num_queries):
+        def it_reads_every_window_in_six_queries(django_assert_num_queries):
             blocks = [OrientationAvailabilityBlockFactory() for _ in range(4)]
-            # Their own segments, then the orientors' busy time (#1300): tours, slots, classes, days off.
-            with django_assert_num_queries(5):
+            # Their own segments, the orientors' busy time (#1300): tours, classes, days off, then their
+            # slots' seats held and their Orientations at once (#1681).
+            with django_assert_num_queries(6):
                 OrientationAvailabilityBlock.free_intervals_by_block(blocks)
 
         def it_lets_valid_starts_for_skip_its_own_read(django_assert_num_queries):
