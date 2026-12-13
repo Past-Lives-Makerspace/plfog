@@ -998,6 +998,8 @@ def guild_detail(request: HttpRequest, slug: str) -> HttpResponse:
             "is_member_of_guild": is_member_of_guild,
             "shows_share": shows_share,
             "can_invite_to_guild": can_invite_here,
+            # Only approved teachers (#1677): Teach a Class opens the guild's message instead of the form.
+            "teach_locked": not can_edit_this_guild and not guild.welcomes_teacher(member),
             "guild_invite": guild_invite,
             "member_count": member_count,
             "current_class_count": current_class_count,
@@ -1453,6 +1455,7 @@ def _guild_edit_context(
     Orientations have their own page and context (``_guild_orientations_context``, #672).
     """
     from hub.forms import (
+        GuildApprovedTeacherAddForm,
         GuildFAQItemFormSet,
         GuildLeadForm,
         GuildLinkFormSet,
@@ -1460,6 +1463,7 @@ def _guild_edit_context(
         GuildReservationsSettingsForm,
         GuildStaffAddForm,
         GuildStaffHeadingForm,
+        GuildTeachersSettingsForm,
         GuildVisibilityForm,
         GuildWelcomeEmailForm,
         StudioHoursFormSet,
@@ -1535,6 +1539,10 @@ def _guild_edit_context(
         ),
         # The Reservations tab (#502): the guild page toggle, then the guild's items.
         "reservations_settings_form": GuildReservationsSettingsForm(instance=guild),
+        # The Teachers tab (#1677): the Only approved teachers switch, its message, and the list.
+        "teachers_settings_form": GuildTeachersSettingsForm(instance=guild),
+        "approved_teacher_add_form": GuildApprovedTeacherAddForm(guild=guild),
+        "approved_teachers": guild.approved_teachers.order_by("full_legal_name"),
         # The Cubbies tab (#977): the guild page switch; the shelves live on the Cubbies manager.
         # Only whoever runs the guild's cubbies sees it (#1015): the lead, staff and admins.
         "cubbies_settings_form": GuildCubbiesSettingsForm(instance=guild),

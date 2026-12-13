@@ -1473,7 +1473,35 @@ class TeachClassOfferingForm(
         self.clean_registration_cutoff()
         self.clean_minimum_signups_on_composer()
         self.clean_eventbrite()
+        self.clean_guild_teachers()
         return data
+
+    def clean_guild_teachers(self) -> None:
+        """Refuse a Class Type whose guild has not approved the member filing the class (#1677).
+
+        Only a Class Type the class is newly put under counts (main or also listed), so saving a
+        class without changing its Class Types is never refused. The rule is
+        :meth:`membership.models.Guild.welcomes_teacher`; the admin composer has no such check.
+        """
+        main = self.cleaned_data.get("category")
+        if self.teaching_member is None or main is None:
+            return
+        before: set[int] = set()
+        if self.instance.pk:
+            before = {self.instance.category_id, *self.instance.also_listed_under.values_list("pk", flat=True)}
+        chosen = [
+            ("category", main),
+            *(("also_listed_under", c) for c in self.cleaned_data.get("also_listed_under", [])),
+        ]
+        for field, category in chosen:
+            guild = category.guild
+            if category.pk in before or guild is None or guild.welcomes_teacher(self.teaching_member):
+                continue
+            self.add_error(
+                field,
+                f"Only teachers approved by {guild.name} can file a class under {category.name}. "
+                f"{guild.teacher_request_text}",
+            )
 
     def save(self, commit: bool = True) -> ClassOffering:
         offering = super().save(commit=False)

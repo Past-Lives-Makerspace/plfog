@@ -873,6 +873,23 @@ _GUIDANCE_LIST = (
             "Press + Add a section to add a heading named however you like, then drag it into place. Its pencil renames it and its X removes it.",
         ),
     ),
+    # Only approved teachers (#1677): a guild decides who may file classes under it.
+    Guidance(
+        key="guild.teachers",
+        audiences=("guild-staff",),
+        title="Guild Teachers",
+        keywords=("teach", "instructor", "approved", "class", "who can teach"),
+        summary="Choose who may file classes for your guild.",
+        url_name="hub_guild_edit",
+        url_kwargs=_staffed_guild_pk,
+        query={"tab": "teachers"},
+        steps=(
+            "Open your guild's settings and press the Teachers tab.",
+            "Turn on Only approved teachers can teach for this guild, and change the message if you like.",
+            "Pick a member under Approved Teachers and press Add Teacher. The guild lead and staff can always teach.",
+            "Anyone else who presses Teach a Class on the guild page sees your message instead of the class form.",
+        ),
+    ),
     Guidance(
         key="wiki.home",
         audiences=("members",),
