@@ -10,6 +10,7 @@ recording :class:`FakeEventbrite`; nothing reaches Eventbrite.
 from __future__ import annotations
 
 from collections.abc import Iterator
+from contextlib import AbstractContextManager
 from datetime import UTC, datetime
 from typing import Any
 from unittest.mock import patch
@@ -40,6 +41,8 @@ State = choices.EventbriteSyncState
 # Friday December 4, 2026, 5 to 10 PM in Portland, as UTC.
 STARTS = datetime(2026, 12, 5, 1, 0, tzinfo=UTC)
 ENDS = datetime(2026, 12, 5, 6, 0, tzinfo=UTC)
+BEFORE = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
+AFTER = datetime(2026, 12, 6, 12, 0, tzinfo=UTC)
 
 
 class Party:
@@ -87,6 +90,18 @@ class Party:
 
     def eventbrite_listing_check(self) -> ListingCheck:
         return check_listing(self.listing_title, self.listing_summary, self.listing_html, self.faqs)
+
+
+class Undated(Party):
+    """A source with no dates left to read, as a listed class switched to Flexible drops its sessions."""
+
+    def listing_schedule(self) -> ListingSchedule:
+        raise IndexError("list index out of range")
+
+
+def _at(moment: datetime) -> AbstractContextManager[Any]:
+    """The clock reads ``moment`` while the push runs."""
+    return patch("django.utils.timezone.now", return_value=moment)
 
 
 def _listed(**fields: Any) -> Party:
@@ -261,13 +276,14 @@ def describe_listing_a_new_source():
 
 
 def describe_ending_a_listing():
-    def it_closes_sales_unpublishes_and_records_ended(eventbrite: FakeEventbrite):
+    def it_closes_sales_at_now_unpublishes_and_records_ended(eventbrite: FakeEventbrite):
         party = _listed(wants_eventbrite_listing=False)
 
-        sync_listing(party)
+        with _at(BEFORE):
+            sync_listing(party)
 
         assert eventbrite.names() == ["get_event", "update_ticket_class", "unpublish"]
-        assert set(eventbrite.args("update_ticket_class")[2]["ticket_class"]) == {"sales_end"}
+        assert eventbrite.args("update_ticket_class")[2] == {"ticket_class": {"sales_end": "2026-12-01T12:00:00Z"}}
         assert (party.eventbrite_sync_state, party.eventbrite_sync_error, party.eventbrite_published) == (
             State.ENDED,
             "",
@@ -278,13 +294,60 @@ def describe_ending_a_listing():
         eventbrite.fail["unpublish"] = EventbriteError("has orders", 400)
         party = _listed(wants_eventbrite_listing=False)
 
-        sync_listing(party)
+        with _at(BEFORE):
+            sync_listing(party)
 
         assert (party.eventbrite_sync_state, party.eventbrite_sync_error, party.eventbrite_published) == (
             State.ENDED,
             EventbriteSync.STILL_UP,
             True,
         )
+
+    def it_records_failed_when_eventbrite_refuses_the_close(eventbrite: FakeEventbrite):
+        eventbrite.fail["update_ticket_class"] = EventbriteError("ARGUMENTS_ERROR: sales_end - INVALID", 400)
+        party = _listed(wants_eventbrite_listing=False)
+
+        with _at(BEFORE):
+            sync_listing(party)
+
+        assert "unpublish" not in eventbrite.names()
+        assert (party.eventbrite_sync_state, party.eventbrite_sync_error) == (
+            State.FAILED,
+            "ARGUMENTS_ERROR: sales_end - INVALID",
+        )
+
+    def it_sends_no_sales_end_once_the_event_has_ended_and_records_ended(eventbrite: FakeEventbrite):
+        party = _listed(wants_eventbrite_listing=False, eventbrite_sync_state=State.FAILED)
+
+        with _at(AFTER):
+            sync_listing(party)
+
+        assert eventbrite.names() == ["get_event", "unpublish"]
+        assert (party.eventbrite_sync_state, party.eventbrite_sync_error, party.eventbrite_published) == (
+            State.ENDED,
+            "",
+            False,
+        )
+
+    def it_records_an_ended_event_that_keeps_its_orders_as_ended_with_the_page_up(eventbrite: FakeEventbrite):
+        eventbrite.fail["unpublish"] = EventbriteError("has orders", 400)
+        party = _listed(wants_eventbrite_listing=False, eventbrite_sync_state=State.FAILED)
+
+        with _at(AFTER):
+            sync_listing(party)
+
+        assert "update_ticket_class" not in eventbrite.names()
+        assert (party.eventbrite_sync_state, party.eventbrite_sync_error) == (State.ENDED, EventbriteSync.STILL_UP)
+
+    def it_closes_sales_at_now_for_a_source_with_no_dates_left(eventbrite: FakeEventbrite):
+        party = Undated(**_listed(wants_eventbrite_listing=False).__dict__)
+
+        with _at(AFTER):
+            sync_listing(party)
+
+        assert eventbrite.names() == ["get_event", "update_ticket_class", "unpublish"]
+        assert eventbrite.args("update_ticket_class")[2] == {"ticket_class": {"sales_end": "2026-12-06T12:00:00Z"}}
+        assert party.eventbrite_sync_state == State.ENDED
 
     def it_goes_idle_with_nothing_on_eventbrite(eventbrite: FakeEventbrite):
         party = Party(wants_eventbrite_listing=False)

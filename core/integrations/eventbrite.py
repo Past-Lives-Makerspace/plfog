@@ -1005,15 +1005,32 @@ def _list(client: EventbriteClient, source: ListingSource) -> tuple[str, str]:
     return listed, note
 
 
+def _event_has_ended(source: ListingSource) -> bool:
+    """The source's last occurrence is over; False for a source with no dates to read.
+
+    A listed class switched to Flexible drops every session before it ends here (its
+    :meth:`ListingSource.listing_schedule` needs one), so it has no end to compare and closes
+    as any future listing does.
+    """
+    try:
+        schedule = source.listing_schedule()
+    except IndexError:
+        return False
+    return schedule.ends_at <= timezone.now()
+
+
 def _end(client: EventbriteClient, source: ListingSource) -> str:
     """Close ticket sales, then unpublish; returns the note to record ("" when fully down).
+
+    An event that has already ended gets no close: its sales are over, and Eventbrite refuses a
+    ``sales_end`` after the event's end with a 400 that would fail the push on every retry (#1694).
 
     plfog's own unpublish clears :attr:`ListingSource.eventbrite_published`, so switching the
     source back on publishes it again. An event plfog published that already reads ``draft`` was
     taken down outside plfog: :func:`sync_listing` reads that before calling here (#720, #725).
     """
     event_id = source.eventbrite_event_id
-    if source.eventbrite_ticket_class_id:
+    if source.eventbrite_ticket_class_id and not _event_has_ended(source):
         closed = {"ticket_class": {"sales_end": _utc(timezone.now())}}
         client.update_ticket_class(event_id, source.eventbrite_ticket_class_id, closed)
     try:
