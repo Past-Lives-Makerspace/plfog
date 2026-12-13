@@ -16,8 +16,10 @@ from __future__ import annotations
 
 from collections import defaultdict
 import datetime as dt
+from collections.abc import Iterable
 from typing import Any, ClassVar, NamedTuple
 
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models, transaction
 from django.db.models import Q
 from django.utils import timezone
@@ -290,3 +292,49 @@ class DayOff(models.Model):
             if self.ends_on == self.starts_on
             else f"{self.member} off {first} to {self.ends_on:%Y-%m-%d}"
         )
+
+
+#: The most orientations one person may set to run at once (#1681): the card's last choice.
+MAX_AT_ONCE = 10
+
+
+class OrientationsAtOnce(models.Model):
+    """How many orientations one person can run at the same time, across every kind they give (#1681).
+
+    One row per person, written by My Hours' Orientations at Once card; no row means 1, one at a
+    time, which is the busy rule as it always was. The limit counts bookings that hold a seat
+    (``hours.busy.SEAT_HOLDING``) on the person's uncancelled orientation slots at the same moment,
+    one per member seated: :func:`hours.busy.is_busy` and open windows read it, :func:`hours.busy.busy_q`
+    is its SQL twin.
+    """
+
+    member = models.OneToOneField(
+        Member,
+        on_delete=models.CASCADE,
+        related_name="orientations_at_once",
+        help_text="The orientor this limit is for.",
+    )
+    limit = models.PositiveSmallIntegerField(
+        default=1,
+        validators=[MinValueValidator(1), MaxValueValidator(MAX_AT_ONCE)],
+        help_text="How many members this person can orient at the same time, across every orientation they give.",
+    )
+
+    class Meta:
+        verbose_name = "orientations at once"
+        verbose_name_plural = "orientations at once"
+        constraints: ClassVar[list[models.BaseConstraint]] = [
+            models.CheckConstraint(
+                condition=Q(limit__gte=1) & Q(limit__lte=MAX_AT_ONCE), name="ck_at_once_limit_range"
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.member}: {self.limit} at once"
+
+    @classmethod
+    def limits(cls, member_ids: Iterable[int]) -> dict[int, int]:
+        """Each listed person's limit, 1 for anyone with no row. One query."""
+        ids = set(member_ids)
+        found = dict(cls.objects.filter(member_id__in=ids).values_list("member_id", "limit"))
+        return {member_id: found.get(member_id, 1) for member_id in ids}

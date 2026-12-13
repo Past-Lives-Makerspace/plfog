@@ -32,8 +32,8 @@ from django.views.decorators.http import require_POST
 from hours.days_off import DayOffForm, remove_day_off, still_booked
 from hours.edit import and_list, gives_tours, held_owners
 from hours.follow import lock_person
-from hours.forms import MAX_DATES_AHEAD, AddDatesForm, Context, HoursSetFormSet, hours_formset
-from hours.models import DayOff, Hours
+from hours.forms import MAX_DATES_AHEAD, AddDatesForm, AtOnceForm, Context, HoursSetFormSet, hours_formset
+from hours.models import DayOff, Hours, OrientationsAtOnce
 from hours import open_all
 from hours.page import KIND_CLASSES, TOURS_KEY, MyHours, hours_people_q
 from hub.autosave import autosave_refused, autosave_saved, wants_autosave
@@ -186,7 +186,7 @@ def limited_guides_see_card(view_func: Callable[..., HttpResponse]) -> Callable[
 
 @limited_guides_see_card
 def my_hours(request: HttpRequest) -> HttpResponse:
-    """My Hours: the week, Every Week, Available On, Days Off, Google Calendar and, for a guide, Booking Notice.
+    """My Hours: the week, Every Week, Available On, Days Off, Google Calendar, for an orientor Orientations at Once and, for a guide, Booking Notice.
 
     ``?member=<pk>`` is an admin's pick of whose hours; ``?week_offset=<n>`` moves the week;
     ``?add=YYYY-MM-DD`` (a gap on the Tours Calendar) opens + Add Dates with that day picked.
@@ -245,6 +245,11 @@ def _render(
             else None,
             "notice_form": TourNoticeForm(instance=guide_settings),
             "confirm_form": TourConfirmModeForm(instance=guide_settings),
+            "at_once_form": AtOnceForm(
+                instance=OrientationsAtOnce.objects.filter(member=target).first() or OrientationsAtOnce(member=target)
+            )
+            if context.owners
+            else None,
             "gcal_configured": google.is_configured(),
             "open_kinds": open_all.kinds(target, gives_tours=context.gives_tours, owners=context.owners),
             "priority_notes": my_hours_notes(target, is_self=is_self) if page.gives_tours else [],
@@ -406,4 +411,35 @@ def open_all_save(request: HttpRequest) -> HttpResponse:
             by_reason.setdefault(why, []).append(where)
         named = " ".join(f"{and_list(wheres)}: {why}" for why, wheres in by_reason.items())
         messages.warning(request, f"{result.label} not opened on {count} set{'' if count == 1 else 's'}. {named}")
+    return redirect(_page_url(request, target))
+
+
+@hours_access_required
+@require_POST
+def at_once_save(request: HttpRequest) -> HttpResponse:
+    """Save Orientations at Once (#1681): how many members the person orients at the same time.
+
+    The person's own, or anyone's for an admin (``member``); someone who gives no orientations is a
+    403. Written under the person's lock, so a booking checking the limit waits. The card saves itself
+    on change: an autosave post answers JSON, a refusal a 422 under the field; without the script, a
+    flash and a redirect back to My Hours.
+    """
+    target = _target(request, request.POST.get("member", ""))
+    if not held_owners(target):
+        raise PermissionDenied("Only someone who gives orientations sets how many they run at once.")
+    with transaction.atomic():
+        lock_person(target.pk)
+        instance = OrientationsAtOnce.objects.filter(member=target).first() or OrientationsAtOnce(member=target)
+        form = AtOnceForm(request.POST, instance=instance)
+        saved = form.is_valid()
+        if saved:
+            form.save()
+    if not saved:
+        if wants_autosave(request):
+            return autosave_refused(form)
+        messages.error(request, str(next(iter(form.errors.values()))[0]))
+        return redirect(_page_url(request, target))
+    if wants_autosave(request):
+        return autosave_saved()
+    messages.success(request, "Orientations at once saved.")
     return redirect(_page_url(request, target))
