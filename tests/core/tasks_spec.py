@@ -17,7 +17,7 @@ from django.tasks import task, task_backends
 from django.tasks.backends.immediate import ImmediateBackend
 from django.tasks.base import TaskError
 
-from core.tasks import enqueue_on_commit, error_message_lines
+from core.tasks import enqueue_on_commit, enqueue_unless_waiting, error_message_lines
 from core.models import SiteConfiguration
 
 pytestmark = pytest.mark.django_db
@@ -43,6 +43,11 @@ def remember_shape(*args: object) -> None:
     received.append(list(args))
 
 
+@task
+def remember_everything() -> None:
+    ran.append("everything")
+
+
 @pytest.fixture(autouse=True)
 def _clear_ran():
     ran.clear()
@@ -59,6 +64,48 @@ def describe_settings():
 
     def it_installs_the_database_backends_app():
         assert "django_tasks_db" in settings.INSTALLED_APPS
+
+
+def describe_enqueue_unless_waiting():
+    """Work that covers everything at once is queued at most once while a run of it waits (#1647)."""
+
+    def _waiting_row(status: str) -> None:
+        from django_tasks_db.models import DBTaskResult
+
+        DBTaskResult.objects.create(
+            task_path=remember_everything.module_path,
+            args_kwargs={"args": [], "kwargs": {}},
+            backend_name="default",
+            status=status,
+        )
+
+    def it_enqueues_when_no_run_waits():
+        assert enqueue_unless_waiting(remember_everything) is True
+        assert ran == ["everything"]
+
+    def it_adds_nothing_while_a_run_waits():
+        _waiting_row("READY")
+
+        assert enqueue_unless_waiting(remember_everything) is False
+        assert enqueue_unless_waiting(remember_everything) is False
+        assert ran == []
+
+    @pytest.mark.parametrize("status", ["RUNNING", "SUCCESSFUL", "FAILED"])
+    def it_enqueues_beside_a_run_that_already_started_or_finished(status):
+        # A started run may have read the rows before this change, so it does not cover it.
+        _waiting_row(status)
+
+        assert enqueue_unless_waiting(remember_everything) is True
+        assert ran == ["everything"]
+
+    def it_ignores_a_waiting_run_of_another_task():
+        from django_tasks_db.models import DBTaskResult
+
+        DBTaskResult.objects.create(
+            task_path=remember.module_path, args_kwargs={"args": ["x"], "kwargs": {}}, backend_name="default"
+        )
+
+        assert enqueue_unless_waiting(remember_everything) is True
 
 
 def describe_enqueue_on_commit():

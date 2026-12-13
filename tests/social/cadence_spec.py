@@ -352,9 +352,7 @@ def describe_the_daily_refresh():
         from social import tasks
 
         refreshed: list[int] = []
-        monkeypatch.setattr(
-            tasks, "_refresh_class", lambda record_id, *, month_wide=True: refreshed.append(record_id) or set()
-        )
+        monkeypatch.setattr(tasks, "_refresh_class", lambda record_id: refreshed.append(record_id) or set())
         lines = refresh_every_class()
         assert [line for line in lines if line.startswith("class ")] == [f"class {ahead.class_record_id}: refreshed"]
         assert refreshed == [ahead.class_record_id]
@@ -450,7 +448,7 @@ def describe_a_run_of_every_class():
         broken, fine = _run([_ahead(20)]), _run([_ahead(21)], "Pebblecrest Glazing")
         done: list[int] = []
 
-        def refresh(record_id: int, *, month_wide: bool = True) -> set[tuple[int, int]]:
+        def refresh(record_id: int) -> set[tuple[int, int]]:
             if record_id == broken.class_record_id:
                 raise OSError("the photo is gone")
             done.append(record_id)
@@ -552,3 +550,90 @@ def describe_a_cancelled_class_before_the_refile():
         refresh_class_posts.call(offering.class_record_id)
         post.refresh_from_db()
         assert post.deleted_at is not None
+
+
+def describe_a_class_save():
+    """A class save redraws that class's posts only; the months' newsletters and catalogs are one queued task,
+    never queued twice while it waits (#1647: per save month redraws held the one worker for hours)."""
+
+    @pytest.fixture
+    def months_drawn(monkeypatch) -> list[tuple[int, int]]:
+        """Every month a newsletter or catalog was drawn for. A raise would not do: the immediate backend
+        records a task's exception as its result instead of raising it."""
+        from social import newsletter
+
+        drawn: list[tuple[int, int]] = []
+        monkeypatch.setattr(newsletter, "build", lambda year, m: drawn.append((year, m)) or "built")
+        monkeypatch.setattr(class_posts, "file_catalog", lambda year, m: drawn.append((year, m)) or "updated")
+        return drawn
+
+    def it_files_only_that_classs_posts_and_queues_the_month_redraw(bucket, monkeypatch, months_drawn):
+        from core import tasks as core_tasks
+        from social.tasks import redraw_class_months
+
+        day = _ahead(40)
+        saved, other = _run([day]), _run([day + datetime.timedelta(days=1)], "Pebblecrest Glazing")
+        queued: list[object] = []
+        monkeypatch.setattr(core_tasks, "enqueue_unless_waiting", queued.append)
+
+        refresh_class_posts.call(saved.class_record_id)
+
+        assert _posts(saved).exists() and not _posts(other).exists()
+        assert queued == [redraw_class_months]
+        assert months_drawn == []
+
+    def it_adds_no_month_redraw_while_one_waits(bucket, months_drawn):
+        from django_tasks_db.models import DBTaskResult
+
+        from social.tasks import redraw_class_months
+
+        DBTaskResult.objects.create(
+            task_path=redraw_class_months.module_path, args_kwargs={"args": [], "kwargs": {}}, backend_name="default"
+        )
+        day = _ahead(40)
+        first, second = _run([day]), _run([day], "Pebblecrest Glazing")
+
+        refresh_class_posts.call(first.class_record_id)
+        refresh_class_posts.call(second.class_record_id)
+
+        assert DBTaskResult.objects.filter(task_path=redraw_class_months.module_path).count() == 1
+        assert _posts(first).exists() and _posts(second).exists()
+        assert months_drawn == []  # the waiting run draws them; under test a queued one would run at once
+
+
+def describe_the_month_redraw():
+    """``redraw_class_months``: every month with a public class ahead and every open catalog, each once (#1647)."""
+
+    def it_draws_each_month_with_a_public_class_ahead_and_every_open_catalog_once(bucket, monkeypatch):
+        from social import newsletter
+        from social.tasks import redraw_class_months
+
+        month = _ahead(40).replace(day=10)
+        _run([month]), _run([month + datetime.timedelta(days=1)], "Pebblecrest Glazing")
+        hidden = _run([_ahead(100)], "Lanternfold Wheel")
+        ClassOffering.objects.filter(pk=hidden.pk).update(is_private=True)
+        _run([_ahead(-40)], "Cindermoss Enamel")
+        emptied = _ahead(70).replace(day=1)
+        make_post(plan_kind=Submission.PlanKind.CATALOG, plan_month=emptied)
+        built: list[tuple[int, int]] = []
+        drawn: list[tuple[int, int]] = []
+        monkeypatch.setattr(newsletter, "build", lambda year, m: built.append((year, m)) or "built")
+        monkeypatch.setattr(class_posts, "file_catalog", lambda year, m: drawn.append((year, m)) or "updated")
+
+        redraw_class_months.call()
+
+        assert built == [(month.year, month.month)]
+        assert drawn == sorted({(month.year, month.month), (emptied.year, emptied.month)})
+
+    def it_does_nothing_while_the_social_bucket_is_not_set_up(settings, monkeypatch):
+        from social import newsletter
+        from social.tasks import redraw_class_months
+
+        settings.SOCIAL_R2_BUCKET_NAME = ""
+        _run([_ahead(40)])
+        built: list[tuple[int, int]] = []
+        monkeypatch.setattr(newsletter, "build", lambda year, m: built.append((year, m)) or "built")
+
+        redraw_class_months.call()
+
+        assert built == []

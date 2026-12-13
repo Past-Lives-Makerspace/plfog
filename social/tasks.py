@@ -10,44 +10,90 @@ from django.utils import timezone
 logger = logging.getLogger(__name__)
 
 
-def _refresh_class(record_id: int, *, month_wide: bool = True) -> set[tuple[int, int]]:
-    """File, redraw or take down every post of one class; with ``month_wide``, also rebuild its months'
-    newsletters and redraw its months' catalogs and every open one. Returns the class's months.
+def _refresh_class(record_id: int) -> set[tuple[int, int]]:
+    """File, redraw or take down every post of one class; return the months they are filed under.
 
-    Without ``month_wide`` the caller draws each month once after every class (``refresh_every_class``): a
-    month's newsletter and catalog load every class's photo in it, so drawing them per class ran the daily
-    refresh out of memory (2026-12-10).
+    The class's months' newsletters and catalogs are drawn apart from this, once for many classes
+    (:func:`redraw_class_months`, :func:`refresh_every_class`): a month's newsletter and catalog load every class's
+    photo in it, so drawing them per class ran the daily refresh out of memory (2026-12-10) and held the one task
+    worker for hours on a day of class saves (#1647).
     """
-    from social.class_posts import file_catalog, file_post, keys_for, months_for, open_catalog_months
-    from social.newsletter import build as build_newsletter
+    from social.class_posts import file_post, keys_for, months_for
 
     for key in keys_for(record_id):
         logger.info("class post %s %s: %s", record_id, key, file_post(record_id, key))
-    record_months = months_for(record_id)
-    if month_wide:
-        for year, month in sorted(record_months):
-            logger.info("newsletter %d-%02d: %s", year, month, build_newsletter(year, month))
-        # Every open catalog too, not only this class's months: a run deleted or moved leaves a month this class
-        # no longer names, and its catalog (perhaps stuck on render_error) must still be redrawn (#1551).
-        for year, month in sorted(record_months | open_catalog_months()):
-            logger.info("catalog %d-%02d: %s", year, month, file_catalog(year, month))
-    return record_months
+    return months_for(record_id)
 
 
 @task
 def refresh_class_posts(record_id: int) -> None:
     """File, redraw or take down every post the class gets (``social.class_posts.keys_for``: one a month for a
-    series, one every 14 days for a class run on single days, #1551), then every month's catalog that could
-    have changed: this class's months and every open catalog.
+    series, one every 14 days for a class run on single days, #1551), then queue :func:`redraw_class_months` for
+    the catalogs and newsletters it appears in, unless one is already waiting (#1647).
 
-    Each month's catalog is redrawn once a run. Safe to run twice: a second run finds the posts the first one
-    filed and updates them in place. A post the auto poster is publishing is left for the next run.
+    Safe to run twice: a second run finds the posts the first one filed and updates them in place. A post the
+    auto poster is publishing is left for the next run.
     """
+    from core.tasks import enqueue_unless_waiting
     from social import uploads
 
     if not uploads.is_configured():
         return
     _refresh_class(record_id)
+    enqueue_unless_waiting(redraw_class_months)
+
+
+@task
+def redraw_class_months() -> None:
+    """Rebuild every month's newsletter and redraw every month's catalog a class change could touch, each once:
+    every month with a public class date ahead, and every open catalog (#1647).
+
+    Every open catalog, not only the months with classes: a run deleted or moved leaves a month no class names,
+    and its catalog (perhaps stuck on ``render_error``) must still be redrawn (#1551). It takes no arguments, so
+    one waiting run covers every class saved before it starts. Safe to run twice.
+    """
+    from social import uploads
+
+    if not uploads.is_configured():
+        return
+    for line in _redraw_months(_upcoming_class_months()):
+        logger.info(line)
+
+
+def _upcoming_class_months() -> set[tuple[int, int]]:
+    """Every month, Pacific time, with a session of a published public class still ahead: one query."""
+    from classes.models import ClassOffering, ClassSession
+
+    starts = ClassSession.objects.filter(
+        starts_at__gte=timezone.now(),
+        class_offering__status=ClassOffering.Status.PUBLISHED,
+        class_offering__is_private=False,
+    ).values_list("starts_at", flat=True)
+    return {(day.year, day.month) for day in (timezone.localtime(start) for start in starts)}
+
+
+def _redraw_months(months: set[tuple[int, int]]) -> list[str]:
+    """Build each of ``months``' newsletters, then redraw the catalog of each of them and of every open catalog,
+    each once. One month that breaks is logged and passed over (#1570 review). Returns a line per month."""
+    from social import class_posts
+    from social.newsletter import build as build_newsletter
+
+    lines = []
+    for year, month in sorted(months):
+        try:
+            outcome = build_newsletter(year, month)
+        except Exception as error:  # noqa: BLE001  # one month's newsletter must never stop the months after it
+            outcome = f"failed ({type(error).__name__}: {error})"
+            logger.warning("the %d-%02d newsletter couldn't be built: %s", year, month, type(error).__name__)
+        lines.append(f"newsletter {year}-{month:02d}: {outcome}")
+    for year, month in sorted(months | class_posts.open_catalog_months()):
+        try:
+            outcome = class_posts.file_catalog(year, month)
+        except Exception as error:  # noqa: BLE001  # nor one month's catalog the months after it
+            outcome = f"failed ({type(error).__name__}: {error})"
+            logger.warning("the %d-%02d catalog couldn't be redrawn: %s", year, month, type(error).__name__)
+        lines.append(f"catalog {year}-{month:02d}: {outcome}")
+    return lines
 
 
 @task
@@ -82,8 +128,7 @@ def refresh_every_class() -> list[str]:
     so it never stops the rest (#1570 review). Returns a line per class and catalog for the job's log.
     """
     from classes.models import ClassOffering, ClassSession
-    from social import class_posts, uploads
-    from social.newsletter import build as build_newsletter
+    from social import uploads
 
     if not uploads.is_configured():
         return ["the social bucket is not set up"]
@@ -96,24 +141,10 @@ def refresh_every_class() -> list[str]:
     months: set[tuple[int, int]] = set()
     for record_id in sorted({r for r in ahead if r is not None}):
         try:
-            months |= _refresh_class(record_id, month_wide=False)
+            months |= _refresh_class(record_id)
         except Exception as error:  # noqa: BLE001  # one class's trouble must never stop the classes after it
             lines.append(f"class {record_id}: failed ({type(error).__name__}: {error})")
             logger.warning("class posts for class %s couldn't be refreshed: %s", record_id, type(error).__name__)
         else:
             lines.append(f"class {record_id}: refreshed")
-    for year, month in sorted(months):
-        try:
-            outcome = build_newsletter(year, month)
-        except Exception as error:  # noqa: BLE001  # nor one month's newsletter the months after it
-            outcome = f"failed ({type(error).__name__}: {error})"
-            logger.warning("the %d-%02d newsletter couldn't be built: %s", year, month, type(error).__name__)
-        lines.append(f"newsletter {year}-{month:02d}: {outcome}")
-    for year, month in sorted(months | class_posts.open_catalog_months()):
-        try:
-            outcome = class_posts.file_catalog(year, month)
-        except Exception as error:  # noqa: BLE001  # nor one month's catalog the months after it
-            outcome = f"failed ({type(error).__name__}: {error})"
-            logger.warning("the %d-%02d catalog couldn't be redrawn: %s", year, month, type(error).__name__)
-        lines.append(f"catalog {year}-{month:02d}: {outcome}")
-    return lines
+    return [*lines, *_redraw_months(months)]
