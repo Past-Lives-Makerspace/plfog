@@ -631,6 +631,23 @@ STRUCTURAL_EMAILS: list[GalleryEmail] = [
         context_builder="orientation_moved_context",
     ),
     GalleryEmail(
+        key="orientation_no_show",
+        name="Orientation missed",
+        section="Guilds & Orientations",
+        renderer=Renderer.SHELL_TEMPLATE,
+        trigger_note=(
+            "Sent when an orientor marks a booked orientation as a no-show (#1680). Names the late "
+            "cancellation fee and links its pay page when the guild or equipment charges one. Goes to "
+            "the booked member."
+        ),
+        edit_pointer=_tpl("membership/emails", "orientation_no_show"),
+        audience="The member marked as missing their orientation.",
+        event_keys=frozenset({"orientation_update"}),
+        text_template="membership/emails/orientation_no_show.txt",
+        html_template="membership/emails/orientation_no_show.html",
+        context_builder="orientation_no_show_context",
+    ),
+    GalleryEmail(
         key="cubby_rented",
         name="Your cubby is rented",
         section="Guilds & Orientations",

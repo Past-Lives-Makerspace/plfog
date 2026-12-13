@@ -688,7 +688,7 @@ def _orientation_sections(
                 # Under length and price on the guild page and the card (#766); "" with no notice.
                 "booking_notice_sentence": orientation_type.booking_notice_sentence,
                 # The booking prompts append this; "" when no late fee applies to the type.
-                "late_cancel_sentence": booking_sentence(policy),
+                "late_cancel_sentence": booking_sentence(policy, no_show=True),
                 "late_cancel_warning": late_cancel_warning,
             }
         )
@@ -3477,6 +3477,44 @@ def orientation_toggle_completed(request: HttpRequest, booking_pk: int) -> HttpR
     elif not completed and booking.is_completed:
         booking.uncomplete()
         messages.success(request, f"{booking.member.staff_label} is no longer marked oriented.")
+    return redirect(_safe_next(request, _orientation_bookings_tab()))
+
+
+@login_required
+@require_POST
+def orientation_no_show(request: HttpRequest, booking_pk: int) -> HttpResponse:
+    """POST-only — mark a booking a no-show or undo that (that booking's managers only, #1680).
+
+    ``no_show=1`` marks a started confirmed booking a no-show (charging the owner's late fee
+    when one applies, and emailing the member); ``no_show=0`` puts it back to confirmed and
+    waives an unpaid fee, emailing nobody. Anything else is a 400. A refusal (already marked,
+    not a no-show) is a flash message. Lands on ``next`` when it is a local path, else the Bookings tab.
+    """
+    from membership import orientations
+    from membership.models import OrientationBooking, OrientationError
+
+    booking = get_object_or_404(
+        OrientationBooking.objects.select_related("guild", "member", "orientation_type__equipment", "slot"),
+        pk=booking_pk,
+    )
+    forbidden = _require_can_manage_booking(request, booking)
+    if forbidden is not None:
+        return forbidden
+    wanted = request.POST.get("no_show", "")
+    if wanted not in ("0", "1"):
+        return HttpResponseBadRequest("Say no_show=1 or no_show=0.")
+    actor = cast(User, request.user)
+    name = booking.member.staff_label
+    try:
+        if wanted == "1":
+            fee = orientations.mark_no_show(booking, actor=actor)
+            charged = f" Their {fee.amount_display} late fee is charged." if fee is not None else ""
+            messages.success(request, f"Marked {name} as a no-show. We emailed them.{charged}")
+        else:
+            orientations.undo_no_show(booking, actor=actor)
+            messages.success(request, f"{name} is no longer marked as a no-show.")
+    except OrientationError as exc:
+        messages.error(request, str(exc))
     return redirect(_safe_next(request, _orientation_bookings_tab()))
 
 

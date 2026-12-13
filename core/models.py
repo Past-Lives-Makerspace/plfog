@@ -2206,6 +2206,7 @@ class SiteActivity(models.Model):
         ORIENTATION_DECLINED = "orientation_declined", "Orientation declined"
         ORIENTATION_CANCELLED = "orientation_cancelled", "Orientation cancelled"
         ORIENTATION_COMPLETED = "orientation_completed", "Orientation completed"
+        ORIENTATION_NO_SHOW = "orientation_no_show", "Orientation no-show"
         ORIENTATION_RECORDED = "orientation_recorded", "Orientation recorded"
         ORIENTATION_RECORD_REMOVED = "orientation_record_removed", "Orientation record removed"
         # A bill sent from Record Orientation, and its cancel (#1111). Both added at once so
@@ -2534,6 +2535,7 @@ SITE_ACTIVITY_CATEGORIES: dict[str, tuple[str, tuple[SiteActivity.Kind, ...]]] =
             _Kind.ORIENTATION_DECLINED,
             _Kind.ORIENTATION_CANCELLED,
             _Kind.ORIENTATION_COMPLETED,
+            _Kind.ORIENTATION_NO_SHOW,
             _Kind.ORIENTATION_RECORDED,
             _Kind.ORIENTATION_RECORD_REMOVED,
         ),

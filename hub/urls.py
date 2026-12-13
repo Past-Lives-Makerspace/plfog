@@ -393,6 +393,11 @@ urlpatterns = [
         name="hub_orientation_toggle_completed",
     ),
     path(
+        "orientations/manage/bookings/<int:booking_pk>/no-show/",
+        views.orientation_no_show,
+        name="hub_orientation_no_show",
+    ),
+    path(
         "guilds/<int:pk>/images/<int:image_pk>/delete/",
         views.guild_image_delete,
         name="hub_guild_image_delete",

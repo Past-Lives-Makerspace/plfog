@@ -1,4 +1,4 @@
-"""Sell Your Work (#1484): a member's pieces, New Piece, Edit, Hide, Relist, Delete and Print Label.
+"""Sell Your Work (#1484): a member's pieces, New Piece, Edit, Hide, Relist, Post, Delete and Print Label.
 
 Every view is behind :func:`hub.view_as.piece_sales_access_required` (an admin, or an active member
 holding Sell Your Work, while the Piece sales switch is on). A piece is always looked up through ``Piece.objects.for_artist``, so a
@@ -23,6 +23,21 @@ from sell.models import Piece
 
 if TYPE_CHECKING:
     from django.http import HttpRequest
+
+
+#: New Piece and a draft's Edit post ``intent``: ``draft`` keeps the piece a hidden draft, anything else posts it
+#: (#1679). A hidden field set by the pressed button, because the busy submit script disables the buttons
+#: before the browser reads the form, which would drop a button's own name and value.
+INTENT_FIELD = "intent"
+DRAFT_INTENT = "draft"
+
+DRAFT_SAVED = "Draft saved. It stays hidden until you post it."
+POSTED = "Piece posted."
+
+
+def _wants_draft(request: HttpRequest) -> bool:
+    """Whether Save Draft was the button pressed."""
+    return request.POST.get(INTENT_FIELD) == DRAFT_INTENT
 
 
 def _member(request: HttpRequest) -> Member:
@@ -81,12 +96,14 @@ def shop_setting(request: HttpRequest) -> HttpResponse:
 
 @piece_sales_access_required
 def new_piece(request: HttpRequest) -> HttpResponse:
-    """New Piece: every field and its photos; Save lists it and goes back to Sell Your Work."""
+    """New Piece: every field and its photos; Post puts it on sale and Save Draft keeps it a hidden draft
+    (#1679), then back to Sell Your Work."""
     if request.method == "POST":
         form = PieceForm(request.POST, request.FILES, artist=_member(request))
         if form.is_valid():
-            form.list_new()
-            messages.success(request, "Piece listed.")
+            draft = _wants_draft(request)
+            form.list_new(draft=draft)
+            messages.success(request, DRAFT_SAVED if draft else POSTED)
             return redirect("sell:pieces")
     else:
         form = PieceForm(artist=_member(request))
@@ -95,13 +112,20 @@ def new_piece(request: HttpRequest) -> HttpResponse:
 
 @piece_sales_access_required
 def edit_piece(request: HttpRequest, pk: int) -> HttpResponse:
-    """Edit every field but the photos, which are fixed once a piece is listed. Uploads are never read."""
+    """Edit every field. A posted piece's photos are fixed and an upload is never read; a draft takes a fresh
+    set of photos, and its Post button puts it on sale while Save Draft keeps it a draft (#1679)."""
     piece = _artist_piece(request, pk)
     if request.method == "POST":
-        form = PieceForm(request.POST, instance=piece, artist=_member(request))
+        was_draft = piece.is_draft
+        files = request.FILES if was_draft else None
+        form = PieceForm(request.POST, files, instance=piece, artist=_member(request))
         if form.is_valid():
             form.save()
-            messages.success(request, "Piece saved.")
+            if was_draft and not _wants_draft(request):
+                piece.relist()
+                messages.success(request, POSTED)
+            else:
+                messages.success(request, DRAFT_SAVED if was_draft else "Piece saved.")
             return redirect("sell:pieces")
     else:
         form = PieceForm(instance=piece, artist=_member(request))
@@ -123,6 +147,15 @@ def relist_piece(request: HttpRequest, pk: int) -> HttpResponse:
     """Relist one of the viewer's hidden pieces."""
     _artist_piece(request, pk).relist()
     messages.success(request, "Piece listed again.")
+    return redirect("sell:pieces")
+
+
+@piece_sales_access_required
+@require_POST
+def post_piece(request: HttpRequest, pk: int) -> HttpResponse:
+    """Post one of the viewer's drafts: it goes on sale (#1679)."""
+    _artist_piece(request, pk).relist()
+    messages.success(request, POSTED)
     return redirect("sell:pieces")
 
 

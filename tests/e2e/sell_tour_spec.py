@@ -17,7 +17,7 @@ from billing.models import BillingSettings
 from membership.models import AdminCapability, Member
 from tests.membership.factories import MembershipPlanFactory
 
-STOPS = ("Your Pieces", "Add Photos", "Title and Description", "Set Your Price", "Made It Together", "Save, Then Print")
+STOPS = ("Your Pieces", "Add Photos", "Title and Description", "Set Your Price", "Made It Together", "Post, Then Print")
 
 
 def _seller(email: str) -> Member:

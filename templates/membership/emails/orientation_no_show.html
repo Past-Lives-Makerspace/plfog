@@ -1,0 +1,12 @@
+{% extends "membership/emails/_base.html" %}
+{% block content %}
+<p style="margin: 0 0 8px; font-size: 14px; color: #55697a;">Hi {{ greeting_name }},</p>
+<p style="margin: 0 0 16px; font-size: 18px; font-weight: 700; color: #33424f;">Orientation missed</p>
+<p style="margin: 0 0 8px; font-size: 14px; color: #33424f; line-height: 1.6;">You were marked as missing your orientation for <strong><a href="{{ owner_url }}" style="color: #0d4876; text-decoration: none;">{{ owner_name }}</a></strong>.</p>
+{% include "membership/emails/_slot.html" %}
+{% if late_fee %}<p data-no-show-fee style="margin: 16px 0 16px; font-size: 14px; color: #33424f; line-height: 1.6;">A <strong>{{ late_fee.amount_display }}</strong> late cancellation fee applies to a missed orientation. <a href="{{ late_fee_pay_url }}" style="color: #0d4876; font-weight: 700;">Pay the late fee</a>. You can book again once it's paid, and you'll get a receipt.</p>{% endif %}
+<p style="margin: 0 0 16px; font-size: 13px; color: #55697a; line-height: 1.6;">If this is a mistake, reply on the booking's messages.</p>
+<div style="text-align: center; margin: 24px 0 0;">
+    <a href="{{ messages_url }}" style="display: inline-block; padding: 12px 32px; background-color: #0d4876; color: #FFFFFF; font-size: 14px; font-weight: 700; text-decoration: none; border-radius: 6px;">View Your Booking</a>
+</div>
+{% endblock %}
