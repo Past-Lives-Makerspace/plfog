@@ -9,10 +9,14 @@ from typing import TYPE_CHECKING, Any, cast
 
 from django import forms
 from django.core.exceptions import ValidationError
+from django.db import models
 from django.utils import timezone
 
 from core.validators import validate_image_content, validate_image_pixels, validate_image_size
+from kiln.access import can_file_tickets
 from kiln.models import ClayOption, GlazeOption, KilnReply, KilnTicket, ListOption
+from membership.forms import member_picker_key, member_picker_labels, member_picker_lookup
+from membership.models import Member
 
 if TYPE_CHECKING:
     from django.core.files.uploadedfile import UploadedFile
@@ -239,6 +243,135 @@ class KilnTicketForm(forms.ModelForm):
             ticket.studio_glazes.set(self.cleaned_data.get("studio_glazes") or [])
         else:
             ticket.studio_glazes.clear()
+
+
+def _public_name(member: Member) -> str:
+    return member.public_name
+
+
+class StationMakerForm(forms.Form):
+    """ "Whose piece is this?" on a shared kiln iPad (#1659): a member picked by name, or an email.
+
+    The picker (``inquiryMemberPicker``) lists active members with a login by their public name,
+    never a legal name behind a preferred one and never an email, since the iPad sits in a shared
+    room. An email finds the account it belongs to; an email nobody has yet makes a guest
+    account the way a class booking does, named by ``name``, but only on a second press of the
+    same address (``confirmed_email``), so a typo is checked before an account is made.
+    ``path`` says which half of the page posted. :meth:`maker` returns the person.
+    """
+
+    class Path(models.TextChoices):
+        MEMBER = "member", "A member"
+        EMAIL = "email", "An email"
+
+    MEMBER_LIST_ID = "kiln-station-members"
+
+    path = forms.ChoiceField(
+        choices=Path.choices,
+        widget=forms.HiddenInput,
+        help_text="Which half of the page posted: a member picked by name, or an email.",
+    )
+    member = forms.CharField(
+        label="Your name",
+        required=False,
+        max_length=200,
+        help_text="Type to narrow the list, then pick a name.",
+        widget=forms.TextInput(
+            attrs={
+                "role": "combobox",
+                "aria-controls": MEMBER_LIST_ID,
+                "aria-expanded": "true",
+                "aria-autocomplete": "list",
+                "autocomplete": "off",
+                "spellcheck": "false",
+                "placeholder": "Type a name",
+                "data-member-picker-input": "",
+            }
+        ),
+    )
+    email = forms.EmailField(
+        label="Email",
+        required=False,
+        max_length=254,
+        help_text="The crew tells this email when the piece is ready.",
+        widget=forms.EmailInput(attrs={"autocomplete": "off", "autocapitalize": "none", "spellcheck": "false"}),
+    )
+    name = forms.CharField(
+        label="Name",
+        required=False,
+        max_length=150,
+        help_text="Used only when this email has no account yet.",
+        widget=forms.TextInput(attrs={"autocomplete": "off"}),
+    )
+    confirmed_email = forms.CharField(
+        required=False,
+        max_length=254,
+        widget=forms.HiddenInput,
+        help_text="A new email already shown once for checking, so the next press makes its account.",
+    )
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        members = Member.objects.active().without_hidden().filter(user__isnull=False, shared_device=False)
+        labels = member_picker_labels(members.order_by("pk"), name_of=_public_name)
+        self.member_options: list[str] = sorted(labels, key=str.casefold)
+        self._lookup = member_picker_lookup(labels)
+        self._maker: Member | None = None
+        self._new_email = ""
+        # Set when the email typed has no account yet: the page shows it back to be checked once.
+        self.needs_confirm = False
+
+    def clean(self) -> dict[str, Any]:
+        super().clean()
+        cleaned = self.cleaned_data
+        path = cleaned.get("path")
+        if path == self.Path.MEMBER:
+            self._clean_member(cleaned.get("member", ""))
+        elif path == self.Path.EMAIL and "email" not in self.errors:
+            self._clean_email(cleaned.get("email", ""), cleaned.get("name", ""), cleaned.get("confirmed_email", ""))
+        return cleaned
+
+    def _clean_member(self, posted: str) -> None:
+        self._maker = self._lookup.get(member_picker_key(posted))
+        if self._maker is None:
+            self.add_error("member", "Pick a name from the list.")
+
+    def _clean_email(self, email: str, name: str, confirmed: str) -> None:
+        from core.services.guest_account import find_user_for_email
+
+        if not email:
+            self.add_error("email", "Type an email.")
+            return
+        user = find_user_for_email(email)
+        if user is not None:
+            member = Member.objects.filter(user=user).first()
+            if member is None or member.shared_device or not can_file_tickets(member):
+                self.add_error("email", "This email cannot file kiln tickets. Ask the crew.")
+            else:
+                self._maker = member
+            return
+        # From here on the page shows this email back as checked, so the next press makes it.
+        self.needs_confirm = True
+        if not name.strip():
+            self.add_error("name", "Type their name for the new account.")
+        if confirmed.casefold() != email.casefold():
+            self.add_error(
+                "email", "No account uses this email yet. Check it, then press the button again to make one."
+            )
+        self._new_email = email
+
+    def maker(self) -> Member:
+        """The person the station files for; for a new email, makes their guest account now.
+
+        Raises:
+            ValueError: No account could be found or made for the email.
+        """
+        if self._maker is not None:
+            return self._maker
+        from core.services.guest_account import guest_user_for_email
+
+        user = guest_user_for_email(self._new_email, name=self.cleaned_data["name"])
+        return Member.objects.get(user=user)
 
 
 class ListOptionForm(forms.Form):

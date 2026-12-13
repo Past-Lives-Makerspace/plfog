@@ -2743,10 +2743,11 @@ button.pl-photo-zoom::before { content: ""; position: absolute; inset: -6px; }
 button.pl-photo-zoom:hover { background: var(--color-tuscan-yellow); border-color: var(--color-tuscan-yellow); color: var(--color-navy); }
 button.pl-photo-zoom:focus-visible { outline: 3px solid var(--hub-blue); outline-offset: 2px; }
 
-/* The member picker (static/js/inquiry_member_picker.js): a search box over a scrolling list the page
-   draws. Shared by the cubby Assign and Link forms and a feedback request's Assign (#1678). */
+/* Member picker (inquiryMemberPicker): a search box over a scrolling list of names the page draws.
+   The cubby Assign and Link forms, the kiln station's "Whose piece is this?" (#1659) and a feedback
+   request's Assign (#1678) share it. */
 .pl-member-picker .pl-form-group { margin-bottom: 0; }
-.pl-member-picker input[data-member-picker-input] { max-width: 520px; }
+input[data-member-picker-input] { max-width: 520px; }
 .pl-member-picker__list { display: flex; flex-direction: column; gap: 0.25rem; max-height: 13rem; margin: 0.75rem 0 0; padding: 0.375rem; list-style: none; overflow-y: auto; overscroll-behavior: contain; background: var(--hub-input-bg); border: 1px solid var(--hub-border-strong); border-radius: 8px; }
 .pl-member-picker__option { display: flex; align-items: center; gap: 0.75rem; min-height: 44px; padding: 0.375rem 0.75rem; border: 1px solid transparent; border-radius: 6px; color: var(--hub-text); font-size: 0.9375rem; overflow-wrap: anywhere; cursor: pointer; }
 .pl-member-picker__option small { margin-left: auto; font-size: 0.75rem; color: var(--hub-text-muted); white-space: nowrap; }

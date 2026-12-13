@@ -10,6 +10,8 @@ app_name = "kiln"
 
 urlpatterns = [
     path("", views.my_tickets, name="mine"),
+    path("station/", views.station_pick, name="station"),
+    path("station/clear/", views.station_clear, name="station_clear"),
     path("new/", views.ticket_new, name="new"),
     path("new/photos/", views.ticket_photo_add, name="photo_new"),
     path("<int:pk>/", views.ticket_detail, name="detail"),
