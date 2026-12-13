@@ -44,7 +44,7 @@ class FeedbackRequestViewSet(viewsets.ReadOnlyModelViewSet):
 
     Every write goes through the model's admin actions, so the inbox page's rules and
     notifications hold here unchanged: ``PATCH`` saves status, comment and GitHub link through
-    :meth:`FeedbackRequest.apply_admin_update`, and ``POST <pk>/comment/`` posts through
+    :meth:`FeedbackRequest.apply_admin_update` and the assignee through :meth:`FeedbackRequest.assign`, and ``POST <pk>/comment/`` posts through
     :meth:`FeedbackRequest.add_comment`. A refusal from the model is a 400 with its message.
     Reading a request does not mark it seen, as opening it in the inbox does.
     """
@@ -54,8 +54,12 @@ class FeedbackRequestViewSet(viewsets.ReadOnlyModelViewSet):
     http_method_names: ClassVar = ["get", "patch", "post", "head", "options"]
 
     def get_queryset(self) -> FeedbackRequestQuerySet:
-        """Newest first, with sender and thread loaded; ``?status=open`` or ``?status=<status>`` narrows it."""
-        queryset = FeedbackRequest.objects.select_related("user__member").with_thread().order_by("-created_at")
+        """Newest first, with sender, assignee and thread loaded; ``?status=open`` or ``?status=<status>`` narrows it."""
+        queryset = (
+            FeedbackRequest.objects.select_related("user__member", "assignee__member")
+            .with_thread()
+            .order_by("-created_at")
+        )
         wanted = self.request.query_params.get("status")
         if not wanted or self.action != "list":
             return queryset
@@ -72,18 +76,24 @@ class FeedbackRequestViewSet(viewsets.ReadOnlyModelViewSet):
         return cast(dict, FeedbackRequestSerializer(reloaded, context=self.get_serializer_context()).data)
 
     def partial_update(self, request: Request, pk: str | None = None) -> Response:
-        """Save any of ``status``, ``comment`` and ``github_issue_url``, as the inbox's Save does."""
+        """Save any of ``status``, ``comment``, ``github_issue_url`` and ``assignee``, as the request page does.
+
+        ``assignee`` (a user id, or null to unassign) goes through :meth:`FeedbackRequest.assign`,
+        so it emails exactly as the page's Assign does.
+        """
         feedback_request = self.get_object()
         data = _cleaned(FeedbackApiUpdateForm(request.data, feedback_request=feedback_request))
+        actor = cast("User", request.user)
         try:
             feedback_request.apply_admin_update(
                 status=data["status"],
                 comment=data["comment"],
                 github_issue_url=data["github_issue_url"],
-                actor=cast("User", request.user),
+                actor=actor,
             )
         except FeedbackRequestError as refusal:
             raise ValidationError({"detail": str(refusal)}) from refusal
+        feedback_request.assign(assignee=data["assignee"], actor=actor)
         return Response(self._fresh(feedback_request))
 
     @action(detail=True, methods=["post"])

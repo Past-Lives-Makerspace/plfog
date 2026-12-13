@@ -20,11 +20,12 @@ Site configuration, auth plumbing, notifications and push, scheduled jobs and th
 ## Feedback requests
 
 - The sender is a `User`, not a `Member`. Comments are a shared thread; `is_from_staff` is derived.
-- `add_comment` always tells the other side (`feedback.comment_added` to the sender, `feedback.member_replied` to Webmasters minus the author).
+- `add_comment` always tells the other side (`feedback.comment_added` to the sender, `feedback.member_replied` to Webmasters and the assignee, minus the author).
+- `assign(assignee, actor)` is the one assignment rule (#1678), for the request page and the API: the same person again is a no-op, yourself saves silently, anyone else gets `feedback.request_assigned`. The assignee may open that request's page and comment (`hub.feedback_views._admin_or_assignee`); the inbox and every admin action stay admin only.
 - `apply_admin_update` / `mark_live` emit `feedback.request_updated` once per move to a notifying status (Received never notifies). A move to Not planned or Not a bug needs a comment. General feedback is only Received or Closed; Backlog is for bug reports and feature requests.
 - `CLOSED_STATUSES` and `is_closed` are the one closing rule. `FeedbackRequestQuerySet.open()` includes a closed request with an unseen member reply.
 - `announce_live` (job `announce_live_requests`) tells senders of requests a shipped fragment lists in `requests`, once `/health/` reports that version; `live_notified_at` stops repeats.
-- API `/api/v1/feedback/` (`core/api_views.py`, fog admins): `PATCH` through `apply_admin_update`, `POST <pk>/comment/` through `add_comment`. Reading does not mark seen.
+- API `/api/v1/feedback/` (`core/api_views.py`, fog admins): `PATCH` through `apply_admin_update` and `assign` (`assignee`: a user id, or null), `POST <pk>/comment/` through `add_comment`. Reading does not mark seen.
 
 ## Shared thread (`core/threads.py`)
 

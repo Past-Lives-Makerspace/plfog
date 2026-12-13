@@ -82,6 +82,7 @@ _BRAND_NEW_KEYS = {
     "feedback.request_live",
     "feedback.comment_added",
     "feedback.member_replied",
+    "feedback.request_assigned",
     "orientation.message_to_member",
     "orientation.message_to_orientors",
     "orientation.confirmed_to_lead",

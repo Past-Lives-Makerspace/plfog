@@ -53,6 +53,7 @@ at 768px and below (the members table stacking).
       <tr>
         {% sort_header "Subject" "subject" sort sort_dir base_params %}
         <th scope="col">From</th>
+        <th scope="col">Assigned To</th>
         {% sort_header "Category" "category" sort sort_dir base_params %}
         {% sort_header "Status" "status" sort sort_dir base_params %}
         {% sort_header "Sent" "created_at" sort sort_dir base_params %}
@@ -63,6 +64,7 @@ at 768px and below (the members table stacking).
       <tr data-feedback-row="{{ item.pk }}">
         <td data-label="Subject" class="pl-feedback-inbox__subject"><a href="{% url 'hub_admin_feedback_request' item.pk %}{% if inbox_query %}?{{ inbox_query }}{% endif %}"><span class="pl-feedback-number" data-feedback-number>#{{ item.pk }}</span> {{ item.subject }}</a>{% if item.has_member_reply %} <span class="hub-pill hub-pill--primary pl-feedback-inbox__replied" data-feedback-replied>Member replied</span>{% endif %}</td>
         <td data-label="From">{{ item.sender_label }}</td>
+        <td data-label="Assigned To" data-feedback-assignee>{% if item.assignee_id %}{{ item.assignee_label }}{% else %}<span class="hub-text-muted">&mdash;</span>{% endif %}</td>
         <td data-label="Category">{{ item.get_category_display }}</td>
         <td data-label="Status"><span class="hub-pill hub-pill--{{ item.status_tone }}" data-feedback-status="{{ item.status }}">{{ item.status_label }}</span></td>
         <td data-label="Sent">{{ item.created_at|date:"M j, Y" }}</td>

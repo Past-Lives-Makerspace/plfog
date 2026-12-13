@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from typing import Any, cast
 
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.contrib.sites.models import Site
 from django import forms
 from django.db import models
@@ -91,12 +92,19 @@ class FeedbackApiUpdateForm(forms.Form):
     status = forms.ChoiceField(choices=[])
     comment = forms.CharField(required=False, strip=False)
     github_issue_url = forms.URLField(required=False, assume_scheme="https")
+    # A user id, or null to unassign (#1678); left out, the saved assignee stays.
+    assignee = forms.ModelChoiceField(
+        queryset=get_user_model().objects.filter(is_active=True),
+        required=False,
+        error_messages={"invalid_choice": "No active account has that id."},
+    )
 
     def __init__(self, data: Mapping[str, Any], *, feedback_request: FeedbackRequest) -> None:
         saved = {
             "status": feedback_request.status,
             "comment": "",
             "github_issue_url": feedback_request.github_issue_url,
+            "assignee": feedback_request.assignee_id,
         }
         super().__init__({key: data.get(key, default) for key, default in saved.items()})
         cast(forms.ChoiceField, self.fields["status"]).choices = FeedbackRequest.Status.choices

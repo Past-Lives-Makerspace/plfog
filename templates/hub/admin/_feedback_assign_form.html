@@ -1,0 +1,23 @@
+{% comment %}
+The Assign modal body on a feedback request's page (#1678): Person (a search box over every active
+account, inquiryMemberPicker, as hub/cubbies/_assign_form.html), a note that they are emailed, then
+Cancel and Assign and Email. A name that matches nobody renders the page again with this modal open
+and the error on the field. Expects feedback_request, inbox_query and assign_form (FeedbackAssignForm).
+{% endcomment %}
+{% with form=assign_form %}
+<form method="post" action="{% url 'hub_admin_feedback_assign' feedback_request.pk %}{% if inbox_query %}?{{ inbox_query }}{% endif %}" class="pl-feedback-assign hub-form-group" novalidate data-feedback-assign-form data-pl-busy-submit>
+  {% csrf_token %}
+  <div class="pl-member-picker" x-data="inquiryMemberPicker" @input="filter()" @keydown="onKey($event)" data-member-picker>
+    {% include "components/form_field.html" with field=form.assignee field_hint="Anyone with an account. Type to narrow the list, then pick a name." %}
+    <ul id="{{ form.MEMBER_LIST_ID }}" class="pl-member-picker__list" role="listbox" aria-label="People" @click="pick($event)" data-member-picker-list>
+      {% for label, note in form.member_options %}<li id="{{ form.MEMBER_LIST_ID }}-{{ forloop.counter }}" class="pl-member-picker__option" role="option" aria-selected="false" data-member-option="{{ label }}">{{ label }}<small>{{ note }}</small></li>{% endfor %}
+    </ul>
+    <p class="pl-member-picker__none" data-member-picker-none hidden>Nobody matches.</p>
+  </div>
+  <p class="pl-form-note">They get an email with the request and a link to this page, where they can answer it.</p>
+  <div class="pl-modal__actions">
+    <button type="button" class="pl-btn pl-btn--secondary" @click="$dispatch('close-modal', 'feedback-assign')">Cancel</button>
+    <button type="submit" class="pl-btn pl-btn--primary" data-pl-busy data-feedback-assign-submit>Assign and Email</button>
+  </div>
+</form>
+{% endwith %}

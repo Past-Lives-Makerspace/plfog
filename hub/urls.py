@@ -1210,6 +1210,16 @@ urlpatterns = [
         name="hub_admin_feedback_comment",
     ),
     path(
+        "manage/feedback/<int:pk>/assign/",
+        feedback_views.hub_admin_feedback_assign,
+        name="hub_admin_feedback_assign",
+    ),
+    path(
+        "manage/feedback/<int:pk>/unassign/",
+        feedback_views.hub_admin_feedback_unassign,
+        name="hub_admin_feedback_unassign",
+    ),
+    path(
         "manage/feedback/<int:pk>/mark-live/",
         feedback_views.hub_admin_feedback_mark_live,
         name="hub_admin_feedback_mark_live",

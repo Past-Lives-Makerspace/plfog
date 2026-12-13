@@ -13,9 +13,14 @@ the sender (hub_admin_feedback_comment), then the one form for status, an option
 the GitHub link. The Resolve It card holds Mark live and the Not a Bug and Close modals
 (hub/admin/_feedback_resolve_form.html), each posting to its own view. inbox_query is the inbox's query string, kept on
 every link and post so Back to inbox keeps the filters.
+
+The Assigned To card (#1678) shows who has the request; an admin's Assign (Change once someone has
+it) opens the picker modal (hub/admin/_feedback_assign_form.html) and Unassign posts on its own.
+is_admin is the actual admin role. A request's assignee who is not an admin gets From, Assigned To
+(no buttons) and the Conversation only.
 {% endcomment %}
 <div class="pl-feedback-admin">
-<p class="pl-feedback-admin__back"><a href="{% url 'hub_admin_feedback_inbox' %}{% if inbox_query %}?{{ inbox_query }}{% endif %}" class="hub-btn hub-btn--sm hub-btn--ghost">&larr; Back to inbox</a></p>
+{% if is_admin %}<p class="pl-feedback-admin__back"><a href="{% url 'hub_admin_feedback_inbox' %}{% if inbox_query %}?{{ inbox_query }}{% endif %}" class="hub-btn hub-btn--sm hub-btn--ghost">&larr; Back to inbox</a></p>{% endif %}
 <h1 class="hub-page-title"><span class="pl-feedback-number" data-feedback-number>#{{ feedback_request.pk }}</span> {{ feedback_request.subject }}</h1>
 <p class="pl-feedback-admin__meta">
   <span class="hub-pill hub-pill--{{ feedback_request.status_tone }}" data-feedback-status="{{ feedback_request.status }}">{{ feedback_request.status_label }}</span>
@@ -26,11 +31,35 @@ every link and post so Back to inbox keeps the filters.
 <div class="hub-card pl-feedback-admin__card" data-feedback-sender>
   <h2 class="hub-detail-label">From</h2>
   <p class="pl-feedback-admin__sender">
-    {% if sender_member %}<a href="{% url 'hub_admin_member_edit' sender_member.pk %}">{{ feedback_request.sender_label }}</a>{% else %}{{ feedback_request.sender_label }}{% endif %}
+    {% if sender_member and is_admin %}<a href="{% url 'hub_admin_member_edit' sender_member.pk %}">{{ feedback_request.sender_label }}</a>{% else %}{{ feedback_request.sender_label }}{% endif %}
     <span class="hub-text-muted">{{ feedback_request.user.email }}</span>
     {% if not sender_member %}<span class="hub-pill hub-pill--neutral">No membership</span>{% endif %}
   </p>
 </div>
+
+<div class="hub-card pl-feedback-admin__card" data-feedback-assignee>
+  <h2 class="hub-detail-label">Assigned To</h2>
+  {% if feedback_request.assignee %}
+  <p class="pl-feedback-admin__sender" data-feedback-assignee-name>{{ feedback_request.assignee_label }} <span class="hub-text-muted">{{ feedback_request.assignee.email }}</span></p>
+  {% else %}
+  <p class="pl-feedback-admin__sender hub-text-muted" data-feedback-assignee-none>Nobody yet</p>
+  {% endif %}
+  {% if is_admin %}
+  <div class="pl-feedback-admin__actions">
+    <button type="button" class="pl-btn pl-btn--primary" data-feedback-assign @click="$dispatch('open-modal', 'feedback-assign')">{% if feedback_request.assignee %}Change{% else %}Assign{% endif %}</button>
+    {% if feedback_request.assignee %}
+    <form method="post" action="{% url 'hub_admin_feedback_unassign' feedback_request.pk %}{% if inbox_query %}?{{ inbox_query }}{% endif %}" data-feedback-unassign data-pl-busy-submit>
+      {% csrf_token %}
+      <button type="submit" class="pl-btn pl-btn--secondary" data-pl-busy>Unassign</button>
+    </form>
+    {% endif %}
+  </div>
+  {% endif %}
+</div>
+{% if is_admin %}
+{% include "components/modal.html" with modal_id="feedback-assign" modal_title="Assign This Request" modal_size="md" modal_body_include="hub/admin/_feedback_assign_form.html" %}
+{% if open_assign_modal %}<div x-data x-init="$nextTick(() => $dispatch('open-modal', 'feedback-assign'))"></div>{% endif %}
+{% endif %}
 
 <div class="hub-card pl-feedback-admin__card" data-feedback-conversation>
   <h2 class="hub-detail-label">Conversation</h2>
@@ -45,6 +74,7 @@ every link and post so Back to inbox keeps the filters.
   {% endwith %}
 </div>
 
+{% if is_admin %}
 {% if feedback_request.status != "closed" or not feedback_request.stays_received and feedback_request.status != "live" %}
 <div class="hub-card pl-feedback-admin__card" data-feedback-resolve>
   <h2 class="hub-detail-label">Resolve It</h2>
@@ -87,6 +117,7 @@ every link and post so Back to inbox keeps the filters.
     <button type="submit" class="hub-btn hub-btn--primary pl-feedback-admin__save" data-pl-busy>Save</button>
   </form>
 </div>
+{% endif %}
 </div>
 {% include "components/thread_script.html" %}
 {% include "components/busy_submit.html" %}
