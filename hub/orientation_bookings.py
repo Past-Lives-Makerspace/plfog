@@ -85,6 +85,12 @@ class BookingRow:
     can_reply: bool = False
     can_mark: bool = False
     can_undo: bool = False
+    #: Mark No-Show and Undo No-Show (#1680), in the Oriented group.
+    can_mark_no_show: bool = False
+    can_undo_no_show: bool = False
+    #: Whose fee Mark No-Show would charge and how much, e.g. "Your guild's $25.00", or "" when none
+    #: applies: the subject of its confirm's fee sentence.
+    no_show_fee: str = ""
     can_refund: bool = False
     can_retry_refund: bool = False
     can_waive_fee: bool = False
@@ -108,7 +114,7 @@ class BookingRow:
     @property
     def has_oriented_item(self) -> bool:
         """Whether the staff menu's Oriented group has an item (so it gets a divider)."""
-        return self.can_mark or self.can_undo
+        return self.can_mark or self.can_undo or self.can_mark_no_show or self.can_undo_no_show
 
     @property
     def has_money_item(self) -> bool:
@@ -271,6 +277,12 @@ def build_row(
         row.can_reply = status == OrientationBooking.Status.REQUESTED
         row.can_mark = status == OrientationBooking.Status.CONFIRMED and not booking.is_completed
         row.can_undo = booking.is_completed
+        row.can_mark_no_show = booking.can_mark_no_show
+        row.can_undo_no_show = status == OrientationBooking.Status.NO_SHOW
+        if row.can_mark_no_show:
+            policy = policy_for_type(booking.orientation_type, site=site)
+            owner = "The equipment's" if booking.orientation_type.is_equipment_owned else "Your guild's"
+            row.no_show_fee = f"{owner} {policy.fee_display}" if policy.applies else ""
         if refund_authority and booking.amount_paid_cents:
             refund_state = booking.refund_state
             row.can_retry_refund = refund_state == "failed"

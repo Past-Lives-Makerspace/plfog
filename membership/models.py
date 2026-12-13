@@ -17380,6 +17380,8 @@ class OrientationBooking(models.Model):
         CONFIRMED = "confirmed", "Confirmed"
         DECLINED = "declined", "Declined"
         CANCELLED = "cancelled", "Cancelled"
+        #: The member never came (#1680): an orientor marked it, so it never orients them.
+        NO_SHOW = "no_show", "No-show"
 
     #: The statuses that keep a booking alive for its member: a Cancel or Resume payment control.
     LIVE_STATUSES: ClassVar[tuple[str, ...]] = (Status.REQUESTED, Status.CONFIRMED, Status.PENDING_PAYMENT)
@@ -17759,6 +17761,70 @@ class OrientationBooking(models.Model):
         """Undo a completion (a lead correcting an auto-completed no-show)."""
         self.is_completed = False
         self.save(update_fields=["is_completed"])
+
+    # --- A member who never came (#1680) -------------------------------------------------
+
+    @property
+    def can_mark_no_show(self) -> bool:
+        """Whether an orientor may mark this booking a no-show: what shows Mark No-Show.
+
+        A confirmed booking whose start has passed, completed by the sweep or not. Never a bill
+        (#1111), which records an orientation that happened, and never a request still holding
+        an uncharged card (#1128). :meth:`mark_no_show` is the guard behind it.
+        """
+        return (
+            self.status == self.Status.CONFIRMED
+            and self.slot.starts_at <= timezone.now()
+            and self.billed_at is None
+            and not self.hold_is_open
+        )
+
+    def mark_no_show(self) -> None:
+        """Put the booking in ``NO_SHOW`` and clear ``is_completed``, so it never orients the member.
+
+        The caller holds the row lock and charges the fee (:func:`membership.orientations.mark_no_show`).
+
+        Raises:
+            OrientationError: Unless :attr:`can_mark_no_show`, so a second mark (two staff, a
+                resubmitted form) refuses rather than charging again.
+        """
+        if self.status == self.Status.NO_SHOW:
+            raise OrientationError("This orientation is already marked as a no-show.")
+        if not self.can_mark_no_show:
+            raise OrientationError("Only a confirmed orientation that has started can be marked as a no-show.")
+        self.status = self.Status.NO_SHOW
+        self.is_completed = False
+        self.save(update_fields=["status", "is_completed"])
+
+    def undo_no_show(self) -> None:
+        """Put a no-show back to confirmed and not completed.
+
+        The caller holds the row lock and settles the fee (:func:`membership.orientations.undo_no_show`).
+
+        Raises:
+            OrientationError: When the booking is not a no-show, or when the member has booked this
+                orientation again since: two live bookings of one type would break
+                ``uq_orientationbooking_active_per_type``.
+        """
+        if self.status != self.Status.NO_SHOW:
+            raise OrientationError("This orientation isn't marked as a no-show.")
+        if (
+            type(self)
+            .objects.filter(
+                orientation_type_id=self.orientation_type_id,
+                member_id=self.member_id,
+                status__in=self.LIVE_STATUSES,
+            )
+            .exclude(pk=self.pk)
+            .exists()
+        ):
+            raise OrientationError(
+                "They've booked this orientation again since, so the no-show can't be undone. "
+                "Cancel the new booking first."
+            )
+        self.status = self.Status.CONFIRMED
+        self.is_completed = False
+        self.save(update_fields=["status", "is_completed"])
 
     # --- A bill sent from Record Orientation (#1111) --------------------------------------
 

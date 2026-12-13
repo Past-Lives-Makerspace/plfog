@@ -37,6 +37,12 @@ orientation_booking_modals.html; the refunds load their form into the shared ref
 {% if row.can_undo %}
 <button type="button" class="pl-row-menu__item" role="menuitem" @click="closeAndRefocus(); $dispatch('open-confirm', 'booking-undo-{{ pk }}')">Undo Oriented</button>
 {% endif %}
+{% if row.can_mark_no_show %}
+<button type="button" class="pl-row-menu__item pl-row-menu__item--danger" role="menuitem" data-booking-no-show="{{ pk }}" @click="closeAndRefocus(); $dispatch('open-confirm', 'booking-no-show-{{ pk }}')">Mark No-Show</button>
+{% endif %}
+{% if row.can_undo_no_show %}
+<button type="button" class="pl-row-menu__item" role="menuitem" data-booking-undo-no-show="{{ pk }}" @click="closeAndRefocus(); $dispatch('open-confirm', 'booking-undo-no-show-{{ pk }}')">Undo No-Show</button>
+{% endif %}
 {% endif %}
 {% if row.has_money_item %}
 <div class="pl-row-menu__divider" role="separator"></div>

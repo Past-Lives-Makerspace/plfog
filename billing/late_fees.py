@@ -153,11 +153,34 @@ def charge_if_late(
 
     Logs ``LATE_FEE_CHARGED`` once, when the row is created.
     """
-    from membership.models import EquipmentReservation
-
     policy = _charging_policy(target, now=now)
     if policy is None:
         return None
+    return _charge(target, policy)
+
+
+def charge_no_show(booking: OrientationBooking) -> LateCancellationFee | None:
+    """Create the fee for an orientation the member never came to (#1680), or return the one it has.
+
+    A no-show costs what a late cancel costs: the owner's current fee under
+    :func:`membership.late_cancel.policy_for`, through the same record, checkout, block,
+    waive and refund. ``None`` when no fee applies (the site switch off or the owner's fee 0).
+    There is no lateness test, the slot has started by definition, and a booking the guild
+    moved still charges: the member agreed to the new time. Meant to run inside the mark's
+    own ``transaction.atomic()``.
+    """
+    from membership.late_cancel import policy_for
+
+    policy = policy_for(booking)
+    if not policy.applies:
+        return None
+    return _charge(booking, policy)
+
+
+def _charge(target: OrientationBooking | EquipmentReservation, policy: LateCancelPolicy) -> LateCancellationFee:
+    """``get_or_create`` the fee on ``target``'s OneToOne at ``policy``'s amount; log ``LATE_FEE_CHARGED`` once."""
+    from membership.models import EquipmentReservation
+
     lookup: dict[str, Any] = (
         {"reservation": target} if isinstance(target, EquipmentReservation) else {"orientation_booking": target}
     )
@@ -370,7 +393,7 @@ def waive_refusal(fee: LateCancellationFee) -> str:
     return f"Only {owner.name} staff or an admin can waive this fee."
 
 
-def waive(fee: LateCancellationFee, *, actor: User, reason: str) -> None:
+def waive(fee: LateCancellationFee, *, actor: User, reason: str, notify: bool = True) -> None:
     """Forgive an UNPAID fee: WAIVED, stamped with who, why and when; the block lifts at once.
 
     Race-safe like :func:`mark_paid`: the row is re-fetched under ``select_for_update`` and
@@ -378,7 +401,8 @@ def waive(fee: LateCancellationFee, *, actor: User, reason: str) -> None:
     cleanly (a paid fee is refunded, never waived). The block lifts because
     :func:`unpaid_fee_for` reads UNPAID only. After the commit the fee's open Checkout
     Session is expired best effort, so a Stripe tab left open cannot pay a forgiven fee,
-    and the member is told once by the ``billing.late_fee_waived`` event.
+    and the member is told once by the ``billing.late_fee_waived`` event. ``notify=False`` skips
+    that email for a waive the member is not told about: Undo No-Show (#1680) sends nothing.
 
     Raises:
         ValueError: If the fee is not UNPAID, with a sentence the staff page can show.
@@ -402,7 +426,8 @@ def waive(fee: LateCancellationFee, *, actor: User, reason: str) -> None:
             payload={"amount_cents": locked.amount_cents, "item": locked.item_label, "reason": reason},
         )
     _expire_session_best_effort(locked)
-    _send_waived_email(locked)
+    if notify:
+        _send_waived_email(locked)
 
 
 def _send_waived_email(fee: LateCancellationFee) -> None:

@@ -55,6 +55,25 @@ Stripe. Context: booking_rows, bookings_next.
 {% include "components/confirm_modal.html" with confirm_id="booking-undo-"|add:pk confirm_title="Undo Oriented?" confirm_message=undo_message confirm_action_url=toggle_url confirm_field_name="completed" confirm_field_value="0" confirm_next=bookings_next confirm_button_text="Undo" %}
 {% endwith %}
 {% endif %}
+{% url 'hub_orientation_no_show' b.pk as no_show_url %}
+{% if row.can_mark_no_show %}
+{% with no_show_title="Mark "|add:name|add:" as a No-Show?" %}
+{% if row.no_show_fee %}
+{% with no_show_message="We'll email "|add:name|add:" that they missed it. "|add:row.no_show_fee|add:" late cancel fee is charged, and they can't book again until it's paid." %}
+{% include "components/confirm_modal.html" with confirm_id="booking-no-show-"|add:pk confirm_title=no_show_title confirm_message=no_show_message confirm_action_url=no_show_url confirm_field_name="no_show" confirm_field_value="1" confirm_next=bookings_next confirm_button_text="Mark No-Show" %}
+{% endwith %}
+{% else %}
+{% with no_show_message="We'll email "|add:name|add:" that they missed it." %}
+{% include "components/confirm_modal.html" with confirm_id="booking-no-show-"|add:pk confirm_title=no_show_title confirm_message=no_show_message confirm_action_url=no_show_url confirm_field_name="no_show" confirm_field_value="1" confirm_next=bookings_next confirm_button_text="Mark No-Show" %}
+{% endwith %}
+{% endif %}
+{% endwith %}
+{% endif %}
+{% if row.can_undo_no_show %}
+{% with undo_no_show_message=name|add:" goes back to confirmed and not oriented. An unpaid late fee is waived; a paid one stays and can be refunded. We don't email them." %}
+{% include "components/confirm_modal.html" with confirm_id="booking-undo-no-show-"|add:pk confirm_title="Undo No-Show?" confirm_message=undo_no_show_message confirm_action_url=no_show_url confirm_field_name="no_show" confirm_field_value="0" confirm_next=bookings_next confirm_button_text="Undo No-Show" confirm_button_style="primary" %}
+{% endwith %}
+{% endif %}
 {% endif %}
 {% if row.can_resend_bill %}
 {% url 'hub_orientation_bill_resend' b.pk as bill_resend_url %}
