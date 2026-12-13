@@ -202,7 +202,10 @@ class SurfaceMiddleware:
         path = request.path
 
         if path == "/":
-            return HttpResponseRedirect("/classes/")
+            # The query goes along: the visit source (core.visit_source) is read after this
+            # middleware, so dropping it lost the tags of every link to the front door (2026-12-13).
+            query = request.META.get("QUERY_STRING", "")
+            return HttpResponseRedirect("/classes/" + (f"?{query}" if query else ""))
 
         # Allauth runs on both surfaces — session cookies scope to .pastlives.space
         # (see SESSION_COOKIE_DOMAIN in settings) so a login on book is recognised
