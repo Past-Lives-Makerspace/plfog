@@ -21,15 +21,13 @@ from django.utils import timezone
 from billing import payouts, stripe_fees
 from billing.forms import ReconciliationSettingsForm
 from billing.models import BillingSettings, Payout, PayoutAccount, ReconciliationSnapshot, StripeFeeRecord
-from billing.notifications import _payout_item, alert_piece_fee_waiting
+from billing.notifications import _payout_item
 from billing.payments_panel import PanelWindow
 from billing.payouts import LineState
 from billing.reconciliation import TransactionLine
-from core.events.registry import AUTOMATION_FAILED
-from core.models import Notification
-from membership.models import AdminCapability, Member
+from membership.models import Member
 from sell.models import Sale
-from tests.membership.factories import MemberFactory, UserFactory
+from tests.membership.factories import MemberFactory
 from tests.sell.factories import PieceFactory
 
 pytestmark = pytest.mark.django_db
@@ -132,12 +130,6 @@ class _Stripe:
     def __exit__(self, *exc: object) -> None:
         for p in self._patches:
             p.stop()
-
-
-def _webmaster() -> User:
-    user = UserFactory(username="piece-webmaster", email="piece-webmaster@example.com")
-    user.member.admin_capabilities.create(capability=AdminCapability.Capability.WEBMASTER)  # type: ignore[attr-defined]
-    return user  # type: ignore[no-any-return]
 
 
 def describe_the_piece_split_setting():
@@ -356,20 +348,6 @@ def describe_snapshots_and_reconciliation():
         sale = _sale([(artist, 100)])
         states = payouts.line_payouts([_line(sale)], payouts.producer_accounts([artist.pk]), _now())
         assert states[("piece", sale.pk, artist.pk)].state == LineState.SENDING  # due, and Stripe sends it
-
-
-def describe_the_retired_fee_wait_alert():
-    def it_stamps_no_sale_however_long_its_fee_goes_unread():
-        sale = _sale([(_artist("Kestrel Wainwright"), 100)], sold_at=_now() - timedelta(days=8))
-        payouts.run_payouts(_now())
-        sale.refresh_from_db()
-        assert sale.fee_wait_alerted_at is None
-
-    def it_does_nothing_for_an_alert_the_previous_release_queued():
-        webmaster = _webmaster()
-        sale = _sale([(_artist("Kittiwake Romney"), 100)], sold_at=_now() - timedelta(days=8))
-        alert_piece_fee_waiting.call(sale.pk)
-        assert not Notification.objects.filter(user=webmaster, trigger=AUTOMATION_FAILED).exists()
 
 
 def describe_stripe_fees():

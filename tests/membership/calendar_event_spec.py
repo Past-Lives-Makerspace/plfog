@@ -38,12 +38,6 @@ def describe_SiteConfiguration_calendar_fields():
         config = SiteConfiguration.load()
         assert config.classes_calendar_color == "#7C5CBF"
 
-    def it_general_calendar_url_defaults_to_blank():
-        from core.models import SiteConfiguration
-
-        config = SiteConfiguration.load()
-        assert config.general_calendar_url == ""
-
     def it_general_calendar_last_fetched_at_defaults_to_null():
         from core.models import SiteConfiguration
 

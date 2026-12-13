@@ -486,11 +486,6 @@ class SaleSplit:
     past_lives_cents: int
     artists: list[tuple[SaleArtist, int]]
 
-    @property
-    def artists_cents(self) -> int:
-        """The artists' portion of the net, before it is split between them."""
-        return self.net_cents - self.past_lives_cents
-
 
 class SaleQuerySet(models.QuerySet["Sale"]):
     def with_fee(self) -> SaleQuerySet:
@@ -543,14 +538,6 @@ class Sale(models.Model):
         help_text=(
             "The whole percent of the sale's net (the price less the card fee) Past Lives keeps, copied from Billing "
             "Settings when it sold. The artists split the rest."
-        ),
-    )
-    fee_wait_alerted_at = models.DateTimeField(
-        null=True,
-        blank=True,
-        help_text=(
-            "Unused since #1586, when shares stopped waiting on Stripe's fee; kept one release for the deploy, "
-            "then dropped."
         ),
     )
     buyer_name = models.CharField(

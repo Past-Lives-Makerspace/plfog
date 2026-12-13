@@ -49,6 +49,16 @@ One conversation model for feedback requests, orientation bookings and equipment
 - **`core/deferred.py`**: `defer(task, name=...)` runs on a thread after commit. Existing callers only; never add one. Each needs a database stamp and a cron backstop. Root `conftest.py` swaps in `run_inline`.
 - **`core/healthchecks.py`**: `report_to_healthchecks()` wraps each Render cron command and pings `HEALTHCHECKS_PING_URL` (secret, blank pings nothing); `run.fail(...)` marks a caught failure. A failed ping never changes the run.
 
+## Owed column drops
+
+These fields left their models in state only (`SeparateDatabaseAndState`), because the release still serving during a deploy selects them (STANDARDS 10). Their columns stay until that release is gone; #1660 drops them:
+
+- `membership_member`: the 19 `teaching_*` columns (membership `0319`)
+- `core_siteconfiguration.general_calendar_url`, `core_userprofile.tour_status_checked_at` (core `0165`)
+- `sell_sale.fee_wait_alerted_at` (sell `0006`)
+
+Drop them the way classes `0127`, core `0165` and membership `0319` drop theirs: a `RunPython` that drops each column only where it exists, with a reverse that adds it back (SQLite has no `DROP COLUMN IF EXISTS`, and a test database may have lost it already). Until then, add a new field to one of these tables with plain `ADD COLUMN` SQL, as membership `0317` did, or a SQLite table rebuild drops the leftover columns.
+
 ## Usage log
 
 `core.middleware.PageViewMiddleware` (last in `MIDDLEWARE`) writes one `PageView` per signed in full page 200 HTML GET (never htmx partials, static, `api/`, `/health/`, the kiosk or anonymous). It stores the view name only, never the path, ids or query string. A write failure is logged and swallowed. `rollup_page_views` folds finished weeks into `PageViewWeek`, then prunes raw rows after 90 days. Read by `hub/usage_views.py`, counts only.

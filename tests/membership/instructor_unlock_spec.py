@@ -69,13 +69,6 @@ def describe_grant_teaching():
         assert member.instructor_oriented_at == original
         assert SiteActivity.objects.filter(kind=SiteActivity.Kind.TEACHING_GRANTED).count() == 0
 
-    def it_writes_none_of_the_retired_application_columns():
-        # The application's columns stay one release, read and written by nothing (#1295).
-        member = _linked_member("grant-retired-columns")
-        member.grant_teaching(granted_by=None)
-        member.refresh_from_db()
-        assert (member.teaching_decided_at, member.teaching_decline_reason) == (None, "")
-
 
 def describe_revoke_teaching():
     def it_clears_the_timestamp_and_leaves_the_permission_row_to_revoke_instructor():
@@ -93,14 +86,6 @@ def describe_revoke_teaching():
         member = MemberFactory()
         member.revoke_teaching(revoked_by=admin)
         assert SiteActivity.objects.filter(kind=SiteActivity.Kind.TEACHING_REVOKED).count() == 0
-
-    def it_leaves_the_retired_application_columns_as_they_were():
-        admin = _linked_member("revoke-applicant")
-        stamp = timezone.now()
-        member = MemberFactory(instructor_oriented_at=stamp, teaching_applied_at=stamp)
-        member.revoke_teaching(revoked_by=admin)
-        member.refresh_from_db()
-        assert member.teaching_applied_at == stamp
 
     def it_leaves_the_members_existing_classes_untouched():
         admin = _linked_member("revoke-admin3")

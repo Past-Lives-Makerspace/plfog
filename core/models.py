@@ -609,12 +609,6 @@ class SiteConfiguration(models.Model):
             "for a release that people genuinely need to re-read."
         ),
     )
-    general_calendar_url = models.URLField(
-        blank=True,
-        default="",
-        verbose_name="General Calendar iCal URL",
-        help_text="Public iCal URL for the general makerspace calendar. Paste the 'Secret address in iCal format' from Google Calendar settings.",
-    )
     general_calendar_color = models.CharField(
         max_length=7,
         blank=True,
@@ -2061,11 +2055,6 @@ class UserProfile(models.Model):
         null=True,
         blank=True,
         help_text="When this person took a facility tour: stamped when a guide marks their tour attended (#949).",
-    )
-    tour_status_checked_at = models.DateTimeField(
-        null=True,
-        blank=True,
-        help_text="Unused since the old tour booking service was retired (#950); kept until a later release drops it.",
     )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
