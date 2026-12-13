@@ -608,6 +608,41 @@ p:last-child {
     color: var(--color-accent-hover);
 }
 
+/* Log in with password (#1659): a native disclosure under the login code form. */
+.auth-password {
+    margin-top: var(--spacing-md);
+    border-top: 1px solid var(--border-light);
+    padding-top: var(--spacing-md);
+}
+
+.auth-password__summary {
+    text-align: center;
+    font-size: 0.9rem;
+    color: var(--color-accent);
+    cursor: pointer;
+}
+
+.auth-password__summary:hover {
+    color: var(--color-accent-hover);
+}
+
+.auth-password form {
+    margin-top: var(--spacing-md);
+}
+
+.auth-password form input + label {
+    margin-top: var(--spacing-md);
+}
+
+.auth-password__error {
+    color: var(--color-error);
+    background-color: var(--color-error-bg);
+    border-radius: var(--radius-sm);
+    padding: var(--spacing-sm) var(--spacing-md);
+    font-size: 0.85rem;
+    margin: 0 0 var(--spacing-md);
+}
+
 /* Form error messages */
 .errorlist {
     list-style: none;

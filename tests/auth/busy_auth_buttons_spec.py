@@ -55,12 +55,17 @@ def _post_forms(html: str) -> list[dict]:
     return parser.forms
 
 
+#: The login page's Log in with password form (#1659) signs in rather than sending a code.
+PASSWORD_FORM_ACTION = "/accounts/login/"
+
+
 def _assert_busy_forms(html: str, label: str) -> None:
     forms = _post_forms(html)
     assert forms, "expected at least one POST form"
     for form in forms:
         assert "data-pl-busy-submit" in form["attrs"], form["attrs"]
-        assert form["attrs"].get("data-pl-busy-label") == label
+        expected = "Signing in..." if form["attrs"].get("action") == PASSWORD_FORM_ACTION else label
+        assert form["attrs"].get("data-pl-busy-label") == expected
         assert form["submits"], f"no submit button in {form['attrs']}"
         for button in form["submits"]:
             assert "data-pl-busy" in button, button
