@@ -76,6 +76,38 @@ def describe_remember():
         remember(request)
         assert SESSION_KEY not in request.session
 
+    def it_counts_an_untagged_landing_on_someones_booking_page_as_a_shared_link():
+        # 2026-12-13: a second Block Printing buyer's first page was the first buyer's own
+        # /classes/my/<token>/ page, sent over by text, and the sign-up recorded nothing.
+        request = _request("/classes/my/token-sent-by-text/")
+        remember(request)
+        assert request.session[SESSION_KEY] == {
+            "source": "booking-link",
+            "medium": "shared",
+            "campaign": "",
+            "site": "",
+        }
+
+    def it_keeps_an_earlier_source_when_the_booker_opens_their_own_booking_page():
+        request = _request(referrer="https://www.google.com/")
+        remember(request)
+        request.path = "/classes/my/abc/"
+        request.META.pop("HTTP_REFERER")
+        remember(request)
+        assert request.session[SESSION_KEY]["site"] == "google.com"
+
+    def it_prefers_a_real_sender_over_the_shared_link_guess():
+        request = _request("/classes/my/abc/", referrer="https://www.facebook.com/")
+        remember(request)
+        assert request.session[SESSION_KEY]["site"] == "facebook.com"
+        assert request.session[SESSION_KEY]["source"] == ""
+
+    def it_does_not_treat_the_booking_list_or_a_class_page_as_a_shared_link():
+        for path in ("/classes/my/", "/classes/mystery-box/", "/classes/x/my/abc/"):
+            request = _request(path)
+            remember(request)
+            assert SESSION_KEY not in request.session, path
+
     def it_cuts_an_overlong_label_to_fit_its_field():
         request = _request("/classes/x/?utm_source=" + "a" * 300)
         remember(request)
@@ -95,6 +127,9 @@ def describe_the_middleware():
         assert (
             _run(_request("/?utm_source=website&utm_medium=classes-page")).session[SESSION_KEY]["source"] == "website"
         )
+
+    def it_remembers_a_shared_booking_link_on_page_load():
+        assert _run(_request("/classes/my/abc123/")).session[SESSION_KEY]["source"] == "booking-link"
 
     def it_leaves_other_pages_and_form_posts_alone():
         assert SESSION_KEY not in _run(_request("/members/?utm_source=instagram")).session

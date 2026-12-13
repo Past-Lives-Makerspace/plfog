@@ -5,5 +5,6 @@ title = "Sign-ups from our website and from Eventbrite now say where they came f
 changes = [
   "A sign-up that arrived through an untagged link on pastlives.space now says so on its Came from line, instead of 'not known'.",
   "A tagged link to classes.pastlives.space itself keeps its tags, even though that address forwards to the class list.",
+  "A sign-up from someone who opened another booker's own booking page (a shared link) now says 'booking-link / shared'.",
   "An Eventbrite sign-up names where on Eventbrite the buyer found the class, using Eventbrite's own code.",
 ]

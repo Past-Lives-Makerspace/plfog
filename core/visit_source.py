@@ -13,10 +13,14 @@ What is kept, in order of preference:
 The portal's own hosts and Stripe's checkout are never a source: both are steps inside one sign-up.
 The public website (pastlives.space, www included) IS a source: an untagged link there sends people
 to the class pages, and counting it as ours left sign-ups with no source at all (2026-12-13).
+
+A visit with neither, whose first page is someone's own booking page, is a shared link
+(``booking-link`` / ``shared``): a Block Printing buyer texted theirs to a friend, who booked too.
 """
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from typing import Any
 from urllib.parse import urlsplit
@@ -33,6 +37,8 @@ PORTAL_PARENT = "pastlives.space"
 #: ``/classes/`` and the redirect drops the query, so its tags are read before it.
 WAYS_IN = ("/classes/",)
 FRONT_DOOR = "/"
+#: A booker's own page (``/classes/my/<token>/``). Landing here first means the link was passed on.
+SHARED_BOOKING = re.compile(r"^/classes/my/[^/]+/$")
 _TAG_LIMIT, _SITE_LIMIT = 100, 253
 
 
@@ -58,6 +64,10 @@ def remember(request: HttpRequest) -> None:
     site = _site(request.META.get("HTTP_REFERER", ""))
     if site and not _ours(site, request):
         request.session[SESSION_KEY] = {"source": "", "medium": "", "campaign": "", "site": site}
+    elif SHARED_BOOKING.match(request.path):
+        # Someone's own booking page, opened with no tag and no sender, by a browser that has
+        # no source yet: the booker sent the link to a friend (texts carry no referrer).
+        request.session[SESSION_KEY] = {"source": "booking-link", "medium": "shared", "campaign": "", "site": ""}
 
 
 def stamp_visit_source(request: HttpRequest, registration: Any) -> None:
