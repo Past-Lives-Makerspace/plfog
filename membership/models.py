@@ -3301,7 +3301,7 @@ class Guild(HeroCropMixin, models.Model):
             "page while only approved teachers can teach (#1677). Blank shows the default sentence."
         ),
     )
-    approved_teachers = models.ManyToManyField(
+    approved_teachers: models.ManyToManyField[Member, Any] = models.ManyToManyField(
         "Member",
         blank=True,
         related_name="approved_teacher_guilds",
