@@ -78,6 +78,15 @@ def describe_came_from():
     def it_names_a_website_that_sent_them_untagged(db):
         assert marketing.came_from(_reg(came_from_site="google.com")) == "google.com (another website)"
 
+    def it_names_an_untagged_link_on_our_own_website(db):
+        assert marketing.came_from(_reg(came_from_site="pastlives.space")) == "pastlives.space (a link with no tag)"
+
+    def it_names_where_on_eventbrite_the_buyer_found_it(db):
+        reg = _reg(
+            source=Registration.Source.EVENTBRITE, came_from_source="eventbrite", came_from_campaign="ebesessearch"
+        )
+        assert marketing.came_from(reg) == "Eventbrite listing (Eventbrite's code: ebesessearch)"
+
     def it_names_an_eventbrite_booking(db):
         reg = _reg(source=Registration.Source.EVENTBRITE)
         assert marketing.came_from(reg) == "Eventbrite listing"

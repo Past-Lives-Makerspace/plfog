@@ -53,15 +53,23 @@ def describe_remember():
         "referrer",
         [
             "https://checkout.stripe.com/c/pay/cs_1",
-            "https://pastlives.space/",
             "https://members.pastlives.space/x",
+            "https://classes.pastlives.space/classes/",
             "http://testserver/classes/",
         ],
     )
-    def it_never_counts_our_own_pages_or_stripe_as_a_source(referrer):
+    def it_never_counts_the_portal_or_stripe_as_a_source(referrer):
         request = _request(referrer=referrer)
         remember(request)
         assert SESSION_KEY not in request.session
+
+    @pytest.mark.parametrize("referrer", ["https://pastlives.space/classes", "https://www.pastlives.space/"])
+    def it_keeps_an_untagged_link_on_the_public_website_as_a_source(referrer):
+        # The Squarespace site sends people here; dropping it as "ours" left two Wheel Throwing
+        # sign-ups on 2026-12-13 with no source at all.
+        request = _request(referrer=referrer)
+        remember(request)
+        assert request.session[SESSION_KEY]["site"] == "pastlives.space"
 
     def it_remembers_nothing_without_a_tag_or_a_sender():
         request = _request()
@@ -81,6 +89,12 @@ def describe_the_middleware():
 
     def it_remembers_on_a_class_page_load():
         assert SESSION_KEY in _run(_request("/classes/x/?utm_source=instagram")).session
+
+    def it_remembers_on_the_front_door_whose_redirect_drops_the_tags():
+        # classes.pastlives.space/ 302s to /classes/ without the query, so the tags are read here.
+        assert (
+            _run(_request("/?utm_source=website&utm_medium=classes-page")).session[SESSION_KEY]["source"] == "website"
+        )
 
     def it_leaves_other_pages_and_form_posts_alone():
         assert SESSION_KEY not in _run(_request("/members/?utm_source=instagram")).session

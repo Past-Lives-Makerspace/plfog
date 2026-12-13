@@ -90,10 +90,14 @@ def came_from(registration: Registration) -> str:
     if source == "instagram" and medium in PAID_MEDIUMS:
         post = f" for {_campaign_words(campaign)}" if campaign else ""
         return f"Past Lives Makerspace Instagram ad (boosted post{post})"
+    if source == "eventbrite" and campaign:
+        return f"{CHANNEL_NAMES['eventbrite']} (Eventbrite's code: {campaign})"
     if source in CHANNEL_NAMES:
         return CHANNEL_NAMES[source]
     if source:
         return " · ".join(part for part in (source, medium, campaign) if part)
+    if registration.came_from_site == "pastlives.space":
+        return "pastlives.space (a link with no tag)"
     if registration.came_from_site:
         return f"{registration.came_from_site} (another website)"
     if registration.source == RegistrationModel.Source.EVENTBRITE:
