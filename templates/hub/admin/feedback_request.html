@@ -46,7 +46,7 @@ is_admin is the actual admin role. A request's assignee who is not an admin gets
   {% endif %}
   {% if is_admin %}
   <div class="pl-feedback-admin__actions">
-    <button type="button" class="pl-btn pl-btn--primary" data-feedback-assign @click="$dispatch('open-modal', 'feedback-assign')">{% if feedback_request.assignee %}Change{% else %}Assign{% endif %}</button>
+    <button type="button" class="pl-btn pl-btn--primary" data-feedback-assign data-guidance-target="feedback.inbox-assign" @click="$dispatch('open-modal', 'feedback-assign')">{% if feedback_request.assignee %}Change{% else %}Assign{% endif %}</button>
     {% if feedback_request.assignee %}
     <form method="post" action="{% url 'hub_admin_feedback_unassign' feedback_request.pk %}{% if inbox_query %}?{{ inbox_query }}{% endif %}" data-feedback-unassign data-pl-busy-submit>
       {% csrf_token %}

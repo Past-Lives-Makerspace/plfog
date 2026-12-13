@@ -14,7 +14,7 @@ hub.feedback_views.hub_admin_feedback_inbox. Each row links to the request's pag
 with the inbox's query string, so Back to inbox keeps the filters. Rows stack into labelled cards
 at 768px and below (the members table stacking).
 {% endcomment %}
-{% include "components/page_header.html" with title="Feedback Inbox" description="Bug reports, feature requests and feedback members sent from the Feedback page. Open one to answer it and set where it stands; the sender is told." %}
+{% include "components/page_header.html" with title="Feedback Inbox" new_key="feedback.inbox-assign" description="Bug reports, feature requests and feedback members sent from the Feedback page. Open one to answer it and set where it stands; the sender is told." %}
 
 <div class="hub-card pl-feedback-inbox">
   <form method="get" action="{% url 'hub_admin_feedback_inbox' %}" class="pl-feedback-inbox__filters" data-feedback-filters>
