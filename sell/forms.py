@@ -39,7 +39,8 @@ class CoArtistsField(forms.ModelMultipleChoiceField):
 
 
 class PieceForm(forms.ModelForm):
-    """Every field of a piece. Photos are read on New Piece only: once listed they are fixed.
+    """Every field of a piece. Photos are read on New Piece, and on Edit of a draft (#1679), where a
+    fresh set replaces the old one and none posted keeps it; once a piece is posted they are fixed.
 
     ``artist`` is the signed in member. On New Piece they become the creator; on Edit the creator
     stays whoever listed it, and is never offered as a co-artist, so no edit can remove them.
@@ -115,7 +116,9 @@ class PieceForm(forms.ModelForm):
                 # A piece listed under $1 before #1586 keeps its price, so the browser must not refuse it.
                 del self.fields["price"].widget.attrs["min"]
         self.photos: list[UploadedFile] = []
-        if not self.instance.pk and self.files:
+        #: New Piece and a draft's Edit take photos; a posted piece's are fixed, so an upload is never read.
+        self.takes_photos = not self.instance.pk or self.instance.is_draft
+        if self.takes_photos and self.files:
             self.photos = list(self.files.getlist(PHOTOS_FIELD))
         self.shares: list[int] | None = None
 
@@ -135,7 +138,7 @@ class PieceForm(forms.ModelForm):
 
     def clean(self) -> dict[str, Any]:
         super().clean()
-        if not self.instance.pk:
+        if not self.instance.pk or self.photos:
             try:
                 Piece.check_photo_files(self.photos)
             except ValidationError as exc:
@@ -225,16 +228,20 @@ class PieceForm(forms.ModelForm):
         }
 
     def save(self, commit: bool = True) -> Piece:
-        """Save the fields and the shelf price, then the artists and shares when the creator is the one saving."""
+        """Save the fields and the shelf price, then the artists and shares when the creator is the one saving,
+        then a draft's fresh photos when some were posted."""
         self.instance.set_artist_price(self.cleaned_data["price"])
         with transaction.atomic():
             piece = super().save(commit=commit)
             if self.can_change_artists:
                 piece.set_artists(list(self.cleaned_data["co_artists"]), self.shares)
+            if self.photos:
+                piece.replace_photos(self.photos)
         return piece
 
-    def list_new(self) -> Piece:
-        """List the new piece with its artists' shares and the photos that were posted, the first as the cover."""
+    def list_new(self, *, draft: bool = False) -> Piece:
+        """List the new piece with its artists' shares and the photos that were posted, the first as the cover;
+        ``draft`` saves it hidden as a draft instead (#1679)."""
         from sell.sales import shelf_price_cents
 
         data = self.cleaned_data
@@ -244,6 +251,7 @@ class PieceForm(forms.ModelForm):
             co_artists=list(data["co_artists"]),
             shares=self.shares,
             photos=self.photos,
+            draft=draft,
             title=data["title"],
             description=data["description"],
             price=shelf,

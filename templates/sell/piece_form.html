@@ -8,8 +8,10 @@
 {% block content %}
 {% comment %}
 New Piece and Edit (#1484, sell.views.new_piece / edit_piece). New Piece takes the photos through
-gallery_manager's create mode: pick several, remove any before Save, and the first one left is the cover.
-Once saved the photos are fixed, so Edit shows them read only and changes every other field. The piece's
+gallery_manager's create mode: pick several, remove any before saving, and the first one left is the cover.
+New Piece and a draft's Edit end with Save Draft and Post (#1679): the pressed button sets the hidden intent
+field (sell.views.INTENT_FIELD). A draft's Edit shows its photos and takes a fresh set that replaces them;
+once posted the photos are fixed, so Edit shows them read only and changes every other field. The piece's
 creator also sets each artist's share; other artists see the shares read only. Edit's header offers Print Label.
 Context: form (sell.forms.PieceForm), piece (None on New Piece).
 {% endcomment %}
@@ -22,8 +24,9 @@ Context: form (sell.forms.PieceForm), piece (None on New Piece).
 {% endif %}
 
 <div class="hub-card">
-    <form method="post" {% if not piece %}enctype="multipart/form-data" {% endif %}novalidate data-pl-busy-submit data-sell-form>
+    <form method="post" {% if form.takes_photos %}enctype="multipart/form-data" {% endif %}novalidate data-pl-busy-submit data-sell-form x-data>
         {% csrf_token %}
+        {% if form.takes_photos %}<input type="hidden" name="intent" value="post" x-ref="intent" data-sell-intent>{% endif %}
         <div class="pl-form-group" data-help-key="sell.photos">
             <p class="pl-form-label">Photos
                 <span class="pl-help">
@@ -37,8 +40,11 @@ Context: form (sell.forms.PieceForm), piece (None on New Piece).
                 <div class="cls-image-cell has-image"><div class="cls-image-thumb"><img src="{{ photo.image.url }}" alt=""></div></div>
                 {% endfor %}
             </div>
+            {% endif %}
+            {% if piece and not form.takes_photos %}
             <p class="hub-text-muted" data-sell-photos-locked>Photos can't be changed after a piece is listed. To use different photos, hide this piece and add a new one.</p>
             {% else %}
+            {% if piece %}<p class="hub-text-muted" data-sell-photos-replace>This is a draft, so you can still change its photos. New photos you add replace all of these. Add none to keep them.</p>{% endif %}
             {% include "components/gallery_manager.html" with instance=None %}
             {% if form.non_field_errors %}
             <ul class="pl-field-errors" data-sell-photo-errors>
@@ -108,7 +114,14 @@ Context: form (sell.forms.PieceForm), piece (None on New Piece).
         </div>
         {% endif %}
         {% include "components/form_field.html" with field=form.thank_you_line %}
+        {% if form.takes_photos %}
+        <div class="pl-btn-row pl-sell-form-actions" data-help-key="sell.save">
+            <button type="submit" class="pl-btn pl-btn--secondary" data-pl-busy @click="$refs.intent.value = 'draft'" data-sell-save-draft>Save Draft</button>
+            <button type="submit" class="pl-btn pl-btn--primary" data-pl-busy @click="$refs.intent.value = 'post'" data-sell-save data-sell-post>Post</button>
+        </div>
+        {% else %}
         <button type="submit" class="pl-btn pl-btn--primary pl-btn--spaced" data-pl-busy data-sell-save data-help-key="sell.save">Save</button>
+        {% endif %}
     </form>
 </div>
 {% include "components/busy_submit.html" %}

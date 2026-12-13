@@ -13,7 +13,7 @@ Members sell pieces they made from a shelf at Past Lives; a Shopper scans a piec
 
 | Model | Notes |
 |---|---|
-| `Piece` | `uuid` (permanent public id), `price` (shelf price, at least $1 by validator and `CheckConstraint`), `quantity`, `is_hidden`. `status` is computed: Hidden, else Sold at quantity 0, else Listed. |
+| `Piece` | `uuid` (permanent public id), `price` (shelf price, at least $1 by validator and `CheckConstraint`), `quantity`, `is_hidden`, `is_draft` (#1679: saved with Save Draft and never posted; always hidden too, so every not hidden filter keeps it off sale). `status` is computed: Draft, else Hidden, else Sold at quantity 0, else Listed. `relist()` clears both flags, so it also posts a draft. |
 | `PieceArtist` | One row per artist per piece, the creator first; `share_percent` 1 to 100 of the artists' portion; a piece's rows total 100 (`Piece.check_shares`, run from the form and `Piece.clean`). `save` calls `Member.ensure_artist_slug`. |
 | `PiecePhoto` | `sort_order` 0 is the cover; HEIC and large photos normalized on save. |
 | `Sale` | Exists only for money taken. piece PROTECT, `price` as charged, `stripe_payment_intent_id` unique, frozen `past_lives_percent`. |
@@ -24,8 +24,9 @@ Members sell pieces they made from a shelf at Past Lives; a Shopper scans a piec
 
 ## Members' pages (`sell/urls.py`, `/sell/`)
 
-`sell:pieces`, `sell:new`, `sell:edit`, `sell:hide`, `sell:relist`, `sell:delete`, `sell:shop` (`ShopForm`), `sell:label`, `sell:qr`.
+`sell:pieces`, `sell:new`, `sell:edit`, `sell:hide`, `sell:relist`, `sell:post`, `sell:delete`, `sell:shop` (`ShopForm`), `sell:label`, `sell:qr`.
 
+- **Drafts** (#1679): New Piece and a draft's Edit end with Save Draft and Post; the pressed button sets a hidden `intent` field (`views.INTENT_FIELD`), never the button's own name, which the busy submit script drops by disabling it. A draft's Edit takes a fresh photo set that replaces the old one (`Piece.replace_photos`); a posted piece's photos are fixed. A draft's menu offers Post (`sell:post`).
 - **Print Label** (`piece_label`; `sell:qr` is registered in `tests/download_links_lint_spec.py`): the 3.5 by 2 inch tag, light in both themes, printed alone by `sell.css` `@media print`. Access: the Sell Your Work gate, then `Piece.objects.labels_for` (the piece's artists, or an admin on any piece); anyone else 404. This is the one admin path, because a label is read only.
 - **Take-home** (`PieceForm.take_home`) must use the same whole cent rules as `sales.shelf_price_cents` and `split_net`.
 
@@ -33,7 +34,7 @@ Members sell pieces they made from a shelf at Past Lives; a Shopper scans a piec
 
 - **`/p/<uuid>/`** (`sell.public_urls`: `public_views.piece_page`, `buy`, `bought`, `label_sheet`). `Piece.public_url` builds it with `core.urls_util.book_absolute_url`. **Never change this address: labels are printed.** `/p/` is in `PUBLIC_ONLY_PATH_PREFIXES` (members host 302s there) and `LOCKED_OUT_BOOK_PATH_PREFIXES` (a signed in guest still opens it). `noindex`, in no sitemap.
 - The page names each artist by `public_name` and nothing else about them. **Yes, buy it** shows only while `Piece.open_for_checkout()`; quantity 0 shows **Sold**.
-- **Not for sale** (`sell/public/wrong_piece.html`): **No, this isn't it** (`?wrong=1`) is a 200; an unknown address gets the wrong-piece help and a hidden piece "no longer for sale", both 404 (`_not_for_sale`, also used by `buy` and `label_sheet`). `Piece.objects.on_public_page(token)` decides and accepts malformed ids.
+- **Not for sale** (`sell/public/wrong_piece.html`): **No, this isn't it** (`?wrong=1`) is a 200; an unknown address gets the wrong-piece help and a hidden piece "no longer for sale", both 404 (`_not_for_sale`, also used by `buy` and `label_sheet`). `Piece.objects.on_public_page(token)` decides and accepts malformed ids; a draft reads as an unknown address.
 - **Shops** (`sell.shop_urls`): `/shop/` (`past_lives_shop`) and `/shop/<artist>/` (`artist_shop`), 404 while the switch is off, `noindex`, no sitemap, in no top menu. `Member.artist_slug` is the address; `Member.shop_visibility` is Listed (own page and `/shop/`), Unlisted (own page only) or Off. Pieces shown: `Piece.objects.for_sale()`.
 
 ## Checkout and settling (`sell/sales.py`)

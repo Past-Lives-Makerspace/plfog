@@ -95,6 +95,17 @@
     color: var(--hub-text-muted);
 }
 
+/* A piece saved with Save Draft and never posted (#1679): dashed, so it reads as not yet out. */
+.pl-sell-status--draft {
+    color: var(--hub-text-muted);
+    border-style: dashed;
+}
+
+/* Save Draft beside Post at the foot of New Piece and a draft's Edit (#1679), clear of the last field. */
+.pl-sell-form-actions {
+    margin-top: 0.75rem;
+}
+
 /* A piece's sales under its artists (part 7): one line each, the date and price, the viewer's share and
    its payout status; on a phone the parts wrap but each stays whole. */
 .pl-sell-sales {

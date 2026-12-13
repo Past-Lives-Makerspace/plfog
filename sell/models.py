@@ -47,12 +47,13 @@ class PieceQuerySet(models.QuerySet["Piece"]):
     def on_public_page(self, token: str) -> Piece | None:
         """The piece a label's address ``/p/<token>/`` names, hidden or not, ready for its public page (#1484, part 3).
 
-        ``None`` when a Shopper must see the wrong-piece help instead: ``token`` is not a uuid or no
-        piece has it. A hidden piece is returned so its page can say it is no longer for sale (#1585).
+        ``None`` when a Shopper must see the wrong-piece help instead: ``token`` is not a uuid, no
+        piece has it, or the piece is a draft (#1679), which was never on sale. A hidden piece is
+        returned so its page can say it is no longer for sale (#1585).
         Its photos and its artists come in two more queries.
         """
         found = self._by_token(token)
-        return None if found is None else found.prefetch_related("photos").first()
+        return None if found is None else found.filter(is_draft=False).prefetch_related("photos").first()
 
     def on_return_page(self, token: str) -> Piece | None:
         """The piece a Checkout return ``/p/<token>/bought/`` names, hidden or not: a Shopper who paid is
@@ -100,11 +101,13 @@ class Piece(models.Model):
     whole percent share of the artists' portion of a sale; the shares total 100. Every artist may edit,
     hide, relist and delete it; only the creator changes who the artists are and their shares, so no
     co-artist can raise their own share or take the creator off. Photos are added
-    once, when the piece is made, and are fixed from then on. Hide takes it off sale and Relist puts
-    it back; Delete removes it and its photos for good.
+    when the piece is made and are fixed once it is posted; a draft may replace them as a set
+    (:meth:`replace_photos`). A draft (#1679) is hidden too and was never on sale; Post puts it on
+    sale. Hide takes a piece off sale and Relist puts it back; Delete removes it and its photos for good.
     """
 
     class Status(models.TextChoices):
+        DRAFT = "draft", "Draft"
         LISTED = "listed", "Listed"
         HIDDEN = "hidden", "Hidden"
         SOLD = "sold", "Sold"
@@ -145,6 +148,13 @@ class Piece(models.Model):
     is_hidden = models.BooleanField(
         default=False, help_text="Hidden pieces are off sale until an artist relists them. An admin may hide any piece."
     )
+    is_draft = models.BooleanField(
+        default=False,
+        help_text=(
+            "A draft was saved with Save Draft and never posted (#1679). It is hidden too, so it is off sale, "
+            "and its photos can still be replaced. Post or Relist clears it."
+        ),
+    )
     created_at = models.DateTimeField(auto_now_add=True, help_text="When the piece was listed.")
     updated_at = models.DateTimeField(auto_now=True, help_text="When the piece last changed.")
 
@@ -161,7 +171,10 @@ class Piece(models.Model):
 
     @property
     def status(self) -> Piece.Status:
-        """Hidden first, because an artist hid it on purpose; then Sold at quantity 0; else Listed."""
+        """Draft first, as it was never posted; then Hidden, because an artist hid it on purpose; then Sold at
+        quantity 0; else Listed."""
+        if self.is_draft:
+            return self.Status.DRAFT
         if self.is_hidden:
             return self.Status.HIDDEN
         if self.quantity == 0:
@@ -250,9 +263,25 @@ class Piece(models.Model):
         self.save(update_fields=["is_hidden", "updated_at"])
 
     def relist(self) -> None:
-        """Put a hidden piece back on sale."""
+        """Put a hidden piece back on sale, or post a draft: either way it is on sale and no longer a draft."""
         self.is_hidden = False
-        self.save(update_fields=["is_hidden", "updated_at"])
+        self.is_draft = False
+        self.save(update_fields=["is_hidden", "is_draft", "updated_at"])
+
+    def replace_photos(self, photos: Sequence[UploadedFile]) -> None:
+        """Replace a draft's photos with ``photos``, in the order given (the first is the cover).
+
+        Raises:
+            ValidationError: The piece is posted, whose photos are fixed, or as :meth:`check_photo_files`;
+                nothing changes.
+        """
+        if not self.is_draft:
+            raise ValidationError("Photos can't be changed after a piece is posted.")
+        self.check_photo_files(photos)
+        with transaction.atomic():
+            self.photos.all().delete()
+            for position, file in enumerate(photos):
+                PiecePhoto.objects.create(piece=self, image=file, sort_order=position)
 
     def clean(self) -> None:
         """A saved piece's artists' shares total 100.
@@ -355,18 +384,20 @@ class Piece(models.Model):
         co_artists: Sequence[Member],
         photos: Sequence[UploadedFile],
         shares: Sequence[int] | None = None,
+        draft: bool = False,
         **fields: Any,
     ) -> Piece:
         """List a new piece with its artists and its photos in the order given (the first is the cover).
 
-        ``shares`` follow the creator then ``co_artists``; without them the split is even.
+        ``shares`` follow the creator then ``co_artists``; without them the split is even. ``draft``
+        saves it as a hidden draft instead of putting it on sale (#1679).
 
         Raises:
             ValidationError: As :meth:`check_photo_files` or :meth:`set_artists`; nothing is saved.
         """
         cls.check_photo_files(photos)
         with transaction.atomic():
-            piece = cls.objects.create(created_by=created_by, **fields)
+            piece = cls.objects.create(created_by=created_by, is_draft=draft, is_hidden=draft, **fields)
             piece.set_artists(co_artists, shares)
             for position, file in enumerate(photos):
                 PiecePhoto.objects.create(piece=piece, image=file, sort_order=position)
