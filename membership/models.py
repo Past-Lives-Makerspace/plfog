@@ -16654,39 +16654,71 @@ class OrientationAvailabilityBlock(models.Model):
     SNAP_MINUTES = 15
 
     def _busy_spans(self) -> list[tuple[datetime_type, datetime_type]]:
-        """Merged occupied segments: this window's live carved-out slots plus the orientor's other busy time.
+        """Merged occupied segments: where this window's orientor is taken for one more booking.
 
-        A carved slot occupies its span while it is uncancelled and either holds a seat
-        (``PENDING_PAYMENT | REQUESTED | CONFIRMED`` booking) or has no bookings yet —
-        the momentary gap between the segment being carved out and its booking row
-        landing. A slot whose bookings all resolved (cancelled / declined / released
-        hold) frees its segment, as does a cancelled slot; orphan bookingless slots
-        are deleted by the failure paths.
-
-        One person, one calendar (issue #532, #1300): everything else holding the orientor's
-        time over this span occupies this window too (:func:`hours.busy.busy_spans`: a seat
-        holding slot anywhere else, a booked tour, a class they teach, their Google Calendar, a
-        day off), so a member can never book a person who is already taken. An empty fixed slot
-        does not: nobody is committed to it yet.
+        One person, one calendar (issue #532, #1300): everything but orientations holding the
+        orientor's time over this span (:func:`hours.busy.busy_spans`: a booked tour, a class they
+        teach, their Google Calendar, a day off) occupies it. Orientations occupy it where the seats
+        held at one moment reach the orientor's Orientations at once (#1681, 1 unless set): a seat
+        holding slot anywhere, and this window's live carved slots. A carved slot counts while it is
+        uncancelled and either holds a seat (``PENDING_PAYMENT | REQUESTED | CONFIRMED`` booking) or
+        has no bookings yet, the momentary gap between the segment being carved out and its booking
+        row landing. A slot whose bookings all resolved (cancelled / declined / released hold) frees
+        its seat, as does a cancelled slot; orphan bookingless slots are deleted by the failure
+        paths. An empty fixed slot does not count: nobody is committed to it yet.
         """
-        from hours.busy import busy_spans
+        return self._occupied_by_block([self])[self.pk]
+
+    @classmethod
+    def _occupied_by_block(
+        cls, blocks: list[OrientationAvailabilityBlock]
+    ) -> dict[int, list[tuple[datetime_type, datetime_type]]]:
+        """:meth:`_busy_spans` for many windows in a fixed number of queries, however many windows there are."""
+        from hours.busy import Load, busy_spans, crowded, orientation_loads
+        from hours.models import OrientationsAtOnce
 
         seat_holding = [
             OrientationBooking.Status.PENDING_PAYMENT,
             OrientationBooking.Status.REQUESTED,
             OrientationBooking.Status.CONFIRMED,
         ]
-        occupied = (
-            self.slots.filter(is_cancelled=False)
+        carved_rows = (
+            OrientationSlot.objects.filter(block__in=[block.pk for block in blocks], is_cancelled=False)
             .annotate(
                 holder_count=Count("bookings", filter=Q(bookings__status__in=seat_holding)),
                 booking_count=Count("bookings"),
             )
             .filter(Q(holder_count__gt=0) | Q(booking_count=0))
-            .values_list("starts_at", "ends_at")
+            .values_list("block_id", "pk", "starts_at", "ends_at", "holder_count")
         )
-        elsewhere = busy_spans([self.orienter_id], self.starts_at, self.ends_at)[self.orienter_id]
-        return self._merge_spans([*occupied, *elsewhere])
+        carved: dict[int, list[Load]] = {}
+        for block_id, pk, starts_at, ends_at, holders in carved_rows:
+            carved.setdefault(block_id, []).append(Load(pk, starts_at, ends_at, max(holders, 1)))
+        orientors = {block.orienter_id for block in blocks}
+        first = min(block.starts_at for block in blocks)
+        before = max(block.ends_at for block in blocks)
+        busy_by_orientor = busy_spans(orientors, first, before, orientations=False)
+        loads_by_orientor = orientation_loads(orientors, first, before)
+        limits = OrientationsAtOnce.limits(orientors)
+        occupied_by_block: dict[int, list[tuple[datetime_type, datetime_type]]] = {}
+        for block in blocks:
+            own = carved.get(block.pk, [])
+            own_slots = {load.slot for load in own}
+            loads = [
+                *own,
+                *(
+                    load
+                    for load in loads_by_orientor[block.orienter_id]
+                    if load.slot not in own_slots and load.starts_at < block.ends_at and load.ends_at > block.starts_at
+                ),
+            ]
+            elsewhere = [
+                (starts_at, ends_at)
+                for starts_at, ends_at in busy_by_orientor[block.orienter_id]
+                if starts_at < block.ends_at and ends_at > block.starts_at
+            ]
+            occupied_by_block[block.pk] = cls._merge_spans([*crowded(loads, limits[block.orienter_id]), *elsewhere])
+        return occupied_by_block
 
     @staticmethod
     def _merge_spans(
@@ -16705,49 +16737,16 @@ class OrientationAvailabilityBlock(models.Model):
     def free_intervals_by_block(
         cls, blocks: list[OrientationAvailabilityBlock]
     ) -> dict[int, list[tuple[datetime_type, datetime_type]]]:
-        """:meth:`free_intervals` for many windows in five queries, however many windows there are.
+        """:meth:`free_intervals` for many windows in a fixed number of queries, however many windows there are.
 
-        The same occupancy rule as :meth:`_busy_spans` (each window's own live carved slots,
-        plus everything else holding its orientor's time over its span), read for every
-        window at once and split up in Python. Pages that list many windows (the
-        Orientations page, #502) use it so their query count does not grow with the list.
+        The same occupancy rule as :meth:`_busy_spans` (:meth:`_occupied_by_block`), read for every
+        window at once and split up in Python. Pages that list many windows (the Orientations page,
+        #502) use it so their query count does not grow with the list.
         """
-        from hours.busy import busy_spans
-
         if not blocks:
             return {}
-        seat_holding = [
-            OrientationBooking.Status.PENDING_PAYMENT,
-            OrientationBooking.Status.REQUESTED,
-            OrientationBooking.Status.CONFIRMED,
-        ]
-        occupied_rows = (
-            OrientationSlot.objects.filter(block__in=[block.pk for block in blocks], is_cancelled=False)
-            .annotate(
-                holder_count=Count("bookings", filter=Q(bookings__status__in=seat_holding)),
-                booking_count=Count("bookings"),
-            )
-            .filter(Q(holder_count__gt=0) | Q(booking_count=0))
-            .values_list("block_id", "starts_at", "ends_at")
-        )
-        occupied: dict[int, list[tuple[datetime_type, datetime_type]]] = {}
-        for block_id, starts_at, ends_at in occupied_rows:
-            occupied.setdefault(block_id, []).append((starts_at, ends_at))
-        busy_by_orientor = busy_spans(
-            {block.orienter_id for block in blocks},
-            min(block.starts_at for block in blocks),
-            max(block.ends_at for block in blocks),
-        )
-        free_by_block: dict[int, list[tuple[datetime_type, datetime_type]]] = {}
-        for block in blocks:
-            elsewhere = [
-                (starts_at, ends_at)
-                for starts_at, ends_at in busy_by_orientor[block.orienter_id]
-                if starts_at < block.ends_at and ends_at > block.starts_at
-            ]
-            busy = cls._merge_spans([*occupied.get(block.pk, []), *elsewhere])
-            free_by_block[block.pk] = block.free_intervals(busy=busy)
-        return free_by_block
+        occupied = cls._occupied_by_block(blocks)
+        return {block.pk: block.free_intervals(busy=occupied[block.pk]) for block in blocks}
 
     def free_intervals(
         self, *, busy: list[tuple[datetime_type, datetime_type]] | None = None
@@ -17022,7 +17021,9 @@ class OrientationSlotQuerySet(models.QuerySet):
         an orientation, #665), and a slot generated from a paused rule stops taking NEW
         bookings; a one time slot has no rule and is unaffected. A slot whose orientor's time is
         busy (#1300, :func:`hours.busy.busy_q`: a tour, another orientation, a class they teach,
-        their Google Calendar or a day off) is hidden too; the slot's own seats never hide it.
+        their Google Calendar or a day off) is hidden too; the slot's own seats never hide it, and
+        other orientations hide it only once their bookings and its own reach the orientor's
+        Orientations at once (#1681, 1 unless set).
         """
         from hours.busy import busy_q
 
@@ -17290,7 +17291,7 @@ class OrientationSlot(models.Model):
                 )
             raise OrientationError("This orientation slot is not available to book.")
         if self.orienter_id is not None and is_busy(
-            self.orienter_id, self.starts_at, self.ends_at, except_slot=self.pk
+            self.orienter_id, self.starts_at, self.ends_at, except_slot=self.pk, own_seats=self.seats_taken
         ):
             raise OrientationError(BUSY_MESSAGE)
         # The Booking notice (#766): a member books at least N hours ahead. A staffer seating
@@ -17461,6 +17462,8 @@ class OrientationBooking(models.Model):
         CONFIRMED = "confirmed", "Confirmed"
         DECLINED = "declined", "Declined"
         CANCELLED = "cancelled", "Cancelled"
+        #: The member never came (#1680): an orientor marked it, so it never orients them.
+        NO_SHOW = "no_show", "No-show"
 
     #: The statuses that keep a booking alive for its member: a Cancel or Resume payment control.
     LIVE_STATUSES: ClassVar[tuple[str, ...]] = (Status.REQUESTED, Status.CONFIRMED, Status.PENDING_PAYMENT)
@@ -17840,6 +17843,70 @@ class OrientationBooking(models.Model):
         """Undo a completion (a lead correcting an auto-completed no-show)."""
         self.is_completed = False
         self.save(update_fields=["is_completed"])
+
+    # --- A member who never came (#1680) -------------------------------------------------
+
+    @property
+    def can_mark_no_show(self) -> bool:
+        """Whether an orientor may mark this booking a no-show: what shows Mark No-Show.
+
+        A confirmed booking whose start has passed, completed by the sweep or not. Never a bill
+        (#1111), which records an orientation that happened, and never a request still holding
+        an uncharged card (#1128). :meth:`mark_no_show` is the guard behind it.
+        """
+        return (
+            self.status == self.Status.CONFIRMED
+            and self.slot.starts_at <= timezone.now()
+            and self.billed_at is None
+            and not self.hold_is_open
+        )
+
+    def mark_no_show(self) -> None:
+        """Put the booking in ``NO_SHOW`` and clear ``is_completed``, so it never orients the member.
+
+        The caller holds the row lock and charges the fee (:func:`membership.orientations.mark_no_show`).
+
+        Raises:
+            OrientationError: Unless :attr:`can_mark_no_show`, so a second mark (two staff, a
+                resubmitted form) refuses rather than charging again.
+        """
+        if self.status == self.Status.NO_SHOW:
+            raise OrientationError("This orientation is already marked as a no-show.")
+        if not self.can_mark_no_show:
+            raise OrientationError("Only a confirmed orientation that has started can be marked as a no-show.")
+        self.status = self.Status.NO_SHOW
+        self.is_completed = False
+        self.save(update_fields=["status", "is_completed"])
+
+    def undo_no_show(self) -> None:
+        """Put a no-show back to confirmed and not completed.
+
+        The caller holds the row lock and settles the fee (:func:`membership.orientations.undo_no_show`).
+
+        Raises:
+            OrientationError: When the booking is not a no-show, or when the member has booked this
+                orientation again since: two live bookings of one type would break
+                ``uq_orientationbooking_active_per_type``.
+        """
+        if self.status != self.Status.NO_SHOW:
+            raise OrientationError("This orientation isn't marked as a no-show.")
+        if (
+            type(self)
+            .objects.filter(
+                orientation_type_id=self.orientation_type_id,
+                member_id=self.member_id,
+                status__in=self.LIVE_STATUSES,
+            )
+            .exclude(pk=self.pk)
+            .exists()
+        ):
+            raise OrientationError(
+                "They've booked this orientation again since, so the no-show can't be undone. "
+                "Cancel the new booking first."
+            )
+        self.status = self.Status.CONFIRMED
+        self.is_completed = False
+        self.save(update_fields=["status", "is_completed"])
 
     # --- A bill sent from Record Orientation (#1111) --------------------------------------
 

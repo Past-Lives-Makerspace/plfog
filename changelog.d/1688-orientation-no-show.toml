@@ -1,0 +1,23 @@
+bump = "minor"
+date = "2026-12-13"
+audience = ["members", "guild-leads", "orientors", "equipment-managers"]
+feature = "orientations.bookings"
+guidance = "shots"
+target = "orientations.mark-no-show"
+requests = [63]
+title = "Orientors can mark a member who missed their orientation as a no-show"
+changes = [
+  "On the Bookings tab, a booked orientation that has started has Mark No-Show in its menu.",
+  "If your guild sets a late cancel fee, marking a no-show charges it, even on a free orientation. The member gets an email with a link to pay, and can't book again until it's paid.",
+  "A no-show doesn't count as oriented and gets no thank-you email. Undo No-Show puts the booking back and drops an unpaid fee.",
+  "When you book an orientation that has a late cancel fee, you're told that not showing up costs the same fee.",
+]
+
+[[shots]]
+caption = "On the Bookings tab, open the menu on a booking that has started and pick Mark No-Show."
+
+[[shots]]
+caption = "Check the message and pick Mark No-Show. Your late cancel fee is charged if you set one."
+
+[[shots]]
+caption = "The booking now shows No-show, and Fee unpaid until the member pays."

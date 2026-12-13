@@ -51,6 +51,7 @@ EXPECTED_PAIRS = {
     "orientation_lead_request",
     "orientation_thankyou",
     "orientation_moved",
+    "orientation_no_show",
     "cubby_rented",
     "cubby_payment_failed",
     "cubby_rental_ended",
@@ -119,7 +120,7 @@ def describe_email_gallery_completeness():
     def it_discovers_the_expected_pairs():
         """Pins the discovery rule so it never silently sweeps in (or drops) templates."""
         assert discover_template_pairs() == EXPECTED_PAIRS
-        assert len(EXPECTED_PAIRS) == 67
+        assert len(EXPECTED_PAIRS) == 68
 
     def it_excludes_shells_and_partials():
         discovered = discover_template_pairs()

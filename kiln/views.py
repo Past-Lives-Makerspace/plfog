@@ -18,7 +18,16 @@ from django.views.decorators.http import require_POST
 from core.htmx import wants_fragment
 from kiln.exports import kiln_use_csv
 from kiln.reports import kiln_report_page
-from kiln.access import KilnNav, can_run_kiln, crew_required, kiln_home_url, kiln_open_required, maker_required
+from kiln.access import (
+    KilnNav,
+    Station,
+    can_run_kiln,
+    crew_required,
+    kiln_home_url,
+    kiln_open_required,
+    maker_required,
+    station_required,
+)
 from kiln.forms import (
     ACTION_COVER,
     ACTION_DRAFT,
@@ -30,6 +39,7 @@ from kiln.forms import (
     ManualFlagForm,
     ReplyForm,
     ReportPeriodForm,
+    StationMakerForm,
     TicketPhotoForm,
     UnloadForm,
 )
@@ -93,7 +103,14 @@ def _crew_tabs(**counts: int) -> dict[str, Any]:
 @maker_required
 def my_tickets(request: HttpRequest) -> HttpResponse:
     """A guest's My Tickets. Everyone else keeps their tickets on the Ceramics Guild's Kiln Tickets
-    tab, so this sends them there (notification links and old bookmarks still say ``/kiln/``)."""
+    tab, so this sends them there (notification links and old bookmarks still say ``/kiln/``).
+
+    On a kiln station (#1659) it is the blank start, "Whose piece is this?", and lists nothing.
+    Opening it changes nothing (a GET may be a prefetch): a save or Start Over forgets the person,
+    and picking someone replaces them.
+    """
+    if Station(request).active:
+        return render(request, "kiln/station.html", {"form": StationMakerForm()})
     member = _member(request)
     show_older = request.GET.get("older") == "1"
     if member.status != Member.Status.GUEST:
@@ -111,11 +128,37 @@ def my_tickets(request: HttpRequest) -> HttpResponse:
     return render(request, "kiln/my_tickets.html", context)
 
 
+@login_required
+@kiln_open_required
+@maker_required
+@station_required
+@require_POST
+def station_pick(request: HttpRequest) -> HttpResponse:
+    """Choose whose piece the station files next (#1659), then open a new ticket for them."""
+    form = StationMakerForm(request.POST)
+    if not form.is_valid():
+        return render(request, "kiln/station.html", {"form": form})
+    Station(request).choose(form.maker())
+    return redirect("kiln:new")
+
+
+@login_required
+@kiln_open_required
+@maker_required
+@station_required
+@require_POST
+def station_clear(request: HttpRequest) -> HttpResponse:
+    """Start over: forget whoever the station was filing for and go back to the blank start."""
+    Station(request).clear()
+    return redirect("kiln:mine")
+
+
 def _form_context(
-    form: KilnTicketForm, ticket: KilnTicket | None, copied_from: KilnTicket | None, new_token: str
+    form: KilnTicketForm, ticket: KilnTicket | None, copied_from: KilnTicket | None, new_token: str, station: Station
 ) -> dict[str, Any]:
     photos = list(ticket.photos.all()) if ticket is not None else []
     return {
+        "station_for": station.maker if station.active else None,
         "form": form,
         "ticket": ticket,
         "new_token": new_token,
@@ -126,10 +169,19 @@ def _form_context(
     }
 
 
-def _after_save(request: HttpRequest, form: KilnTicketForm, ticket: KilnTicket, was_draft: bool) -> HttpResponse:
-    """Where each button lands: the photo buttons back on the form, the rest on My Tickets."""
+def _after_save(
+    request: HttpRequest, form: KilnTicketForm, ticket: KilnTicket, was_draft: bool, station: Station
+) -> HttpResponse:
+    """Where each button lands: the photo buttons back on the form, the rest on My Tickets, or on a
+    station back at the blank start with nobody chosen."""
     if form.action in (ACTION_COVER, ACTION_REMOVE):
         return redirect(f"{reverse('kiln:edit', args=[ticket.pk])}#kiln-photos")
+    if station.active:
+        station.clear()
+        name = ticket.maker.public_name
+        text = f"Ticket {ticket.pk} is in the queue for {name}." if form.is_strict else f"Draft saved for {name}."
+        messages.success(request, text)
+        return redirect("kiln:mine")
     if form.is_strict:
         text = f"Ticket {ticket.pk} is in the queue." if was_draft else f"Ticket {ticket.pk} is updated."
         messages.success(request, text)
@@ -139,11 +191,16 @@ def _after_save(request: HttpRequest, form: KilnTicketForm, ticket: KilnTicket, 
 
 
 def _handle_form(
-    request: HttpRequest, ticket: KilnTicket | None, copied_from: KilnTicket | None, new_token: str = ""
+    request: HttpRequest,
+    ticket: KilnTicket | None,
+    copied_from: KilnTicket | None,
+    *,
+    maker: Member,
+    station: Station,
+    new_token: str = "",
 ) -> HttpResponse:
-    member = _member(request)
     photo_pks = [p.pk for p in ticket.photos.all()] if ticket is not None else []
-    instance = ticket if ticket is not None else KilnTicket(maker=member)
+    instance = ticket if ticket is not None else KilnTicket(maker=maker)
     if request.method == "POST":
         was_draft = instance.status == KilnTicket.Status.DRAFT
         form = KilnTicketForm(
@@ -155,23 +212,33 @@ def _handle_form(
         )
         if form.is_valid():
             try:
-                saved = save_ticket(form, member)
+                saved = save_ticket(form, maker)
             except TicketNotEditable:
                 return _already_loaded(request, instance)
             except TicketDeleted:
                 return _already_deleted(request, instance.pk)
-            return _after_save(request, form, saved, was_draft)
+            if station.active:
+                station.started(saved.pk)
+            return _after_save(request, form, saved, was_draft, station)
     else:
         initial = copied_from.copy_initial() if copied_from is not None else None
         form = KilnTicketForm(instance=instance, initial=initial, maker_photo_pks=photo_pks)
-    return render(request, "kiln/ticket_form.html", _form_context(form, ticket, copied_from, new_token))
+    return render(request, "kiln/ticket_form.html", _form_context(form, ticket, copied_from, new_token, station))
 
 
 @login_required
 @kiln_open_required
 @maker_required
 def ticket_new(request: HttpRequest) -> HttpResponse:
-    """A new ticket, blank or copied from one of the maker's own (``?from=<pk>``)."""
+    """A new ticket, blank or copied from one of the maker's own (``?from=<pk>``).
+
+    On a kiln station it is for the person chosen on "Whose piece is this?" (#1659), and with
+    nobody chosen it goes back there. A station owns no ticket, so it has none to copy.
+    """
+    station = Station(request)
+    maker = station.filing_for()
+    if maker is None:
+        return redirect("kiln:mine")
     copied_from = None
     source = request.GET.get("from", "")
     if source:
@@ -181,11 +248,11 @@ def ticket_new(request: HttpRequest) -> HttpResponse:
     # The form's token (#1246): its first photo may have started a draft already (even when the
     # reply never reached the page), so a save with that token writes onto that draft.
     if request.method != "POST":
-        return _handle_form(request, None, copied_from, uuid.uuid4().hex)
+        return _handle_form(request, None, copied_from, maker=maker, station=station, new_token=uuid.uuid4().hex)
     new_token = request.POST.get("new_token", "")[:64]
     key = f"kiln-new-{new_token}"
-    started = KilnTicket.objects.started_draft(_member(request), request.session.get(key)) if new_token else None
-    response = _handle_form(request, started, copied_from, new_token)
+    started = KilnTicket.objects.started_draft(maker, request.session.get(key)) if new_token else None
+    response = _handle_form(request, started, copied_from, maker=maker, station=station, new_token=new_token)
     if started is not None and response.status_code == 302:
         # Saved: the token is spent, so a copy of this page restored by Back starts its own ticket.
         request.session.pop(key, None)
@@ -196,11 +263,16 @@ def ticket_new(request: HttpRequest) -> HttpResponse:
 @kiln_open_required
 @maker_required
 def ticket_edit(request: HttpRequest, pk: int) -> HttpResponse:
-    """Change a draft, or a ticket in the queue until the crew loads it."""
-    ticket = get_object_or_404(tickets_for(_member(request)), pk=pk)
+    """Change a draft, or a ticket in the queue until the crew loads it. A kiln station changes only
+    the tickets started for the person chosen now (#1659)."""
+    station = Station(request)
+    maker = station.filing_for()
+    if maker is None:
+        return redirect("kiln:mine")
+    ticket = get_object_or_404(station.tickets(maker), pk=pk)
     if not ticket.is_editable:
         return _already_loaded(request, ticket)
-    return _handle_form(request, ticket, None)
+    return _handle_form(request, ticket, None, maker=maker, station=station)
 
 
 @login_required
@@ -214,22 +286,28 @@ def ticket_photo_add(request: HttpRequest, pk: int | None = None) -> HttpRespons
     starts. A new ticket form sends its ``new_token`` with each upload and the session maps it to
     that draft, so a Retry after a lost reply adds to the draft instead of starting a second. The answer carries the stored tile and the ticket's edit and upload addresses, so
     the page keeps saving to that draft; a refused photo answers 400, a ticket loaded or
-    deleted since the form opened 409, each with the words to show.
+    deleted since the form opened 409, each with the words to show. On a kiln station the photo is
+    the chosen person's (#1659), and with nobody chosen it is refused with a 409.
     """
-    member = _member(request)
-    ticket = get_object_or_404(member.kiln_tickets.all(), pk=pk) if pk is not None else None  # type: ignore[attr-defined]  # KilnTicket.maker related_name
+    station = Station(request)
+    maker = station.filing_for()
+    if maker is None:
+        return JsonResponse({"error": "Nobody is chosen for this ticket. Press Start Over."}, status=409)
+    ticket = get_object_or_404(station.tickets(maker), pk=pk) if pk is not None else None
     form = TicketPhotoForm(request.POST, request.FILES)
     if not form.is_valid():
         return JsonResponse({"error": form.first_error}, status=400)
     new_key = f"kiln-new-{form.cleaned_data['new_token']}" if pk is None and form.cleaned_data["new_token"] else ""
     if new_key:
-        ticket = KilnTicket.objects.started_draft(member, request.session.get(new_key))
+        ticket = KilnTicket.objects.started_draft(maker, request.session.get(new_key))
     try:
-        photo = add_ticket_photo(member, ticket, form.cleaned_data["photo"])
+        photo = add_ticket_photo(maker, ticket, form.cleaned_data["photo"])
     except (TicketNotEditable, TicketDeleted):
         return JsonResponse({"error": "This ticket can no longer change, so the photo was not kept."}, status=409)
     if new_key:
         request.session[new_key] = photo.ticket_id
+    if station.active:
+        station.started(photo.ticket_id)
     number = photo.ticket.photos.count()
     return JsonResponse(
         {
@@ -242,6 +320,8 @@ def ticket_photo_add(request: HttpRequest, pk: int | None = None) -> HttpRespons
 
 def _already_loaded(request: HttpRequest, ticket: KilnTicket) -> HttpResponse:
     messages.info(request, "This piece is already in the kiln, so the ticket can no longer change.")
+    if Station(request).active:
+        return redirect("kiln:mine")
     return redirect("kiln:detail", pk=ticket.pk)
 
 

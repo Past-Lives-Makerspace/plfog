@@ -7,6 +7,7 @@ import android.content.pm.ResolveInfo;
 import android.net.Uri;
 import android.os.Bundle;
 import android.webkit.WebView;
+import androidx.activity.OnBackPressedCallback;
 import com.getcapacitor.BridgeActivity;
 import java.net.URI;
 
@@ -23,6 +24,9 @@ import java.net.URI;
  * then calls onNewIntent(getIntent()). So on a cold start onNewIntent runs right after that first
  * load began, and a load posted from here supersedes it deterministically. On a warm tap Android
  * calls onNewIntent directly (launchMode singleTask).
+ *
+ * It also owns the phone's back button (#1673): back goes back a page, and only the first page
+ * leaves the app.
  */
 public class MainActivity extends BridgeActivity {
 
@@ -39,6 +43,19 @@ public class MainActivity extends BridgeActivity {
         restoring = savedInstanceState != null;
         super.onCreate(savedInstanceState);
         creating = false;
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                WebView webView = bridge == null ? null : bridge.getWebView();
+                boolean canGoBack = webView != null && webView.canGoBack();
+                if (BackNavigation.decide(canGoBack) == BackNavigation.Action.GO_BACK) {
+                    webView.goBack();
+                } else {
+                    // Background, not finish(): reopening shows the same page instead of a cold start.
+                    moveTaskToBack(true);
+                }
+            }
+        });
     }
 
     @Override

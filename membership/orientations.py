@@ -1793,7 +1793,7 @@ def confirm_orientation(
         subject=f"Orientation confirmed — {booking.orientation_type.owner_name}",
         template="orientation_confirmed",
         # The confirmed email's guarded policy line; "" when no late fee applies (#456).
-        extra_context={"cancellation_policy": booking_sentence(policy_for(booking))},
+        extra_context={"cancellation_policy": booking_sentence(policy_for(booking), no_show=True)},
         ics=_ics(booking, method="REQUEST", status="CONFIRMED"),
         in_app_title="Orientation confirmed",
         in_app_body=f"Your orientation for {booking.orientation_type.owner_name} is confirmed.",
@@ -2405,6 +2405,70 @@ def complete_orientation(booking: OrientationBooking) -> None:
         messages={Channel.DISCORD: guild_welcome_discord_message(booking, context)},
         period=f"booking:{booking.pk}:completed",
     )
+
+
+def mark_no_show(booking: OrientationBooking, *, actor: User) -> LateCancellationFee | None:
+    """Mark that the member never came (#1680): NO_SHOW, not oriented, the late fee, one email.
+
+    Under the row lock the booking becomes a no-show (:meth:`OrientationBooking.mark_no_show`,
+    which refuses a second mark) and, when a fee applies, its late cancellation fee is written
+    at the owner's current amount (:func:`billing.late_fees.charge_no_show`), all in one
+    transaction. Then the activity row and the member's one email and bell, with the fee and
+    its Pay link when one was charged. A fee the booking already carried and was waived (an
+    earlier no-show undone) is not charged again and goes unmentioned.
+
+    Returns:
+        The unpaid or paid fee the booking carries, else ``None``.
+
+    Raises:
+        OrientationError: When the booking cannot be marked (already a no-show, not confirmed,
+            not started, a bill, or an open card hold).
+    """
+    from billing.late_fees import charge_no_show, pay_url
+    from billing.models import LateCancellationFee
+
+    with transaction.atomic():
+        locked = _locked_booking(booking)
+        locked.mark_no_show()
+        fee = charge_no_show(locked)
+    if fee is not None and fee.status == LateCancellationFee.Status.WAIVED:
+        fee = None
+    booking.refresh_from_db()
+    SiteActivity.log(SiteActivity.Kind.ORIENTATION_NO_SHOW, actor=actor, target=booking)
+    owner_name = booking.orientation_type.owner_name
+    _emit_member_email(
+        booking,
+        action="no_show",
+        subject=f"You missed your orientation for {owner_name}",
+        template="orientation_no_show",
+        ics=None,
+        in_app_title="Orientation missed",
+        in_app_body=f"You were marked as missing your orientation for {owner_name}.",
+        extra_context={"late_fee": fee, "late_fee_pay_url": pay_url(fee) if fee is not None else ""},
+    )
+    return fee
+
+
+def undo_no_show(booking: OrientationBooking, *, actor: User) -> None:
+    """Put a no-show back to confirmed and not completed, and waive its fee if still unpaid (#1680).
+
+    A paid fee stays (Refund Late Fee gives it back). Nothing is emailed: the waive is silent.
+
+    Raises:
+        OrientationError: When the booking is not a no-show, or the member booked this orientation again.
+    """
+    from billing.late_fees import waive
+    from billing.models import LateCancellationFee
+
+    with transaction.atomic():
+        locked = _locked_booking(booking)
+        locked.undo_no_show()
+        fee = LateCancellationFee.objects.filter(
+            orientation_booking=locked, status=LateCancellationFee.Status.UNPAID
+        ).first()
+        if fee is not None:
+            waive(fee, actor=actor, reason="The no-show was undone.", notify=False)
+    booking.refresh_from_db()
 
 
 def _welcome_names(member: Member) -> dict[str, str]:

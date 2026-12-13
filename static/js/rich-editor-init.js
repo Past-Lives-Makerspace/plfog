@@ -59,12 +59,36 @@
         ]
     };
 
-    /* The formats an editor accepts, for a toolbar whose sanitizer keeps less than Quill's
-       defaults: a paste is cut down to these, so the editor never shows a heading or list the
-       save would drop. A toolbar not listed here accepts every format, as before. */
+    /* The formats an editor accepts. The inline toolbar's sanitizer keeps less than Quill's
+       defaults, so a paste there is cut down to those three, and the editor never shows a
+       heading or list the save would drop.
+
+       Every other editor accepts every format Quill has registered (images, inline code and
+       the wiki's panels included, which a help or wiki page's server seed can carry) except
+       the four that paint text: color, background, font and size. No toolbar offers them, and
+       text pasted from Google Docs carries style="color: rgb(0, 0, 0)" on every span, which
+       showed black on the dark theme's background until the save's sanitizer stripped it
+       (#1674, feedback request #71). A paste, the seed on open and a draft Restore all load
+       HTML through Quill's clipboard, which drops any format the editor does not accept. */
     var FORMATS = {
         inline: ["bold", "italic", "link", "softbreak"]
     };
+    var TEXT_PAINT = ["color", "background", "font", "size"];
+
+    /* Read at mount time rather than once, so the wiki's panel and divider and the soft break
+       (registered below, before any editor is built) are in the list. */
+    function readableFormats() {
+        return Object.keys(window.Quill.imports)
+            .filter(function (path) {
+                return /^formats\/[a-z-]+$/.test(path);
+            })
+            .map(function (path) {
+                return path.slice("formats/".length);
+            })
+            .filter(function (name) {
+                return TEXT_PAINT.indexOf(name) === -1;
+            });
+    }
 
     /* The wiki's block formats, registered before any editor is built.
 
@@ -305,7 +329,7 @@
                     clipboard: { matchers: [["BR", softBreakMatcher]] }
                 }
             };
-            if (FORMATS[mount.dataset.rteToolbar]) options.formats = FORMATS[mount.dataset.rteToolbar];
+            options.formats = FORMATS[mount.dataset.rteToolbar] || readableFormats();
             var quill = new Quill(mount, options);
             if (mount.dataset.rteToolbar === "wiki") {
                 var toolbarModule = quill.getModule("toolbar");
