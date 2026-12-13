@@ -60,7 +60,7 @@ hides the Orientations tab otherwise), so there is no empty state here. Context:
            data-orientation-description>{{ sec.type.description|linebreaksbr }}</p>
         <button type="button" class="pl-guild-announcement__more" x-show="overflows || open" @click="open = !open"
                 :aria-expanded="open ? 'true' : 'false'" aria-controls="orientation-description-{{ sec.type.pk }}"
-                x-text="open ? 'Show Less' : 'Read More'" data-orientation-more>Read More</button>
+                x-text="open ? 'Show Less' : 'Read More'" data-orientation-more data-guidance-target="orientations.read-more">Read More</button>
       </div>
       {% else %}<p class="hub-text-muted" style="margin:0.25rem 0 0.75rem; font-size:0.9rem;" data-orientation-description>{{ sec.type.description|linebreaksbr }}</p>{% endif %}{% endif %}
 

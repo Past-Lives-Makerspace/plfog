@@ -3,7 +3,7 @@
 On the guild page's Orientations tab, a long description starts folded to about seven lines
 with Read More; clicking it shows the whole text and the button reads Show Less. A short
 description shows no button. ``CAPTURE_1675_DIR=<dir>`` also saves dark and light pictures of
-the folded and the open card, desktop and phone. Run with ``pytest -m e2e`` on PostgreSQL.
+the folded and the open card, desktop and phone, and the fragment's two guidance shots. Run with ``pytest -m e2e`` on PostgreSQL.
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ from django.contrib.auth.models import User
 from django.urls import reverse
 
 from membership.models import Member
+from tests.e2e.guidance import shoot
 from tests.membership.factories import (
     GuildFactory,
     GuildOrientationSettingsFactory,
@@ -69,6 +70,17 @@ def _capture(page, url: str, pk: int) -> None:
     if not CAPTURE_DIR:
         return
     Path(CAPTURE_DIR).mkdir(parents=True, exist_ok=True)
+    # The fragment's guidance shots at the standard frame: Read More ringed, then the open card.
+    page.set_viewport_size({"width": 1280, "height": 800})
+    page.goto(url)
+    more = page.locator(f"#orientation-type-{pk} [data-orientation-more]")
+    more.wait_for(state="visible")
+    page.locator(f"#orientation-type-{pk}").evaluate("el => el.scrollIntoView({block: 'center'})")
+    shoot(page, Path(CAPTURE_DIR) / "1675-guidance" / "step-1.png", target="orientations.read-more")
+    more.click()
+    page.wait_for_function("el => el.getAttribute('aria-expanded') === 'true'", arg=more.element_handle())
+    page.locator(f"#orientation-type-{pk}").evaluate("el => el.scrollIntoView({block: 'center'})")
+    shoot(page, Path(CAPTURE_DIR) / "1675-guidance" / "step-2.png", target="orientations.read-more")
     for frame, size in (("desktop", {"width": 1280, "height": 800}), ("phone", {"width": 390, "height": 844})):
         page.set_viewport_size(size)
         page.goto(url)
