@@ -902,6 +902,8 @@ def flexible_entries(year: int, month: int) -> tuple[list[FlexibleEntry], list[s
         )
         .exclude(flexible_ends_on__lt=first)
         .exclude(flexible_starts_on__gt=last)
+        .select_related("class_record", "category")
+        .prefetch_related("instructor_rows")
         .order_by("title", "pk")
     )
     kept, skipped = [], []

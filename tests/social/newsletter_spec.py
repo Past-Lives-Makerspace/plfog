@@ -225,6 +225,27 @@ def describe_building():
             [f"Blacksmithing 101 - Pick Your {past} Time", f"Art Framing 1 on 1 intensive-{past}"]
         )
 
+    def it_reads_every_book_any_time_class_in_the_same_number_of_queries_however_many_there_are():
+        # PastLivesReviewBot on #1612: each class's instructors and page link cost a query apiece.
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        month = _month()
+
+        def _read() -> int:
+            with CaptureQueriesContext(connection) as seen:
+                any_time, _ = class_posts_flexible(month)
+                for entry in any_time:
+                    _ = entry.offering.public_url
+            return len(seen.captured_queries)
+
+        _flexible("Boro Basics")
+        one = _read()
+        for title in ("Mushroom Magic", "Wheel Throwing", "Picture Framing"):
+            _flexible(title)
+
+        assert _read() == one
+
     def it_leaves_a_sent_newsletter_alone_and_empties_a_month_with_no_classes(media):
         month = _month()
         offering = _publish(month.replace(day=5), "Make a Cup!")
