@@ -98,8 +98,8 @@ an empty list, and "all clear" would be a lie about a guild that does have work 
   {# Orientations is its own page (#672); this tab only links there, and ?tab=orientations redirects to it. #}
   <a href="{% url 'hub_guild_orientations' guild.pk %}" class="vote-tab" data-help-key="guild.run-orientations" data-orientations-tab-link>Orientations</a>
   <button type="button" class="vote-tab" :class="section === 'reservations' ? 'vote-tab--active' : ''" @click="section = 'reservations'">Reservations</button>
-  <button type="button" class="vote-tab" :class="section === 'teachers' ? 'vote-tab--active' : ''" @click="section = 'teachers'" data-teachers-tab data-guidance-target="guild.teachers">Teachers</button>
   {% if can_manage_cubbies %}<button type="button" class="vote-tab" :class="section === 'cubbies' ? 'vote-tab--active' : ''" @click="section = 'cubbies'" data-cubbies-tab>Cubbies</button>{% endif %}
+  <button type="button" class="vote-tab" :class="section === 'teachers' ? 'vote-tab--active' : ''" @click="section = 'teachers'" data-teachers-tab data-guidance-target="guild.teachers">Teachers</button>
   {% if guild_welcome_email_enabled %}<button type="button" class="vote-tab" :class="section === 'welcome_email' ? 'vote-tab--active' : ''" @click="section = 'welcome_email'">Welcome Email</button>{% endif %}
   <button type="button" class="vote-tab" :class="section === 'images' ? 'vote-tab--active' : ''" @click="section = 'images'">Images</button>
   <button type="button" class="vote-tab" :class="section === 'content' ? 'vote-tab--active' : ''" @click="section = 'content'">FAQ</button>
