@@ -1716,15 +1716,15 @@ def take_back(refund_pk: int, now: datetime | None = None) -> None:
 def _reversal_plan(refund: Any, parts: list[ReversiblePart], cents: int) -> list[tuple[ReversiblePart, int]]:
     """How much to take back from each sent part of a share, so the payee loses the parts the refund returned.
 
-    A refund's card part comes off the card transfer and its credit part off the credit parts
-    (#1490 part 5), split by the refund's own card and credit amounts; what one side has too little
+    A refund's card part comes off the card transfers (both charges' on a signup paid twice, #1702)
+    and its credit part off the credit parts (#1490 part 5), split by the refund's own card and credit amounts; what one side has too little
     left to give passes to the other. A share sent in one transfer takes it all from that one.
     """
     from billing.reconciliation import split_by_weight
 
     plan: dict[int, int] = {}
-    card = [part for part in parts if part.transfer is None]
-    credit = [part for part in parts if part.transfer is not None]
+    card = [part for part in parts if part.is_card]
+    credit = [part for part in parts if not part.is_card]
     card_target, credit_target = split_by_weight(cents, [refund.card_cents, refund.credit_cents])
     spill = _fill(plan, card, card_target) + _fill(plan, credit, credit_target)
     _fill(plan, credit, _fill(plan, card, spill))
@@ -1751,8 +1751,13 @@ def _reverse_part(refund: Any, payout: Payout, part: ReversiblePart, cents: int,
     from billing import stripe_utils
     from billing.notifications import notify_admins_reversal_failed
 
-    # A credit part's reversal has its own key (``-g<certificate pk>``); the card part keeps the key it always had.
-    part_key = {} if part.transfer is None else {"certificate_pk": part.transfer.certificate_id}
+    # A credit part's reversal has its own key (``-g<certificate pk>``), as has a second charge's card part
+    # (``-b``, #1702); the first charge's card part keeps the key it always had.
+    part_key: dict[str, Any] = {}
+    if part.transfer is not None and part.transfer.certificate_id is None:
+        part_key = {"second_charge": True}
+    elif part.transfer is not None:
+        part_key = {"certificate_pk": part.transfer.certificate_id}
     try:
         return stripe_utils.find_transfer_reversal(
             transfer_id=part.stripe_transfer_id, refund_pk=refund.pk
