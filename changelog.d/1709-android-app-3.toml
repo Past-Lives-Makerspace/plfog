@@ -1,0 +1,9 @@
+bump = "major"
+date = "2026-12-14"
+title = "Past Lives 3.0 arrives with an Android app update"
+changes = [
+  "Update the Past Lives app from the Play Store on your Android phone to get it.",
+  "Your phone's back button now takes you to the page you were just on instead of closing the app.",
+  "Tapping a notification opens the page it is about, not Home.",
+  "Tapping a members.pastlives.space link, from an email or a flyer, opens that page in the app.",
+]

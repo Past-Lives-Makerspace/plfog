@@ -152,10 +152,11 @@ Fixed for a bug, and tells its sender once, linking to this entry in the changel
 - **`patch`** — a fix to something already live on production. Members lived with the bug, so
   it is member-facing and it gets bullets.
 - **`minor`** — anything net-new members can see or do.
-- **`major`** — a break in how the portal works. Twice in this repo's life. Sweep
-  `changelog.d/` first (see below), so the number stays exact — two unswept majors are
-  approximated, not rejected, because the fold runs at app import and refusing there
-  would mean the app does not boot.
+- **`major`** — every app store release (Android or iOS) is a major; sweep first. The
+  release PR runs the sweep (see below) and adds the one `major` fragment announcing the app,
+  so the portal lands on an exact `X.0.0` alongside the store build. Two unswept majors are
+  approximated, not rejected, because the fold runs at app import and refusing there would
+  mean the app does not boot.
 
 The version is the fold of every fragment here over `changelog/base.json`, computed in
 `plfog/changelog.py`. Nothing writes it down, which is why nothing can get it wrong.
