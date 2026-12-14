@@ -220,6 +220,22 @@ def class_gift_context(data: SampleData) -> dict[str, Any]:
     }
 
 
+def class_gifted_seat_context(data: SampleData) -> dict[str, Any]:
+    """Mirrors ``classes.emails.send_gifted_seat_email``: a Gift a Class seat the instructor gave, no name yet (#1703)."""
+    from classes.emails import gifted_seat_context, gifted_seat_subject
+    from classes.models import Registration
+
+    registration = Registration.objects.get(pk=data.registration.pk)
+    registration.source = Registration.Source.GIFTED
+    registration.gifted_by = data.instructor
+    registration.first_name = ""
+    registration.last_name = ""
+    return {
+        "subject": gifted_seat_subject(registration),
+        "template_context": gifted_seat_context(registration),
+    }
+
+
 def class_order_receipt_context(data: SampleData) -> dict[str, Any]:
     """Mirrors ``classes.emails.send_order_receipt``, the buyer's one receipt for an order (#1671)."""
     from classes.emails import order_receipt_context

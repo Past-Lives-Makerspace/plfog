@@ -164,6 +164,22 @@ STRUCTURAL_EMAILS: list[GalleryEmail] = [
         context_builder="class_gift_context",
     ),
     GalleryEmail(
+        key="class_gifted_seat",
+        name="Gift a Class seat (to the person given it)",
+        section="Classes",
+        renderer=Renderer.SHELL_TEMPLATE,
+        trigger_note=(
+            "Sent when an instructor or admin gives someone a free seat with Gift a Class (#1703): who gave it, "
+            "when, where, what to bring and Finish Your Registration. No price. The finish retry resends it."
+        ),
+        edit_pointer=_tpl("classes/emails", "gifted"),
+        audience="The person given the seat; they may have no account.",
+        event_keys=frozenset({"classes.gifted_seat"}),
+        text_template="classes/emails/gifted.txt",
+        html_template="classes/emails/gifted.html",
+        context_builder="class_gifted_seat_context",
+    ),
+    GalleryEmail(
         key="class_order_receipt",
         name="Class order receipt (to the buyer)",
         section="Classes",

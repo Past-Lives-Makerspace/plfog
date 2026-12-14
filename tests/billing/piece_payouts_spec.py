@@ -361,6 +361,7 @@ def describe_stripe_fees():
         assert set(stripe_fees.paid_sources()) == {
             "tab",
             "class",
+            "class_balance",
             "orientation",
             "reservation",
             "late_fee",

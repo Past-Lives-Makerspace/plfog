@@ -130,7 +130,8 @@ def _registration_cells(reg: Registration, parts: list[PayoutPart]) -> list[str]
         reg.last_name,
         reg.email,
         reg.registered_at.date().isoformat(),
-        reg.get_status_display(),
+        # A Gift a Class seat (#1703) paid nothing and is listed as Gifted, never as a sale.
+        "Gifted" if reg.is_gifted else reg.get_status_display(),
         reg.phone,
         f"{reg.net_paid_cents / 100:.2f}",
     ]

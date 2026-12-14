@@ -123,6 +123,13 @@ def _dated_paid_sources() -> dict[str, tuple[QuerySet[Any], str]]:
             ),
             "stripe_payment_id",
         ),
+        # A class signup's second card charge, a Payment Link that paid the balance (#1583, #1702).
+        "class_balance": (
+            Registration.objects.filter(amount_paid_cents__gt=0)
+            .exclude(balance_payment_id="")
+            .annotate(fee_paid_at=Coalesce("confirmed_at", "registered_at")),
+            "balance_payment_id",
+        ),
         "orientation": (
             OrientationBooking.objects.filter(amount_paid_cents__gt=0)
             .exclude(status=OrientationBooking.Status.PENDING_PAYMENT)

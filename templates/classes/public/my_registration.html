@@ -46,8 +46,26 @@
           <form method="post" action="{% url 'classes:my_registration_finish' token=registration.self_serve_token %}" id="finish-form" class="reg-form" style="margin-bottom:18px" hx-boost="false" data-submit-guard>
             {% csrf_token %}
             <h3 style="margin:0 0 6px">Finish registering</h3>
+            {% if registration.is_gifted %}
+            <p style="margin:0 0 10px;font-size:13px" data-finish-gifted>You've been gifted this class{% if registration.gifted_by %} by {{ registration.gifted_by.display_name }}{% endif %}. Before class, please add your name and sign the waiver below{% if form.custom_question_fields %}, and answer a few short questions{% endif %}.</p>
+            {% else %}
             <p style="margin:0 0 10px;font-size:13px">You booked this class on Eventbrite. Before class, please sign the waiver below{% if form.custom_question_fields %} and answer a few short questions{% endif %}.</p>
+            {% endif %}
             {% if form.non_field_errors %}<ul class="reg-errors">{% for e in form.non_field_errors %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
+            {% if form.asks_name %}
+            <div class="reg-row">
+              <div class="reg-field">
+                <label for="{{ form.first_name.id_for_label }}">First name</label>
+                {{ form.first_name }}
+                {% if form.first_name.errors %}<ul class="reg-errors">{% for e in form.first_name.errors %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
+              </div>
+              <div class="reg-field">
+                <label for="{{ form.last_name.id_for_label }}">Last name</label>
+                {{ form.last_name }}
+                {% if form.last_name.errors %}<ul class="reg-errors">{% for e in form.last_name.errors %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
+              </div>
+            </div>
+            {% endif %}
             {% include "classes/public/_custom_questions.html" %}
             {% if form.create_account %}
             <label class="reg-check" style="margin-top:4px">
@@ -64,12 +82,12 @@
         <div class="dc-igrid">
           <div class="dc-icard">
             <div class="dc-lbl">Registrant</div>
-            <div class="dc-txt">{{ registration.first_name }} {{ registration.last_name }}<br>{{ registration.email }}{% if registration.phone %}<br>{{ registration.phone }}{% endif %}</div>
+            <div class="dc-txt">{% if registration.full_name %}{{ registration.full_name }}<br>{% endif %}{{ registration.email }}{% if registration.phone %}<br>{{ registration.phone }}{% endif %}</div>
           </div>
           <div class="dc-icard">
             <div class="dc-lbl">Status</div>
-            {# A seat someone else paid for shows who did, never what it cost (#1490 part 6, #1671). #}
-            <div class="dc-txt">{{ registration.get_status_display }}{% if registration.is_gift %} · a gift from {{ registration.gift.buyer_name }}{% elif registration.booked_by %} · booked by {{ registration.booked_by.buyer_name }}{% elif registration.net_paid_cents %} · paid {{ registration.net_paid_cents|cents_as_price }}{% elif registration.amount_refunded_cents %} · refunded{% endif %}</div>
+            {# A seat someone else paid for, or gave free, shows who did, never what it cost (#1490 part 6, #1671, #1703). #}
+            <div class="dc-txt">{{ registration.get_status_display }}{% if registration.is_gift %} · a gift from {{ registration.gift.buyer_name }}{% elif registration.is_gifted %} · gifted{% if registration.gifted_by %} by {{ registration.gifted_by.display_name }}{% endif %}{% elif registration.booked_by %} · booked by {{ registration.booked_by.buyer_name }}{% elif registration.net_paid_cents %} · paid {{ registration.net_paid_cents|cents_as_price }}{% elif registration.amount_refunded_cents %} · refunded{% endif %}</div>
           </div>
         </div>
 

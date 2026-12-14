@@ -1737,7 +1737,11 @@ def _render_my_registration(
         and not class_cancelled
     )
     if finish_form is None and needs_finishing(registration):
-        finish_form = FinishRegistrationForm(offering=offering, offers_account=eventbrite_offers_account(registration))
+        finish_form = FinishRegistrationForm(
+            offering=offering,
+            offers_account=eventbrite_offers_account(registration),
+            asks_name=registration.is_gifted,
+        )
     return render(
         request,
         "classes/public/my_registration.html",
@@ -1757,7 +1761,7 @@ def _render_my_registration(
 
 @require_POST
 def my_registration_finish(request: HttpRequest, token: str) -> HttpResponse:
-    """Save an Eventbrite buyer's waivers, answers and account choice from their registration page."""
+    """Save an Eventbrite buyer's waivers, answers and account choice, or a gifted seat's name too (#1703)."""
     from classes.eventbrite_finish import eventbrite_offers_account, needs_finishing
     from classes.eventbrite_orders import AlreadyFinishedError, finish_registration
 
@@ -1768,7 +1772,10 @@ def my_registration_finish(request: HttpRequest, token: str) -> HttpResponse:
     if not needs_finishing(registration):
         return redirect("classes:my_registration", token=token)
     form = FinishRegistrationForm(
-        request.POST, offering=registration.class_offering, offers_account=eventbrite_offers_account(registration)
+        request.POST,
+        offering=registration.class_offering,
+        offers_account=eventbrite_offers_account(registration),
+        asks_name=registration.is_gifted,
     )
     if not form.is_valid():
         return _render_my_registration(request, registration, finish_form=form)
@@ -2465,6 +2472,62 @@ def teach_dashboard(request: HttpRequest) -> HttpResponse:
             **table,
         },
     )
+
+
+def _gift_class_giver(request: HttpRequest) -> tuple[Member, bool]:
+    """Who may use Gift a Class, and whether they see every class (#1703).
+
+    An actual admin with a member record gifts in any class; an active member who can teach
+    gifts in their own. Everyone else is refused.
+
+    Returns:
+        The giver, and True when they may pick any class.
+
+    Raises:
+        PermissionDenied: The viewer may not gift a class.
+    """
+    from django.core.exceptions import PermissionDenied
+
+    from membership.models import Member as MemberModel
+
+    assert request.user.is_authenticated  # @login_required on gift_class guarantees a real User
+    member = MemberModel.objects.filter(user=request.user, status=MemberModel.Status.ACTIVE).first()
+    if member is None:
+        raise PermissionDenied("An active member account is required to gift a class.")
+    view_as = getattr(request, "view_as", None)
+    if view_as is not None and view_as.has_actual("admin"):
+        return member, True
+    if member.can_create_classes:
+        return member, False
+    raise PermissionDenied("Only instructors and admins can gift a class.")
+
+
+@login_required
+@require_http_methods(["GET", "POST"])
+def gift_class(request: HttpRequest) -> HttpResponse:
+    """The Gift a Class modal's body (GET) and its submit (POST), one free seat at a time (#1703).
+
+    A refusal (the class filled or closed, the person already has a seat) redraws the form with
+    the reason under its field. A gift reloads the page with a success message.
+    """
+    from classes.exceptions import GiftRefusedError
+    from classes.forms import GiftClassForm
+
+    giver, sees_every_class = _gift_class_giver(request)
+    form = GiftClassForm(request.POST or None, giver=giver, sees_every_class=sees_every_class)
+    if request.method == "POST" and form.is_valid():
+        offering: ClassOffering = form.cleaned_data["offering"]
+        email: str = form.cleaned_data["email"]
+        try:
+            offering.gift_seat(email, giver=giver)
+        except GiftRefusedError as refusal:
+            form.add_error(refusal.field, str(refusal))
+        else:
+            messages.success(request, f"Gift sent to {email}. They'll add their name and sign the waiver.")
+            response = HttpResponse(status=204)
+            response["HX-Refresh"] = "true"
+            return response
+    return render(request, "classes/partials/gift_class_form.html", {"form": form})
 
 
 def _sessions_json(
@@ -4043,7 +4106,7 @@ def _annotated_registrations(offering: ClassOffering) -> QuerySet[Registration]:
         period=Concat(Value("reg:"), Cast(OuterRef("pk"), output_field=CharField()), Value(":promoted")),
     )
     return (
-        offering.registrations.select_related("member")
+        offering.registrations.select_related("member", "gifted_by")
         .prefetch_related("custom_answers__question", _refunds_prefetch())
         .annotate(
             promoted_email_sent=Exists(promoted_delivery),
