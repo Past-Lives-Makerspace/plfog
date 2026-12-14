@@ -138,6 +138,7 @@ urlpatterns = [
         name="teach_class_discount_codes",
     ),
     path("teach/classes/<int:pk>/emails/", views.teach_class_emails, name="teach_class_emails"),
+    path("teach/gift/", views.gift_class, name="gift_class"),
     path("teach/registrations/", views.teach_registrations, name="teach_registrations"),
     path(
         "teach/registrations/email/",

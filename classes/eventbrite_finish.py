@@ -1,5 +1,8 @@
 """Who still has to finish an Eventbrite booking on plfog, and the email that asks them to (#652).
 
+A Gift a Class seat (#1703) finishes the same way: its holder adds their name, signs the waiver
+and answers the questions on the same form, and its own gifted email is the one that asks.
+
 Kept apart from :mod:`classes.eventbrite_orders` so the scheduled retry in ``core`` can reach it
 without importing the forms and questions modules.
 """
@@ -10,11 +13,16 @@ import logging
 import re
 from dataclasses import dataclass
 
-from django.db.models import CharField, Exists, OuterRef, QuerySet, Value
+from django.db.models import CharField, Exists, OuterRef, Q, QuerySet, Value
 from django.db.models.functions import Cast, Concat
 from django.utils import timezone
 
-from classes.emails import eventbrite_finish_subject, send_eventbrite_finish_registration
+from classes.emails import (
+    eventbrite_finish_subject,
+    gifted_seat_subject,
+    send_eventbrite_finish_registration,
+    send_gifted_seat_email,
+)
 from classes.models import (
     CAPACITY_CONSUMING_REGISTRATION_STATUSES,
     ClassOffering,
@@ -22,6 +30,7 @@ from classes.models import (
     RegistrationQuestion,
     Waiver,
 )
+from core.events.registry import CLASSES_GIFTED_SEAT
 from core.models import EventDelivery, TransactionalEmailLog
 
 _SEAT_ALIAS = re.compile(r"(?P<local>.+)\+seat\d+@(?P<domain>[^@]+)")
@@ -33,7 +42,7 @@ logger = logging.getLogger(__name__)
 
 
 def unfinished_registrations() -> QuerySet[Registration]:
-    """Eventbrite seats in a class still going ahead whose liability waiver nobody has signed.
+    """Eventbrite and gifted seats in a class still going ahead whose liability waiver nobody has signed.
 
     The one rule for who still has finishing to do: the registration page shows the form to
     these and the retry resends their email. A cancelled class leaves its rows CONFIRMED, so
@@ -41,7 +50,8 @@ def unfinished_registrations() -> QuerySet[Registration]:
     """
     return (
         Registration.objects.filter(
-            source=Registration.Source.EVENTBRITE, status__in=CAPACITY_CONSUMING_REGISTRATION_STATUSES
+            source__in=[Registration.Source.EVENTBRITE, Registration.Source.GIFTED],
+            status__in=CAPACITY_CONSUMING_REGISTRATION_STATUSES,
         )
         .exclude(class_offering__status=ClassOffering.Status.CANCELLED)
         .exclude(waivers__kind=Waiver.Kind.LIABILITY)
@@ -54,7 +64,13 @@ def needs_finishing(registration: Registration) -> bool:
 
 
 def send_finish_email(registration: Registration, *, to: str) -> None:
-    """Send the finish email for ``registration`` to ``to``; emit's ledger makes a repeat a no-op."""
+    """Send the finish email for ``registration`` to ``to``; emit's ledger makes a repeat a no-op.
+
+    A gifted seat's finish email is its gifted email (#1703).
+    """
+    if registration.is_gifted:
+        send_gifted_seat_email(registration, to=to)
+        return
     send_eventbrite_finish_registration(
         registration,
         to=to,
@@ -86,15 +102,16 @@ def resend_unsent_finish_emails(limit: int) -> ResendResult:
     seats go first and capped ones are skipped before they count, so they never crowd out a
     new seat. Reaching the cap logs a warning, once.
     """
+    reg = Cast(OuterRef("pk"), output_field=CharField())
     sent = EventDelivery.objects.filter(
-        event_key=FINISH_EVENT,
-        period=Concat(Value("reg:"), Cast(OuterRef("pk"), output_field=CharField()), Value(":eventbrite-finish")),
+        Q(event_key=FINISH_EVENT, period=Concat(Value("reg:"), reg, Value(":eventbrite-finish")))
+        | Q(event_key=CLASSES_GIFTED_SEAT, period=Concat(Value("reg:"), reg, Value(":gifted")))
     )
     rows = (
         unfinished_registrations()
         .filter(class_offering__sessions__starts_at__gte=timezone.now())
         .exclude(Exists(sent))
-        .select_related("class_offering")
+        .select_related("class_offering", "gifted_by")
         .distinct()
         .order_by("-pk")
     )
@@ -104,7 +121,13 @@ def resend_unsent_finish_emails(limit: int) -> ResendResult:
             break
         to = seat_owner_email(registration.email)
         log = TransactionalEmailLog.objects.filter(
-            trigger_kind=FINISH_EVENT, to_email=to, subject=eventbrite_finish_subject(registration.class_offering)
+            trigger_kind=CLASSES_GIFTED_SEAT if registration.is_gifted else FINISH_EVENT,
+            to_email=to,
+            subject=(
+                gifted_seat_subject(registration)
+                if registration.is_gifted
+                else eventbrite_finish_subject(registration.class_offering)
+            ),
         )
         failures = log.filter(status=TransactionalEmailLog.Status.FAILED)
         if failures.count() >= MAX_FINISH_ATTEMPTS:
@@ -136,4 +159,6 @@ def eventbrite_offers_account(registration: Registration) -> bool:
     keep the invite only guard. A ``+seatN`` seat is never offered one: the address is an
     alias nobody owns, and the account would be minted on it.
     """
+    if registration.is_gifted:
+        return False  # a free seat keeps the invite only guard; nothing was bought (#1703)
     return _SEAT_ALIAS.fullmatch(registration.email) is None

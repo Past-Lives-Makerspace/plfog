@@ -10,7 +10,7 @@ Context:
 {% endcomment %}
 <tr id="reg-row-{{ reg.pk }}"{% if reg.status == 'cancelled' or reg.status == 'refunded' %} class="pl-row--inactive"{% endif %}>
     <td>
-        <a href="{% url 'classes:admin_registration_detail' pk=reg.pk %}">{{ reg.first_name }} {{ reg.last_name }}</a>
+        <a href="{% url 'classes:admin_registration_detail' pk=reg.pk %}">{% if reg.full_name %}{{ reg.full_name }}{% else %}<span class="pl-roster-name-pending" data-roster-name-pending>Name to come</span>{% endif %}</a>
         {% if reg.pronouns %} <span style="color:var(--hub-text-muted); font-size:0.8rem;">({{ reg.pronouns }})</span>{% endif %}
         {% if reg.source == "eventbrite" %}
             <span class="pl-status-badge pl-status-badge--muted" data-roster-source="eventbrite">Eventbrite</span>
@@ -25,7 +25,12 @@ Context:
         {% elif reg.refund_state == "full" and reg.status != "refunded" %}<span class="pl-status-badge pl-status-badge--muted" data-roster-flag="refunded">Refunded</span>{% endif %}
     </td>
     <td>
-        {% if reg.payment_due_cents > 0 %}
+        {% if reg.is_gifted %}
+            {# A Gift a Class seat (#1703): free, so it shows who gave it in place of a price. #}
+            <span class="pl-status-badge pl-status-badge--gift" data-roster-flag="gifted">Gifted</span>
+            {% if reg.gifted_by %}<div class="pl-paid-note">By {{ reg.gifted_by.staff_label }}</div>{% endif %}
+            {% if not reg.has_liability_waiver and reg.consumes_seat %}<div class="pl-paid-note pl-paid-note--warn" data-roster-flag="finish-pending">Name and waiver to come</div>{% endif %}
+        {% elif reg.payment_due_cents > 0 %}
             {% if reg.is_unpaid %}
                 <span class="pl-status-badge pl-status-badge--warn">Unpaid · {{ reg.balance_due_cents|cents_as_dollars }}</span>
             {% else %}

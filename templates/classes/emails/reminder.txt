@@ -1,4 +1,4 @@
-{% load rich_text %}Hi {{ registration.first_name }},
+{% load rich_text %}Hi {{ registration.greeting_name }},
 
 This is a reminder that your class "{{ offering.title }}" starts on {{ session.starts_at|date:"l, F j" }} at {{ session.starts_at|time:"g:i A" }}.
 

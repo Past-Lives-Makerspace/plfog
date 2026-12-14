@@ -1,0 +1,30 @@
+{% comment %}
+The Gift a Class modal's body (#1703). The My Classes and Manage Classes headers load it by hx-get into
+components/modal.html "gift-class"; the form posts back into the same body, so a refusal re-renders
+here with its reason under the field, and a gift answers 204 + HX-Refresh with a success message.
+Served by classes.views.gift_class with form (GiftClassForm).
+{% endcomment %}
+{% if form.has_classes %}
+<form data-gift-class-form
+      hx-post="{% url 'classes:gift_class' %}"
+      hx-target="#gift-class-body"
+      hx-swap="innerHTML">
+    {% csrf_token %}
+    <p class="pl-form-note" style="margin-top:0;">Give someone a free seat in a class{% if not form.fields.offering.names_instructors %} you teach{% endif %}. We email them; they add their name and sign the waiver.</p>
+    {% if form.non_field_errors %}<ul class="pl-field-errors">{% for e in form.non_field_errors %}<li class="pl-field-error">{{ e }}</li>{% endfor %}</ul>{% endif %}
+    {% include "components/form_field.html" with field=form.offering field_hint="Only live classes with a seat open." %}
+    {% include "components/form_field.html" with field=form.email field_hint="Their gift email, reminders and class emails go here." %}
+    <p class="pl-gift-class-free" data-gift-class-free>Free: nothing is charged, and it stays out of payouts and paid totals.</p>
+    <div class="pl-modal__actions">
+        <button type="button" class="pl-btn pl-btn--secondary" @click="$dispatch('close-modal', 'gift-class')">Cancel</button>
+        <button type="submit" class="pl-btn pl-btn--primary" data-gift-class-submit>Send Gift</button>
+    </div>
+</form>
+{% else %}
+<div data-gift-class-empty>
+    <p class="pl-gift-class-empty">{% if form.fields.offering.names_instructors %}No class has a seat open right now.{% else %}None of your classes has a seat open right now.{% endif %} A class shows here once it is live and has room.</p>
+    <div class="pl-modal__actions">
+        <button type="button" class="pl-btn pl-btn--secondary" @click="$dispatch('close-modal', 'gift-class')">Close</button>
+    </div>
+</div>
+{% endif %}

@@ -551,6 +551,7 @@ CLASSES_DUPLICATE_PAYMENT_ALERT = "classes.duplicate_payment_alert"  # a settled
 CLASSES_ORPHANED_PAYMENT_ALERT = "classes.orphaned_payment_alert"  # paid on a registration that lost its seat
 CLASSES_EVENTBRITE_FINISH_REGISTRATION = "classes.eventbrite_finish_registration"  # an Eventbrite buyer's finish link
 CLASSES_GIFT_RECEIPT = "classes.gift_receipt"  # the buyer's receipt for a class they gave someone (#1490 part 6)
+CLASSES_GIFTED_SEAT = "classes.gifted_seat"  # a free seat an instructor or admin gave you, to finish (#1703)
 BILLING_LATE_FEE_ORPHAN_PAYMENT = "billing.late_fee_orphan_payment"  # a paid fee Checkout with no fee to mark
 MEMBERSHIP_ORIENTATION_ORPHAN_PAYMENT = "membership.orientation_orphan_payment"  # a paid Checkout, no booking
 AUTOMATION_FAILED = "automation.failed"  # a scheduled job failed (Webmasters, once a day per job)
@@ -907,6 +908,18 @@ _NEW_EVENTS: list[EventType] = [
         key=CLASSES_GIFT_RECEIPT,
         label="Gift a class receipt",
         description="The buyer's receipt for a class they gave someone: who it is for and how it was paid.",
+        category="Classes",
+        recipient=Recipients.REGISTRANT,
+        channels=(),
+        activity_kind=None,
+    ),
+    # A free seat given with Gift a Class (#1703): the holder's one email, with the link to add their
+    # name and sign the waiver. It goes only through ``email_to``, to someone who may have no account,
+    # so it declares no channel and stays off the settings matrix, like the Eventbrite finish email.
+    EventType(
+        key=CLASSES_GIFTED_SEAT,
+        label="You've been gifted a class",
+        description="A free seat an instructor or admin gave someone, with the link to add their name and sign the waiver.",
         category="Classes",
         recipient=Recipients.REGISTRANT,
         channels=(),

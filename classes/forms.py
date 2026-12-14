@@ -16,7 +16,9 @@ from django.db import models
 from django.db.models import BLANK_CHOICE_DASH, Q
 from django.forms import BaseInlineFormSet, inlineformset_factory
 from django.forms.formsets import DELETION_FIELD_NAME
+from django.template.defaultfilters import pluralize
 from django.utils import timezone
+from django.utils.formats import date_format
 from django.utils.functional import cached_property
 from django.utils.html import format_html
 from django.utils.text import slugify
@@ -3092,9 +3094,12 @@ class FinishRegistrationForm(forms.Form):
     Eventbrite has already taken the name, email and payment, so this asks only what its
     checkout cannot: the same signatures and questions :class:`RegistrationForm` asks, saved
     the same way. ``offers_account`` comes from ``eventbrite_offers_account``; without it the
-    account box is not shown.
+    account box is not shown. A Gift a Class seat (#1703) has no name yet, so ``asks_name`` adds
+    first and last name, saved onto the registration with the waivers.
     """
 
+    first_name = forms.CharField(max_length=100, label="First name")
+    last_name = forms.CharField(max_length=100, label="Last name")
     liability_signature = forms.CharField(max_length=255, label="Type your full name to sign the liability waiver")
     accepts_liability = forms.BooleanField(label="I have read and agree to the liability waiver above.")
     model_release_signature = forms.CharField(
@@ -3109,9 +3114,15 @@ class FinishRegistrationForm(forms.Form):
         label="Create a Past Lives account so you can manage your bookings. No password, we'll email you a sign-in code.",
     )
 
-    def __init__(self, *args: Any, offering: ClassOffering, offers_account: bool, **kwargs: Any) -> None:
+    def __init__(
+        self, *args: Any, offering: ClassOffering, offers_account: bool, asks_name: bool = False, **kwargs: Any
+    ) -> None:
         super().__init__(*args, **kwargs)
         self.offering = offering
+        self.asks_name = asks_name
+        if not asks_name:
+            self.fields.pop("first_name")
+            self.fields.pop("last_name")
         if not offering.requires_model_release:
             self.fields.pop("model_release_signature")
             self.fields.pop("accepts_model_release")
@@ -3137,13 +3148,78 @@ class FinishRegistrationForm(forms.Form):
         return bool(self.cleaned_data.get("create_account"))
 
     def save_to(self, registration: Registration, *, settings_obj: ClassSettings, client_ip: str) -> None:
-        """Write the signatures and answers onto ``registration``, as :class:`RegistrationForm` does."""
+        """Write the name (when asked), signatures and answers onto ``registration``, as :class:`RegistrationForm` does."""
+        if self.asks_name:
+            registration.first_name = self.cleaned_data["first_name"].strip()
+            registration.last_name = self.cleaned_data["last_name"].strip()
+            registration.save(update_fields=["first_name", "last_name"])
         create_waivers(registration, settings_obj=settings_obj, cleaned_data=self.cleaned_data, client_ip=client_ip)
         rows = [
             RegistrationAnswer(registration=registration, question_id=qid, answer_text=text)
             for qid, text in collect_answers(self, self._custom_questions).items()
         ]
         RegistrationAnswer.objects.bulk_create(rows)
+
+
+class GiftClassChoiceField(forms.ModelChoiceField):
+    """The Gift a Class picker: each class with its first date and the seats it has left (#1703)."""
+
+    def __init__(self, *args: Any, names_instructors: bool, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.names_instructors = names_instructors
+
+    def label_from_instance(self, obj: ClassOffering) -> str:  # type: ignore[override]  # django-stubs types obj as Model
+        """ "Wheel Throwing Basics · Sat, Dec 19 · 3 seats left", with the instructors after the date for an admin."""
+        first = getattr(obj, "first_session_at", None)
+        when = date_format(timezone.localtime(first), "D, M j") if first is not None else "Flexible dates"
+        parts = [obj.title, when]
+        if self.names_instructors and obj.staff_instructor_names:
+            parts.append(obj.staff_instructor_names)
+        if not obj.is_flexible:
+            left = obj.capacity - obj.gift_seats_used  # type: ignore[attr-defined]  # ClassOfferingQuerySet.giftable annotation
+            parts.append(f"{left} seat{pluralize(left)} left")
+        return " · ".join(parts)
+
+
+class GiftClassForm(forms.Form):
+    """Gift a Class (#1703): one free seat, for one email, in one class the giver may gift.
+
+    The picker is the gate: the giver's own classes that are open with a seat left, or every
+    such class for an admin (``sees_every_class``). A POST naming any other class is refused as
+    an invalid choice.
+    """
+
+    offering = GiftClassChoiceField(
+        queryset=ClassOffering.objects.none(),
+        names_instructors=False,
+        label="Class",
+        empty_label="Choose a class",
+        error_messages={"invalid_choice": "Pick one of your classes with a seat open."},
+    )
+    email = forms.EmailField(label="Their email", max_length=254)
+
+    def __init__(self, *args: Any, giver: Member, sees_every_class: bool, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        # The rows' manager joins the member, so an admin's labels name each class's instructors with no query per class.
+        classes = ClassOffering.objects.giftable().prefetch_related("instructor_rows")
+        if not sees_every_class:
+            classes = classes.filter(instructors=giver)
+        field = self.fields["offering"]
+        assert isinstance(field, GiftClassChoiceField)
+        field.queryset = classes
+        field.names_instructors = sees_every_class
+        self.fields["email"].widget.attrs.update({"autocomplete": "off", "placeholder": "name@example.com"})
+
+    @property
+    def has_classes(self) -> bool:
+        """Whether the picker has any class to offer; the modal says so when it has none."""
+        field = self.fields["offering"]
+        assert isinstance(field, GiftClassChoiceField)
+        return field.queryset.exists()  # type: ignore[union-attr]  # set in __init__
+
+    def clean_email(self) -> str:
+        """The address as typed, trimmed; the seat check ignores case (:meth:`ClassOffering.gift_seat`)."""
+        return self.cleaned_data["email"].strip()
 
 
 class ClassSettingsForm(forms.ModelForm):
