@@ -5,7 +5,7 @@
 {% block meta_description %}{{ piece.description|truncatechars:155 }}{% endblock %}
 {# Reached by its QR label or its link, never by search (#1484): noindex, and in no sitemap. #}
 {% block robots %}<meta name="robots" content="noindex">{% endblock %}
-{% block classes_extra_head %}<link rel="stylesheet" href="{% static 'css/sell-public.css' %}">{% endblock %}
+{% block classes_extra_head %}<link rel="stylesheet" href="{% static 'css/sell-public.css' %}">{% if takes_codes %}<link rel="stylesheet" href="{% static 'css/classes-register.css' %}"><link rel="stylesheet" href="{% static 'css/credit.css' %}">{% endif %}{% endblock %}
 
 {% block portal_content %}
 {% with photos=piece.photos.all cover=piece.cover %}
@@ -39,18 +39,20 @@
     </section>
     {% else %}
     {# Yes, buy it shows only while the Piece sales switch is on (#1484, part 4); its Checkout checks again. #}
-    <section class="pl-piece__card" data-piece-check>
+    <section class="pl-piece__card" id="piece-buy" data-piece-check>
       <p class="pl-piece__lead">Is this the piece in front of you?</p>
+      {% if takes_codes %}{% include "sell/public/_gift_code.html" %}{% endif %}
       <div class="pl-piece__actions">
         {% if can_buy %}
-        <form method="post" action="{% url 'sell_public:buy' piece.uuid %}" class="pl-piece__buy" hx-boost="false">
+        <form method="post" action="{% url 'sell_public:buy' piece.uuid %}" id="piece-buy-form" class="pl-piece__buy" hx-boost="false">
           {% csrf_token %}
+          {% if code.certificate %}<input type="hidden" name="gift_code" value="{{ code.certificate.code }}"><input type="hidden" name="gift_shown_cents" value="{{ code.spend.code_cents }}">{% endif %}
           <button type="submit" class="pl-btn pl-btn--primary" data-piece-buy>Yes, buy it</button>
         </form>
         {% endif %}
         <a href="?wrong=1" class="pl-btn pl-btn--secondary" data-piece-not-it>No, this isn't it</a>
       </div>
-      <p class="pl-piece__final">All sales are final.</p>
+      <p class="pl-piece__final">{% if code.spend.covers %}No card needed: your gift code pays for this piece. {% endif %}All sales are final.</p>
     </section>
     {% endif %}
 

@@ -1,0 +1,4 @@
+# No member announcement yet: the Gift certificates switch is off, so no code exists to type at a piece's checkout.
+# Members hear about gift codes with the PR that turns selling on.
+bump = "patch"
+audience = "internal"

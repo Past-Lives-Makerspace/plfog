@@ -276,3 +276,22 @@ class ShopForm(forms.Form):
         Member.ShopVisibility.UNLISTED.value: "Your own shop page for anyone with its link. Not on the Past Lives shop.",
         Member.ShopVisibility.OFF.value: "No shop page. Your pieces sell by their QR labels only.",
     }
+
+
+class CodeBuyerForm(forms.Form):
+    """Who is buying, asked on the piece page when a gift code pays it all and no Stripe page asks (#1490 part 8).
+
+    Both required (Felix, 2026-12-13): the name goes on the sale as Stripe's would, the email gets the receipt.
+    """
+
+    buyer_name = forms.CharField(
+        label="Your name",
+        max_length=255,
+        widget=forms.TextInput(attrs={"autocomplete": "name", "class": _TEXT}),
+        error_messages={"required": "Enter your name."},
+    )
+    buyer_email = forms.EmailField(
+        label="Email for your receipt",
+        widget=forms.EmailInput(attrs={"autocomplete": "email", "class": _TEXT}),
+        error_messages={"required": "Enter the email your receipt goes to."},
+    )

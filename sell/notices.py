@@ -115,6 +115,9 @@ def receipt_context(sale: Sale) -> dict[str, Any]:
         "artists": sale.artist_names,
         "price": sale.price_display,
         "sold_on": timezone.localtime(sale.sold_at),
+        # #1490 part 8: a gift code's part and the card's, each named; "" for a part that paid nothing.
+        "code_paid": _dollars(sale.credit_cents) if sale.credit_cents else "",
+        "card_paid": _dollars(sale.card_cents) if sale.card_cents else "",
     }
 
 
