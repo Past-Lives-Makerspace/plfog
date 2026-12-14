@@ -161,8 +161,12 @@ Dollar credit anyone can buy for someone, signed in or not (`billing.GiftCertifi
 _Avoid_: gift card, voucher, coupon (a discount code is something else).
 
 **Gift (a gifted class)**:
-A class seat one person buys for another on Register's This is a gift (`classes.RegistrationGift`, #1490 part 6). The **recipient** is the registration's own name and email: they hold the seat and get every class email. The **buyer** is the gift row: they pay, get the receipt, any payment link and any refund, and sign the waiver for the recipient (`Waiver.signed_for`). `Registration.payer_email` and `payer_member` answer who pays, for a gift or not.
+A class seat one person buys for another, ticked This is a gift on a Someone else row of Who's Coming? (`classes.RegistrationGift` with `kind = gift`, #1490 part 6, #1671). The **recipient** is the registration's own name and email: they hold the seat, get every class email and sign their own waiver from the gift email. The **buyer** is the gift row: they pay, get the order's receipt, any payment link and any refund. `Registration.payer_email` and `payer_member` answer who pays, for a gift or not.
 _Avoid_: gift certificate (dollar credit with a code, something else), sponsor, payer seat.
+
+**Group order (booked seat)**:
+Several seats in one class bought in one Stripe Checkout on Register's Who's Coming? (#1671), behind the Manage Features switch Book several seats in one checkout. Each row is Me (the buyer's own registration) or Someone else, whose registration carries the buyer on a `RegistrationGift` with `kind = group_seat`, or `gift` when ticked. Every seat is its own registration, refunded alone to the buyer; the seats share one `stripe_session_id`. A booked seat's person signs their own waiver from their confirmation.
+_Avoid_: cart (part 2 of #1671, several classes), group booking, party.
 
 **Piece**:
 One item a Member sells from a shelf by its QR code (`sell.Piece`, #1484): photos with one cover, a title, a short description, a price of at least $1, how many are left, and its artists (the Member who listed it and any co-artists), each with a **share**: a whole percent of the artists' portion of a sale, the shares totalling 100. Its status is Listed, Hidden or Sold (none left). Hide takes it off sale until it is relisted; Delete removes it for good.

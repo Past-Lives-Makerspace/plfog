@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import date
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, cast
@@ -2491,17 +2491,97 @@ class RegistrationQuestionForm(forms.ModelForm):
 MEMBERS_ONLY_REFUSAL = "This code is for members. Sign in to use it."
 
 
-GIFT_FIELDS = ("is_gift", "gift_first_name", "gift_last_name", "gift_email", "gift_message")
-"""The This is a gift box's fields (#1490 part 6), offered only where a gift may be made."""
-
-GIFT_REQUIRED = {
-    "gift_first_name": "Enter their first name.",
-    "gift_last_name": "Enter their last name.",
-    "gift_email": "Enter their email, so we can send them the class.",
+#: The most seats one order takes, whatever the class has left (#1671).
+SEAT_CAP = 10
+SEAT_PREFIX = "seat"
+SEAT_ME = "me"
+SEAT_OTHER = "other"
+SEAT_REQUIRED = {
+    "first_name": "Enter their first name.",
+    "last_name": "Enter their last name.",
+    "email": "Enter their email, so we can send them the class.",
 }
-"""What a ticked gift box must name, and what each blank says."""
+SEAT_REPEATED_EMAIL = "Each seat needs a different email"
+SEAT_ALREADY_SEATED = "This email already has a seat in this class"
+SEAT_ON_WAITLIST = "This email is on this class's waitlist"
+SEAT_OWN_EMAIL = "That is your email. Choose Me for your own seat."
+SEAT_ONE_ME = "Only one person can be you."
+SEAT_ROWS_REFUSED = "Check the people under Who's Coming?"
 
-GIFT_TO_SELF_REFUSAL = "That is your own email. To sign yourself up, untick This is a gift."
+
+def seats_left_refusal(spots: int) -> str:
+    """What the page says when the class has fewer seats left than the order asks for (#1671)."""
+    return (
+        f"Only {spots} seat{'' if spots == 1 else 's'} {'is' if spots == 1 else 'are'} left. Lower the number of seats."
+    )
+
+
+def code_uses_refusal(code: DiscountCode, left: int, seats: int) -> str:
+    """Refuse a discount code with fewer uses left than the order has seats, naming the uses left (#1671, Felix)."""
+    uses = f"{left} use{'' if left == 1 else 's'}"
+    return f"{code.code} has {uses} left and this order has {seats} seats. Choose {left} seats or remove the code."
+
+
+class SeatForm(forms.Form):
+    """One person in Who's Coming? (#1671): the buyer themselves (Me), or someone they are paying for.
+
+    Me carries nothing of its own: the buyer's name, email, questions and waiver are the form above it.
+    Someone else names the person, who gets their own registration and signs their own waiver from
+    their confirmation email.
+    """
+
+    kind = forms.ChoiceField(choices=((SEAT_ME, "Me"), (SEAT_OTHER, "Someone else")), widget=forms.HiddenInput)
+    first_name = forms.CharField(max_length=100, required=False, label="Their first name")
+    last_name = forms.CharField(max_length=100, required=False, label="Their last name")
+    email = forms.EmailField(required=False, label="Their email")
+    # This is a gift (#1490 part 6, now one per Someone else row): the person gets the gift email and this note.
+    is_gift = forms.BooleanField(required=False, label="This is a gift")
+    message = forms.CharField(
+        max_length=500, required=False, label="A note for them (optional)", widget=forms.Textarea(attrs={"rows": 3})
+    )
+
+    def __init__(self, *args: Any, offers_gift: bool = False, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        # A gift is offered only while the Gift certificates switch is on too; otherwise a posted box is ignored.
+        self.offers_gift = offers_gift
+
+    @property
+    def gifting(self) -> bool:
+        """Whether this validated row is someone else's seat given as a gift."""
+        return (
+            self.offers_gift and self.cleaned_data.get("kind") == SEAT_OTHER and bool(self.cleaned_data.get("is_gift"))
+        )
+
+    def clean(self) -> dict[str, Any]:
+        data = super().clean() or {}
+        if data.get("kind") == SEAT_OTHER:
+            for name, missing in SEAT_REQUIRED.items():
+                # A malformed email is already refused by its own field, so it is not refused twice.
+                if not data.get(name) and name not in self.errors:
+                    self.add_error(name, missing)
+        return data
+
+
+class BaseSeatFormSet(forms.BaseFormSet):
+    """Who's Coming?: one row per seat, at most one of them Me."""
+
+    def clean(self) -> None:
+        if any(self.errors):
+            return
+        if sum(1 for form in self.forms if form.cleaned_data.get("kind") == SEAT_ME) > 1:
+            raise forms.ValidationError(SEAT_ONE_ME)
+
+
+SeatFormSet = forms.formset_factory(
+    SeatForm,
+    formset=BaseSeatFormSet,
+    extra=0,
+    min_num=1,
+    validate_min=True,
+    max_num=SEAT_CAP,
+    validate_max=True,
+    absolute_max=SEAT_CAP,
+)
 
 
 class RegistrationForm(forms.ModelForm):
@@ -2546,17 +2626,6 @@ class RegistrationForm(forms.ModelForm):
     # The gift code the page applied and what it showed coming off the code (#1490 part 4c).
     gift_code = forms.CharField(max_length=40, required=False, widget=forms.HiddenInput)
     gift_shown_cents = forms.IntegerField(required=False, min_value=0, widget=forms.HiddenInput)
-    # This is a gift (#1490 part 6): the recipient takes the seat, and the name and email above become the buyer's.
-    is_gift = forms.BooleanField(required=False, label="This is a gift")
-    gift_first_name = forms.CharField(max_length=100, required=False, label="Their first name")
-    gift_last_name = forms.CharField(max_length=100, required=False, label="Their last name")
-    gift_email = forms.EmailField(required=False, label="Their email")
-    gift_message = forms.CharField(
-        max_length=500,
-        required=False,
-        label="A note for them (optional)",
-        widget=forms.Textarea(attrs={"rows": 3}),
-    )
 
     class Meta:
         model = Registration
@@ -2599,10 +2668,29 @@ class RegistrationForm(forms.ModelForm):
         refresh_params: Mapping[str, str] | None = None,
         resuming: Registration | None = None,
         gift_rate_key: str = "",
+        offers_seats: bool = False,
+        quote_seats: int = 1,
         **kwargs,
     ) -> None:
         super().__init__(*args, **kwargs)
         self.offering = offering
+        # Who's Coming? (#1671): several seats in one checkout, while the Manage Features switch is on.
+        # ``quote_seats`` is the seat count a price refresh carries; a submit counts its own rows.
+        self.offers_seats = offers_seats
+        self._quote_seats = max(1, min(quote_seats, self.seat_cap)) if offers_seats else 1
+        self.offers_seat_gifts = offers_seats and is_selling()
+        self.seats = (
+            SeatFormSet(
+                self.data if self.is_bound else None,
+                prefix=SEAT_PREFIX,
+                # The page starts with one Me row. A submit carries its own rows: given this initial too, a lone
+                # Me row would read as unchanged and fail the formset's minimum of one.
+                initial=None if self.is_bound else [{"kind": SEAT_ME}],
+                form_kwargs={"offers_gift": self.offers_seat_gifts},
+            )
+            if offers_seats
+            else None
+        )
         # The unfinished signup this submission goes back to, whose held credit is the member's to spend again.
         self.resuming = resuming
         self.settings_obj = settings_obj
@@ -2647,7 +2735,6 @@ class RegistrationForm(forms.ModelForm):
             if not self.is_bound:
                 self.fields["create_account"].initial = True
         self._drop_money_fields_not_offered()
-        self._wire_gift_box()
         # A non-stacking sale can't be combined with discount codes — drop the
         # code box entirely so the buyer is told up-front on the page, never
         # rejected after submit.
@@ -2656,6 +2743,8 @@ class RegistrationForm(forms.ModelForm):
             self.fields.pop("discount_code", None)
         self._custom_questions = list(active_questions())
         inject_fields(self, self._custom_questions, custom_answers_initial)
+        if offers_seats:
+            self._wire_me_only_fields()
         self._wire_price_refresh()
         # On the first GET render, pre-fill the discount field with the best
         # class-scoped auto-apply code (if one exists). The registrant can
@@ -2681,17 +2770,6 @@ class RegistrationForm(forms.ModelForm):
             # A gift code pays for a seat, and only while the Gift certificates switch is on (#1490 part 4c).
             self.fields.pop("gift_code")
             self.fields.pop("gift_shown_cents")
-            # So is This is a gift, which never lands on a waitlist: a claim or a promotion would ask the recipient to pay (#1490 part 6).
-            for name in GIFT_FIELDS:
-                self.fields.pop(name)
-
-    def _wire_gift_box(self) -> None:
-        """Bind This is a gift and the recipient's name to the form's Alpine scope (``templates/classes/public/register.html``)."""
-        if not self.offers_gift:
-            return
-        self.fields["is_gift"].widget.attrs["x-model"] = "gift"
-        self.fields["gift_first_name"].widget.attrs["x-model"] = "giftFirst"
-        self.fields["gift_last_name"].widget.attrs["x-model"] = "giftLast"
 
     def _wire_price_refresh(self) -> None:
         """Re-fetch the price summary when the email or the code box changes.
@@ -2717,7 +2795,7 @@ class RegistrationForm(forms.ModelForm):
         refresh_attrs = {
             "hx-get": url,
             "hx-trigger": "change",
-            "hx-include": "[name=email],[name=discount_code],[name=use_credit],[name=gift_code][form=reg-form]",
+            "hx-include": "[name=email],[name=discount_code],[name=use_credit],[name=gift_code][form=reg-form],[name=seats]",
             "hx-target": "#reg-price-summary",
             "hx-select": "#reg-price-summary",
             "hx-swap": "outerHTML",
@@ -2775,17 +2853,21 @@ class RegistrationForm(forms.ModelForm):
 
     def clean(self) -> dict:
         data = super().clean() or {}
-        if self.gifting:
-            self._clean_gift()
         # None is a flexible class: no seat cap, so it is never sold out (#545).
         spots = self.offering.spots_remaining
         if not self.is_waitlist and not self.holds_seat and spots is not None and spots <= 0:
             raise forms.ValidationError("This class is sold out.")
-        if self.offering.requires_model_release and not data.get("accepts_model_release"):
+        if self.seats is not None:
+            if not self.seats.is_valid():
+                raise forms.ValidationError(SEAT_ROWS_REFUSED)
+            if self.is_group_order:
+                self._clean_group_order()
+        # The buyer signs the photo release only for their own seat (#1671).
+        if self.offering.requires_model_release and self.has_me and not data.get("accepts_model_release"):
             self.add_error("accepts_model_release", "Photo release acceptance is required for this class.")
         if not self.is_waitlist:
             # Stripe rejects USD charges under $0.50. Either drop to 0 (free) or be at/above the minimum.
-            final_price = self.compute_final_price_cents()
+            final_price = self.compute_final_price_cents() * self.seat_count
             if 0 < final_price < STRIPE_MIN_CHARGE_CENTS:
                 raise forms.ValidationError(
                     "The total comes out to less than $0.50, which we can't charge online. "
@@ -2797,35 +2879,189 @@ class RegistrationForm(forms.ModelForm):
                 raise forms.ValidationError(str(CreditChangedError()))
         return data
 
-    def _clean_gift(self) -> None:
-        """A gift names the recipient, and the recipient is not the buyer."""
-        for name, missing in GIFT_REQUIRED.items():
-            # A malformed email is already refused by its own field, so it is not refused twice.
-            if not self.cleaned_data.get(name) and name not in self.errors:
-                self.add_error(name, missing)
-        gift_email = self.cleaned_data.get("gift_email", "")
-        if gift_email and gift_email.lower() == self.cleaned_data.get("email", "").lower():
-            self.add_error("gift_email", GIFT_TO_SELF_REFUSAL)
+    # --- Who's Coming? (#1671) -------------------------------------------------------------------
+
+    @cached_property
+    def seat_cap(self) -> int:
+        """The most seats this page offers: the seats left, at most :data:`SEAT_CAP`; a class with no cap offers 10."""
+        spots = self.offering.spots_remaining
+        return SEAT_CAP if spots is None else max(1, min(SEAT_CAP, spots))
+
+    @cached_property
+    def _posted_seat_total(self) -> int:
+        """How many Who's Coming? rows the submit carried, read before validation; 0 when it carried none."""
+        try:
+            total = int(self.data.get(f"{SEAT_PREFIX}-TOTAL_FORMS", 0))
+        except (TypeError, ValueError):
+            return 0
+        return max(0, min(total, SEAT_CAP))
+
+    @cached_property
+    def has_me(self) -> bool:
+        """Whether one of the seats is the buyer's own: the page starts with one, and a submit says so in its rows.
+
+        Read before validation, because it decides whether the buyer's waiver and questions are asked at all.
+        """
+        if self.seats is None or not self.is_bound:
+            return True
+        return any(self.data.get(f"{SEAT_PREFIX}-{index}-kind") == SEAT_ME for index in range(self._posted_seat_total))
 
     @property
-    def offers_gift(self) -> bool:
-        """Whether the page draws This is a gift: the Gift certificates switch is on and this is no waitlist signup."""
-        return "is_gift" in self.fields
+    def seat_count(self) -> int:
+        """The seats this page prices: the rows a submit carried, else the count a price refresh carried, else 1."""
+        if self.seats is None:
+            return 1
+        if self.is_bound:
+            return max(1, self._posted_seat_total)
+        return self._quote_seats
 
     @property
-    def gifting(self) -> bool:
-        """Whether this validated submission signs someone else up as a gift (#1490 part 6)."""
-        return self.offers_gift and bool(self.cleaned_data["is_gift"])
+    def is_group_order(self) -> bool:
+        """Whether this submit is more than the buyer's own one seat: several seats, or a seat for someone else.
+
+        One seat that is Me is today's signup and goes through today's path, resume and all.
+        """
+        return self.seats is not None and (self.seat_count > 1 or not self.has_me)
 
     @property
-    def gift_ticked(self) -> bool:
-        """Whether the page renders This is a gift ticked, as posted; False on a first render."""
-        return self.offers_gift and bool(self["is_gift"].value())
+    def shows_payer_line(self) -> bool:
+        """Whether Register says "Paying as <name>" in place of the payer's fields: a signed in member, all known.
 
-    @property
-    def attendee_email(self) -> str:
-        """The validated address of the person taking the class: a gift's recipient, else the email typed."""
-        return str(self.cleaned_data["gift_email"] if self.gifting else self.cleaned_data["email"])
+        The fields still post, hidden. A member missing a name, or a redraw with an error on one, gets the fields.
+        """
+        names = ("first_name", "last_name", "email")
+        return (
+            self.seats is not None
+            and self.member is not None
+            and all(str(self[name].value() or "").strip() for name in names)
+            and not any(name in self.errors for name in names)
+        )
+
+    def _wire_me_only_fields(self) -> None:
+        """Ask the buyer's waiver and required questions only while a seat is Me: the page hides them otherwise.
+
+        ``hasMe`` is the Who's Coming? component's (``templates/classes/public/_seats.html``), so a hidden
+        field never blocks the browser's submit; a submit with no Me row does not require them either.
+        """
+        names: list[str] = [name for name in ("liability_signature", "accepts_liability") if name in self.fields]
+        names += [f"custom_q_{q.pk}" for q in self._custom_questions if self.fields[f"custom_q_{q.pk}"].required]
+        for name in names:
+            self.fields[name].widget.attrs["x-bind:required"] = "hasMe"
+            if self.is_bound and not self.has_me:
+                self.fields[name].required = False
+
+    def seats_state(self) -> dict[str, Any]:
+        """Who's Coming? as the page renders it, for the component to start from: rows as typed, with their errors."""
+        seats = cast("BaseSeatFormSet", self.seats)
+        rows = []
+        for seat in seats.forms:
+            rows.append(
+                {
+                    "kind": str(seat["kind"].value() or SEAT_ME),
+                    **{name: str(seat[name].value() or "") for name in (*SEAT_REQUIRED, "message")},
+                    "gift": self.offers_seat_gifts and bool(seat["is_gift"].value()),
+                    "errors": {
+                        name: [str(error) for error in seat.errors.get(name, [])]
+                        for name in (*SEAT_REQUIRED, "message")
+                    }
+                    if self.is_bound
+                    else {},
+                }
+            )
+        spots = self.offering.spots_remaining
+        return {
+            "rows": rows,
+            "cap": self.seat_cap,
+            "spots": spots,
+            "gifts": self.offers_seat_gifts,
+            "rowErrors": [str(error) for error in seats.non_form_errors()] if self.is_bound else [],
+        }
+
+    def _clean_group_order(self) -> None:
+        """Refuse what an order of several seats cannot take: too few seats left, a repeated or seated email, a short code."""
+        seats = cast("BaseSeatFormSet", self.seats)
+        count = self.seat_count
+        spots = self.offering.spots_remaining
+        if spots is not None and count > spots:
+            raise forms.ValidationError(seats_left_refusal(max(spots, 0)))
+        payer_email = str(self.cleaned_data.get("email") or "").lower()
+        seen: set[str] = set()
+        refused = False
+        for seat in seats.forms:
+            is_me = seat.cleaned_data["kind"] == SEAT_ME
+            email = payer_email if is_me else str(seat.cleaned_data["email"]).lower()
+            if not email:
+                continue  # the buyer's own blank email is already refused by its field
+            problem = self._seat_email_problem(email, is_me=is_me, payer_email=payer_email, seen=seen)
+            seen.add(email)
+            if problem and is_me:
+                self.add_error("email", problem)
+            elif problem:
+                seat.add_error("email", problem)
+                refused = True
+        self._clean_code_uses(count)
+        if refused:
+            raise forms.ValidationError(SEAT_ROWS_REFUSED)
+
+    def _seat_email_problem(self, email: str, *, is_me: bool, payer_email: str, seen: set[str]) -> str:
+        """Why one seat's email cannot take a seat in this order, or "" when it can."""
+        if not is_me and email == payer_email and not self.has_me:
+            return SEAT_OWN_EMAIL
+        if email in seen:
+            return SEAT_REPEATED_EMAIL
+        live = self.offering.live_registration_for_email(email)
+        if live is None:
+            return ""
+        return SEAT_ALREADY_SEATED if live.consumes_seat else SEAT_ON_WAITLIST
+
+    def _clean_code_uses(self, count: int) -> None:
+        """Refuse a discount code with fewer uses left than the order's seats, naming the uses left (Felix, Q1)."""
+        code = self._validated_discount
+        if code is None or code.max_uses is None:
+            return
+        left = max(0, code.max_uses - code.use_count)
+        if count > left:
+            self.add_error("discount_code", code_uses_refusal(code, left, count))
+
+    def save_group_order(self, *, stamp: Callable[[Registration], None]) -> list[Registration]:
+        """Write every seat of a validated group order, in the order the rows were typed, each PENDING (#1671).
+
+        Me is this form's own row, saved as one seat always is, with the buyer's waiver and answers. Someone
+        else is a row of their own, with the buyer on a :class:`RegistrationGift` as its payer, a gift when
+        the row's box was ticked and a group seat otherwise: no waiver, which they sign themselves, and no
+        answers, which they give themselves. Each row is saved on its own, so its seat change queues the
+        Eventbrite quantity push once. ``stamp`` copies how this visit came here onto each unsaved row. Call
+        inside a transaction.
+        """
+        rows = []
+        for seat in cast("BaseSeatFormSet", self.seats).forms:
+            if seat.cleaned_data["kind"] == SEAT_ME:
+                stamp(self.instance)
+                rows.append(self.save())
+                continue
+            registration = Registration(
+                class_offering=self.offering,
+                first_name=seat.cleaned_data["first_name"],
+                last_name=seat.cleaned_data["last_name"],
+                email=seat.cleaned_data["email"],
+                discount_code=self.validated_discount,
+                amount_paid_cents=0,
+            )
+            stamp(registration)
+            registration.save()
+            gifting = cast("SeatForm", seat).gifting
+            RegistrationGift.objects.create(
+                registration=registration,
+                kind=RegistrationGift.Kind.GIFT if gifting else RegistrationGift.Kind.GROUP_SEAT,
+                message=seat.cleaned_data["message"] if gifting else "",
+                buyer_first_name=self.cleaned_data["first_name"],
+                buyer_last_name=self.cleaned_data["last_name"],
+                buyer_email=self.cleaned_data["email"],
+                buyer_phone=self.cleaned_data.get("phone", ""),
+                buyer_member=self.member,
+            )
+            rows.append(registration)
+        return rows
 
     @cached_property
     def credit_balance_cents(self) -> int:
@@ -2864,13 +3100,17 @@ class RegistrationForm(forms.ModelForm):
     def credit_spend(self) -> CreditSpend:
         """How this validated submission's price is paid, read without a lock; the hold re-reads it under one."""
         balance = self.credit_balance_cents if self.credit_member is not None else 0
-        return plan_spend(self.compute_final_price_cents(), balance, self.gift_code_balance_cents)
+        return plan_spend(self.compute_final_price_cents() * self.seat_count, balance, self.gift_code_balance_cents)
 
     def credit_quote(self) -> CreditSpend:
         """How the price on the page is paid, as the page stands: the code first, then Use my credit as rendered."""
         ticked = "use_credit" in self.fields and bool(self["use_credit"].value())
         balance = self.credit_balance_cents if ticked else 0
-        return plan_spend(self.quoted_price_cents(), balance, self.gift_code_balance_cents)
+        return plan_spend(self.quoted_total_cents(), balance, self.gift_code_balance_cents)
+
+    def quoted_total_cents(self) -> int:
+        """The order's quote: the price a seat times the seats on the page (#1671); one seat is the price."""
+        return self.quoted_price_cents() * self.seat_count
 
     @property
     def offers_gift_code(self) -> bool:
@@ -2982,41 +3222,15 @@ class RegistrationForm(forms.ModelForm):
             # read one honest field instead of re-deriving what the form decided.
             registration.wants_newsletter = True
         registration.amount_paid_cents = 0  # set on payment success or, for a $0 total, on confirm
-        gift = self._take_buyer_off(registration) if self.gifting else None
         if self.is_waitlist:
             # Create the row already on the waitlist so Registration.save logs
             # WAITLIST_JOINED at creation time rather than REGISTRATION_CREATED.
             registration.status = Registration.Status.WAITLISTED
         if commit:
             registration.save()
-            if gift is not None:
-                gift.registration = registration
-                gift.save()
             self._create_waivers(registration)
             self._create_custom_answers(registration)
         return registration
-
-    def _take_buyer_off(self, registration: Registration) -> RegistrationGift:
-        """Make the recipient the person on the row and return the buyer as an unsaved gift (#1490 part 6).
-
-        The fields above the gift box were the buyer's. The questions only the person taking the class
-        can answer were not asked, and the newsletter and account boxes were not shown, so neither
-        subscribes nor makes an account for the recipient.
-        """
-        gift = RegistrationGift(
-            buyer_first_name=registration.first_name,
-            buyer_last_name=registration.last_name,
-            buyer_email=registration.email,
-            buyer_phone=registration.phone,
-            buyer_member=self.member,
-            message=self.cleaned_data["gift_message"],
-        )
-        registration.first_name = self.cleaned_data["gift_first_name"]
-        registration.last_name = self.cleaned_data["gift_last_name"]
-        registration.email = self.cleaned_data["gift_email"]
-        registration.phone = registration.pronouns = registration.prior_experience = registration.looking_for = ""
-        registration.wants_newsletter = registration.create_account = False
-        return gift
 
     def custom_answers(self) -> dict[int, str]:
         """Non-empty answers to the custom questions, keyed by question id.
@@ -3044,13 +3258,12 @@ class RegistrationForm(forms.ModelForm):
         return [self[f"custom_q_{q.pk}"] for q in self._custom_questions]
 
     def _create_waivers(self, registration: Registration) -> None:
+        """The buyer's own signatures, on their own seat: nobody signs for anyone else (#1671)."""
         create_waivers(
             registration,
             settings_obj=self.settings_obj,
             cleaned_data=self.cleaned_data,
             client_ip=self.client_ip,
-            # The buyer signs a gift for the recipient; the record says for whom (#1490 part 6).
-            signed_for=registration.full_name if self.gifting else "",
         )
 
 
@@ -3067,7 +3280,7 @@ def create_waivers(
     The one place a Waiver row is written, so the site's registration form and the
     Eventbrite finish page (#652) record a signature identically: the text as shown, the
     typed name and the signer's IP. ``signed_for`` names the person taking the class when
-    someone else signed for them (a gift's buyer, #1490 part 6).
+    someone else signed for them: a gift's buyer did, until #1671, and a Restore copies it.
     """
     Waiver.objects.create(
         registration=registration,

@@ -1,5 +1,8 @@
 """A gifted seat's mail and money (#1490 part 6): the recipient gets the class, the buyer the receipt and any refund.
 
+Since #1671 a gift is a row of an order: the buyer's receipt is the order's (``send_order_receipt``), and the
+recipient signs their own waiver from the gift email.
+
 The sweep (the plan's Risk line) runs every send and refund path for a gift row and holds two promises:
 the recipient never sees a price, a pay link or a refund, and the buyer never gets a class reminder.
 """
@@ -18,7 +21,12 @@ from django.utils import timezone
 
 from billing.models import Credit, GiftCertificate
 from billing.refunds import issue_refund
-from classes.emails import send_payment_link_email, send_registration_confirmation, send_removal_notice
+from classes.emails import (
+    send_order_receipt,
+    send_payment_link_email,
+    send_registration_confirmation,
+    send_removal_notice,
+)
 from classes.factories import ClassOfferingFactory, ClassSessionFactory, InstructorFactory, RegistrationFactory
 from classes.models import ClassOffering, ClassSettings, Registration, RegistrationGift, Waiver
 from core.models import Notification
@@ -135,20 +143,43 @@ def describe_confirming_a_gift():
         assert "You're confirmed for" not in gift_email.subject
         _assert_recipient_sees_no_money()
 
-    def it_sends_the_buyer_a_receipt_for_the_recipients_class():
+    def it_asks_the_recipient_to_sign_their_own_waiver():
+        registration = _gift()
+        send_registration_confirmation(registration)
+
+        gift_email = _to(SAM)[0]
+        assert "sign your waiver and answer the class questions" in gift_email.body
+        assert "Sign Your Waiver" in _html(gift_email)
+        assert "signed the Past Lives waiver for you" not in gift_email.body
+
+    def it_drops_the_waiver_ask_once_the_recipient_has_signed():
+        registration = _gift()
+        Waiver.objects.create(registration=registration, kind=Waiver.Kind.LIABILITY, signature_text="Sam Okafor")
+        send_registration_confirmation(registration)
+        assert "Sign Your Waiver" not in _html(_to(SAM)[0])
+
+    def it_leaves_the_buyers_receipt_to_the_order():
         send_registration_confirmation(_gift())
+        assert _to(TAMSIN) == []
+
+    def it_sends_the_buyer_a_receipt_for_the_recipients_class():
+        registration = _gift()
+        send_order_receipt([registration], key="cs_gift")
 
         (receipt,) = _to(TAMSIN)
-        assert receipt.subject == "Your receipt: Wheel Throwing Basics for Sam Okafor"
+        assert receipt.subject == "Your receipt: Wheel Throwing Basics, 1 seat"
         html = _html(receipt)
-        assert "Your gift is on its way to Sam" in html and "For Sam Okafor" in html
+        assert "1 seat booked" in html and "Sam Okafor (a gift)" in html
         assert "Card</td>" in html and "$85.00" in html
-        assert "the refund goes back to your card." in html
+        assert "that seat's refund goes back to your card." in html
+        _assert_buyer_gets_no_manage_link(registration)
 
     def it_sends_neither_twice_on_a_webhook_replay():
         registration = _gift()
         send_registration_confirmation(registration)
         send_registration_confirmation(registration)
+        send_order_receipt([registration], key="cs_gift")
+        send_order_receipt([registration], key="cs_gift")
         assert len(_to(SAM)) == 1 and len(_to(TAMSIN)) == 1
 
     def it_resends_only_the_gift_email_on_a_restore():
@@ -174,25 +205,27 @@ def describe_confirming_a_gift():
             registration=registration,
             kind=Credit.Kind.SPENT,
         )
-        send_registration_confirmation(registration)
+        send_order_receipt([registration], key="cs_gift")
 
         html = _html(_to(TAMSIN)[0])
         assert "Your credit</td>" in html and "&minus;$40.00" in html
         assert "Gift code</td>" in html and "&minus;$20.00" in html
         assert "Card</td>" in html and "$25.00" in html
-        assert "the refund goes back to your card, your My Tab and the gift code." in html
+        assert "that seat's refund goes back to your card, your My Tab and the gift code." in html
 
     def it_says_where_a_credit_only_refund_goes():
-        send_registration_confirmation(_gift(credit_cents=8500, stripe_payment_id=""))
+        send_order_receipt([_gift(credit_cents=8500, stripe_payment_id="")], key="free:1")
         html = _html(_to(TAMSIN)[0])
-        assert "Card</td>" not in html and "the refund goes back to your My Tab." in html
+        assert "Card</td>" not in html and "that seat's refund goes back to your My Tab." in html
 
     def it_names_no_refund_home_for_a_free_class():
-        send_registration_confirmation(_gift(_offering(price_cents=0), amount_paid_cents=0, stripe_payment_id=""))
+        send_order_receipt([_gift(_offering(price_cents=0), amount_paid_cents=0, stripe_payment_id="")], key="free:1")
         assert "we let you know." in _html(_to(TAMSIN)[0])
 
     def it_says_a_seat_with_money_owed_is_held_not_paid():
-        send_registration_confirmation(_gift(payment_due_cents=8500, amount_paid_cents=4000))
+        registration = _gift(payment_due_cents=8500, amount_paid_cents=4000)
+        send_registration_confirmation(registration)
+        send_order_receipt([registration], key="cs_gift")
 
         gift_html = _html(_to(SAM)[0])
         assert "Your seat is held" in gift_html and "Nothing is owed." not in gift_html
@@ -205,7 +238,6 @@ def describe_confirming_a_gift():
         send_registration_confirmation(_gift(_offering(materials_to_bring=""), message=""))
         html = _html(_to(SAM)[0])
         assert "A Note from" not in html and "What to Bring" not in html
-        assert "your note" not in _html(_to(TAMSIN)[0])
 
     def it_says_dates_are_to_be_announced_when_none_are_set():
         offering = _offering()
@@ -230,7 +262,9 @@ def describe_confirming_a_gift():
 
     def it_shows_the_navy_band_when_the_class_has_no_photo():
         with patch.object(ClassOffering, "card_photo_url", new_callable=PropertyMock, return_value=""):
-            send_registration_confirmation(_gift())
+            registration = _gift()
+            send_registration_confirmation(registration)
+            send_order_receipt([registration], key="cs_gift")
         html = _html(_to(SAM)[0])
         assert "<img src" not in html.split("Hi Sam,")[0]
         assert "background-color: #0d4876; padding: 28px; text-align: center;" in html

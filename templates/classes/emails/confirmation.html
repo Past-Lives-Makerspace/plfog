@@ -22,6 +22,7 @@
     <td style="background-color: #eef0f3; border-radius: 12px; padding: 40px 32px;">
         <p style="margin: 0 0 8px; font-size: 14px; color: #55697a; font-weight: 400;">Hi {{ registration.first_name }},</p>
         <p style="margin: 0 0 24px; font-size: 18px; font-weight: 700; color: #092E4C;">You're confirmed for "<a href="{{ class_url }}" style="color: #0d4876; text-decoration: none;">{{ offering.title }}</a>"</p>
+        {% if booked_by %}<p style="margin: 0 0 24px; font-size: 14px; line-height: 1.55; color: #33424f;">{{ booked_by.buyer_name }} booked this seat for you.{% if needs_waiver %} Before class, sign your waiver and answer the class questions on your registration page.{% endif %}</p>{% endif %}
         {% if offering.is_series and offering.series_session_count > 1 %}<p style="margin: 0 0 24px; font-size: 14px; color: #55697a;">This is a series package — your one sign-up enrolls you in all {{ offering.series_session_count }} sessions listed below.</p>{% endif %}
 
         <!-- Details -->
@@ -61,7 +62,7 @@
 
         <!-- CTA -->
         <div style="text-align: center; margin: 24px 0 0;">
-            <a href="{{ self_serve_url }}" style="display: inline-block; padding: 12px 32px; background-color: #0d4876; color: #FFFFFF; font-size: 14px; font-weight: 700; text-decoration: none; border-radius: 6px;">Manage Registration</a>
+            <a href="{{ self_serve_url }}" style="display: inline-block; padding: 12px 32px; background-color: #0d4876; color: #FFFFFF; font-size: 14px; font-weight: 700; text-decoration: none; border-radius: 6px;">{% if needs_waiver %}Sign Your Waiver{% else %}Manage Registration{% endif %}</a>
         </div>
         <p style="margin: 12px 0 0; font-size: 12px; color: #55697a; text-align: center;"><a href="{{ class_url }}" style="color: #0d4876; text-decoration: none;">Click to see full class details</a></p>
 

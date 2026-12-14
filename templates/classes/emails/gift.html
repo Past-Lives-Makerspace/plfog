@@ -102,10 +102,10 @@
             <td valign="top" style="padding: 16px 18px 16px 4px;">
                 {% if balance_due_cents %}
                 <p style="margin: 0 0 4px; font-size: 15px; font-weight: 700; color: #1F5C39;">Your seat is held</p>
-                <p style="margin: 0; font-size: 14px; line-height: 1.55; color: #2F4A3A;">{{ gift.buyer_first_name }} signed the Past Lives waiver for you when booking.</p>
+                <p style="margin: 0; font-size: 14px; line-height: 1.55; color: #2F4A3A;">{{ gift.buyer_first_name }} booked your seat.{% if needs_waiver %} Before class, sign your waiver and answer the class questions on your registration page.{% endif %}</p>
                 {% else %}
                 <p style="margin: 0 0 4px; font-size: 15px; font-weight: 700; color: #1F5C39;">Paid and ready</p>
-                <p style="margin: 0; font-size: 14px; line-height: 1.55; color: #2F4A3A;">{{ gift.buyer_first_name }} paid for your seat and signed the Past Lives waiver for you when booking. Nothing is owed.</p>
+                <p style="margin: 0; font-size: 14px; line-height: 1.55; color: #2F4A3A;">{{ gift.buyer_first_name }} paid for your seat. Nothing is owed.{% if needs_waiver %} Before class, sign your waiver and answer the class questions on your registration page.{% endif %}</p>
                 {% endif %}
             </td>
         </tr>
@@ -113,7 +113,7 @@
         <table role="presentation" cellpadding="0" cellspacing="0" align="center" style="margin: 4px auto 10px;">
         <tr>
             <td style="border-radius: 8px; background-color: #0d4876;">
-                <a href="{{ self_serve_url }}" style="display: inline-block; padding: 15px 40px; font-size: 16px; font-weight: 800; color: #FFFFFF; text-decoration: none; border-radius: 8px;">Manage Registration</a>
+                <a href="{{ self_serve_url }}" style="display: inline-block; padding: 15px 40px; font-size: 16px; font-weight: 800; color: #FFFFFF; text-decoration: none; border-radius: 8px;">{% if needs_waiver %}Sign Your Waiver{% else %}Manage Registration{% endif %}</a>
             </td>
         </tr>
         </table>

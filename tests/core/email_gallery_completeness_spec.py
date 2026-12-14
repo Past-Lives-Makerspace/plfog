@@ -27,7 +27,7 @@ EXPECTED_PAIRS = {
     # classes
     "confirmation",
     "gift",
-    "gift_receipt",
+    "order_receipt",
     "gifted",
     "instructor_new_registration",
     "reminder",

@@ -97,6 +97,8 @@ def apply_paid_class_session(registration_id: int | str, session: dict[str, Any]
         out, ``"orphaned"`` when it could not be applied and an admin was alerted, and
         ``"ignored"`` when there was nothing to do (a re-delivery, or a row that is gone).
     """
+    if ORDER_SEATS_KEY in (session.get("metadata") or {}):
+        return apply_paid_order(session)
     outcome: _Outcome = "ignored"
     with transaction.atomic():
         try:
@@ -155,6 +157,60 @@ def apply_paid_class_session(registration_id: int | str, session: dict[str, Any]
     return outcome
 
 
+#: The Checkout metadata key naming every seat of a group order (#1671): ``pk:card:member:code`` per seat,
+#: comma separated, where card is that seat's share of the charge and member and code its credit parts.
+ORDER_SEATS_KEY = "seats"
+
+
+def order_seats_metadata(shares: list[tuple[int, int, int, int]]) -> str:
+    """The ``seats`` metadata value for ``(registration pk, card cents, member credit cents, code cents)`` per seat."""
+    return ",".join(f"{pk}:{card}:{member}:{code}" for pk, card, member, code in shares)
+
+
+def _seat_sessions(session: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
+    """One paid group order's session as one session per seat, each the shape a one seat checkout has.
+
+    Each seat's copy names its own registration, carries its own share of the charge as ``amount_total``
+    and its own credit parts, and drops ``seats``, so it runs through the one seat confirm and release
+    unchanged: idempotency, settling held credit, an orphaned payment's alert and a cancelled class's
+    refund all happen per seat, with that seat's money.
+    """
+    metadata = session["metadata"]
+    seats = []
+    for part in metadata[ORDER_SEATS_KEY].split(","):
+        pk, card, member, code = part.split(":")
+        seat_metadata = {key: value for key, value in metadata.items() if key != ORDER_SEATS_KEY}
+        seat_metadata.update({"registration_id": pk, "credit_cents": member, "gift_cents": code})
+        seats.append((pk, {**session, "amount_total": int(card), "metadata": seat_metadata}))
+    return seats
+
+
+def apply_paid_order(session: dict[str, Any]) -> _Outcome:
+    """Apply a paid group order (#1671): every seat through :func:`apply_paid_class_session`, then the buyer's receipt.
+
+    Each seat settles exactly once on its own (a re-delivery finds its payment already recorded), so a
+    seat that cannot be given its place is alerted alone and the others stand. The one receipt goes to
+    the buyer once any seat confirmed; its delivery is keyed on the session, so a re-delivery sends none.
+
+    Returns:
+        ``"confirmed"`` when any seat confirmed, else the first other outcome by weight.
+    """
+    from classes.emails import send_order_receipt
+
+    outcomes = [apply_paid_class_session(pk, seat_session) for pk, seat_session in _seat_sessions(session)]
+    if "confirmed" in outcomes:
+        confirmed = (
+            Registration.objects.filter(stripe_session_id=session["id"], status=Registration.Status.CONFIRMED)
+            .select_related("gift", "class_offering")
+            .order_by("pk")
+        )
+        send_order_receipt(list(confirmed), key=session["id"])
+    for outcome in ("confirmed", "orphaned", "class_cancelled"):
+        if outcome in outcomes:
+            return outcome  # type: ignore[return-value]  # one of the _Outcome literals
+    return "ignored"
+
+
 def _released_registration_id(event: dict[str, Any], event_name: str) -> tuple[str, dict[str, Any]] | None:
     """Pull the class registration a seat-releasing Checkout event is about, or ``None``.
 
@@ -201,7 +257,18 @@ def _release_seat_for_session(registration_id: str, session: dict[str, Any], *, 
     the seat meanwhile, through ``_record_orphaned_payment`` and an admin alert rather than a
     raise). Closing it properly would mean holding a DB transaction open across a Stripe
     network call, which is a worse trade than a window measured in milliseconds.
+
+    A group order's session (#1671) holds every seat it names, and each is released the same way.
     """
+    if ORDER_SEATS_KEY in (session.get("metadata") or {}):
+        for pk, _seat_session in _seat_sessions(session):
+            _release_one_seat(pk, session, reason=reason, event_name=event_name)
+        return
+    _release_one_seat(registration_id, session, reason=reason, event_name=event_name)
+
+
+def _release_one_seat(registration_id: str, session: dict[str, Any], *, reason: str, event_name: str) -> None:
+    """Cancel one PENDING row this dead session was holding, when the row still names that session."""
     registration = Registration.objects.select_related("class_offering").filter(pk=registration_id).first()
     if registration is None:
         return  # already gone — nothing holds a seat

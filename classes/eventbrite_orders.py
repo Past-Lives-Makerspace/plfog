@@ -325,4 +325,5 @@ def finish_registration(registration: Registration, form: FinishRegistrationForm
     if form.wants_account:
         registration.create_account = True
         registration.save(update_fields=["create_account"])
-        ensure_account_for_registration(registration, despite_invite_only=True)
+        # The invite only override is Eventbrite's alone: a seat paid for on the site keeps the guard (#1671).
+        ensure_account_for_registration(registration, despite_invite_only=registration.is_eventbrite)

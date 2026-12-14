@@ -59,8 +59,20 @@ def unfinished_registrations() -> QuerySet[Registration]:
 
 
 def needs_finishing(registration: Registration) -> bool:
-    """Whether the registration page should show this registration the finish form."""
-    return unfinished_registrations().filter(pk=registration.pk).exists()
+    """Whether the registration page should show this registration the finish form.
+
+    An Eventbrite seat still unsigned (:func:`unfinished_registrations`), or a confirmed seat someone else
+    paid for on the site, a gift or a seat in a group order, whose person has not signed their waiver yet
+    (#1671): the buyer signs only their own, so each attendee finishes here from their email.
+    """
+    if unfinished_registrations().filter(pk=registration.pk).exists():
+        return True
+    return (
+        Registration.objects.filter(pk=registration.pk, gift__isnull=False, status=Registration.Status.CONFIRMED)
+        .exclude(class_offering__status=ClassOffering.Status.CANCELLED)
+        .exclude(waivers__kind=Waiver.Kind.LIABILITY)
+        .exists()
+    )
 
 
 def send_finish_email(registration: Registration, *, to: str) -> None:

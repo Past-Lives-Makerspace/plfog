@@ -60,7 +60,7 @@ _BRAND_NEW_KEYS = {
     "billing.late_fee_waived",
     "billing.gift_certificate",
     "billing.gift_certificate_receipt",
-    "classes.gift_receipt",
+    "classes.order_receipt",
     "classes.gifted_seat",
     "billing.orientation_bill",
     "billing.orientation_bill_reminder",
@@ -205,8 +205,8 @@ def describe_event_registry():
                 # A gift certificate's code and receipt go by email_to; either person may have no account (#1490).
                 "billing.gift_certificate",
                 "billing.gift_certificate_receipt",
-                # A gifted class's receipt goes by email_to the buyer, who may have no account (#1490 part 6).
-                "classes.gift_receipt",
+                # A class order's receipt goes by email_to the buyer, who may have no account (#1671).
+                "classes.order_receipt",
                 # A Gift a Class seat's email goes by email_to its holder, who may have no account (#1703).
                 "classes.gifted_seat",
                 # A piece's receipt goes by email_to the address the Shopper gave Stripe Checkout (#1584).

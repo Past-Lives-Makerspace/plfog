@@ -172,3 +172,37 @@
     outline: none;
     border-color: var(--gold);
 }
+
+/* Who's Coming? (#1671): the seat stepper beside the price, one row per seat, Me or Someone else. */
+.cp-page .pl-seats-count { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; }
+.cp-page .pl-seats-count__label { font-size: 14px; font-weight: 600; }
+.cp-page .pl-seats-count__left { margin-top: 6px; font-size: 12px; color: var(--text2); }
+.cp-page .pl-stepper { display: inline-flex; align-items: center; border: 1px solid var(--hub-input-border); border-radius: 8px; overflow: hidden; background: var(--hub-input-bg); }
+.cp-page .pl-stepper__btn { width: 36px; height: 36px; border: 0; background: transparent; color: var(--text); font-size: 18px; line-height: 1; cursor: pointer; }
+.cp-page .pl-stepper__btn:hover:not(:disabled) { color: var(--gold); }
+.cp-page .pl-stepper__btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.cp-page .pl-stepper__value { min-width: 36px; text-align: center; font-weight: 700; font-variant-numeric: tabular-nums; }
+.cp-page .pl-reg-bill__each { margin-right: 8px; font-size: 12px; color: var(--text2); }
+.cp-page .pl-seats-payer { font-size: 14px; color: var(--text2); }
+.cp-page .pl-seats-payer b { color: var(--text); }
+.cp-page .pl-seats { display: flex; flex-direction: column; gap: 12px; margin-top: 8px; }
+.cp-page .pl-seats__title { font-size: 12px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text2); }
+.cp-page .pl-seat { display: flex; flex-direction: column; gap: 12px; padding: 14px 16px; border: 1px solid var(--border2); border-radius: var(--r); }
+.cp-page .pl-seat--me { border-color: var(--gold); }
+.cp-page .pl-seat--gift { border-color: var(--gold); background: color-mix(in srgb, var(--color-tuscan-yellow) 6%, transparent); }
+.cp-page .pl-seat__top { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.cp-page .pl-seat__pick { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--border2); border-radius: 999px; }
+.cp-page .pl-seat__pick button { padding: 6px 14px; border: 0; border-radius: 999px; background: transparent; color: var(--text2); font-size: 13px; font-weight: 600; cursor: pointer; }
+.cp-page .pl-seat__pick button[aria-pressed="true"] { background: var(--gold); color: #092E4C; }
+.cp-page .pl-seat__label { font-size: 12px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text2); }
+.cp-page .pl-seat__me { font-size: 14px; }
+.cp-page .pl-seat__me span { margin-left: 8px; color: var(--text2); }
+.cp-page .pl-seat__fields { display: flex; flex-direction: column; gap: 12px; }
+.cp-page .pl-seat__gift { font-size: 14px; }
+.cp-page .pl-seats__add { align-self: flex-start; }
+.cp-page .pl-seats-mine { display: flex; flex-direction: column; gap: 14px; }
+.cp-page .pl-seats-waiver-note { margin: 0; font-size: 12px; color: var(--text2); }
+.cp-page .pl-seats-note { padding: 12px 14px; border: 1px solid var(--border2); border-radius: var(--r); font-size: 13px; color: var(--text2); }
+.cp-page .pl-seats-next { margin-top: 12px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--r); font-size: 13px; color: var(--text2); }
+.cp-page .pl-seats-next b { color: var(--text); }
+.cp-page .pl-seats-next ul { margin: 6px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }

@@ -7308,12 +7308,18 @@ class Waiver(models.Model):
 
 
 class RegistrationGift(models.Model):
-    """The buyer behind a gifted seat (#1490 part 6).
+    """The buyer behind a seat someone else paid for: a gift (#1490 part 6) or a seat booked in a group order (#1671).
 
-    The registration's own name and email are the recipient's, who takes the seat and gets the class
-    emails. This row is the buyer, who paid, gets the receipt and any refund, and signed the waiver
-    for the recipient. A registration with no gift row was bought by the person taking the class.
+    The registration's own name and email are the attendee's, who takes the seat and gets the class
+    emails. This row is the buyer, who paid, gets the receipt and any refund. ``kind`` says which: a
+    gift's buyer signed the waiver for the recipient and the recipient gets the gift email; a group
+    seat's attendee signs their own waiver and gets a confirmation naming who booked them, with no
+    gift wording anywhere. A registration with no row here was bought by the person taking the class.
     """
+
+    class Kind(models.TextChoices):
+        GIFT = "gift", "Gift"
+        GROUP_SEAT = "group_seat", "Group seat"
 
     registration = models.OneToOneField(
         "Registration",
@@ -7334,9 +7340,18 @@ class RegistrationGift(models.Model):
         help_text="The signed in member who bought it, whose credit it spent and gets back; blank for a guest.",
     )
     message = models.TextField(max_length=500, blank=True, help_text="The buyer's note to the recipient.")
+    kind = models.CharField(
+        max_length=20,
+        choices=Kind.choices,
+        default=Kind.GIFT,
+        db_default=Kind.GIFT,
+        help_text="A gift, or a seat booked for someone in a group order (#1671), who signs their own waiver.",
+    )
     created_at = models.DateTimeField(auto_now_add=True, help_text="When the gift was made.")
 
     def __str__(self) -> str:
+        if self.kind == self.Kind.GROUP_SEAT:
+            return f"Seat booked by {self.buyer_name} for registration {self.registration_id}"
         return f"Gift from {self.buyer_name} for registration {self.registration_id}"
 
     @property
@@ -7901,8 +7916,23 @@ class Registration(models.Model):
 
     @property
     def is_gift(self) -> bool:
-        """Whether someone else bought this seat for the person taking the class."""
+        """Whether someone else gave this seat to the person taking the class: a gift, never a booked group seat."""
+        gift = self.gift_or_none
+        return gift is not None and gift.kind == RegistrationGift.Kind.GIFT
+
+    @property
+    def paid_by_someone_else(self) -> bool:
+        """Whether someone other than the person taking the class pays for this seat: a gift or a booked group seat.
+
+        Their money mail and any refund go to that buyer, and the buyer is never sent this person's page.
+        """
         return self.gift_or_none is not None
+
+    @property
+    def booked_by(self) -> RegistrationGift | None:
+        """The buyer who booked this seat for the person taking it in a group order (#1671), else None."""
+        gift = self.gift_or_none
+        return gift if gift is not None and gift.kind == RegistrationGift.Kind.GROUP_SEAT else None
 
     @property
     def full_name(self) -> str:
@@ -9086,7 +9116,7 @@ class Registration(models.Model):
         fresh._restore_save()
         gift = self.gift_or_none
         if gift is not None:
-            # Still a gift: its buyer pays the link and gets any refund, never the recipient (#1490 part 6).
+            # Still bought by someone else: its buyer pays the link and gets any refund, never the attendee (#1490 part 6, #1671).
             RegistrationGift.objects.create(
                 registration=fresh,
                 buyer_first_name=gift.buyer_first_name,
@@ -9095,6 +9125,7 @@ class Registration(models.Model):
                 buyer_phone=gift.buyer_phone,
                 buyer_member=gift.buyer_member,
                 message=gift.message,
+                kind=gift.kind,
             )
         RegistrationAnswer.objects.bulk_create(
             RegistrationAnswer(registration=fresh, question_id=answer.question_id, answer_text=answer.answer_text)

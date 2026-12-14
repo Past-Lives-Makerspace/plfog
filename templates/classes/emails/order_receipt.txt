@@ -1,0 +1,25 @@
+{% load classes_tags %}YOUR RECEIPT
+
+Hi {{ buyer_first_name }},
+
+Thanks for booking {{ seat_count }} seat{{ seat_count|pluralize }} in {{ offering.title }}. Everyone you added gets their own email with the class details and a link to sign their own waiver. Their reminders go to them.
+
+{{ offering.title }}
+{% if first_session %}{{ first_session.starts_at|date:"l, F j" }}, {{ first_session.starts_at|time:"g:i A" }}
+{% endif %}{{ class_url }}
+Order {{ order_number }}
+
+Who's coming:
+{% for person in people %}- {{ person.name }}{% if person.you %} (you){% elif person.gift %} (a gift){% endif %}
+{% endfor %}
+Class x {{ seat_count }}: {{ price_cents|cents_as_dollars }}{% if credit_cents %}
+Your credit: -{{ credit_cents|cents_as_dollars }}{% endif %}{% if code_cents %}
+Gift code: -{{ code_cents|cents_as_dollars }}{% endif %}{% if card_cents %}
+Card: {{ card_cents|cents_as_dollars }}{% endif %}{% if balance_due_cents %}
+Still to pay: {{ balance_due_cents|cents_as_dollars }}{% endif %}
+Total: {{ price_cents|cents_as_dollars }}
+
+Each seat is its own booking. If someone cancels with 48 hours' notice or more, or the class is cancelled, {% if refund_to %}that seat's refund goes back to {{ refund_to }}.{% else %}we let you know.{% endif %}
+
+Need to change something? Email classes@pastlives.space.
+{% include "membership/emails/_footer.txt" %}

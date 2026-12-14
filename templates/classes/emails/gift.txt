@@ -17,10 +17,13 @@ Past Lives Makerspace, 2808 SE 9th Ave, Portland, OR 97202
 What to bring:
 {{ offering.materials_to_bring }}
 {% endif %}
-{% if balance_due_cents %}{{ gift.buyer_first_name }} signed the Past Lives waiver for you when booking.{% else %}{{ gift.buyer_first_name }} paid for your seat and signed the Past Lives waiver for you when booking. Nothing is owed.{% endif %}
-
-Manage your registration:
+{% if balance_due_cents %}{{ gift.buyer_first_name }} booked your seat.{% else %}{{ gift.buyer_first_name }} paid for your seat. Nothing is owed.{% endif %}
+{% if needs_waiver %}
+Before class, sign your waiver and answer the class questions:
 {{ self_serve_url }}
+{% else %}
+Manage your registration:
+{{ self_serve_url }}{% endif %}
 
 See the class page:
 {{ class_url }}

@@ -865,6 +865,14 @@ class SiteConfiguration(models.Model):
         "the Welcome Email tab is hidden from the guild editor. Per-guild settings are kept and "
         "take effect again when this is turned back on.",
     )
+    multi_seat_registration_enabled = models.BooleanField(
+        default=False,
+        db_default=False,
+        verbose_name="Book several seats in one checkout",
+        help_text="When on, a class's Register page asks Who's coming? and takes up to 10 seats in one "
+        "payment; each person gets their own registration and signs their own waiver. It also hides This "
+        "is a gift on that page. When off, Register takes one person, as before.",
+    )
     instructor_discount_codes_enabled = models.BooleanField(
         default=False,
         verbose_name="Allow instructors to manage their own discount codes",

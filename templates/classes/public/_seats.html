@@ -1,0 +1,138 @@
+{% comment %}
+Who's Coming? (#1671, design A): one row per seat, each Me or Someone else, at most one Me. Rendered inside
+the plSeats component, which the register page puts on .detail-body; the rows start from form.seats_state,
+so a redraw after an error keeps every row as typed. The rows post as the "seat" formset (SeatFormSet).
+{% endcomment %}
+<section class="pl-seats" aria-labelledby="pl-seats-title">
+  <h3 class="pl-seats__title" id="pl-seats-title">Who's Coming?</h3>
+  <input type="hidden" name="seat-TOTAL_FORMS" :value="rows.length" value="{{ form.seat_count }}">
+  <input type="hidden" name="seat-INITIAL_FORMS" value="0">
+  <input type="hidden" name="seat-MIN_NUM_FORMS" value="1">
+  <input type="hidden" name="seat-MAX_NUM_FORMS" value="{{ form.seat_cap }}">
+  {# The seat count the price summary is quoted for; the stepper and the rows refresh it. #}
+  <input type="hidden" name="seats" :value="rows.length" value="{{ form.seat_count }}" data-seats-refresh
+         hx-get="{{ form.refresh_url }}" hx-trigger="change"
+         hx-include="[name=email],[name=discount_code],[name=use_credit],[name=gift_code][form=reg-form],[name=seats]"
+         hx-target="#reg-price-summary" hx-select="#reg-price-summary" hx-swap="outerHTML"
+         hx-select-oob="{{ form.refresh_oob }}" hx-sync="{{ form.refresh_sync }}">
+  {% for error in form.seats.non_form_errors %}<div class="reg-error-block">{{ error }}</div>{% endfor %}
+  <template x-for="(row, i) in rows" :key="row.key">
+    <div class="pl-seat" :class="{ 'pl-seat--me': row.kind === 'me', 'pl-seat--gift': row.gift && row.kind === 'other' }" role="group" :aria-label="'Person ' + (i + 1)">
+      <input type="hidden" :name="'seat-' + i + '-kind'" :value="row.kind">
+      <div class="pl-seat__top">
+        <span class="pl-seat__pick" role="group" aria-label="Who is this" x-show="canPick(row)">
+          <button type="button" :aria-pressed="String(row.kind === 'me')" @click="pick(i, 'me')">Me</button>
+          <button type="button" :aria-pressed="String(row.kind === 'other')" @click="pick(i, 'other')">Someone else</button>
+        </span>
+        <span class="pl-seat__label" x-show="!canPick(row)">Someone else</span>
+        <button type="button" class="pl-btn pl-btn--danger pl-btn--sm" x-show="rows.length > 1" @click="remove(i)">Remove</button>
+      </div>
+      <p class="pl-seat__me" x-show="row.kind === 'me'">{% if form.shows_payer_line %}<b>{{ form.first_name.value }} {{ form.last_name.value }}</b><span>{{ form.email.value }}</span>{% else %}<b>You</b><span>Uses your details above</span>{% endif %}</p>
+      <div class="pl-seat__fields" x-show="row.kind === 'other'">
+        <div class="reg-row">
+          <div class="reg-field">
+            <label :for="'seat-' + i + '-first_name'">Their first name</label>
+            <input type="text" maxlength="100" autocomplete="off" :id="'seat-' + i + '-first_name'" :name="'seat-' + i + '-first_name'" x-model="row.first_name" :required="row.kind === 'other'">
+            <ul class="reg-errors" x-show="(row.errors.first_name || []).length"><template x-for="error in (row.errors.first_name || [])"><li x-text="error"></li></template></ul>
+          </div>
+          <div class="reg-field">
+            <label :for="'seat-' + i + '-last_name'">Their last name</label>
+            <input type="text" maxlength="100" autocomplete="off" :id="'seat-' + i + '-last_name'" :name="'seat-' + i + '-last_name'" x-model="row.last_name" :required="row.kind === 'other'">
+            <ul class="reg-errors" x-show="(row.errors.last_name || []).length"><template x-for="error in (row.errors.last_name || [])"><li x-text="error"></li></template></ul>
+          </div>
+        </div>
+        <div class="reg-field">
+          <label :for="'seat-' + i + '-email'">Their email</label>
+          <input type="email" autocomplete="off" :id="'seat-' + i + '-email'" :name="'seat-' + i + '-email'" x-model="row.email" :required="row.kind === 'other'">
+          <ul class="reg-errors" x-show="(row.errors.email || []).length"><template x-for="error in (row.errors.email || [])"><li x-text="error"></li></template></ul>
+          <p class="reg-help" x-text="row.gift ? 'They get the gift email, and sign their own waiver from it.' : 'They get an email with the class details, and sign their own waiver from it.'"></p>
+        </div>
+        {% if form.offers_seat_gifts %}
+        <label class="reg-check pl-seat__gift">
+          <input type="checkbox" value="on" :name="'seat-' + i + '-is_gift'" x-model="row.gift">
+          <span><strong>This is a gift</strong></span>
+        </label>
+        <div class="reg-field" x-show="row.gift">
+          <label :for="'seat-' + i + '-message'">A note for them (optional)</label>
+          <textarea rows="3" maxlength="500" :id="'seat-' + i + '-message'" :name="'seat-' + i + '-message'" x-model="row.message"></textarea>
+        </div>
+        {% endif %}
+      </div>
+    </div>
+  </template>
+  <button type="button" class="pl-btn pl-btn--secondary pl-btn--sm pl-seats__add" @click="add()" :disabled="rows.length >= cap">+ Add Another Person</button>
+</section>
+{{ form.seats_state|json_script:"pl-seats-state" }}
+<script>
+  (function () {
+    // Registered whichever side of alpine:init this lands on: the page can arrive by a boosted swap (FRONTEND.md).
+    function register() {
+      window.Alpine.data('plSeats', function () {
+        return {
+          rows: [],
+          cap: 10,
+          spots: null,
+          nextKey: 0,
+          init: function () {
+            var source = document.getElementById('pl-seats-state');
+            var state = source ? JSON.parse(source.textContent) : { rows: [{ kind: 'me' }], cap: 10, spots: null };
+            this.cap = state.cap;
+            this.spots = state.spots;
+            this.rows = state.rows.map(this.makeRow.bind(this));
+          },
+          makeRow: function (row) {
+            return Object.assign({ key: this.nextKey++, kind: 'other', first_name: '', last_name: '', email: '', gift: false, message: '', errors: {} }, row || {});
+          },
+          get hasMe() { return this.rows.some(function (row) { return row.kind === 'me'; }); },
+          get others() { return this.rows.filter(function (row) { return row.kind !== 'me'; }); },
+          canPick: function (row) { return row.kind === 'me' || !this.hasMe; },
+          pick: function (i, kind) {
+            var row = this.rows[i];
+            if (kind === 'me' && this.hasMe && row.kind !== 'me') return;
+            row.kind = kind;
+            if (kind === 'me') row.gift = false;
+          },
+          add: function () {
+            if (this.rows.length >= this.cap) return;
+            this.rows.push(this.makeRow());
+            this.changed();
+          },
+          removeLast: function () {
+            if (this.rows.length <= 1) return;
+            this.rows.pop();
+            this.changed();
+          },
+          remove: function (i) {
+            if (this.rows.length <= 1) return;
+            this.rows.splice(i, 1);
+            this.changed();
+          },
+          nameOf: function (row) {
+            var name = ((row.first_name || '') + ' ' + (row.last_name || '')).trim();
+            return name || 'The person you add';
+          },
+          seatsLeftText: function () {
+            if (this.spots === null) return '';
+            var left = Math.max(0, this.spots - this.rows.length);
+            return left + ' of ' + this.spots + ' seat' + (this.spots === 1 ? '' : 's') + ' left after yours';
+          },
+          othersText: function () {
+            var names = this.others.map(this.nameOf.bind(this));
+            if (names.length < 2) return (names[0] || '') + ' signs their own from their email.';
+            return names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] + ' each sign their own from their email.';
+          },
+          changed: function () {
+            var root = this.$root;
+            this.$nextTick(function () {
+              var refresh = root.querySelector('[data-seats-refresh]');
+              if (refresh && window.htmx) window.htmx.trigger(refresh, 'change');
+            });
+          }
+        };
+      });
+    }
+    if (window.__plSeatsRegistered) return;
+    window.__plSeatsRegistered = true;
+    if (window.Alpine) register(); else document.addEventListener('alpine:init', register);
+  })();
+</script>
