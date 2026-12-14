@@ -276,6 +276,9 @@ class RecipientAllocation:
     # Live producer rows (#1311): what each tour or referral credit this row holds is for, so it reads as a credit and
     # not class money: "Tour credit: toured Olivia V., joined Nov 30".
     tour_credit_texts: list[str] = field(default_factory=list)
+    # The part of ``total_cents`` that is tour and referral credits (#1311), no payment's money: kept out of Disbursed
+    # To Producers, and frozen in a snapshot so its totals still balance.
+    tour_credit_cents: int = 0
 
     @property
     def owed_keys_param(self) -> str:
@@ -356,6 +359,8 @@ class ReconciliationResult:
     # Gift certificates sold, spent and outstanding in these dates (#1490 part 5); None until the first
     # certificate is issued, for scoped Reports, and in a snapshot taken before part 5.
     gift_credit: GiftCreditSummary | None = None
+    # A snapshot's Tour and Referral Credits card as it was frozen (#1311); None on a live result, which reads its lines.
+    frozen_tour_credit_rows: list[TourCreditRow] | None = None
 
     @property
     def credit_lines(self) -> list[TransactionLine]:
@@ -384,16 +389,19 @@ class ReconciliationResult:
 
     @property
     def tour_credit_total_cents(self) -> int:
-        """The tour and referral credits (#1311) recorded in these dates, in whichever rows hold them."""
-        return sum(sum(line.shares.values()) for line in self.lines if line.source_kind == "tour_credit")
+        """The tour and referral credits (#1311) recorded in these dates, in whichever rows hold them. Read from the rows,
+        so a snapshot, which keeps no lines, reads it too."""
+        return sum(alloc.tour_credit_cents for kind in GROUP_ORDER for alloc in self.groups[kind])
 
     @property
     def tour_credit_rows(self) -> list[TourCreditRow]:
         """The Tour and Referral Credits card (#1311): a row per member, owed first.
 
         Read from the credit lines in these dates and the ones paid earlier that fell due in them, so
-        it shows what the rows hold and holds nothing itself. A snapshot keeps no lines, so it has none.
+        it shows what the rows hold and holds nothing itself. A snapshot keeps no lines, so it reads the rows it froze.
         """
+        if self.frozen_tour_credit_rows is not None:
+            return self.frozen_tour_credit_rows
         return tour_credit_rows([*self.lines, *self.due_earlier_lines], self.window)
 
     @property
@@ -455,6 +463,16 @@ class ReconciliationResult:
             "cubby_percents": {k: str(v) for k, v in self.cubby_percents.items()},
             SPLIT_BY_DUE_KEY: True,
             "gift_credit": None if self.gift_credit is None else self.gift_credit.to_dict(),
+            "tour_credit_rows": [
+                {
+                    "member_pk": row.member_pk,
+                    "label": row.label,
+                    "count": row.count,
+                    "owed_cents": row.owed_cents,
+                    "paid_cents": row.paid_cents,
+                }
+                for row in self.tour_credit_rows
+            ],
             "groups": [
                 {
                     "kind": kind.value,
@@ -471,6 +489,7 @@ class ReconciliationResult:
                             "retrying_cents": alloc.retrying_cents,
                             "paid_by_hand_cents": alloc.paid_by_hand_cents,
                             "next_due_at": None if alloc.next_due_at is None else alloc.next_due_at.isoformat(),
+                            "tour_credit_cents": alloc.tour_credit_cents,
                         }
                         for alloc in self.groups[kind]
                     ],
@@ -1050,10 +1069,22 @@ def _fold_tour_credit(line: TransactionLine, present: set[RecipientKey]) -> Tran
     return replace(line, shares={home: cents}, labels={home: line.labels[old]}, payouts=payouts)
 
 
-def note_tour_credits(groups: dict[RecipientKind, list[RecipientAllocation]], lines: Iterable[TransactionLine]) -> None:
-    """Name on each producer row the tour and referral credits it holds (#1311), in date order."""
+def note_tour_credits(
+    groups: dict[RecipientKind, list[RecipientAllocation]],
+    lines: list[TransactionLine],
+    due_earlier: list[TransactionLine],
+) -> None:
+    """Give each row the tour and referral credits it holds (#1311): their cents in its Amount, from the lines in these
+    dates as the totals count them, and on a producer row what each credit is for, in date order."""
     rows = {(alloc.kind.value, alloc.recipient_id): alloc for allocs in groups.values() for alloc in allocs}
-    for line in sorted((line for line in lines if line.source_kind == "tour_credit"), key=lambda line: line.date):
+    for line in lines:
+        alloc = rows.get(next(iter(line.shares))) if line.source_kind == "tour_credit" and not line.omitted else None
+        if alloc is not None:
+            alloc.tour_credit_cents += sum(line.shares.values())
+    credits = sorted(
+        (line for line in [*lines, *due_earlier] if line.source_kind == "tour_credit"), key=attrgetter("date")
+    )
+    for line in credits:
         alloc = rows.get(next(iter(line.shares)))
         if alloc is not None and alloc.kind is not RecipientKind.TOUR_CREDIT:
             alloc.tour_credit_texts.append(line.item)
@@ -1332,7 +1363,7 @@ def build_reconciliation(
 
     groups = _build_groups(aggregate, voting_by_guild, voting_projected, include_voting=include_voting)
     _badge_producers(groups, accounts, payouts_switched_on=settings_obj.connect_enabled)
-    note_tour_credits(groups, [*lines, *due_earlier])
+    note_tour_credits(groups, lines, due_earlier)
 
     return ReconciliationResult(
         window=window,
@@ -1882,6 +1913,8 @@ def result_from_snapshot(snapshot: ReconciliationSnapshot) -> ReconciliationResu
                 voting_cents=int(row.get("voting_cents", 0)),
                 voting_projected=False,
                 stripe_cents=stripe_cents,
+                # Taken before #1311: no credit was in any row.
+                tour_credit_cents=int(row.get("tour_credit_cents", 0)),
             )
             if "owed_now_cents" in row:
                 alloc.owed_now_cents = int(row["owed_now_cents"])
@@ -1920,6 +1953,17 @@ def result_from_snapshot(snapshot: ReconciliationSnapshot) -> ReconciliationResu
         cubby_percents=cubby_percents,
         # Taken before #1490 part 5, or before any certificate was issued: no Gift Credit card.
         gift_credit=GiftCreditSummary.from_dict(data["gift_credit"]) if data.get("gift_credit") else None,
+        # Taken before #1311: no credits, so no card.
+        frozen_tour_credit_rows=[
+            TourCreditRow(
+                member_pk=int(row["member_pk"]),
+                label=row["label"],
+                count=int(row["count"]),
+                owed_cents=int(row["owed_cents"]),
+                paid_cents=int(row["paid_cents"]),
+            )
+            for row in data.get("tour_credit_rows", [])
+        ],
     )
 
 

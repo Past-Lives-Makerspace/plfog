@@ -337,3 +337,61 @@ def describe_scoped_reports():
         assert ["Tour credit", "Past Lives", "Tour credit: toured Olivia V., joined Nov 30"] in [
             row[1:4] for row in rows
         ]
+
+    def it_opens_reports_to_a_member_whose_only_earning_is_a_credit(client: Client):
+        user = User.objects.create_user(username="wren-credit", password="pass", email="wren-credit@example.com")
+        viewer: Member = user.member  # type: ignore[attr-defined]
+        mine = _credit(viewer)
+        _credit(_member("Aster Quill"))
+        client.login(username="wren-credit", password="pass")
+        dashboard = client.get("/billing/admin/dashboard/", {"tab": "reconciliation"})
+        assert dashboard.status_code == 200
+        assert ("reconciliation", "Reports") in dashboard.context["dashboard_tabs"]
+        table = client.get(_TABLE, _QUERY)
+        assert table.status_code == 200
+        content = table.content.decode()
+        assert f'id="tour-credit-{mine.pk}"' in content
+        assert viewer.finance_name in content
+        assert "Aster Quill" not in content
+
+
+def describe_a_snapshot():
+    def it_keeps_credits_out_of_disbursed_and_shows_every_member_who_earned_one(client: Client):
+        teacher = _member("Wren Halvorsen")
+        _registration(teacher)
+        _credit(teacher)
+        _credit(_member("Aster Quill"), kind=TourCredit.Kind.REFERRAL)
+        live = build_reconciliation(window=DECEMBER)
+        snapshot = ReconciliationSnapshot.objects.create(
+            period_start=DECEMBER.start,
+            period_end=DECEMBER.end,
+            grand_total_cents=live.grand_total_cents,
+            results=live.to_snapshot_dict(),
+        )
+        frozen = result_from_snapshot(snapshot)
+        assert frozen.tour_credit_total_cents == 10000
+        # $100 collected: $70 to the instructor and, with no guild set, $30 to Past Lives. The two $50 credits are no
+        # payment's money.
+        assert (frozen.grand_total_cents, frozen.producers_total_cents, frozen.pl_total_cents) == (10000, 7000, 3000)
+        assert frozen.producers_total_cents + frozen.pl_total_cents == frozen.grand_total_cents
+        assert [(row.label, row.owed_cents) for row in frozen.tour_credit_rows] == [
+            ("Aster Quill", 5000),
+            ("Wren Halvorsen", 5000),
+        ]
+        assert _row(
+            frozen, RecipientKind.TOUR_CREDIT, Member.objects.get(full_legal_name="Aster Quill")
+        ).total_cents == (5000)
+        _admin(client)
+        content = client.get(f"/billing/admin/reconciliation/snapshots/{snapshot.pk}/").content.decode()
+        card = content[content.index("data-tour-credits") :]
+        assert "Aster Quill" in card and "Wren Halvorsen" in card
+        assert "data-tour-credit-mark-paid" not in content
+        disbursed = content[: content.index("Disbursed To Producers")]
+        assert disbursed.rstrip().endswith('<div class="pl-stat__value">$70.00</div><div class="pl-stat__label">')
+
+    def it_reads_a_snapshot_taken_before_credits_as_having_none():
+        snapshot = ReconciliationSnapshot.objects.create(
+            period_start=NOVEMBER.start, period_end=NOVEMBER.end, grand_total_cents=0, results={"groups": []}
+        )
+        frozen = result_from_snapshot(snapshot)
+        assert (frozen.tour_credit_total_cents, frozen.tour_credit_rows) == (0, [])

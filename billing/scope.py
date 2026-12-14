@@ -55,6 +55,8 @@ class PaymentsScope:
             (Felix, #1297); it opens nothing on its own.
         piece_sales: True for a Billing Administrator on Reports once any piece has sold: they see every piece
             sale there (#1484). Until then Reports holds nothing of theirs, so it stays closed to one who runs nothing.
+        tour_credits: True when the viewer earned a tour or referral credit (#1311): Reports then shows them their
+            own credits, even if they neither lead, staff nor teach.
     """
 
     everything: bool
@@ -62,6 +64,7 @@ class PaymentsScope:
     instructor_id: int | None = None
     member_id: int | None = None
     piece_sales: bool = False
+    tour_credits: bool = False
 
     @classmethod
     def for_request(cls, request: HttpRequest, *, reports: bool = False) -> PaymentsScope:
@@ -84,6 +87,7 @@ class PaymentsScope:
     @classmethod
     def _build(cls, request: HttpRequest, *, reports: bool) -> PaymentsScope:
         """Read the scope; :meth:`for_request` keeps it on the request, so one page load reads it once per kind."""
+        from billing.models import TourCredit
         from classes.models import ClassOffering
         from hub.view_as import ROLE_ADMIN, has_billing_admin_access
         from membership.permissions import manageable_guilds
@@ -104,6 +108,7 @@ class PaymentsScope:
             instructor_id=instructor_id,
             member_id=member.pk if member is not None else None,
             piece_sales=billing_admin and _any_piece_sold(),
+            tour_credits=member is not None and TourCredit.objects.filter(earner=member).exists(),
         )
 
     @property
@@ -113,8 +118,14 @@ class PaymentsScope:
 
     @property
     def is_empty(self) -> bool:
-        """True when the viewer may see no money at all: no guild, no class, no billing role."""
-        return self.is_scoped and not self.guild_ids and self.instructor_id is None and not self.piece_sales
+        """True when the viewer may see no money at all: no guild, no class, no billing role, no credit of their own."""
+        return (
+            self.is_scoped
+            and not self.guild_ids
+            and self.instructor_id is None
+            and not self.piece_sales
+            and not self.tour_credits
+        )
 
     @property
     def recipient_keys(self) -> frozenset[RecipientKey]:
@@ -229,7 +240,7 @@ class PaymentsScope:
             RecipientKind.TOUR_CREDIT,
         ):
             groups[kind] = rebuilt[kind]
-        note_tour_credits(groups, [*lines, *due_earlier])
+        note_tour_credits(groups, lines, due_earlier)
         groups[RecipientKind.PL] = []
         pre_cms = [line for line in lines if line.pre_cms]
         counted = [line for line in lines if not line.omitted and not line.pre_cms]
