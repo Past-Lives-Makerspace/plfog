@@ -55,8 +55,8 @@ class PaymentsScope:
             (Felix, #1297); it opens nothing on its own.
         piece_sales: True for a Billing Administrator on Reports once any piece has sold: they see every piece
             sale there (#1484). Until then Reports holds nothing of theirs, so it stays closed to one who runs nothing.
-        tour_credits: True when the viewer earned a tour or referral credit (#1311): Reports then shows them their
-            own credits, even if they neither lead, staff nor teach.
+        tour_credits: True on Reports when the viewer earned a tour or referral credit (#1311): Reports then shows
+            them their own credits, even if they neither lead, staff nor teach. Payments stays closed to them.
     """
 
     everything: bool
@@ -108,7 +108,8 @@ class PaymentsScope:
             instructor_id=instructor_id,
             member_id=member.pk if member is not None else None,
             piece_sales=billing_admin and _any_piece_sold(),
-            tour_credits=member is not None and TourCredit.objects.filter(earner=member).exists(),
+            # Reports only: a credit is no payment, so it never opens Payments (#1311).
+            tour_credits=reports and member is not None and TourCredit.objects.filter(earner=member).exists(),
         )
 
     @property

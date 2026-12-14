@@ -338,21 +338,22 @@ def describe_scoped_reports():
             row[1:4] for row in rows
         ]
 
-    def it_opens_reports_to_a_member_whose_only_earning_is_a_credit(client: Client):
+    def it_opens_reports_but_not_payments_to_a_member_whose_only_earning_is_a_credit(client: Client):
         user = User.objects.create_user(username="wren-credit", password="pass", email="wren-credit@example.com")
         viewer: Member = user.member  # type: ignore[attr-defined]
         mine = _credit(viewer)
         _credit(_member("Aster Quill"))
         client.login(username="wren-credit", password="pass")
-        dashboard = client.get("/billing/admin/dashboard/", {"tab": "reconciliation"})
-        assert dashboard.status_code == 200
-        assert ("reconciliation", "Reports") in dashboard.context["dashboard_tabs"]
+        # Payments, and the dashboard that offers its tab, stay closed: a credit is no payment.
+        assert client.get("/billing/admin/dashboard/", {"tab": "payments"}).status_code == 403
+        assert client.get("/billing/admin/payments/table/").status_code == 403
         table = client.get(_TABLE, _QUERY)
         assert table.status_code == 200
         content = table.content.decode()
         assert f'id="tour-credit-{mine.pk}"' in content
         assert viewer.finance_name in content
         assert "Aster Quill" not in content
+        assert client.get("/billing/admin/reconciliation/export/csv/", _QUERY).status_code == 200
 
 
 def describe_a_snapshot():
