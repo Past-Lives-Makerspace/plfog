@@ -21,6 +21,7 @@ from . import (
     feedback_views,
     growth_views,
     guild_invite_views,
+    guild_teacher_views,
     leadership_views,
     location_views,
     manage_bookings,
@@ -476,6 +477,21 @@ urlpatterns = [
         "guilds/<int:pk>/reservations/save/",
         views.guild_reservations_settings_save,
         name="hub_guild_reservations_settings_save",
+    ),
+    path(
+        "guilds/<int:pk>/teachers/save/",
+        guild_teacher_views.guild_teachers_settings_save,
+        name="hub_guild_teachers_settings_save",
+    ),
+    path(
+        "guilds/<int:pk>/teachers/add/",
+        guild_teacher_views.guild_approved_teacher_add,
+        name="hub_guild_approved_teacher_add",
+    ),
+    path(
+        "guilds/<int:pk>/teachers/<int:member_pk>/remove/",
+        guild_teacher_views.guild_approved_teacher_remove,
+        name="hub_guild_approved_teacher_remove",
     ),
     path("guilds/<int:pk>/faq/save/", views.guild_faq_save, name="hub_guild_faq_save"),
     path("guilds/<int:pk>/links/save/", views.guild_links_save, name="hub_guild_links_save"),
@@ -1213,6 +1229,16 @@ urlpatterns = [
         "manage/feedback/<int:pk>/comment/",
         feedback_views.hub_admin_feedback_comment,
         name="hub_admin_feedback_comment",
+    ),
+    path(
+        "manage/feedback/<int:pk>/assign/",
+        feedback_views.hub_admin_feedback_assign,
+        name="hub_admin_feedback_assign",
+    ),
+    path(
+        "manage/feedback/<int:pk>/unassign/",
+        feedback_views.hub_admin_feedback_unassign,
+        name="hub_admin_feedback_unassign",
     ),
     path(
         "manage/feedback/<int:pk>/mark-live/",

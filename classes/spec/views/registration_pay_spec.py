@@ -169,7 +169,7 @@ def describe_duplicate_payment():
         handle_checkout_session_completed(_link_event(reg, payment_intent="pi_dupe", session_id="cs_dupe"))
         reg.refresh_from_db()
         assert reg.amount_paid_cents == 4500  # the first settlement — never overwritten
-        assert reg.stripe_payment_id == "pi_dupe"  # recorded so re-deliveries are idempotent
+        assert reg.stripe_payment_id == ""  # the duplicate lives in its activity row, never on the charge ids (#1583)
         row = CmsActivity.objects.get(kind=CmsActivity.Kind.DUPLICATE_PAYMENT, registration=reg)
         assert row.payload == {"payment_intent": "pi_dupe", "amount_cents": 4500, "session_id": "cs_dupe"}
         alerts = [m for m in mailoutbox if m.subject.startswith("Duplicate payment:")]

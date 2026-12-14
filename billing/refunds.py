@@ -151,6 +151,9 @@ def issue_refund(
     A class signup or a reservation (#1490 part 7) paid partly or wholly with credit gets its credit part back as credit, written
     under the same row lock, and only the card part goes to Stripe; ``all_as_credit`` sends the whole
     amount to credit (#1490 part 4b). A refund with no card part succeeds without calling Stripe.
+    A signup paid with two card charges gets one row and one Stripe refund per charge the card part
+    reaches, the newest charge first, so Stripe is never asked for more than one charge holds (#1583);
+    each row sends its own receipt. A refused charge stops the rest and raises.
 
     ``share_decision`` is the admin's answer when the payment's producer share was already
     sent through Stripe (``PaymentRefund.ShareDecision``, #662): the refund form requires it
@@ -174,27 +177,55 @@ def issue_refund(
         _check_refundable(locked, amount_cents)
         amount = amount_cents if amount_cents is not None else _refundable(locked)
         credit = _credit_part(locked, amount, all_as_credit=all_as_credit)
-        refund = PaymentRefund.objects.create(
-            **{source_field_name(locked): locked},
-            amount_cents=amount,
-            credit_cents=credit,
-            status=PaymentRefund.Status.PENDING,
-            source=PaymentRefund.Source.IN_APP,
-            reason=reason,
-            initiated_by=actor,
-            share_decision=share_decision,
-        )
-        if credit:
-            from billing.credit_spend import give_back
+        parts = _card_parts(locked, amount - credit)
+        rows: list[PaymentRefund] = []
+        for index, (payment_intent_id, card) in enumerate(parts):
+            # The credit part rides on the first row; each further row is one more card charge (#1583).
+            part_credit = credit if index == 0 else 0
+            refund = PaymentRefund.objects.create(
+                **{source_field_name(locked): locked},
+                payment_intent_id=payment_intent_id,
+                amount_cents=part_credit + card,
+                credit_cents=part_credit,
+                status=PaymentRefund.Status.PENDING,
+                source=PaymentRefund.Source.IN_APP,
+                reason=reason,
+                initiated_by=actor,
+                share_decision=share_decision,
+            )
+            rows.append(refund)
+            if part_credit:
+                from billing.credit_spend import give_back
 
-            give_back(cast("Registration | EquipmentReservation", locked), credit)  # only these have a credit part
-        if refund.card_cents:
-            error = _call_stripe(refund, locked)
-        else:
-            _mark_succeeded(refund)
+                give_back(cast("Registration | EquipmentReservation", locked), credit)  # only these have a credit part
+            if refund.card_cents:
+                error = _call_stripe(refund, locked)
+                if error is not None:
+                    if rows[:-1]:
+                        # An earlier charge already went back, so say so beside the refusal.
+                        sent = sum(row.amount_cents for row in rows[:-1])
+                        error = RefundError(f"${sent / 100:.2f} went back; the older card charge was refused: {error}")
+                    break  # a refused charge stops the rest; its FAILED row is the Retry anchor
+            else:
+                _mark_succeeded(refund)
     if error is not None:
         raise error
-    return refund
+    # The row still settling, if any, so the caller says Stripe is still processing.
+    return next((row for row in rows if row.status != PaymentRefund.Status.SUCCEEDED), rows[-1])
+
+
+def _card_parts(source: RefundableSource, card_cents: int) -> list[tuple[str, int]]:
+    """The rows a refund writes: one ``(payment_intent_id, card cents)`` per card charge it reaches.
+
+    A class signup paid with two card charges splits the card part across them, the newest
+    first (#1583). Every other source has one charge, named by the blank id. A refund with no
+    card part is still one row, carrying the credit.
+    """
+    from classes.models import Registration
+
+    if card_cents and isinstance(source, Registration):
+        return source.card_refund_parts(card_cents)
+    return [("", card_cents)]
 
 
 def retry_refund(refund: PaymentRefund, *, actor: User | None = None) -> PaymentRefund:
@@ -232,6 +263,7 @@ def reconcile_dashboard_refund(
     stripe_refund_id: str,
     amount_cents: int,
     stripe_status: str,
+    payment_intent_id: str = "",
 ) -> PaymentRefund:
     """Upsert one Stripe refund seen on a ``charge.refunded`` event — idempotent.
 
@@ -239,14 +271,17 @@ def reconcile_dashboard_refund(
     A refund we issued in app is found by ``stripe_refund_id`` (stamped before
     the issuing transaction committed) — no duplicate row. An unknown id is a
     refund made by hand in the Stripe dashboard: a new row, ``initiated_by``
-    ``None``. Any row transitioning into SUCCEEDED goes through the one
-    succeeded-transition path; rows already SUCCEEDED are left untouched.
+    ``None``, recording ``payment_intent_id``, the charge it was made on, so a signup
+    paid with two charges knows which one it took from (#1583). Any row transitioning into
+    SUCCEEDED goes through the one succeeded-transition path; rows already SUCCEEDED are left
+    untouched.
     """
     refund = PaymentRefund.objects.filter(stripe_refund_id=stripe_refund_id).first()
     if refund is None:
         refund = PaymentRefund.objects.create(
             **{source_field_name(source): source},
             stripe_refund_id=stripe_refund_id,
+            payment_intent_id=payment_intent_id,
             amount_cents=amount_cents,
             status=PaymentRefund.Status.PENDING,
             source=PaymentRefund.Source.STRIPE_DASHBOARD,
@@ -307,7 +342,7 @@ def _call_stripe(refund: PaymentRefund, source: RefundableSource) -> RefundError
     """
     try:
         result = stripe_utils.create_refund(
-            payment_intent_id=source.refund_payment_intent_id,
+            payment_intent_id=refund.payment_intent_id or source.refund_payment_intent_id,
             amount_cents=refund.card_cents,
             idempotency_key=f"pay-refund-{refund.pk}-a{refund.attempt}",
         )

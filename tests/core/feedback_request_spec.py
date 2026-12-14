@@ -14,7 +14,13 @@ from PIL import Image
 
 from django.contrib.auth.models import User
 
-from core.events.registry import FEEDBACK_COMMENT_ADDED, FEEDBACK_MEMBER_REPLIED, FEEDBACK_REQUEST_UPDATED, Channel
+from core.events.registry import (
+    FEEDBACK_COMMENT_ADDED,
+    FEEDBACK_MEMBER_REPLIED,
+    FEEDBACK_REQUEST_ASSIGNED,
+    FEEDBACK_REQUEST_UPDATED,
+    Channel,
+)
 from core.models import (
     EventDelivery,
     FeedbackComment,
@@ -885,3 +891,142 @@ def describe_closing():
             request = FeedbackRequestFactory(category=Category.BUG, status=status)
 
             assert request.live_announcement_skip() == why
+
+
+def describe_assign():
+    """#1678: one person can be handed a request; assign is the one rule the page and the API share."""
+
+    def _assigned_mail() -> list:
+        return [message for message in mail.outbox if message.subject.startswith("Assigned to you:")]
+
+    def it_assigns_and_emails_the_assignee_the_request(admin: User):
+        request = FeedbackRequestFactory(subject="Wiki search finds nothing", message="Line one\nLine <two>")
+        assignee = UserFactory(username="kbowner", email="kbowner@example.com")
+
+        emailed = request.assign(assignee=assignee, actor=admin)
+
+        assert emailed is True
+        assert request.assignee == assignee
+        assert FeedbackRequest.objects.get(pk=request.pk).assignee == assignee
+        [message] = _assigned_mail()
+        assert message.to == ["kbowner@example.com"]
+        assert message.subject == "Assigned to you: Wiki search finds nothing"
+        assert "Line one\nLine <two>" in message.body
+        assert "No photos came with it." in message.body
+        assert request.inbox_url in message.body
+        html = message.alternatives[0][0]
+        assert "Line &lt;two&gt;" in html
+        [bell] = Notification.objects.filter(user=assignee, trigger=FEEDBACK_REQUEST_ASSIGNED)
+        assert (bell.title, bell.body) == ("A request was assigned to you", "Wiki search finds nothing")
+
+    @pytest.mark.parametrize(
+        ("photos", "line"),
+        [
+            (1, "1 photo came with it. See it on the request page."),
+            (3, "3 photos came with it. See them on the request page."),
+        ],
+    )
+    def it_counts_the_photos_the_request_came_with(admin: User, photos: int, line: str):
+        request = FeedbackRequest.submit(
+            user=UserFactory(),
+            category=Category.BUG,
+            subject="Broken",
+            message="See the shots",
+            photos=[_photo(f"p{index}.png") for index in range(photos)],
+        )
+
+        request.assign(assignee=UserFactory(), actor=admin)
+
+        [message] = _assigned_mail()
+        assert line in message.body
+
+    def it_sends_nothing_when_you_assign_yourself(admin: User):
+        request = FeedbackRequestFactory()
+
+        emailed = request.assign(assignee=admin, actor=admin)
+
+        assert emailed is False
+        assert request.assignee == admin
+        assert _assigned_mail() == []
+        assert not Notification.objects.filter(trigger=FEEDBACK_REQUEST_ASSIGNED).exists()
+
+    def it_sends_nothing_when_the_same_person_is_assigned_again(admin: User):
+        request = FeedbackRequestFactory()
+        assignee = UserFactory()
+        request.assign(assignee=assignee, actor=admin)
+
+        emailed = request.assign(assignee=assignee, actor=admin)
+
+        assert emailed is False
+        assert len(_assigned_mail()) == 1
+
+    def it_emails_the_new_person_on_a_reassign(admin: User):
+        request = FeedbackRequestFactory()
+        first = UserFactory(email="first@example.com")
+        second = UserFactory(email="second@example.com")
+        request.assign(assignee=first, actor=admin)
+
+        emailed = request.assign(assignee=second, actor=admin)
+
+        assert emailed is True
+        assert request.assignee == second
+        assert [message.to for message in _assigned_mail()] == [["first@example.com"], ["second@example.com"]]
+
+    def it_unassigns_and_tells_nobody(admin: User):
+        request = FeedbackRequestFactory()
+        request.assign(assignee=UserFactory(), actor=admin)
+
+        emailed = request.assign(assignee=None, actor=admin)
+
+        assert emailed is False
+        assert request.assignee is None
+        assert FeedbackRequest.objects.get(pk=request.pk).assignee is None
+        assert len(_assigned_mail()) == 1
+
+    def it_labels_the_assignee_by_name_else_email(admin: User):
+        request = FeedbackRequestFactory()
+        assert request.assignee_label == ""
+        assert request.is_assigned_to(admin) is False
+
+        request.assign(assignee=admin, actor=admin)
+
+        assert request.assignee_label == "inboxadmin@example.com"
+        assert request.is_assigned_to(admin) is True
+
+
+def describe_a_sender_reply_with_an_assignee():
+    def it_tells_the_assignee_and_the_webmasters_one_notice_each(admin: User, django_capture_on_commit_callbacks):
+        webmaster = _webmaster("replyweb")
+        assignee = UserFactory(username="replyowner", email="replyowner@example.com")
+        request = FeedbackRequestFactory()
+        request.assign(assignee=assignee, actor=admin)
+
+        with django_capture_on_commit_callbacks(execute=True):
+            request.add_comment(author=request.user, body="Still broken", photos=[])
+
+        told = sorted(Notification.objects.filter(trigger=FEEDBACK_MEMBER_REPLIED).values_list("user", flat=True))
+        assert told == sorted([webmaster.pk, assignee.pk])
+
+    def it_tells_an_assignee_who_is_a_webmaster_once(admin: User, django_capture_on_commit_callbacks):
+        both = _webmaster("bothhats")
+        request = FeedbackRequestFactory()
+        request.assign(assignee=both, actor=admin)
+
+        with django_capture_on_commit_callbacks(execute=True):
+            request.add_comment(author=request.user, body="Hello", photos=[])
+
+        assert list(Notification.objects.filter(trigger=FEEDBACK_MEMBER_REPLIED).values_list("user", flat=True)) == [
+            both.pk
+        ]
+        assert [message.to for message in mail.outbox if "wrote back" in message.subject] == [[both.email]]
+
+    def it_never_tells_an_assignee_who_sent_the_request_about_their_own_reply(
+        admin: User, django_capture_on_commit_callbacks
+    ):
+        request = FeedbackRequestFactory()
+        request.assign(assignee=request.user, actor=admin)
+
+        with django_capture_on_commit_callbacks(execute=True):
+            request.add_comment(author=request.user, body="Me", photos=[])
+
+        assert not Notification.objects.filter(trigger=FEEDBACK_MEMBER_REPLIED).exists()

@@ -10,6 +10,7 @@ import json
 import logging
 import re
 from dataclasses import dataclass
+from collections import Counter
 from collections.abc import Collection, Iterable, Sequence
 from typing import TYPE_CHECKING, Any, ClassVar, NamedTuple, Self, cast
 from urllib.parse import parse_qs, urlsplit
@@ -65,7 +66,13 @@ from core.models import (
     split_discord_ids,
 )
 from core.widgets import PageContentEditorWidget, RichBodyEditorWidget, RichTextEditorWidget
-from membership.forms import member_picker_key, member_picker_labels, member_picker_lookup, setup_location_field
+from membership.forms import (
+    member_picker_key,
+    member_picker_labels,
+    member_picker_lookup,
+    setup_location_field,
+    tidy_name,
+)
 from membership.markdown import sanitize_page_submission, sanitize_wiki_submission
 from membership.names import member_label, user_display_name, user_label, user_name_or_email
 from membership.permission_setup import spec_for
@@ -1199,6 +1206,66 @@ class FeedbackRequestAdminForm(forms.Form):
         if refusal is not None:
             self.add_error("comment", refusal)
         return cleaned
+
+
+def _assignee_picker() -> tuple[list[tuple[str, str]], dict[str, User]]:
+    """Every active account as a picker row (name, email as the note), and the lookup by picked label.
+
+    A name two accounts share gets the email after it, so every label names one person.
+    """
+    from django.contrib.auth import get_user_model
+
+    users = list(get_user_model().objects.filter(is_active=True).select_related("member"))
+    named = sorted(((tidy_name(user_name_or_email(user)), user) for user in users), key=lambda row: row[0].casefold())
+    counts = Counter(name.casefold() for name, _user in named)
+    options: list[tuple[str, str]] = []
+    lookup: dict[str, User] = {}
+    for name, user in named:
+        label = name if counts[name.casefold()] == 1 else f"{name} ({user.email})"
+        options.append((label, user.email if user.email != label else ""))
+        lookup[member_picker_key(label)] = user
+    return options, lookup
+
+
+class FeedbackAssignForm(forms.Form):
+    """Assign To on a feedback request's page (#1678): any active account, member or not, admin or not.
+
+    The search box over a list the page draws (``inquiryMemberPicker``, as the cubby Assign form):
+    each row is the account's name with its email as the note, and the picked label is what posts.
+    ``cleaned_data["assignee"]`` is the ``User``.
+    """
+
+    MEMBER_LIST_ID = "feedback-assign-people"
+    NO_MATCH = "Nobody has that name. Pick a person from the list."
+
+    assignee = forms.CharField(
+        label="Person",
+        max_length=300,
+        widget=forms.TextInput(
+            attrs={
+                "role": "combobox",
+                "aria-controls": MEMBER_LIST_ID,
+                "aria-expanded": "true",
+                "aria-autocomplete": "list",
+                "autocomplete": "off",
+                "spellcheck": "false",
+                "placeholder": "Type a name",
+                "data-member-picker-input": "",
+            }
+        ),
+        error_messages={"required": "Pick a person from the list."},
+    )
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        #: (label, the email beside it) for each row of the list.
+        self.member_options, self._users_by_key = _assignee_picker()
+
+    def clean_assignee(self) -> User:
+        user = self._users_by_key.get(member_picker_key(self.cleaned_data["assignee"]))
+        if user is None:
+            raise forms.ValidationError(self.NO_MATCH)
+        return user
 
 
 class FeedbackResolveForm(forms.Form):
@@ -5617,6 +5684,55 @@ class GuildReservationsSettingsForm(forms.ModelForm):
         model = Guild
         fields = ["show_reservations_tab"]
         labels = {"show_reservations_tab": "Show a Reservations tab on the guild page"}
+
+
+class GuildTeachersSettingsForm(forms.ModelForm):
+    """The Teachers tab's switch and message on the guild editor (#1677).
+
+    "Only approved teachers can teach for this guild" and what a member who is not approved
+    sees on the guild page's Teach a Class button. A cleared message falls back to the default
+    sentence (:attr:`Guild.teacher_request_text`).
+    """
+
+    teacher_request_message = forms.CharField(
+        required=False,
+        max_length=500,
+        label="Message for members who are not approved",
+        help_text="Shown when someone not approved clicks Teach a Class on the guild page.",
+        widget=forms.Textarea(attrs={"rows": 3}),
+    )
+
+    class Meta:
+        model = Guild
+        fields = ["teachers_approved_only", "teacher_request_message"]
+        labels = {"teachers_approved_only": "Only approved teachers can teach for this guild"}
+
+
+class GuildApprovedTeacherAddForm(forms.Form):
+    """Adds one member to a guild's approved teachers list (#1677), from the Teachers tab.
+
+    Offers active members who are not already on the list. Adding sends nothing.
+    """
+
+    member = forms.ModelChoiceField(queryset=Member.objects.none(), label="Member")
+
+    def __init__(self, *args: Any, guild: Guild, **kwargs: Any) -> None:
+        # Its own ids: the Staff tab's add form on the same page already has an id_member.
+        kwargs.setdefault("auto_id", "id_teacher_%s")
+        super().__init__(*args, **kwargs)
+        self.guild = guild
+        cast(forms.ModelChoiceField, self.fields["member"]).queryset = (
+            Member.objects.filter(status=Member.Status.ACTIVE)
+            .without_hidden()
+            .exclude(pk__in=guild.approved_teachers.values("pk"))
+            .order_by("full_legal_name")
+        )
+
+    def save(self, *, by: User | None) -> Member:
+        """Put the chosen member on the guild's list (:meth:`Guild.approve_teacher`) and return them."""
+        member: Member = self.cleaned_data["member"]
+        self.guild.approve_teacher(member, by=by)
+        return member
 
 
 class GuildVisibilityForm(forms.ModelForm):

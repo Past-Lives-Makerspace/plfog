@@ -14,7 +14,7 @@ hub.feedback_views.hub_admin_feedback_inbox. Each row links to the request's pag
 with the inbox's query string, so Back to inbox keeps the filters. Rows stack into labelled cards
 at 768px and below (the members table stacking).
 {% endcomment %}
-{% include "components/page_header.html" with title="Feedback Inbox" description="Bug reports, feature requests and feedback members sent from the Feedback page. Open one to answer it and set where it stands; the sender is told." %}
+{% include "components/page_header.html" with title="Feedback Inbox" new_key="feedback.inbox-assign" description="Bug reports, feature requests and feedback members sent from the Feedback page. Open one to answer it and set where it stands; the sender is told." %}
 
 <div class="hub-card pl-feedback-inbox">
   <form method="get" action="{% url 'hub_admin_feedback_inbox' %}" class="pl-feedback-inbox__filters" data-feedback-filters>
@@ -53,6 +53,7 @@ at 768px and below (the members table stacking).
       <tr>
         {% sort_header "Subject" "subject" sort sort_dir base_params %}
         <th scope="col">From</th>
+        <th scope="col">Assigned To</th>
         {% sort_header "Category" "category" sort sort_dir base_params %}
         {% sort_header "Status" "status" sort sort_dir base_params %}
         {% sort_header "Sent" "created_at" sort sort_dir base_params %}
@@ -63,6 +64,7 @@ at 768px and below (the members table stacking).
       <tr data-feedback-row="{{ item.pk }}">
         <td data-label="Subject" class="pl-feedback-inbox__subject"><a href="{% url 'hub_admin_feedback_request' item.pk %}{% if inbox_query %}?{{ inbox_query }}{% endif %}"><span class="pl-feedback-number" data-feedback-number>#{{ item.pk }}</span> {{ item.subject }}</a>{% if item.has_member_reply %} <span class="hub-pill hub-pill--primary pl-feedback-inbox__replied" data-feedback-replied>Member replied</span>{% endif %}</td>
         <td data-label="From">{{ item.sender_label }}</td>
+        <td data-label="Assigned To" data-feedback-assignee>{% if item.assignee_id %}{{ item.assignee_label }}{% else %}<span class="hub-text-muted">&mdash;</span>{% endif %}</td>
         <td data-label="Category">{{ item.get_category_display }}</td>
         <td data-label="Status"><span class="hub-pill hub-pill--{{ item.status_tone }}" data-feedback-status="{{ item.status }}">{{ item.status_label }}</span></td>
         <td data-label="Sent">{{ item.created_at|date:"M j, Y" }}</td>

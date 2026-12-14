@@ -3,9 +3,11 @@
 Every request sent from the Feedback page, filterable by category, status and Member replied,
 and a page per request where an admin reads and answers its comment thread, sets its status and
 keeps the GitHub issue link. Opening that page marks the request seen, which clears its Member
-replied pill. All admin only (``@fog_admin_required``); saves are plain POSTs that redirect back
-with a message, which the hub shows as a toast. The inbox's query string rides along to the
-request page and back, so Back to inbox keeps the filters.
+replied pill. Admin only (``@fog_admin_required``), except that a request's assignee (#1678) may
+open that one request's page and comment on it: those two views check it inline
+(:func:`_admin_or_assignee`). Saves are plain POSTs that redirect back with a message, which the
+hub shows as a toast. The inbox's query string rides along to the request page and back, so Back
+to inbox keeps the filters.
 """
 
 from __future__ import annotations
@@ -13,16 +15,18 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, cast
 
 from django.contrib import messages
-from django.http import HttpRequest, HttpResponse
+from django.contrib.auth.decorators import login_required
+from django.http import HttpRequest, HttpResponse, HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_POST
 
 from classes.table import prepare_table
 from core.models import FeedbackRequest, FeedbackRequestError
-from hub.forms import FeedbackCommentForm, FeedbackRequestAdminForm, FeedbackResolveForm
+from hub.forms import FeedbackAssignForm, FeedbackCommentForm, FeedbackRequestAdminForm, FeedbackResolveForm
 from hub.view_as import fog_admin_required
 from hub.views import _get_hub_context
+from membership.permissions import is_actual_admin
 
 if TYPE_CHECKING:
     from django.contrib.auth.models import User
@@ -59,7 +63,7 @@ def hub_admin_feedback_inbox(request: HttpRequest) -> HttpResponse:
     category = request.GET.get("category", "")
     status = request.GET.get("status", "")
     replied = request.GET.get("replied", "") == "1"
-    rows = FeedbackRequest.objects.select_related("user__member")
+    rows = FeedbackRequest.objects.select_related("user__member", "assignee__member")
     if category in FeedbackRequest.Category.values:
         rows = rows.filter(category=category)
     if status in FeedbackRequest.Status.values:
@@ -104,39 +108,63 @@ def _request_page(
     *,
     form: FeedbackRequestAdminForm | None = None,
     comment_form: FeedbackCommentForm | None = None,
+    assign_form: FeedbackAssignForm | None = None,
 ) -> HttpResponse:
-    """Render a request's admin page, with either form bound when its post was refused."""
-    return render(
-        request,
-        "hub/admin/feedback_request.html",
-        {
-            **_get_hub_context(request),
-            "feedback_request": feedback_request,
-            "sender_member": getattr(feedback_request.user, "member", None),
+    """Render a request's page, with any form bound when its post was refused.
+
+    An admin gets every card. An assignee who is not an admin gets From, Assigned To and the
+    Conversation only, so the admin forms (and the picker's list of every account) are not built.
+    """
+    is_admin = is_actual_admin(request)
+    context = {
+        **_get_hub_context(request),
+        "feedback_request": feedback_request,
+        "is_admin": is_admin,
+        "sender_member": getattr(feedback_request.user, "member", None),
+        "comment_form": comment_form or FeedbackCommentForm(),
+        "inbox_query": request.GET.urlencode(),
+    }
+    if is_admin:
+        context |= {
             "form": form or FeedbackRequestAdminForm(feedback_request=feedback_request),
-            "comment_form": comment_form or FeedbackCommentForm(),
+            "assign_form": assign_form or FeedbackAssignForm(),
+            "open_assign_modal": assign_form is not None,
             "not_a_bug_form": FeedbackResolveForm.for_not_a_bug(),
             "close_form": FeedbackResolveForm.for_close(),
-            "inbox_query": request.GET.urlencode(),
-        },
-    )
+        }
+    return render(request, "hub/admin/feedback_request.html", context)
 
 
 def _get_request(pk: int) -> FeedbackRequest:
-    """The request with its sender and whole thread loaded, or a 404."""
-    return get_object_or_404(FeedbackRequest.objects.select_related("user__member").with_thread(), pk=pk)
+    """The request with its sender, assignee and whole thread loaded, or a 404."""
+    return get_object_or_404(
+        FeedbackRequest.objects.select_related("user__member", "assignee__member").with_thread(), pk=pk
+    )
 
 
-@fog_admin_required
+def _admin_or_assignee(request: HttpRequest, feedback_request: FeedbackRequest) -> bool:
+    """An actual admin, or this request's assignee (#1678); a View As preview neither grants nor revokes."""
+    return is_actual_admin(request) or feedback_request.is_assigned_to(cast("User", request.user))
+
+
+@login_required
 def hub_admin_feedback_request(request: HttpRequest, pk: int) -> HttpResponse:
-    """One request: its sender, thread and comment box, and the admin's status, comment and link.
+    """One request: its sender, assignee, thread and comment box, and the admin's status, comment and link.
 
-    Opening it marks the request seen by staff, which clears the inbox's Member replied pill.
+    Checks inline: an actual admin, or the request's assignee, who may read it and comment but
+    never save the status form (403). Every other account gets a 403. An admin opening it marks
+    the request seen by staff, which clears the inbox's Member replied pill.
     """
     feedback_request = _get_request(pk)
-    feedback_request.mark_seen_by_staff()
+    if not _admin_or_assignee(request, feedback_request):
+        return HttpResponseForbidden("Admin access required.")
+    is_admin = is_actual_admin(request)
+    if is_admin:
+        feedback_request.mark_seen_by_staff()
     if request.method != "POST":
         return _request_page(request, feedback_request)
+    if not is_admin:
+        return HttpResponseForbidden("Admin access required.")
     form = FeedbackRequestAdminForm(request.POST, feedback_request=feedback_request)
     if not form.is_valid():
         return _request_page(request, feedback_request, form=form)
@@ -150,11 +178,16 @@ def hub_admin_feedback_request(request: HttpRequest, pk: int) -> HttpResponse:
     return redirect(_request_url(feedback_request, request.GET.urlencode()))
 
 
-@fog_admin_required
+@login_required
 @require_POST
 def hub_admin_feedback_comment(request: HttpRequest, pk: int) -> HttpResponse:
-    """Post an admin's comment, with photos, on a request's thread; the sender is always told."""
+    """Post an admin's or the assignee's comment, with photos, on a request's thread; the sender is always told.
+
+    Checks inline: an actual admin, or the request's assignee, else 403.
+    """
     feedback_request = _get_request(pk)
+    if not _admin_or_assignee(request, feedback_request):
+        return HttpResponseForbidden("Admin access required.")
     comment_form = FeedbackCommentForm(request.POST, request.FILES)
     if not comment_form.is_valid():
         return _request_page(request, feedback_request, comment_form=comment_form)
@@ -163,6 +196,34 @@ def hub_admin_feedback_comment(request: HttpRequest, pk: int) -> HttpResponse:
         author=author, body=comment_form.cleaned_data["body"], photos=comment_form.cleaned_data["photos"]
     )
     messages.success(request, "Sent." + comment.told_sentence())
+    return redirect(_request_url(feedback_request, request.GET.urlencode()))
+
+
+@fog_admin_required
+@require_POST
+def hub_admin_feedback_assign(request: HttpRequest, pk: int) -> HttpResponse:
+    """Assign the request to the person picked, or change who has it, and email them (#1678).
+
+    A name that matches nobody reopens the modal with the error. Assigning yourself, or the
+    person who already has it, emails nobody (:meth:`FeedbackRequest.assign`).
+    """
+    feedback_request = _get_request(pk)
+    form = FeedbackAssignForm(request.POST)
+    if not form.is_valid():
+        return _request_page(request, feedback_request, assign_form=form)
+    emailed = feedback_request.assign(assignee=form.cleaned_data["assignee"], actor=cast("User", request.user))
+    told = " They were emailed." if emailed else ""
+    messages.success(request, f"Assigned to {feedback_request.assignee_label}.{told}")
+    return redirect(_request_url(feedback_request, request.GET.urlencode()))
+
+
+@fog_admin_required
+@require_POST
+def hub_admin_feedback_unassign(request: HttpRequest, pk: int) -> HttpResponse:
+    """Take the request back from its assignee; nobody is told."""
+    feedback_request = get_object_or_404(FeedbackRequest, pk=pk)
+    feedback_request.assign(assignee=None, actor=cast("User", request.user))
+    messages.success(request, "Unassigned.")
     return redirect(_request_url(feedback_request, request.GET.urlencode()))
 
 

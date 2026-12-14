@@ -1589,6 +1589,16 @@ class PaymentRefund(models.Model):
             "unique when set, which makes webhook upserts idempotent."
         ),
     )
+    payment_intent_id = models.CharField(
+        max_length=255,
+        blank=True,
+        default="",
+        db_default="",
+        help_text=(
+            "The Stripe PaymentIntent this refund went to, for a class signup paid with two card charges (#1583). "
+            "Blank means the source's own payment (refund_payment_intent_id)."
+        ),
+    )
     amount_cents = models.PositiveIntegerField(help_text="Amount of THIS refund, in cents.")
     credit_cents = models.PositiveIntegerField(
         default=0,

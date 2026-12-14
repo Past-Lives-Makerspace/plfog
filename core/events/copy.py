@@ -1886,7 +1886,7 @@ _CURATED: dict[str, EventCopy] = {
                     '{{ sender_name }} wrote back on their request "{{ request_subject }}":\n\n'
                     "{{ comment_body }}\n\n"
                     "Read it and answer: {{ inbox_url }}\n\n"
-                    "You get this as a Webmaster.\n\nPast Lives Makerspace"
+                    "You get this as a Webmaster, or because it is assigned to you.\n\nPast Lives Makerspace"
                 ),
                 body_html=(
                     "<p>{{ sender_name }} wrote back on their request "
@@ -1896,7 +1896,46 @@ _CURATED: dict[str, EventCopy] = {
                     'style="display:inline-block;padding:12px 28px;background-color:#EEB44B;color:#092E4C;'
                     'font-size:14px;font-weight:700;text-decoration:none;border-radius:6px;">'
                     "Read And Answer</a></p>"
-                    "<p>You get this as a Webmaster.</p>"
+                    "<p>You get this as a Webmaster, or because it is assigned to you.</p>"
+                    "<p>Past Lives Makerspace</p>"
+                ),
+            ),
+        },
+    ),
+    # feedback.request_assigned — an admin handed a request to one person (#1678). The email carries
+    # the request whole (the message escaped, line breaks kept) and links its page, where the photos
+    # are; photos_line is pre-built because the copy renderer has no conditionals.
+    "feedback.request_assigned": EventCopy(
+        placeholders=("sender_name", "request_subject", "request_message", "photos_line", "request_url"),
+        sample_context={
+            "sender_name": "Maya Okafor",
+            "request_subject": "The wiki search finds nothing",
+            "request_message": "I searched for laser and got no results, but there is a laser page.",
+            "photos_line": "1 photo came with it. See it on the request page.",
+            "request_url": "https://pastlives.example/manage/feedback/12/",
+        },
+        channels={
+            Channel.IN_APP: ChannelCopy(
+                subject="A request was assigned to you",
+                body_text="{{ request_subject }}",
+            ),
+            Channel.EMAIL: ChannelCopy(
+                subject="Assigned to you: {{ request_subject }}",
+                body_text=(
+                    'A feedback request from {{ sender_name }} was assigned to you: "{{ request_subject }}".\n\n'
+                    "{{ request_message }}\n\n"
+                    "{{ photos_line }}\n\n"
+                    "Open it and answer: {{ request_url }}\n\nPast Lives Makerspace"
+                ),
+                body_html=(
+                    "<p>A feedback request from {{ sender_name }} was assigned to you: "
+                    '<strong><a href="{{ request_url }}">{{ request_subject }}</a></strong></p>'
+                    '<p style="white-space:pre-line;">{{ request_message }}</p>'
+                    "<p>{{ photos_line }}</p>"
+                    '<p style="text-align:center;margin:24px 0 8px;"><a href="{{ request_url }}" '
+                    'style="display:inline-block;padding:12px 28px;background-color:#EEB44B;color:#092E4C;'
+                    'font-size:14px;font-weight:700;text-decoration:none;border-radius:6px;">'
+                    "Open And Answer</a></p>"
                     "<p>Past Lives Makerspace</p>"
                 ),
             ),

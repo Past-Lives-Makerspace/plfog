@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from typing import Any, cast
 
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.contrib.sites.models import Site
 from django import forms
 from django.db import models
@@ -91,6 +92,13 @@ class FeedbackApiUpdateForm(forms.Form):
     status = forms.ChoiceField(choices=[])
     comment = forms.CharField(required=False, strip=False)
     github_issue_url = forms.URLField(required=False, assume_scheme="https")
+    # A user id, or null to unassign (#1678). Left out, the field is dropped (``changes_assignee``),
+    # so a saved assignee who has since been deactivated never blocks a status or comment PATCH.
+    assignee = forms.ModelChoiceField(
+        queryset=get_user_model().objects.filter(is_active=True),
+        required=False,
+        error_messages={"invalid_choice": "No active account has that id."},
+    )
 
     def __init__(self, data: Mapping[str, Any], *, feedback_request: FeedbackRequest) -> None:
         saved = {
@@ -98,7 +106,14 @@ class FeedbackApiUpdateForm(forms.Form):
             "comment": "",
             "github_issue_url": feedback_request.github_issue_url,
         }
-        super().__init__({key: data.get(key, default) for key, default in saved.items()})
+        filled = {key: data.get(key, default) for key, default in saved.items()}
+        #: Whether this PATCH sent ``assignee``; only then is it checked and saved.
+        self.changes_assignee = "assignee" in data
+        if self.changes_assignee:
+            filled["assignee"] = data["assignee"]
+        super().__init__(filled)
+        if not self.changes_assignee:
+            del self.fields["assignee"]
         cast(forms.ChoiceField, self.fields["status"]).choices = FeedbackRequest.Status.choices
 
 
