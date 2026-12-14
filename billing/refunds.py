@@ -201,6 +201,10 @@ def issue_refund(
             if refund.card_cents:
                 error = _call_stripe(refund, locked)
                 if error is not None:
+                    if rows[:-1]:
+                        # An earlier charge already went back, so say so beside the refusal.
+                        sent = sum(row.amount_cents for row in rows[:-1])
+                        error = RefundError(f"${sent / 100:.2f} went back; the older card charge was refused: {error}")
                     break  # a refused charge stops the rest; its FAILED row is the Retry anchor
             else:
                 _mark_succeeded(refund)

@@ -217,6 +217,23 @@ def describe_a_refused_charge():
 
         assert _calls(mocked) == [("pi_link", 6000)]
 
+    def it_says_what_already_went_back_when_the_older_charge_is_refused():
+        registration = _paid_twice()
+        answers = iter([None, stripe.CardError("declined", None, "card")])
+
+        def answer(**kwargs: Any) -> dict[str, Any]:
+            refusal = next(answers)
+            if refusal is not None:
+                raise refusal
+            return _stripe_ok(**kwargs)
+
+        with patch("billing.stripe_utils.create_refund", side_effect=answer):
+            with pytest.raises(RefundError, match=r"^\$60\.00 went back; the older card charge was refused: declined"):
+                issue_refund(registration)
+
+        rows = list(registration.refunds.order_by("pk").values_list("payment_intent_id", "status"))
+        assert rows == [("pi_link", "succeeded"), ("pi_first", "failed")]
+
 
 def describe_a_stripe_dashboard_refund_on_the_second_charge():
     def it_finds_the_signup_and_records_which_charge_it_took_from(django_capture_on_commit_callbacks):
