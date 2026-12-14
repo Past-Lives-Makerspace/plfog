@@ -17,12 +17,13 @@ import pytest
 from django.contrib.auth.models import User
 from django.contrib.messages import get_messages
 from django.core import mail
+from django.core.cache import cache
 from django.db import IntegrityError, transaction
 from django.template import Context, Template
 from django.test import Client
 from django.utils import timezone
 
-from billing import gift_certificates, views as billing_views, webhook_handlers
+from billing import gift_certificate_views, gift_certificates, views as billing_views, webhook_handlers
 from billing.forms import BillingSettingsForm, GiftCertificateForm
 from billing.models import BillingSettings, Credit, GiftCertificate
 from membership.models import Member
@@ -461,6 +462,52 @@ def describe_the_public_page():
             response = client.post("/classes/gift-certificates/", _post_data())
         assert response.status_code == 200
         assert "We couldn't open the payment page just now. Try again in a minute." in _toasts(response)
+
+    def describe_its_rate_limit():
+        @pytest.fixture(autouse=True)
+        def _fresh_counts() -> Any:
+            cache.clear()
+            yield
+            cache.clear()
+
+        def it_refuses_a_pay_over_the_hourly_cap_and_makes_no_certificate(client: Client):
+            _selling()
+            limit = gift_certificate_views.PUBLIC_BUY_HOURLY_LIMIT
+            with patch("billing.stripe_utils.create_checkout_session", return_value=_SESSION) as create:
+                for _ in range(limit):
+                    assert client.post("/classes/gift-certificates/", _post_data()).status_code == 302
+                response = client.post("/classes/gift-certificates/", _post_data())
+            assert response.status_code == 200
+            assert gift_certificate_views.RATE_LIMITED in _toasts(response)
+            assert GiftCertificate.objects.count() == limit
+            assert create.call_count == limit
+
+        def it_counts_by_connection_so_another_address_can_still_buy(client: Client):
+            _selling()
+            limit = gift_certificate_views.PUBLIC_BUY_HOURLY_LIMIT
+            with patch("billing.stripe_utils.create_checkout_session", return_value=_SESSION):
+                for _ in range(limit):
+                    client.post("/classes/gift-certificates/", _post_data(), HTTP_CF_CONNECTING_IP="203.0.113.5")
+                response = client.post("/classes/gift-certificates/", _post_data(), HTTP_CF_CONNECTING_IP="203.0.113.6")
+            assert response.status_code == 302
+
+        def it_spends_nothing_on_an_invalid_form(client: Client):
+            _selling()
+            limit = gift_certificate_views.PUBLIC_BUY_HOURLY_LIMIT
+            for _ in range(limit + 2):
+                client.post("/classes/gift-certificates/", _post_data(amount="other", other_amount="5"))
+            with patch("billing.stripe_utils.create_checkout_session", return_value=_SESSION):
+                response = client.post("/classes/gift-certificates/", _post_data())
+            assert response.status_code == 302
+
+        def it_leaves_the_members_page_to_its_login(client: Client):
+            _selling()
+            _member_client(client, "limit_member")
+            limit = gift_certificate_views.PUBLIC_BUY_HOURLY_LIMIT
+            with patch("billing.stripe_utils.create_checkout_session", return_value=_SESSION):
+                for _ in range(limit + 1):
+                    response = client.post("/tab/gift-certificate/", _post_data())
+                    assert response.status_code == 302
 
 
 def describe_the_member_page():

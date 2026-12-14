@@ -147,10 +147,43 @@ def handle_payment_method_updated(event: dict[str, Any]) -> None:
 
 
 def handle_charge_dispute_created(event: dict[str, Any]) -> None:
-    """Log and notify admins about a chargeback."""
+    """Log a chargeback, and freeze a gift certificate it disputes (:func:`billing.gift_certificates.reverse_payment`).
+
+    A disputed certificate's code and its redeemers' credit from it stop being spendable at once,
+    and the Billing Administrators are emailed what was frozen and what was already spent.
+    """
+    from billing import gift_certificates
+
     dispute = event["data"]["object"]
     charge_id = dispute["charge"]
     logger.warning("Charge dispute created for charge %s. Amount: %s", charge_id, dispute["amount"])
+    payment_intent = dispute.get("payment_intent") or ""
+    if payment_intent:
+        gift_certificates.reverse_payment(
+            payment_intent, reason="dispute", cents=None, period=f"dispute:{dispute['id']}"
+        )
+
+
+def handle_gift_certificate_charge_refunded(event: dict[str, Any]) -> None:
+    """``charge.refunded`` on a gift certificate's payment: freeze what the refund took back.
+
+    Refunds of a certificate happen only in the Stripe dashboard. A full refund freezes all of it;
+    a partial one freezes the refunded total not frozen before. Any other charge is ignored here
+    (the classes handler reconciles those), and so is a re-delivery: the freeze counts what it
+    froze already, and the alert's period is the refunded total.
+    """
+    from billing import gift_certificates
+
+    charge = event["data"]["object"]
+    payment_intent = charge.get("payment_intent") or ""
+    if not payment_intent:
+        return
+    refunded = int(charge.get("amount_refunded") or 0)
+    if not refunded:
+        return
+    # Stripe sets ``refunded`` once the whole charge is back.
+    cents = None if charge.get("refunded") else refunded
+    gift_certificates.reverse_payment(payment_intent, reason="refund", cents=cents, period=f"refund:{refunded}")
 
 
 # ── Late cancellation fee Checkouts (#456) ─────────────────────────────────────

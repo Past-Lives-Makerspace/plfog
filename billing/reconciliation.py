@@ -2181,13 +2181,16 @@ def _gift_flows(window: PanelWindow) -> dict[str, int]:
     from billing.models import Credit
 
     made = Q(created_at__gte=window.start_dt, created_at__lt=window.end_dt)
-    sold = made & Q(kind=Credit.Kind.BOUGHT)
+    # A certificate whose payment went back (a dispute or a refund) is unsold by what its freeze took, so
+    # the card still rolls forward: start, plus sold, plus given back, less spent, is the end.
+    sold = made & Q(kind__in=[Credit.Kind.BOUGHT, Credit.Kind.FROZEN])
+    bought = made & Q(kind=Credit.Kind.BOUGHT)
     returned = made & Q(kind__in=[Credit.Kind.RESTORED, Credit.Kind.REFUNDED])
     spent = _spent_q(window.start_dt, window.end_dt)
     lines = Credit.objects.dollars()
     flows = lines.aggregate(
         sold=Coalesce(Sum("amount", filter=sold), 0),
-        sold_count=Count("pk", filter=sold),
+        sold_count=Count("pk", filter=bought),
         returned=Coalesce(Sum("amount", filter=returned), 0),
         spent=Coalesce(Sum("amount", filter=spent), 0),
     )

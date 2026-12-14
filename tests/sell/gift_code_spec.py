@@ -12,8 +12,12 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
+from django.contrib.auth.models import User
+from django.core import mail
+from django.db.models.signals import post_save
 from django.template.loader import render_to_string
 from django.test import Client
+from factory.django import mute_signals
 
 from billing import payouts
 from billing.credit_spend import paid_parts
@@ -22,6 +26,7 @@ from billing.payments_panel import PanelWindow
 from billing.reconciliation import _piece_line, gift_credit_summary, piece_sales
 from sell import public_views, sales
 from sell.models import Piece, PieceArtist, Sale
+from membership.models import AdminCapability, Member
 from sell.notices import receipt_context
 from tests.membership.factories import MemberFactory
 from tests.sell.checkout_spec import FakeStripe
@@ -78,6 +83,17 @@ def _certificate(cents: int = 2000) -> GiftCertificate:
     )
     Credit.objects.create(unit=Credit.Unit.DOLLARS, amount=cents, certificate=certificate, kind=Credit.Kind.BOUGHT)
     return certificate
+
+
+def _billing_approver() -> Member:
+    """A Billing Administrator with an account, who gets the forced billing alerts."""
+    member = MemberFactory(_pre_signup_email="sell-billing-approver@example.com")
+    with mute_signals(post_save):
+        user = User.objects.create_user(username=f"sba{member.pk}", email="sell-billing-approver@example.com")
+    member.user = user
+    member.save(update_fields=["user"])
+    member.admin_capabilities.create(capability=AdminCapability.Capability.BILLING_APPROVER)
+    return member
 
 
 def _spend_elsewhere(certificate: GiftCertificate, cents: int) -> None:
@@ -293,13 +309,17 @@ def describe_buying_with_a_code_that_pays_part():
         )
         assert outcome == sales.Outcome.JUST_SOLD
 
-    def it_records_a_charged_hold_with_what_the_code_still_holds(codes_on, stripe, caplog):
+    def it_records_a_charged_hold_with_what_the_code_still_holds(
+        codes_on, stripe, caplog, django_capture_on_commit_callbacks
+    ):
+        approver = _billing_approver()
         piece = _piece()
         certificate = _certificate(2000)
         session_id = _hold_with_code(stripe, piece, certificate, 2000, "lost")
         stripe.intents["pi_lost"].update(status="succeeded", amount_received=800, amount_capturable=0)
         _spend_elsewhere(certificate, 500)
-        with caplog.at_level(logging.ERROR):
+        mail.outbox.clear()
+        with caplog.at_level(logging.ERROR), django_capture_on_commit_callbacks(execute=True):
             outcome = sales.settle(
                 piece.pk,
                 payment_intent="pi_lost",
@@ -311,6 +331,52 @@ def describe_buying_with_a_code_that_pays_part():
         sale = Sale.objects.get()
         assert (sale.price_cents, sale.credit_cents) == (2300, 1500)
         assert "its gift code holds 1500 of 2000 cents" in caplog.text
+        alerts = [m for m in mail.outbox if m.to == [approver.primary_email]]
+        assert len(alerts) == 1
+        assert alerts[0].subject == f"Gift code short $5.00 on {piece.title}"
+        assert f"Gift code {certificate.code}" in alerts[0].body
+        assert "was to pay $20.00 and paid $15.00." in alerts[0].body
+        assert "Short: $5.00." in alerts[0].body
+
+    def it_alerts_once_however_often_the_shortfall_alert_runs(codes_on, stripe, django_capture_on_commit_callbacks):
+        from sell.notices import notify_code_short
+
+        approver = _billing_approver()
+        piece = _piece()
+        certificate = _certificate(2000)
+        session_id = _hold_with_code(stripe, piece, certificate, 2000, "twice")
+        stripe.intents["pi_twice"].update(status="succeeded", amount_received=800, amount_capturable=0)
+        _spend_elsewhere(certificate, 2000)
+        with django_capture_on_commit_callbacks(execute=True):
+            sales.settle(
+                piece.pk,
+                payment_intent="pi_twice",
+                session_id=session_id,
+                certificate_id=certificate.pk,
+                code_cents=2000,
+            )
+        sale = Sale.objects.get()
+        notify_code_short.call(sale.pk, certificate.pk, 2000)
+        alerts = [m for m in mail.outbox if m.to == [approver.primary_email] and "Gift code short" in m.subject]
+        assert len(alerts) == 1
+        assert "was to pay $20.00 and paid $0.00." in alerts[0].body
+
+    def it_sends_no_shortfall_alert_when_the_code_pays_its_part(codes_on, stripe, django_capture_on_commit_callbacks):
+        approver = _billing_approver()
+        piece = _piece()
+        certificate = _certificate(2000)
+        session_id = _hold_with_code(stripe, piece, certificate, 2000, "whole")
+        stripe.intents["pi_whole"].update(status="succeeded", amount_received=800, amount_capturable=0)
+        mail.outbox.clear()
+        with django_capture_on_commit_callbacks(execute=True):
+            sales.settle(
+                piece.pk,
+                payment_intent="pi_whole",
+                session_id=session_id,
+                certificate_id=certificate.pk,
+                code_cents=2000,
+            )
+        assert not [m for m in mail.outbox if m.to == [approver.primary_email] and "Gift code short" in m.subject]
 
     def it_reads_no_code_from_metadata_without_one():
         assert sales.code_part_of({}) == (None, 0)
