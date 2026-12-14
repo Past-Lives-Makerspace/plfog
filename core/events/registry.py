@@ -550,6 +550,7 @@ BILLING_TOUR_CREDIT_OWED_ADMIN = "billing.tour_credit_owed_admin"  # a $50 credi
 CLASS_REGISTRATION_ADMIN_NOTICE = "class_registration_admin_notice"  # the Admins' copy of a new registration
 CLASSES_DUPLICATE_PAYMENT_ALERT = "classes.duplicate_payment_alert"  # a settled balance was paid again
 CLASSES_ORPHANED_PAYMENT_ALERT = "classes.orphaned_payment_alert"  # paid on a registration that lost its seat
+CLASSES_BILLING_REVIEW_ALERT = "classes.billing_review_alert"  # class money the app could not settle on its own
 CLASSES_EVENTBRITE_FINISH_REGISTRATION = "classes.eventbrite_finish_registration"  # an Eventbrite buyer's finish link
 CLASSES_ORDER_RECEIPT = "classes.order_receipt"  # the buyer's one receipt for seats others take (#1671)
 CLASSES_GIFTED_SEAT = "classes.gifted_seat"  # a free seat an instructor or admin gave you, to finish (#1703)
@@ -1490,6 +1491,18 @@ _NEW_EVENTS: list[EventType] = [
         description="A class was paid for after its registration lost the seat. Refund it or re-seat them.",
         category="Classes",
         recipient=Recipients.FOG_ADMINS,
+        channels=(_EMAIL_FORCED,),
+        activity_kind=None,
+    ),
+    # A paid class checkout that came up short of the credit it planned, or a Stripe dashboard refund
+    # of a several-seat order the app could not split between the seats. Billing Administrators,
+    # forced: money is owed one way or the other. The period is keyed on the payment or the refund.
+    EventType(
+        key=CLASSES_BILLING_REVIEW_ALERT,
+        label="Class payment needs a billing review",
+        description="A class payment or refund could not be settled on its own. Collect, refund or record it by hand.",
+        category="Billing",
+        recipient=Recipients.BILLING_APPROVERS,
         channels=(_EMAIL_FORCED,),
         activity_kind=None,
     ),

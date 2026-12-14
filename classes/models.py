@@ -1013,8 +1013,10 @@ class ClassOfferingQuerySet(models.QuerySet["ClassOffering"]):
         """The :meth:`registration_open` classes with a seat left: what Gift a Class may seat someone in (#1703).
 
         A flexible class has no seat cap, so it always has room. The seat count is the
-        ``CAPACITY_CONSUMING_REGISTRATION_STATUSES`` one ``spots_remaining`` reads, so the picker
-        and the class page agree on whether a class is full.
+        ``CAPACITY_CONSUMING_REGISTRATION_STATUSES`` one ``spots_remaining`` reads, plus the
+        waitlisted people still inside their time to claim a freed seat
+        (:meth:`ClassOffering.outstanding_waitlist_claims`, the count Restore holds back for), so a
+        gift never takes a seat just offered to someone waiting.
         """
         from django.db.models import Count
 
@@ -1023,10 +1025,22 @@ class ClassOfferingQuerySet(models.QuerySet["ClassOffering"]):
             filter=Q(registrations__status__in=CAPACITY_CONSUMING_REGISTRATION_STATUSES),
             distinct=True,
         )
+        window = timedelta(hours=ClassSettings.load().waitlist_claim_window_hours)
+        claims = Count(
+            "registrations",
+            filter=Q(
+                registrations__status=RegistrationStatus.WAITLISTED,
+                registrations__waitlist_notified_at__gte=timezone.now() - window,
+            ),
+            distinct=True,
+        )
         return (
             self.registration_open()
-            .annotate(gift_seats_used=used)
-            .filter(Q(scheduling_model=ClassOffering.SchedulingModel.FLEXIBLE) | Q(capacity__gt=F("gift_seats_used")))
+            .annotate(gift_seats_used=used, gift_seats_claimed=claims)
+            .filter(
+                Q(scheduling_model=ClassOffering.SchedulingModel.FLEXIBLE)
+                | Q(capacity__gt=F("gift_seats_used") + F("gift_seats_claimed"))
+            )
         )
 
     def with_minimum_signups(self) -> "ClassOfferingQuerySet":
@@ -4125,7 +4139,8 @@ class ClassOffering(HeroCropMixin, models.Model):
             The confirmed registration.
 
         Raises:
-            GiftRefusedError: The class closed or filled, or ``email`` already holds a seat in it.
+            GiftRefusedError: The class closed or filled (its last seats offered to the waitlist count as
+                filled), or ``email`` already holds a seat in it.
         """
         from classes.exceptions import GiftRefusedError
         from classes.tasks import send_gifted_seat_notices
@@ -4134,7 +4149,8 @@ class ClassOffering(HeroCropMixin, models.Model):
         with transaction.atomic():
             locked = type(self).objects.select_for_update().get(pk=self.pk)
             if not type(self).objects.giftable().filter(pk=self.pk).exists():
-                if locked.spots_remaining == 0:
+                spots = locked.spots_remaining
+                if spots is not None and spots <= locked.outstanding_waitlist_claims():
                     raise GiftRefusedError("That class just filled up. Pick another.", field="offering")
                 raise GiftRefusedError("That class is no longer open for sign up. Pick another.", field="offering")
             if locked.registrations.seat_holding().filter(email__iexact=email).exists():
@@ -7443,6 +7459,9 @@ still leaves a live session alone — the age only decides who gets asked about.
 EXPIRED_HOLD_CANCEL_REASON = "The checkout for this signup expired before it was paid."
 # Same event, reached through Stripe's delayed-notification failure rather than a timeout.
 FAILED_PAYMENT_CANCEL_REASON = "The delayed payment for this signup did not go through."
+# Stamped on a signup its registrant cancelled from their own page. A payment landing on it
+# afterwards never brings it back: they said they are not coming, and its held credit is gone.
+SELF_CANCEL_REASON = "self-serve"
 
 
 #: :attr:`Registration.took_payment` as a filter: a Stripe payment, or credit spent on a signup past PENDING.
@@ -8374,7 +8393,9 @@ class Registration(models.Model):
             if locked is None:
                 return False
             self.status = self.Status.PENDING  # the locked row says so, whatever this copy held
-            self.cancel(reason=reason)
+            # Every caller releases a checkout that is already dead (expired, failed, or expired by the
+            # restart itself), so there is no open page left to close.
+            self.cancel(reason=reason, expire_session=False)
         return True
 
     def return_to_waitlist(self) -> None:
@@ -8490,7 +8511,14 @@ class Registration(models.Model):
             and self.refundable_here_cents > 0
         )
 
-    def cancel(self, reason: str = "", actor: "User | None" = None, *, refund_queued: bool = False) -> None:
+    def cancel(
+        self,
+        reason: str = "",
+        actor: "User | None" = None,
+        *,
+        refund_queued: bool = False,
+        expire_session: bool = True,
+    ) -> None:
         """Cancel this registration and record who did it.
 
         ``actor`` is the authenticated user who triggered the cancellation —
@@ -8502,6 +8530,10 @@ class Registration(models.Model):
         ``refund_queued`` records on the cancel's activity row that a refund was queued with it
         (:meth:`cancel_by_registrant`, #1450), so :attr:`self_cancel_refund_owed` reads a fact
         rather than inferring one from dates that a reschedule can move.
+
+        A PENDING row's Checkout page is closed too (best effort), so an open tab cannot pay for a
+        signup whose held credit just went back. ``expire_session=False`` is for a release whose
+        checkout is already dead (:meth:`release_hold`).
         """
         previously_held_a_spot = self.status in (self.Status.CONFIRMED, self.Status.PENDING)
         was_confirmed = self.status == self.Status.CONFIRMED
@@ -8519,6 +8551,8 @@ class Registration(models.Model):
                 release_registration_hold(self)
                 update_fields.append("credit_cents")
             self.save(update_fields=update_fields)
+        if was_pending and expire_session:
+            self.expire_checkout_session_best_effort()
         from classes import activity
 
         activity.log(
@@ -8923,7 +8957,7 @@ class Registration(models.Model):
             raise RegistrationStateError("This registration is already cancelled.")
         refund_cents = self.self_cancel_refund_cents
         with transaction.atomic():
-            self.cancel(reason="self-serve", actor=actor, refund_queued=bool(refund_cents))
+            self.cancel(reason=SELF_CANCEL_REASON, actor=actor, refund_queued=bool(refund_cents))
             if refund_cents:
                 enqueue_in_transaction(refund_self_cancelled_payment, self.pk)
         return refund_cents

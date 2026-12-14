@@ -2530,7 +2530,9 @@ class SeatForm(forms.Form):
     their confirmation email.
     """
 
-    kind = forms.ChoiceField(choices=((SEAT_ME, "Me"), (SEAT_OTHER, "Someone else")), widget=forms.HiddenInput)
+    kind = forms.ChoiceField(
+        choices=((SEAT_ME, "Me"), (SEAT_OTHER, "Someone else")), widget=forms.HiddenInput, required=False
+    )
     first_name = forms.CharField(max_length=100, required=False, label="Their first name")
     last_name = forms.CharField(max_length=100, required=False, label="Their last name")
     email = forms.EmailField(required=False, label="Their email")
@@ -2552,6 +2554,10 @@ class SeatForm(forms.Form):
             self.offers_gift and self.cleaned_data.get("kind") == SEAT_OTHER and bool(self.cleaned_data.get("is_gift"))
         )
 
+    def clean_kind(self) -> str:
+        """A row posted without its kind is someone else's: the page always sends one, so only a blank row lacks it."""
+        return str(self.cleaned_data["kind"] or SEAT_OTHER)
+
     def clean(self) -> dict[str, Any]:
         data = super().clean() or {}
         if data.get("kind") == SEAT_OTHER:
@@ -2564,6 +2570,14 @@ class SeatForm(forms.Form):
 
 class BaseSeatFormSet(forms.BaseFormSet):
     """Who's Coming?: one row per seat, at most one of them Me."""
+
+    def get_form_kwargs(self, index: int | None) -> dict[str, Any]:
+        """Every posted row is a seat: a blank one is validated like any other, never skipped as unchanged.
+
+        Each row counts toward the order's seats, so an empty one left to pass would reach the order with
+        no data at all.
+        """
+        return {**super().get_form_kwargs(index), "empty_permitted": False}
 
     def clean(self) -> None:
         if any(self.errors):
@@ -2957,7 +2971,8 @@ class RegistrationForm(forms.ModelForm):
         for seat in seats.forms:
             rows.append(
                 {
-                    "kind": str(seat["kind"].value() or SEAT_ME),
+                    # A bound row posted without its kind was read as someone else's; the page starts with Me.
+                    "kind": str(seat["kind"].value() or (SEAT_OTHER if self.is_bound else SEAT_ME)),
                     **{name: str(seat[name].value() or "") for name in (*SEAT_REQUIRED, "message")},
                     "gift": self.offers_seat_gifts and bool(seat["is_gift"].value()),
                     "errors": {
@@ -3389,7 +3404,8 @@ class GiftClassChoiceField(forms.ModelChoiceField):
         if self.names_instructors and obj.staff_instructor_names:
             parts.append(obj.staff_instructor_names)
         if not obj.is_flexible:
-            left = obj.capacity - obj.gift_seats_used  # type: ignore[attr-defined]  # ClassOfferingQuerySet.giftable annotation
+            # The seats a gift may take: a seat offered to someone on the waitlist is theirs to claim.
+            left = obj.capacity - obj.gift_seats_used - obj.gift_seats_claimed  # type: ignore[attr-defined]  # ClassOfferingQuerySet.giftable annotations
             parts.append(f"{left} seat{pluralize(left)} left")
         return " · ".join(parts)
 

@@ -20,10 +20,12 @@ from classes.emails import (
     send_class_welcome_email,
     send_orphaned_payment_alert,
     send_registration_confirmation,
+    send_unmatched_class_payment_alert,
 )
 from classes.models import (
     EXPIRED_HOLD_CANCEL_REASON,
     FAILED_PAYMENT_CANCEL_REASON,
+    SELF_CANCEL_REASON,
     ClassOffering,
     DiscountCode,
     Registration,
@@ -45,6 +47,7 @@ _Outcome = Literal["confirmed", "orphaned", "ignored", "class_cancelled"]
 # finding none is how a real alert gets dismissed as a glitch.
 _ORPHAN_SEAT_ALREADY_CONFIRMED = "this signup was already confirmed, so the payment bought nothing"
 _ORPHAN_SEAT_TAKEN_BY_ANOTHER_SIGNUP = "seat already held by another signup for this email"
+_ORPHAN_SELF_CANCELLED = "the registrant cancelled this signup before paying, so the payment bought no seat"
 
 
 def handle_checkout_session_completed(event: dict[str, Any]) -> None:
@@ -94,38 +97,22 @@ def apply_paid_class_session(registration_id: int | str, session: dict[str, Any]
 
     Returns:
         ``"confirmed"`` when this payment bought the seat and the confirmation fan-out went
-        out, ``"orphaned"`` when it could not be applied and an admin was alerted, and
-        ``"ignored"`` when there was nothing to do (a re-delivery, or a row that is gone).
+        out, ``"orphaned"`` when it could not be applied (or names a row that is gone) and an
+        admin was alerted, and ``"ignored"`` when there was nothing to do (a re-delivery).
     """
     if ORDER_SEATS_KEY in (session.get("metadata") or {}):
         return apply_paid_order(session)
-    outcome: _Outcome = "ignored"
     with transaction.atomic():
-        try:
-            registration = Registration.objects.select_for_update().get(pk=registration_id)
-        except Registration.DoesNotExist:
-            logger.warning("checkout.session.completed: no registration %s", registration_id)
-            return "ignored"
-
-        # Identity first, status second. A re-delivery of a payment this row already
-        # carries is the no-op; being CONFIRMED is not, because a confirmed seat can be
-        # charged a SECOND time by a different session. One row used to mean one session,
-        # so that was unreachable — but a repriced signup mints a replacement while
-        # expiring the old one only best-effort, and two concurrent POSTs at different
-        # prices mint two sessions outright. Both leave a second payable page carrying
-        # this same registration_id. Returning on status alone would drop that charge on
-        # the floor: money taken, nothing recorded, nobody told.
-        payment_intent = session.get("payment_intent", "") or ""
-        if payment_intent and _payment_already_recorded(registration, payment_intent):
-            return "ignored"
-
-        # The class row is locked too, so this serializes with a cancel: either the cancel's
-        # refund sweep sees this payment, or this sees the cancelled class (#1182).
-        offering = ClassOffering.objects.select_for_update().get(pk=registration.class_offering_id)
-        outcome = _apply_paid_session(registration, session, payment_intent)
-        if outcome == "confirmed" and offering.status == ClassOffering.Status.CANCELLED:
-            registration.leave_cancelled_class()
-            outcome = "class_cancelled"
+        registration = Registration.objects.select_for_update().filter(pk=registration_id).first()
+        outcome = _apply_to_locked_registration(registration, session) if registration is not None else "orphaned"
+    if registration is None:
+        # Back from Stripe (or an admin) deleted the unpaid signup and a tab left open paid it anyway:
+        # money with no row to land on is never only a log line.
+        logger.warning("checkout.session.completed: paid session names no registration %s", registration_id)
+        send_unmatched_class_payment_alert(session, registration_id=str(registration_id))
+        return outcome
+    payment_intent = session.get("payment_intent", "") or ""
+    offering = registration.class_offering
 
     if outcome == "ignored":
         return outcome
@@ -154,6 +141,32 @@ def apply_paid_class_session(registration_id: int | str, session: dict[str, Any]
     from core.services.guest_account import ensure_account_for_registration
 
     ensure_account_for_registration(registration)
+    return outcome
+
+
+def _apply_to_locked_registration(registration: Registration, session: dict[str, Any]) -> _Outcome:
+    """The confirm-or-escalate decision on a row the caller locked, inside the caller's transaction.
+
+    Identity first, status second. A re-delivery of a payment this row already
+    carries is the no-op; being CONFIRMED is not, because a confirmed seat can be
+    charged a SECOND time by a different session. One row used to mean one session,
+    so that was unreachable — but a repriced signup mints a replacement while
+    expiring the old one only best-effort, and two concurrent POSTs at different
+    prices mint two sessions outright. Both leave a second payable page carrying
+    this same registration_id. Returning on status alone would drop that charge on
+    the floor: money taken, nothing recorded, nobody told.
+    """
+    payment_intent = session.get("payment_intent", "") or ""
+    if payment_intent and _payment_already_recorded(registration, payment_intent):
+        return "ignored"
+
+    # The class row is locked too, so this serializes with a cancel: either the cancel's
+    # refund sweep sees this payment, or this sees the cancelled class (#1182).
+    offering = ClassOffering.objects.select_for_update().get(pk=registration.class_offering_id)
+    outcome = _apply_paid_session(registration, session, payment_intent)
+    if outcome == "confirmed" and offering.status == ClassOffering.Status.CANCELLED:
+        registration.leave_cancelled_class()
+        outcome = "class_cancelled"
     return outcome
 
 
@@ -356,9 +369,9 @@ def _apply_paid_session(registration: Registration, session: dict[str, Any], pay
     Returns:
         ``"confirmed"`` when this payment bought the seat and the confirmation fan-out is
         owed. ``"orphaned"`` when it could not be applied and somebody has to decide what
-        happens to it: the seat is already bought by a different charge, or it now belongs
-        to another live signup for the same person. ``"ignored"`` when there is nothing to
-        do and nothing to say.
+        happens to it: the seat is already bought by a different charge, the registrant
+        cancelled the signup themselves, or it now belongs to another live signup for the
+        same person. ``"ignored"`` when there is nothing to do and nothing to say.
     """
     if registration.status == Registration.Status.CONFIRMED:
         if not payment_intent:
@@ -375,6 +388,11 @@ def _apply_paid_session(registration: Registration, session: dict[str, Any], pay
             )
             return "ignored"
         _record_orphaned_payment(registration, session, reason=_ORPHAN_SEAT_ALREADY_CONFIRMED)
+        return "orphaned"
+    if registration.status == Registration.Status.CANCELLED and registration.cancellation_reason == SELF_CANCEL_REASON:
+        # They said they are not coming, and the credit or code their checkout held went back and may
+        # be spent already. Confirming would sell the seat for the card part alone (#1490 part 4).
+        _record_orphaned_payment(registration, session, reason=_ORPHAN_SELF_CANCELLED)
         return "orphaned"
     if _confirm_paid_registration(registration, session, payment_intent):
         return "confirmed"
@@ -446,7 +464,8 @@ def _settle_planned_credit(registration: Registration, session: dict[str, Any], 
     older sibling, best effort expired, was the one paid; or the checkout was abandoned, its hold
     released, and #419's self healing confirm still takes the payment. A hold the session did not
     plan goes back; credit it planned is taken again, and what the balance no longer holds stays
-    owed (``payment_due_cents``), where the roster's Send Payment Link collects it.
+    owed (``payment_due_cents``), where the roster's Send Payment Link collects it. A shortfall alerts
+    the Billing Administrators once the confirm commits, so the money owed is never only a number on a row.
     """
     from billing.credit_spend import settle_paid_hold
 
@@ -463,6 +482,18 @@ def _settle_planned_credit(registration: Registration, session: dict[str, Any], 
     )
     if owed:
         registration.payment_due_cents = amount_total + planned + code_cents
+        from classes.emails import send_credit_short_alert
+
+        payment_intent = session.get("payment_intent", "") or ""
+        transaction.on_commit(
+            lambda: send_credit_short_alert(
+                registration,
+                owed_cents=owed,
+                planned_cents=planned + code_cents,
+                payment_intent=payment_intent,
+                session_id=session["id"],
+            )
+        )
 
 
 def _record_orphaned_payment(registration: Registration, session: dict[str, Any], *, reason: str) -> None:
@@ -485,7 +516,13 @@ def _record_orphaned_payment(registration: Registration, session: dict[str, Any]
         # charge that bought the seat, and overwriting that would point a refund at the
         # wrong charge — the activity row below is where this second one lives.
         registration.stripe_payment_id = payment_intent
-        registration.save(update_fields=["stripe_payment_id"])
+        update_fields = ["stripe_payment_id"]
+        if registration.status != Registration.Status.CONFIRMED and isinstance(amount_total, int):
+            # The row never paid: its amount is the checkout's provisional price, credit included. What the
+            # card paid is what a refund can send back; its credit hold went back when it was let go.
+            registration.amount_paid_cents = amount_total + registration.credit_cents
+            update_fields.append("amount_paid_cents")
+        registration.save(update_fields=update_fields)
     activity.log(
         CmsActivity.Kind.DUPLICATE_PAYMENT,
         class_offering=registration.class_offering,
@@ -696,6 +733,14 @@ def handle_charge_refunded(event: dict[str, Any]) -> None:
                 charge.get("amount_refunded"),
             )
         return
+    seats = (
+        list(Registration.objects.filter(stripe_payment_id=payment_intent_id).order_by("pk"))
+        if isinstance(source, Registration)
+        else []
+    )
+    if len(seats) > 1:
+        _reconcile_order_refunds(seats, refund_items, payment_intent_id)
+        return
     with transaction.atomic():
         locked = _lock_source(source)
         for item in refund_items:
@@ -708,6 +753,96 @@ def handle_charge_refunded(event: dict[str, Any]) -> None:
             )
 
 
+#: A dashboard refund split across an order's seats records one row per seat, each under the refund's id
+#: and the seat's pk (``re_...:<pk>``), since a refund id is unique on the ledger.
+_SPLIT_REFUND_SEPARATOR = ":"
+
+
+def _split_refund_rows(stripe_refund_id: str) -> Any:
+    """The ledger rows one Stripe refund was recorded as: itself, or one row per seat it was split across."""
+    from billing.models import PaymentRefund
+
+    return PaymentRefund.objects.filter(
+        Q(stripe_refund_id=stripe_refund_id)
+        | Q(stripe_refund_id__startswith=f"{stripe_refund_id}{_SPLIT_REFUND_SEPARATOR}")
+    )
+
+
+def _seat_card_left(seat: Registration, payment_intent_id: str) -> int:
+    """What ``seat``'s share of the order's charge can still refund, counting refunds still on their way."""
+    from billing.models import PaymentRefund
+
+    charged = dict(seat.card_charges_left()).get(payment_intent_id, 0)
+    pending = sum(
+        r.card_cents
+        for r in seat.refunds.all()
+        if r.status == PaymentRefund.Status.PENDING
+        and (r.payment_intent_id or seat.stripe_payment_id) == payment_intent_id
+    )
+    return max(0, min(charged - pending, seat.card_left_cents))
+
+
+def _reconcile_order_refunds(
+    seats: list[Registration], refund_items: list[dict[str, Any]], payment_intent_id: str
+) -> None:
+    """Reconcile the refunds on one charge that paid for several seats (#1671): each lands on the seats it was for.
+
+    A refund already on the ledger (issued from one seat in the app, or split before) is brought up to date
+    where it is. A refund made in the Stripe dashboard names only the charge, so it is split across the
+    seats by what each can still refund, oldest seat first and never more than a seat's own remainder; a
+    seat is marked refunded only once nothing is left on it. When the seats hold less than the refund,
+    nothing is recorded and the Billing Administrators are alerted to settle it by hand.
+    """
+    from billing import refunds as refunds_service
+    from classes.emails import send_refund_split_alert
+
+    unsplit: list[dict[str, Any]] = []
+    with transaction.atomic():
+        locked = list(
+            Registration.objects.select_for_update().filter(pk__in=[seat.pk for seat in seats]).order_by("pk")
+        )
+        for item in refund_items:
+            recorded = list(_split_refund_rows(item["id"]))
+            if recorded:
+                for row in recorded:
+                    refunds_service.reconcile_dashboard_refund(
+                        _lock_source(row.source_object),
+                        stripe_refund_id=row.stripe_refund_id,
+                        amount_cents=row.amount_cents,
+                        stripe_status=item["status"],
+                    )
+                continue
+            shares: list[tuple[Registration, int]] = []
+            rest = item["amount"]
+            for seat in locked:
+                take = min(rest, _seat_card_left(seat, payment_intent_id))
+                if take:
+                    shares.append((seat, take))
+                    rest -= take
+            if rest:
+                unsplit.append(item)
+                continue
+            for seat, cents in shares:
+                refunds_service.reconcile_dashboard_refund(
+                    seat,
+                    stripe_refund_id=f"{item['id']}{_SPLIT_REFUND_SEPARATOR}{seat.pk}",
+                    amount_cents=cents,
+                    stripe_status=item["status"],
+                    payment_intent_id=payment_intent_id,
+                )
+    for item in unsplit:
+        logger.warning(
+            "charge.refunded: refund %s of %s on payment %s is more than its %s seats hold; alerting billing.",
+            item["id"],
+            item["amount"],
+            payment_intent_id,
+            len(seats),
+        )
+        send_refund_split_alert(
+            seats, payment_intent=payment_intent_id, stripe_refund_id=item["id"], amount_cents=item["amount"]
+        )
+
+
 def handle_refund_updated(event: dict[str, Any]) -> None:
     """Apply a ``refund.updated`` event to the ledger — late failures and late successes.
 
@@ -717,16 +852,17 @@ def handle_refund_updated(event: dict[str, Any]) -> None:
     succeeded-transition side effects. Unknown ids log loudly and return.
     """
     from billing import refunds as refunds_service
-    from billing.models import PaymentRefund
 
     refund_object = event["data"]["object"]
     stripe_refund_id = refund_object.get("id") or ""
-    refund = PaymentRefund.objects.filter(stripe_refund_id=stripe_refund_id).first()
-    if refund is None:
+    # One Stripe refund split across an order's seats is one row per seat, and each follows it.
+    rows = list(_split_refund_rows(stripe_refund_id)) if stripe_refund_id else []
+    if not rows:
         logger.warning("refund.updated: unknown stripe refund id %s — skipping.", stripe_refund_id or "<missing>")
         return
-    refunds_service.apply_refund_update(
-        refund,
-        stripe_status=refund_object.get("status") or "",
-        failure_reason=refund_object.get("failure_reason") or "",
-    )
+    for refund in rows:
+        refunds_service.apply_refund_update(
+            refund,
+            stripe_status=refund_object.get("status") or "",
+            failure_reason=refund_object.get("failure_reason") or "",
+        )
