@@ -1,2 +1,18 @@
 bump = "patch"
-audience = "internal"
+audience = ["admins"]
+date = "2026-12-14"
+title = "Save Settings on the Payments Dashboard works again"
+feature = "billing.payments"
+guidance = "shots"
+target = "billing.custom-item-share"
+changes = [
+  "Save Settings on the Payments Dashboard's Settings tab refused every save with an error. It saves again.",
+  "The tab now shows Past Lives % on custom guild items: the share Past Lives keeps when a member adds a custom item to their tab from a guild page. The guild gets the rest.",
+  "When a save is refused, the message names the setting to fix.",
+]
+
+[[shots]]
+caption = "On the Payments Dashboard, open the Settings tab."
+
+[[shots]]
+caption = "Set Past Lives % on custom guild items, then press Save Settings at the bottom."

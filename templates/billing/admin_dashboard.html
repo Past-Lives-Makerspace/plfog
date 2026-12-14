@@ -392,7 +392,7 @@
         {% if settings_form.default_tab_limit.errors %}<div class="pl-form-errors">{{ settings_form.default_tab_limit.errors }}</div>{% endif %}
       </div>
 
-      <div class="pl-form-row">
+      <div class="pl-form-row" data-guidance-target="billing.custom-item-share">
         <label for="{{ settings_form.default_admin_percent.id_for_label }}">{{ settings_form.default_admin_percent.label }}</label>
         {{ settings_form.default_admin_percent }}
         <div class="pl-form-hint">{{ settings_form.default_admin_percent.help_text }}</div>
