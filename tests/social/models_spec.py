@@ -171,7 +171,7 @@ def describe_Submission_reschedule_replans():
         submission.reschedule(datetime.date(2026, 12, 29))
         submission.refresh_from_db()
         assert submission.boost_ends_on == datetime.date(2027, 1, 24)  # February's goes up Jan 25
-        assert submission.boost_budget_cents == 6200
+        assert submission.boost_budget_cents == 6600  # the plan's Dec 23 to Jan 24, 33 days
 
     def it_replans_the_catalog_to_when_its_last_class_closes():
         import datetime
