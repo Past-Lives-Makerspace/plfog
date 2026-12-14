@@ -33,12 +33,15 @@ def handle_checkout_session_completed(event: dict[str, Any]) -> None:
         )
         return
     buyer_name, buyer_email = sales.buyer_of(session)
+    certificate_id, code_cents = sales.code_part_of(metadata)
     outcome = sales.settle(
         int(piece_id),
         payment_intent=payment_intent,
         session_id=session.get("id") or "",
         buyer_name=buyer_name,
         buyer_email=buyer_email,
+        certificate_id=certificate_id,
+        code_cents=code_cents,
     )
     logger.info(
         "checkout.session.completed: piece sale session %s for piece %s: %s.", session.get("id"), piece_id, outcome

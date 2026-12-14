@@ -2862,16 +2862,21 @@ class Payout(models.Model):
     def transfer_parts(self) -> list[TransferPart]:
         """The transfers this share is sent in (#1490 part 5): the card parts first, then each certificate's, by pk.
 
-        A class signup or a reservation (#1490 part 7) paid partly or wholly with credit splits the share
-        by how it was paid (``credit_spend.paid_parts``, the last part taking the rounding). A class
-        signup paid with two card charges (#1702) splits its card part again, by what each charge still
-        holds, the second (balance) charge first, newest first as its refunds (#1583); Stripe refuses a
-        transfer larger than the charge it names. Anything else is one card part.
+        A class signup, a reservation (#1490 part 7) or a piece sale (part 8) paid partly or wholly with
+        credit splits the share by how it was paid (``credit_spend.paid_parts``, the last part taking the
+        rounding). A class signup paid with two card charges (#1702) splits its card part again, by what
+        each charge still holds, the second (balance) charge first, newest first as its refunds (#1583);
+        Stripe refuses a transfer larger than the charge it names. Anything else is one card part.
         """
         from billing.credit_spend import paid_parts
         from billing.reconciliation import split_by_weight
 
-        source = self.registration if self.registration_id is not None else self.reservation
+        if self.registration_id is not None:
+            source: Any = self.registration
+        elif self.reservation_id is not None:
+            source = self.reservation
+        else:
+            source = self.sale
         if source is None:
             return [TransferPart(None, self.amount_cents)]
         source = cast("Any", source)
@@ -4142,6 +4147,14 @@ class Credit(models.Model):
         on_delete=models.PROTECT,
         related_name="credits",
         help_text="The tab charge this dollar credit paid for (#1490 part 7); blank for anything else.",
+    )
+    sale = models.ForeignKey(
+        "sell.Sale",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="credits",
+        help_text="The piece sale a gift code's dollar credit paid for (#1490 part 8); blank for anything else.",
     )
     granted_by = models.ForeignKey(
         "membership.Member",

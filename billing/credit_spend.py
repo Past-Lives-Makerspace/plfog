@@ -34,6 +34,7 @@ if TYPE_CHECKING:
     from billing.models import GiftCertificate, TabCharge
     from classes.models import Registration
     from membership.models import EquipmentReservation, Member
+    from sell.models import Sale
 
     #: Something credit pays for (#1490 part 7).
     Payable: TypeAlias = Registration | EquipmentReservation | TabCharge
@@ -400,25 +401,31 @@ class PaidParts:
         return None in self.credit_cents_by_certificate
 
 
-def paid_parts(source: Registration | EquipmentReservation) -> PaidParts:
+def paid_parts(source: Registration | EquipmentReservation | Sale) -> PaidParts:
     """How ``source`` was paid, less refunds: the card part Stripe still holds, and the credit by certificate.
 
-    ``source`` is a class signup or an equipment reservation (#1490 part 7). Reads ``source.credits``
-    and ``source.refunds``, so a list prefetches both (``reconciliation.class_line_prefetches``). The
-    card part is what Stripe charged (the price less credit and money paid by hand) less the card
-    parts of succeeded refunds.
+    ``source`` is a class signup, an equipment reservation (#1490 part 7) or a piece sale (part 8).
+    Reads ``source.credits`` and, for a signup or a reservation, ``source.refunds``, so a list prefetches
+    them (``reconciliation.class_line_prefetches``). The card part is what Stripe charged (the price less
+    credit and money paid by hand) less the card parts of succeeded refunds. A piece sale is never
+    refunded: its card part is what the card paid.
     """
     from billing.models import PaymentRefund
+    from sell.models import Sale
 
     credit: dict[int | None, int] = {}
     for line in source.credits.all():
         if line.unit == Credit.Unit.DOLLARS and line.kind in (Credit.Kind.SPENT, Credit.Kind.RESTORED):
             credit[line.certificate_id] = credit.get(line.certificate_id, 0) - line.amount
+    credit = {key: cents for key, cents in credit.items() if cents > 0}
+    if isinstance(source, Sale):
+        card = source.card_cents if source.stripe_payment_intent_id else 0
+        return PaidParts(card_cents=card, credit_cents_by_certificate=credit)
     charged = source.card_paid_cents - source.hand_paid_cents if source.stripe_payment_id else 0
     returned = sum(r.card_cents for r in source.refunds.all() if r.status == PaymentRefund.Status.SUCCEEDED)
     return PaidParts(
         card_cents=max(0, charged - returned),
-        credit_cents_by_certificate={key: cents for key, cents in credit.items() if cents > 0},
+        credit_cents_by_certificate=credit,
         hand_cents=source.hand_paid_cents,
     )
 
