@@ -7,7 +7,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("billing", "0041_credit_sale"),
+        ("billing", "0042_payouttransfer_second_charge"),
         ("classes", "0129_registration_balance_charge"),
         ("membership", "0323_member_became_member_at"),
         ("sell", "0007_piece_is_draft"),

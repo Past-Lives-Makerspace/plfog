@@ -15,7 +15,7 @@ Stripe money: tabs, refunds, late fees, orientation bills, payouts (Connect Expr
 | `TransactionAdjustment`, `ReconciliationSnapshot` | Reconciliation edits; frozen months |
 | `LateCancellationFee` | A late self cancel's fee on one orientation booking or reservation. Never on the tab |
 | `PayoutAccount` | A payee's Stripe Express account per Stripe mode. ID and status only: no bank, SSN or tax field exists anywhere |
-| `Payout`, `ShareReversal`, `PayoutTransfer` | A payee's share of one source; its reversals; its credit parts |
+| `Payout`, `ShareReversal`, `PayoutTransfer` | A payee's share of one source; its reversals; its credit parts and a second card charge's part (`payment_intent_id`, no certificate) |
 | `StripeFeeRecord`, `StripeFeeRefund` | Stripe's fee and payout per charge and per refund |
 | `Credit` | Append only ledger of dollar and hours credit |
 | `TourCredit` | $50 owed to a new member's tour guide or referrer (#1311): one per `new_member` and `kind` (`tourcredit_one_per_kind`). Not `Credit`: never a balance |
@@ -62,6 +62,7 @@ Guild shares of tab revenue are paid by hand from Reports; only instructor, orie
 - `ReconciliationSnapshot.take` refuses dates not yet over (`SnapshotTooEarlyError`), freezes the ledger first, then reads.
 - Paid by hand: `mark_paid_by_hand` refuses all unless every share is `LineState.OWED`; it sets `paid_by_hand_at` / `paid_by_hand_by` on a row that stays OWED_MANUALLY. Mark all paid is refused if Owed now changed since the confirm. Undo clears both fields.
 - Gift credit: a class paid with credit pays payees the full share when every credit part names a certificate (credit with no certificate owes the share by hand). `Payout.transfer_parts` splits it; credit parts are sent from the certificate's charge with key `payout-<pk>-g<certificate>-a<attempt>`, and `GiftCertificate.transfer_room_cents` (under its row lock) never lets a certificate's transfers pass its amount (`CertificateOverdrawnError`). A share part of which landed is never owed by hand.
+- Two card charges (#1702): a class signup that also paid a balance through a Payment Link (`balance_payment_id`) splits its card part by what each charge still holds (`card_charges_left`), the balance charge first; that part names its own charge, key `payout-<pk>-b-a<attempt>`, `payment_intent` metadata, reversal key suffix `-b`. Reconciliation adds both charges' fee records; the fee job's find pass lists `balance_payment_id` too.
 - Refund of a paid share: both refund forms require a choice (`RefundShareDecisionForm`). `settle_refund_share` reverses this refund's portion of each sent share (key `payout-reversal-<refund pk>-<payout pk>`, looked up first since keys expire), one `ShareReversal` each, so a retry reverses only the rest. A refusal falls back to Past Lives covering it, one alert.
 
 ## Splits

@@ -189,6 +189,8 @@ class TransactionLine:
     # class whose instructors split its share (#780), which has one per instructor.
     payouts: dict[RecipientKey, LinePayout] = field(default_factory=dict)
     stripe_payment_intent_id: str = ""  # blank for money Stripe never saw (a staff Mark as Paid)
+    # A class signup's second card charge, a Payment Link that paid the balance (#1583); its fee joins the line's (#1702).
+    stripe_balance_payment_intent_id: str = ""
     # What Stripe kept and what reached the bank, refunds included (#984). None means unknown:
     # no fee record yet, Stripe not read yet, or not a Stripe payment. Never read None as zero.
     stripe_fee_cents: int | None = None
@@ -209,6 +211,11 @@ class TransactionLine:
     def source_label(self) -> str:
         """The line's Source in words: "Class", "Piece", "Tour credit" (#1311)."""
         return self.source_kind.replace("_", " ").capitalize()
+
+    @property
+    def stripe_payment_intent_ids(self) -> list[str]:
+        """Every Stripe charge behind this line: the payment's own and, on a class signup paid twice, the balance's."""
+        return [pi for pi in (self.stripe_payment_intent_id, self.stripe_balance_payment_intent_id) if pi]
 
     @property
     def card_cents(self) -> int:
@@ -740,7 +747,12 @@ def _class_line(
         adjustment=adjustments.get(("class", reg.pk)),
         stripe_payment_intent_id=reg.stripe_payment_id,
     )
-    line = replace(line, credit_cents=reg.credit_cents, hand_cents=reg.hand_paid_cents)
+    line = replace(
+        line,
+        credit_cents=reg.credit_cents,
+        hand_cents=reg.hand_paid_cents,
+        stripe_balance_payment_intent_id=reg.balance_payment_id,
+    )
     return replace(line, pre_cms=True) if pre_cms else line
 
 
@@ -1583,14 +1595,15 @@ def attach_stripe_fees(lines: list[TransactionLine]) -> list[TransactionLine]:
     that share one PaymentIntent split its fee and net by their gross, so no fee is counted twice.
     A line with no card part (#1490 part 5: paid all with credit, by hand, or both) has no card
     charge, so its fee is a known $0.00; one paid partly with credit or by hand takes the card
-    charge's fee, which is the card part's alone.
+    charge's fee, which is the card part's alone. A class signup paid with two card charges (#1702)
+    takes both charges' fees and nets added, and stays unknown until both are read.
     """
     from billing.models import StripeFeeRecord
 
     indexes_by_pi: dict[str, list[int]] = {}
     for index, line in enumerate(lines):
-        if line.stripe_payment_intent_id:
-            indexes_by_pi.setdefault(line.stripe_payment_intent_id, []).append(index)
+        for payment_intent_id in line.stripe_payment_intent_ids:
+            indexes_by_pi.setdefault(payment_intent_id, []).append(index)
     records = StripeFeeRecord.objects.by_payment_intent(list(indexes_by_pi))
     attached = [
         replace(line, stripe_fee_cents=0, stripe_net_cents=0)
@@ -1598,6 +1611,7 @@ def attach_stripe_fees(lines: list[TransactionLine]) -> list[TransactionLine]:
         else line
         for line in lines
     ]
+    read: dict[int, list[tuple[int, int]]] = {}
     for payment_intent_id, indexes in indexes_by_pi.items():
         if payment_intent_id not in records:
             continue
@@ -1610,7 +1624,14 @@ def attach_stripe_fees(lines: list[TransactionLine]) -> list[TransactionLine]:
         for index, fee_part, net_part in zip(
             indexes, split_by_weight(fee, weights), split_by_weight(net, weights), strict=True
         ):
-            attached[index] = replace(attached[index], stripe_fee_cents=fee_part, stripe_net_cents=net_part)
+            read.setdefault(index, []).append((fee_part, net_part))
+    for index, parts in read.items():
+        if len(parts) == len(lines[index].stripe_payment_intent_ids):
+            attached[index] = replace(
+                attached[index],
+                stripe_fee_cents=sum(fee for fee, _ in parts),
+                stripe_net_cents=sum(net for _, net in parts),
+            )
     return attached
 
 

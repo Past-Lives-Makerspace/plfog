@@ -186,7 +186,13 @@ class _Stripe:
                 raise stripe.InvalidRequestError("Insufficient funds in your Stripe balance.", param=None)
             return f"tr_{len(self.transfers)}"
 
-        def lookup(*, payout_pk: int, created_after: Any, certificate_pk: int | None = None) -> str | None:
+        def lookup(
+            *,
+            payout_pk: int,
+            created_after: Any,
+            certificate_pk: int | None = None,
+            payment_intent_id: str | None = None,
+        ) -> str | None:
             self.lookups.append(certificate_pk)
             return self.found.get(certificate_pk)
 
