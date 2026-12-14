@@ -418,6 +418,22 @@ STRUCTURAL_EMAILS: list[GalleryEmail] = [
         context_builder="orphaned_class_payment_alert_context",
     ),
     GalleryEmail(
+        key="class_credit_short_alert",
+        name="Class payment short of its credit (billing)",
+        section="Classes",
+        renderer=Renderer.INLINE_STRING,
+        trigger_note=(
+            "Sent when a class Checkout is paid after the credit or gift code it planned was released and "
+            "spent elsewhere, so the seat is confirmed with money still owed. The same event carries the "
+            "alert for a Stripe dashboard refund of a several-seat order that cannot be split between the "
+            "seats. Goes to the Billing Administrators."
+        ),
+        edit_pointer="Text authored in code (classes/emails.py::send_credit_short_alert, send_refund_split_alert)",
+        audience="Holders of the Billing Administrator capability (always emailed).",
+        event_keys=frozenset({"classes.billing_review_alert"}),
+        context_builder="class_credit_short_alert_context",
+    ),
+    GalleryEmail(
         key="reminder",
         name="Class reminder",
         section="Classes",

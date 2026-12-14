@@ -741,6 +741,7 @@ def describe_padlocked_rows():
         "refund_failed",
         "classes.duplicate_payment_alert",
         "classes.orphaned_payment_alert",
+        "classes.billing_review_alert",
         "billing.late_fee_orphan_payment",
         "membership.orientation_orphan_payment",
         # The request reaches only the Orientors who must act on it (#1127).

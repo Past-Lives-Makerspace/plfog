@@ -65,7 +65,7 @@ An `AdminCapability` both **routes** notifications to its holder and **grants** 
 | `SPACE_APPROVER` (Space & Cubby Administrator) | `space.lease_requested`, `space.cubby_requested` | review space requests |
 | `DISCOUNT_APPROVER` (Discount Code Administrator) | `discount_code.instructor_made` (digest line) | approve any discount code |
 | `EVENTS_APPROVER` (Calendar Administrator) | `event.submitted` | review proposals, Manage Events (`events_admin_access_required`), `can_administer_events` |
-| `BILLING_APPROVER` (Billing Administrator) | `billing.charge_failed_admin`, `refund_failed`, `billing.late_fee_orphan_payment`, `membership.orientation_orphan_payment` | admin Payments (`billing_admin_access_required`) |
+| `BILLING_APPROVER` (Billing Administrator) | `billing.charge_failed_admin`, `refund_failed`, `billing.late_fee_orphan_payment`, `membership.orientation_orphan_payment`, `classes.billing_review_alert` | admin Payments (`billing_admin_access_required`) |
 | `REFUNDS` | nothing | Stripe refunds (`refund_authority_required`) |
 | `EQUIPMENT` (Equipment Administrator) | only the fallback for equipment with no managers or guild leadership | create and manage all equipment |
 | `SPACE_MANAGER` | nothing | create rooms and spaces; manages only what they add |

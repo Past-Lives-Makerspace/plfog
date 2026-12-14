@@ -635,6 +635,29 @@ def orphaned_class_payment_alert_context(data: SampleData) -> dict[str, Any]:
     }
 
 
+def class_credit_short_alert_context(data: SampleData) -> dict[str, Any]:
+    """Reproduces ``classes.emails.send_credit_short_alert`` exactly."""
+    from classes.emails import _absolute_url
+
+    registration = data.registration
+    offering = data.offering
+    detail_url = _absolute_url(reverse("classes:admin_registration_detail", kwargs={"pk": registration.pk}))
+    name = f"{registration.first_name} {registration.last_name}".strip() or registration.email
+    return {
+        "subject": f"Class payment short of its credit: {name}, {offering.title}",
+        "text_body": (
+            f'{name} ({registration.email}) paid by card for "{offering.title}" with a checkout that planned '
+            f"$50.00 of credit or gift code for the rest. That hold had been released before the "
+            f"payment landed, and only $20.00 of it was still there.\n\n"
+            f"The seat is confirmed with $30.00 still owed. Send a payment link from the roster, "
+            f"or refund the payment.\n\n"
+            f"Registration: {detail_url}\n"
+            f"Stripe payment: https://dashboard.stripe.com/payments/pi_sample_short\n"
+            f"Checkout session: cs_sample_short"
+        ),
+    }
+
+
 def orientation_orphan_payment_alert_context(data: SampleData) -> dict[str, Any]:
     """Reproduces ``membership.webhook_handlers._send_orphan_payment_alert`` exactly."""
     booking = data.booking
