@@ -4752,3 +4752,71 @@ class MailchimpSeriesEntry(models.Model):
 
     def __str__(self) -> str:
         return f"{self.email} entered {self.get_series_display()}"
+
+
+class ErrorAlertFingerprintManager(models.Manager["ErrorAlertFingerprint"]):
+    """The cross process throttle for error alerts (#1693): one row per kind of error."""
+
+    def claim(self, fingerprint: str, label: str, now: datetime, window: timedelta) -> int | None:
+        """Count one occurrence of an error, and say whether it should post now.
+
+        The first occurrence posts. A later one posts only when the last post is at least
+        ``window`` old; otherwise it is counted on the row and stays quiet. The row is locked
+        for the read and the write, so two processes never both post the same window.
+
+        Args:
+            fingerprint: The error's fingerprint (``core.error_alerts.fingerprint``).
+            label: A short readable name for the row, such as ``ValueError in classes.models``.
+            now: The time of this occurrence.
+            window: The quiet time after a post.
+
+        Returns:
+            How many times the error happened since the last post when this occurrence should
+            post (``0`` for the first one), or ``None`` when it should stay quiet.
+        """
+        with transaction.atomic():
+            row, created = self.select_for_update().get_or_create(
+                fingerprint=fingerprint, defaults={"label": label[:200], "last_posted_at": now}
+            )
+            if created:
+                return 0
+            if now - row.last_posted_at < window:
+                row.seen_since_post += 1
+                row.save(update_fields=["seen_since_post"])
+                return None
+            seen = row.seen_since_post
+            row.last_posted_at = now
+            row.seen_since_post = 0
+            row.save(update_fields=["last_posted_at", "seen_since_post"])
+            return seen
+
+
+class ErrorAlertFingerprint(models.Model):
+    """One kind of production error that has posted to the leadership errors channel (#1693).
+
+    Each cron run is a fresh process, so the "once per 6 hours" throttle lives here rather
+    than in memory: the row says when this error last posted and how often it has happened
+    since. Rows are small and one per kind of error, never one per occurrence.
+    """
+
+    fingerprint = models.CharField(
+        max_length=64,
+        unique=True,
+        help_text="SHA-256 of the logger name, message template, exception type and innermost app frame.",
+    )
+    label = models.CharField(
+        max_length=200, help_text="A readable name for the error, such as 'ValueError in classes.models'."
+    )
+    first_seen_at = models.DateTimeField(auto_now_add=True, help_text="When this error first happened.")
+    last_posted_at = models.DateTimeField(help_text="When this error last posted to the channel.")
+    seen_since_post = models.PositiveIntegerField(
+        default=0, help_text="How many more times it happened since the last post; the next post reports it."
+    )
+
+    objects = ErrorAlertFingerprintManager()
+
+    class Meta:
+        ordering = ["-last_posted_at"]
+
+    def __str__(self) -> str:
+        return f"{self.label} (seen {self.seen_since_post} more since {self.last_posted_at:%Y-%m-%d %H:%M})"

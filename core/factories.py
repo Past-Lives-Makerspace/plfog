@@ -8,6 +8,7 @@ from django.contrib.auth import get_user_model
 from django.utils import timezone
 
 from core.models import (
+    ErrorAlertFingerprint,
     Announcement,
     QueuedDiscordMessage,
     ScheduledJobState,
@@ -99,3 +100,12 @@ class TransactionalEmailLogFactory(factory.django.DjangoModelFactory):
         if extracted is not None:
             TransactionalEmailLog.objects.filter(pk=obj.pk).update(created_at=extracted)
             obj.refresh_from_db()
+
+
+class ErrorAlertFingerprintFactory(factory.django.DjangoModelFactory):
+    class Meta:
+        model = ErrorAlertFingerprint
+
+    fingerprint = factory.Sequence(lambda n: f"{n:064x}")
+    label = "ValueError in classes.models"
+    last_posted_at = factory.LazyFunction(timezone.now)

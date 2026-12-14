@@ -152,6 +152,10 @@ _Avoid_: slip (the paper form it replaces), order, job.
 Spendable value a member holds, one line at a time in one ledger (`billing.Credit`, #1490): **dollars** (good anywhere money is taken; bought and spent from #1490's later parts) or **hours** on one piece of equipment (#787: given by a manager, unused time, ended early). Every line has a unit and a balance never mixes them. Not the $50 tour and referral **credits** of #1311, which are payouts owed to a member, never a balance to spend.
 _Avoid_: store credit, gift balance, points; EquipmentCredit (the old hours only model, dropped in #1490 part 1).
 
+**Tour credit, referral credit**:
+$50 owed to a member when someone joins Past Lives for the first time (`billing.TourCredit`, #1311): a **tour credit** to the guide of their newest attended tour, and a **referral credit** to the one active member the tour's "Referred by" answer names. One of each per new member, ever; never for someone who was a member before, and never taken back. Money owed, paid like a class payout, never a balance to spend (that is **Credit**).
+_Avoid_: bonus, reward, commission.
+
 **Gift certificate**:
 Dollar credit anyone can buy for someone, signed in or not (`billing.GiftCertificate`, #1490 part 2): an amount, the recipient, a message and, once paid, a **code** like `PL-7KQM-3VXA` that holds the amount as a dollar line in the credit ledger until it is redeemed. It never expires and carries no fees.
 _Avoid_: gift card, voucher, coupon (a discount code is something else).

@@ -3234,6 +3234,46 @@ _CURATED: dict[str, EventCopy] = {
             ),
         },
     ),
+    # billing.tour_credit_earned — someone the member toured or referred joined (#1311). Once per credit;
+    # the link is Settings, Payouts.
+    "billing.tour_credit_earned": EventCopy(
+        placeholders=("member_name", "credit_label", "new_member_name", "amount", "payouts_url"),
+        sample_context={
+            "member_name": "Dana Okafor",
+            "credit_label": "tour credit",
+            "new_member_name": "Olivia V.",
+            "amount": "$50",
+            "payouts_url": "https://pastlives.example/settings/?tab=payouts",
+        },
+        channels={
+            Channel.IN_APP: ChannelCopy(
+                subject="You earned a {{ amount }} {{ credit_label }}",
+                body_text="You earned a {{ amount }} {{ credit_label }}: {{ new_member_name }} joined Past Lives.",
+            ),
+            Channel.PUSH: ChannelCopy(
+                subject="You earned a {{ amount }} {{ credit_label }}",
+                body_text="{{ new_member_name }} joined Past Lives.",
+            ),
+            Channel.EMAIL: ChannelCopy(
+                subject="You earned a {{ amount }} {{ credit_label }}",
+                body_text=(
+                    "Hi {{ member_name }},\n\n"
+                    "You earned a {{ amount }} {{ credit_label }}: {{ new_member_name }} joined Past Lives.\n\n"
+                    "Your payouts: {{ payouts_url }}\n\nPast Lives Makerspace"
+                ),
+                body_html=(
+                    "<p>Hi {{ member_name }},</p>"
+                    "<p>You earned a <strong>{{ amount }} {{ credit_label }}</strong>: "
+                    "{{ new_member_name }} joined Past Lives.</p>"
+                    '<p style="text-align:center;margin:24px 0 8px;"><a href="{{ payouts_url }}" '
+                    'style="display:inline-block;padding:12px 28px;background-color:#EEB44B;color:#092E4C;'
+                    'font-size:14px;font-weight:700;text-decoration:none;border-radius:6px;">'
+                    "See Your Payouts</a></p>"
+                    "<p>Past Lives Makerspace</p>"
+                ),
+            ),
+        },
+    ),
     # billing.payout_reversal_failed_admin — a refund's sent share could not be taken back (#662, part 3).
     "billing.payout_reversal_failed_admin": EventCopy(
         placeholders=("payee_name", "item_title", "amount", "failure_reason", "admin_url"),

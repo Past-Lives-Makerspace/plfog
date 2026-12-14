@@ -97,6 +97,19 @@ def name_matches(typed: str, booked: str) -> bool:
     return _in_order(typed_words, booked_words) or _in_order(typed_words[::-1], booked_words)
 
 
+def full_name_matches(one: str, other: str) -> bool:
+    """Whether two full names name the same person: the same first and last name, either way round.
+
+    Stricter than :func:`name_matches`: both need at least two words, and a first name alone never
+    matches. Middle names are ignored; case, accents and punctuation never matter, as there.
+    """
+    one_words, other_words = _words(one), _words(other)
+    if len(one_words) < 2 or len(other_words) < 2:
+        return False
+    ends = (one_words[0], one_words[-1])
+    return ends == (other_words[0], other_words[-1]) or ends == (other_words[-1], other_words[0])
+
+
 def todays_tours(today: date) -> TourBookingQuerySet:
     """Today's tours still booked: the only ones the kiosk lists or matches. Never a walk in (#1451): it checked in as it came."""
     return TourBooking.objects.booked_on_day(today).exclude(source=TourBooking.Source.WALK_IN).select_related("guide")
