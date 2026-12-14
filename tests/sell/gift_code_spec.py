@@ -388,6 +388,22 @@ def describe_buying_with_a_code_that_pays_it_all():
         piece.refresh_from_db()
         assert piece.quantity == 2
 
+    def it_sends_a_late_second_submit_to_the_sale_not_to_a_used_up_code(codes_on, stripe):
+        piece = _piece()
+        certificate = _certificate(2800)
+        data = {
+            "gift_code": certificate.code,
+            "gift_shown_cents": "2800",
+            "buyer_name": "Sam",
+            "buyer_email": "s@x.com",
+            "press": PRESS,
+        }
+        client = Client()
+        client.post(f"/p/{piece.uuid}/buy/", data, HTTP_HOST=CLASSES, secure=True)
+        second = client.post(f"/p/{piece.uuid}/buy/", data, HTTP_HOST=CLASSES, secure=True)
+        assert second["Location"] == f"/p/{piece.uuid}/bought/?code=1"
+        assert Sale.objects.count() == 1
+
     def it_carries_a_fresh_press_token_on_a_covered_page(codes_on):
         certificate = _certificate(5000)
         html = _page(_piece(), gift_code=certificate.code)

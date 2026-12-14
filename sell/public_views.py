@@ -133,9 +133,13 @@ def buy(request: HttpRequest, token: str) -> HttpResponse:
 
     Refused with no session made unless :meth:`Piece.open_for_checkout`: an unknown address gets the
     wrong-piece help, a hidden piece "no longer for sale", and the switch off or none left goes back to
-    the piece's page.
+    the piece's page. A second submit of a page whose covered sale already went through (a double tap
+    that lands after the first committed) goes to that sale's return page, not to "code did not work".
     """
     piece = Piece.objects.on_public_page(token)
+    sold = _sold_on_this_press(request, piece)
+    if sold is not None:
+        return sold
     if piece is None or piece.is_hidden:
         return _not_for_sale(request, piece)
     if not piece.open_for_checkout():
@@ -164,6 +168,21 @@ def buy(request: HttpRequest, token: str) -> HttpResponse:
         messages.error(request, CHECKOUT_FAILED)
         return redirect("sell_public:piece", token=piece.uuid)
     return redirect(checkout_url)
+
+
+def _to_code_sale(request: HttpRequest, piece: Piece, sale: Sale) -> HttpResponse:
+    """Send the Shopper to the return page of the sale their gift code paid in full, its pk in the session."""
+    request.session[CODE_SALE_SESSION_KEY] = sale.pk
+    return redirect(reverse("sell_public:bought", args=[piece.uuid]) + "?code=1")
+
+
+def _sold_on_this_press(request: HttpRequest, piece: Piece | None) -> HttpResponse | None:
+    """The return page when this post's press token already made a sale of ``piece``, else None."""
+    press = request.POST.get("press", "")
+    if piece is None or not PRESS_TOKEN.fullmatch(press):
+        return None
+    sale = Sale.objects.filter(piece=piece, stripe_session_id=f"{sales.CODE_PRESS_PREFIX}{press}").first()
+    return _to_code_sale(request, piece, sale) if sale is not None else None
 
 
 def _buy_with_code(request: HttpRequest, piece: Piece, quote: CodeQuote) -> HttpResponse:
@@ -195,8 +214,7 @@ def _buy_with_code(request: HttpRequest, piece: Piece, quote: CodeQuote) -> Http
         return redirect("sell_public:piece", token=piece.uuid)
     if sale is None:
         return redirect("sell_public:piece", token=piece.uuid)
-    request.session[CODE_SALE_SESSION_KEY] = sale.pk
-    return redirect(reverse("sell_public:bought", args=[piece.uuid]) + "?code=1")
+    return _to_code_sale(request, piece, sale)
 
 
 def _paid_with_code(sale: Sale | None) -> dict[str, Any]:
