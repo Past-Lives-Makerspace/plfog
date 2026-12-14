@@ -65,10 +65,12 @@ One `AskUserQuestion` question per request, four per call at most. Each opens wi
 "Issue: ..." (what goes wrong for the member, or what they want) and "Solution: ..." (the recommended
 route and why), and nothing more technical than that. The options are the routes that fit, recommended
 first and marked, each with its consequence in its description: what gets filed, what changes in
-production, which status the member sees.
+production, which status the member sees. Every question also offers a silent route (the status
+change with no reply), because Felix often settles a request in person.
 
-Put the drafted reply in each option's `preview`, exactly as it would be sent, with its character count
-under it. The reply follows `~/Code/plfog/felix-persona.md` (a local file, not in the repo): read it before writing
+Put the drafted reply in the question text, in quotes, exactly as it would be sent, with its character
+count, and end the question with "or type your own wording". Never put it in an option's `preview`:
+a question with previews hides the free text field, so Felix cannot rewrite the reply. The reply follows `~/Code/plfog/felix-persona.md` (a local file, not in the repo): read it before writing
 any. Hard rules: 160 characters at most, never the sender's name (Felix finds it creepy), buttons and tabs named exactly as the
 page labels them, and every clause true. If the route is Build now or File only, the reply does not
 promise a date.
