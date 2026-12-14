@@ -1,7 +1,7 @@
-{{ registration.first_name }} {{ registration.last_name }} ({{ registration.email }}) just registered for "{{ offering.title }}".
+{% if registration.full_name %}{{ registration.full_name }} ({{ registration.email }}){% else %}{{ registration.email }}{% endif %} just registered for "{{ offering.title }}".
 
 Status: {{ registration.get_status_display }}
-Paid: ${{ amount_paid }}
+Paid: {% if registration.is_gifted %}gifted{% if registration.gifted_by %} by {{ registration.gifted_by.staff_label }}{% endif %}, free seat{% else %}${{ amount_paid }}{% endif %}
 Came from: {{ came_from }}
 Spots filled: {{ spots_filled }}/{{ capacity }}
 {% if minimum_signups %}Needs {{ minimum_signups }} to run. If fewer are confirmed once registration closes, the class is cancelled and everyone is refunded.

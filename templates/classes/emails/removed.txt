@@ -1,6 +1,6 @@
 {% if was_waitlisted %}WAITLIST UPDATE{% else %}REGISTRATION CANCELLED{% endif %}
 
-Hi {{ registration.first_name }},
+Hi {{ registration.greeting_name }},
 
 {% if was_waitlisted %}You've been removed from the waitlist for "{{ offering.title }}". Nothing else changes for you, and you're welcome to sign up for any other class.{% else %}Your registration for "{{ offering.title }}" was cancelled by the studio. Your spot has been released.{% endif %}
 {% if show_refund_note %}

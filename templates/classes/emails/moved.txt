@@ -1,6 +1,6 @@
 REGISTRATION MOVED
 
-Hi {{ registration.first_name }},
+Hi {{ registration.greeting_name }},
 
 The studio moved your {% if is_waitlisted %}waitlist spot{% else %}registration{% endif %} to another class. Everything else stays as it was, and you do not need to sign up again.
 

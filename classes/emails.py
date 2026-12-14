@@ -303,7 +303,7 @@ def emit_instructor_new_registration(registration: "Registration") -> None:
     instructors = offering.instructor_list
     if not instructors:
         return
-    subject = f"New registration: {registration.first_name} {registration.last_name} for {offering.title}"
+    subject = f"New registration: {registration.display_name} for {offering.title}"
     manage_url = _absolute_url(reverse("classes:teach_class_detail", kwargs={"pk": offering.pk}))
     template_context = {
         "registration": registration,
@@ -354,13 +354,21 @@ def send_admin_registration_notification(registration: "Registration") -> None:
 
     offering = registration.class_offering
     class_url = offering.public_url
-    subject = f"[Classes] New registration: {registration.first_name} {registration.last_name} — {offering.title}"
+    subject = f"[Classes] New registration: {registration.display_name} — {offering.title}"
     minimum_line = f"Needs {offering.minimum_signups} confirmed to run.\n" if offering.minimum_signups_at_stake else ""
+    # A gifted seat (#1703) has no name until its holder finishes, and paid nothing: it says who gave it.
+    who = f"{registration.full_name} ({registration.email})" if registration.full_name else registration.email
+    giver = registration.gifted_by
+    paid_line = (
+        (f"Gifted by {giver.staff_label} (free seat)\n" if giver is not None else "Gifted (free seat)\n")
+        if registration.is_gifted
+        else f"Paid: ${registration.amount_paid_cents / 100:.2f}\n"
+    )
     body = (
-        f"{registration.first_name} {registration.last_name} ({registration.email}) "
+        f"{who} "
         f'registered for "{offering.title}" (instructor: {offering.staff_instructor_names or "N/A"}).\n\n'
         f"Status: {registration.get_status_display()}\n"
-        f"Paid: ${registration.amount_paid_cents / 100:.2f}\n"
+        + paid_line
         + "".join(f"{line}\n" for line in came_from_lines(registration))
         + f"Capacity: {offering.seats_taken}/{offering.capacity}\n"
         f"{minimum_line}\n"
@@ -1310,6 +1318,54 @@ def send_eventbrite_finish_registration(
         },
         email_to=to,
         period=f"reg:{registration.pk}:eventbrite-finish",
+        recipient_user_ids=set(),
+    )
+
+
+def gifted_seat_subject(registration: "Registration") -> str:
+    """The gifted email's subject; the finish retry also reads it back off the email log to count failures."""
+    giver = registration.gifted_by
+    who = giver.display_name if giver is not None else "Past Lives"
+    return f"{who} gifted you a class: {registration.class_offering.title}"
+
+
+def gifted_seat_context(registration: "Registration") -> dict[str, object]:
+    """The gifted email's context: who gave it, the class, when, where, and the finish link. No price."""
+    offering = registration.class_offering
+    return {
+        "registration": registration,
+        "offering": offering,
+        "giver": registration.gifted_by,
+        "upcoming_sessions": list(offering.sessions.filter(starts_at__gte=timezone.now()).order_by("starts_at")),
+        "photo_url": _absolute_photo_url(offering.card_photo_url),
+        "finish_url": _absolute_url(
+            reverse("classes:my_registration", kwargs={"token": registration.self_serve_token})
+        ),
+        "class_url": offering.public_url,
+    }
+
+
+def send_gifted_seat_email(registration: "Registration", *, to: str) -> None:
+    """Email a gifted seat's holder: the class is theirs, free, and the link to finish (#1703).
+
+    The registration email without the payment parts: who gave it, when, where, what to bring,
+    and Finish Your Registration, where they type their name, sign the waiver and answer the
+    class's questions. Transactional, addressed by ``email_to``, keyed on the registration so a
+    retry or a second run of the task sends it once.
+    """
+    from core.events.registry import CLASSES_GIFTED_SEAT
+    from core.events.senders import emit_with_email_shell
+
+    emit_with_email_shell(
+        CLASSES_GIFTED_SEAT,
+        target=registration,
+        context={"member": None},
+        subject=gifted_seat_subject(registration),
+        text_template="classes/emails/gifted.txt",
+        html_template="classes/emails/gifted.html",
+        template_context=gifted_seat_context(registration),
+        email_to=to,
+        period=f"reg:{registration.pk}:gifted",
         recipient_user_ids=set(),
     )
 

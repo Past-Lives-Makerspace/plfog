@@ -1,6 +1,6 @@
 NEW DATES
 
-Hi {{ registration.first_name }},
+Hi {{ registration.greeting_name }},
 
 {% if offering.instructor_names %}{{ offering.instructor_names }} changed{% else %}The instructor changed{% endif %} the dates of {{ offering.title }}. Your {% if is_waitlisted %}waitlist spot{% else %}place{% endif %} stays as it is, and you do not need to sign up again.
 

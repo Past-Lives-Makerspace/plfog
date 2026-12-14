@@ -7,8 +7,14 @@
 {% block tab_content %}
 <div class="admin-toolbar">
     {% include "components/table_search.html" with q=q placeholder="Search classes…" preserved_fields=search_preserved_fields clear_url=search_clear_url %}
-    {% if request.view_as.actual_is_admin %}<a class="hub-btn hub-btn--primary hub-btn--sm" href="{% url 'classes:admin_class_create' %}">+ New Class</a>{% endif %}
+    {% if request.view_as.actual_is_admin %}
+    <div style="display:flex; flex-wrap:wrap; gap:0.5rem;">
+        {% include "classes/partials/gift_class_button.html" %}
+        <a class="hub-btn hub-btn--primary hub-btn--sm" href="{% url 'classes:admin_class_create' %}">+ New Class</a>
+    </div>
+    {% endif %}
 </div>
+{% if request.view_as.actual_is_admin %}{% include "components/modal.html" with modal_id="gift-class" modal_title="Gift a Class" modal_size="md" %}{% endif %}
 <div class="admin-filters pl-facets">
     {% for url, label, count, is_selected in status_filters %}
         <a class="hub-btn hub-btn--sm {% if is_selected %}hub-btn--primary{% else %}hub-btn--ghost{% endif %}"

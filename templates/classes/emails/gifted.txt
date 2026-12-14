@@ -1,0 +1,27 @@
+{% load classes_tags %}YOU'VE BEEN GIFTED A CLASS
+
+Hi {{ registration.greeting_name }},
+
+{% if giver %}{{ giver.display_name }} gave you{% else %}You have{% endif %} a seat in "{{ offering.title }}" with {{ offering.public_instructor_names }}. It's yours; nothing to pay.
+
+One step before class: add your name and sign the Past Lives waiver{% if offering.requires_model_release %} and photo release{% endif %}. It takes a minute.
+
+Finish your registration:
+{{ finish_url }}
+
+When:
+{% for session in upcoming_sessions %}{{ session.starts_at|date:"l, F j, Y" }}, {{ session|session_time_range }}
+{% empty %}To be announced. {{ offering.public_instructor_names }} will be in touch with dates.
+{% endfor %}
+Where:
+Past Lives Makerspace, 2808 SE 9th Ave, Portland, OR 97202
+{% if offering.materials_to_bring %}
+What to bring:
+{{ offering.materials_to_bring }}
+{% endif %}
+See the class page:
+{{ class_url }}
+
+Can't make it? Cancel from your registration page so someone else can have the seat.
+Questions about the class? Email classes@pastlives.space.
+{% include "membership/emails/_footer.txt" %}

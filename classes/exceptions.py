@@ -10,3 +10,16 @@ class RegistrationStateError(Exception):
     partial so stale rows self-heal) — never a 500. The message is member-staff
     facing plain language.
     """
+
+
+class GiftRefusedError(Exception):
+    """Raised when Gift a Class cannot seat the person (#1703).
+
+    The class filled, closed, or that email already holds a seat in it. The message is
+    plain language for the instructor or admin giving the seat; nothing was created.
+    """
+
+    def __init__(self, message: str, *, field: str) -> None:
+        super().__init__(message)
+        self.field = field
+        """The Gift a Class form field the refusal belongs under: ``offering`` or ``email``."""

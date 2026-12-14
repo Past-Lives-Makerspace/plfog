@@ -28,6 +28,7 @@ EXPECTED_PAIRS = {
     "confirmation",
     "gift",
     "gift_receipt",
+    "gifted",
     "instructor_new_registration",
     "reminder",
     "review_decision",

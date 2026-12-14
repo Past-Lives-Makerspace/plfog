@@ -1009,6 +1009,26 @@ class ClassOfferingQuerySet(models.QuerySet["ClassOffering"]):
             | Q(first_session_at__gt=Now() + cutoff)
         )
 
+    def giftable(self) -> "ClassOfferingQuerySet":
+        """The :meth:`registration_open` classes with a seat left: what Gift a Class may seat someone in (#1703).
+
+        A flexible class has no seat cap, so it always has room. The seat count is the
+        ``CAPACITY_CONSUMING_REGISTRATION_STATUSES`` one ``spots_remaining`` reads, so the picker
+        and the class page agree on whether a class is full.
+        """
+        from django.db.models import Count
+
+        used = Count(
+            "registrations",
+            filter=Q(registrations__status__in=CAPACITY_CONSUMING_REGISTRATION_STATUSES),
+            distinct=True,
+        )
+        return (
+            self.registration_open()
+            .annotate(gift_seats_used=used)
+            .filter(Q(scheduling_model=ClassOffering.SchedulingModel.FLEXIBLE) | Q(capacity__gt=F("gift_seats_used")))
+        )
+
     def with_minimum_signups(self) -> "ClassOfferingQuerySet":
         """Live dated classes with a minimum and a cutoff, annotated for the minimum's two decisions (#1182).
 
@@ -4086,6 +4106,54 @@ class ClassOffering(HeroCropMixin, models.Model):
             The existing registration, or ``None`` when this email is free to sign up.
         """
         return self.registrations.seat_holding().filter(email=email).order_by("registered_at").first()
+
+    def gift_seat(self, email: str, *, giver: "Member") -> "Registration":
+        """Give ``email`` a free confirmed seat in this class, from ``giver`` (Gift a Class, #1703).
+
+        No Stripe, no discount code and no payout: the seat costs $0, its source is Gifted and
+        ``gifted_by`` names the giver. The row carries no name yet; the person types it on their
+        registration page when they sign the waiver (the finish form Eventbrite seats use). The
+        class row is locked while the seat is checked and taken, so two gifts cannot both take
+        the last seat. The emails go out from a task queued on commit.
+
+        Args:
+            email: Where the person's gifted email goes; the seat is theirs.
+            giver: The instructor or admin giving it. Who may give in which class is the
+                caller's gate (``GiftClassForm``'s picker).
+
+        Returns:
+            The confirmed registration.
+
+        Raises:
+            GiftRefusedError: The class closed or filled, or ``email`` already holds a seat in it.
+        """
+        from classes.exceptions import GiftRefusedError
+        from classes.tasks import send_gifted_seat_notices
+        from core.tasks import enqueue_on_commit
+
+        with transaction.atomic():
+            locked = type(self).objects.select_for_update().get(pk=self.pk)
+            if not type(self).objects.giftable().filter(pk=self.pk).exists():
+                if locked.spots_remaining == 0:
+                    raise GiftRefusedError("That class just filled up. Pick another.", field="offering")
+                raise GiftRefusedError("That class is no longer open for sign up. Pick another.", field="offering")
+            if locked.registrations.seat_holding().filter(email__iexact=email).exists():
+                raise GiftRefusedError("That person already has a seat in this class.", field="email")
+            registration = Registration(
+                class_offering=locked,
+                source=RegistrationSource.GIFTED,
+                gifted_by=giver,
+                first_name="",
+                last_name="",
+                email=email,
+            )
+            registration._acting_user = giver.user
+            registration.save()
+            registration.status = RegistrationStatus.CONFIRMED
+            registration.confirmed_at = timezone.now()
+            registration.save(update_fields=["status", "confirmed_at"])
+            enqueue_on_commit(send_gifted_seat_notices, registration.pk)
+        return registration
 
     @property
     def paid_registration_count(self) -> int:
@@ -7298,6 +7366,7 @@ class RegistrationSource(models.TextChoices):
 
     SITE = "site", "This site"
     EVENTBRITE = "eventbrite", "Eventbrite"
+    GIFTED = "gifted", "Gifted"
 
 
 SEAT_HOLDING_REGISTRATION_STATUSES = (
@@ -7723,7 +7792,15 @@ class Registration(models.Model):
         choices=RegistrationSource.choices,
         default=RegistrationSource.SITE,
         db_default=RegistrationSource.SITE,
-        help_text="Where the booking was made: this site, or a ticket bought on Eventbrite.",
+        help_text="Where the booking was made: this site, a ticket bought on Eventbrite, or a free seat gifted (#1703).",
+    )
+    gifted_by = models.ForeignKey(
+        "membership.Member",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="class_seats_gifted",
+        help_text="The instructor or admin who gave this free seat with Gift a Class (#1703); blank otherwise.",
     )
     eventbrite_order_id = models.CharField(
         max_length=64,
@@ -7831,6 +7908,21 @@ class Registration(models.Model):
     def full_name(self) -> str:
         """The name of the person taking the class."""
         return f"{self.first_name} {self.last_name}".strip()
+
+    @property
+    def display_name(self) -> str:
+        """The name to show staff: the person's name, or their email while a gifted seat has none yet (#1703)."""
+        return self.full_name or self.email
+
+    @property
+    def greeting_name(self) -> str:
+        """The name an email greets: the first name, or "there" while a gifted seat has none yet (#1703)."""
+        return self.first_name or "there"
+
+    @property
+    def is_gifted(self) -> bool:
+        """Whether this is a free seat an instructor or admin gave with Gift a Class (#1703)."""
+        return self.source == RegistrationSource.GIFTED
 
     @property
     def payer_email(self) -> str:

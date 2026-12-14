@@ -329,3 +329,28 @@ def reconcile_class_sessions(sessions: ClassSessionQuerySet, now: datetime) -> t
         elif session.pk not in kept and session.remove_from_google(client=client):
             removed += 1
     return pushed, unchanged, removed
+
+
+@task
+def send_gifted_seat_notices(registration_id: int) -> None:
+    """A Gift a Class seat's emails (#1703): the holder's gifted email, the Admins' notice, and the instructors'.
+
+    Queued on commit by :meth:`ClassOffering.gift_seat`. The instructors hear only when someone
+    else gave the seat (an admin): an instructor gifting their own class just did it. Every send
+    is keyed on the registration, so a second run sends nothing; a seat cancelled before the task
+    ran sends nothing.
+    """
+    from classes.emails import (
+        emit_instructor_new_registration,
+        send_admin_registration_notification,
+        send_gifted_seat_email,
+    )
+
+    registration = Registration.objects.select_related("class_offering", "gifted_by").get(pk=registration_id)
+    if registration.status != Registration.Status.CONFIRMED:
+        return
+    send_gifted_seat_email(registration, to=registration.email)
+    send_admin_registration_notification(registration)
+    giver = registration.gifted_by
+    if giver is None or not registration.class_offering.teaches(giver):
+        emit_instructor_new_registration(registration)

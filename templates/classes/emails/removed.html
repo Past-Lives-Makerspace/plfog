@@ -15,7 +15,7 @@
     </td></tr>
     <tr><td style="padding:14px 28px;">
       <p style="margin:0 0 14px;color:#33424f;font-size:16px;line-height:1.55;">
-        Hi {{ registration.first_name }},
+        Hi {{ registration.greeting_name }},
         {% if was_waitlisted %}you've been removed from the waitlist for this class. Nothing else changes for you, and you're welcome to sign up for any other class.{% else %}your registration for this class was cancelled by the studio. Your spot has been released.{% endif %}
       </p>
       {% if show_refund_note %}

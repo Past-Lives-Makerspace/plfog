@@ -10,8 +10,10 @@
     {% if has_any_classes %}
     <a class="hub-btn hub-btn--ghost hub-btn--sm" href="{% url 'hub_compose' %}?audience=students" data-email-past-students>Email Students{% new_badge "classes.email-past-students" %}</a>
     {% endif %}
+    {% include "classes/partials/gift_class_button.html" %}
     <a class="hub-btn hub-btn--primary hub-btn--sm" href="{% url 'classes:teach_class_create' %}" data-help-key="teach.create-class">+ New Class</a>
 </div>
+{% include "components/modal.html" with modal_id="gift-class" modal_title="Gift a Class" modal_size="md" %}
 {% if has_any_classes %}
 {% include "classes/_components/lifecycle_facets.html" with facets=facets %}
 {% endif %}
