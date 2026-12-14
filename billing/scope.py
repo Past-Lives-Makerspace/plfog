@@ -39,8 +39,8 @@ _M = TypeVar("_M", bound=Model)
 
 #: The sources :meth:`PaymentsScope.restrict` knows, as ``TransactionLine.source_kind`` and
 #: ``PaymentRow.source_kind`` spell them. ``tab`` is a :class:`~billing.models.TabEntry`, ``piece`` a
-#: :class:`~sell.models.Sale`.
-SOURCE_KINDS = frozenset({"tab", "class", "orientation", "reservation", "late_fee", "cubby", "piece"})
+#: :class:`~sell.models.Sale`, ``tour_credit`` a :class:`~billing.models.TourCredit` (#1311), the viewer's own.
+SOURCE_KINDS = frozenset({"tab", "class", "orientation", "reservation", "late_fee", "cubby", "piece", "tour_credit"})
 
 
 @dataclass(frozen=True)
@@ -129,6 +129,7 @@ class PaymentsScope:
             keys.add(("instructor", self.instructor_id))
         if self.member_id is not None:
             keys |= {("orientator", self.member_id), ("manager", self.member_id), ("artist", self.member_id)}
+            keys.add(("tour_credit", self.member_id))  # their own tour and referral credits (#1311)
         return frozenset(keys)
 
     def _filter(self, kind: str) -> Q | None:
@@ -137,6 +138,9 @@ class PaymentsScope:
             return self._class_filter()
         if kind == "piece":
             return Q() if self.piece_sales else None
+        if kind == "tour_credit":
+            # A viewer sees only the credits they earned (#1311).
+            return None if self.member_id is None else Q(earner_id=self.member_id)
         if not self.guild_ids:
             return None
         return _guild_filter(kind, self.guild_ids)
@@ -188,7 +192,7 @@ class PaymentsScope:
         the viewer's guilds' products. Each kept line carries ``viewer_share_cents``, and the
         recipient groups keep only the viewer's own rows, so the totals are theirs.
         """
-        from billing.reconciliation import RecipientKind
+        from billing.reconciliation import RecipientKind, note_tour_credits
 
         if self.everything:
             return result
@@ -213,6 +217,8 @@ class PaymentsScope:
             for key in line.shares
             if key[0] in ("cubby_payee", "artist")
         }
+        # A tour credit in scope is the viewer's own (#1311), whichever row holds it.
+        payees |= {key for line in [*lines, *due_earlier] if line.source_kind == "tour_credit" for key in line.shares}
         rebuilt = _scoped_producer_groups(result, lines, due_earlier, keys | payees)
         for kind in (
             RecipientKind.INSTRUCTOR,
@@ -220,8 +226,10 @@ class PaymentsScope:
             RecipientKind.MANAGER,
             RecipientKind.CUBBY_PAYEE,
             RecipientKind.ARTIST,
+            RecipientKind.TOUR_CREDIT,
         ):
             groups[kind] = rebuilt[kind]
+        note_tour_credits(groups, [*lines, *due_earlier])
         groups[RecipientKind.PL] = []
         pre_cms = [line for line in lines if line.pre_cms]
         counted = [line for line in lines if not line.omitted and not line.pre_cms]
@@ -240,6 +248,7 @@ class PaymentsScope:
 
     def _scoped_lines(self, lines: Iterable[TransactionLine], keys: frozenset[RecipientKey]) -> list[TransactionLine]:
         """The non tab ``lines`` in scope, each with the viewer's share; one query per source kind."""
+        from billing.models import TourCredit
         from classes.models import Registration
         from membership.models import CubbyPayment, EquipmentReservation, OrientationBooking
         from sell.models import Sale
@@ -250,6 +259,7 @@ class PaymentsScope:
             "reservation": EquipmentReservation,
             "cubby": CubbyPayment,
             "piece": Sale,
+            "tour_credit": TourCredit,
         }
         listed = [line for line in lines if line.source_kind in models]
         wanted: dict[str, set[int]] = {}
@@ -383,8 +393,11 @@ def _line_keys(line: TransactionLine, keys: frozenset[RecipientKey]) -> frozense
     """The recipients whose share of ``line`` is the viewer's.
 
     A cubby's guild share is paid to the payee the guild picked (#979), so on a cubby line, which
-    is in scope only for its guild's leads and staff, that payee's share is the guild's.
+    is in scope only for its guild's leads and staff, that payee's share is the guild's. A tour credit (#1311) is in
+    scope only for its earner, so its share is theirs whichever row holds it.
     """
+    if line.source_kind == "tour_credit":
+        return keys | set(line.shares)
     if line.source_kind != "cubby":
         return keys
     return keys | {key for key in line.shares if key[0] == "cubby_payee"}

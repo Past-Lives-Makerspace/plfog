@@ -2447,7 +2447,7 @@ class ReversiblePart:
 
 
 #: Every source a ``Payout`` can come from; exactly one is set on a row.
-PAYOUT_SOURCE_FIELDS = ("registration", "orientation_booking", "reservation", "cubby_payment", "sale")
+PAYOUT_SOURCE_FIELDS = ("registration", "orientation_booking", "reservation", "cubby_payment", "sale", "tour_credit")
 
 
 def _exactly_one_payout_source() -> Q:
@@ -2505,7 +2505,8 @@ class PayoutQuerySet(models.QuerySet["Payout"]):
 
 class Payout(models.Model):
     """One instructor, orientor, equipment manager or cubby payee share of one paid registration,
-    orientation booking, equipment reservation or cubby invoice (#662, reservations #749, cubbies #979).
+    orientation booking, equipment reservation or cubby invoice (#662, reservations #749, cubbies #979),
+    or one $50 tour or referral credit (#1311), which no payment is behind.
 
     Made by ``billing.payouts.run_payouts`` when the share falls due (48 hours after the first
     session or slot starts, or after payment if that came later). A share that goes through
@@ -2582,11 +2583,24 @@ class Payout(models.Model):
             "artists split their portion of the sale's net by the shares frozen on the sale."
         ),
     )
+    tour_credit = models.OneToOneField(
+        "billing.TourCredit",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="payout",
+        help_text=(
+            "The $50 tour or referral credit this pays (#1311; exactly one source is set). No payment is behind it, "
+            "so its transfer names no charge and comes from the platform's Stripe balance."
+        ),
+    )
     payee = models.ForeignKey(
         "membership.Member",
         on_delete=models.PROTECT,
         related_name="payouts",
-        help_text="The instructor, orientor, equipment manager, cubby payee or artist who earned the share.",
+        help_text=(
+            "The instructor, orientor, equipment manager, cubby payee, artist or tour credit earner who earned the share."
+        ),
     )
     amount_cents = models.PositiveIntegerField(
         help_text="The share in cents: the reconciliation split when it fell due."
@@ -2742,9 +2756,11 @@ class Payout(models.Model):
     @property
     def source(self) -> Any:
         """The registration, orientation booking, equipment reservation, cubby payment or piece sale that paid for this
-        share."""
+        share, or the tour credit it pays (#1311)."""
         if self.registration_id is not None:
             return self.registration
+        if self.tour_credit_id is not None:
+            return self.tour_credit
         if self.reservation_id is not None:
             return self.reservation
         if self.cubby_payment_id is not None:
@@ -2755,10 +2771,12 @@ class Payout(models.Model):
 
     @property
     def source_kind(self) -> str:
-        """``"class"``, ``"orientation"``, ``"reservation"``, ``"cubby"`` or ``"piece"``: the reconciliation source
-        vocabulary."""
+        """``"class"``, ``"orientation"``, ``"reservation"``, ``"cubby"``, ``"piece"`` or ``"tour_credit"``: the
+        reconciliation source vocabulary."""
         if self.registration_id is not None:
             return "class"
+        if self.tour_credit_id is not None:
+            return "tour_credit"
         if self.reservation_id is not None:
             return "reservation"
         if self.cubby_payment_id is not None:
@@ -2779,6 +2797,9 @@ class Payout(models.Model):
             return cast("Any", self.cubby_payment).paid_at
         if self.sale_id is not None:
             return cast("Any", self.sale).sold_at
+        if self.tour_credit_id is not None:
+            # No payment: a credit is filed under when it was recorded (#1311).
+            return cast("Any", self.tour_credit).created_at
         # A bill's paid_at (#1111), else requested_at: OrientationBooking.money_at.
         return cast("Any", self.orientation_booking).money_at
 
@@ -2824,7 +2845,13 @@ class Payout(models.Model):
                 self.mark_sent(existing)
                 return
         try:
-            charge_id = stripe_utils.charge_for_payment_intent(payment_intent_id=self.source.stripe_payment_id)
+            # A tour credit (#1311) has no charge behind it, so it is sent from the platform's available balance; a
+            # short balance is a definite refusal (balance_insufficient), FAILED and retried like any other.
+            charge_id = (
+                None
+                if self.tour_credit_id is not None
+                else stripe_utils.charge_for_payment_intent(payment_intent_id=self.source.stripe_payment_id)
+            )
             self.stripe_transfer_id = stripe_utils.create_transfer(
                 amount_cents=self.amount_cents,
                 destination=account.stripe_account_id,
@@ -3138,6 +3165,10 @@ class Payout(models.Model):
             self.failure_reason = reason
         self.save(update_fields=["status", "owed_reason", "failure_reason", "attempted_at", "owed_since"])
         notify_admins_payout_failed(self, owed=True)
+        if self.tour_credit_id is not None:
+            from billing.notifications import notify_admins_tour_credit_owed
+
+            notify_admins_tour_credit_owed(self)  # and in the 8 AM digest until it is paid (#1311)
         return True
 
 
@@ -3210,6 +3241,16 @@ class TourCredit(models.Model):
 
     def __str__(self) -> str:
         return f"{self.get_kind_display()} ${self.amount_cents / 100:.2f} to {self.earner} for {self.new_member}"
+
+    @property
+    def line_text(self) -> str:
+        """What the credit is for, where it is listed (#1311): "Tour credit: toured Olivia V., joined Nov 30" or
+        "Referral credit: referred Olivia V.". The join date is the member's, else when the credit was recorded."""
+        name = self.new_member.short_name
+        if self.kind == self.Kind.REFERRAL:
+            return f"Referral credit: referred {name}"
+        joined = self.new_member.join_date or timezone.localdate(self.created_at)
+        return f"Tour credit: toured {name}, joined {joined:%b} {joined.day}"
 
 
 class CertificateOverdrawnError(Exception):

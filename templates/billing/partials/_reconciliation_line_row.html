@@ -1,7 +1,7 @@
 {% load classes_tags %}{# One Transaction Detail line on the Reconciliation tab; needs line. Scoped Reports (#1294) show the viewer's share in place of the actions, and none of the treasurer's notes or payout badges. #}
           <tr style="cursor:default{% if line.omitted %};opacity:0.5;text-decoration:line-through{% endif %}">
             <td>{{ line.date|date:"M j" }}</td>
-            <td><span class="pl-badge pl-badge--muted">{{ line.source_kind|capfirst }}</span>{% if line.pre_cms %} <span class="pl-badge pl-badge--muted" data-recon-pre-cms>Drupal / pre-CMS</span>{% endif %}</td>
+            <td><span class="pl-badge pl-badge--muted">{{ line.source_label }}</span>{% if line.pre_cms %} <span class="pl-badge pl-badge--muted" data-recon-pre-cms>Drupal / pre-CMS</span>{% endif %}</td>
             <td>{{ line.payer_name }}</td>
             <td>
               {{ line.item }}
@@ -43,8 +43,8 @@
                       hx-swap="none">{% if line.is_split %}Undo {{ part.label }} paid{% else %}Undo paid{% endif %}</button>
               {% endif %}
               {% endfor %}
-              {% if line.source_kind == "piece" %}
-              {# A piece sale is final and split by rule (#1484): nothing to adjust or omit. #}
+              {% if line.source_kind == "piece" or line.source_kind == "tour_credit" %}
+              {# A piece sale is final and split by rule (#1484), and a tour credit is a fixed $50 (#1311): nothing to adjust or omit. #}
               {% elif line.omitted %}
               <button type="button" class="pl-btn pl-btn--secondary pl-btn--sm"
                       hx-post="{% url 'billing_reconciliation_clear' line.source_kind line.source_pk %}"

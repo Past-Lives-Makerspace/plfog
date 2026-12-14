@@ -61,7 +61,7 @@
       <tbody>
         {% for alloc in rows %}
         <tr>
-          <td>{{ alloc.label }}</td>
+          <td>{{ alloc.label }}{% for text in alloc.tour_credit_texts %}<br><span class="muted">{{ text }}</span>{% endfor %}</td>
           <td class="r">{{ alloc.transaction_count }}</td>
           <td class="r">{{ alloc.total_cents|cents_as_dollars }}</td>
           {% if kind.value == "guild" %}
@@ -85,6 +85,21 @@
       <tr><td>Grand Total (Net Collected)</td><td class="r">{{ reconciliation.grand_total_cents|cents_as_dollars }}</td></tr>
     </tfoot>
   </table>
+
+  {% if reconciliation.tour_credit_rows %}
+  {# #1311: by member. Each credit is held once: in the member's row above, or for a member with none, only here. #}
+  <div class="group" data-recon-tour-credits>
+    <h2>Tour and Referral Credits</h2>
+    <table>
+      <thead><tr><th>Member</th><th class="r">Credits</th><th class="r">Owed</th><th class="r">Paid</th></tr></thead>
+      <tbody>
+        {% for row in reconciliation.tour_credit_rows %}
+        <tr><td>{{ row.label }}</td><td class="r">{{ row.count }}</td><td class="r">{{ row.owed_cents|cents_as_dollars }}</td><td class="r">{{ row.paid_cents|cents_as_dollars }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
 
   {% if reconciliation.credit_lines and not reconciliation_scoped %}
   {# #1490 part 5: the lines gift credit paid some of; they are in the total above at full gross. #}

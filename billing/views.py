@@ -675,6 +675,7 @@ def _reconciliation_context(request: HttpRequest) -> dict[str, object]:
             "reservation__equipment",
             "cubby_payment__rental__cubby",
             "sale__piece",
+            "tour_credit__new_member",
             "counted_as_stripe_in",
         ),
         "viewer_is_fog_admin": viewer_is_fog_admin,
@@ -1298,7 +1299,7 @@ def reconciliation_clear(request: HttpRequest, source_kind: str, source_pk: int)
     return response
 
 
-_PAID_BY_HAND_LINE_KINDS = {"class", "orientation", "reservation", "cubby", "piece"}
+_PAID_BY_HAND_LINE_KINDS = {"class", "orientation", "reservation", "cubby", "piece", "tour_credit"}
 
 
 def _reconciliation_refresh(message: str, toast_type: str) -> HttpResponse:

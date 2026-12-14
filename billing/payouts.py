@@ -14,6 +14,10 @@ the fixed card fee of 2.9% plus 30 cents (``sell.Sale.split``, #1586), so it is 
 the moment it sells and never waits on Stripe's fee. Its due date is 48 hours after payment and
 never moves.
 
+A tour or referral credit (#1311) earns its earner a fixed $50 with no payment behind it: an ``Earning``
+of kind ``tour_credit``, due 48 hours after it is recorded. Its transfer names no charge, so it is paid
+from the platform's Stripe balance (``Payout.send``).
+
 ``BillingSettings.connect_enabled`` is the one switch; while it is off nothing here shows and
 nothing is sent. No charge path reads that switch.
 
@@ -71,7 +75,9 @@ def payouts_on() -> bool:
 
 def has_earning(member: Member) -> bool:
     """True when anyone has paid for a class ``member`` teaches, an orientation they ran, a reservation they're paid for,
-    or a cubby whose guild share is theirs (#979), or a piece they are an artist on has sold (#1484)."""
+    or a cubby whose guild share is theirs (#979), or a piece they are an artist on has sold (#1484), or they earned a
+    tour or referral credit (#1311)."""
+    from billing.models import TourCredit
     from classes.models import Registration
     from membership.models import OrientationBooking
     from sell.models import Sale
@@ -82,6 +88,7 @@ def has_earning(member: Member) -> bool:
         or _reservations().filter(_reservation_payee_is(member)).exists()
         or _cubby_payments().filter(payee=member).exists()
         or Sale.objects.filter(artist_shares__member=member).exists()
+        or TourCredit.objects.filter(earner=member).exists()
     )
 
 
@@ -178,8 +185,8 @@ def reservation_nudge_items(member: Member) -> list[str]:
 class Earning:
     """One producer's share of one payment, with the facts that decide when and how it is paid."""
 
-    kind: str  # "class" | "orientation" | "reservation" | "cubby" | "piece", the reconciliation source_kind
-    source: Any  # the Registration, OrientationBooking, EquipmentReservation, CubbyPayment or sell.Sale
+    kind: str  # "class" | "orientation" | "reservation" | "cubby" | "piece" | "tour_credit": the source_kind
+    source: Any  # the Registration, OrientationBooking, EquipmentReservation, CubbyPayment, sell.Sale or TourCredit
     payee: Member
     item: str
     payer: str
@@ -252,11 +259,15 @@ def goes_through_stripe(earning: Earning, account: PayoutAccount | None, payouts
     Payouts must be on (``payouts_since`` set) and on before the share fell due, the payment
     must have gone through plfog's Stripe, and the payee's account must have been on before the
     payment: a share paid for before they connected stays owed by hand.
+
+    A tour or referral credit (#1311) has no payment, so nothing has to have gone through Stripe: it is
+    funded from the platform's balance. ``paid_at`` is when it was recorded, so an earner who connects
+    after that is owed it by hand, as any payee is.
     """
     return (
         payouts_since is not None
         and earning.due_at >= payouts_since
-        and earning.paid_through_stripe
+        and (earning.kind == "tour_credit" or earning.paid_through_stripe)
         and account is not None
         and account.active_since is not None
         and account.active_since <= earning.paid_at
@@ -367,6 +378,13 @@ def _sales() -> QuerySet[Any]:
     )
 
 
+def _tour_credits() -> QuerySet[Any]:
+    """Tour and referral credits (#1311) with what their earnings and payouts read."""
+    from billing.models import TourCredit
+
+    return TourCredit.objects.select_related("earner", "new_member", "payout__counted_owed_in")
+
+
 def _reservation_payee_is(member: Member) -> Any:
     """``share_payee`` as a query: the payee a ``Payout`` fixed, else the item's current pick."""
     from django.db.models import Q
@@ -391,10 +409,12 @@ def _earnings(
     reservations: Iterable[Any] = (),
     cubby_payments: Iterable[Any] = (),
     sales: Iterable[Any] = (),
+    tour_credits: Iterable[Any] = (),
 ) -> list[Earning]:
     """Earnings with a positive share, built in a fixed number of queries. A class pays each of its instructors
     an even part (#780), so a registration is an earning per instructor; a piece sale is one per artist (#1484),
-    and ``sales`` come from ``_sales``, which carries each one's fee."""
+    and ``sales`` come from ``_sales``, which carries each one's fee. A tour credit (#1311), from
+    ``_tour_credits``, is its earner's fixed $50."""
     from billing.reconciliation import ShareSource, class_payees
 
     shares = ShareSource()
@@ -479,6 +499,20 @@ def _earnings(
                     detail=f"Piece sale, your {row.share_percent}% share" if several else "Piece sale",
                 )
             )
+    for credit in tour_credits:
+        earnings.append(
+            Earning(
+                kind="tour_credit",
+                source=credit,
+                payee=credit.earner,
+                item=credit.line_text,  # "Tour credit: toured Olivia V., joined Nov 30", the Payouts tab's What
+                payer=PL_PAYER,
+                # Nothing is taught or paid for: the credit falls due 48 hours after it was recorded.
+                taught_at=credit.created_at,
+                paid_at=credit.created_at,
+                share_cents=credit.amount_cents,
+            )
+        )
     # A share already sent stays listed by what was sent, even once a refund (taken back or
     # covered by Past Lives) brings its current share to zero.
     return [
@@ -487,6 +521,10 @@ def _earnings(
         if earning.share_cents > 0
         or (earning.payout is not None and earning.payout.status in (Payout.Status.SENT, Payout.Status.TAKEN_BACK))
     ]
+
+
+#: Who a tour credit's line names as paying it: no member paid anything (#1311).
+PL_PAYER = "Past Lives"
 
 
 def _accounts(earnings: Iterable[Earning]) -> dict[int, PayoutAccount]:
@@ -552,6 +590,7 @@ def run_payouts(now: datetime | None = None) -> PayoutRun:
         .filter(**window),
         _cubby_payments().filter(payout__isnull=True).annotate(due_base=F("paid_at")).filter(**window),
         _sales().filter(payouts__isnull=True).annotate(due_base=F("sold_at")).filter(**window),
+        _tour_credits().filter(payout__isnull=True).annotate(due_base=F("created_at")).filter(**window),
     )
     snapshots = list(ReconciliationSnapshot.objects.values_list("period_start", "period_end"))
     accounts = _accounts(due)
@@ -632,6 +671,7 @@ _SOURCE_FIELDS = {
     "reservation": "reservation",
     "cubby": "cubby_payment",
     "piece": "sale",
+    "tour_credit": "tour_credit",
 }
 
 
@@ -675,6 +715,7 @@ def _record(
     payout, created = Payout.objects.get_or_create(**lookup, defaults=_row_fields(earning, account, since, counted_in))
     if created:
         _invite_if_unconnected(payout, account)
+        _tell_admins_if_credit_owed(payout)
     return created
 
 
@@ -704,9 +745,20 @@ def _invite_if_unconnected(payout: Payout, account: PayoutAccount | None) -> Non
         send_payouts_invite(payout)
 
 
+def _tell_admins_if_credit_owed(payout: Payout) -> None:
+    """A tour credit recorded owed by hand goes in the Billing Administrators' 8 AM digest (#1311)."""
+    from billing.notifications import notify_admins_tour_credit_owed
+
+    if payout.tour_credit_id is not None and payout.status == Payout.Status.OWED_MANUALLY:
+        notify_admins_tour_credit_owed(payout)
+
+
 def _owed_reason(earning: Earning) -> Payout.OwedReason:
-    """Why a share Stripe does not send is owed by hand: the payment never went through Stripe, or the payee was not on."""
-    if not earning.paid_through_stripe:
+    """Why a share Stripe does not send is owed by hand: the payment never went through Stripe, or the payee was not on.
+
+    A tour credit (#1311) has no payment, so only the payee can be why.
+    """
+    if earning.kind != "tour_credit" and not earning.paid_through_stripe:
         return Payout.OwedReason.NOT_THROUGH_STRIPE
     return Payout.OwedReason.NOT_CONNECTED
 
@@ -724,6 +776,7 @@ def _send_one(pk: int, now: datetime, snapshots: list[tuple[Any, Any]], run: Pay
                 "reservation__equipment",
                 "cubby_payment",
                 "sale",
+                "tour_credit",
                 "payee",
             )
             .filter(pk=pk)
@@ -791,6 +844,8 @@ def _current_earnings(payout: Payout) -> list[Earning]:
     if payout.sale_id is not None:
         sales = _sales().filter(pk=payout.sale_id)
         return [earning for earning in _earnings([], [], (), (), sales) if earning.payee.pk == payout.payee_id]
+    if payout.tour_credit_id is not None:
+        return _earnings([], [], tour_credits=_tour_credits().filter(pk=payout.tour_credit_id))
     return _earnings([], _bookings().filter(pk=payout.orientation_booking_id))
 
 
@@ -847,6 +902,7 @@ def freeze_split(snapshot: ReconciliationSnapshot, window: Any) -> None:
         _reservations().filter(created_at__gte=window.start_dt, created_at__lt=window.end_dt),
         _cubby_payments().filter(paid_at__gte=window.start_dt, paid_at__lt=window.end_dt),
         _sales().filter(sold_at__gte=window.start_dt, sold_at__lt=window.end_dt),
+        _tour_credits().filter(created_at__gte=window.start_dt, created_at__lt=window.end_dt),
     )
     earlier = [earning for earning in _fell_due_in(window) if window.start_dt <= earning.due_at < window.end_dt]
     accounts = _accounts([*paid_in, *earlier])
@@ -901,6 +957,8 @@ def _fell_due_in(window: Any) -> list[Earning]:
             .annotate(due_base=F("sold_at"))
             .filter(fell_due_between(window.start_dt, window.end_dt, "payouts"))
         ),
+        # Nor is a tour credit (#1311): it falls due 48 hours after it was recorded.
+        _tour_credits().filter(created_at__lt=window.start_dt).annotate(due_base=F("created_at")).filter(due),
     )
 
 
@@ -947,7 +1005,7 @@ def mark_counted_owed(snapshot: ReconciliationSnapshot, result: ReconciliationRe
 
 
 #: Earning kinds the Payouts tab shows one row per payment for, under the earning's own sub line.
-_OWN_ROW_KINDS = ("reservation", "cubby", "piece")
+_OWN_ROW_KINDS = ("reservation", "cubby", "piece", "tour_credit")
 
 
 @dataclass
@@ -968,7 +1026,8 @@ class EarningRow:
     @property
     def detail(self) -> str:
         """ "3 students" for a class; the member's name for a single orientation; "2 hours, Jane D." for a
-        reservation; "Ceramics Guild, Jane D." for a cubby payment; "Piece sale" for a piece sale."""
+        reservation; "Ceramics Guild, Jane D." for a cubby payment; "Piece sale" for a piece sale; "Tour credit:
+        toured Olivia V., joined Nov 30" for a tour credit (#1311)."""
         if self.kind in _OWN_ROW_KINDS:
             return self.note
         if self.kind == "orientation" and self.count == 1:
@@ -1035,8 +1094,8 @@ def _earning_lines(
 def payee_earnings(member: Member, now: datetime | None = None) -> EarningsList:
     """What ``member`` earned: taught in the last 60 days or still to come, each earning in one row.
 
-    A class's registrations taught the same day share a row; each reservation, cubby payment and
-    piece sale is its own row (#1484).
+    A class's registrations taught the same day share a row; each reservation, cubby payment,
+    piece sale (#1484) and tour or referral credit (#1311) is its own row.
     """
     now = now or timezone.now()
     floor = now - EARNINGS_LOOKBACK
@@ -1049,6 +1108,7 @@ def payee_earnings(member: Member, now: datetime | None = None) -> EarningsList:
         _reservations().filter(_reservation_payee_is(member), starts_at__gte=floor),
         _cubby_payments().filter(payee=member, paid_at__gte=floor),
         _sales().filter(artist_shares__member=member, sold_at__gte=floor),
+        _tour_credits().filter(earner=member, created_at__gte=floor),
     )
     account = PayoutAccount.for_member(member)
     since = _payouts_since()
@@ -1333,7 +1393,8 @@ def line_payouts(
     reservation_pks = [line.source_pk for line in lines if line.source_kind == "reservation"]
     cubby_pks = [line.source_pk for line in lines if line.source_kind == "cubby"]
     piece_pks = [line.source_pk for line in lines if line.source_kind == "piece"]
-    if not class_pks and not booking_pks and not reservation_pks and not cubby_pks and not piece_pks:
+    credit_pks = [line.source_pk for line in lines if line.source_kind == "tour_credit"]
+    if not (class_pks or booking_pks or reservation_pks or cubby_pks or piece_pks or credit_pks):
         return {}
     earnings = _earnings(
         _registrations().filter(pk__in=class_pks),
@@ -1341,6 +1402,7 @@ def line_payouts(
         _reservations().filter(pk__in=reservation_pks),
         _cubby_payments().filter(pk__in=cubby_pks),
         _sales().filter(pk__in=piece_pks),
+        _tour_credits().filter(pk__in=credit_pks),
     )
     since = _payouts_since()
     states: dict[ShareKey, LinePayout] = {}
@@ -1436,6 +1498,7 @@ def mark_paid_by_hand(keys: Iterable[ShareKey], *, by: Any, now: datetime | None
             _reservations().filter(pk__in=pks["reservation"]),
             _cubby_payments().filter(pk__in=pks["cubby"]),
             _sales().filter(pk__in=pks["piece"]),
+            _tour_credits().filter(pk__in=pks["tour_credit"]),
         )
         accounts = _accounts(earnings)
         since = _payouts_since()
@@ -1545,10 +1608,12 @@ NOTHING_TO_REVERSE = "none"
 def _source_rows(source: Any) -> QuerySet[Payout]:
     """``source``'s rows, in the order they were made: one, or one per instructor of a registration (#780).
 
-    ``source`` is a registration, an orientation booking, a reservation, a cubby payment or a piece sale.
+    ``source`` is a registration, an orientation booking, a reservation, a cubby payment, a piece sale or a tour
+    credit (#1311).
     """
     from classes.models import Registration
     from membership.models import CubbyPayment, EquipmentReservation, OrientationBooking
+    from billing.models import TourCredit
     from sell.models import Sale
 
     field_name = {
@@ -1557,6 +1622,7 @@ def _source_rows(source: Any) -> QuerySet[Payout]:
         EquipmentReservation: "reservation",
         CubbyPayment: "cubby_payment",
         Sale: "sale",
+        TourCredit: "tour_credit",
     }[type(source)]
     return Payout.objects.filter(**{field_name: source}).select_related("payee").order_by("pk")
 
@@ -1849,9 +1915,10 @@ def flag_refunds_past_a_send(payout: Payout) -> None:
     from billing.models import PaymentRefund
     from billing.reconciliation import ShareSource
 
-    if payout.cubby_payment_id is not None or payout.sale_id is not None:
-        # A cubby payment is never refunded through a PaymentRefund (#979), and a piece sale is never
-        # refunded at all (#1484: all sales are final), so there is nothing to flag.
+    if payout.cubby_payment_id is not None or payout.sale_id is not None or payout.tour_credit_id is not None:
+        # A cubby payment is never refunded through a PaymentRefund (#979), a piece sale is never
+        # refunded at all (#1484: all sales are final), and a tour credit has no payment (#1311), so
+        # there is nothing to flag.
         return
     source = payout.source
     due = ShareSource().for_payout(payout)
