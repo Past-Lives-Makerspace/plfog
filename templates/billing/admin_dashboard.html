@@ -393,6 +393,13 @@
       </div>
 
       <div class="pl-form-row">
+        <label for="{{ settings_form.default_admin_percent.id_for_label }}">{{ settings_form.default_admin_percent.label }}</label>
+        {{ settings_form.default_admin_percent }}
+        <div class="pl-form-hint">{{ settings_form.default_admin_percent.help_text }}</div>
+        {% if settings_form.default_admin_percent.errors %}<div class="pl-form-errors">{{ settings_form.default_admin_percent.errors }}</div>{% endif %}
+      </div>
+
+      <div class="pl-form-row">
         <label for="{{ settings_form.max_retry_attempts.id_for_label }}">Max Retry Attempts</label>
         {{ settings_form.max_retry_attempts }}
         <div class="pl-form-hint">Number of times to retry a failed charge before locking the tab.</div>

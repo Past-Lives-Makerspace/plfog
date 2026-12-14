@@ -1156,7 +1156,7 @@ def billing_admin_save_settings(request: HttpRequest) -> HttpResponse:
         form.save()
         django_messages.success(request, "Billing settings saved.")
     else:
-        django_messages.error(request, "Invalid settings — please check the form.")
+        django_messages.error(request, f"Billing settings not saved. {form.error_summary()}")
     return redirect("/billing/admin/dashboard/?tab=settings")
 
 
