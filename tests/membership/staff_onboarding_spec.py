@@ -66,17 +66,16 @@ def describe_a_new_lead():
 
     def it_sends_nothing_until_the_grant_commits(guild: Guild, django_capture_on_commit_callbacks):
         member = _member("quillon")
+        # Made first: a new admin account is a new Active member, whose own commit work (Mailchimp
+        # tags #1396, the tour credit check #1311) is not the grant's.
+        admin = acting_admin()
         with django_capture_on_commit_callbacks(execute=False) as callbacks:
-            guild.assign_lead(member, changed_by=acting_admin())
+            guild.assign_lead(member, changed_by=admin)
         assert mail.outbox == []
-        # The others are the Discord leadership role reconcile (#1148), the directory post sync (#1149),
-        # the permission row's activity log post (#1361) and the Mailchimp tags sync (#1396).
+        # Past the Discord leadership role reconcile (#1148) and directory post sync (#1149): the permission
+        # row's activity log post (#1361) and the welcome, held until commit (#1076).
         discord = (_ReconcileWhenCommitted, _SyncWhenCommitted)
-        _cbs = [cb for cb in callbacks if not isinstance(cb, discord)]
-        assert len(_cbs) == 3, [
-            [getattr(c.cell_contents, "__qualname__", repr(c.cell_contents))[:80] for c in (cb.__closure__ or ())]
-            for cb in _cbs
-        ]
+        assert len([cb for cb in callbacks if not isinstance(cb, discord)]) == 2
 
     def it_emails_a_lead_who_has_no_account_yet_at_their_staged_address(
         guild: Guild, django_capture_on_commit_callbacks
