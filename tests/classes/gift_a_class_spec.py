@@ -139,6 +139,22 @@ def describe_the_picker():
         assert len(labels) == 2
         assert any("Bo Lee" in label and "6 seats left" in label for label in labels)
 
+    def it_names_every_instructor_in_one_query_however_many_classes():
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        def queries_for_labels() -> int:
+            form = GiftClassForm(giver=_admin(f"a{ClassOffering.objects.count()}"), sees_every_class=True)
+            with CaptureQueriesContext(connection) as captured:
+                list(form.fields["offering"].choices)
+            return len(captured)
+
+        _live(_teacher("one", "One Teacher"), title="First")
+        one_class = queries_for_labels()
+        _live(_teacher("two", "Two Teacher"), title="Second")
+        _live(_teacher("three", "Three Teacher"), title="Third")
+        assert queries_for_labels() == one_class
+
     def it_names_a_flexible_class_without_a_seat_count():
         offering = ClassOfferingFactory(
             title="Open Studio",
@@ -254,17 +270,14 @@ def describe_gifting_a_seat():
         with pytest.raises(GiftRefusedError, match="no longer open"):
             offering.gift_seat("rosa@example.com", giver=offering.instructor)
 
-    def it_redraws_the_refusal_inside_the_modal():
+    def it_redraws_a_seat_refusal_inside_the_open_form():
         ana = _teacher()
-        offering = _live(ana, capacity=1)
-        with patch.object(
-            ClassOffering,
-            "gift_seat",
-            side_effect=GiftRefusedError("That class just filled up. Pick another.", field="offering"),
-        ):
-            response = _gift(_signed_in(ana), offering)
-        assert b"That class just filled up. Pick another." in response.content
+        offering = _live(ana)
+        RegistrationFactory(class_offering=offering, email="rosa@example.com", status=Status.CONFIRMED)
+        response = _gift(_signed_in(ana), offering)
+        assert b"That person already has a seat in this class." in response.content
         assert b"data-gift-class-form" in response.content
+        assert b'aria-invalid="true"' in response.content or b"pl-field-error" in response.content
 
 
 def describe_the_notices():

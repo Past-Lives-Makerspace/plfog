@@ -3200,7 +3200,8 @@ class GiftClassForm(forms.Form):
 
     def __init__(self, *args: Any, giver: Member, sees_every_class: bool, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-        classes = ClassOffering.objects.giftable()
+        # The rows' manager joins the member, so an admin's labels name each class's instructors with no query per class.
+        classes = ClassOffering.objects.giftable().prefetch_related("instructor_rows")
         if not sees_every_class:
             classes = classes.filter(instructors=giver)
         field = self.fields["offering"]
