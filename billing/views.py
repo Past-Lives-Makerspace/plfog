@@ -34,6 +34,7 @@ from hub.permission_setup_views import page_setups
 from hub.view_as import (
     billing_admin_access_required,
     fog_admin_required,
+    billing_dashboard_access_required,
     payments_access_required,
     refund_authority_required,
     refund_retry_authority_required,
@@ -438,12 +439,17 @@ class _DashboardTabs:
 
         view_as = request.view_as  # type: ignore[attr-defined]
         is_admin = view_as.has_actual("admin")
-        scoped = PaymentsScope.for_request(request).is_scoped
+        payments_scope = PaymentsScope.for_request(request)
+        scoped = payments_scope.is_scoped
         reports_scope = PaymentsScope.for_request(request, reports=True)
         # The tab ledger tabs list every member's tab, so a scoped viewer never gets them.
         tabs_on = my_tab_on and not scoped
         allowed = {"overview", "open-tabs", "payments"} if tabs_on else {"payments"}
         refused: set[str] = set()
+        if payments_scope.is_empty:
+            # Reports alone (#1311): a member whose only earning is a credit has no payments to see.
+            allowed.discard("payments")
+            refused.add("payments")
         if is_admin:
             allowed |= {"settings", "stripe"}
         else:
@@ -459,14 +465,14 @@ class _DashboardTabs:
         return cls(
             allowed=frozenset(allowed),
             refused=frozenset(refused),
-            default="overview" if tabs_on else "payments",
+            default="overview" if tabs_on else ("payments" if "payments" in allowed else "reconciliation"),
             tabs_on=tabs_on,
             scoped=scoped,
             row=[(tab, labels[tab]) for tab in _DASHBOARD_TAB_ORDER if tab in allowed],
         )
 
 
-@payments_access_required
+@billing_dashboard_access_required
 def admin_tab_dashboard(request: HttpRequest) -> HttpResponse:
     """Admin payments dashboard — tabbed view of billing data.
 

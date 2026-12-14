@@ -320,6 +320,17 @@ def describe_scoped_reports():
         assert "data-tour-credit-mark-paid" not in content
         assert f'id="tour-credit-{mine.pk}"' in content
 
+    def it_leaves_a_teachers_dashboard_as_it_was(client: Client):
+        viewer = _teacher("wren-dash")
+        _registration(viewer)
+        _credit(viewer)
+        client.login(username="wren-dash", password="pass")
+        dashboard = client.get("/billing/admin/dashboard/")
+        assert dashboard.status_code == 200
+        assert dashboard.context["active_tab"] == "payments"
+        assert dashboard.context["dashboard_tabs"] == [("payments", "Payments"), ("reconciliation", "Reports")]
+        assert client.get("/billing/admin/payments/table/").status_code == 200
+
     def it_counts_the_credit_in_the_viewers_share():
         viewer = _teacher("wren-share")
         _registration(viewer)
@@ -344,9 +355,14 @@ def describe_scoped_reports():
         mine = _credit(viewer)
         _credit(_member("Aster Quill"))
         client.login(username="wren-credit", password="pass")
-        # Payments, and the dashboard that offers its tab, stay closed: a credit is no payment.
+        # The dashboard opens on Reports alone; Payments stays closed: a credit is no payment.
+        dashboard = client.get("/billing/admin/dashboard/")
+        assert dashboard.status_code == 200
+        assert dashboard.context["active_tab"] == "reconciliation"
+        assert dashboard.context["dashboard_tabs"] == [("reconciliation", "Reports")]
         assert client.get("/billing/admin/dashboard/", {"tab": "payments"}).status_code == 403
         assert client.get("/billing/admin/payments/table/").status_code == 403
+        assert client.get("/billing/admin/payments/export/csv/").status_code == 403
         table = client.get(_TABLE, _QUERY)
         assert table.status_code == 200
         content = table.content.decode()

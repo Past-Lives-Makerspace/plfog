@@ -2,7 +2,7 @@ bump = "minor"
 date = "2026-12-14"
 audience = ["members", "admins"]
 feature = "account.payouts"
-guidance = "link"
+guidance = "shots"
 requests = [37, 38]
 title = "Your $50 tour and referral credits are paid out"
 changes = [
@@ -10,3 +10,9 @@ changes = [
   "With payouts set up, the credit reaches your bank through Stripe two days after it is recorded. Otherwise it is paid at month end.",
   "Reconciliation has a Tour and Referral Credits card listing who is owed, with Mark paid, and owed credits are in the billing administrators' morning digest until they are paid.",
 ]
+
+[[shots]]
+caption = "Open Settings, Payouts. Each $50 tour or referral credit you earned is listed under Your earnings, owed or sent."
+
+[[shots]]
+caption = "Billing administrators see who is owed on Reconciliation's Tour and Referral Credits card, and mark a row paid from its ... menu."
