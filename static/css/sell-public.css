@@ -377,9 +377,10 @@
 .pl-piece__bill-row--total { margin-top: 6px; padding-top: 12px; border-top: 1px solid var(--border); font-weight: 700; }
 .pl-piece__bill-total { font-family: var(--heading); font-size: 1.5rem; font-weight: 800; }
 .pl-piece__after { margin: 0; font-size: 0.8125rem; color: var(--text2); }
-.pl-piece__receipt { display: grid; gap: 0.75rem; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); }
+.pl-piece__receipt { margin-top: 0.5rem; display: grid; gap: 0.75rem; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); }
 .pl-piece__receipt .reg-field { margin: 0; }
 .pl-piece__receipt input { width: 100%; }
+.pl-piece__card .pl-credit-line__code { white-space: nowrap; }
 .pl-piece__card .pl-credit-code-entry .pl-credit-code { max-width: none; flex: 1 1 auto; min-width: 0; font-size: 1rem !important; }
-.pl-piece__paid { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 0.9375rem; font-variant-numeric: tabular-nums; }
+.pl-piece__paid { list-style: none; margin: 0.75rem 0 0; padding: 0; display: grid; gap: 4px; font-size: 0.9375rem; font-variant-numeric: tabular-nums; }
 .pl-piece__paid li { display: flex; justify-content: space-between; gap: 12px; }
