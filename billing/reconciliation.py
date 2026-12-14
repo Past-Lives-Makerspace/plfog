@@ -924,7 +924,7 @@ def _piece_line(sale: Any) -> TransactionLine:
     and the lines always sum to Net. All sales are final: nothing is refunded, adjusted or omitted.
     """
     split = sale.split()
-    fee = split.fee_cents if sale.stripe_fee_cents is None else sale.stripe_fee_cents
+    fee = _piece_fee_cents(sale, split.fee_cents)
     net = split.price_cents - fee
     past_lives = net - sum(cents for _row, cents in split.artists)
     pl_key: RecipientKey = ("pl", None)
@@ -937,7 +937,11 @@ def _piece_line(sale: Any) -> TransactionLine:
         labels[key] = row.member.finance_name
         parts.append(f"{row.member.finance_name} {_dollars(cents)}")
     note = f"Card fee {_dollars(split.fee_cents)} (2.9% + 30c), Past Lives {sale.past_lives_percent}% of the rest"
-    if fee != split.fee_cents:
+    if sale.credit_cents and fee < split.fee_cents:
+        # A gift code's part pays no card fee (#1490 part 8); the artists' split still takes the fixed one.
+        note += f"; a gift code paid {_dollars(sale.credit_cents)} with no card fee, so Past Lives keeps "
+        note += _dollars(split.fee_cents - fee)
+    elif fee != split.fee_cents:
         covered = "covers" if fee > split.fee_cents else "keeps"
         note += f"; Stripe charged {_dollars(fee)}, so Past Lives {covered} {_dollars(abs(fee - split.fee_cents))}"
     return TransactionLine(
@@ -953,7 +957,23 @@ def _piece_line(sale: Any) -> TransactionLine:
         labels=labels,
         note=f"{note}: {', '.join(parts)}",
         stripe_payment_intent_id=sale.stripe_payment_intent_id,
+        credit_cents=sale.credit_cents,
     )
+
+
+def _piece_fee_cents(sale: Any, fixed_cents: int) -> int:
+    """What Stripe took on a piece sale: its fee once the fee sync read it, else the fixed fee on the card's part.
+
+    A gift code's part pays no fee of its own (#1490 part 8: the certificate's sale paid it), so a sale a code
+    paid in full has none, and Past Lives keeps the fixed fee the artists' split still takes.
+    """
+    if not sale.card_cents:
+        return 0
+    if sale.stripe_fee_cents is not None:
+        return int(sale.stripe_fee_cents)
+    from sell.sales import card_fee_cents
+
+    return fixed_cents if not sale.credit_cents else card_fee_cents(sale.card_cents)
 
 
 def _dollars(cents: int) -> str:
@@ -2049,16 +2069,19 @@ def _spent_q(start: datetime | None, end: datetime) -> Q:
             & Q(tab_charge__status=TabCharge.Status.SUCCEEDED, tab_charge__gave_up_at__isnull=True)
         )
         | within("tab_charge__gave_up_at")
+        # A piece sale (#1490 part 8) exists only once paid, so its code's spend counts from the sale.
+        | within("sale__sold_at")
     )
     return Q(kind=Credit.Kind.SPENT) & paid
 
 
 def _payments_counted(q: Q) -> dict[str, Any]:
-    """Count the distinct payments ``q``'s lines belong to: signups, reservations and tab charges, as three aggregates."""
+    """Count the distinct payments ``q``'s lines belong to: signups, reservations, tab charges and piece sales."""
     from django.db.models import Count
 
     return {
-        f"n_{field}": Count(field, filter=q, distinct=True) for field in ("registration", "reservation", "tab_charge")
+        f"n_{field}": Count(field, filter=q, distinct=True)
+        for field in ("registration", "reservation", "tab_charge", "sale")
     }
 
 
@@ -2085,7 +2108,7 @@ def _outstanding_at(moment: datetime) -> tuple[int, int]:
 def _gift_flows(window: PanelWindow) -> dict[str, int]:
     """Certificates sold, credit given back and credit spent in ``window``, with counts. Three queries.
 
-    A count is of payments: signups, reservations and tab charges (#1490 part 7).
+    A count is of payments: signups, reservations, tab charges (#1490 part 7) and piece sales (part 8).
     """
     from django.db.models import Count, Sum
     from django.db.models.functions import Coalesce

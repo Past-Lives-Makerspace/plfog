@@ -1,7 +1,7 @@
 {% extends "classes/base_public.html" %}
-{% load static %}
+{% load static classes_tags %}
 
-{% block title %}{% if outcome == "bought" %}Thank You{% elif outcome == "just_sold" %}Just Sold{% else %}Confirming Your Payment{% endif %}{% endblock %}
+{% block title %}{% if outcome == "bought" %}Thank You{% elif outcome == "just_sold" %}Just Sold{% elif outcome == "code_changed" %}Your Gift Code Changed{% else %}Confirming Your Payment{% endif %}{% endblock %}
 {% block robots %}<meta name="robots" content="noindex">{% endblock %}
 {% block classes_extra_head %}<link rel="stylesheet" href="{% static 'css/sell-public.css' %}">{% endblock %}
 
@@ -12,10 +12,26 @@
     {% if outcome == "bought" %}
     <h1 class="pl-piece__title">Thank you.</h1>
     <p class="pl-piece__lead">You bought {{ piece.title }} from {{ piece.public_artist_names }}. You can take it with you.</p>
+    {% if sale %}
+    {# #1490 part 8: how a sale a gift code paid toward was paid. #}
+    <ul class="pl-piece__paid" data-piece-paid>
+      <li><span>Gift code {{ gift_code }}</span><span>{{ sale.credit_cents|cents_as_dollars }}</span></li>
+      {% if sale.card_cents %}<li><span>Your card</span><span>{{ sale.card_cents|cents_as_dollars }}</span></li>{% endif %}
+    </ul>
+    {% if code_left_cents %}<p class="pl-piece__final">{{ code_left_cents|cents_as_dollars }} stays on the code for next time.</p>{% endif %}
+    <p class="pl-piece__final">A receipt is on its way to your email. All sales are final.</p>
+    {% else %}
     <p class="pl-piece__final">All sales are final.</p>
+    {% endif %}
     {% if piece.thank_you_line %}<p class="pl-piece__thanks">{{ piece.thank_you_line }}</p>{% endif %}
     {# The mission line (#1585) reuses the public site's own description (classes/base_public.html meta description). #}
     <p class="pl-piece__final" data-piece-mission>Thank you for supporting Past Lives Makerspace, Portland's community workshop for creators, builders, and makers.</p>
+    {% elif outcome == "code_changed" %}
+    <h1 class="pl-piece__title">Your gift code changed.</h1>
+    <p class="pl-piece__lead">The code was used on something else before this went through, so it no longer covers its part. Your card was not charged.</p>
+    <div class="pl-piece__actions">
+      <a href="{% url 'sell_public:piece' piece.uuid %}" class="pl-btn pl-btn--primary" data-piece-back>Back to the piece</a>
+    </div>
     {% elif outcome == "just_sold" %}
     <h1 class="pl-piece__title">This piece just sold.</h1>
     <p class="pl-piece__lead">Your card was not charged.</p>

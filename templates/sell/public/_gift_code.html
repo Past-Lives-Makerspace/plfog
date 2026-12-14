@@ -1,0 +1,30 @@
+{# #1490 part 8: the bill and a gift code, while the Gift certificates switch is on. Each control re-fetches this card only (#piece-buy). #}
+{% load classes_tags %}
+{% url 'sell_public:piece' piece.uuid as piece_url %}
+<ul class="pl-piece__bill" data-piece-bill><li class="pl-piece__bill-row"><span>Piece</span><span>{{ piece.price_cents|cents_as_dollars }}</span></li></ul>
+{% if code.certificate %}
+<div class="pl-credit-line" data-piece-code-applied>
+  <span class="pl-credit-line__icon"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 12 20 22 4 22 4 12"/><rect x="2" y="7" width="20" height="5"/><line x1="12" y1="22" x2="12" y2="7"/><path d="M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7z"/><path d="M12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z"/></svg></span>
+  <span class="pl-credit-line__text"><b>{{ code.spend.code_cents|cents_as_dollars }} gift code</b> will come off <span class="pl-credit-line__code">{{ code.certificate.code }}</span><button type="button" class="pl-credit-line__remove" hx-get="{{ piece_url }}" hx-target="#piece-buy" hx-select="#piece-buy" hx-swap="outerHTML" data-piece-code-remove>Remove code</button></span>
+  <span class="pl-credit-line__amt">&minus;{{ code.spend.code_cents|cents_as_dollars }}</span>
+</div>
+{% elif code_open or code.error %}
+<div class="pl-credit-code-entry reg-field" data-piece-code-entry>
+  <label for="gift-code">Gift certificate code</label>
+  <div class="pl-credit-code-entry__row" hx-get="{{ piece_url }}" hx-trigger="click from:find button, keydown[key=='Enter'] from:find input" hx-include="#gift-code" hx-target="#piece-buy" hx-select="#piece-buy" hx-swap="outerHTML">
+    <input id="gift-code" name="gift_code" type="text" class="pl-credit-code" value="{{ request.GET.gift_code|default:'' }}" autocomplete="off" aria-describedby="gift-code-hint"{% if not code.error %} autofocus{% endif %}>
+    <button type="button" class="pl-btn pl-btn--secondary">Apply</button>
+  </div>
+  {% if code.error %}<p class="pl-credit-code-entry__error" id="gift-code-hint" role="alert" data-piece-code-error>{{ code.error }}</p>{% else %}<p class="pl-credit-code-entry__hint" id="gift-code-hint">It is in the gift email. Capitals and dashes do not matter.</p>{% endif %}
+</div>
+{% else %}
+<div class="pl-credit-code-entry"><button type="button" class="pl-credit-code-entry__toggle" hx-get="{{ piece_url }}?gift_open=1" hx-target="#piece-buy" hx-select="#piece-buy" hx-swap="outerHTML" data-piece-code-toggle>Have a gift code?</button></div>
+{% endif %}
+<ul class="pl-piece__bill"><li class="pl-piece__bill-row pl-piece__bill-row--total"><span>{% if code.spend.covers %}Nothing to pay{% else %}Your card pays{% endif %}</span><span class="pl-piece__bill-total" data-piece-card-pays>{{ code.spend.card_cents|cents_as_dollars }}</span></li></ul>
+{% if code.spend.code_cents %}<p class="pl-piece__after">{% if code.spend.code_left_cents %}{{ code.spend.code_left_cents|cents_as_dollars }} stays on the code for next time.{% else %}The code is used up by this piece.{% endif %}</p>{% endif %}
+{% if code.spend.covers %}
+<div class="pl-piece__receipt" data-piece-receipt>
+  <div class="reg-field"><label for="buyer-name">Your name</label><input id="buyer-name" name="buyer_name" type="text" form="piece-buy-form" autocomplete="name" maxlength="255" required value="{{ buyer_form.buyer_name.value|default:'' }}">{% if buyer_form.buyer_name.errors %}<p class="pl-credit-code-entry__error" role="alert">{{ buyer_form.buyer_name.errors.0 }}</p>{% endif %}</div>
+  <div class="reg-field"><label for="buyer-email">Email for your receipt</label><input id="buyer-email" name="buyer_email" type="email" form="piece-buy-form" autocomplete="email" required value="{{ buyer_form.buyer_email.value|default:'' }}">{% if buyer_form.buyer_email.errors %}<p class="pl-credit-code-entry__error" role="alert">{{ buyer_form.buyer_email.errors.0 }}</p>{% endif %}</div>
+</div>
+{% endif %}

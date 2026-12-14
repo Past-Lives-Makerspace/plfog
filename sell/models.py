@@ -554,13 +554,37 @@ class Sale(models.Model):
         help_text="The piece sold. A piece with a sale cannot be deleted; hide it instead.",
     )
     price = models.DecimalField(
-        max_digits=8, decimal_places=2, help_text="What Stripe charged the Shopper, in dollars, frozen at the sale."
+        max_digits=8,
+        decimal_places=2,
+        help_text=(
+            "What the Shopper paid, in dollars, frozen at the sale: the card's part plus any gift code's (#1490 part 8)."
+        ),
+    )
+    credit_cents = models.PositiveIntegerField(
+        default=0,
+        db_default=0,
+        help_text=(
+            "The part of the price a gift code paid, in cents (#1490 part 8); the card paid the rest. "
+            "0 for a card only sale."
+        ),
     )
     stripe_payment_intent_id = models.CharField(
-        max_length=255, unique=True, help_text="The Stripe PaymentIntent charged. One sale per PaymentIntent."
+        max_length=255,
+        blank=True,
+        default="",
+        help_text=(
+            "The Stripe PaymentIntent charged. One sale per PaymentIntent. Blank when a gift code paid it all "
+            "and no card was charged (#1490 part 8)."
+        ),
     )
     stripe_session_id = models.CharField(
-        max_length=255, blank=True, default="", help_text="The Stripe Checkout Session the Shopper paid through."
+        max_length=255,
+        blank=True,
+        default="",
+        help_text=(
+            "The Stripe Checkout Session the Shopper paid through, or for a sale a gift code paid in full "
+            "(#1490 part 8) ``code-`` and the page's one time press token, so a double tap sells once."
+        ),
     )
     sold_at = models.DateTimeField(default=timezone.now, help_text="When the card was charged.")
     past_lives_percent = models.PositiveSmallIntegerField(
@@ -588,14 +612,27 @@ class Sale(models.Model):
 
     class Meta:
         ordering = ["-sold_at", "-pk"]
+        constraints = [
+            # A covered sale has no PaymentIntent, so the one sale per PaymentIntent rule holds only when one is set.
+            models.UniqueConstraint(
+                fields=["stripe_payment_intent_id"],
+                condition=~Q(stripe_payment_intent_id=""),
+                name="sale_payment_intent_once",
+            ),
+        ]
 
     def __str__(self) -> str:
         return f"{self.piece.title} sold for ${self.price}"
 
     @property
     def price_cents(self) -> int:
-        """What the Shopper was charged, in cents."""
+        """What the Shopper paid, in cents: card and gift code together."""
         return int(self.price * 100)
+
+    @property
+    def card_cents(self) -> int:
+        """What the Shopper's card paid, in cents: the price less a gift code's part (#1490 part 8)."""
+        return self.price_cents - self.credit_cents
 
     @property
     def price_display(self) -> str:
@@ -681,20 +718,27 @@ class Sale(models.Model):
         amount_cents: int,
         buyer_name: str = "",
         buyer_email: str = "",
+        code_cents: int = 0,
+        certificate_id: int | None = None,
     ) -> Sale:
         """Record the sale of one copy of the row locked ``piece``: the sale, the Past Lives percent and
         its artists' shares as they stand now, the Shopper Stripe named, and one fewer left (never
         below 0). The caller holds the lock and has the money.
 
+        ``amount_cents`` is what the card paid; ``code_cents`` of ``certificate_id``'s gift code paid the
+        rest (#1490 part 8), written as the code's SPENT line on the sale. The caller holds the
+        certificate's lock and has read that the code holds it.
+
         It writes the sale's one ``piece_sold`` activity row, which posts to the activity log (#1584).
         Once the sale commits, :func:`sell.notices.notify_sold` tells its artists and the Billing
         Administrators (part 5) and sends the Shopper a receipt; a rolled back sale tells nobody."""
-        from billing.models import BillingSettings
+        from billing.models import BillingSettings, Credit
         from core.models import SiteActivity
 
         sale = cls.objects.create(
             piece=piece,
-            price=Decimal(amount_cents) / 100,
+            price=Decimal(amount_cents + code_cents) / 100,
+            credit_cents=code_cents,
             stripe_payment_intent_id=payment_intent,
             stripe_session_id=session_id,
             past_lives_percent=BillingSettings.load().piece_pl_percent,
@@ -705,6 +749,14 @@ class Sale(models.Model):
             SaleArtist(sale=sale, member_id=row.member_id, share_percent=row.share_percent)
             for row in piece.artist_shares.all()
         )
+        if code_cents:
+            Credit.objects.create(
+                unit=Credit.Unit.DOLLARS,
+                amount=-code_cents,
+                certificate_id=certificate_id,
+                kind=Credit.Kind.SPENT,
+                sale=sale,
+            )
         piece.quantity = max(piece.quantity - 1, 0)
         piece.save(update_fields=["quantity", "updated_at"])
         SiteActivity.log(SiteActivity.Kind.PIECE_SOLD, target=sale)
