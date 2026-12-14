@@ -5,7 +5,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("core", "0166_orientation_no_show"),
+        ("core", "0167_feedbackrequest_assignee"),
     ]
 
     operations = [

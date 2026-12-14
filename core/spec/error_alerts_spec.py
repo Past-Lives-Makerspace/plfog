@@ -169,6 +169,26 @@ def describe_a_caught_logger_error():
 
         assert "Airtable pull failed: timeout" in _posted(webhook)[0]
 
+    def it_redacts_an_email_logged_as_an_argument(webhook: respx.Route):
+        LOG.error("Mailchimp signup opt-in failed for %s; account stands.", "first.last+tag@example.co.uk")
+
+        [message] = _posted(webhook)
+        assert "Mailchimp signup opt-in failed for [email]; account stands." in message
+        assert "example.co.uk" not in message
+        assert "first.last" not in message
+
+    def it_redacts_an_email_in_the_exception_text(webhook: respx.Route):
+        try:
+            raise ValueError(
+                "duplicate key value violates unique constraint DETAIL: Key (email)=(member@example.com) exists."
+            )
+        except ValueError:
+            LOG.exception("Signup failed")
+
+        [message] = _posted(webhook)
+        assert "Key (email)=([email]) exists." in message
+        assert "member@example.com" not in message
+
     def it_cuts_a_long_message_to_300_characters(webhook: respx.Route):
         LOG.error("x" * 400)
 

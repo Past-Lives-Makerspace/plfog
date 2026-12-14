@@ -12,7 +12,8 @@ What it does with a record, in order:
 1. Nothing when ``ERROR_ALERTS_WEBHOOK_URL`` is blank (local dev, tests), for
    ``django.security.DisallowedHost``, and for records from this module, the Discord helper and
    the HTTP client, so a failed post can never alert about itself.
-2. On the calling thread, builds the message: error type, the message cut to 300 characters,
+2. On the calling thread, builds the message: error type, the message cut to 300 characters
+   with email addresses replaced by ``[email]``,
    method and path, the user pk when the user was already loaded, the innermost frame in our own
    code, and the environment. Never a request body, POST data, cookies, headers or locals.
 3. Off the calling thread, asks :class:`core.models.ErrorAlertFingerprint` whether this kind of
@@ -29,6 +30,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import re
 import threading
 import traceback
 from collections import Counter
@@ -65,6 +67,9 @@ MAX_IN_FLIGHT = 8
 SKIPPED_LOGGERS = ("django.security.DisallowedHost",)
 #: Loggers that never alert because a failed post logs through them: alerting would loop.
 OWN_LOGGERS = ("core.error_alerts", "core.events.discord", "httpx", "httpcore")
+
+#: Anything shaped like an email address, scrubbed out of the message and exception text.
+_EMAIL_RE = re.compile(r"[\w.+%-]+@[\w-]+(?:\.[\w-]+)+")
 
 _current_request: ContextVar[HttpRequest | None] = ContextVar("error_alert_request", default=None)
 _lock = threading.Lock()
@@ -240,9 +245,9 @@ def build_alert(record: logging.LogRecord, request: HttpRequest | None) -> Alert
     request = getattr(record, "request", None) or request
     if request is not None:
         lines.append(escape_discord_markdown(_describe_request(request)))
-    lines.append(escape_discord_markdown(_cut(record.getMessage(), TEXT_LIMIT)))
+    lines.append(escape_discord_markdown(_cut(_scrub(record.getMessage()), TEXT_LIMIT)))
     if exc is not None:
-        lines.append(escape_discord_markdown(_cut(f"{error_type}: {exc}", TEXT_LIMIT)))
+        lines.append(escape_discord_markdown(_cut(_scrub(f"{error_type}: {exc}"), TEXT_LIMIT)))
     if frame is not None:
         lines.append(escape_discord_markdown(f"{frame.path}, line {frame.line}, in {frame.function}"))
 
@@ -302,6 +307,15 @@ def _describe_request(request: HttpRequest) -> str:
 def _is_skipped(name: str) -> bool:
     """Whether records from logger ``name`` never alert."""
     return any(name == prefix or name.startswith(f"{prefix}.") for prefix in (*SKIPPED_LOGGERS, *OWN_LOGGERS))
+
+
+def _scrub(text: str) -> str:
+    """``text`` with every email address replaced by ``[email]``.
+
+    A caught error often names the member it failed for (``logger.exception("... for %s", user.email)``),
+    and a PostgreSQL ``IntegrityError`` carries the duplicate key's value; neither belongs in Discord.
+    """
+    return _EMAIL_RE.sub("[email]", text)
 
 
 def _cut(text: str, limit: int) -> str:
