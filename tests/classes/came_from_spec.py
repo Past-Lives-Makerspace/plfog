@@ -147,6 +147,10 @@ def describe_came_from_by_way_of_pastlives_space():
             "Past Lives Makerspace Instagram ad (boosted post for wheel 101), then pastlives.space"
         )
 
+    def it_spells_out_a_way_in_that_is_not_the_website(db):
+        reg = _reg(came_from_site="google.com", came_via="partner · button")
+        assert marketing.came_from(reg) == "google.com (another website), then partner · button"
+
 
 def describe_came_from_tally():
     def it_counts_confirmed_sign_ups_from_the_same_piece_and_what_they_paid(db):
