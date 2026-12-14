@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 import pytest
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from django.core import mail
 from django.test import Client
 from django.urls import reverse
@@ -46,6 +47,9 @@ SIGNED = {"liability_signature": "Rosa Medina", "accepts_liability": "on"}
 def _setup() -> None:
     _MembershipPlanFactory()
     mail.outbox = []
+    # The outgoing email circuit breaker lives in the cache; a spec that failed a send on this
+    # worker must not leave it open for these.
+    cache.clear()
 
 
 def _teacher(slug: str = "ana", name: str = "Ana Ruiz") -> Member:
@@ -274,10 +278,18 @@ def describe_the_notices():
         assert gifted[0].subject == f"{ana.display_name} gifted you a class: Wheel Throwing Basics"
         assert "Hi there," in gifted[0].body
         assert "nothing to pay" in gifted[0].body
+        assert '"Wheel Throwing Basics", a class they teach.' in gifted[0].body
         assert "$" not in gifted[0].body
         seat = Registration.objects.get()
         assert reverse("classes:my_registration", kwargs={"token": seat.self_serve_token}) in gifted[0].body
         assert EventDelivery.objects.filter(event_key=CLASSES_GIFTED_SEAT, period=f"reg:{seat.pk}:gifted").exists()
+
+    def it_names_the_instructors_when_an_admin_gave_it():
+        from classes.emails import gifted_seat_context
+
+        offering = _live(_teacher())
+        seat = offering.gift_seat("rosa@example.com", giver=_admin())
+        assert gifted_seat_context(seat)["giver_teaches"] is False
 
     def it_tells_the_admins_who_gave_it():
         offering = _live(_teacher())

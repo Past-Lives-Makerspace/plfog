@@ -1336,6 +1336,8 @@ def gifted_seat_context(registration: "Registration") -> dict[str, object]:
         "registration": registration,
         "offering": offering,
         "giver": registration.gifted_by,
+        # An instructor gifting their own class is not named twice ("Ana gave you a seat ... with Ana").
+        "giver_teaches": registration.gifted_by is not None and offering.teaches(registration.gifted_by),
         "upcoming_sessions": list(offering.sessions.filter(starts_at__gte=timezone.now()).order_by("starts_at")),
         "photo_url": _absolute_photo_url(offering.card_photo_url),
         "finish_url": _absolute_url(

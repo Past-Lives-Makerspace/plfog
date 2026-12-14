@@ -3,6 +3,7 @@
 {% block extra_head %}
 <link rel="stylesheet" href="{% static 'css/instructor-codes.css' %}">
 {% endblock %}
+{% block portal_whats_new %}{% whats_new_button "classes.gift-a-class" %}{% endblock %}
 {% block tab_content %}
 {% include "classes/_components/personal_code_card.html" with code=personal_code %}
 <div style="display:flex; justify-content:flex-end; flex-wrap:wrap; gap:0.5rem; margin-bottom:1rem;">
