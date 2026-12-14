@@ -14,6 +14,7 @@ from factory.django import mute_signals
 from billing.models import TourCredit
 from billing.tour_credits import (
     TOURS_BEGAN,
+    due_credits,
     find_referrer,
     phone_digits,
     record_tour_credits,
@@ -431,3 +432,11 @@ def describe_tours_count_until():
         _join(member, django_capture_on_commit_callbacks)
 
         assert not TourCredit.objects.exists()
+
+    def it_credits_nobody_for_a_long_time_member_with_no_join_date():
+        member = _invited(status=Member.Status.ACTIVE, join_date=None)
+        Member.objects.filter(pk=member.pk).update(became_member_at=datetime(2024, 3, 1, tzinfo=UTC))
+        member.refresh_from_db()
+        _tour()
+
+        assert due_credits(member) == []

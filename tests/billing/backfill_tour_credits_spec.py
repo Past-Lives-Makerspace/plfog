@@ -99,33 +99,36 @@ def describe_backfill_tour_credits():
         assert "Recorded 0 credit(s)." in output
 
     def describe_a_member_with_no_join_date():
-        def _no_join_date() -> Member:
-            """Made long before tours began, so 0323 stamped them from when the row was made."""
-            return _joined(SINCE - timedelta(days=200), toured=SINCE + timedelta(days=10), join_date=None)
+        def _no_join_date(made: datetime) -> Member:
+            """A row with no Join Date made at ``made``, stamped from it as 0323 does, toured two days before."""
+            member = _joined(made, toured=made - timedelta(days=2), join_date=None)
+            Member.objects.filter(pk=member.pk).update(created_at=made)
+            return member
 
-        def it_finds_them_though_their_stamp_is_early():
-            member = _no_join_date()
+        def it_counts_a_row_made_since_tours_began():
+            member = _no_join_date(SINCE + timedelta(days=10))
 
             output = _run()
 
             assert TourCredit.objects.get().new_member == member
             assert f"no Join Date: member {member.pk}" in output
 
-        def it_names_them_on_a_dry_run_too():
-            member = _no_join_date()
+        @pytest.mark.parametrize("flags", [(), ("--dry-run",)])
+        def it_skips_and_names_a_row_on_file_before_tours_began(flags):
+            member = _no_join_date(SINCE - timedelta(days=600))
 
-            output = _run("--dry-run")
+            output = _run(*flags)
 
             assert not TourCredit.objects.exists()
-            assert f"no Join Date: member {member.pk}" in output
+            assert f"no Join Date, on file before tours began: skipped member {member.pk}" in output
 
         def it_skips_the_line_when_they_earn_nobody_anything():
             member = MemberFactory(join_date=None, _pre_signup_email="untoured@example.com")
 
-            assert f"member {member.pk}" not in _run()
+            assert f"no Join Date: member {member.pk}" not in _run()
 
         def it_still_credits_nobody_for_a_former_member():
-            member = _no_join_date()
+            member = _no_join_date(SINCE + timedelta(days=10))
             MemberFactory(status=Member.Status.FORMER, _pre_signup_email=member._pre_signup_email.upper())
 
             _run()

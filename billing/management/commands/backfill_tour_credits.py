@@ -32,6 +32,11 @@ class Command(BaseCommand):
         dry_run = options["dry_run"]
         recorded = 0
         for member in backfill_members():
+            if tours_count_until(member) is None:
+                self.stdout.write(
+                    f"  no Join Date, on file before tours began: skipped member {member.pk} ({member.staff_label})"
+                )
+                continue
             lines: list[Line]
             if dry_run:
                 lines = [
@@ -44,9 +49,9 @@ class Command(BaseCommand):
                     (credit.kind, credit.earner, credit.tour_id, credit.matched_by)
                     for credit in credit_member(member, origin=TourCredit.Origin.BACKFILL)
                 ]
-            if lines and tours_count_until(member) is None:
+            if lines and member.join_date is None:
                 self.stdout.write(
-                    f"  no Join Date: member {member.pk} ({member.staff_label}); any tour counted, check when they joined"
+                    f"  no Join Date: member {member.pk} ({member.staff_label}); counted from when the row was made"
                 )
             for kind, earner, tour_pk, matched_by in lines:
                 self.stdout.write(

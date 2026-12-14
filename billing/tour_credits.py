@@ -45,13 +45,17 @@ class DueCredit:
 def due_credits(member: Member) -> list[DueCredit]:
     """The credits ``member`` joining earns: the tour's guide, and the one active member the tour's referral names.
 
-    Nothing for someone whose email is on a Former row, who has no attended tour that started by the time
-    they joined (:func:`tours_count_until`), or for themself.
+    Nothing for someone whose email is on a Former row, whose joining is unknown (no Join Date and on file
+    before tours began), who has no attended tour that started by the time they joined
+    (:func:`tours_count_until`), or for themself.
     """
     emails = member_emails(member)
     if _former_row_shares_an_email(member, emails):
         return []
-    found = find_tour(member, emails, until=tours_count_until(member))
+    until = tours_count_until(member)
+    if until is None:
+        return []
+    found = find_tour(member, emails, until=until)
     if found is None:
         return []
     tour, matched_by = found
@@ -64,16 +68,15 @@ def due_credits(member: Member) -> list[DueCredit]:
     return due
 
 
-def find_tour(member: Member, emails: set[str], *, until: datetime | None) -> tuple[TourBooking, str] | None:
-    """``member``'s newest attended tour that started at or before ``until`` (any, when None), and how it was found.
+def find_tour(member: Member, emails: set[str], *, until: datetime) -> tuple[TourBooking, str] | None:
+    """``member``'s newest attended tour that started at or before ``until``, and how it was found.
 
     Their email or account first; failing that, the newest whose visitor has their full name (legal or
     preferred, first and last, never a first name alone) or their phone number. A tour after they joined
     (one a member booked for a friend under their own email) never counts.
     """
-    attended = TourBooking.objects.filter(status=TourBooking.Status.ATTENDED).select_related("guide")
-    if until is not None:
-        attended = attended.filter(starts_at__lte=until)
+    attended = TourBooking.objects.filter(status=TourBooking.Status.ATTENDED, starts_at__lte=until)
+    attended = attended.select_related("guide")
     attended = attended.order_by("-starts_at", "-pk")
     theirs = [Q(visitor_email__iexact=email) for email in emails]
     if member.user_id is not None:
@@ -136,8 +139,9 @@ def tours_count_until(member: Member) -> datetime | None:
     """The latest start a tour may have and still earn a credit for ``member`` joining; None when unknown.
 
     The later of when the row first became a member and the end of their Join Date, so a tour on the day
-    they joined counts. With no Join Date, a stamp from before :data:`TOURS_BEGAN` is only when the row was
-    made (0323 stamped those from ``created_at``), so when they joined is unknown and any tour counts.
+    they joined counts. With no Join Date, a stamp from before :data:`TOURS_BEGAN` is only when a row on
+    file before tours began was made (0323 stamped those from ``created_at``): when they joined is unknown,
+    and a long time member who booked a friend's tour must never pay its guide, so they earn nobody anything.
     """
     joined = member.became_member_at
     if member.join_date is not None:
