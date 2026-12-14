@@ -531,7 +531,7 @@ def describe_the_price_quote():
                 assert attrs["hx-trigger"] == "change", name
                 assert (
                     attrs["hx-include"]
-                    == "[name=email],[name=discount_code],[name=use_credit],[name=gift_code][form=reg-form]"
+                    == "[name=email],[name=discount_code],[name=use_credit],[name=gift_code][form=reg-form],[name=seats]"
                 ), name
                 assert attrs["hx-target"] == attrs["hx-select"] == "#reg-price-summary", name
                 assert attrs["hx-swap"] == "outerHTML", name

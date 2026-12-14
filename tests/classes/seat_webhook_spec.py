@@ -103,6 +103,16 @@ def describe_paying_an_order():
             for row in (jordan, sam):
                 assert row.self_serve_token not in message.body + _html(message)
 
+    def it_reads_the_receipts_seats_in_one_query(client: Any, django_assert_max_num_queries: Any):
+        seats_on()
+        offering, event = _place(client, "me", JORDAN, SAM)
+        handle_checkout_session_completed(event)
+        rows = list(Registration.objects.filter(stripe_session_id="cs_order").select_related("gift", "class_offering"))
+        from classes.emails import order_receipt_context
+
+        with django_assert_max_num_queries(4):
+            order_receipt_context(rows)
+
     def it_settles_nothing_twice_when_stripe_delivers_again(client: Any):
         seats_on()
         offering, event = _place(client, "me", JORDAN, SAM)

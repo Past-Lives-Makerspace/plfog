@@ -199,9 +199,11 @@ def apply_paid_order(session: dict[str, Any]) -> _Outcome:
 
     outcomes = [apply_paid_class_session(pk, seat_session) for pk, seat_session in _seat_sessions(session)]
     if "confirmed" in outcomes:
-        confirmed = Registration.objects.filter(
-            stripe_session_id=session["id"], status=Registration.Status.CONFIRMED
-        ).order_by("pk")
+        confirmed = (
+            Registration.objects.filter(stripe_session_id=session["id"], status=Registration.Status.CONFIRMED)
+            .select_related("gift", "class_offering")
+            .order_by("pk")
+        )
         send_order_receipt(list(confirmed), key=session["id"])
     for outcome in ("confirmed", "orphaned", "class_cancelled"):
         if outcome in outcomes:
