@@ -1,8 +1,0 @@
-bump = "minor"
-date = "2026-12-13"
-audience = "internal"
-title = "Tour and referral credits are recorded when someone joins"
-changes = [
-  "A new member's first Active save records a $50 tour credit for the guide of their attended tour and a $50 referral credit for the one active member their referral answer names, and tells each earner.",
-  "backfill_tour_credits records the credits for members who joined since tours began on November 17. It runs after part 2 ships, so the credits show on Payouts when earners are told.",
-]

@@ -1,9 +1,0 @@
-bump = "patch"
-date = "2026-12-13"
-title = "The back button in the Android app goes back a page"
-changes = [
-  "In the Android app, your phone's back button now takes you to the page you were just on instead of closing the app.",
-  "On the first page, back tucks the app away; open it again and you are right where you left off.",
-  "This arrives with the next Android app update from the Play Store.",
-]
-requests = [65]
