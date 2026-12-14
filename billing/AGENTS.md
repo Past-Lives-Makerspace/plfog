@@ -107,7 +107,7 @@ Webhooks only add or refresh a pending `StripeFeeRecord` (no Stripe call, so an 
 
 URLs: `billing/urls.py` (prefix `/billing/`). Key names: `billing_stripe_webhook`, `billing_eventbrite_webhook`, `billing_admin_dashboard` (Payments, Reports, Settings), `billing_payouts_start`.
 
-Scheduled jobs (`core/scheduled_jobs.py`): `bill_tabs`, `send_payouts`, `sync_stripe_fees` (`--backfill`), `send_orientation_bill_reminders`, `take_reconciliation_snapshot`, `sweep_stale_refunds`. By hand: `retake_reconciliation_snapshot --month YYYY-MM`, `backfill_tour_credits [--dry-run]` (members who joined since 2026-11-17; safe to rerun, tells each earner).
+Scheduled jobs (`core/scheduled_jobs.py`): `bill_tabs`, `send_payouts`, `sync_stripe_fees` (`--backfill`), `send_orientation_bill_reminders`, `take_reconciliation_snapshot`, `sweep_stale_refunds`. By hand: `retake_reconciliation_snapshot --month YYYY-MM`, `backfill_tour_credits [--dry-run]` (members whose Join Date is 2026-11-17 or later, or blank, printed as "no Join Date"; only tours started by the time they joined count; safe to rerun, tells each earner).
 
 ## Specs
 

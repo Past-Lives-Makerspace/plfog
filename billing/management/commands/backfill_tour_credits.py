@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 from django.core.management.base import BaseCommand
 
 from billing.models import TourCredit
-from billing.tour_credits import credit_member, due_credits, joined_since_tours_began
+from billing.tour_credits import backfill_members, credit_member, due_credits, tours_count_until
 
 if TYPE_CHECKING:
     from membership.models import Member
@@ -31,7 +31,7 @@ class Command(BaseCommand):
     def handle(self, *args: Any, **options: Any) -> None:
         dry_run = options["dry_run"]
         recorded = 0
-        for member in joined_since_tours_began():
+        for member in backfill_members():
             lines: list[Line]
             if dry_run:
                 lines = [
@@ -44,6 +44,10 @@ class Command(BaseCommand):
                     (credit.kind, credit.earner, credit.tour_id, credit.matched_by)
                     for credit in credit_member(member, origin=TourCredit.Origin.BACKFILL)
                 ]
+            if lines and tours_count_until(member) is None:
+                self.stdout.write(
+                    f"  no Join Date: member {member.pk} ({member.staff_label}); any tour counted, check when they joined"
+                )
             for kind, earner, tour_pk, matched_by in lines:
                 self.stdout.write(
                     f"  {kind} credit to member {earner.pk} ({earner.staff_label}) for member {member.pk} "

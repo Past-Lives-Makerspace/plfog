@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 
 import pytest
@@ -12,7 +12,13 @@ from django.utils import timezone
 from factory.django import mute_signals
 
 from billing.models import TourCredit
-from billing.tour_credits import find_referrer, phone_digits, record_tour_credits
+from billing.tour_credits import (
+    TOURS_BEGAN,
+    find_referrer,
+    phone_digits,
+    record_tour_credits,
+    tours_count_until,
+)
 from core.models import EventDelivery, Notification
 from membership.models import Member
 from tests.membership.factories import MemberEmailFactory, MemberFactory
@@ -45,8 +51,11 @@ def _invited(**member_kwargs: Any) -> Member:
 
 
 def _tour(**booking_kwargs: Any) -> TourBooking:
-    """An attended tour given by a guide with a login account."""
+    """An attended tour two days ago, given by a guide with a login account."""
+    started = timezone.now() - timedelta(days=2)
     defaults: dict[str, Any] = {
+        "starts_at": started,
+        "ends_at": started + timedelta(hours=1),
         "status": TourBooking.Status.ATTENDED,
         "guide": booking_kwargs.pop("guide", None) or _linked(f"guide{TourBooking.objects.count()}@example.com"),
         "visitor_name": "Somebody Else",
@@ -384,3 +393,41 @@ def describe_phone_digits():
 
     def it_drops_a_number_too_short_to_be_a_phone():
         assert phone_digits("555-0142") == ""
+
+
+def describe_tours_count_until():
+    def _at(day: date, hour: int = 0) -> datetime:
+        return timezone.make_aware(datetime.combine(day, time(hour)))
+
+    def it_is_the_end_of_the_join_day_when_that_is_later():
+        member = MemberFactory.build(join_date=date(2026, 12, 1), became_member_at=_at(date(2026, 12, 1)))
+
+        assert tours_count_until(member) == _at(date(2026, 12, 2))
+
+    def it_is_the_moment_they_became_a_member_when_that_is_later():
+        member = MemberFactory.build(join_date=date(2026, 12, 1), became_member_at=_at(date(2026, 12, 9), 15))
+
+        assert tours_count_until(member) == _at(date(2026, 12, 9), 15)
+
+    def it_is_the_end_of_the_join_day_for_a_row_not_yet_stamped():
+        member = MemberFactory.build(join_date=date(2026, 12, 1), became_member_at=None)
+
+        assert tours_count_until(member) == _at(date(2026, 12, 2))
+
+    def it_is_the_stamp_with_no_join_date_once_tours_began():
+        member = MemberFactory.build(join_date=None, became_member_at=_at(TOURS_BEGAN, 9))
+
+        assert tours_count_until(member) == _at(TOURS_BEGAN, 9)
+
+    @pytest.mark.parametrize("stamp", [None, datetime(2025, 6, 1, tzinfo=UTC)])
+    def it_is_unknown_with_no_join_date_and_an_early_or_no_stamp(stamp):
+        member = MemberFactory.build(join_date=None, became_member_at=stamp)
+
+        assert tours_count_until(member) is None
+
+    def it_never_counts_a_tour_that_started_after_they_joined(django_capture_on_commit_callbacks):
+        member = _invited()
+        _tour(starts_at=timezone.now() + timedelta(hours=1), ends_at=timezone.now() + timedelta(hours=2))
+        _join(member, django_capture_on_commit_callbacks)
+
+        assert not TourCredit.objects.exists()

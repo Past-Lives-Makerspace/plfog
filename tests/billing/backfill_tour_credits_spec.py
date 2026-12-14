@@ -23,11 +23,19 @@ pytestmark = pytest.mark.django_db
 SINCE = timezone.make_aware(datetime.combine(TOURS_BEGAN, time.min))
 
 
-def _joined(at: datetime, **member_kwargs: Any) -> Member:
-    """A member who joined at ``at``, with an attended tour under their email; the live path never ran."""
+def _joined(at: datetime, *, toured: datetime | None = None, **member_kwargs: Any) -> Member:
+    """A member stamped as 0323 stamps a Join Date of ``at``, toured under their email (a day before ``at``
+    unless ``toured`` says when); the live path never ran."""
+    member_kwargs.setdefault("join_date", timezone.localdate(at))
     member = MemberFactory(_pre_signup_email=f"joined{Member.objects.count()}@example.com", **member_kwargs)
     Member.objects.filter(pk=member.pk).update(became_member_at=at)
-    TourBookingFactory(status=TourBooking.Status.ATTENDED, visitor_email=member._pre_signup_email)
+    started = toured or at - timedelta(days=1)
+    TourBookingFactory(
+        status=TourBooking.Status.ATTENDED,
+        visitor_email=member._pre_signup_email,
+        starts_at=started,
+        ends_at=started + timedelta(hours=1),
+    )
     return member
 
 
@@ -74,6 +82,55 @@ def describe_backfill_tour_credits():
         assert not EventDelivery.objects.exists()
         assert "Would record 1 credit(s)." in output
         assert f"for member {joined.pk}" in output
+
+    def it_counts_a_tour_later_on_the_day_they_joined():
+        _joined(SINCE + timedelta(days=14), toured=SINCE + timedelta(days=14, hours=20))
+
+        _run()
+
+        assert TourCredit.objects.count() == 1
+
+    def it_never_counts_a_tour_after_they_joined():
+        _joined(SINCE + timedelta(days=14), toured=SINCE + timedelta(days=18))
+
+        output = _run()
+
+        assert not TourCredit.objects.exists()
+        assert "Recorded 0 credit(s)." in output
+
+    def describe_a_member_with_no_join_date():
+        def _no_join_date() -> Member:
+            """Made long before tours began, so 0323 stamped them from when the row was made."""
+            return _joined(SINCE - timedelta(days=200), toured=SINCE + timedelta(days=10), join_date=None)
+
+        def it_finds_them_though_their_stamp_is_early():
+            member = _no_join_date()
+
+            output = _run()
+
+            assert TourCredit.objects.get().new_member == member
+            assert f"no Join Date: member {member.pk}" in output
+
+        def it_names_them_on_a_dry_run_too():
+            member = _no_join_date()
+
+            output = _run("--dry-run")
+
+            assert not TourCredit.objects.exists()
+            assert f"no Join Date: member {member.pk}" in output
+
+        def it_skips_the_line_when_they_earn_nobody_anything():
+            member = MemberFactory(join_date=None, _pre_signup_email="untoured@example.com")
+
+            assert f"member {member.pk}" not in _run()
+
+        def it_still_credits_nobody_for_a_former_member():
+            member = _no_join_date()
+            MemberFactory(status=Member.Status.FORMER, _pre_signup_email=member._pre_signup_email.upper())
+
+            _run()
+
+            assert not TourCredit.objects.exists()
 
     def it_leaves_recorded_credits_out_of_a_dry_run():
         _joined(SINCE)

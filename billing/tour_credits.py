@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from typing import TYPE_CHECKING
 
 from django.db.models import Q
@@ -45,12 +45,13 @@ class DueCredit:
 def due_credits(member: Member) -> list[DueCredit]:
     """The credits ``member`` joining earns: the tour's guide, and the one active member the tour's referral names.
 
-    Nothing for someone whose email is on a Former row, who has no attended tour, or for themself.
+    Nothing for someone whose email is on a Former row, who has no attended tour that started by the time
+    they joined (:func:`tours_count_until`), or for themself.
     """
     emails = member_emails(member)
     if _former_row_shares_an_email(member, emails):
         return []
-    found = find_tour(member, emails)
+    found = find_tour(member, emails, until=tours_count_until(member))
     if found is None:
         return []
     tour, matched_by = found
@@ -63,13 +64,16 @@ def due_credits(member: Member) -> list[DueCredit]:
     return due
 
 
-def find_tour(member: Member, emails: set[str]) -> tuple[TourBooking, str] | None:
-    """``member``'s newest attended tour and how it was found, or None.
+def find_tour(member: Member, emails: set[str], *, until: datetime | None) -> tuple[TourBooking, str] | None:
+    """``member``'s newest attended tour that started at or before ``until`` (any, when None), and how it was found.
 
     Their email or account first; failing that, the newest whose visitor has their full name (legal or
-    preferred, first and last, never a first name alone) or their phone number.
+    preferred, first and last, never a first name alone) or their phone number. A tour after they joined
+    (one a member booked for a friend under their own email) never counts.
     """
     attended = TourBooking.objects.filter(status=TourBooking.Status.ATTENDED).select_related("guide")
+    if until is not None:
+        attended = attended.filter(starts_at__lte=until)
     attended = attended.order_by("-starts_at", "-pk")
     theirs = [Q(visitor_email__iexact=email) for email in emails]
     if member.user_id is not None:
@@ -128,12 +132,37 @@ def credit_member(member: Member, *, origin: str) -> list[TourCredit]:
     return created
 
 
-def joined_since_tours_began() -> QuerySet[Member]:
-    """Everyone who became a member on or after :data:`TOURS_BEGAN`, whatever their status now: the backfill's rows."""
-    since = timezone.make_aware(datetime.combine(TOURS_BEGAN, time.min))
-    return Member.objects.filter(status__in=Member.MEMBER_STATUSES, became_member_at__gte=since).order_by(
-        "became_member_at", "pk"
+def tours_count_until(member: Member) -> datetime | None:
+    """The latest start a tour may have and still earn a credit for ``member`` joining; None when unknown.
+
+    The later of when the row first became a member and the end of their Join Date, so a tour on the day
+    they joined counts. With no Join Date, a stamp from before :data:`TOURS_BEGAN` is only when the row was
+    made (0323 stamped those from ``created_at``), so when they joined is unknown and any tour counts.
+    """
+    joined = member.became_member_at
+    if member.join_date is not None:
+        end_of_join_day = _local_midnight(member.join_date + timedelta(days=1))
+        return end_of_join_day if joined is None else max(joined, end_of_join_day)
+    if joined is not None and joined >= _local_midnight(TOURS_BEGAN):
+        return joined
+    return None
+
+
+def backfill_members() -> QuerySet[Member]:
+    """The backfill's rows, whatever their status now: a Join Date on or after :data:`TOURS_BEGAN`, or none at all.
+
+    Read off the Join Date, not ``became_member_at``: a row the pull makes as Former today is stamped today,
+    and a row with no Join Date was stamped from when it was made, which says nothing about when they joined.
+    """
+    return (
+        Member.objects.filter(status__in=Member.MEMBER_STATUSES)
+        .filter(Q(join_date__gte=TOURS_BEGAN) | Q(join_date__isnull=True))
+        .order_by("join_date", "pk")
     )
+
+
+def _local_midnight(day: date) -> datetime:
+    return timezone.make_aware(datetime.combine(day, time.min))
 
 
 @task
