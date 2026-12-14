@@ -1,8 +1,0 @@
-bump = "patch"
-date = "2026-12-13"
-title = "Pasted text is readable in dark mode"
-changes = [
-  "Text pasted from Google Docs or another app into a class description, or any other text box with formatting buttons, now shows in the page's own text color instead of black on the dark background.",
-  "A class draft kept in your browser from before this fix also comes back readable.",
-]
-requests = [71]
