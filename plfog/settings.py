@@ -51,6 +51,11 @@ if SENTRY_DSN:
 # is a secret, so it lives only in the Render dashboard.
 HEALTHCHECKS_PING_URL = os.environ.get("HEALTHCHECKS_PING_URL", "").strip()
 
+# The leadership errors channel's Discord webhook (core/error_alerts.py, #1693): every ERROR log
+# record on the web service and both crons posts there, grouped and at most once per 6 hours per
+# kind of error. A secret, so it lives only in the Render dashboard; blank (local dev, tests) posts nothing.
+ERROR_ALERTS_WEBHOOK_URL = os.environ.get("ERROR_ALERTS_WEBHOOK_URL", "").strip()
+
 SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", "django-insecure-dev-key-change-in-production")
 DEBUG = os.environ.get("DJANGO_DEBUG", "True").lower() == "true"
 ALLOWED_HOSTS = os.environ.get("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1").split(",")
@@ -334,6 +339,8 @@ REST_FRAMEWORK = {
 MIDDLEWARE = [
     # First: every other middleware, the view and the template read SiteConfiguration once per request (#1436).
     "core.middleware.SiteConfigurationScopeMiddleware",
+    # Remembers the request, so an error alert from a caught logger.error names its method and path (#1693).
+    "core.error_alerts.ErrorAlertRequestMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
@@ -755,24 +762,29 @@ LOGGING = {
         "console": {
             "class": "logging.StreamHandler",
         },
+        # Posts ERROR records to the leadership errors channel (#1693); off while the URL is blank.
+        "error_alerts": {
+            "class": "core.error_alerts.ErrorAlertHandler",
+            "level": "ERROR",
+        },
     },
     "root": {
-        "handlers": ["console"],
+        "handlers": ["console", "error_alerts"],
         "level": "WARNING",
     },
     "loggers": {
         "django": {
-            "handlers": ["console"],
+            "handlers": ["console", "error_alerts"],
             "level": "INFO" if DEBUG else "WARNING",
             "propagate": False,
         },
         "django.request": {
-            "handlers": ["console"],
+            "handlers": ["console", "error_alerts"],
             "level": "ERROR",
             "propagate": False,
         },
         "airtable_sync": {
-            "handlers": ["console"],
+            "handlers": ["console", "error_alerts"],
             "level": "INFO" if DEBUG else "WARNING",
             "propagate": False,
         },
