@@ -418,6 +418,8 @@ def describe_snapshots():
                 "retrying_cents",
                 "paid_by_hand_cents",
                 "next_due_at",
+                # The tour and referral credits a row holds (#1311), so a snapshot keeps them out of Disbursed.
+                "tour_credit_cents",
             }
             for row in rows
         )

@@ -1,0 +1,40 @@
+{% load classes_tags %}{# #1311: the Tour and Referral Credits card. It only displays: each credit is held in its member's row below. Needs reconciliation, reconciliation_scoped and reconciliation_window_vals; a snapshot (reconciliation.is_snapshot) shows it read only. #}
+<div class="pl-card" style="margin-bottom:1.25rem" data-tour-credits data-guidance-target="reconciliation.tour-credits">
+  <div class="pl-section-label">Tour and Referral Credits</div>
+  <div class="pl-table-scroll">
+    <table class="pl-table">
+      <thead>
+        <tr>
+          <th>Member</th>
+          <th class="text-right">Credits</th>
+          <th class="text-right">Owed</th>
+          <th class="text-right">Paid</th>
+          {% if not reconciliation_scoped and not reconciliation.is_snapshot %}<th><span class="sr-only">Actions</span></th>{% endif %}
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in reconciliation.tour_credit_rows %}
+        <tr style="cursor:default" data-tour-credit-row="{{ row.member_pk }}">
+          <td>{% for kind, pk in row.owed_keys %}<span id="tour-credit-{{ pk }}"></span>{% endfor %}{{ row.label }}</td>
+          <td class="text-right">{{ row.count }}</td>
+          <td class="text-right" data-tour-credit-owed>{% if row.owed_cents %}<span class="pl-status-badge pl-status-badge--warn">{{ row.owed_cents|cents_as_dollars }}</span>{% else %}{{ row.owed_cents|cents_as_dollars }}{% endif %}</td>
+          <td class="text-right" data-tour-credit-paid>{{ row.paid_cents|cents_as_dollars }}</td>
+          {% if not reconciliation_scoped and not reconciliation.is_snapshot %}
+          <td class="text-right">
+            {% if row.owed_cents %}
+            {% with pk_str=row.member_pk|stringformat:"s" %}{% with mark_id="mark-credits-paid-"|add:pk_str %}
+            {% include "components/row_actions.html" with menu_include="billing/partials/_reconciliation_tour_credit_menu.html" menu_label="Actions for "|add:row.label %}
+            {% url 'billing_reconciliation_mark_row_paid' "tour_credit" row.member_pk as mark_url %}
+            {# JS mode, as Mark all paid: a teleported hx-post form is not wired by htmx after the table refresh swaps it in. #}
+            {% with mark_js="htmx.ajax('POST', '"|add:mark_url|add:"', {swap: 'none', values: Object.assign("|add:reconciliation_window_vals|add:", {lines: '"|add:row.owed_keys_param|add:"'})})" %}
+            {% include "components/confirm_modal.html" with confirm_id=mark_id confirm_title="Mark credits paid by hand?" confirm_body_include="billing/partials/_reconciliation_tour_credit_confirm.html" confirm_js=mark_js confirm_button_text="Mark paid" confirm_button_style="primary" %}
+            {% endwith %}{% endwith %}{% endwith %}
+            {% endif %}
+          </td>
+          {% endif %}
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>

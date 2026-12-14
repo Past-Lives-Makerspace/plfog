@@ -9,7 +9,7 @@ dedicated ``core.email.send`` paired with an un-suppressed ``notifications.dispa
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from django.conf import settings
 from django.urls import reverse
@@ -144,6 +144,8 @@ def _payout_item(payout: Payout) -> str:
         return f"Cubby {cubby.label} rent, {cubby.unit.guild.name}"
     if payout.sale is not None:
         return f"{payout.sale.piece.title} sale"
+    if payout.tour_credit is not None:
+        return payout.tour_credit.line_text
     return f"{payout.source.orientation_type.owner_name} orientation"
 
 
@@ -193,6 +195,40 @@ def notify_admins_payout_failed(payout: Payout, *, owed: bool = False) -> None:
         },
         url=f"{reverse('billing_admin_dashboard')}?tab=reconciliation",
         period=f"payout:{payout.pk}:{'owed' if owed else 'failed'}",
+    )
+
+
+def tour_credit_owed_url(credit_pk: int) -> str:
+    """The Reconciliation tab, at the Tour and Referral Credits card, for one credit (#1311).
+
+    The fragment names the credit so each digest line has its own link: the still-open check
+    keeps or drops lines by link.
+    """
+    return f"{reverse('billing_admin_dashboard')}?tab=reconciliation#tour-credit-{credit_pk}"
+
+
+def notify_admins_tour_credit_owed(payout: Payout) -> None:
+    """Put a tour or referral credit owed by hand in the Billing Administrators' 8 AM digest (#1311).
+
+    Once per credit (``period``); the line goes out every morning until the credit is marked paid
+    (``core.events.resolvers``).
+    """
+    from core.events.emit import emit
+
+    credit = cast("TourCredit", payout.tour_credit)  # both callers check ``tour_credit_id``
+    url = tour_credit_owed_url(credit.pk)
+    emit(
+        "billing.tour_credit_owed_admin",
+        actor=None,
+        target=payout,
+        context={
+            "earner_name": payout.payee.staff_label,
+            "line_text": credit.line_text,
+            "amount": f"${payout.amount_cents / 100:.2f}",
+            "admin_url": _member_url(url),
+        },
+        url=url,
+        period=f"tour_credit_owed:{credit.pk}",
     )
 
 

@@ -22,6 +22,8 @@
     <div class="pl-stat"><div class="pl-stat__value">{{ reconciliation.voting_total_cents|cents_as_dollars }}</div><div class="pl-stat__label">Voting Allocated</div></div>
   </div>
 
+  {% if reconciliation.tour_credit_rows %}{% include "billing/partials/_reconciliation_tour_credits.html" %}{% endif %}
+
   {% for kind, heading, rows in reconciliation.ordered_groups %}
   <div class="pl-card">
     <div class="pl-section-label">{{ heading }}</div>

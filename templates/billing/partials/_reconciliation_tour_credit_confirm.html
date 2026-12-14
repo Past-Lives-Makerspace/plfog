@@ -1,0 +1,2 @@
+{% load classes_tags %}{# #1311: the Mark paid confirm body for a Tour and Referral Credits row; needs row and reconciliation. #}
+<p style="margin:0 0 1.5rem;" data-tour-credit-confirm>Mark <strong>{{ row.label }}</strong>'s <strong>{{ row.owed_cents|cents_as_dollars }}</strong> of owed credits for {{ reconciliation.window.start|date:"M j" }} to {{ reconciliation.window.end|date:"M j, Y" }} paid by hand? They leave Owed now and count in Paid by hand. Nobody is told, and nothing is sent.</p>

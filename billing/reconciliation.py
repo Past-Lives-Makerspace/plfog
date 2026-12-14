@@ -70,6 +70,9 @@ class RecipientKind(str, Enum):
     MANAGER = "manager"  # an equipment item's picked manager, paid from its reservations (#749)
     CUBBY_PAYEE = "cubby_payee"  # a guild's cubby payee, paid the guild's share of its cubby rent (#979)
     ARTIST = "artist"  # an artist of a sold piece, paid their share of its net (#1484)
+    # A member owed a $50 tour or referral credit (#1311) who has no other producer row in the window. A member who
+    # has one carries the credit there instead (``_fold_tour_credits``); either way the money is held once.
+    TOUR_CREDIT = "tour_credit"
     PL = "pl"
 
     @property
@@ -86,6 +89,7 @@ GROUP_ORDER: tuple[RecipientKind, ...] = (
     RecipientKind.MANAGER,
     RecipientKind.CUBBY_PAYEE,
     RecipientKind.ARTIST,
+    RecipientKind.TOUR_CREDIT,
     RecipientKind.PL,
 )
 
@@ -96,12 +100,17 @@ GROUP_LABELS: dict[RecipientKind, str] = {
     RecipientKind.MANAGER: "Equipment Managers",
     RecipientKind.CUBBY_PAYEE: "Cubby Payees",
     RecipientKind.ARTIST: "Artists",
+    RecipientKind.TOUR_CREDIT: "Tour and Referral Credits",
     RecipientKind.PL: "Past Lives",
 }
 
 # The producer recipient kinds' values: each but "artist" has a percent key of the same name in its split; a piece
 # sale's artists split what Past Lives leaves of its net by the shares frozen on the sale (#1484).
-_PRODUCER_KINDS = frozenset({"instructor", "orientator", "manager", "cubby_payee", "artist"})
+_PRODUCER_KINDS = frozenset({"instructor", "orientator", "manager", "cubby_payee", "artist", "tour_credit"})
+
+# Where a member's tour or referral credit (#1311) is held: their first producer row in this order, else their own
+# Tour and Referral Credits row (Felix, 2026-12-14).
+_TOUR_CREDIT_HOMES = ("instructor", "orientator", "manager", "cubby_payee", "artist")
 
 # A recipient key: (kind_value, recipient_id) — recipient_id is None only for PL.
 RecipientKey = tuple[str, "int | None"]
@@ -161,7 +170,7 @@ class PayoutPart:
 class TransactionLine:
     """One contributing payment, with its per-recipient split resolved."""
 
-    source_kind: str  # "tab" | "class" | "orientation" | "reservation" | "cubby" | "piece"
+    source_kind: str  # "tab" | "class" | "orientation" | "reservation" | "cubby" | "piece" | "tour_credit"
     source_pk: int
     date: Any  # datetime
     payer_name: str
@@ -197,6 +206,11 @@ class TransactionLine:
     credit_cents: int = 0
     # The part staff marked paid by hand (cash, a cheque): money Stripe never saw, so no fee on it.
     hand_cents: int = 0
+
+    @property
+    def source_label(self) -> str:
+        """The line's Source in words: "Class", "Piece", "Tour credit" (#1311)."""
+        return self.source_kind.replace("_", " ").capitalize()
 
     @property
     def stripe_payment_intent_ids(self) -> list[str]:
@@ -266,6 +280,12 @@ class RecipientAllocation:
     # Live producer rows: the lines counted in owed_now_cents, which Mark all paid posts back (#1249).
     owed_keys: list[AdjustmentKey] = field(default_factory=list)
     payout_badge: PayoutBadge | None = None  # live producer rows: the payee's automatic payouts state (#905)
+    # Live producer rows (#1311): what each tour or referral credit this row holds is for, so it reads as a credit and
+    # not class money: "Tour credit: toured Olivia V., joined Nov 30".
+    tour_credit_texts: list[str] = field(default_factory=list)
+    # The part of ``total_cents`` that is tour and referral credits (#1311), no payment's money: kept out of Disbursed
+    # To Producers, and frozen in a snapshot so its totals still balance.
+    tour_credit_cents: int = 0
 
     @property
     def owed_keys_param(self) -> str:
@@ -276,6 +296,48 @@ class RecipientAllocation:
     def combined_cents(self) -> int:
         """Direct splits plus voting allocation (the guild "Total" column)."""
         return self.total_cents + self.voting_cents
+
+
+@dataclass
+class TourCreditRow:
+    """One member's row on the Tour and Referral Credits card (#1311)."""
+
+    member_pk: int
+    label: str
+    count: int = 0
+    owed_cents: int = 0
+    paid_cents: int = 0
+    owed_keys: list[AdjustmentKey] = field(default_factory=list)
+
+    @property
+    def owed_keys_param(self) -> str:
+        """``owed_keys`` as Mark paid posts them: "tour_credit:3,tour_credit:5" (``parse_line_keys``)."""
+        return ",".join(f"{kind}:{pk}" for kind, pk in self.owed_keys)
+
+
+def tour_credit_rows(lines: Iterable[TransactionLine], window: PanelWindow) -> list[TourCreditRow]:
+    """A row per member owed a tour or referral credit in ``lines`` (#1311), members with something owed first.
+
+    Owed is what counts in ``window``'s Owed now; Paid is what Stripe sent or the treasurer marked paid by hand.
+    Each line has one share, whichever row holds it.
+    """
+    from billing.payouts import LineState
+
+    rows: dict[int, TourCreditRow] = {}
+    for line in lines:
+        if line.source_kind != "tour_credit" or line.omitted:
+            continue
+        key, cents = next(iter(line.shares.items()))
+        member_pk = cast(int, key[1])
+        row = rows.setdefault(member_pk, TourCreditRow(member_pk, line.labels[key]))
+        row.count += 1
+        state = line.payouts[key]  # every credit is an earning, so every credit line has a state
+        if state.owed_in(window.start_dt, window.end_dt):
+            row.owed_cents += cents
+            row.owed_keys.append((line.source_kind, line.source_pk))
+        elif state.state in (LineState.SENT, LineState.TAKEN_BACK) or state.paid_in(window.start_dt, window.end_dt):
+            row.paid_cents += cents
+    return sorted(rows.values(), key=lambda row: (row.owed_cents == 0, row.label))
 
 
 @dataclass(frozen=True)
@@ -304,6 +366,8 @@ class ReconciliationResult:
     # Gift certificates sold, spent and outstanding in these dates (#1490 part 5); None until the first
     # certificate is issued, for scoped Reports, and in a snapshot taken before part 5.
     gift_credit: GiftCreditSummary | None = None
+    # A snapshot's Tour and Referral Credits card as it was frozen (#1311); None on a live result, which reads its lines.
+    frozen_tour_credit_rows: list[TourCreditRow] | None = None
 
     @property
     def credit_lines(self) -> list[TransactionLine]:
@@ -322,10 +386,30 @@ class ReconciliationResult:
 
     @property
     def producers_total_cents(self) -> int:
-        """Everything disbursed to guilds and producers (instructors, orientors, managers), not Past Lives."""
-        return sum(
+        """Everything disbursed to guilds and producers (instructors, orientors, managers) from payments, not Past
+        Lives. Tour and referral credits (#1311) come from no payment, so they are left out wherever a row holds them:
+        the guild, producer and Past Lives rows still sum to Collected."""
+        rows = sum(
             alloc.total_cents for kind in GROUP_ORDER if kind is not RecipientKind.PL for alloc in self.groups[kind]
         )
+        return rows - self.tour_credit_total_cents
+
+    @property
+    def tour_credit_total_cents(self) -> int:
+        """The tour and referral credits (#1311) recorded in these dates, in whichever rows hold them. Read from the rows,
+        so a snapshot, which keeps no lines, reads it too."""
+        return sum(alloc.tour_credit_cents for kind in GROUP_ORDER for alloc in self.groups[kind])
+
+    @property
+    def tour_credit_rows(self) -> list[TourCreditRow]:
+        """The Tour and Referral Credits card (#1311): a row per member, owed first.
+
+        Read from the credit lines in these dates and the ones paid earlier that fell due in them, so
+        it shows what the rows hold and holds nothing itself. A snapshot keeps no lines, so it reads the rows it froze.
+        """
+        if self.frozen_tour_credit_rows is not None:
+            return self.frozen_tour_credit_rows
+        return tour_credit_rows([*self.lines, *self.due_earlier_lines], self.window)
 
     @property
     def viewer_share_total_cents(self) -> int:
@@ -361,8 +445,13 @@ class ReconciliationResult:
         return any(self.groups[kind] for kind in GROUP_ORDER) or self.pre_cms_count > 0
 
     def ordered_groups(self) -> list[tuple[RecipientKind, str, list[RecipientAllocation]]]:
-        """(kind, heading, rows) in display order — for the template to iterate."""
-        return [(kind, GROUP_LABELS[kind], self.groups[kind]) for kind in GROUP_ORDER]
+        """(kind, heading, rows) in display order — for the template to iterate. The Tour and Referral Credits rows are
+        the card's (#1311), so they are not a group here."""
+        return [
+            (kind, GROUP_LABELS[kind], self.groups[kind])
+            for kind in GROUP_ORDER
+            if kind is not RecipientKind.TOUR_CREDIT
+        ]
 
     def to_snapshot_dict(self) -> dict[str, Any]:
         """Serialize to the frozen ``results`` JSON stored on a ReconciliationSnapshot."""
@@ -381,6 +470,16 @@ class ReconciliationResult:
             "cubby_percents": {k: str(v) for k, v in self.cubby_percents.items()},
             SPLIT_BY_DUE_KEY: True,
             "gift_credit": None if self.gift_credit is None else self.gift_credit.to_dict(),
+            "tour_credit_rows": [
+                {
+                    "member_pk": row.member_pk,
+                    "label": row.label,
+                    "count": row.count,
+                    "owed_cents": row.owed_cents,
+                    "paid_cents": row.paid_cents,
+                }
+                for row in self.tour_credit_rows
+            ],
             "groups": [
                 {
                     "kind": kind.value,
@@ -397,6 +496,7 @@ class ReconciliationResult:
                             "retrying_cents": alloc.retrying_cents,
                             "paid_by_hand_cents": alloc.paid_by_hand_cents,
                             "next_due_at": None if alloc.next_due_at is None else alloc.next_due_at.isoformat(),
+                            "tour_credit_cents": alloc.tour_credit_cents,
                         }
                         for alloc in self.groups[kind]
                     ],
@@ -912,6 +1012,96 @@ def _dollars(cents: int) -> str:
     return f"${cents / 100:.2f}"
 
 
+def tour_credits() -> Any:
+    """Tour and referral credits (#1311) with what their lines read."""
+    from billing.models import TourCredit
+
+    return TourCredit.objects.select_related("earner", "new_member")
+
+
+def _tour_credit_lines(window: PanelWindow) -> list[TransactionLine]:
+    """Tour and referral credits (#1311) recorded in the window, one line each."""
+    credits = tour_credits().filter(created_at__gte=window.start_dt, created_at__lt=window.end_dt)
+    return [_tour_credit_line(credit) for credit in credits]
+
+
+def _tour_credit_line(credit: Any) -> TransactionLine:
+    """One credit's line: no payment, so nothing collected, and its earner's fixed $50 (#1311).
+
+    The share is keyed to the earner's own Tour and Referral Credits row here; ``_fold_tour_credits`` moves it to
+    their first producer row when they have one. It counts in no revenue, guild or Past Lives figure, and is never
+    adjusted or omitted.
+    """
+    from billing.payouts import PL_PAYER
+
+    key: RecipientKey = (RecipientKind.TOUR_CREDIT.value, credit.earner_id)
+    earner = credit.earner.finance_name
+    return TransactionLine(
+        source_kind="tour_credit",
+        source_pk=credit.pk,
+        date=credit.created_at,
+        payer_name=PL_PAYER,
+        item=credit.line_text,
+        gross_cents=0,
+        refunded_cents=0,
+        net_cents=0,
+        shares={key: credit.amount_cents},
+        labels={key: earner},
+        note=f"Owed to {earner} {_dollars(credit.amount_cents)}, no payment behind it",
+        stripe_fee_cents=0,
+        stripe_net_cents=0,
+    )
+
+
+def _fold_tour_credits(lines: list[TransactionLine], due_earlier: list[TransactionLine]) -> list[TransactionLine]:
+    """``lines`` with each tour credit's share moved to its earner's first producer row in these dates (#1311).
+
+    The row is the first of ``_TOUR_CREDIT_HOMES`` the earner has a share in among the other lines shown; a member with
+    none keeps their own Tour and Referral Credits row. So a member who teaches sees one total, and Owed now, Mark
+    all paid and the CSV hold each credit once. Call it on the lines in these dates and on the ones paid earlier that
+    fell due in them alike, with both lists.
+    """
+    present = {
+        key
+        for line in [*lines, *due_earlier]
+        if line.source_kind != "tour_credit" and not line.omitted
+        for key, cents in line.shares.items()
+        if key[0] in _TOUR_CREDIT_HOMES and cents
+    }
+    return [_fold_tour_credit(line, present) if line.source_kind == "tour_credit" else line for line in lines]
+
+
+def _fold_tour_credit(line: TransactionLine, present: set[RecipientKey]) -> TransactionLine:
+    """One credit line with its share under ``present``'s first row for its earner, if any."""
+    old, cents = next(iter(line.shares.items()))
+    home = next(((kind, old[1]) for kind in _TOUR_CREDIT_HOMES if (kind, old[1]) in present), None)
+    if home is None:
+        return line
+    payouts = {home: line.payouts[old]} if old in line.payouts else {}
+    return replace(line, shares={home: cents}, labels={home: line.labels[old]}, payouts=payouts)
+
+
+def note_tour_credits(
+    groups: dict[RecipientKind, list[RecipientAllocation]],
+    lines: list[TransactionLine],
+    due_earlier: list[TransactionLine],
+) -> None:
+    """Give each row the tour and referral credits it holds (#1311): their cents in its Amount, from the lines in these
+    dates as the totals count them, and on a producer row what each credit is for, in date order."""
+    rows = {(alloc.kind.value, alloc.recipient_id): alloc for allocs in groups.values() for alloc in allocs}
+    for line in lines:
+        alloc = rows.get(next(iter(line.shares))) if line.source_kind == "tour_credit" and not line.omitted else None
+        if alloc is not None:
+            alloc.tour_credit_cents += sum(line.shares.values())
+    credits = sorted(
+        (line for line in [*lines, *due_earlier] if line.source_kind == "tour_credit"), key=attrgetter("date")
+    )
+    for line in credits:
+        alloc = rows.get(next(iter(line.shares)))
+        if alloc is not None and alloc.kind is not RecipientKind.TOUR_CREDIT:
+            alloc.tour_credit_texts.append(line.item)
+
+
 class ShareSource:
     """Producer shares for single payments: the one share calculation the payouts code uses (#662).
 
@@ -1150,6 +1340,7 @@ def build_reconciliation(
     lines.extend(_reservation_lines(window, reservation_percents, adjustments))
     lines.extend(_cubby_lines(window, cubby_percents, adjustments))
     lines.extend(_piece_lines(window))
+    lines.extend(_tour_credit_lines(window))
     lines.sort(key=lambda line: line.date, reverse=True)
     lines = attach_stripe_fees(lines)
 
@@ -1173,6 +1364,7 @@ def build_reconciliation(
     attached, accounts = _attach_payouts(lines + earlier, now)
     lines = [_in_window(line, window) for line in attached[: len(lines)]]
     due_earlier = [line for line in attached[len(lines) :] if _owed_for(line, window) or _paid_for(line, window)]
+    lines, due_earlier = _fold_tour_credits(lines, due_earlier), _fold_tour_credits(due_earlier, lines)
     aggregate = _aggregate_lines(lines, due_earlier, window)
 
     voting_by_guild: dict[int, int] = {}
@@ -1183,6 +1375,7 @@ def build_reconciliation(
 
     groups = _build_groups(aggregate, voting_by_guild, voting_projected, include_voting=include_voting)
     _badge_producers(groups, accounts, payouts_switched_on=settings_obj.connect_enabled)
+    note_tour_credits(groups, lines, due_earlier)
 
     return ReconciliationResult(
         window=window,
@@ -1213,7 +1406,8 @@ def _due_earlier_lines(
     cubby_percents: dict[str, Decimal],
     adjustments: dict[AdjustmentKey, TransactionAdjustment],
 ) -> list[TransactionLine]:
-    """Class, orientation, reservation, cubby and piece lines paid before ``window`` whose share may fall due inside it (#985).
+    """Class, orientation, reservation, cubby, piece and tour credit lines paid before ``window`` whose share may fall due
+    inside it (#985).
 
     The queries narrow by the recorded ``Payout.due_at``, else the base ``run_payouts`` uses
     (``fell_due_between``), or by a give up or a snapshot that placed the share in this window;
@@ -1221,7 +1415,7 @@ def _due_earlier_lines(
     (``_owed_for``). A payment inside a period a
     snapshot froze before #985 is left out: that snapshot already counted its share as owed. An
     old class site signup (#1003) is never owed, so it is left out too.
-    Nine queries for any number of lines.
+    Ten queries for any number of lines.
     """
     from datetime import timedelta
 
@@ -1284,12 +1478,17 @@ def _due_earlier_lines(
     sales = unique_rows(
         piece_sales().filter(sold_at__lt=window.start_dt).annotate(due_base=F("sold_at")).filter(due("payouts"))
     )
+    # A tour credit falls due 48 hours after it was recorded (#1311).
+    credits = (
+        tour_credits().filter(created_at__lt=window.start_dt).annotate(due_base=F("created_at")).filter(due("payout"))
+    )
     lines = [
         *(_class_line(reg, class_percents, adjustments) for reg in registrations),
         *(_orientation_line(booking, orientation_percents, adjustments) for booking in bookings),
         *(_reservation_line(reservation, reservation_percents, adjustments) for reservation in reservations),
         *(_cubby_line(payment, cubby_percents, adjustments) for payment in cubby_payments),
         *(_piece_line(sale) for sale in sales),
+        *(_tour_credit_line(credit) for credit in credits),
     ]
     if not lines:
         return []
@@ -1361,7 +1560,7 @@ def mark_row_paid_by_hand(
     keys = {
         (line.source_kind, line.source_pk)
         for line, key in owed_shares(build_reconciliation(window=window))
-        if key == recipient
+        if _on_row(line, key, recipient)
     }
     if not keys:
         raise ShareNotOwedError("Nothing on this row is in Owed now, so nothing was marked.")
@@ -1369,6 +1568,17 @@ def mark_row_paid_by_hand(
         raise ShareNotOwedError("Owed now changed since the page loaded, so nothing was marked. Check the new total.")
     payee_pk = cast(int, recipient[1])
     return mark_paid_by_hand({(kind, pk, payee_pk) for kind, pk in keys}, by=by)
+
+
+def _on_row(line: TransactionLine, key: RecipientKey, recipient: RecipientKey) -> bool:
+    """True when ``line``'s share ``key`` is one Mark all paid on ``recipient`` pays.
+
+    A producer row pays every share it holds. The Tour and Referral Credits card (#1311) posts ``("tour_credit", pk)``
+    and pays that member's credits, whichever row holds them.
+    """
+    if recipient[0] == RecipientKind.TOUR_CREDIT.value:
+        return line.source_kind == "tour_credit" and key[1] == recipient[1]
+    return key == recipient
 
 
 def split_by_weight(total: int, weights: list[int]) -> list[int]:
@@ -1724,6 +1934,8 @@ def result_from_snapshot(snapshot: ReconciliationSnapshot) -> ReconciliationResu
                 voting_cents=int(row.get("voting_cents", 0)),
                 voting_projected=False,
                 stripe_cents=stripe_cents,
+                # Taken before #1311: no credit was in any row.
+                tour_credit_cents=int(row.get("tour_credit_cents", 0)),
             )
             if "owed_now_cents" in row:
                 alloc.owed_now_cents = int(row["owed_now_cents"])
@@ -1762,6 +1974,17 @@ def result_from_snapshot(snapshot: ReconciliationSnapshot) -> ReconciliationResu
         cubby_percents=cubby_percents,
         # Taken before #1490 part 5, or before any certificate was issued: no Gift Credit card.
         gift_credit=GiftCreditSummary.from_dict(data["gift_credit"]) if data.get("gift_credit") else None,
+        # Taken before #1311: no credits, so no card.
+        frozen_tour_credit_rows=[
+            TourCreditRow(
+                member_pk=int(row["member_pk"]),
+                label=row["label"],
+                count=int(row["count"]),
+                owed_cents=int(row["owed_cents"]),
+                paid_cents=int(row["paid_cents"]),
+            )
+            for row in data.get("tour_credit_rows", [])
+        ],
     )
 
 
@@ -2049,7 +2272,8 @@ CSV_HEADERS = [
 
 def _csv_lines(result: ReconciliationResult, writer: Any) -> Iterator[str]:
     yield writer.writerow(CSV_HEADERS)
-    for kind, heading, rows in result.ordered_groups():
+    # Every group, the Tour and Referral Credits rows too (#1311): the page shows those as its card.
+    for kind, heading, rows in ((kind, GROUP_LABELS[kind], result.groups[kind]) for kind in GROUP_ORDER):
         for alloc in rows:
             voting = f"{alloc.voting_cents / 100:.2f}" if kind is RecipientKind.GUILD else ""
             producer = kind.is_producer
@@ -2069,12 +2293,28 @@ def _csv_lines(result: ReconciliationResult, writer: Any) -> Iterator[str]:
                     f"{alloc.paid_by_hand_cents / 100:.2f}" if producer else "",
                 ]
             )
+    if result.tour_credit_rows:
+        yield from _tour_credit_card_rows(result, writer)
     if result.pre_cms_count:
         yield from _pre_cms_rows(result, writer)
     if result.credit_lines:
         yield from _credit_line_rows(result, writer)
     if result.gift_credit is not None:
         yield from _gift_credit_rows(result.gift_credit, writer)
+
+
+TOUR_CREDIT_LABEL = "Tour and Referral Credits"
+TOUR_CREDIT_HEADERS = ["Member", "Credits", "Owed", "Paid"]
+
+
+def _tour_credit_card_rows(result: ReconciliationResult, writer: Any) -> Iterator[str]:
+    """The Tour and Referral Credits card (#1311) after a blank row. Each credit is already in its member's row above,
+    so this section is a view of those rows and adds to no total."""
+    yield writer.writerow([])
+    yield writer.writerow([TOUR_CREDIT_LABEL, "By member; each credit is in one row above"])
+    yield writer.writerow(TOUR_CREDIT_HEADERS)
+    for row in result.tour_credit_rows:
+        yield writer.writerow([row.label, str(row.count), _cents(row.owed_cents), _cents(row.paid_cents)])
 
 
 CREDIT_LINE_LABEL = "Paid with credit"
@@ -2198,7 +2438,7 @@ def _scoped_line_rows(result: ReconciliationResult, writer: Any) -> Iterator[str
             yield writer.writerow(
                 [
                     _iso_day(line.date),
-                    line.source_kind.capitalize(),
+                    line.source_label,
                     line.payer_name,
                     line.item,
                     _cents(line.gross_cents),

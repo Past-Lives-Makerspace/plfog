@@ -67,7 +67,7 @@
         {% for payout in payouts_needing_attention %}
         <tr class="pl-recon-attn">
           <td>{{ payout.payee.finance_name }}</td>
-          <td>{% if payout.registration %}{{ payout.registration.class_offering.title }}{% elif payout.reservation %}{{ payout.reservation.equipment.name }} reservation{% elif payout.cubby_payment %}Cubby {{ payout.cubby_payment.rental.cubby.label }} rent{% elif payout.sale %}{{ payout.sale.piece.title }} sale{% else %}{{ payout.orientation_booking.orientation_type.owner_name }} orientation{% endif %}</td>
+          <td>{% if payout.registration %}{{ payout.registration.class_offering.title }}{% elif payout.reservation %}{{ payout.reservation.equipment.name }} reservation{% elif payout.cubby_payment %}Cubby {{ payout.cubby_payment.rental.cubby.label }} rent{% elif payout.sale %}{{ payout.sale.piece.title }} sale{% elif payout.tour_credit %}{{ payout.tour_credit.line_text }}{% else %}{{ payout.orientation_booking.orientation_type.owner_name }} orientation{% endif %}</td>
           <td>{% if payout.status == "failed" %}<span class="pl-status-badge pl-status-badge--fail">Transfer failed, retrying daily</span>{% elif payout.status == "pending" %}<span class="pl-status-badge pl-status-badge--fail" data-payout-unconfirmed>Not sent, Stripe unreachable</span>{% else %}<span class="pl-status-badge pl-status-badge--warn">Owed manually</span>{% if payout.counted_as_stripe_in %}<span class="pl-payouts-sub" data-counted-as-stripe>Counted as Sent through Stripe in the {{ payout.counted_as_stripe_in.period_start|date:"F Y" }} snapshot, so it was not paid. Pay it by hand.</span>{% endif %}{% endif %}</td>
           <td>{{ payout.failure_reason }}</td>
           <td class="text-right">{{ payout.amount_cents|cents_as_dollars }}</td>
@@ -78,6 +78,8 @@
   </div>
 </div>
 {% endif %}
+
+{% if reconciliation.tour_credit_rows %}{% include "billing/partials/_reconciliation_tour_credits.html" %}{% endif %}
 
 {% if not reconciliation_scoped and not reconciliation.has_any or reconciliation_scoped and not reconciliation.lines %}
 <div class="pl-card" style="text-align:center">
@@ -122,6 +124,7 @@
           <td>
             {{ alloc.label }}
             {% if alloc.payout_badge %}<span class="pl-recon-payout" data-payee-payout-state><span class="pl-status-badge pl-status-badge--{{ alloc.payout_badge.tone }}">{{ alloc.payout_badge.label }}</span></span>{% endif %}
+            {% for text in alloc.tour_credit_texts %}<span class="pl-payouts-sub" data-recon-tour-credit>{{ text }}</span>{% endfor %}
           </td>
           <td class="text-right">{{ alloc.transaction_count }}</td>
           <td class="text-right">{{ alloc.total_cents|cents_as_dollars }}</td>

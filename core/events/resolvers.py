@@ -963,6 +963,13 @@ def _past_due_cubby_rentals() -> dict[str, QuerySet[Any]]:
     return {"cubby_past_due": CubbyRental.objects.filter(status=CubbyRental.Status.PAST_DUE)}
 
 
+def _owed_tour_credits() -> dict[str, QuerySet[Any]]:
+    from billing.models import Payout, TourCredit
+
+    owed = TourCredit.objects.filter(payout__status=Payout.Status.OWED_MANUALLY, payout__paid_by_hand_at__isnull=True)
+    return {"tour_credit_owed": owed}
+
+
 _OPEN_CHECKS: dict[str, OpenCheckFn] = {
     "class_review_requested": open_class_review_urls,
     "space.lease_requested": _open_by_request(_space_requests),
@@ -974,6 +981,8 @@ _OPEN_CHECKS: dict[str, OpenCheckFn] = {
     "cubbies.rental_past_due": _open_by_request(_past_due_cubby_rentals),
     # #1299: dropped once the request is confirmed, declined, cancelled or its time has passed.
     "orientation.waiting_to_lead": _open_by_request(_waiting_orientation_requests),
+    # #1311: dropped once the credit is marked paid by hand.
+    "billing.tour_credit_owed_admin": _open_by_request(_owed_tour_credits),
     # #894 part 4: FYI notices (a signup, a booking); nothing decides them.
     "new_member_joined": always_open,
     "equipment.reservation_made": always_open,
@@ -981,7 +990,7 @@ _OPEN_CHECKS: dict[str, OpenCheckFn] = {
 
 
 #: Digest events whose line goes out every morning until its still-open check drops it, not once (#1467).
-REPEATS_WHILE_OPEN = frozenset({"orientation.waiting_to_lead"})
+REPEATS_WHILE_OPEN = frozenset({"orientation.waiting_to_lead", "billing.tour_credit_owed_admin"})
 
 #: A function writing each queued row's digest line body as of the send, by row pk.
 LiveBodiesFn = Callable[[list["EventDelivery"], "datetime"], dict[int, str]]

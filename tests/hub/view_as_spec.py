@@ -6,7 +6,7 @@ import json
 
 import pytest
 from django.contrib.auth.models import AnonymousUser, User
-from django.test import RequestFactory
+from django.test import Client, RequestFactory
 
 from hub.view_as import (
     ROLE_ADMIN,
@@ -640,3 +640,32 @@ def describe_instructor_toggle_in_hub_template():
         for description in AdminCapability.DESCRIPTIONS.values():
             bubble = f'<span class="pl-help__bubble">{escape(description)}</span>'
             assert bubble in body, f"missing tooltip copy: {description}"
+
+
+def describe_billing_dashboard_access_required():
+    """#1311: the Payments dashboard page lets in a viewer whose Reports scope is not empty, though Payments is."""
+
+    def _signed_in(client: Client, username: str) -> Member:
+        user = User.objects.create_user(username=username, password="pass", email=f"{username}@example.com")
+        client.login(username=username, password="pass")
+        return user.member  # type: ignore[attr-defined]
+
+    @pytest.mark.django_db
+    def it_refuses_a_member_with_nothing_on_either_tab(client: Client):
+        _signed_in(client, "dash-nobody")
+        assert client.get("/billing/admin/dashboard/").status_code == 403
+
+    @pytest.mark.django_db
+    def it_lets_in_a_member_whose_only_earning_is_a_tour_credit(client: Client):
+        from billing.models import TourCredit
+        from tests.membership.factories import MemberFactory
+
+        member = _signed_in(client, "dash-credit")
+        TourCredit.objects.create(
+            kind=TourCredit.Kind.TOUR,
+            earner=member,
+            new_member=MemberFactory(),
+            matched_by=TourCredit.MatchedBy.EMAIL,
+            origin=TourCredit.Origin.JOINED,
+        )
+        assert client.get("/billing/admin/dashboard/").status_code == 200

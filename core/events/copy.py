@@ -3191,6 +3191,37 @@ _CURATED: dict[str, EventCopy] = {
             ),
         },
     ),
+    # billing.tour_credit_owed_admin — a tour or referral credit is owed by hand (#1311). In the 8 AM digest
+    # each morning until it is marked paid on Reconciliation.
+    "billing.tour_credit_owed_admin": EventCopy(
+        placeholders=("earner_name", "line_text", "amount", "admin_url"),
+        sample_context={
+            "earner_name": "Renee Marsh",
+            "line_text": "Tour credit: toured Olivia V., joined Nov 30",
+            "amount": "$50.00",
+            "admin_url": "https://pastlives.example/billing/admin/dashboard/?tab=reconciliation#tour-credit-1",
+        },
+        channels={
+            Channel.IN_APP: ChannelCopy(
+                subject="A {{ amount }} credit is owed by hand",
+                body_text="Pay {{ earner_name }} {{ amount }} by hand. {{ line_text }}.",
+            ),
+            Channel.EMAIL: ChannelCopy(
+                subject="A {{ amount }} credit is owed by hand",
+                body_text=(
+                    "Pay {{ earner_name }} {{ amount }} by hand, then mark it paid on Reconciliation.\n\n"
+                    "{{ line_text }}.\n\n"
+                    "Reconciliation: {{ admin_url }}\n\nPast Lives Makerspace"
+                ),
+                body_html=(
+                    "<p>Pay {{ earner_name }} {{ amount }} by hand, then mark it paid on Reconciliation.</p>"
+                    "<p>{{ line_text }}.</p>"
+                    '<p><a href="{{ admin_url }}">Open Reconciliation</a></p>'
+                    "<p>Past Lives Makerspace</p>"
+                ),
+            ),
+        },
+    ),
     # billing.payouts_invite — the first share a payee earns while not set up for payouts
     # (#662). Once per member; the call to action is Settings, Payouts.
     "billing.payouts_invite": EventCopy(

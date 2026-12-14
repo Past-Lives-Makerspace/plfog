@@ -53,6 +53,8 @@ DIGEST_EVENTS = {
     "equipment.reservation_made",
     # #1299: an orientation request nobody answered (tests/membership/orientation_waiting_requests_spec.py).
     "orientation.waiting_to_lead",
+    # #1311: a tour or referral credit owed by hand, until it is paid (tests/billing/tour_credit_payouts_spec.py).
+    "billing.tour_credit_owed_admin",
 }
 
 

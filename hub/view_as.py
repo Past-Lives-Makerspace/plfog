@@ -296,6 +296,30 @@ def payments_access_required(view_func: _ViewFunc) -> _ViewFunc:
     return login_required(wrapper)  # type: ignore[return-value]
 
 
+def billing_dashboard_access_required(view_func: _ViewFunc) -> _ViewFunc:
+    """Decorator gating the Payments dashboard page, which holds both the Payments and the Reports tab (#1311).
+
+    Passes anyone :func:`payments_access_required` passes, and also anyone whose Reports scope is not empty though
+    their Payments scope is: a member whose only earning is a tour or referral credit. The page then offers them
+    Reports alone (``billing.views._DashboardTabs``); every Payments view keeps ``payments_access_required``.
+    """
+    from functools import wraps
+    from typing import Any
+
+    from django.contrib.auth.decorators import login_required
+    from django.http import HttpResponseForbidden
+
+    @wraps(view_func)
+    def wrapper(request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponseBase:
+        from billing.scope import PaymentsScope
+
+        if PaymentsScope.for_request(request).is_empty and PaymentsScope.for_request(request, reports=True).is_empty:
+            return HttpResponseForbidden("Payments are for guild leads, guild staff, instructors and admins.")
+        return view_func(request, *args, **kwargs)
+
+    return login_required(wrapper)  # type: ignore[return-value]
+
+
 def reports_access_required(view_func: _ViewFunc) -> _ViewFunc:
     """Decorator gating the read only Reports views, the Reconciliation tab's table, CSV and print (#1294).
 
