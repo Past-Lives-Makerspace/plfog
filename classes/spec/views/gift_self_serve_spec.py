@@ -108,7 +108,7 @@ def describe_the_buyers_links():
         assert "View your registration" not in body
 
     @patch(_CHECKOUT)
-    def it_lands_a_paid_gift_on_the_gifted_thank_you(mock_checkout, offering, client):
+    def it_lands_a_paid_gift_on_the_plain_thank_you(mock_checkout, offering, client):
         mock_checkout.return_value = {
             "id": "cs_gift_balance",
             "url": "https://checkout.stripe.com/c/pay/cs_gift_balance",
@@ -116,7 +116,8 @@ def describe_the_buyers_links():
         registration = _gift(offering, payment_due_cents=8500, amount_paid_cents=4000)
         client.post(f"{registration.manage_path}pay/")
         success_url = mock_checkout.call_args.kwargs["success_url"]
-        assert success_url.endswith("?gift=1") and registration.self_serve_token not in success_url
+        assert success_url.endswith(reverse("classes:register_success", kwargs=offering.register_kwargs))
+        assert registration.self_serve_token not in success_url
         assert mock_checkout.call_args.kwargs["customer_email"] == "tamsin@example.com"
 
     @patch(_CHECKOUT)
@@ -128,11 +129,11 @@ def describe_the_buyers_links():
         client.post(f"{registration.manage_path}pay/")
         assert mock_checkout.call_args.kwargs["success_url"].endswith(registration.manage_path + "?paid=1")
 
-    def it_thanks_the_buyer_for_the_gift(offering, client):
-        body = client.get(reverse("classes:register_success", kwargs=offering.register_kwargs) + "?gift=1")
+    def it_thanks_the_buyer_for_an_order(offering, client):
+        body = client.get(reverse("classes:register_success", kwargs=offering.register_kwargs) + "?order=1")
         assert body.status_code == 200
         text = body.content.decode()
-        assert "Your gift is booked" in text and "you the receipt" in text
+        assert "Your seats are booked" in text and "Everyone you added gets their own email" in text
 
 
 def describe_an_unfinished_gift():

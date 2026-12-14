@@ -168,6 +168,88 @@ def hold_for_registration(
     return spend
 
 
+@dataclass(frozen=True)
+class SeatShare:
+    """One seat's part of a group order's credit (#1671): the gift code's cents and the member's."""
+
+    registration: Registration
+    code_cents: int
+    member_cents: int
+
+
+def split_order_credit(registrations: list[Registration], spend: CreditSpend) -> list[SeatShare]:
+    """Spread an order's credit across its seats, evenly to the cent, the gift code's part filling seats first.
+
+    Every seat costs the same, so each seat's credit is the order's credit divided by the seats, the odd
+    cents on the first seats, and no seat's credit passes its price. Within that, the code pays first,
+    seat by seat, and the member's credit the rest. Each seat then refunds its own share by the rule one
+    seat uses (``plan_refund``).
+    """
+    count = len(registrations)
+    base, extra = divmod(spend.credit_cents, count)
+    code_left = spend.code_cents
+    shares = []
+    for index, registration in enumerate(registrations):
+        seat_credit = base + (1 if index < extra else 0)
+        code = min(code_left, seat_credit)
+        code_left -= code
+        shares.append(SeatShare(registration=registration, code_cents=code, member_cents=seat_credit - code))
+    return shares
+
+
+def hold_for_order(
+    registrations: list[Registration],
+    member: Member | None,
+    *,
+    price_cents: int,
+    shown_cents: int,
+    certificate: GiftCertificate | None = None,
+    code_shown_cents: int = 0,
+) -> tuple[CreditSpend, list[SeatShare]]:
+    """Hold a gift code's and ``member``'s credit against every PENDING seat of a group order (#1671).
+
+    :func:`hold_for_registration` for an order: the code and the member's credit cover as much of the
+    order's total (``price_cents`` a seat) as they hold, and the card pays the rest, exactly as on one seat.
+    One plan under one set of locks, split across the seats by :func:`split_order_credit`, one hold per
+    seat, so each seat carries its own credit and card share for its webhook settle and its refund.
+
+    Raises:
+        CreditChangedError: If the credit this would spend differs from what the page showed.
+    """
+    total = price_cents * len(registrations)
+    if member is None and certificate is None:
+        # Nothing to spend: the seats are new, so nothing is held either. No lock, no write.
+        spend = plan_spend(total, 0)
+        if spend.credit_cents != shown_cents + code_shown_cents:
+            raise CreditChangedError
+        return spend, split_order_credit(registrations, spend)
+    with transaction.atomic():
+        _lock_certificates(certificate.pk if certificate is not None else None)
+        _lock_members(member.pk if member is not None else None)
+        balance = Credit.objects.dollar_balance(member) if member is not None else 0
+        code_balance = Credit.objects.code_balance(certificate) if certificate is not None else 0
+        spend = plan_spend(total, balance, code_balance)
+        if spend.member_cents != shown_cents or spend.code_cents != code_shown_cents:
+            raise CreditChangedError
+        shares = split_order_credit(registrations, spend)
+        for share in shares:
+            # Written seat by seat: the member's lines draw on what each certificate still holds, so the
+            # next seat has to see this one's spend or two seats would draw the same certificate's cents.
+            lines = []
+            if share.code_cents:
+                lines.append(
+                    _dollar_line(
+                        share.registration, -share.code_cents, Credit.Kind.SPENT, None, cast("Any", certificate).pk
+                    )
+                )
+            if share.member_cents:
+                lines.extend(_member_spend_lines(share.registration, cast("Any", member).pk, share.member_cents))
+            Credit.objects.bulk_create(lines)
+            share.registration.credit_cents = share.code_cents + share.member_cents
+            share.registration.save(update_fields=["credit_cents"])
+    return spend, shares
+
+
 def release_registration_hold(registration: Registration) -> int:
     """Give back the credit a PENDING class signup was holding; returns the cents released.
 

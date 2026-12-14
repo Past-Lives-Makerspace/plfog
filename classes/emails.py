@@ -68,12 +68,16 @@ def send_registration_confirmation(registration: "Registration", *, period: str 
     confirmed" row to the member's linked user — exactly the recipients as before, now
     via a single path so there is never a second email or a duplicate bell row.
     """
+    from classes.eventbrite_finish import needs_finishing
     from classes.models import ClassSettings
 
     if registration.is_gift:
-        # A gift's recipient gets the gift email in place of this one, and its buyer the receipt (#1490 part 6).
+        # A gift's recipient gets the gift email in place of this one; its buyer has the order's receipt (#1671).
         send_gift_emails(registration, period=period)
         return
+    # A seat someone booked for this person in a group order (#1671): the confirmation names who booked it,
+    # shows no money (the buyer's), and asks them to sign their own waiver from their page.
+    booked_by = registration.booked_by
     settings_obj = ClassSettings.load()
     offering = registration.class_offering
     upcoming_sessions = list(offering.sessions.filter(starts_at__gte=timezone.now()).order_by("starts_at"))
@@ -86,13 +90,15 @@ def send_registration_confirmation(registration: "Registration", *, period: str 
         "upcoming_sessions": upcoming_sessions,
         "self_serve_url": self_serve_url,
         "class_url": class_url,
-        "amount_paid_cents": registration.amount_paid_cents,
+        "amount_paid_cents": 0 if booked_by is not None else registration.amount_paid_cents,
         "amount_paid_dollars": f"{registration.amount_paid_cents / 100:.2f}",
+        "booked_by": booked_by,
+        "needs_waiver": booked_by is not None and needs_finishing(registration),
         # A seat can be confirmed with money still owed: staff rescuing a signup whose
         # checkout never finished, or a waitlister promoted at a price. Both templates
         # already hide the "paid" block at zero, so without this the email would confirm
         # the seat and say nothing at all about the balance the studio expects.
-        "balance_due_cents": registration.balance_due_cents,
+        "balance_due_cents": 0 if booked_by is not None else registration.balance_due_cents,
         "balance_due_dollars": f"{registration.balance_due_cents / 100:.2f}",
         "footer": settings_obj.confirmation_email_footer,
     }
@@ -116,8 +122,8 @@ def send_registration_confirmation(registration: "Registration", *, period: str 
     )
 
 
-GIFT_RECEIPT_EVENT = "classes.gift_receipt"
-"""The buyer's receipt for a gifted class (#1490 part 6), declared in ``core.events.registry``."""
+ORDER_RECEIPT_EVENT = "classes.order_receipt"
+"""The buyer's one receipt for an order of seats someone else takes, a gift or a group seat (#1671); ``core.events.registry``."""
 
 
 def _absolute_photo_url(url: str) -> str:
@@ -130,7 +136,11 @@ def gift_email_context(registration: Registration) -> dict[str, object]:
 
     No price anywhere: it is a gift. ``balance_due_cents`` decides whether it may say the seat is paid
     for (a staff confirm of an unfinished gift can leave money owed, which the buyer is asked for).
+    ``needs_waiver`` asks the recipient to sign their own waiver and answer the class questions from
+    their page: the buyer signs only their own (#1671).
     """
+    from classes.eventbrite_finish import needs_finishing
+
     offering = registration.class_offering
     upcoming_sessions = list(offering.sessions.filter(starts_at__gte=timezone.now()).order_by("starts_at"))
     return {
@@ -144,54 +154,89 @@ def gift_email_context(registration: Registration) -> dict[str, object]:
         ),
         "class_url": offering.public_url,
         "balance_due_cents": registration.balance_due_cents,
+        "needs_waiver": needs_finishing(registration),
     }
 
 
-def gift_receipt_context(registration: Registration) -> dict[str, object]:
-    """The buyer's receipt: the class and who it is for, then what it cost and how each part was paid.
+def order_receipt_context(rows: Sequence[Registration]) -> dict[str, object]:
+    """The buyer's receipt for an order (#1671): the class, each person, then what it cost and how each part was paid.
 
-    Cents throughout. ``code_cents`` is the part a gift code paid and ``credit_cents`` the buyer's own
-    credit; the card paid what is left of ``amount_paid_cents``, and anything still owed is shown too.
+    Cents throughout, summed over the seats. ``code_cents`` is the part a gift code paid and ``credit_cents``
+    the buyer's own credit; the card paid what is left of the paid total, and anything still owed is shown
+    too. Each person is named, never linked: their page can cancel their seat, so no token is in it.
     """
     from billing.models import Credit
     from django.db.models import Sum
 
-    offering = registration.class_offering
-    code_lines = Credit.objects.held_by(registration).filter(member__isnull=True)
+    offering = rows[0].class_offering
+    code_lines = Credit.objects.dollars().filter(registration__in=rows, kind=Credit.Kind.SPENT, member__isnull=True)
     code_cents = -int(code_lines.aggregate(total=Sum("amount"))["total"] or 0)
-    credit_cents = registration.credit_cents - code_cents
-    balance_due_cents = registration.balance_due_cents
-    card_cents = registration.amount_paid_cents - registration.credit_cents
+    all_credit_cents = sum(row.credit_cents for row in rows)
+    paid_cents = sum(row.amount_paid_cents for row in rows)
+    balance_due_cents = sum(row.balance_due_cents for row in rows)
+    card_cents = paid_cents - all_credit_cents
+    credit_cents = all_credit_cents - code_cents
     # Where a refund goes back, in the order the parts were paid: each to where it came from (#1490 part 4b).
     places = [
         place
         for cents, place in ((card_cents, "your card"), (credit_cents, "your My Tab"), (code_cents, "the gift code"))
         if cents
     ]
+    total_cents = paid_cents + balance_due_cents
+    lead = rows[0]
     return {
-        "registration": registration,
-        "gift": registration.gift,
         "offering": offering,
+        "buyer_first_name": lead.payer_first_name,
+        "order_number": lead.order_number,
+        "ordered_on": lead.confirmed_at or lead.registered_at,
+        "people": [{"name": row.full_name, "you": not row.paid_by_someone_else, "gift": row.is_gift} for row in rows],
+        "seat_count": len(rows),
+        "seat_cents": total_cents // len(rows),
         "refund_to": " and ".join([", ".join(places[:-1]), places[-1]] if len(places) > 1 else places),
         "first_session": offering.sessions.filter(starts_at__gte=timezone.now()).order_by("starts_at").first(),
         "photo_url": _absolute_photo_url(offering.card_photo_url),
         "class_url": offering.public_url,
-        "price_cents": registration.amount_paid_cents + balance_due_cents,
+        "price_cents": total_cents,
         "credit_cents": credit_cents,
         "code_cents": code_cents,
         "card_cents": card_cents,
         "balance_due_cents": balance_due_cents,
-        "paid_cents": registration.amount_paid_cents,
+        "paid_cents": paid_cents,
     }
 
 
+def send_order_receipt(rows: Sequence[Registration], *, key: str) -> None:
+    """Email the buyer one receipt for an order's seats (#1671), once: its delivery is keyed on ``key``.
+
+    ``key`` is the order's Checkout Session id, or ``free:<first seat's pk>`` for an order credit or a
+    code covered whole. Goes only by ``email_to`` to the buyer, who may have no account.
+    """
+    from core.events.senders import emit_with_email_shell
+
+    lead = rows[0]
+    offering = lead.class_offering
+    seats = len(rows)
+    emit_with_email_shell(
+        ORDER_RECEIPT_EVENT,
+        target=lead,
+        context={"member": None},
+        subject=f"Your receipt: {offering.title}, {seats} seat{'' if seats == 1 else 's'}",
+        text_template="classes/emails/order_receipt.txt",
+        html_template="classes/emails/order_receipt.html",
+        template_context=order_receipt_context(rows),
+        email_to=lead.payer_email,
+        period=f"order:{key}",
+        recipient_user_ids=set(),
+        log_activity=False,
+    )
+
+
 def send_gift_emails(registration: Registration, *, period: str = "") -> None:
-    """Emit a gifted seat's emails at confirm: the recipient's gift email, then the buyer's receipt (#1490 part 6).
+    """Emit a gifted seat's email at confirm: the recipient's gift email (#1490 part 6).
 
     The gift email is the recipient's confirmation, so it rides ``registration_confirmed`` with its
-    bell row to the recipient's member, as a confirmation does. Each has its own period, so a webhook
-    replay sends neither twice. A staff Restore passes its own ``period`` and resends the gift email
-    alone: nothing was paid again.
+    bell row to the recipient's member, as a confirmation does, once per period. The buyer's receipt is
+    the order's (:func:`send_order_receipt`, #1671). A staff Restore passes its own ``period``.
     """
     from core.events.senders import emit_with_email_shell
 
@@ -212,21 +257,6 @@ def send_gift_emails(registration: Registration, *, period: str = "") -> None:
         url=url,
         email_to=registration.email,
         period=period or f"reg:{registration.pk}:gift",
-    )
-    if period:
-        return
-    emit_with_email_shell(
-        GIFT_RECEIPT_EVENT,
-        target=registration,
-        context={"member": None},
-        subject=f"Your receipt: {offering.title} for {registration.full_name}",
-        text_template="classes/emails/gift_receipt.txt",
-        html_template="classes/emails/gift_receipt.html",
-        template_context=gift_receipt_context(registration),
-        email_to=gift.buyer_email,
-        period=f"reg:{registration.pk}:gift_receipt",
-        recipient_user_ids=set(),
-        log_activity=False,
     )
 
 
@@ -862,7 +892,9 @@ def send_removal_notice(registration: "Registration", *, was_waitlisted: bool) -
         "offering": offering,
         "was_waitlisted": was_waitlisted,
         # A gift's recipient paid nothing, so is told of no payment or refund; the buyer's refund receipt says it (#1490 part 6).
-        "show_refund_note": not was_waitlisted and registration.amount_paid_cents > 0 and not registration.is_gift,
+        "show_refund_note": not was_waitlisted
+        and registration.amount_paid_cents > 0
+        and not registration.paid_by_someone_else,
         "amount_paid_dollars": f"{registration.amount_paid_cents / 100:.2f}",
         "class_url": offering.public_url,
         "browse_url": _absolute_url(reverse("classes:public_list")),

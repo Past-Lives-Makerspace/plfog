@@ -22,7 +22,7 @@
         </div>
         <a class="back-link" href="{{ offering.public_path }}">&larr; Class details</a>
       </div>
-      <div class="detail-body">
+      <div class="detail-body"{% if form.seats %} x-data="plSeats"{% endif %}>
         {% if not user.is_authenticated %}
         <div class="reg-account-band" style="display:flex;flex-wrap:wrap;gap:6px;align-items:baseline;margin-bottom:12px;padding:10px 12px;border:1px solid var(--steel-dim,#1a4568);border-radius:8px;font-size:13px;">
           <span>Booked with us before, or want to manage this booking later?</span>
@@ -34,10 +34,26 @@
         {% endif %}
         <div class="reg-summary pl-reg-summary">
           <div>{{ offering.title|strip_date_suffix }}</div>
+          {% if form.seats %}
+          {# Who's Coming? (#1671): the seat count beside the price, one Who's Coming? row per seat. #}
+          <div class="pl-seats-count" data-guidance-target="classes.seats">
+            <span class="pl-seats-count__label">Seats</span>
+            <span class="pl-stepper">
+              <button type="button" class="pl-stepper__btn" @click="removeLast()" :disabled="rows.length <= 1" aria-label="One fewer seat">&minus;</button>
+              <output class="pl-stepper__value" aria-live="polite" x-text="rows.length">{{ form.seat_count }}</output>
+              <button type="button" class="pl-stepper__btn" @click="add()" :disabled="rows.length >= cap" aria-label="One more seat">+</button>
+            </span>
+          </div>
+          <div class="pl-seats-count__left" x-show="spots !== null" x-text="seatsLeftText()"></div>
+          {% endif %}
           {# The quote for the email, code, Use my credit and gift code as they stand; swapped whole by the HTMX refresh those inputs carry. #}
           <div id="reg-price-summary">
-            {% if form.shows_bill %}
+            {% if form.shows_bill or form.seats %}
+              {% if form.seat_count > 1 %}
+              <ul class="pl-reg-bill"><li class="pl-reg-bill__row"><span>Class &times; {{ form.seat_count }}</span><span><span class="pl-reg-bill__each">{{ quoted_price_cents|cents_as_dollars }} each</span> {{ quoted_total_cents|cents_as_dollars }}</span></li></ul>
+              {% else %}
               <ul class="pl-reg-bill"><li class="pl-reg-bill__row"><span>Class</span><span>{% if offering.sale_is_active %}<span class="reg-was">{{ offering.price_cents|cents_as_dollars }}</span> {% endif %}{{ quoted_price_cents|cents_as_dollars }}</span></li></ul>
+              {% endif %}
               {% if form.shows_credit_line %}
               <div class="pl-credit-line">
                 {{ form.use_credit }}
@@ -98,40 +114,14 @@
           </div>
         {% endif %}
 
-        {# This is a gift (#1490 part 6): ``gift`` shows the recipient's fields and the buyer's heading, and hides what only the person taking the class answers. #}
-        <form method="post" id="reg-form" class="reg-form" style="margin-top:14px" hx-boost="false" data-submit-guard
-              x-data="{ gift: {{ form.gift_ticked|yesno:'true,false' }}, giftFirst: '{{ form.gift_first_name.value|default:''|escapejs }}', giftLast: '{{ form.gift_last_name.value|default:''|escapejs }}', behalf() { const name = (this.giftFirst + ' ' + this.giftLast).trim(); return name ? ' on behalf of ' + name + ', the person taking this class' : ' on behalf of the person taking this class'; } }">
+        <form method="post" id="reg-form" class="reg-form" style="margin-top:14px" hx-boost="false" data-submit-guard>
           {% csrf_token %}
-          {% if form.offers_gift %}
-          <div class="pl-reg-gift" :class="{ 'pl-reg-gift--on': gift }" data-gift-box>
-            <label class="reg-check pl-reg-gift__toggle">{{ form.is_gift }}<span><strong>This is a gift</strong><span class="pl-reg-gift__hint" x-show="!gift">Sign someone else up. They get the class emails; you get the receipt.</span><span class="pl-reg-gift__hint" x-show="gift" x-cloak>Sign someone else up. They get the class emails and reminders; you get the receipt.</span></span></label>
-            <div class="pl-reg-gift__fields" x-show="gift"{% if not form.gift_ticked %} x-cloak{% endif %}>
-              <div class="reg-row">
-                <div class="reg-field">
-                  <label for="{{ form.gift_first_name.id_for_label }}">{{ form.gift_first_name.label }}</label>
-                  {{ form.gift_first_name }}
-                  {% if form.gift_first_name.errors %}<ul class="reg-errors">{% for e in form.gift_first_name.errors %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
-                </div>
-                <div class="reg-field">
-                  <label for="{{ form.gift_last_name.id_for_label }}">{{ form.gift_last_name.label }}</label>
-                  {{ form.gift_last_name }}
-                  {% if form.gift_last_name.errors %}<ul class="reg-errors">{% for e in form.gift_last_name.errors %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
-                </div>
-              </div>
-              <div class="reg-field">
-                  <label for="{{ form.gift_email.id_for_label }}">{{ form.gift_email.label }}</label>
-                  {{ form.gift_email }}
-                  {% if form.gift_email.errors %}<ul class="reg-errors">{% for e in form.gift_email.errors %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
-                </div>
-              <div class="reg-field">
-                  <label for="{{ form.gift_message.id_for_label }}">{{ form.gift_message.label }}</label>
-                  {{ form.gift_message }}
-                  {% if form.gift_message.errors %}<ul class="reg-errors">{% for e in form.gift_message.errors %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
-                </div>
-            </div>
-          </div>
-          <div class="pl-reg-you" x-show="gift"{% if not form.gift_ticked %} x-cloak{% endif %}>Your details, for the receipt</div>
-          {% endif %}
+          {% if form.shows_payer_line %}
+          {# A signed in member pays as themselves (#1671): the fields still post, hidden. #}
+          <p class="pl-seats-payer">Paying as <b>{{ form.first_name.value }} {{ form.last_name.value }}</b> &middot; {{ form.email.value }}. The receipt goes here.</p>
+          {{ form.first_name.as_hidden }}{{ form.last_name.as_hidden }}{{ form.email.as_hidden }}{{ form.phone.as_hidden }}
+          {% else %}
+          {% if form.seats %}<div class="pl-reg-you">Your Details, for the Receipt</div>{% endif %}
           <div class="reg-row">
             <div class="reg-field">
               <label for="{{ form.first_name.id_for_label }}">First name</label>
@@ -156,7 +146,9 @@
               {% if form.phone.errors %}<ul class="reg-errors">{% for e in form.phone.errors %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
             </div>
           </div>
-          <div class="pl-reg-attendee" x-show="!gift">
+          {% endif %}
+          {% if form.seats %}{% include "classes/public/_seats.html" %}{% endif %}
+          <div class="pl-reg-attendee"{% if form.seats %} x-show="hasMe"{% endif %}>
             <div class="reg-field">
               <label for="{{ form.pronouns.id_for_label }}">Pronouns (optional)</label>
               {{ form.pronouns }}
@@ -180,6 +172,8 @@
           <div class="reg-sale-note">Sale price applied — discount codes can't be combined with this offer.</div>
           {% endif %}
 
+          {# Your answers, your newsletter box and your waiver are for your own seat (#1671): shown only while a row is Me. #}
+          <div class="pl-seats-mine"{% if form.seats %} x-show="hasMe"{% endif %}>
           <div id="custom-questions-block">
             {% if answers_prefilled %}
             <div class="reg-prefill-note" style="margin:12px 0 0;padding:8px 12px;border-radius:8px;background:var(--surface-2,#eef4f9);font-size:12px;color:var(--steel-dim);">
@@ -190,28 +184,41 @@
           </div>
 
           {% if form.wants_newsletter %}
-          <label class="reg-check" style="margin-top:4px" x-show="!gift">
+          <label class="reg-check" style="margin-top:4px">
             {{ form.wants_newsletter }}
             <span>{{ form.wants_newsletter.label }}</span>
           </label>
           {% endif %}
 
           {% if form.create_account %}
-          <label class="reg-check" style="margin-top:4px" x-show="!gift">
+          <label class="reg-check" style="margin-top:4px">
             {{ form.create_account }}
             <span>{{ form.create_account.label }}</span>
           </label>
           {% endif %}
 
           {% include "classes/public/_waivers.html" %}
+          {% if form.seats %}<p class="pl-form-note pl-seats-waiver-note" x-show="others.length" x-text="'This covers you only. ' + othersText()"></p>{% endif %}
+          </div>
+          {% if form.seats %}<p class="pl-seats-note" x-show="!hasMe" x-cloak x-text="'No waiver for you to sign here. ' + othersText()"></p>{% endif %}
 
           <button type="submit" class="btn-reg" style="margin-top:8px">
             {% comment %}Free-vs-paid stays keyed on price_cents — a paid class on sale is
             still a paid class (validation guarantees sale_price_cents > 0 here).{% endcomment %}
             {# Credit covering the whole price confirms with no card (#1490 part 4). #}
-            <span id="reg-submit-text">{% if offering.price_cents == 0 or credit_quote.covers %}Confirm Registration{% elif form.shows_bill %}Next: <span id="reg-submit-label">{{ credit_quote.card_cents|cents_as_dollars }}</span>{% else %}Next: <span id="reg-submit-label">{{ quoted_price_cents|cents_as_price }}</span>{% endif %}</span>
+            <span id="reg-submit-text">{% if offering.price_cents == 0 or credit_quote.covers %}Confirm Registration{% elif form.shows_bill or form.seats %}Next: <span id="reg-submit-label">{{ credit_quote.card_cents|cents_as_dollars }}</span>{% else %}Next: <span id="reg-submit-label">{{ quoted_price_cents|cents_as_price }}</span>{% endif %}</span>
           </button>
           <div class="reg-help" id="reg-pay-help" style="text-align:center">{% if credit_quote.covers and not credit_quote.member_cents %}No card needed: your gift code pays for this class.{% elif credit_quote.covers %}No card needed: your credit pays for this class.{% else %}Payment is processed securely by Stripe. We never see your card details.{% endif %}</div>
+          {% if form.seats %}
+          <div class="pl-seats-next" x-show="rows.length > 1 || !hasMe" x-cloak>
+            <b>What Happens Next</b>
+            <ul>
+              <li x-text="'You get the receipt' + (rows.length > 1 ? ' for all ' + rows.length + ' seats' : '') + ', and any refund.'"></li>
+              <li x-show="hasMe">You get your class confirmation and reminders.</li>
+              <template x-for="row in others" :key="row.key"><li><b x-text="nameOf(row)"></b> <span x-text="row.gift ? 'gets the gift email, with your note and their waiver.' : 'gets an email from us with the class details and their waiver.'"></span></li></template>
+            </ul>
+          </div>
+          {% endif %}
         </form>
       </div>
     </div>

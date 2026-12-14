@@ -1,7 +1,8 @@
 Hi {{ registration.first_name }},
 
 You're confirmed for "{{ offering.title }}" with {{ offering.public_instructor_names }}.
-{% if offering.is_series and offering.series_session_count > 1 %}
+{% if booked_by %}{{ booked_by.buyer_name }} booked this seat for you.
+{% endif %}{% if offering.is_series and offering.series_session_count > 1 %}
 This is a series package — your one sign-up enrolls you in all {{ offering.series_session_count }} sessions listed below.
 {% endif %}
 
@@ -16,7 +17,7 @@ Location: Past Lives Makerspace, 2808 SE 9th Ave, Portland, OR 97202
 {% endif %}Click to see full class details:
 {{ class_url }}
 
-Manage your registration:
+{% if needs_waiver %}Before class, sign your waiver and answer the class questions:{% else %}Manage your registration:{% endif %}
 {{ self_serve_url }}
 {% if footer %}
 {{ footer }}{% endif %}

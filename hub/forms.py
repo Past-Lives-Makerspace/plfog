@@ -2131,6 +2131,7 @@ class ManageFeaturesForm(_SiteConfigurationSliceForm):
             "late_cancel_grace_hours",
             "class_registration_enabled",
             "class_registration_disabled_note",
+            "multi_seat_registration_enabled",
             "help_page_enabled",
             "guided_tours_enabled",
             "guild_welcome_email_enabled",
