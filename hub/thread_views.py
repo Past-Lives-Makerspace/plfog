@@ -139,8 +139,8 @@ def delete_message(request: HttpRequest, message: ChangeableMessage, *, back: st
 
 
 def _sees_feedback(request: HttpRequest, message: FeedbackComment) -> bool:
-    """A feedback request's thread is its sender's (admins pass before this is asked)."""
-    return message.request.user_id == request.user.pk
+    """A feedback request's thread is its sender's and its assignee's (admins pass before this is asked)."""
+    return request.user.pk in (message.request.user_id, message.request.assignee_id)
 
 
 def _sees_class(request: HttpRequest, message: ClassMessage) -> bool:

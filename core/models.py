@@ -4117,6 +4117,14 @@ class FeedbackRequest(models.Model):
         blank=True,
         help_text="When an admin last opened its page in the Feedback inbox.",
     )
+    assignee = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="assigned_feedback_requests",
+        help_text="The one person an admin handed it to. They are emailed, and may open it and comment.",
+    )
     created_at = models.DateTimeField(auto_now_add=True, help_text="When the sender sent it.")
 
     objects = FeedbackRequestQuerySet.as_manager()
@@ -4279,6 +4287,75 @@ class FeedbackRequest(models.Model):
         now = timezone.now()
         type(self).objects.filter(pk=self.pk).update(staff_seen_at=now)
         self.staff_seen_at = now
+
+    @property
+    def assignee_label(self) -> str:
+        """The assignee's name, else their email; "" when nobody has it."""
+        from membership.names import user_name_or_email
+
+        return user_name_or_email(self.assignee) if self.assignee is not None else ""
+
+    def is_assigned_to(self, user: User) -> bool:
+        """``user`` is this request's assignee, who may open its page and comment on it."""
+        return self.assignee_id is not None and self.assignee_id == user.pk
+
+    def assign(self, *, assignee: User | None, actor: User) -> bool:
+        """Hand the request to ``assignee``, or to nobody with ``None``, and email them when it matters.
+
+        The one rule behind the request page's Assign and Unassign and the API's ``assignee``.
+        Assigning the person who already has it changes nothing. Assigning yourself is saved and
+        sends nothing. Anyone else gets one email with the request (``feedback.request_assigned``).
+        The compare and the write run on the row locked with ``select_for_update``, so a double
+        clicked Assign emails once.
+
+        Args:
+            assignee: Any active account, or ``None`` to unassign.
+            actor: The admin assigning it.
+
+        Returns:
+            Whether the assignee was emailed.
+        """
+        new_id = assignee.pk if assignee is not None else None
+        emailed = False
+        with transaction.atomic():
+            locked = type(self).objects.select_for_update().get(pk=self.pk)
+            if locked.assignee_id != new_id:
+                locked.assignee = assignee
+                locked.save(update_fields=["assignee"])
+                if assignee is not None and assignee.pk != actor.pk:
+                    locked._notify_assignee(assignee=assignee, actor=actor)
+                    emailed = True
+        self.refresh_from_db()
+        return emailed
+
+    def _notify_assignee(self, *, assignee: User, actor: User) -> None:
+        """Email ``assignee`` the request: its subject, message, photo count and a link to its page."""
+        from core.events.emit import emit
+        from core.events.registry import FEEDBACK_REQUEST_ASSIGNED
+
+        photo_count = self.photos.count()
+        if photo_count == 0:
+            photos_line = "No photos came with it."
+        elif photo_count == 1:
+            photos_line = "1 photo came with it. See it on the request page."
+        else:
+            photos_line = f"{photo_count} photos came with it. See them on the request page."
+        emit(
+            FEEDBACK_REQUEST_ASSIGNED,
+            actor=actor,
+            target=self,
+            context={
+                "user": assignee,
+                "sender_name": self.sender_label,
+                "request_subject": self.subject,
+                "request_message": self.message,
+                "photos_line": photos_line,
+                "request_url": self.inbox_url,
+            },
+            url=self.inbox_url,
+            period=f"feedback:{self.pk}:assigned:{assignee.pk}:{timezone.now():%Y%m%d%H%M%S%f}",
+            recipient_user_ids={assignee.pk},
+        )
 
     def apply_admin_update(self, *, status: str, comment: str, github_issue_url: str, actor: User) -> bool:
         """Save an admin's status and GitHub link, post their comment, and tell the sender when it matters.
@@ -4576,15 +4653,18 @@ class FeedbackComment(ThreadMessage):
         return True
 
     def _tell_staff_side(self) -> bool:
-        """The sender wrote (an admin on their own request too): tell the Webmasters minus the author.
+        """The sender wrote (an admin on their own request too): tell the Webmasters and the assignee, minus the author.
 
-        Runs once the comment commits, with the ``member_replied_at`` stamp, so the stamp is never
-        older than the moment an admin could first see the comment, and an admin opening the page
-        in between cannot clear it.
+        One set, so an assignee who is also a Webmaster is told once. Runs once the comment
+        commits, with the ``member_replied_at`` stamp, so the stamp is never older than the moment
+        an admin could first see the comment, and an admin opening the page in between cannot clear it.
         """
         from core.events.resolvers import webmasters
 
-        recipient_ids = {user.pk for user, _reason in webmasters({}) if user.pk != self.author_id}
+        told = {user.pk for user, _reason in webmasters({})}
+        if self.request.assignee_id is not None:
+            told.add(self.request.assignee_id)
+        recipient_ids = {pk for pk in told if pk != self.author_id}
         transaction.on_commit(lambda: self._replied(recipient_ids))
         return bool(recipient_ids)
 

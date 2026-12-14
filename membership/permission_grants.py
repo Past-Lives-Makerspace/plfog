@@ -41,6 +41,8 @@ GUILD_LEAD = "guild_lead"
 GUILD_STAFF = "guild_staff"
 #: An admin turning email and password sign in on or off for one account (#1659); logged only.
 PASSWORD_SIGN_IN = "password_sign_in"
+#: A member put on or taken off a guild's approved teachers list (#1677); logged only.
+GUILD_TEACHER = "guild_teacher"
 
 #: ``change`` in a permission row's payload.
 GRANTED = "granted"
@@ -71,7 +73,7 @@ def log_change(
         member: Whose permission changed.
         grant: An :class:`AdminCapability.Capability` value, ``AdminCapability.INSTRUCTOR``,
             ``ADMIN_ROLE`` or ``CLASS_REVIEWER``, :data:`GUILD_LEAD`, :data:`GUILD_STAFF` or
-            :data:`PASSWORD_SIGN_IN`.
+            :data:`PASSWORD_SIGN_IN` or :data:`GUILD_TEACHER`.
         change: :data:`GRANTED` or :data:`REMOVED`.
         by: Who did it: the admin, lead or staff member who saved, or the member themself.
         guild: The guild a Class Reviewer, lead or staff change is on.
@@ -157,6 +159,10 @@ def change_headline(payload: dict[str, Any], member_name: str, replaced_name: st
         if not granted:
             return f"Removed {member_name} as {payload['title']} of {payload['guild_name']}"
         return f"Added {member_name} to {payload['guild_name']} staff as {payload['title']}"
+    if grant == GUILD_TEACHER:
+        if not granted:
+            return f"Removed {member_name} from {payload['guild_name']} approved teachers"
+        return f"Approved {member_name} to teach for {payload['guild_name']}"
     if grant == PASSWORD_SIGN_IN:
         return f"Turned {'on' if granted else 'off'} password sign in for {member_name}"
     label = SetupPermission(grant).label

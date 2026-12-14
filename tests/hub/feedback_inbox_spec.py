@@ -65,13 +65,19 @@ def _comment_url(pk: int) -> str:
     return reverse("hub_admin_feedback_comment", args=[pk])
 
 
+def _assign_url(pk: int) -> str:
+    return reverse("hub_admin_feedback_assign", args=[pk])
+
+
 def _post(client: Client, request: FeedbackRequest, *, status: str, note: str = "", github: str = "", query: str = ""):
     url = _page(request.pk) + (f"?{query}" if query else "")
     return client.post(url, {"status": status, "comment": note, "github_issue_url": github})
 
 
 def describe_permissions():
-    @pytest.mark.parametrize("view", ["inbox", "page", "mark_live", "comment", "not_a_bug", "close"])
+    @pytest.mark.parametrize(
+        "view", ["inbox", "page", "mark_live", "comment", "not_a_bug", "close", "assign", "unassign"]
+    )
     def it_refuses_a_non_admin(client: Client, view: str):
         _member(client)
         request = FeedbackRequestFactory()
@@ -82,9 +88,11 @@ def describe_permissions():
             "comment": _comment_url(request.pk),
             "not_a_bug": reverse("hub_admin_feedback_not_a_bug", args=[request.pk]),
             "close": reverse("hub_admin_feedback_close", args=[request.pk]),
+            "assign": _assign_url(request.pk),
+            "unassign": reverse("hub_admin_feedback_unassign", args=[request.pk]),
         }[view]
 
-        posts = {"mark_live", "comment", "not_a_bug", "close"}
+        posts = {"mark_live", "comment", "not_a_bug", "close", "assign", "unassign"}
         response = client.post(url, {"body": "Zzsneaky", "comment": "Zzsneaky"}) if view in posts else client.get(url)
 
         assert response.status_code == 403
@@ -92,6 +100,7 @@ def describe_permissions():
         assert request.status == Status.RECEIVED
         assert request.comments.count() == 0
         assert request.staff_seen_at is None
+        assert request.assignee is None
 
     def it_sends_an_anonymous_visitor_to_log_in(client: Client):
         response = client.get(INBOX)
@@ -793,3 +802,255 @@ def describe_open_closed_all():
 
         assert list(response.context["page"].object_list) == [waiting]
         assert response.context["filters"]["status"] == ""
+
+
+def _toast(response) -> list[str]:
+    from django.contrib.messages import get_messages
+
+    return [str(message) for message in get_messages(response.wsgi_request)]
+
+
+def _assigned_mail() -> list:
+    return [message for message in mail.outbox if message.subject.startswith("Assigned to you:")]
+
+
+def _person(username: str, *, first: str = "", last: str = "") -> User:
+    return User.objects.create_user(
+        username=username, password="pass", email=f"{username}@example.com", first_name=first, last_name=last
+    )
+
+
+def describe_assigned_to_card():
+    """#1678: an admin assigns a request from its page, changes who has it, and takes it back."""
+
+    def it_shows_nobody_yet_and_an_assign_button(client: Client):
+        _admin(client)
+        request = FeedbackRequestFactory()
+
+        body = client.get(_page(request.pk)).content.decode()
+
+        assert "data-feedback-assignee-none>Nobody yet<" in body
+        assert "open-modal', 'feedback-assign')\">Assign</button>" in body
+        assert "data-feedback-unassign" not in body
+        assert "data-feedback-assign-form" in body
+
+    def it_lists_every_active_account_in_the_picker_with_its_email(client: Client):
+        _admin(client)
+        _person("zzpickme", first="Zzpick", last="Person")
+        gone = _person("zzgone", first="Zzgone", last="Person")
+        gone.is_active = False
+        gone.save()
+        request = FeedbackRequestFactory()
+
+        body = client.get(_page(request.pk)).content.decode()
+
+        assert 'data-member-option="Zzpick Person">Zzpick Person<small>zzpickme@example.com</small>' in body
+        assert "Zzgone" not in body
+
+    def it_tells_two_accounts_with_one_name_apart_by_email(client: Client):
+        _admin(client)
+        _person("twina", first="Zztwin", last="Same")
+        _person("twinb", first="Zztwin", last="Same")
+        request = FeedbackRequestFactory()
+
+        body = client.get(_page(request.pk)).content.decode()
+
+        assert 'data-member-option="Zztwin Same (twina@example.com)"' in body
+        assert 'data-member-option="Zztwin Same (twinb@example.com)"' in body
+
+    def it_assigns_the_picked_person_and_emails_them(client: Client):
+        _admin(client)
+        _person("kbkeeper", first="Zzkb", last="Keeper")
+        request = FeedbackRequestFactory()
+
+        response = client.post(_assign_url(request.pk) + "?status=all", {"assignee": "  zzkb   KEEPER "})
+
+        assert response.status_code == 302
+        assert response["Location"] == _page(request.pk) + "?status=all"
+        request.refresh_from_db()
+        assert request.assignee.username == "kbkeeper"
+        assert _toast(response) == ["Assigned to Zzkb Keeper. They were emailed."]
+        [message] = _assigned_mail()
+        assert message.to == ["kbkeeper@example.com"]
+        body = client.get(_page(request.pk)).content.decode()
+        assert 'Zzkb Keeper <span class="hub-text-muted">kbkeeper@example.com</span>' in body
+        assert "open-modal', 'feedback-assign')\">Change</button>" in body
+        assert "data-feedback-unassign" in body
+
+    def it_assigns_yourself_without_an_email(client: Client):
+        admin = _admin(client)
+        request = FeedbackRequestFactory()
+
+        response = client.post(_assign_url(request.pk), {"assignee": "inboxer@example.com"})
+
+        request.refresh_from_db()
+        assert request.assignee == admin
+        assert _toast(response) == ["Assigned to inboxer@example.com."]
+        assert _assigned_mail() == []
+
+    def it_changes_who_has_it(client: Client):
+        admin = _admin(client)
+        _person("firstowner", first="Zzfirst", last="Owner")
+        _person("nextowner", first="Zznext", last="Owner")
+        request = FeedbackRequestFactory()
+        request.assign(assignee=User.objects.get(username="firstowner"), actor=admin)
+
+        client.post(_assign_url(request.pk), {"assignee": "Zznext Owner"})
+
+        request.refresh_from_db()
+        assert request.assignee.username == "nextowner"
+        assert [message.to for message in _assigned_mail()] == [["firstowner@example.com"], ["nextowner@example.com"]]
+
+    def it_unassigns(client: Client):
+        admin = _admin(client)
+        request = FeedbackRequestFactory()
+        request.assign(assignee=_person("takenback"), actor=admin)
+
+        response = client.post(reverse("hub_admin_feedback_unassign", args=[request.pk]) + "?status=all")
+
+        assert response["Location"] == _page(request.pk) + "?status=all"
+        request.refresh_from_db()
+        assert request.assignee is None
+        assert _toast(response) == ["Unassigned."]
+        assert len(_assigned_mail()) == 1
+
+    def it_reopens_the_modal_with_an_error_for_a_name_that_matches_nobody(client: Client):
+        _admin(client)
+        request = FeedbackRequestFactory()
+
+        response = client.post(_assign_url(request.pk), {"assignee": "Zznobody Atall"})
+
+        assert response.status_code == 200
+        body = response.content.decode()
+        assert "Nobody has that name. Pick a person from the list." in body
+        assert "$dispatch('open-modal', 'feedback-assign')" in body
+        assert 'value="Zznobody Atall"' in body
+        request.refresh_from_db()
+        assert request.assignee is None
+
+    def it_only_assigns_on_a_post(client: Client):
+        _admin(client)
+        request = FeedbackRequestFactory()
+
+        assert client.get(_assign_url(request.pk)).status_code == 405
+
+
+def describe_an_assignee_who_is_not_an_admin():
+    """#1678: the assignee opens and answers the one request handed to them; everything else stays 403."""
+
+    @pytest.fixture
+    def handed(client: Client) -> FeedbackRequest:
+        admin = User.objects.create_superuser(username="handadmin", password="pass", email="handadmin@example.com")
+        assignee = _member(client, "handowner")
+        request = FeedbackRequestFactory(github_issue_url="https://github.com/example/zzissue/1")
+        request.assign(assignee=assignee, actor=admin)
+        mail.outbox.clear()
+        return request
+
+    def it_shows_from_assigned_to_and_the_conversation_only(client: Client, handed: FeedbackRequest):
+        response = client.get(_page(handed.pk))
+
+        assert response.status_code == 200
+        body = response.content.decode()
+        assert "data-feedback-sender" in body
+        assert "data-feedback-assignee-name>handowner@example.com" in body
+        assert "data-feedback-conversation" in body
+        assert "data-feedback-assign" not in body.replace("data-feedback-assignee", "")
+        assert "data-feedback-unassign" not in body
+        assert "data-feedback-resolve" not in body
+        assert "data-feedback-admin-form" not in body
+        assert "zzissue" not in body
+        assert "Back to inbox" not in body
+        assert "data-member-option" not in body
+        assert "hub_admin_member_edit" not in body and "/manage/members/" not in body
+
+    def it_does_not_mark_the_request_seen(client: Client, handed: FeedbackRequest):
+        client.get(_page(handed.pk))
+
+        handed.refresh_from_db()
+        assert handed.staff_seen_at is None
+
+    def it_posts_a_comment_that_reaches_the_sender(client: Client, handed: FeedbackRequest):
+        response = client.post(_comment_url(handed.pk), {"body": "Zzfixed on the wiki side"})
+
+        assert response.status_code == 302
+        [comment] = handed.comments.all()
+        assert comment.is_from_staff is True
+        assert comment.author.username == "handowner"
+        assert _toast(response) == [f"Sent. {handed.sender_label} was notified."]
+        [bell] = Notification.objects.filter(user=handed.user, trigger=FEEDBACK_COMMENT_ADDED)
+        assert bell.body == "Zzfixed on the wiki side"
+
+    def it_reshows_a_refused_comment_on_their_view(client: Client, handed: FeedbackRequest):
+        response = client.post(_comment_url(handed.pk), {"body": ""})
+
+        assert response.status_code == 200
+        body = response.content.decode()
+        assert "data-feedback-conversation" in body
+        assert "data-feedback-admin-form" not in body
+
+    def it_may_edit_their_own_comment(client: Client, handed: FeedbackRequest):
+        comment = handed.add_comment(author=User.objects.get(username="handowner"), body="Zzfirst try", photos=[])
+
+        response = client.post(
+            reverse("hub_thread_message_edit", args=["feedback", comment.pk]), {"body": "Zzsecond try", "next": "/"}
+        )
+
+        assert response.status_code == 302
+        comment.refresh_from_db()
+        assert comment.body == "Zzsecond try"
+
+    @pytest.mark.parametrize("view", ["inbox", "save", "assign", "unassign", "mark_live", "close"])
+    def it_refuses_the_inbox_and_every_admin_action(client: Client, handed: FeedbackRequest, view: str):
+        url = {
+            "inbox": INBOX,
+            "save": _page(handed.pk),
+            "assign": _assign_url(handed.pk),
+            "unassign": reverse("hub_admin_feedback_unassign", args=[handed.pk]),
+            "mark_live": reverse("hub_admin_feedback_mark_live", args=[handed.pk]),
+            "close": reverse("hub_admin_feedback_close", args=[handed.pk]),
+        }[view]
+
+        response = client.get(url) if view == "inbox" else client.post(url, {"status": Status.CLOSED, "comment": ""})
+
+        assert response.status_code == 403
+        handed.refresh_from_db()
+        assert handed.status == Status.RECEIVED
+        assert handed.assignee.username == "handowner"
+
+    @pytest.mark.parametrize("view", ["page", "comment"])
+    def it_refuses_a_request_not_assigned_to_them(client: Client, handed: FeedbackRequest, view: str):
+        other = FeedbackRequestFactory()
+
+        response = (
+            client.get(_page(other.pk)) if view == "page" else client.post(_comment_url(other.pk), {"body": "Zzsneak"})
+        )
+
+        assert response.status_code == 403
+        assert other.comments.count() == 0
+
+
+def describe_assigned_to_column():
+    def it_shows_the_assignee_or_a_muted_dash(client: Client):
+        admin = _admin(client)
+        mine = FeedbackRequestFactory()
+        mine.assign(assignee=_person("colowner", first="Zzcol", last="Owner"), actor=admin)
+        FeedbackRequestFactory()
+
+        body = client.get(INBOX).content.decode()
+
+        assert '<th scope="col">Assigned To</th>' in body
+        assert 'data-label="Assigned To" data-feedback-assignee>Zzcol Owner</td>' in body
+        assert (
+            'data-label="Assigned To" data-feedback-assignee><span class="hub-text-muted">&mdash;</span></td>' in body
+        )
+
+    def it_loads_every_assignee_without_a_query_per_row(client: Client):
+        admin = _admin(client)
+        FeedbackRequestFactory().assign(assignee=_person("rowa"), actor=admin)
+        client.get(INBOX)
+        few = _inbox_queries(client)
+        for index in range(4):
+            FeedbackRequestFactory().assign(assignee=_person(f"rowmore{index}"), actor=admin)
+
+        assert _inbox_queries(client) == few

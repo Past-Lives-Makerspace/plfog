@@ -1,0 +1,21 @@
+bump = "minor"
+audience = ["admins"]
+date = "2026-12-13"
+feature = "feedback.inbox-assign"
+guidance = "shots"
+target = "feedback.inbox-assign"
+title = "Assign a feedback request to the person who can fix it"
+changes = [
+  "On a request in the Feedback Inbox, Assign picks anyone with an account. They get an email with the request and a link to it.",
+  "The person it is assigned to can open that request and reply to the sender, even when they are not an admin.",
+  "The inbox shows who each request is assigned to.",
+]
+
+[[shots]]
+caption = "Open a request and press Assign on the Assigned To card."
+
+[[shots]]
+caption = "Type to narrow the list, pick a person, then press Assign and Email."
+
+[[shots]]
+caption = "The Assigned To column shows who has each request."

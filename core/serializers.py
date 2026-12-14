@@ -46,6 +46,7 @@ class FeedbackRequestSerializer(serializers.ModelSerializer):
 
     sender_name = serializers.CharField(source="sender_label", read_only=True)
     status_label = serializers.CharField(read_only=True)
+    assignee_name = serializers.CharField(source="assignee_label", read_only=True)
     photo_urls = serializers.SerializerMethodField()
     comments = FeedbackCommentSerializer(many=True, read_only=True)
 
@@ -60,6 +61,8 @@ class FeedbackRequestSerializer(serializers.ModelSerializer):
             "message",
             "user",
             "sender_name",
+            "assignee",
+            "assignee_name",
             "created_at",
             "status_changed_at",
             "github_issue_url",

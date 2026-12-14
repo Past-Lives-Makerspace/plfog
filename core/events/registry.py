@@ -554,7 +554,10 @@ AUTOMATION_FAILED = "automation.failed"  # a scheduled job failed (Webmasters, o
 FEEDBACK_REQUEST_LIVE = "feedback.request_live"  # a release listing your request shipped (#693 part 2)
 FEEDBACK_REQUEST_UPDATED = "feedback.request_updated"  # your feature request or bug report moved, or got a note (#693)
 FEEDBACK_COMMENT_ADDED = "feedback.comment_added"  # Past Lives wrote on a request you sent
-FEEDBACK_MEMBER_REPLIED = "feedback.member_replied"  # a sender wrote back on their request (the Webmasters)
+FEEDBACK_MEMBER_REPLIED = (
+    "feedback.member_replied"  # a sender wrote back on their request (the Webmasters and the assignee)
+)
+FEEDBACK_REQUEST_ASSIGNED = "feedback.request_assigned"  # an admin handed you a feedback request (#1678)
 ORIENTATION_MESSAGE_TO_MEMBER = "orientation.message_to_member"  # an orientor wrote on your orientation booking
 ORIENTATION_MESSAGE_TO_ORIENTORS = "orientation.message_to_orientors"  # a member wrote on their orientation booking
 ORIENTATION_CONFIRMED_TO_LEAD = "orientation.confirmed_to_lead"  # someone else confirmed one in your guild (#1127)
@@ -1530,15 +1533,32 @@ _NEW_EVENTS: list[EventType] = [
         activity_kind=None,
     ),
     # feedback.member_replied — the sender of a request wrote a comment back. Goes to the
-    # Webmasters, never a settings email list; the sender passes that set minus the author, so
-    # a Webmaster commenting on their own request is not told about it. The period is the
-    # comment. No activity row: the thread and the inbox's Member replied pill are the record.
+    # Webmasters and the request's assignee (#1678), never a settings email list; the sender
+    # passes that set minus the author, so a Webmaster commenting on their own request is not
+    # told about it. The period is the comment. No activity row: the thread and the inbox's
+    # Member replied pill are the record.
     EventType(
         key=FEEDBACK_MEMBER_REPLIED,
         label="Replies on feedback requests",
-        description="A member wrote back on a feature request, bug report or feedback they sent. Goes to the Webmasters.",
+        description=(
+            "A member wrote back on a feature request, bug report or feedback they sent. "
+            "Goes to the Webmasters and whoever it is assigned to."
+        ),
         category="Your requests",
         recipient=Recipients.WEBMASTERS,
+        channels=(_IN_APP_ON, _EMAIL_ON),
+        activity_kind=None,
+    ),
+    # feedback.request_assigned — an admin assigned a feedback request to one person, who may
+    # then open it and answer it (#1678). FeedbackRequest.assign passes that one account; assigning
+    # yourself or the person who already has it sends nothing. The period carries the assignee
+    # and a timestamp, so each assignment emails once. No activity row: the request is the record.
+    EventType(
+        key=FEEDBACK_REQUEST_ASSIGNED,
+        label="Feedback requests assigned to you",
+        description="An admin handed you a feature request, bug report or feedback to answer.",
+        category="Your requests",
+        recipient=Recipients.SINGLE_USER,
         channels=(_IN_APP_ON, _EMAIL_ON),
         activity_kind=None,
     ),

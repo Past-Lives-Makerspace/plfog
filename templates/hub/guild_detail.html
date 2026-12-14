@@ -141,6 +141,7 @@
     </div>
 </div>
 {% if member %}{% include "hub/partials/_guild_invite_banner.html" %}{% endif %}
+{% if teach_locked %}{% include "components/modal.html" with modal_id="teach-locked" modal_title="Teach a Class" modal_size="sm" modal_body_include="hub/partials/_guild_teach_locked.html" %}{% endif %}
 {% if can_invite_to_guild %}{% include "components/modal.html" with modal_id="guild-invite" modal_title="Invite Members" modal_size="md" %}{% endif %}
 {# What's New (#1007): the statbar button loads /whats-new/?feature=guild into this modal's body on open. #}
 {% include "hub/partials/_guild_location_status.html" %}
@@ -342,10 +343,11 @@
                     Join an Orientation
                 </button>
                 {% endif %}
-                <a href="{% url 'classes:teach_class_create' %}" class="pl-btn pl-btn--secondary" style="width:100%;">
+                {# Only approved teachers (#1677): someone not approved gets the guild's message in a modal, never the form. #}
+                {% if teach_locked %}<button type="button" class="pl-btn pl-btn--secondary" style="width:100%;" data-teach-locked @click="$dispatch('open-modal', 'teach-locked')">{% else %}<a href="{% url 'classes:teach_class_create' %}" class="pl-btn pl-btn--secondary" style="width:100%;">{% endif %}
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right:0.35rem;"><path d="M22 10 12 5 2 10l10 5 10-5z"/><path d="M6 12v5c0 1 2.5 3 6 3s6-2 6-3v-5"/></svg>
                     Teach a Class
-                </a>
+                {% if teach_locked %}</button>{% else %}</a>{% endif %}
                 {% if guild.guild_lead.primary_email and guild.guild_lead|is_public:"email" %}
                 <a href="mailto:{{ guild.guild_lead.primary_email }}" class="pl-btn pl-btn--secondary" style="width:100%;">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right:0.35rem;"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-10 5L2 7"/></svg>
