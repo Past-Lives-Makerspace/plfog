@@ -208,11 +208,37 @@ lived with the bug, so it is news.
 
 `changelog.d/` grows until someone sweeps it: move the entries into `changelog/history.json`,
 set `changelog/base.json` to the current `VERSION`, and delete the fragments. That is the new
-"start a fresh release line", and it is a deliberate housekeeping PR — usually right after the
-release email goes out, since the email offers exactly the unswept fragments as its cards.
+"start a fresh release line", and it is a deliberate housekeeping PR: before a `major`, which
+only folds to an exact `X.0.0` over a fresh base, or right after the release email goes out,
+since the email offers exactly the unswept fragments as its cards.
 
-Nothing breaks if you never sweep. It is tidiness, plus what keeps a second major's number
-exact.
+`scripts/sweep_changelog.py` does it. Fetch first, read the plan, then write it:
+
+```sh
+git fetch origin
+.venv/bin/python scripts/sweep_changelog.py            # print the plan, touch nothing
+.venv/bin/python scripts/sweep_changelog.py --write    # apply it
+```
+
+It decides each fragment against `origin/main` (`--ref` to name another branch):
+
+- **On `main`: swept.** A `members` fragment is frozen into `history.json` exactly as the
+  changelog shows it (title, bullets, slug, audiences, feature, guidance, target, shots), plus
+  the version its push shipped as, which it folds from git history so no number is guessed.
+  An `internal` one gets no entry, as the changelog already leaves it out. Each is counted into
+  the new `base.json` and its file deleted. `requests` are not frozen: run the sweep only once
+  `announce_live_requests` has told every listed request (an unknown or general feedback number
+  never will, so note those in the PR).
+- **Added on `main` once but gone from it: already swept.** The file is deleted; nothing is
+  frozen or counted twice.
+- **Never on `main`: kept.** The branch's own fragment, such as the release PR's `major`, stays
+  and folds over the new base.
+
+So it is safe to re-run: after merging a newer `main` into the release branch, run it again
+right before merge and it sweeps only what arrived since. With nothing to sweep it says so and
+changes nothing. The sweep never moves `VERSION`; only the fragments left after it do.
+
+Nothing breaks if you never sweep. It is tidiness, plus what keeps a major's number exact.
 
 ## Entries that are owed but deliberately unwritten
 

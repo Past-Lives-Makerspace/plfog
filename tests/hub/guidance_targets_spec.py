@@ -66,7 +66,11 @@ def describe_guidance_targets():
         # The walk itself must be alive: zero hits would mean the regex or the root went stale,
         # and the specs below would pass vacuously. The fragment this shipped with names one.
         assert ("hub/partials/_whats_new_button.html", "home.whats-new-button") in _template_targets()
-        assert ("changelog.d/1051-open-it-destination.toml", "home.whats-new-button") in _declared_targets()
+        # Swept since: the fragment's entry now sits in history.json under its title.
+        assert (
+            "changelog/history.json: 'Open buttons say where they go'",
+            "home.whats-new-button",
+        ) in _declared_targets()
         assert ("hub/guild_detail.html", "guild.share") in _template_targets()
 
     def it_holds_every_declared_target_to_a_template():
