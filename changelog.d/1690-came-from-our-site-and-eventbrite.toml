@@ -6,5 +6,6 @@ changes = [
   "A sign-up that arrived through an untagged link on pastlives.space now says so on its Came from line, instead of 'not known'.",
   "A tagged link to classes.pastlives.space itself keeps its tags, even though that address forwards to the class list.",
   "A sign-up from someone who opened another booker's own booking page (a shared link) now says 'booking-link / shared'.",
+  "When pastlives.space passes along where a visitor was before the website (a Google search, an Instagram ad), the Came from line names that first, then the website link they clicked.",
   "An Eventbrite sign-up names where on Eventbrite the buyer found the class, using Eventbrite's own code.",
 ]

@@ -114,6 +114,65 @@ def describe_remember():
         assert len(request.session[SESSION_KEY]["source"]) == 100
 
 
+def describe_the_first_landing_carried_from_pastlives_space():
+    # Registration #665 (2026-12-13): the website tags its own links (utm_source=website), and that tag
+    # replaced where the person really came from. pastlives.space keeps the visitor's first landing
+    # and adds it to every link into the portal as pl_site / pl_source / pl_medium / pl_campaign.
+
+    def it_keeps_the_sending_site_as_the_source_and_the_website_link_as_the_way_in():
+        request = _request("/classes/x/?utm_source=website&utm_medium=homepage&pl_site=www.Google.com")
+        remember(request)
+        assert request.session[SESSION_KEY] == {
+            "source": "",
+            "medium": "",
+            "campaign": "",
+            "site": "google.com",
+            "via": "website · homepage",
+        }
+
+    def it_keeps_the_tags_they_first_landed_with():
+        request = _request(
+            "/classes/x/?utm_source=website&utm_medium=classes-page"
+            "&pl_source=instagram&pl_medium=paid&pl_campaign=wheel-101&pl_site=instagram.com"
+        )
+        remember(request)
+        assert request.session[SESSION_KEY] == {
+            "source": "instagram",
+            "medium": "paid",
+            "campaign": "wheel-101",
+            "site": "",
+            "via": "website · classes-page",
+        }
+
+    def it_names_the_website_as_the_way_in_when_its_link_was_untagged():
+        request = _request("/classes/x/?pl_site=duckduckgo.com", referrer="https://www.pastlives.space/classes")
+        remember(request)
+        assert request.session[SESSION_KEY]["site"] == "duckduckgo.com"
+        assert request.session[SESSION_KEY]["via"] == "website"
+
+    @pytest.mark.parametrize("site", ["pastlives.space", "www.pastlives.space", "classes.pastlives.space", ""])
+    def it_ignores_a_first_landing_that_is_pastlives_itself(site):
+        request = _request(f"/classes/x/?utm_source=website&utm_medium=homepage&pl_site={site}")
+        remember(request)
+        assert request.session[SESSION_KEY] == {
+            "source": "website",
+            "medium": "homepage",
+            "campaign": "",
+            "site": "",
+        }
+
+    def it_keeps_the_host_only_from_a_full_address():
+        request = _request("/classes/x/?pl_site=https://www.google.com/search?q=wheel+throwing")
+        remember(request)
+        assert request.session[SESSION_KEY]["site"] == "google.com"
+
+    def it_cuts_an_overlong_carried_label_to_fit_its_field():
+        request = _request("/classes/x/?pl_source=" + "a" * 300 + "&utm_source=website&utm_medium=" + "b" * 300)
+        remember(request)
+        assert len(request.session[SESSION_KEY]["source"]) == 100
+        assert len(request.session[SESSION_KEY]["via"]) <= 100
+
+
 def describe_the_middleware():
     def _run(request):
         VisitSourceMiddleware(lambda r: HttpResponse())(request)
@@ -136,6 +195,15 @@ def describe_the_middleware():
         assert SESSION_KEY not in _run(_request("/classes/x/?utm_source=instagram", method="post")).session
 
 
+def describe_stamp_visit_source_with_a_way_in():
+    def it_copies_the_way_in_onto_the_registration():
+        request = _request("/classes/x/?utm_source=website&utm_medium=homepage&pl_site=google.com")
+        remember(request)
+        registration = SimpleNamespace()
+        stamp_visit_source(request, registration)
+        assert (registration.came_from_site, registration.came_via) == ("google.com", "website · homepage")
+
+
 def describe_stamp_visit_source():
     def it_copies_what_was_remembered_onto_the_registration():
         request = _request("/classes/x/?utm_source=instagram&utm_medium=social")
@@ -156,4 +224,5 @@ def describe_stamp_visit_source():
             "came_from_medium": "",
             "came_from_campaign": "",
             "came_from_site": "",
+            "came_via": "",
         }

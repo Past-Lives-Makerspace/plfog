@@ -79,10 +79,30 @@ def _campaign_words(campaign: str) -> str:
 def came_from(registration: Registration) -> str:
     """The piece of marketing that brought this sign-up, as a person would name it.
 
+    When pastlives.space carried over where they were before it (``came_via``), that comes first
+    and the website's link second: "google.com (another website), then pastlives.space (homepage link)".
+
     Returns:
         A short phrase for the ``Came from:`` line, never blank: "not known (no tracked link)" when
         the person arrived untagged from nowhere the portal could see.
     """
+    origin = _origin(registration)
+    if registration.came_via:
+        return f"{origin}, then {_via(registration.came_via)}"
+    return origin
+
+
+def _via(via: str) -> str:
+    """The website link they clicked, from its stored tags: "website · homepage" reads "pastlives.space (homepage link)"."""
+    source, _, rest = via.partition(" · ")
+    if source != "website":
+        return via
+    medium = rest.split(" · ")[0]
+    return CHANNEL_NAMES["website"] + (f" ({_campaign_words(medium)} link)" if medium else "")
+
+
+def _origin(registration: Registration) -> str:
+    """The source the ``came_from_*`` fields name, before any way in through the website."""
     from classes.models import Registration as RegistrationModel
 
     source = _tag(registration.came_from_source)

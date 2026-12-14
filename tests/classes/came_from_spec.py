@@ -134,6 +134,20 @@ def describe_they_said():
         assert marketing.they_said(_reg()) == "no answer"
 
 
+def describe_came_from_by_way_of_pastlives_space():
+    def it_names_where_they_were_before_the_website_then_the_link_they_clicked(db):
+        reg = _reg(came_from_site="google.com", came_via="website · homepage")
+        assert marketing.came_from(reg) == "google.com (another website), then pastlives.space (homepage link)"
+
+    def it_names_a_tagged_first_landing_then_the_website(db):
+        reg = _reg(
+            came_from_source="instagram", came_from_medium="paid", came_from_campaign="wheel-101", came_via="website"
+        )
+        assert marketing.came_from(reg) == (
+            "Past Lives Makerspace Instagram ad (boosted post for wheel 101), then pastlives.space"
+        )
+
+
 def describe_came_from_tally():
     def it_counts_confirmed_sign_ups_from_the_same_piece_and_what_they_paid(db):
         tags = {"came_from_source": "newsletter", "came_from_medium": "email", "came_from_campaign": "dec-catalog"}
