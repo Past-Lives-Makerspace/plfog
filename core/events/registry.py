@@ -273,6 +273,8 @@ _PUSH_ON_BY_DEFAULT: frozenset[str] = frozenset(
         "tour.trade",
         # Sell Your Work: a Shopper bought one of your pieces (#1484)
         "sell.piece_sold",
+        # Someone you toured or referred joined Past Lives: you earned $50 (#1311)
+        "billing.tour_credit_earned",
     }
 )
 
@@ -541,6 +543,7 @@ BILLING_ORIENTATION_BILL_UNPAID = "billing.orientation_bill_unpaid"  # a bill yo
 BILLING_PAYOUT_FAILED_ADMIN = "billing.payout_failed_admin"  # Stripe rejected a payout transfer (#662)
 BILLING_PAYOUTS_INVITE = "billing.payouts_invite"  # a payee's first owed share: set up payouts (#662)
 BILLING_PAYOUT_REVERSAL_FAILED_ADMIN = "billing.payout_reversal_failed_admin"  # a share take back failed (#662)
+BILLING_TOUR_CREDIT_EARNED = "billing.tour_credit_earned"  # someone you toured or referred joined: $50 (#1311)
 # Staff and admin emails that used to go out to a fixed address list (#524). The four
 # payment alerts keep their old trigger_kind strings as keys, so the email log reads as one series.
 CLASS_REGISTRATION_ADMIN_NOTICE = "class_registration_admin_notice"  # the Admins' copy of a new registration
@@ -1331,6 +1334,17 @@ _NEW_EVENTS: list[EventType] = [
         key=BILLING_PAYOUTS_INVITE,
         label="Set up payouts",
         description="You earned a share and could get paid through Stripe days after you teach or sell.",
+        category="Billing",
+        recipient=Recipients.SINGLE_USER,
+        channels=(_IN_APP_ON, _EMAIL_ON),
+        activity_kind=None,
+    ),
+    # billing.tour_credit_earned — someone the member toured or referred joined Past Lives: a $50
+    # credit (#1311). Once per credit, new or backfilled; in-app, email and push all on.
+    EventType(
+        key=BILLING_TOUR_CREDIT_EARNED,
+        label="Tour or referral credit earned",
+        description="Someone you gave a tour to or referred joined Past Lives, and you earned $50.",
         category="Billing",
         recipient=Recipients.SINGLE_USER,
         channels=(_IN_APP_ON, _EMAIL_ON),

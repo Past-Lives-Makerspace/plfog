@@ -67,6 +67,7 @@ _BRAND_NEW_KEYS = {
     "billing.payout_failed_admin",
     "billing.payouts_invite",
     "billing.payout_reversal_failed_admin",
+    "billing.tour_credit_earned",
     "class_cancelled_admin_notice",
     "class_rescheduled",
     "class_rescheduled_lead_notice",

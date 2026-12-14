@@ -809,6 +809,14 @@ class Member(models.Model):
         ),
     )
     join_date = models.DateField(null=True, blank=True)
+    became_member_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text=(
+            "When this row first held Active, Former or Suspended: blank for someone who has never been a "
+            "member. Set once and never cleared, so a returning member earns nobody a tour credit (#1311)."
+        ),
+    )
     cancellation_date = models.DateField(null=True, blank=True)
     committed_until = models.DateField(null=True, blank=True)
     show_in_directory = models.BooleanField(
@@ -2617,6 +2625,7 @@ class Member(models.Model):
             and not getattr(self, "_skip_airtable_sync", False)
         )
         granted_teaching = self._granting_teaching(kwargs.get("update_fields"))
+        first_active = self._stamp_became_member(kwargs) if writes_status else False
         if granted_teaching:
             # Every new instructor gets a personal discount code (#1065), in one transaction with
             # the grant: a grant that saved with no code, or a code for a grant that rolled back,
@@ -2652,6 +2661,13 @@ class Member(models.Model):
             from core.tasks import enqueue_on_commit
 
             enqueue_on_commit(push_member_status, self.pk)
+        if first_active:
+            # #1311: someone who joins for the first time may earn their tour guide and their
+            # referrer a $50 credit. Matching runs in the worker, so the Airtable pull never waits on it.
+            from billing.tour_credits import record_tour_credits
+            from core.tasks import enqueue_on_commit
+
+            enqueue_on_commit(record_tour_credits, self.pk)
         if left_active and writes_status:
             # Only an Active member runs orientations (#1129): their open times go in every guild
             # and on every tool once the status change commits. Robust, so a failing sweep never
@@ -2713,6 +2729,24 @@ class Member(models.Model):
                 role=GuildStaffMembership.Role.CO_LEAD, guild__is_active=True, guild__deleted_at__isnull=True
             ).exists()
         )
+
+    #: The statuses that mean someone is, or has been, a member (#1311); Invited and Guest never were.
+    MEMBER_STATUSES: ClassVar[frozenset[str]] = frozenset({Status.ACTIVE, Status.FORMER, Status.SUSPENDED})
+
+    def _stamp_became_member(self, save_kwargs: dict[str, Any]) -> bool:
+        """Stamp ``became_member_at`` the first time this row holds a member status (#1311).
+
+        Adds the column to ``update_fields`` when the save names its fields. Returns whether this save
+        is the row's first time Active, which is when someone joins: a row that was Former or Suspended
+        first is already stamped, so it never counts as joining.
+        """
+        if self.became_member_at is not None or self.status not in self.MEMBER_STATUSES:
+            return False
+        self.became_member_at = timezone.now()
+        update_fields = save_kwargs.get("update_fields")
+        if update_fields is not None:
+            save_kwargs["update_fields"] = {*update_fields, "became_member_at"}
+        return self.status == self.Status.ACTIVE
 
     def _turning_former(self, update_fields: Iterable[str] | None) -> bool:
         """Whether this save moves an existing member from another status to Former.

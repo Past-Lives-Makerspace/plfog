@@ -1,0 +1,8 @@
+bump = "minor"
+date = "2026-12-13"
+title = "You earn $50 when someone you toured or referred joins"
+changes = [
+  "When someone you gave a tour to becomes a member, you earn a $50 tour credit.",
+  "When a visitor names you as the member who told them about Past Lives and then joins, you earn a $50 referral credit.",
+  "You get a notice in the bell, by email and on your phone each time, and credits from tours since November 17 are counted too.",
+]

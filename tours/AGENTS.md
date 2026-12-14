@@ -86,7 +86,7 @@ Public URLs (`tours/public_urls.py`): `tours_public:book` (the host's root), `ma
 
 ## Get Set Up and the Guide tab
 
-`views._setup` puts the Get Set Up card (`tours/setup.py`, `TOUR_GUIDE_SETUP`) above every tab for a grant holder; the calendar and hours steps need Full. The $50 `PAY_RULE` is stated, never tracked. The Guide tab (`tour_guide`) renders the wiki page linked by `WikiPage.guide_for`.
+`views._setup` puts the Get Set Up card (`tours/setup.py`, `TOUR_GUIDE_SETUP`) above every tab for a grant holder; the calendar and hours steps need Full. The $50 `PAY_RULE` is recorded as a `billing.TourCredit` when the visitor joins (#1311, `billing/tour_credits.py`, which matches a tour by email, account, full name (`kiosk.full_name_matches`) or phone). The Guide tab (`tour_guide`) renders the wiki page linked by `WikiPage.guide_for`.
 
 ## Staff pages
 
