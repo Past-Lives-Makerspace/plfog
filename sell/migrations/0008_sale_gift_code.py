@@ -45,4 +45,17 @@ class Migration(migrations.Migration):
                 name="sale_payment_intent_once",
             ),
         ),
+        migrations.AlterField(
+            model_name="sale",
+            name="stripe_session_id",
+            field=models.CharField(
+                blank=True,
+                default="",
+                help_text=(
+                    "The Stripe Checkout Session the Shopper paid through, or for a sale a gift code paid in full "
+                    "(#1490 part 8) ``code-`` and the page's one time press token, so a double tap sells once."
+                ),
+                max_length=255,
+            ),
+        ),
     ]

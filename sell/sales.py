@@ -152,8 +152,12 @@ def _lock_code(certificate_id: int) -> int:
     return Credit.objects.code_balance(certificate)
 
 
+#: A covered sale's ``stripe_session_id``: ``code-`` and the press token its page carried (#1490 part 8).
+CODE_PRESS_PREFIX = "code-"
+
+
 def buy_with_code(
-    piece_id: int, *, certificate_id: int, shown_cents: int, buyer_name: str, buyer_email: str
+    piece_id: int, *, certificate_id: int, shown_cents: int, buyer_name: str, buyer_email: str, press: str
 ) -> Sale | None:
     """Sell one copy of a piece a gift code pays for in full, with no card and no Stripe (#1490 part 8).
 
@@ -161,14 +165,22 @@ def buy_with_code(
     the code must still pay exactly ``shown_cents``, the whole price. Returns the sale, or None when no
     copy is left or the piece is no longer for sale.
 
+    ``press`` is the one time token the page carried, kept on the sale as its session id: a second
+    submit of the same page (a double tap) waits on the piece's lock and gets the first one's sale,
+    so one press never sells twice or spends the code twice.
+
     Raises:
         CodeChanged: The code no longer pays the whole price the page showed.
     """
     from billing.credit_spend import plan_spend
     from sell.models import Piece, Sale
 
+    session_id = f"{CODE_PRESS_PREFIX}{press}"
     with transaction.atomic():
         piece = Piece.objects.select_for_update().filter(pk=piece_id).first()
+        pressed = Sale.objects.filter(stripe_session_id=session_id, piece_id=piece_id).first()
+        if pressed is not None:
+            return pressed
         if piece is None or not piece.open_for_checkout():
             return None
         spend = plan_spend(piece.price_cents, 0, _lock_code(certificate_id))
@@ -177,7 +189,7 @@ def buy_with_code(
         return Sale.record(
             piece,
             payment_intent="",
-            session_id="",
+            session_id=session_id,
             amount_cents=0,
             buyer_name=buyer_name,
             buyer_email=buyer_email,

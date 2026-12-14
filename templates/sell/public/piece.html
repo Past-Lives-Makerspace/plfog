@@ -46,7 +46,7 @@
         {% if can_buy %}
         <form method="post" action="{% url 'sell_public:buy' piece.uuid %}" id="piece-buy-form" class="pl-piece__buy" hx-boost="false">
           {% csrf_token %}
-          {% if code.certificate %}<input type="hidden" name="gift_code" value="{{ code.certificate.code }}"><input type="hidden" name="gift_shown_cents" value="{{ code.spend.code_cents }}">{% endif %}
+          {% if code.certificate %}<input type="hidden" name="gift_code" value="{{ code.certificate.code }}"><input type="hidden" name="gift_shown_cents" value="{{ code.spend.code_cents }}">{% if code.spend.covers %}<input type="hidden" name="press" value="{{ press }}">{% endif %}{% endif %}
           <button type="submit" class="pl-btn pl-btn--primary" data-piece-buy>Yes, buy it</button>
         </form>
         {% endif %}

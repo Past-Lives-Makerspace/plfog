@@ -8,6 +8,8 @@ path there (``PUBLIC_ONLY_PATH_PREFIXES``), so a printed label keeps working for
 from __future__ import annotations
 
 import logging
+import re
+import uuid
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast
 
@@ -47,6 +49,10 @@ CODE_CHANGED = "Your gift code changed since you applied it. Check the price and
 
 #: The session key the return page reads a sale a gift code paid in full from, as Stripe's session id is for a card.
 CODE_SALE_SESSION_KEY = "piece_code_sale"
+
+
+#: The one time token a covered sale's page carries, so a double tap sells once (``sales.buy_with_code``).
+PRESS_TOKEN = re.compile(r"[0-9a-f]{32}")
 
 
 @dataclass(frozen=True)
@@ -93,6 +99,7 @@ def _piece_context(request: HttpRequest, piece: Piece, *, typed: str = "", **ext
         "takes_codes": takes_codes,
         "code": _code_quote(request, piece, typed) if takes_codes else None,
         "code_open": "gift_open" in request.GET or bool(typed),
+        "press": uuid.uuid4().hex,
         **NAV,
         **extra,
     }
@@ -167,6 +174,10 @@ def _buy_with_code(request: HttpRequest, piece: Piece, quote: CodeQuote) -> Http
     the return page, so nobody else's sale can be opened by its number.
     """
     form = CodeBuyerForm(request.POST)
+    press = request.POST.get("press", "")
+    if not PRESS_TOKEN.fullmatch(press):
+        messages.error(request, CODE_CHANGED)
+        return redirect("sell_public:piece", token=piece.uuid)
     if not form.is_valid():
         typed = cast("GiftCertificate", quote.certificate).code
         return render(request, "sell/public/piece.html", _piece_context(request, piece, typed=typed, buyer_form=form))
@@ -177,6 +188,7 @@ def _buy_with_code(request: HttpRequest, piece: Piece, quote: CodeQuote) -> Http
             shown_cents=quote.spend.code_cents,
             buyer_name=form.cleaned_data["buyer_name"],
             buyer_email=form.cleaned_data["buyer_email"],
+            press=press,
         )
     except sales.CodeChanged:
         messages.error(request, CODE_CHANGED)
@@ -195,7 +207,8 @@ def _paid_with_code(sale: Sale | None) -> dict[str, Any]:
     certificate = cast("GiftCertificate", line.certificate) if line is not None else None
     return {
         "sale": sale,
-        "gift_code": certificate.code if certificate is not None else "",
+        # Only the last four: the return address can be shared, and the code still holds money.
+        "gift_code": f"ending {certificate.code[-4:]}" if certificate is not None else "",
         "code_left_cents": Credit.objects.code_balance(certificate) if certificate is not None else 0,
     }
 

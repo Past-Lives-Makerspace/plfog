@@ -578,7 +578,13 @@ class Sale(models.Model):
         ),
     )
     stripe_session_id = models.CharField(
-        max_length=255, blank=True, default="", help_text="The Stripe Checkout Session the Shopper paid through."
+        max_length=255,
+        blank=True,
+        default="",
+        help_text=(
+            "The Stripe Checkout Session the Shopper paid through, or for a sale a gift code paid in full "
+            "(#1490 part 8) ``code-`` and the page's one time press token, so a double tap sells once."
+        ),
     )
     sold_at = models.DateTimeField(default=timezone.now, help_text="When the card was charged.")
     past_lives_percent = models.PositiveSmallIntegerField(

@@ -31,6 +31,7 @@ from tests.sell.factories import PieceFactory
 pytestmark = pytest.mark.django_db
 
 CLASSES = "classes.pastlives.space"
+PRESS = "a" * 32
 STRIPE = "billing.stripe_utils"
 _codes = itertools.count(1)
 
@@ -261,7 +262,8 @@ def describe_buying_with_a_code_that_pays_part():
         response = Client().get(f"/p/{piece.uuid}/bought/", {"session_id": session_id}, HTTP_HOST=CLASSES, secure=True)
         html = response.content.decode()
         assert "Thank you." in html
-        assert f"Gift code {certificate.code}" in html
+        assert f"Gift code ending {certificate.code[-4:]}" in html
+        assert certificate.code not in html
         assert "Your card</span><span>$8.00" in html
         assert "$10.00 stays on the code for next time." in html
 
@@ -329,6 +331,7 @@ def describe_buying_with_a_code_that_pays_it_all():
                 "gift_shown_cents": "2800",
                 "buyer_name": "Sam Okafor",
                 "buyer_email": "sam@example.com",
+                "press": PRESS,
             },
             HTTP_HOST=CLASSES,
             secure=True,
@@ -347,7 +350,7 @@ def describe_buying_with_a_code_that_pays_it_all():
         assert piece.quantity == 0
         html = client.get(response["Location"], HTTP_HOST=CLASSES, secure=True).content.decode()
         assert "Thank you." in html
-        assert f"Gift code {certificate.code}</span><span>$28.00" in html
+        assert f"Gift code ending {certificate.code[-4:]}</span><span>$28.00" in html
         assert "Your card" not in html
         assert "$22.00 stays on the code for next time." in html
         assert "A receipt is on its way to your email." in html
@@ -355,16 +358,56 @@ def describe_buying_with_a_code_that_pays_it_all():
     def it_lets_two_covered_sales_share_the_blank_payment_intent(codes_on):
         piece = _piece(quantity=2)
         certificate = _certificate(10000)
-        for _ in range(2):
+        for n in range(2):
             sales.buy_with_code(
-                piece.pk, certificate_id=certificate.pk, shown_cents=2800, buyer_name="Sam", buyer_email="s@example.com"
+                piece.pk,
+                certificate_id=certificate.pk,
+                shown_cents=2800,
+                buyer_name="Sam",
+                buyer_email="s@example.com",
+                press=f"{n:032x}",
             )
         assert Sale.objects.filter(stripe_payment_intent_id="").count() == 2
+
+    def it_sells_once_when_the_same_page_is_submitted_twice(codes_on, stripe):
+        piece = _piece(quantity=3)
+        certificate = _certificate(10000)
+        data = {
+            "gift_code": certificate.code,
+            "gift_shown_cents": "2800",
+            "buyer_name": "Sam",
+            "buyer_email": "s@x.com",
+            "press": PRESS,
+        }
+        first = _buy(piece, **data)
+        second = _buy(piece, **data)
+        assert first["Location"] == second["Location"] == f"/p/{piece.uuid}/bought/?code=1"
+        assert Sale.objects.count() == 1
+        assert Sale.objects.get().stripe_session_id == f"code-{PRESS}"
+        assert Credit.objects.code_balance(certificate) == 7200
+        piece.refresh_from_db()
+        assert piece.quantity == 2
+
+    def it_carries_a_fresh_press_token_on_a_covered_page(codes_on):
+        certificate = _certificate(5000)
+        html = _page(_piece(), gift_code=certificate.code)
+        assert 'name="press" value="' in html
+
+    def it_refuses_a_covered_post_with_no_press_token(codes_on, stripe):
+        piece = _piece()
+        certificate = _certificate(5000)
+        response = _buy(
+            piece, gift_code=certificate.code, gift_shown_cents="2800", buyer_name="Sam", buyer_email="s@x.com"
+        )
+        assert response["Location"] == f"/p/{piece.uuid}/"
+        assert not Sale.objects.exists()
 
     def it_asks_again_when_the_name_or_email_is_missing(codes_on, stripe):
         piece = _piece()
         certificate = _certificate(5000)
-        response = _buy(piece, gift_code=certificate.code, gift_shown_cents="2800", buyer_email="not an email")
+        response = _buy(
+            piece, gift_code=certificate.code, gift_shown_cents="2800", buyer_email="not an email", press=PRESS
+        )
         html = response.content.decode()
         assert response.status_code == 200
         assert "Enter your name." in html
@@ -383,6 +426,7 @@ def describe_buying_with_a_code_that_pays_it_all():
                     "gift_shown_cents": "2800",
                     "buyer_name": "Sam",
                     "buyer_email": "s@x.com",
+                    "press": PRESS,
                 },
                 HTTP_HOST=CLASSES,
                 secure=True,
@@ -395,7 +439,12 @@ def describe_buying_with_a_code_that_pays_it_all():
         certificate = _certificate(5000)
         with patch("sell.sales.buy_with_code", return_value=None):
             response = _buy(
-                piece, gift_code=certificate.code, gift_shown_cents="2800", buyer_name="Sam", buyer_email="s@x.com"
+                piece,
+                gift_code=certificate.code,
+                gift_shown_cents="2800",
+                buyer_name="Sam",
+                buyer_email="s@x.com",
+                press=PRESS,
             )
         assert response["Location"] == f"/p/{piece.uuid}/"
 
@@ -404,14 +453,24 @@ def describe_buying_with_a_code_that_pays_it_all():
         hidden = _piece(is_hidden=True)
         assert (
             sales.buy_with_code(
-                hidden.pk, certificate_id=certificate.pk, shown_cents=2800, buyer_name="S", buyer_email="s@x.com"
+                hidden.pk,
+                certificate_id=certificate.pk,
+                shown_cents=2800,
+                buyer_name="S",
+                buyer_email="s@x.com",
+                press=PRESS,
             )
             is None
         )
         _spend_elsewhere(certificate, 4000)
         with pytest.raises(sales.CodeChanged):
             sales.buy_with_code(
-                _piece().pk, certificate_id=certificate.pk, shown_cents=2800, buyer_name="S", buyer_email="s@x.com"
+                _piece().pk,
+                certificate_id=certificate.pk,
+                shown_cents=2800,
+                buyer_name="S",
+                buyer_email="s@x.com",
+                press=PRESS,
             )
         assert not Sale.objects.exists()
 
