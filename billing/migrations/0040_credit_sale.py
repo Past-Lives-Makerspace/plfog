@@ -6,7 +6,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("billing", "0038_tab_credit"),
+        ("billing", "0039_refund_payment_intent"),
         ("sell", "0008_sale_gift_code"),
     ]
 
