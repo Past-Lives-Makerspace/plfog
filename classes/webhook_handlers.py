@@ -11,7 +11,7 @@ import logging
 from typing import TYPE_CHECKING, Any, Literal
 
 from django.db import IntegrityError, transaction
-from django.db.models import F
+from django.db.models import F, Q
 from django.utils import timezone
 
 from classes.emails import (
@@ -265,7 +265,8 @@ def handle_checkout_session_async_payment_failed(event: dict[str, Any]) -> None:
 def _payment_already_recorded(registration: Registration, payment_intent: str) -> bool:
     """Whether this exact payment is already on this row, in either place a payment can live.
 
-    The payment that bought the seat lives in ``stripe_payment_id``. A payment that could
+    The payment that bought the seat lives in ``stripe_payment_id``, and a Payment Link that paid
+    the balance after it in ``balance_payment_id`` (#1583). A payment that could
     not be given a seat lives in its DUPLICATE_PAYMENT activity row instead, because
     overwriting ``stripe_payment_id`` on a seat that is already paid for would leave the
     row describing two different charges — its amount from one, its payment id from
@@ -273,7 +274,7 @@ def _payment_already_recorded(registration: Registration, payment_intent: str) -
     """
     from classes.models import CmsActivity
 
-    if registration.stripe_payment_id == payment_intent:
+    if payment_intent in (registration.stripe_payment_id, registration.balance_payment_id):
         return True
     return CmsActivity.objects.filter(
         kind=CmsActivity.Kind.DUPLICATE_PAYMENT,
@@ -443,17 +444,19 @@ def _handle_class_payment_link(session: dict[str, Any]) -> None:
     The main handler early-returns on CONFIRMED rows, so balance payments get
     their own path. Ordered checks (idempotent — Stripe re-delivers):
 
-    1. ``stripe_payment_id`` already equals this session's ``payment_intent`` →
+    1. This session's ``payment_intent`` is already recorded (``stripe_payment_id``,
+       ``balance_payment_id`` or a DUPLICATE_PAYMENT activity row) →
        re-delivery of an already-recorded payment (including a duplicate one) — return.
     2. Row already settled (``balance_due_cents == 0``) — staff hit Mark as Paid
        (or an earlier link payment landed) while this Checkout was in flight. The
        studio has now collected twice: do NOT overwrite ``amount_paid_cents``
        (the ledger keeps the first settlement on purpose), send no receipt.
-       Record ``stripe_payment_id`` (so check 1 makes re-deliveries idempotent),
-       log a DUPLICATE_PAYMENT activity row, and alert the admins that a refund
-       is owed.
+       Log a DUPLICATE_PAYMENT activity row (which check 1 reads, so re-deliveries
+       are idempotent) and alert the admins that a refund is owed. The stored
+       charge ids are never touched (#1583).
     3. Normal path: record the payment (Checkout charged the full balance — no
-       partials possible), bump the stored discount code's use count once, and
+       partials possible) in ``stripe_payment_id``, or in ``balance_payment_id`` when a
+       card already paid part of it, so a refund reaches both charges (#1583); bump the stored discount code's use count once, and
        send the standard confirmation as the paid-in-full receipt (its
        ``reg:{pk}:confirmation`` period has never fired for a promoted row, so it
        delivers exactly once across retries).
@@ -484,16 +487,15 @@ def _handle_class_payment_link(session: dict[str, Any]) -> None:
             return
 
         payment_intent = session.get("payment_intent", "") or ""
-        if payment_intent and registration.stripe_payment_id == payment_intent:
+        if payment_intent and _payment_already_recorded(registration, payment_intent):
             return  # Stripe re-delivery of an already-recorded payment
 
         amount_total = session.get("amount_total")
         if registration.balance_due_cents == 0:
-            # Already settled — a duplicate payment. Record it distinctly, never overwrite.
+            # Already settled: a duplicate payment. Its activity row is its record; the stored
+            # charges stay as they are, so a refund still reaches the ones that paid (#1583).
             is_duplicate = True
             duplicate_amount_cents = amount_total if isinstance(amount_total, int) else 0
-            registration.stripe_payment_id = payment_intent
-            registration.save(update_fields=["stripe_payment_id"])
             activity.log(
                 CmsActivity.Kind.DUPLICATE_PAYMENT,
                 class_offering=registration.class_offering,
@@ -507,11 +509,24 @@ def _handle_class_payment_link(session: dict[str, Any]) -> None:
         else:
             # What was already paid (kept credit, or a first card payment) stays; the link adds to it (#1490 part 4).
             code_not_yet_counted = registration.amount_paid_cents <= registration.credit_cents
-            if isinstance(amount_total, int):
-                registration.amount_paid_cents += amount_total
+            paid = amount_total if isinstance(amount_total, int) else 0
+            registration.amount_paid_cents += paid
             registration.stripe_session_id = session.get("id", registration.stripe_session_id)
-            registration.stripe_payment_id = payment_intent
-            registration.save(update_fields=["amount_paid_cents", "stripe_session_id", "stripe_payment_id"])
+            if registration.stripe_payment_id:
+                # A card already paid part of it: keep that charge and record this one beside it (#1583).
+                registration.balance_payment_id = payment_intent
+                registration.balance_paid_cents = paid
+            else:
+                registration.stripe_payment_id = payment_intent
+            registration.save(
+                update_fields=[
+                    "amount_paid_cents",
+                    "stripe_session_id",
+                    "stripe_payment_id",
+                    "balance_payment_id",
+                    "balance_paid_cents",
+                ]
+            )
             if registration.discount_code_id and code_not_yet_counted:
                 DiscountCode.objects.filter(pk=registration.discount_code_id).update(use_count=F("use_count") + 1)
                 activity.log(
@@ -538,7 +553,8 @@ def _refundable_source_for_payment_intent(
     """Resolve a Stripe PaymentIntent id to a refundable source row.
 
     Registrations, late cancellation fees (#456) and paid equipment reservations (#749)
-    are matched on their ``stripe_payment_id``, so a refund issued in the Stripe dashboard
+    are matched on their ``stripe_payment_id`` (a signup also on ``balance_payment_id``, its
+    second charge, #1583), so a refund issued in the Stripe dashboard
     for any of them reconciles into the ledger. Orientation bookings are still absent from
     this lookup (a separate gap). ``None`` means the payment is not a refundable source we
     know — e.g. a Tab charge (reconciliation deferred) or an unknown payment.
@@ -546,7 +562,9 @@ def _refundable_source_for_payment_intent(
     from billing.models import LateCancellationFee
     from membership.models import EquipmentReservation
 
-    registration = Registration.objects.filter(stripe_payment_id=payment_intent_id).first()
+    registration = Registration.objects.filter(
+        Q(stripe_payment_id=payment_intent_id) | Q(balance_payment_id=payment_intent_id)
+    ).first()
     if registration is not None:
         return registration
     fee = LateCancellationFee.objects.filter(stripe_payment_id=payment_intent_id).first()
@@ -619,6 +637,7 @@ def handle_charge_refunded(event: dict[str, Any]) -> None:
                 stripe_refund_id=item["id"],
                 amount_cents=item["amount"],
                 stripe_status=item["status"],
+                payment_intent_id=payment_intent_id,
             )
 
 

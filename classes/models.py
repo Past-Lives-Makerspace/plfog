@@ -7638,6 +7638,21 @@ class Registration(models.Model):
             "No refund here sends it back; the refunders return it by hand (#1490 part 4b)."
         ),
     )
+    balance_payment_id = models.CharField(
+        max_length=255,
+        blank=True,
+        default="",
+        db_default="",
+        help_text=(
+            "The Stripe PaymentIntent of a Payment Link that paid the balance after a first card charge "
+            "(stripe_payment_id), so a refund can reach both charges (#1583). Blank when there was one charge."
+        ),
+    )
+    balance_paid_cents = models.PositiveIntegerField(
+        default=0,
+        db_default=0,
+        help_text="What the balance_payment_id charge took, in cents; part of amount_paid_cents (#1583).",
+    )
     payment_due_cents = models.PositiveIntegerField(
         default=0,
         help_text=(
@@ -8491,11 +8506,50 @@ class Registration(models.Model):
 
         Stripe charged what was paid less the credit and less anything staff marked paid by hand.
         """
+        left = sum(cents for _, cents in self.card_charges_left())
+        return max(0, min(self.refundable_cents - self.credit_left_cents, left))
+
+    def card_charges_left(self) -> list[tuple[str, int]]:
+        """Each Stripe charge on this signup with what it can still refund, newest first (#1583).
+
+        A signup has at most two: the first card payment (``stripe_payment_id``) and a Payment Link
+        that paid the balance after it (``balance_payment_id``). Stripe charged the first what was paid
+        less the credit, the money paid by hand and the second charge. A refund row names its charge in
+        ``payment_intent_id``; a blank one (every row before #1583) went to the first.
+        """
         from billing.models import PaymentRefund
 
-        charged = self.amount_paid_cents - self.credit_cents - self.hand_paid_cents if self.stripe_payment_id else 0
-        sent = sum(r.card_cents for r in self.refunds.all() if r.status == PaymentRefund.Status.SUCCEEDED)
-        return max(0, min(self.refundable_cents - self.credit_left_cents, charged - sent))
+        if not self.stripe_payment_id:
+            return []
+        first = self.amount_paid_cents - self.credit_cents - self.hand_paid_cents - self.balance_paid_cents
+        charges = [(self.stripe_payment_id, first)]
+        if self.balance_payment_id:
+            charges.insert(0, (self.balance_payment_id, self.balance_paid_cents))
+        sent: dict[str, int] = {}
+        for refund in self.refunds.all():
+            if refund.status == PaymentRefund.Status.SUCCEEDED:
+                intent = refund.payment_intent_id or self.stripe_payment_id
+                sent[intent] = sent.get(intent, 0) + refund.card_cents
+        return [(intent, max(0, cents - sent.get(intent, 0))) for intent, cents in charges]
+
+    def card_refund_parts(self, card_cents: int) -> list[tuple[str, int]]:
+        """Which charges a card refund of ``card_cents`` goes to: the newest first, each capped at what it holds (#1583).
+
+        Raises:
+            InvalidRefundAmountError: If the charges together hold less than ``card_cents``.
+        """
+        from billing.exceptions import InvalidRefundAmountError
+
+        parts: list[tuple[str, int]] = []
+        rest = card_cents
+        for intent, left in self.card_charges_left():
+            take = min(rest, left)
+            if take:
+                parts.append((intent, take))
+                rest -= take
+        if rest:
+            raise InvalidRefundAmountError(f"The card charges hold {card_cents - rest} cents, not {card_cents}.")
+        return parts
 
     @property
     def refundable_here_cents(self) -> int:
