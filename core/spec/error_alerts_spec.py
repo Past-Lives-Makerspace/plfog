@@ -12,7 +12,7 @@ from pathlib import Path
 import httpx
 import pytest
 import respx
-from django.db import OperationalError
+from django.db import OperationalError, connection
 from django.http import HttpRequest, HttpResponse
 from django.test import Client
 from django.urls import include, path
@@ -27,7 +27,7 @@ from core.error_alerts import (
     installed_handler,
 )
 from core.events.discord import PostOutcome
-from core.models import ErrorAlertFingerprint, ErrorAlertFingerprintManager
+from core.models import ErrorAlertFingerprint
 from tests.membership.factories import UserFactory
 
 pytestmark = pytest.mark.django_db
@@ -333,11 +333,16 @@ def describe_the_six_hour_throttle():
 
 def describe_when_the_database_is_down():
     @pytest.fixture()
-    def no_database(monkeypatch: pytest.MonkeyPatch) -> None:
-        def refuse(*args: object) -> int | None:
-            raise OperationalError("connection refused")
+    def no_database() -> Iterator[None]:
+        """Every query on the fingerprint table fails the way a refused connection does; the real claim runs."""
 
-        monkeypatch.setattr(ErrorAlertFingerprintManager, "claim", refuse)
+        def refuse(execute, sql, params, many, context):
+            if "core_erroralertfingerprint" in sql:
+                raise OperationalError("connection refused")
+            return execute(sql, params, many, context)
+
+        with connection.execute_wrapper(refuse):
+            yield
 
     def it_still_posts_and_throttles_in_memory(webhook: respx.Route, no_database: None, at):
         LOG.error("Database unreachable")
