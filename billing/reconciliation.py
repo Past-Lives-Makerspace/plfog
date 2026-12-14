@@ -321,9 +321,7 @@ def tour_credit_rows(lines: Iterable[TransactionLine], window: PanelWindow) -> l
         member_pk = cast(int, key[1])
         row = rows.setdefault(member_pk, TourCreditRow(member_pk, line.labels[key]))
         row.count += 1
-        state = line.payouts.get(key)
-        if state is None:
-            continue
+        state = line.payouts[key]  # every credit is an earning, so every credit line has a state
         if state.owed_in(window.start_dt, window.end_dt):
             row.owed_cents += cents
             row.owed_keys.append((line.source_kind, line.source_pk))

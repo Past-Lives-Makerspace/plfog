@@ -9,7 +9,7 @@ dedicated ``core.email.send`` paired with an un-suppressed ``notifications.dispa
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from django.conf import settings
 from django.urls import reverse
@@ -215,9 +215,7 @@ def notify_admins_tour_credit_owed(payout: Payout) -> None:
     """
     from core.events.emit import emit
 
-    credit = payout.tour_credit
-    if credit is None:
-        return
+    credit = cast("TourCredit", payout.tour_credit)  # both callers check ``tour_credit_id``
     url = tour_credit_owed_url(credit.pk)
     emit(
         "billing.tour_credit_owed_admin",
