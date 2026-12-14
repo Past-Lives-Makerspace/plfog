@@ -3141,6 +3141,77 @@ class Payout(models.Model):
         return True
 
 
+class TourCredit(models.Model):
+    """$50 owed to a member because someone they toured or referred joined Past Lives (#1311).
+
+    Money owed to the earner, never a balance to spend: not the :class:`Credit` ledger (#1490). One
+    tour credit and one referral credit per new member at most, ever; a later cancellation leaves it.
+    """
+
+    #: Every credit is a fixed $50, never a share of a payment.
+    AMOUNT_CENTS = 5000
+
+    class Kind(models.TextChoices):
+        TOUR = "tour", "Tour credit"
+        REFERRAL = "referral", "Referral credit"
+
+    class MatchedBy(models.TextChoices):
+        """How the new member's tour was found."""
+
+        EMAIL = "email", "Email"
+        ACCOUNT = "account", "Account"
+        NAME = "name", "Full name"
+        PHONE = "phone", "Phone"
+
+    class Origin(models.TextChoices):
+        JOINED = "joined", "Joined"
+        BACKFILL = "backfill", "Backfill"
+
+    kind = models.CharField(max_length=10, choices=Kind.choices, help_text="Tour credit or referral credit.")
+    earner = models.ForeignKey(
+        "membership.Member",
+        on_delete=models.PROTECT,
+        related_name="tour_credits_earned",
+        help_text="Who is owed the $50: the tour's guide, or the member the visitor named as referring them.",
+    )
+    new_member = models.ForeignKey(
+        "membership.Member",
+        on_delete=models.PROTECT,
+        related_name="tour_credits_given",
+        help_text="The member whose joining earned this credit.",
+    )
+    tour = models.ForeignKey(
+        "tours.TourBooking",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="tour_credits",
+        help_text="The attended tour the new member took. Blank only if that booking was later deleted.",
+    )
+    matched_by = models.CharField(
+        max_length=10,
+        choices=MatchedBy.choices,
+        help_text="How the new member's tour was found: their email, their account, their full name or their phone.",
+    )
+    amount_cents = models.PositiveIntegerField(default=AMOUNT_CENTS, help_text="What is owed, in cents: always $50.")
+    origin = models.CharField(
+        max_length=10,
+        choices=Origin.choices,
+        help_text="Recorded when the member joined, or by backfill_tour_credits for someone who joined before.",
+    )
+    created_at = models.DateTimeField(auto_now_add=True, help_text="When the credit was recorded.")
+
+    class Meta:
+        ordering = ["-created_at"]
+        constraints = [
+            models.UniqueConstraint(fields=["new_member", "kind"], name="tourcredit_one_per_kind"),
+            models.CheckConstraint(condition=models.Q(amount_cents__gt=0), name="tourcredit_amount_positive"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.get_kind_display()} ${self.amount_cents / 100:.2f} to {self.earner} for {self.new_member}"
+
+
 class CertificateOverdrawnError(Exception):
     """A credit part would take its certificate's transfers past what the certificate was paid (#1490 part 5)."""
 

@@ -18,6 +18,7 @@ Stripe money: tabs, refunds, late fees, orientation bills, payouts (Connect Expr
 | `Payout`, `ShareReversal`, `PayoutTransfer` | A payee's share of one source; its reversals; its credit parts |
 | `StripeFeeRecord`, `StripeFeeRefund` | Stripe's fee and payout per charge and per refund |
 | `Credit` | Append only ledger of dollar and hours credit |
+| `TourCredit` | $50 owed to a new member's tour guide or referrer (#1311): one per `new_member` and `kind` (`tourcredit_one_per_kind`). Not `Credit`: never a balance |
 | `GiftCertificate` | A bought certificate; code issued on payment |
 | `StripeAccount` | A guild's own Stripe account for its cubby rentals |
 
@@ -36,6 +37,7 @@ Stripe money: tabs, refunds, late fees, orientation bills, payouts (Connect Expr
 | `credit_spend.py` | `plan_spend`, `hold_for_registration`, `release_registration_hold`, `retake_for_paid_registration`, `give_back`, `paid_parts` |
 | `gift_certificates.py`, `gift_certificate_views.py` | `mark_issued`, `redeem`; buy pages |
 | `scope.py` | `PaymentsScope`: who sees which payments |
+| `tour_credits.py` | Tour and referral credits (#1311): `record_tour_credits` (the task `Member.save` queues the first time a row is Active, read off `Member.became_member_at`), `due_credits`, `find_tour` (email or account, else full name or phone), `find_referrer` (exactly one active member), `credit_member` |
 | `exceptions.py` | `TabLockedError`, `NoPaymentMethodError`, `TabLimitExceededError` |
 
 ## Tabs
@@ -105,7 +107,7 @@ Webhooks only add or refresh a pending `StripeFeeRecord` (no Stripe call, so an 
 
 URLs: `billing/urls.py` (prefix `/billing/`). Key names: `billing_stripe_webhook`, `billing_eventbrite_webhook`, `billing_admin_dashboard` (Payments, Reports, Settings), `billing_payouts_start`.
 
-Scheduled jobs (`core/scheduled_jobs.py`): `bill_tabs`, `send_payouts`, `sync_stripe_fees` (`--backfill`), `send_orientation_bill_reminders`, `take_reconciliation_snapshot`, `sweep_stale_refunds`. By hand: `retake_reconciliation_snapshot --month YYYY-MM`.
+Scheduled jobs (`core/scheduled_jobs.py`): `bill_tabs`, `send_payouts`, `sync_stripe_fees` (`--backfill`), `send_orientation_bill_reminders`, `take_reconciliation_snapshot`, `sweep_stale_refunds`. By hand: `retake_reconciliation_snapshot --month YYYY-MM`, `backfill_tour_credits [--dry-run]` (members whose Join Date is 2026-11-17 or later, or blank; a blank row on file before then is skipped and printed; only tours started by the time they joined count; safe to rerun, tells each earner).
 
 ## Specs
 

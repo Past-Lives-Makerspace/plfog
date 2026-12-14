@@ -16,7 +16,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 if TYPE_CHECKING:
-    from billing.models import Payout, PaymentRefund, TabCharge
+    from billing.models import Payout, PaymentRefund, TabCharge, TourCredit
 
 logger = logging.getLogger(__name__)
 
@@ -222,6 +222,35 @@ def send_payouts_invite(payout: Payout) -> None:
         },
         url=settings_url,
         period=f"payouts:invite:{member.pk}",
+    )
+
+
+def send_tour_credit_earned(credit: TourCredit) -> None:
+    """Tell the earner of a tour or referral credit (#1311): bell, email and push, once per credit.
+
+    The new member is named by first name and last initial ("Olivia V."). An earner with no login
+    account has nowhere to receive it and is skipped, as :func:`send_payouts_invite` does.
+    """
+    from core.events.emit import emit
+
+    earner = credit.earner
+    if earner.user is None:
+        return
+    payouts_url = f"{reverse('hub_user_settings')}?tab=payouts"
+    emit(
+        "billing.tour_credit_earned",
+        actor=None,
+        target=earner,
+        context={
+            "user": earner.user,
+            "member_name": earner.greeting_name,
+            "credit_label": credit.get_kind_display().lower(),
+            "new_member_name": credit.new_member.short_name,
+            "amount": f"${credit.amount_cents // 100}",
+            "payouts_url": _member_url(payouts_url),
+        },
+        url=payouts_url,
+        period=f"tour_credit:{credit.pk}",
     )
 
 
