@@ -48,7 +48,9 @@ def describe_admin_settings():
         client.force_login(admin_user)
         content = client.get(reverse("classes:admin_settings")).content.decode()
         assert ">Save</button>" in content
-        assert "Save Settings" not in content
+        # The form only: What's New on every page may quote a release that names another page's Save Settings.
+        before_save = content.split(">Save</button>")[0]
+        assert "Save Settings" not in before_save[before_save.rfind("<form") :]
         # Rule 21: nothing renders below the Save button.
         # The form ends the check: the top bar search box sits outside it, on every page (#1477).
         after_save = content.split(">Save</button>")[1].split("</form>")[0]

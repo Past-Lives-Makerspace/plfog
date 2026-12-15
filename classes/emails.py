@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from django.template.loader import render_to_string
 
@@ -1138,18 +1138,25 @@ def send_orphaned_payment_alert(
     (``fog_admins``). Flat-text body wrapped in the branded shell; the period is keyed on
     this payment, like the duplicate alert.
     """
+    from classes.models import SELF_CANCEL_REASON
     from core.events.senders import emit_flat_email
 
     offering = registration.class_offering
     detail_url = _absolute_url(reverse("classes:admin_registration_detail", kwargs={"pk": registration.pk}))
     stripe_url = f"https://dashboard.stripe.com/payments/{payment_intent}"
     name = f"{registration.first_name} {registration.last_name}".strip() or registration.email
+    if registration.status == registration.Status.CANCELLED and registration.cancellation_reason == SELF_CANCEL_REASON:
+        why = (
+            "They cancelled this signup themselves before paying, and any credit or gift code it held went "
+            "back, so this payment bought no seat."
+        )
+    else:
+        why = "That seat already belongs to another live signup for the same person, so this payment could not be applied."
     body = (
         f"{name} ({registration.email}) paid ${amount_cents / 100:.2f} online for "
         f'"{offering.title}" through a checkout page that was left open on a registration '
         f"which is now {registration.get_status_display().lower()}.\n\n"
-        f"That seat already belongs to another live signup for the same person, so this "
-        f"payment could not be applied. Either refund it or re-seat them by hand.\n\n"
+        f"{why} Either refund it or re-seat them by hand.\n\n"
         f"Registration: {detail_url}\n"
         f"Stripe payment: {stripe_url}\n"
         f"Checkout session: {session_id}"
@@ -1161,6 +1168,112 @@ def send_orphaned_payment_alert(
         text_body=body,
         html_body=_flat_text_email_html(body),
         period=f"reg:{registration.pk}:payment:{payment_intent or session_id}",
+    )
+
+
+def send_unmatched_class_payment_alert(session: dict[str, Any], *, registration_id: str) -> None:
+    """Alert the admins that a class Checkout was paid for a signup that no longer exists.
+
+    Back from Stripe deletes an unpaid signup, and an admin can delete one by hand; a tab left open
+    on that Checkout can still be paid. The money then has no row to land on, so the
+    ``classes.orphaned_payment_alert`` event forces this email to every Admin, keyed on the payment.
+    """
+    from core.events.senders import emit_flat_email
+
+    metadata = session.get("metadata") or {}
+    payment_intent = session.get("payment_intent") or ""
+    amount_total = session.get("amount_total")
+    amount = f"${amount_total / 100:.2f}" if isinstance(amount_total, int) else "an unknown amount"
+    stripe_url = (
+        f"https://dashboard.stripe.com/payments/{payment_intent}"
+        if payment_intent
+        else "https://dashboard.stripe.com/payments"
+    )
+    email = session.get("customer_email") or (session.get("customer_details") or {}).get("email") or "unknown"
+    body = (
+        f'Someone ({email}) paid {amount} online for the class "{metadata.get("class_slug", "")}" '
+        f"on signup #{registration_id}, which no longer exists: it was let go before the payment landed.\n\n"
+        f"This payment bought no seat. Either refund it or seat them by hand.\n\n"
+        f"Stripe payment: {stripe_url}\n"
+        f"Checkout session: {session.get('id', '')}"
+    )
+    emit_flat_email(
+        "classes.orphaned_payment_alert",
+        subject=f"Payment needs a decision: signup #{registration_id} no longer exists",
+        text_body=body,
+        html_body=_flat_text_email_html(body),
+        period=f"reg:{registration_id}:payment:{payment_intent or session.get('id', '')}",
+    )
+
+
+def send_credit_short_alert(
+    registration: "Registration", *, owed_cents: int, planned_cents: int, payment_intent: str, session_id: str
+) -> None:
+    """Alert the Billing Administrators that a paid class checkout could not take back the credit it planned.
+
+    The card paid its part after the signup's credit or gift code hold was released, and the balance
+    no longer holds what the checkout planned, so the seat is confirmed with money still owed. The
+    ``classes.billing_review_alert`` event forces this email to every Billing Administrator, keyed on
+    the payment.
+    """
+    from core.events.senders import emit_flat_email
+
+    offering = registration.class_offering
+    detail_url = _absolute_url(reverse("classes:admin_registration_detail", kwargs={"pk": registration.pk}))
+    name = f"{registration.first_name} {registration.last_name}".strip() or registration.email
+    body = (
+        f'{name} ({registration.email}) paid by card for "{offering.title}" with a checkout that planned '
+        f"${planned_cents / 100:.2f} of credit or gift code for the rest. That hold had been released before the "
+        f"payment landed, and only ${(planned_cents - owed_cents) / 100:.2f} of it was still there.\n\n"
+        f"The seat is confirmed with ${owed_cents / 100:.2f} still owed. Send a payment link from the roster, "
+        f"or refund the payment.\n\n"
+        f"Registration: {detail_url}\n"
+        f"Stripe payment: https://dashboard.stripe.com/payments/{payment_intent}\n"
+        f"Checkout session: {session_id}"
+    )
+    emit_flat_email(
+        "classes.billing_review_alert",
+        target=registration,
+        subject=f"Class payment short of its credit: {name}, {offering.title}",
+        text_body=body,
+        html_body=_flat_text_email_html(body),
+        period=f"reg:{registration.pk}:credit-short:{payment_intent or session_id}",
+    )
+
+
+def send_refund_split_alert(
+    registrations: "Sequence[Registration]", *, payment_intent: str, stripe_refund_id: str, amount_cents: int
+) -> None:
+    """Alert the Billing Administrators that a Stripe dashboard refund could not be split across an order's seats.
+
+    One payment paid for several seats (#1671). A refund made in the Stripe dashboard names the payment,
+    not a seat, so the app splits it by what each seat can still refund. When the seats hold less than
+    the refund, guessing would mark the wrong people refunded, so nothing is recorded and a person
+    decides. Forced to every Billing Administrator through ``classes.billing_review_alert``.
+    """
+    from core.events.senders import emit_flat_email
+
+    offering = registrations[0].class_offering
+    lines = "\n".join(
+        f"- {(f'{r.first_name} {r.last_name}'.strip() or r.email)}: "
+        + _absolute_url(reverse("classes:admin_registration_detail", kwargs={"pk": r.pk}))
+        for r in registrations
+    )
+    body = (
+        f"A refund of ${amount_cents / 100:.2f} was made in the Stripe dashboard on a payment for {len(registrations)} "
+        f'seats in "{offering.title}". The seats hold less than that to refund, so it could not be split between '
+        f"them and the app recorded none of it.\n\n"
+        f"Decide which seats it was for and settle them by hand.\n\n"
+        f"{lines}\n\n"
+        f"Stripe payment: https://dashboard.stripe.com/payments/{payment_intent}\n"
+        f"Stripe refund: {stripe_refund_id}"
+    )
+    emit_flat_email(
+        "classes.billing_review_alert",
+        subject=f"Refund needs a decision: {offering.title}",
+        text_body=body,
+        html_body=_flat_text_email_html(body),
+        period=f"refund-split:{stripe_refund_id}",
     )
 
 

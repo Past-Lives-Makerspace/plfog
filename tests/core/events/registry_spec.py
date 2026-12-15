@@ -78,6 +78,7 @@ _BRAND_NEW_KEYS = {
     "class_registration_admin_notice",
     "classes.duplicate_payment_alert",
     "classes.orphaned_payment_alert",
+    "classes.billing_review_alert",
     "classes.eventbrite_finish_registration",
     "billing.late_fee_orphan_payment",
     "membership.orientation_orphan_payment",
@@ -148,6 +149,12 @@ _STAFF_EMAIL_EVENTS = {
         "Class payment needs a decision",
         "Classes",
         Recipients.FOG_ADMINS,
+        ChannelDefault.FORCED,
+    ),
+    "classes.billing_review_alert": (
+        "Class payment needs a billing review",
+        "Billing",
+        Recipients.BILLING_APPROVERS,
         ChannelDefault.FORCED,
     ),
     "billing.late_fee_orphan_payment": (

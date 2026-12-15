@@ -188,15 +188,16 @@ def describe_email_gallery_completeness():
         }
         assert "guild_joined" not in carded_keys
 
-    def it_cards_the_five_staff_emails_as_the_flat_body_they_ship():
-        """#524: the five staff emails became spine events whose email is a flat body the
-        sender writes. Each is carded once, as that body; a derived card would show default
+    def it_cards_the_staff_emails_as_the_flat_body_they_ship():
+        """#524: the staff emails (and the class billing review alert since) became spine events whose
+        email is a flat body the sender writes. Each is carded once, as that body; a derived card would show default
         copy that never ships."""
         emails = gallery_emails()
         for key in (
             "class_registration_admin_notice",
             "classes.duplicate_payment_alert",
             "classes.orphaned_payment_alert",
+            "classes.billing_review_alert",
             "billing.late_fee_orphan_payment",
             "membership.orientation_orphan_payment",
         ):
