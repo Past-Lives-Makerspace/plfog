@@ -158,3 +158,29 @@ def describe_the_list():
         _login(client, "gm_menu_admin", fog_role=Member.FogRole.ADMIN)
         pane = _pane(_page(client, guild))
         assert reverse("hub_admin_member_edit", args=[follower.pk]) in pane
+
+
+def describe_query_count():
+    def it_renders_in_the_same_number_of_queries_for_two_or_six_followers(client: Client):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        lead = _login(client, "gm_queries_lead")
+        guild = GuildFactory(guild_lead=lead)
+        shop = OrientationTypeFactory(guild=guild, name="Shop Basics")
+
+        def add_followers(count: int) -> None:
+            for _ in range(count):
+                member = MemberFactory(pronouns="they/them", discord_handle="handle")
+                GuildMembershipFactory(guild=guild, member=member)
+                OrientationRecordFactory(member=member, orientation_type=shop)
+
+        add_followers(2)
+        _page(client, guild)
+        with CaptureQueriesContext(connection) as two:
+            _page(client, guild)
+        add_followers(4)
+        with CaptureQueriesContext(connection) as six:
+            content = _page(client, guild)
+        assert _pane(content).count('data-testid="guild-member-row"') == 6
+        assert len(six) == len(two)
