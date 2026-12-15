@@ -8,13 +8,11 @@ title = "See how every tour guide is doing on the Leaderboard"
 changes = [
   "Tours has a Leaderboard tab for tour guides and admins: tours each guide gave, how many joined from them, their referrals and the $ they earned.",
   "It shows this month to start, so it starts over on the 1st. Pick Last Month, This Year, All Time or your own From and To dates.",
-  "Each guide's past tours still waiting to be marked show as \"3 to mark\". Press it to see them on the Past tab.",
   "Under the table, Settings, Payouts shows your own credits, and admins can go to Reconciliation to pay them.",
-  "Admins: when someone from a tour joins but no credit matched them, open the tour's ... menu on the Past tab, press Someone from this tour joined and pick the member. The guide gets the $50 tour credit and is told.",
 ]
 
 [[shots]]
 caption = "Press Tours in the sidebar, then Leaderboard."
 
 [[shots]]
-caption = "Pick This Month, Last Month, This Year or All Time. Custom shows From and To; press Apply."
+caption = "Pick This Month, Last Month, This Year, All Time, or Custom dates and press Apply."
