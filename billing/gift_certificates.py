@@ -25,10 +25,11 @@ from django.db import transaction
 from django.tasks import task
 from django.urls import reverse
 
+from core.events.registry import BILLING_GIFT_CERTIFICATE_REVERSED
 from core.tasks import enqueue_on_commit
 
 if TYPE_CHECKING:
-    from billing.models import Credit, GiftCertificate
+    from billing.models import CertificateFreeze, Credit, GiftCertificate
     from membership.models import Member
 
 logger = logging.getLogger(__name__)
@@ -378,3 +379,103 @@ def redeem(member: Member, typed: str) -> Credit:
         SiteActivity.log(SiteActivity.Kind.GIFT_CERTIFICATE_REDEEMED, actor=member.user, target=line)
     logger.info("Gift certificate %s redeemed by member %s for %s cents", locked.pk, member.pk, line.amount)
     return line
+
+
+# ---------------------------------------------------------------------------
+# A certificate's payment goes back: a dispute or a refund
+# ---------------------------------------------------------------------------
+
+#: The Billing Administrators' alert when a certificate's payment is disputed or refunded (core/events/registry.py).
+REVERSED_EVENT = BILLING_GIFT_CERTIFICATE_REVERSED
+#: Why a certificate's payment went back.
+Reversal = Literal["dispute", "refund"]
+
+
+def reverse_payment(
+    payment_intent: str, *, reason: Reversal, cents: int | None, period: str
+) -> CertificateFreeze | None:
+    """Freeze what a certificate whose payment went back still holds, and tell the Billing Administrators.
+
+    A stolen card buys a certificate, or a buyer spends it and then disputes the charge: either
+    way Past Lives no longer has the money, so the code and its redeemers' credit drawn from it
+    stop being spendable (:meth:`~billing.models.GiftCertificate.freeze`). ``cents`` None freezes
+    all of it (a dispute, a full refund); a partial refund passes what Stripe has refunded so far.
+    Locks the certificate's row, then its redeemers', as every spend does, so a checkout racing
+    the freeze either spends first (and counts as spent) or finds nothing.
+
+    The alert's ``period`` is the Stripe event's own (a dispute, a refunded total), so a
+    re-delivered event writes nothing more and emails nobody twice.
+
+    Returns:
+        What the freeze took, or None when the payment is no issued certificate's.
+    """
+    from billing.credit_spend import _lock_certificates, _lock_members
+    from billing.models import Credit, GiftCertificate
+
+    certificate = GiftCertificate.objects.filter(stripe_payment_id=payment_intent, issued_at__isnull=False).first()
+    if certificate is None:
+        return None
+    with transaction.atomic():
+        _lock_certificates(certificate.pk)
+        redeemers = Credit.objects.dollars().filter(certificate=certificate, member__isnull=False)
+        _lock_members(*redeemers.values_list("member_id", flat=True))
+        locked = GiftCertificate.objects.get(pk=certificate.pk)
+        result = locked.freeze(cents)
+    logger.warning(
+        "Gift certificate %s: payment %s %s; froze %s cents, %s spent before.",
+        locked.pk,
+        payment_intent,
+        "disputed" if reason == "dispute" else "refunded",
+        result.frozen_cents,
+        result.spent_cents,
+    )
+    _send_reversed_alert(locked, reason=reason, cents=cents, result=result, period=period)
+    return result
+
+
+def reversed_alert_text(
+    certificate: GiftCertificate, *, reason: Reversal, cents: int | None, result: CertificateFreeze
+) -> tuple[str, str]:
+    """The Billing Administrators' alert for a certificate whose payment went back, as ``(subject, body)``."""
+    from billing.models import dollars_label
+
+    if reason == "dispute":
+        what = "disputed"
+    elif cents is None:
+        what = "refunded in full"
+    else:
+        what = f"partly refunded ({dollars_label(cents)} of {dollars_label(certificate.amount_cents)})"
+    left = (
+        "Nothing left on it, or on credit redeemed from it, can be spent."
+        if cents is None
+        else "The rest of it can still be spent."
+    )
+    body = (
+        f"A gift certificate's payment was {what} in Stripe, so the app froze what it still held.\n\n"
+        f"Certificate: {certificate.amount_display} for {certificate.recipient_name}, code {certificate.code}, "
+        f"bought by {certificate.buyer_name} ({certificate.buyer_email}).\n"
+        f"Spent before this, or held by a checkout: {dollars_label(result.spent_cents)}.\n"
+        f"Frozen now: {dollars_label(result.frozen_cents)}. Frozen in all: {dollars_label(result.frozen_total_cents)}.\n"
+        f"{left}\n\n"
+        f"Credit already spent cannot be taken back. Answer a dispute from the Stripe dashboard.\n\n"
+        f"Stripe payment: https://dashboard.stripe.com/payments/{certificate.stripe_payment_id}"
+    )
+    subject = f"Gift certificate {certificate.code} payment {what.split(' (')[0]}"
+    return subject, body
+
+
+def _send_reversed_alert(
+    certificate: GiftCertificate, *, reason: Reversal, cents: int | None, result: CertificateFreeze, period: str
+) -> None:
+    """Email the Billing Administrators :func:`reversed_alert_text`, forced: money going back is never silent."""
+    from billing.webhook_handlers import _flat_html
+    from core.events.senders import emit_flat_email
+
+    subject, body = reversed_alert_text(certificate, reason=reason, cents=cents, result=result)
+    emit_flat_email(
+        REVERSED_EVENT,
+        subject=subject,
+        text_body=body,
+        html_body=_flat_html(body),
+        period=f"gift_certificate:{certificate.pk}:{period}",
+    )
