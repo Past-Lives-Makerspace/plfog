@@ -1305,6 +1305,11 @@ class TourBooking(models.Model):
         return bool(self.visitor_email) and self.status in self.FOLLOW_UP_STATUSES and self.starts_at <= timezone.now()
 
     @property
+    def offers_reminder(self) -> bool:
+        """Whether the Upcoming tab offers Send Reminder (#1722): a booked tour not yet started, with an email."""
+        return bool(self.visitor_email) and self.status == self.Status.BOOKED and self.starts_at > timezone.now()
+
+    @property
     def source_note(self) -> str:
         """Where the tour came from, for its row (:attr:`SOURCE_NOTES`); blank for the website."""
         return self.SOURCE_NOTES[self.source]

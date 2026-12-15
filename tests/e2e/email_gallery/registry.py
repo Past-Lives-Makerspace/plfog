@@ -1071,7 +1071,7 @@ STRUCTURAL_EMAILS: list[GalleryEmail] = [
         section="Guilds & Orientations",
         renderer=Renderer.SHELL_TEMPLATE,
         trigger_note=(
-            "Sent on the morning run before the 24 hour mark of a booked tour by the send_daily_reminders job; never for a cancelled tour."
+            "Sent on the morning run of a booked tour's own day by the send_daily_reminders job, or now by its guide or an admin from Send Reminder in the Tours Upcoming menu (#1722); never for a cancelled tour."
         ),
         edit_pointer=_tpl("tours/emails", "visitor_reminder"),
         audience="The visitor who booked the tour (by address).",
