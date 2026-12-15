@@ -643,7 +643,7 @@ def _strip_status_figures(snapshot: ReconciliationSnapshot) -> None:
 
 
 def describe_status_figures_on_old_snapshots():
-    def it_flags_a_producer_whose_status_moved_since_the_month_was_frozen(client: Client, september_snapshot):
+    def it_reads_a_share_paid_after_the_month_as_it_stood_when_the_month_ended(september_snapshot):
         from billing.payouts import mark_paid_by_hand
 
         _strip_to_totals(september_snapshot["snapshot"])
@@ -653,15 +653,71 @@ def describe_status_figures_on_old_snapshots():
 
         audit = snapshot_audit_result(snapshot).audit_report()
 
+        assert audit.status_drifted == []
+        assert audit.ties is True
+        [entry] = _section(snapshot_audit_result(snapshot), RecipientKind.INSTRUCTOR, instructor.pk).entries
+        assert entry.share.status == AuditStatus.OWED_NOW
+
+    def it_warns_of_status_that_really_disagrees_without_failing_the_tie_out(client: Client, september_snapshot):
+        snapshot = september_snapshot["snapshot"]
+        _strip_to_totals(snapshot)
+        results = ReconciliationSnapshot.objects.get(pk=snapshot.pk).results
+        for group in results["groups"]:
+            for row in group["rows"]:
+                if group["kind"] == "instructor":
+                    row["owed_now_cents"], row["not_due_cents"] = 5000, 2000
+        ReconciliationSnapshot.objects.filter(pk=snapshot.pk).update(results=results)
+        instructor = september_snapshot["instructor"]
+
+        audit = snapshot_audit_result(ReconciliationSnapshot.objects.get(pk=snapshot.pk)).audit_report()
+
         [section] = audit.status_drifted
-        assert section.status_drift == [(AuditStatus.OWED_NOW, 7000, 0), (AuditStatus.PAID_BY_HAND, 0, 7000)]
-        assert audit.drifted == []
-        assert audit.ties is False
-        assert audit.status_unfrozen is False
+        assert section.status_drift == [(AuditStatus.OWED_NOW, 5000, 7000), (AuditStatus.NOT_DUE, 2000, 0)]
+        assert audit.ties is True  # drift moves money between columns, never a total
         _login_admin(client)
         body = client.get(f"{PRINT}?snapshot={snapshot.pk}").content.decode()
-        assert f'data-audit-status-drift="instructor-{instructor.pk}"' in body
-        assert "Owed now frozen $70.00, read today $0.00; Paid by hand frozen $0.00, read today $70.00" in body
+        assert f'class="check--warn" data-audit-status-drift="instructor-{instructor.pk}"' in body
+        assert "Owed now frozen $50.00, read today $70.00; Not yet due frozen $20.00, read today $0.00" in body
+        assert 'data-audit-ties="yes"' in body
+        assert "Every total adds up from its transactions." in body
+
+    def it_settles_a_september_signup_paid_by_hand_in_october_without_drift(client: Client):
+        """Reviewer, #1729: a September signup, its share due Oct 5, paid by hand Oct 10."""
+        from billing.payouts import mark_paid_by_hand
+
+        wood = GuildFactory(name="Wood")
+        instructor = MemberFactory(full_legal_name="Ada Lane", preferred_name="")
+        reg = _registration(
+            instructor,
+            guild=wood,
+            paid_at=datetime(2026, 9, 20, 18, tzinfo=UTC),
+            class_at=datetime(2026, 10, 3, 18, tzinfo=UTC),
+        )
+        with patch("django.utils.timezone.now", return_value=datetime(2026, 10, 1, 18, tzinfo=UTC)):
+            snapshot = ReconciliationSnapshot.take(period_start=SEPTEMBER.start, period_end=SEPTEMBER.end)
+        frozen = next(
+            row for group in snapshot.results["groups"] if group["kind"] == "instructor" for row in group["rows"]
+        )
+        assert (frozen["owed_now_cents"], frozen["not_due_cents"]) == (0, 7000)
+        with patch("django.utils.timezone.now", return_value=datetime(2026, 10, 10, 18, tzinfo=UTC)):
+            assert mark_paid_by_hand([("class", reg.pk, instructor.pk)], by=None) == 1
+        _strip_to_totals(snapshot)
+        snapshot = ReconciliationSnapshot.objects.get(pk=snapshot.pk)
+
+        september = snapshot_audit_result(snapshot)
+        audit = september.audit_report()
+
+        assert audit.status_drifted == []
+        assert audit.ties is True
+        sept_section = _section(september, RecipientKind.INSTRUCTOR, instructor.pk)
+        assert sept_section.status_subtotals == [(AuditStatus.NOT_DUE, 7000)]
+        october = _section(build_reconciliation(window=OCTOBER), RecipientKind.INSTRUCTOR, instructor.pk)
+        assert october.status_subtotals == [(AuditStatus.PAID_BY_HAND, 7000)]  # Paid by hand in October only
+        _login_admin(client)
+        body = client.get(f"{PRINT}?snapshot={snapshot.pk}").content.decode()
+        assert 'data-audit-ties="yes"' in body
+        assert "data-audit-status-drift" not in body
+        assert 'data-audit-status-subtotal="paid_by_hand"' not in body
 
     def it_leaves_a_snapshot_whose_status_still_holds_unflagged(september_snapshot):
         _strip_to_totals(september_snapshot["snapshot"])
@@ -702,3 +758,57 @@ def describe_payment_ids():
         body = client.get(OCTOBER_PRINT).content.decode()
         assert "font-size: 0.68rem; white-space: nowrap; }" in body
         assert "word-break: break-all" not in body
+
+
+def describe_as_of_window_end():
+    def _paid(**dates: Any) -> Any:
+        from billing.payouts import LinePayout
+
+        return LinePayout(state=LineState.PAID_BY_HAND, **dates)
+
+    def it_keeps_a_share_paid_before_the_window_ended():
+        from billing.reconciliation import _as_of_window_end
+
+        payout = _paid(
+            due_at=datetime(2026, 9, 7, tzinfo=UTC),
+            owed_at=datetime(2026, 9, 7, tzinfo=UTC),
+            paid_by_hand_at=datetime(2026, 9, 20, tzinfo=UTC),
+        )
+        assert _as_of_window_end(payout, SEPTEMBER) is payout
+
+    def it_keeps_a_share_not_paid_by_hand():
+        from billing.payouts import LinePayout
+        from billing.reconciliation import _as_of_window_end
+
+        payout = LinePayout(state=LineState.OWED, owed_at=datetime(2026, 9, 7, tzinfo=UTC))
+        assert _as_of_window_end(payout, SEPTEMBER) is payout
+
+    def it_reads_a_share_owed_after_the_window_as_owed_in_other_dates():
+        from billing.reconciliation import _as_of_window_end
+
+        payout = _paid(
+            due_at=datetime(2026, 9, 7, tzinfo=UTC),
+            owed_at=datetime(2026, 10, 2, tzinfo=UTC),
+            paid_by_hand_at=datetime(2026, 10, 9, tzinfo=UTC),
+        )
+        read = _as_of_window_end(payout, SEPTEMBER)
+        assert (read.state, read.paid_by_hand_at) == (LineState.DUE_LATER, None)
+
+
+def describe_piece_sale_fee_from_a_pending_record():
+    def it_labels_a_fee_no_recorded_record_backs_as_estimated(client: Client):
+        _piece_sale(pi="pi_piece_pending")
+        StripeFeeRecord.objects.create(
+            stripe_payment_intent_id="pi_piece_pending",
+            status=StripeFeeRecord.Status.PENDING,
+            account=StripeFeeRecord.Account.ACTIVE,
+            amount_cents=2800,
+            fee_cents=95,
+        )
+        audit = build_reconciliation(window=OCTOBER).audit_report()
+        line = next(line for line in audit.lines if line.source_kind == "piece")
+        assert (line.stripe_fee_cents, line.fee_taken_cents, line.fee_estimated) == (None, 95, True)
+        assert (audit.fee_cents, audit.fee_estimated_cents, audit.fee_unknown_count) == (95, 95, 0)
+        _login_admin(client)
+        body = client.get(OCTOBER_PRINT).content.decode()
+        assert "$0.95 estimated, Stripe not read yet" in body

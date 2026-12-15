@@ -208,8 +208,6 @@ class TransactionLine:
     credit_cents: int = 0
     # The part staff marked paid by hand (cash, a cheque): money Stripe never saw, so no fee on it.
     hand_cents: int = 0
-    # A piece sale (#1484) whose net already takes out the fixed card fee because Stripe's own is not read yet (#986).
-    fee_estimated: bool = False
 
     @property
     def source_label(self) -> str:
@@ -386,17 +384,26 @@ class ReconciliationResult:
 
     @property
     def audit_lines(self) -> list[AuditLine]:
+        """Every transaction behind this result's totals (#986); a snapshot reads the ones it froze."""
+        return self.read_audit_lines()
+
+    def read_audit_lines(self, *, as_of_end: bool = False) -> list[AuditLine]:
         """Every transaction behind this result's totals (#986): the lines in these dates, then the ones paid earlier
-        that fell due in them. A snapshot reads the ones it froze."""
+        that fell due in them, each share read as it stands now or, with ``as_of_end``, as it stood when these dates
+        ended. A snapshot reads the ones it froze."""
         from billing.models import TransactionAdjustment
 
         if self.frozen_audit_lines is not None:
             return self.frozen_audit_lines
         adjusted = any(line.omitted or line.overridden for line in [*self.lines, *self.due_earlier_lines])
         adjustments = TransactionAdjustment.objects.as_map() if adjusted else {}
+        window = self.window
         return [
-            *(AuditLine.from_line(line, self.window, adjustments) for line in self.lines),
-            *(AuditLine.from_line(line, self.window, adjustments, earlier=True) for line in self.due_earlier_lines),
+            *(AuditLine.from_line(line, window, adjustments, as_of_end=as_of_end) for line in self.lines),
+            *(
+                AuditLine.from_line(line, window, adjustments, earlier=True, as_of_end=as_of_end)
+                for line in self.due_earlier_lines
+            ),
         ]
 
     def audit_report(self) -> AuditReport:
@@ -1056,7 +1063,6 @@ def _piece_line(sale: Any) -> TransactionLine:
         note=f"{note}: {', '.join(parts)}",
         stripe_payment_intent_id=sale.stripe_payment_intent_id,
         credit_cents=sale.credit_cents,
-        fee_estimated=bool(sale.card_cents) and sale.stripe_fee_cents is None,
     )
 
 
@@ -2231,7 +2237,8 @@ def snapshot_audit_result(snapshot: ReconciliationSnapshot) -> ReconciliationRes
     if result.frozen_audit_lines is not None:
         return result
     live = build_reconciliation(window=result.window)
-    return replace(result, frozen_audit_lines=live.audit_lines, audit_lines_live=True)
+    # Read as each share stood when the month ended, as it was frozen: settling one since is no drift.
+    return replace(result, frozen_audit_lines=live.read_audit_lines(as_of_end=True), audit_lines_live=True)
 
 
 # ---------------------------------------------------------------------------
@@ -2284,6 +2291,28 @@ _STATUS_TONES: dict[AuditStatus, str] = {
 }
 
 
+def _as_of_window_end(payout: LinePayout, window: PanelWindow) -> LinePayout:
+    """``payout`` as it stood when ``window`` ended (#986), for reading today's lines under a snapshot's frozen figures.
+
+    A share marked paid by hand after ``window`` ended reads as it stood then: Not yet due while ``due_at`` was still
+    ahead, Owed now if it was owed in ``window``, else owed in other dates. So settling a share after its month was
+    frozen never reads as drift. Any other share is unchanged.
+    """
+    from billing.payouts import LineState
+
+    if (
+        payout.state != LineState.PAID_BY_HAND
+        or payout.paid_by_hand_at is None
+        or payout.paid_by_hand_at < window.end_dt
+    ):
+        return payout
+    if payout.due_at is not None and payout.due_at >= window.end_dt:
+        return replace(payout, state=LineState.NOT_DUE, paid_by_hand_at=None)
+    if payout.owed_at is not None and window.start_dt <= payout.owed_at < window.end_dt:
+        return replace(payout, state=LineState.OWED, paid_by_hand_at=None)
+    return replace(payout, state=LineState.DUE_LATER, paid_by_hand_at=None)
+
+
 @dataclass(frozen=True)
 class AuditShare:
     """One recipient's share of one audit line, with how it is paid when it is a producer's (#986)."""
@@ -2324,7 +2353,7 @@ class AuditLine:
     earlier: bool
     shares: list[AuditShare]
     reason: str = ""  # why the treasurer omitted or re-split it (``TransactionAdjustment.reason``)
-    fee_estimated: bool = False  # a piece sale's card fee taken out of its net is the fixed estimate
+    fee_estimated: bool = False  # a piece sale's card fee taken out of its net, with no recorded Stripe fee behind it
 
     @property
     def fee_taken_cents(self) -> int:
@@ -2344,14 +2373,18 @@ class AuditLine:
         adjustments: dict[AdjustmentKey, TransactionAdjustment],
         *,
         earlier: bool = False,
+        as_of_end: bool = False,
     ) -> AuditLine:
         """``line`` as the audit report prints it, each producer share with its payout state's column and badge.
 
-        ``adjustments`` must hold the adjustment of an omitted or re-split line, whose reason it carries.
+        ``adjustments`` must hold the adjustment of an omitted or re-split line, whose reason it carries. ``as_of_end``
+        reads each share as it stood when ``window`` ended (``_as_of_window_end``).
         """
         shares: list[AuditShare] = []
         for key, cents in line.shares.items():
             payout = line.payouts[key] if key in line.payouts else None  # a guild or Past Lives share has no state
+            if payout is not None and as_of_end:
+                payout = _as_of_window_end(payout, window)
             if earlier and not (
                 payout is not None
                 and (payout.owed_in(window.start_dt, window.end_dt) or payout.paid_in(window.start_dt, window.end_dt))
@@ -2386,7 +2419,8 @@ class AuditLine:
             note=line.note,
             earlier=earlier,
             shares=shares,
-            fee_estimated=line.fee_estimated,
+            # The fee taken out of the net with no recorded Stripe fee behind it (a pending record's or the fixed one).
+            fee_estimated=line.gross_cents - line.refunded_cents - line.net_cents > 0 and line.stripe_fee_cents is None,
             reason=(adjustments[(line.source_kind, line.source_pk)].reason if line.omitted or line.overridden else ""),
         )
 
@@ -2697,8 +2731,9 @@ class AuditReport:
 
     @property
     def ties(self) -> bool:
-        """True when every check of the tie-out passes."""
-        return self.lines_tie and self.split_ties and not self.drifted and not self.unplaced and not self.status_drifted
+        """True when every total adds up from its transactions. Status drift is a warning only: it moves money between
+        columns of a row, never its total."""
+        return self.lines_tie and self.split_ties and not self.drifted and not self.unplaced
 
 
 # ---------------------------------------------------------------------------
