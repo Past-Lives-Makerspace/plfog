@@ -20,6 +20,7 @@ from django.contrib.auth.models import User
 from django.core import mail
 from django.urls import reverse
 from django.utils import timezone
+from playwright.sync_api import expect
 
 from membership.models import AdminCapability, Member, PermissionSetup
 from tests.e2e.guidance import shoot
@@ -150,13 +151,17 @@ def describe_tours_for_every_guide():
         _guidance(page, 1, target="tours.gaps")
         _no_sideways_scroll(page)
 
-        # Add My Hours on a gap: My Hours opens + Add Dates with that day picked (#1300).
+        # Add My Hours on an open range: My Hours opens + Add Dates with that day and time picked (#1300, #1721).
         gap = page.locator("[data-tours-gap]").first
         day = gap.get_attribute("data-tours-gap")
+        add = gap.locator("[data-tours-gap-add]").first
+        start, end = add.get_attribute("href").split("&from=")[1].split("#")[0].split("&until=")
         with page.expect_navigation():
-            gap.locator("[data-tours-gap-add]").click()
+            add.click()
         page.locator("[data-hours-dates-panel]").wait_for(state="visible")
         page.locator(f'[data-hours-date="{day}"][aria-pressed="true"]').wait_for()
+        expect(page.locator('[data-hours-dates-panel] select[name="add_dates-start_time"]')).to_have_value(start)
+        expect(page.locator('[data-hours-dates-panel] select[name="add_dates-end_time"]')).to_have_value(end)
         _capture(page, "add-from-gap", full_page=False)
 
         # Upcoming: every guide's tours; the guide acts on their own, reads the others.
