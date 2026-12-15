@@ -3176,34 +3176,31 @@ class Payout(models.Model):
         self.send()
 
     def hold_unsent(self, due_at: datetime | None) -> None:
-        """Hold back a waiting share whose class moved later or lost every session (#993), unless it landed.
+        """Hold back a share whose class moved later or has nothing left to pay (#993), unless it landed.
 
         First asks Stripe whether an earlier attempt landed after all: ``send`` runs inside the
-        caller's row lock, so a crash rolls back ``attempted_at`` though the transfer may exist, and
-        Stripe forgets the idempotency key after 24 hours. If it landed, the row is SENT. Otherwise
-        ``due_at`` re-dates the row to its class's new date, or None records NOTHING_DUE (no session
-        left). A lookup Stripe refuses outright counts as no transfer found, as in ``give_up``.
+        caller's row lock, so a crash rolls back ``attempted_at`` though the transfer may exist. If it
+        landed, the row is SENT. Only a definite "no transfer" holds it back: ``due_at`` re-dates it to
+        its class's new date, or None records NOTHING_DUE. A share part of which landed is never
+        NOTHING_DUE: it stays FAILED and the admins are alerted, as ``give_up`` does.
 
         Raises:
-            stripe.APIConnectionError, stripe.APIError, stripe.RateLimitError: the lookup got no
-                answer; nothing changed.
+            stripe.StripeError: the lookup got no answer or was refused; nothing changed. A refusal
+                never re-dates: Stripe forgets the idempotency key after 24 hours, so a later send
+                under the same key could pay twice.
         """
-        import stripe
-
-        try:
-            if self._find_landed():
-                return
-        except _stripe_unanswered():
-            raise
-        except stripe.StripeError:
-            pass
-        if due_at is None:
-            self.status = self.Status.NOTHING_DUE
-            self.save(update_fields=["status"])
+        if self._find_landed():
             return
-        self.due_at = due_at
-        self.failure_reason = ""  # a lookup that could not reach Stripe flagged it; this one answered
-        self.save(update_fields=["due_at", "failure_reason"])
+        if due_at is not None:
+            self.due_at = due_at
+            self.failure_reason = ""  # a lookup that could not reach Stripe flagged it; this one answered
+            self.save(update_fields=["due_at", "failure_reason"])
+            return
+        if self.landed_parts():
+            self._keep_retrying("Nothing is left to pay for this share.")
+            return
+        self.status = self.Status.NOTHING_DUE
+        self.save(update_fields=["status"])
 
     def give_up(self, reason: str = "", *, lookup: bool = True, by_snapshot: bool = False) -> bool:
         """Stop trying: the finance lead pays the share by hand, and it is never sent again.

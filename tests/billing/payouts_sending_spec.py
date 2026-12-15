@@ -394,6 +394,22 @@ def describe_run_payouts():
             )
             assert list(Payout.objects.needs_attention()) == [payout]
 
+        def it_marks_it_sent_when_the_give_up_lookup_finds_the_transfer():
+            _turn_on()
+            reg = _registration(_payee())
+            with _Stripe(fail="No."), patch("core.events.emit.emit"):
+                payouts.run_payouts(NOW)
+            paid_on = reg.confirmed_at.date()
+            ReconciliationSnapshot.objects.create(
+                title="Oct", period_start=paid_on.replace(day=1), period_end=paid_on, results={}, grand_total_cents=0
+            )
+            Payout.objects.update(attempted_at=NOW - timedelta(days=2))
+            with _Stripe(existing="tr_found") as fake:
+                run = payouts.run_payouts(NOW)
+            payout = Payout.objects.get()
+            assert (fake.transfers, run.gave_up) == ([], 0)
+            assert (payout.status, payout.stripe_transfer_id) == (Payout.Status.SENT, "tr_found")
+
         def it_fails_when_the_payee_has_no_account_in_this_mode():
             _turn_on()
             instructor = _payee()
@@ -897,6 +913,21 @@ def describe_no_share_sits_or_doubles():
         assert fake.transfers == []
         assert Payout.objects.get().status == Payout.Status.NOTHING_DUE
 
+    def it_records_a_refunded_rejection_nothing_due_even_when_stripe_refuses_the_lookup():
+        _turn_on()
+        reg = _registration(_payee())
+        with _Stripe(fail="Insufficient funds."), patch("core.events.emit.emit"):
+            payouts.run_payouts(NOW)
+        PaymentRefund.objects.create(registration=reg, amount_cents=10000, status=PaymentRefund.Status.SUCCEEDED)
+        Payout.objects.update(attempted_at=NOW - timedelta(hours=25))
+        with (
+            _Stripe() as fake,
+            patch("billing.stripe_utils.find_payout_transfer", side_effect=stripe.AuthenticationError("Invalid key")),
+        ):
+            payouts.run_payouts(NOW)
+        assert fake.transfers == []
+        assert Payout.objects.get().status == Payout.Status.NOTHING_DUE
+
     def it_retries_a_rejection_with_the_amount_left_after_a_partial_refund():
         _turn_on()
         reg = _registration(_payee())
@@ -1136,18 +1167,23 @@ def describe_a_date_edit_the_job_missed():
             payout = Payout.objects.get()
             assert (payout.status, payout.due_at) == (Payout.Status.PENDING, NOW + timedelta(days=7))
 
-        def it_re_dates_it_when_stripe_refuses_the_lookup_as_a_give_up_would():
+        def it_never_re_dates_it_on_a_refused_lookup_and_owes_it_by_hand_once_stale():
             reg = _waiting()
             _move_later(reg)
-            with (
-                _Stripe() as fake,
-                patch(
-                    "billing.stripe_utils.find_payout_transfer", side_effect=stripe.AuthenticationError("Invalid key")
-                ),
-            ):
+            refused = patch(
+                "billing.stripe_utils.find_payout_transfer", side_effect=stripe.AuthenticationError("Invalid key")
+            )
+            with _Stripe() as fake, refused:
                 payouts.run_payouts(NOW + timedelta(days=8))
             assert fake.transfers == []
-            assert Payout.objects.get().due_at == NOW + timedelta(days=62)
+            payout = Payout.objects.get()
+            # A re-dated row would be sent days later under a key Stripe has forgotten: it waits instead.
+            assert (payout.status, payout.due_at) == (Payout.Status.PENDING, NOW + timedelta(days=7))
+            with _Stripe() as fake, refused, patch("core.events.emit.emit"):
+                payouts.run_payouts(NOW + timedelta(days=11))  # stale: owed by hand, never sent
+            payout.refresh_from_db()
+            assert fake.transfers == []
+            assert (payout.status, payout.due_at) == (Payout.Status.OWED_MANUALLY, NOW + timedelta(days=7))
 
         def it_is_not_owed_by_hand_when_the_outage_outlasts_the_send_window():
             reg = _waiting()
@@ -1189,6 +1225,62 @@ def describe_a_date_edit_the_job_missed():
                 payouts.run_payouts(NOW + timedelta(days=8))
             assert (fake.transfers, fake.lookups) == ([], [])
             assert Payout.objects.get().status == Payout.Status.NOTHING_DUE
+
+        def _rejected_in_snapshotted_dates(reg: Registration) -> Payout:
+            """A transfer Stripe rejected, paid in dates a snapshot froze, whose class then lost every session."""
+            with _Stripe(fail="No."), patch("core.events.emit.emit"):
+                payouts.run_payouts(NOW)
+            paid_on = reg.confirmed_at.date()
+            ReconciliationSnapshot.objects.create(
+                title="Oct", period_start=paid_on.replace(day=1), period_end=paid_on, results={}, grand_total_cents=0
+            )
+            Payout.objects.update(attempted_at=NOW - timedelta(days=2))
+            reg.class_offering.sessions.all().delete()
+            return Payout.objects.get()
+
+        def it_records_a_rejected_transfer_in_snapshotted_dates_nothing_due_not_owed_by_hand():
+            _turn_on()
+            payout = _rejected_in_snapshotted_dates(_registration(_payee()))
+            with _Stripe() as fake:
+                run = payouts.run_payouts(NOW)
+            payout.refresh_from_db()
+            assert (fake.transfers, fake.lookups, run.gave_up) == ([], [payout.pk], 0)
+            assert (payout.status, payout.owed_since) == (Payout.Status.NOTHING_DUE, None)
+
+        def it_still_owes_that_one_by_hand_when_stripe_refuses_the_lookup():
+            _turn_on()
+            payout = _rejected_in_snapshotted_dates(_registration(_payee()))
+            with (
+                _Stripe() as fake,
+                patch(
+                    "billing.stripe_utils.find_payout_transfer", side_effect=stripe.AuthenticationError("Invalid key")
+                ),
+                patch("core.events.emit.emit"),
+            ):
+                run = payouts.run_payouts(NOW)
+            payout.refresh_from_db()
+            assert (fake.transfers, run.gave_up) == ([], 1)
+            assert payout.status == Payout.Status.OWED_MANUALLY
+
+        def it_keeps_a_share_part_of_which_landed_failed_and_alerts_instead_of_nothing_due():
+            reg = _waiting()
+            Registration.objects.filter(pk=reg.pk).update(balance_payment_id="pi_link", balance_paid_cents=6000)
+            reg.class_offering.sessions.all().delete()
+
+            def lookup(**kwargs: Any) -> str | None:
+                return "tr_link" if kwargs.get("payment_intent_id") == "pi_link" else None
+
+            with (
+                _Stripe() as fake,
+                patch("billing.stripe_utils.find_payout_transfer", side_effect=lookup),
+                patch("core.events.emit.emit") as emit,
+            ):
+                payouts.run_payouts(NOW + timedelta(days=11))  # stale
+            payout = Payout.objects.get()
+            assert fake.transfers == []
+            assert payout.status == Payout.Status.FAILED
+            assert payout.landed_parts()
+            emit.assert_called_once()
 
         def it_records_nothing_due_instead_of_owing_it_by_hand_after_an_outage():
             reg = _waiting()

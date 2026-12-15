@@ -34,6 +34,7 @@ from collections import defaultdict
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
+from enum import Enum, auto
 from operator import attrgetter
 from typing import TYPE_CHECKING, Any, cast
 
@@ -787,28 +788,43 @@ def _send_one(pk: int, now: datetime, snapshots: list[tuple[Any, Any]], run: Pay
         if payout is None:
             return
         if payout.status == Payout.Status.FAILED:
-            if in_snapshot(payout.paid_on, snapshots):
-                with contextlib.suppress(*_UNANSWERED):  # no answer from Stripe: try again next run
-                    if payout.give_up():
-                        run.gave_up += 1
+            if not _retry_failed(payout, snapshots, run):
                 return
-            if not _refresh_amount(payout):  # a retry uses a new key, so it may carry a new amount
-                return
-            payout.retry()
         else:
             if payout.attempted_at is None:
                 earnings = _current_earnings(payout)
                 due_at = _moved_later(payout, earnings, now)
                 if due_at is not None:
-                    _hold(payout, due_at, run)
+                    _hold(payout, due_at, run)  # without a definite answer it waits; the stale path decides
                     return
-                if not _refresh_amount(payout):
+                if not _refresh_amount(payout, earnings):
                     return
             payout.send()
         if payout.status == Payout.Status.SENT:
             run.sent += 1
         else:
             run.failed += 1
+
+
+def _retry_failed(payout: Payout, snapshots: list[tuple[Any, Any]], run: PayoutRun) -> bool:
+    """Retry a rejected transfer under the caller's lock; False when it is not retried this run.
+
+    A share paid in snapshotted dates is given up instead. One with nothing left to pay (a refund, or a
+    class with no session left, #993) is never owed by hand: ``_hold`` records it NOTHING_DUE. Only a
+    refused lookup goes on to the give up or the refresh, as before.
+    """
+    earnings = _current_earnings(payout)
+    if not earnings and _hold(payout, None, run) is not _Held.REFUSED:
+        return False
+    if in_snapshot(payout.paid_on, snapshots):
+        with contextlib.suppress(*_UNANSWERED):  # no answer from Stripe: try again next run
+            if payout.give_up():
+                run.gave_up += 1
+        return False
+    if not _refresh_amount(payout, earnings):  # a retry uses a new key, so it may carry a new amount
+        return False
+    payout.retry()
+    return True
 
 
 def _give_up_stale(pk: int, now: datetime, run: PayoutRun) -> None:
@@ -827,9 +843,12 @@ def _give_up_stale(pk: int, now: datetime, run: PayoutRun) -> None:
         due_at = _moved_later(payout, earnings, now)
         if due_at is not None or not earnings:
             # Its class moved later or has no session left (#993): never owed by hand for a class not held.
-            if not _hold(payout, due_at, run):
+            # A refused lookup decides nothing, so it is owed by hand below like any stale share.
+            held = _hold(payout, due_at, run)
+            if held is _Held.NO_ANSWER:
                 payout.alert_unsendable()
-            return
+            if held is not _Held.REFUSED:
+                return
         if payout.failure_reason and payout.failure_reason != PAYOUT_LOOKUP_UNREACHABLE:
             reason = f"Not sent within 3 days of falling due. Stripe's last answer: {payout.failure_reason}"
         else:
@@ -855,16 +874,27 @@ def _moved_later(payout: Payout, earnings: list[Earning], now: datetime) -> date
     return due_at if due_at > now else None
 
 
-def _hold(payout: Payout, due_at: datetime | None, run: PayoutRun) -> bool:
-    """``Payout.hold_unsent`` under the caller's lock: re-dated to ``due_at``, NOTHING_DUE when None, or SENT
-    when an earlier attempt landed. False when Stripe gave no answer: nothing changed, the next run asks again."""
+class _Held(Enum):
+    """What ``_hold`` did: held the row back (or found it SENT), or changed nothing because Stripe gave no answer
+    or refused the lookup."""
+
+    DONE = auto()
+    NO_ANSWER = auto()
+    REFUSED = auto()
+
+
+def _hold(payout: Payout, due_at: datetime | None, run: PayoutRun) -> _Held:
+    """``Payout.hold_unsent`` under the caller's lock: re-dated to ``due_at``, NOTHING_DUE when None (or kept
+    FAILED when part of it landed), or SENT when an earlier attempt landed."""
     try:
         payout.hold_unsent(due_at)
     except _UNANSWERED:
-        return False
+        return _Held.NO_ANSWER
+    except stripe.StripeError:
+        return _Held.REFUSED
     if payout.status == Payout.Status.SENT:
         run.sent += 1
-    return True
+    return _Held.DONE
 
 
 def _current_earnings(payout: Payout) -> list[Earning]:
@@ -889,8 +919,10 @@ def _current_earnings(payout: Payout) -> list[Earning]:
     return _earnings([], _bookings().filter(pk=payout.orientation_booking_id))
 
 
-def _refresh_amount(payout: Payout) -> bool:
+def _refresh_amount(payout: Payout, earnings: list[Earning] | None = None) -> bool:
     """Before an attempt under a new key, re-read the share: a refund since it was recorded lowers it.
+
+    ``earnings`` is ``_current_earnings(payout)`` when the caller already read it under the row lock.
 
     A row frozen by a snapshot can wait weeks for its class, and a retry can follow a refund.
     A replay of an unanswered attempt keeps its amount (same key, same request). Returns
@@ -911,7 +943,8 @@ def _refresh_amount(payout: Payout) -> bool:
             payout.status = Payout.Status.NOTHING_DUE
             payout.save(update_fields=["status"])
             return False
-    earnings = _current_earnings(payout)
+    if earnings is None:
+        earnings = _current_earnings(payout)
     share = earnings[0].share_cents if earnings else 0
     if share <= 0:
         payout.status = Payout.Status.NOTHING_DUE
