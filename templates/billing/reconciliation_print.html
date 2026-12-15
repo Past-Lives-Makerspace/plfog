@@ -43,6 +43,7 @@
   tr { break-inside: avoid; }
   .pid { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.7rem; word-break: break-all; }
   .flag { font-size: 0.72rem; color: #7a5300; }
+  .scroll { overflow-x: auto; }
   .appendix { font-size: 1.15rem; margin: 2rem 0 0.75rem; padding-top: 1rem; border-top: 2px solid #333; }
   .checks { list-style: none; padding: 0; margin: 0.5rem 0 1rem; font-size: 0.9rem; }
   .checks li { padding: 0.25rem 0; }
@@ -53,6 +54,7 @@
     body { background: #fff; padding: 0; }
     .no-print { display: none !important; }
     .sheet { border: none; border-radius: 0; padding: 0; max-width: none; }
+    .scroll { overflow: visible; }
   }
 </style>
 </head>
@@ -117,7 +119,7 @@
     {% with vote=reconciliation.voting_detail %}
     {% if vote %}
     <p class="tag">Pool {{ vote.pool_cents|cents_as_dollars }}: {{ vote.paying_voters }} paying voter{{ vote.paying_voters|pluralize }} gave {{ vote.contributed_cents|cents_as_dollars }}{% if vote.minimum_cents > vote.contributed_cents %}, raised to the {{ vote.minimum_cents|cents_as_dollars }} floor{% endif %}. {{ vote.votes_cast }} vote{{ vote.votes_cast|pluralize }} cast, {{ vote.total_points }} points.</p>
-    <table>
+    <div class="scroll"><table>
       <thead><tr><th>Guild</th><th class="r">1st</th><th class="r">2nd</th><th class="r">3rd</th><th class="r">Points</th><th class="r">Share</th><th class="r">Funding</th></tr></thead>
       <tbody>
         {% for guild in vote.guilds %}
@@ -125,7 +127,7 @@
         {% endfor %}
       </tbody>
       <tfoot><tr><td colspan="6">Pool</td><td class="r">{{ vote.pool_cents|cents_as_dollars }}</td></tr></tfoot>
-    </table>
+    </table></div>
     {% elif reconciliation.voting_total_cents %}
     <p class="tag" data-audit-voting-not-frozen>The votes behind this month's funding were not frozen with its snapshot. Each guild's funding is as frozen.</p>
     <table>
@@ -150,7 +152,7 @@
       <h3><span>{{ section.alloc.label }}</span><span>{{ section.alloc.combined_cents|cents_as_dollars }}</span></h3>
       {% if kind.value == "guild" %}<p class="tag">Voting funds {{ section.alloc.voting_cents|cents_as_dollars }} · Transactions {{ section.alloc.total_cents|cents_as_dollars }}</p>{% endif %}
       {% if section.entries %}
-      <table class="lines">
+      <div class="scroll"><table class="lines">
         <thead><tr><th>Date</th><th>Payer</th><th>Item</th><th>Stripe payment</th><th class="r">Gross</th><th class="r">Refunds</th><th class="r">Share</th>{% if kind.is_producer %}<th>Status</th>{% endif %}</tr></thead>
         <tbody>
           {% for entry in section.entries %}
@@ -172,7 +174,7 @@
           {% endfor %}{% endif %}
           <tr class="sub"><td colspan="6">Transactions in these dates</td><td class="r" data-audit-subtotal>{{ section.lines_cents|cents_as_dollars }}</td>{% if kind.is_producer %}<td></td>{% endif %}</tr>
         </tfoot>
-      </table>
+      </table></div>
       {% else %}
       <p class="muted">No transactions in these dates.</p>
       {% endif %}
@@ -200,14 +202,14 @@
       {% if reconciliation.pre_cms_count %}<li class="check--ok" data-audit-check="pre-cms">Drupal / pre-CMS net {{ reconciliation.pre_cms_total_cents|cents_as_dollars }} ({{ reconciliation.pre_cms_count }}), outside Net collected.</li>{% endif %}
     </ul>
     {% if audit.flagged_lines %}
-    <table class="lines" data-audit-flagged>
+    <div class="scroll"><table class="lines" data-audit-flagged>
       <thead><tr><th>Date</th><th>Payer</th><th>Item</th><th class="r">Net</th><th>Flag</th><th>Note</th></tr></thead>
       <tbody>
         {% for line in audit.flagged_lines %}
         <tr><td>{{ line.date|date:"M j" }}</td><td>{{ line.payer_name }}</td><td>{{ line.item }}</td><td class="r">{{ line.net_cents|cents_as_dollars }}</td><td>{% if line.omitted %}Omitted{% elif line.overridden %}Adjusted{% else %}Unassigned{% endif %}</td><td data-audit-note>{{ line.reason }}{% if line.reason and line.note %}; {% endif %}{{ line.note }}</td></tr>
         {% endfor %}
       </tbody>
-    </table>
+    </table></div>
     {% endif %}
   </div>
   {% endif %}
@@ -218,7 +220,7 @@
   <div class="group">
     <h2>{{ heading }}</h2>
     {% if rows %}
-    <table>
+    <div class="scroll"><table>
       <thead>
         <tr>
           <th>Recipient</th><th class="r">Transactions</th><th class="r">Amount</th>
@@ -240,7 +242,7 @@
         </tr>
         {% endfor %}
       </tbody>
-    </table>
+    </table></div>
     {% else %}
     <p class="muted">No {{ heading }} in this window.</p>
     {% endif %}
