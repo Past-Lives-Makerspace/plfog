@@ -3246,10 +3246,12 @@ class TourCredit(models.Model):
         ACCOUNT = "account", "Account"
         NAME = "name", "Full name"
         PHONE = "phone", "Phone"
+        ADMIN = "admin", "Picked by an admin"
 
     class Origin(models.TextChoices):
         JOINED = "joined", "Joined"
         BACKFILL = "backfill", "Backfill"
+        ADMIN = "admin", "Added by an admin"
 
     kind = models.CharField(max_length=10, choices=Kind.choices, help_text="Tour credit or referral credit.")
     earner = models.ForeignKey(
@@ -3275,13 +3277,13 @@ class TourCredit(models.Model):
     matched_by = models.CharField(
         max_length=10,
         choices=MatchedBy.choices,
-        help_text="How the new member's tour was found: their email, their account, their full name or their phone.",
+        help_text="How the new member's tour was found: their email, their account, their full name or their phone, or an admin picked them (#1711).",
     )
     amount_cents = models.PositiveIntegerField(default=AMOUNT_CENTS, help_text="What is owed, in cents: always $50.")
     origin = models.CharField(
         max_length=10,
         choices=Origin.choices,
-        help_text="Recorded when the member joined, or by backfill_tour_credits for someone who joined before.",
+        help_text="Recorded when the member joined, by backfill_tour_credits for someone who joined before, or by an admin (#1711).",
     )
     created_at = models.DateTimeField(auto_now_add=True, help_text="When the credit was recorded.")
 

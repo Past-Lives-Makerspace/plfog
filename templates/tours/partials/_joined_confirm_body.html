@@ -1,0 +1,8 @@
+{# Someone from this tour joined's body (#1711): the member pick, posted with the confirm through its hx-include. Context: booking, joiners (billing.tour_credits.recent_joiners). #}
+<p class="pl-tours-joined__lead">Pick the member who joined from {{ booking.visitor_name }}'s tour. {{ booking.guide.staff_label }} gets the $50 tour credit and is told, as when a credit matches on its own.</p>
+<label class="pl-form-label" for="tour-joined-member-{{ booking.pk }}">Member who joined</label>
+<select id="tour-joined-member-{{ booking.pk }}" name="member" class="pl-input pl-tours-joined__select" data-tour-joined-member>
+  <option value="">Pick a member</option>
+  {% for joiner in joiners %}<option value="{{ joiner.pk }}">{{ joiner.staff_label }}</option>{% endfor %}
+</select>
+<p class="pl-field-hint pl-tours-joined__hint">Everyone who joined since tours began. One tour credit per member, never for someone who was a member before.</p>
