@@ -10,16 +10,19 @@ body). Set ``SHOT_DIR`` to also save the PR screenshots there. Run with ``pytest
 from __future__ import annotations
 
 import os
+from collections.abc import Callable
 from datetime import timedelta
 from pathlib import Path
 
 from django.urls import reverse
 from django.utils import timezone
-from playwright.sync_api import expect
+from playwright.sync_api import Page, expect
+from pytest_django.live_server_helper import LiveServer
 
 from classes.factories import ClassOfferingFactory, RegistrationFactory
 from classes.models import ClassOffering, Registration
 from membership.models import AnnouncementDraft, Member
+from tests.e2e.guidance import shoot
 from tests.membership.factories import MembershipPlanFactory
 
 INSTRUCTOR_EMAIL = "scheduled-instructor@example.com"
@@ -29,7 +32,7 @@ PHONE = {"width": 375, "height": 812}
 DRAWER_GONE = "document.querySelector('.hub-sidebar').getBoundingClientRect().right <= 0"
 
 
-def _shot(page, name: str, *, full_page: bool = False) -> None:
+def _shot(page: Page, name: str, *, full_page: bool = False) -> None:
     """Save a screenshot when ``SHOT_DIR`` is set (the PR's pictures); a plain run saves nothing."""
     shot_dir = os.environ.get("SHOT_DIR")
     if shot_dir:
@@ -37,7 +40,18 @@ def _shot(page, name: str, *, full_page: bool = False) -> None:
         page.screenshot(path=str(Path(shot_dir) / f"{name}.png"), full_page=full_page)
 
 
-def _seed(login_via_code) -> ClassOffering:
+def _guidance(page: Page, step: int, target: str, *, fresh: bool = False) -> None:
+    """Take What's New step ``step`` to the standard frame when ``GUIDANCE_DIR`` is set (docs/GUIDANCE.md)."""
+    guidance_dir = os.environ.get("GUIDANCE_DIR")
+    if guidance_dir:
+        if fresh:
+            # A reload drops the arrival toast, which would cover the page title in the shot.
+            page.reload()
+        page.locator(f'[data-guidance-target="{target}"]').scroll_into_view_if_needed()
+        shoot(page, Path(guidance_dir) / f"step-{step}.png", target=target)
+
+
+def _seed(login_via_code: Callable[[str], None]) -> ClassOffering:
     """Sign in an instructor who teaches one published class with two people registered."""
     MembershipPlanFactory()
     login_via_code(INSTRUCTOR_EMAIL)
@@ -53,7 +67,9 @@ def _seed(login_via_code) -> ClassOffering:
     return offering
 
 
-def it_schedules_a_class_email_and_deletes_it_from_the_class(page, live_server, login_via_code):
+def it_schedules_a_class_email_and_deletes_it_from_the_class(
+    page: Page, live_server: LiveServer, login_via_code: Callable[[str], None]
+) -> None:
     offering = _seed(login_via_code)
     roster = f"{live_server.url}{reverse('classes:teach_class_registrations', args=[offering.pk])}"
     page.goto(roster)
@@ -70,6 +86,7 @@ def it_schedules_a_class_email_and_deletes_it_from_the_class(page, live_server, 
     expect(page.locator("[data-compose-schedule-label]")).to_be_visible()
     when.scroll_into_view_if_needed()
     _shot(page, "1724-when-to-send")
+    _guidance(page, 1, "announcements.when-to-send")
 
     page.locator("[data-compose-send]").click()
     confirm = page.locator("[data-compose-schedule-confirm]")
@@ -84,6 +101,7 @@ def it_schedules_a_class_email_and_deletes_it_from_the_class(page, live_server, 
     assert draft.send_at == at
     assert draft.sent_at is None
     _shot(page, "1724-scheduled-tab")
+    _guidance(page, 2, "announcements.scheduled-tab", fresh=True)
     page.set_viewport_size(PHONE)
     page.reload()
     expect(page.locator("[data-send-at]")).to_be_visible()
@@ -96,6 +114,7 @@ def it_schedules_a_class_email_and_deletes_it_from_the_class(page, live_server, 
     expect(listed).to_be_visible()
     listed.scroll_into_view_if_needed()
     _shot(page, "1724-registrations-tab")
+    _guidance(page, 3, "teach.scheduled-emails")
     page.set_viewport_size(PHONE)
     page.reload()
     expect(listed).to_be_visible()

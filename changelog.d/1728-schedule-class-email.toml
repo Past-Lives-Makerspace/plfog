@@ -2,7 +2,8 @@ bump = "minor"
 date = "2026-12-15"
 audience = ["instructors"]
 feature = "admin.email-members"
-guidance = "link"
+guidance = "shots"
+target = "announcements.scheduled-tab"
 requests = [76]
 title = "Schedule an email to your class"
 changes = [
@@ -10,3 +11,12 @@ changes = [
   "It reaches everyone registered when it sends, so people who sign up after you write it get it too.",
   "Scheduled emails are on the Scheduled tab of Email Members and on the class's Registrations tab, where you can edit or delete them until they go out.",
 ]
+
+[[shots]]
+caption = "On your class's Registrations tab, press Send Email, write it, then under When to Send pick Schedule and a day and time."
+
+[[shots]]
+caption = "It waits on the Scheduled tab of Email Members, where you can edit or delete it until it goes out."
+
+[[shots]]
+caption = "The class's Registrations tab lists its scheduled emails too."

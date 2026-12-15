@@ -359,7 +359,7 @@
       </div>
 
       {# When to send (#1724): a class email can go out now or at a Pacific time; every other audience sends now. #}
-      <div class="pl-compose-channel" x-show="audience.startsWith('class:')" x-cloak data-compose-when>
+      <div class="pl-compose-channel" x-show="audience.startsWith('class:')" x-cloak data-compose-when data-guidance-target="announcements.when-to-send">
         <h3 class="pl-compose-channel__title">When to Send</h3>
         {% include "components/radio_group.html" with field=form.when choice_hints=form.when_hints %}
         <div x-show="when === 'schedule'" x-cloak data-compose-send-at>

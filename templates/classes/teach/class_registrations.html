@@ -19,7 +19,7 @@
 
     {% if scheduled_emails and access.can_send_email %}
     {# This class's scheduled emails (#1724): each opens in the composer, or is deleted after a confirm, and the page comes back here. #}
-    <section class="hub-card pl-composer__card" style="margin-top:1.5rem;" data-class-scheduled-emails x-data>
+    <section class="hub-card pl-composer__card" style="margin-top:1.5rem;" data-class-scheduled-emails data-guidance-target="teach.scheduled-emails" x-data>
         <h3 class="pl-composer__card-title">Scheduled Emails</h3>
         <table class="pl-members-table">
             <thead>
