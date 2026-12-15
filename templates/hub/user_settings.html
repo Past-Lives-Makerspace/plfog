@@ -729,6 +729,18 @@
         {# --- Signed In Devices (biometric sign in) --- #}
         {% include "hub/partials/_biometric_devices.html" %}
 
+        {# --- Tutorials: the one way back for a hidden Get Set Up card or Get Started --- #}
+        <div class="hub-card pl-settings-tutorials" data-guidance-target="account.tutorials">
+            <h2 class="pl-settings-tutorials__title">Tutorials</h2>
+            <p class="hub-text-muted pl-settings-tutorials__intro">
+                A Get Set Up card or Get Started you hide stays hidden. Reset Tutorials brings them all back.
+            </p>
+            <form method="post" action="{% url 'hub_reset_tutorials' %}">
+                {% csrf_token %}
+                <button type="submit" class="pl-btn pl-btn--secondary">Reset Tutorials</button>
+            </form>
+        </div>
+
         {# --- Danger Zone --- #}
         <div class="hub-card pl-danger-zone" data-guidance-target="account.delete">
             <div class="pl-danger-zone__head">

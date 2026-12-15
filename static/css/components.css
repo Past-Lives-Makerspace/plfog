@@ -1993,6 +1993,23 @@ select[multiple] option:checked {
     display: none;
 }
 
+/* "Tutorials" card on the settings Account tab: Reset Tutorials, the one way back for a hidden
+   Get Set Up card or Home's Get Started. Shaped like Signed In Devices above it. */
+.pl-settings-tutorials {
+    margin-bottom: 1.5rem;
+}
+
+.pl-settings-tutorials__title {
+    font-size: 1rem;
+    font-weight: 600;
+    margin: 0 0 0.25rem;
+}
+
+.pl-settings-tutorials__intro {
+    margin: 0 0 1rem;
+    font-size: 0.85rem;
+}
+
 .pl-biometric-devices__title {
     font-size: 1rem;
     font-weight: 600;

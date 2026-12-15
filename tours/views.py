@@ -341,7 +341,7 @@ def tour_priority_hours_save(request: HttpRequest) -> HttpResponse:
 
 @tour_guide_access_required
 def tour_guide(request: HttpRequest) -> HttpResponse:
-    """The Guide tab (#1167): the wiki page an admin linked to Tour Guide, and the way back to a hidden card."""
+    """The Guide tab (#1167): the wiki page an admin linked to Tour Guide."""
     page = WikiPage.guide_page_for(AdminCapability.Capability.TOUR_GUIDE)
     if page is not None:
         page = WikiPage.objects.select_related("updated_by").prefetch_related("facts").get(pk=page.pk)

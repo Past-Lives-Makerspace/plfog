@@ -269,6 +269,21 @@ def onboarding_dismiss(request: HttpRequest) -> HttpResponse:
     return response
 
 
+#: The toast after Reset Tutorials.
+TUTORIALS_RESET_MESSAGE = "Tutorials reset. Every Get Set Up card and Get Started you hid shows again."
+
+
+@login_required
+@require_POST
+def reset_tutorials(request: HttpRequest) -> HttpResponse:
+    """Reset Tutorials on the Account tab: the one way back for a Get Set Up card or Get Started once hidden."""
+    member = _get_member(request)
+    if member is not None:
+        member.reset_tutorials()
+    messages.success(request, TUTORIALS_RESET_MESSAGE)
+    return redirect(f"{reverse('hub_user_settings')}?tab=account")
+
+
 @login_required
 def guild_voting(request: HttpRequest) -> HttpResponse:
     """Guild voting page — members submit or update their persistent guild preferences."""

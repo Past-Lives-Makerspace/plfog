@@ -323,11 +323,11 @@ def describe_SetupState_load():
             assert _load(_guide()).row.celebrate() is False
 
     def describe_hiding():
-        def it_hides_and_shows_the_card():
+        def it_hides_the_card_until_reset_tutorials():
             guide = _guide()
             _load(guide).row.hide()
             assert _load(guide).hidden
-            _load(guide).row.show()
+            guide.reset_tutorials()
             assert not _load(guide).hidden
 
 
