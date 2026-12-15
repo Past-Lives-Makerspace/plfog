@@ -5,7 +5,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("billing", "0044_giftcertificate_frozen"),
+        ("billing", "0045_giftcertificate_reversed_cents"),
     ]
 
     operations = [
