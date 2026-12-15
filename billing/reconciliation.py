@@ -208,6 +208,8 @@ class TransactionLine:
     credit_cents: int = 0
     # The part staff marked paid by hand (cash, a cheque): money Stripe never saw, so no fee on it.
     hand_cents: int = 0
+    # A piece sale (#1484) whose net already takes out the fixed card fee because Stripe's own is not read yet (#986).
+    fee_estimated: bool = False
 
     @property
     def source_label(self) -> str:
@@ -288,6 +290,9 @@ class RecipientAllocation:
     # The part of ``total_cents`` that is tour and referral credits (#1311), no payment's money: kept out of Disbursed
     # To Producers, and frozen in a snapshot so its totals still balance.
     tour_credit_cents: int = 0
+    # A snapshot row that froze its Owed now, Not yet due and Sent through Stripe (#985 on), so the audit report can
+    # check today's transactions against them (#986). Live rows and rows frozen before #985 are False.
+    status_frozen: bool = False
 
     @property
     def owed_keys_param(self) -> str:
@@ -1051,6 +1056,7 @@ def _piece_line(sale: Any) -> TransactionLine:
         note=f"{note}: {', '.join(parts)}",
         stripe_payment_intent_id=sale.stripe_payment_intent_id,
         credit_cents=sale.credit_cents,
+        fee_estimated=bool(sale.card_cents) and sale.stripe_fee_cents is None,
     )
 
 
@@ -1318,9 +1324,13 @@ def _dollars_to_cents(dollars: Any) -> int:
 
 @dataclass(frozen=True)
 class VotingGuild:
-    """One guild's line of the Guild Voting section (#986): its ranked votes, points, share and funding."""
+    """One guild's line of the Guild Voting section (#986): its ranked votes, points, share and funding.
 
-    guild_id: int
+    ``guild_id`` is None for a guild the votes name that no longer exists: it is listed, never dropped, and its
+    funding goes to no guild row.
+    """
+
+    guild_id: int | None
     name: str
     votes_1st: int
     votes_2nd: int
@@ -1347,8 +1357,32 @@ class VotingDetail:
 
     @property
     def cents_by_guild(self) -> dict[int, int]:
-        """Each guild's funding in cents, keyed by guild id."""
-        return {guild.guild_id: guild.cents for guild in self.guilds}
+        """Each existing guild's funding in cents, keyed by guild id."""
+        return {guild.guild_id: guild.cents for guild in self.guilds if guild.guild_id is not None}
+
+    @property
+    def funding_cents(self) -> int:
+        """Every guild's funding added up. Each is its share of the pool rounded to the cent on its own
+        (``membership.vote_calculator``), so the sum can miss the pool by a cent or two."""
+        return sum(guild.cents for guild in self.guilds)
+
+    @property
+    def rounding_cents(self) -> int:
+        """The pool less the funding sum: what rounding each guild's share on its own left over (negative: added)."""
+        return self.pool_cents - self.funding_cents
+
+    @property
+    def rounding_words(self) -> str:
+        """The funding sum against the pool in words: "$0.01 less than the pool", or "equal to the pool"."""
+        if self.rounding_cents == 0:
+            return "equal to the pool"
+        side = "less" if self.rounding_cents > 0 else "more"
+        return f"{_dollars(abs(self.rounding_cents))} {side} than the pool"
+
+    @property
+    def gone_guilds(self) -> list[VotingGuild]:
+        """Guilds the votes name that no longer exist: their funding reaches no guild."""
+        return [guild for guild in self.guilds if guild.guild_id is None]
 
     def to_dict(self) -> dict[str, Any]:
         """The ``voting`` entry of a snapshot's ``results`` JSON."""
@@ -1386,7 +1420,7 @@ class VotingDetail:
             total_points=int(data["total_points"]),
             guilds=[
                 VotingGuild(
-                    guild_id=int(row["guild_id"]),
+                    guild_id=None if row["guild_id"] is None else int(row["guild_id"]),
                     name=row["name"],
                     votes_1st=int(row["votes_1st"]),
                     votes_2nd=int(row["votes_2nd"]),
@@ -1403,7 +1437,7 @@ class VotingDetail:
 def _project_voting() -> VotingDetail | None:
     """The live guild vote (#986): the pool, the votes and each guild's funding; None when nobody has voted.
 
-    A guild the calculator names that no longer exists is left out, as it always was.
+    A guild the calculator names that no longer exists is kept with no id, so the report names it.
     """
     from membership.models import Guild, VotingSettings
     from membership.vote_analyzer import serialize_live_votes
@@ -1430,7 +1464,7 @@ def _project_voting() -> VotingDetail | None:
         total_points=calc["total_points"],
         guilds=[
             VotingGuild(
-                guild_id=ids_by_name[row["guild_name"]],
+                guild_id=ids_by_name[row["guild_name"]] if row["guild_name"] in ids_by_name else None,
                 name=row["guild_name"],
                 votes_1st=row["votes_1st"],
                 votes_2nd=row["votes_2nd"],
@@ -1440,7 +1474,6 @@ def _project_voting() -> VotingDetail | None:
                 cents=_dollars_to_cents(row["funding"]),
             )
             for row in calc["results"]
-            if row["guild_name"] in ids_by_name
         ],
     )
 
@@ -2131,6 +2164,7 @@ def result_from_snapshot(snapshot: ReconciliationSnapshot) -> ReconciliationResu
                 tour_credit_cents=int(row.get("tour_credit_cents", 0)),
             )
             if "owed_now_cents" in row:
+                alloc.status_frozen = True
                 alloc.owed_now_cents = int(row["owed_now_cents"])
                 alloc.not_due_cents = int(row["not_due_cents"])
                 alloc.retrying_cents = int(row["retrying_cents"])
@@ -2290,6 +2324,12 @@ class AuditLine:
     earlier: bool
     shares: list[AuditShare]
     reason: str = ""  # why the treasurer omitted or re-split it (``TransactionAdjustment.reason``)
+    fee_estimated: bool = False  # a piece sale's card fee taken out of its net is the fixed estimate
+
+    @property
+    def fee_taken_cents(self) -> int:
+        """Card fee already taken out of the net before the split: a piece sale's (#1484), nothing on any other line."""
+        return self.gross_cents - self.refunded_cents - self.net_cents
 
     @property
     def counts(self) -> bool:
@@ -2346,6 +2386,7 @@ class AuditLine:
             note=line.note,
             earlier=earlier,
             shares=shares,
+            fee_estimated=line.fee_estimated,
             reason=(adjustments[(line.source_kind, line.source_pk)].reason if line.omitted or line.overridden else ""),
         )
 
@@ -2371,6 +2412,7 @@ class AuditLine:
             "note": self.note,
             "earlier": self.earlier,
             "reason": self.reason,
+            "fee_estimated": self.fee_estimated,
             "shares": [
                 {
                     "kind": share.key[0],
@@ -2410,6 +2452,7 @@ class AuditLine:
             note=data["note"],
             earlier=data["earlier"],
             reason=data["reason"],
+            fee_estimated=data["fee_estimated"],
             shares=[
                 AuditShare(
                     key=(share["kind"], share["recipient_id"]),
@@ -2459,6 +2502,26 @@ class AuditSection:
                 totals[entry.share.status] = totals.get(entry.share.status, 0) + entry.share.cents
         return [(status, totals[status]) for status in AuditStatus if status in totals]
 
+    @property
+    def status_drift(self) -> list[tuple[AuditStatus, int, int]]:
+        """(column, frozen, read today) for each money column of the row its transactions no longer add up to."""
+        live = dict(self.status_subtotals)
+        return [
+            (status, getattr(self.alloc, attr), live.get(status, 0))  # a column none of its lines count in is $0
+            for status, attr in _FROZEN_COLUMNS.items()
+            if getattr(self.alloc, attr) != live.get(status, 0)
+        ]
+
+
+# Each status subtotal to the producer row column it adds up to, as ``_ProducerSplit`` counts it.
+_FROZEN_COLUMNS: dict[AuditStatus, str] = {
+    AuditStatus.OWED_NOW: "owed_now_cents",
+    AuditStatus.NOT_DUE: "not_due_cents",
+    AuditStatus.SENT: "stripe_cents",
+    AuditStatus.FAILED: "retrying_cents",
+    AuditStatus.PAID_BY_HAND: "paid_by_hand_cents",
+}
+
 
 @dataclass(frozen=True)
 class AuditReport:
@@ -2489,9 +2552,27 @@ class AuditReport:
         return sum(line.net_cents for line in self.counted)
 
     @property
+    def fee_taken_cents(self) -> int:
+        """Card fees already taken out of piece sales' net (#1484), so Gross less Refunds less these is Net collected."""
+        return sum(line.fee_taken_cents for line in self.counted)
+
+    @property
+    def fee_estimated_cents(self) -> int:
+        """The part of ``fee_taken_cents`` that is the fixed estimate, Stripe's own fee not read yet."""
+        return sum(line.fee_taken_cents for line in self.counted if line.fee_estimated)
+
+    @property
+    def fee_estimated_count(self) -> int:
+        return sum(1 for line in self.counted if line.fee_estimated)
+
+    @property
     def fee_cents(self) -> int:
-        """Stripe's fees on the lines it has reported; the ones not read yet are counted apart, never as $0."""
-        return sum(line.stripe_fee_cents for line in self.counted if line.stripe_fee_cents is not None)
+        """Stripe's fees: the ones it reported, plus a piece sale's estimate taken out of its net while unread. The other
+        charges not read yet are counted apart, never as $0."""
+        reported = sum(line.stripe_fee_cents for line in self.counted if line.stripe_fee_cents is not None)
+        return reported + sum(
+            line.fee_taken_cents for line in self.counted if line.fee_estimated and line.stripe_fee_cents is None
+        )
 
     @property
     def deposited_cents(self) -> int:
@@ -2499,9 +2580,16 @@ class AuditReport:
         return sum(line.stripe_net_cents for line in self.counted if line.stripe_net_cents is not None)
 
     @property
+    def deposited_unknown_count(self) -> int:
+        """Stripe charges whose deposit is not read yet, a piece sale with an estimated fee included."""
+        return sum(1 for line in self.counted if line.stripe_net_cents is None and line.payment_ids)
+
+    @property
     def fee_unknown_count(self) -> int:
-        """Stripe charges whose fee is not read yet."""
-        return sum(1 for line in self.counted if line.stripe_fee_cents is None and line.payment_ids)
+        """Stripe charges whose fee is not read yet and is in no figure, not even as an estimate."""
+        return sum(
+            1 for line in self.counted if line.stripe_fee_cents is None and line.payment_ids and not line.fee_estimated
+        )
 
     @property
     def no_stripe_count(self) -> int:
@@ -2587,9 +2675,30 @@ class AuditReport:
         ]
 
     @property
+    def status_drifted(self) -> list[AuditSection]:
+        """A snapshot taken before #986 that froze its status figures: every producer whose transactions read today
+        no longer add up to its frozen Owed now, Not yet due, Sent through Stripe, Stripe retrying or Paid by hand."""
+        if not self.result.audit_lines_live:
+            return []
+        return [
+            section
+            for kind in GROUP_ORDER
+            if kind.is_producer
+            for section in self._sections(kind)
+            if section.alloc.status_frozen and section.status_drift
+        ]
+
+    @property
+    def status_unfrozen(self) -> bool:
+        """True for a snapshot taken before #985, which froze no status figures: its badges are as read today."""
+        return self.result.is_snapshot and any(
+            not alloc.status_frozen for kind in GROUP_ORDER if kind.is_producer for alloc in self.result.groups[kind]
+        )
+
+    @property
     def ties(self) -> bool:
         """True when every check of the tie-out passes."""
-        return self.lines_tie and self.split_ties and not self.drifted and not self.unplaced
+        return self.lines_tie and self.split_ties and not self.drifted and not self.unplaced and not self.status_drifted
 
 
 # ---------------------------------------------------------------------------

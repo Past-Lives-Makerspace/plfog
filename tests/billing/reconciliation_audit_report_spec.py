@@ -184,6 +184,63 @@ def describe_audit_lines():
         assert [AuditLine.from_dict(line.to_dict()) for line in lines] == lines
 
 
+_GONE_VOTES = [{"guild_1st_name": "Wood", "guild_2nd_name": "Gone", "guild_3rd_name": "", "is_paying": True}]
+
+
+def _three_way_vote() -> tuple[Any, Any, Any]:
+    """Three voters whose shares of the $1,000 floor round to $433.33, $333.33 and $233.33: a cent short."""
+    wood, ceramics, metal = GuildFactory(name="Wood"), GuildFactory(name="Ceramics"), GuildFactory(name="Metal")
+    for picks in [(wood, ceramics, metal), (ceramics, wood, metal), (wood, metal, ceramics)]:
+        _vote(*picks)
+    return wood, ceramics, metal
+
+
+def describe_voting_rounding():
+    def it_adds_up_the_funding_and_says_how_far_it_is_from_the_pool():
+        _three_way_vote()
+        detail = build_reconciliation(window=OCTOBER).voting_detail
+        assert (detail.pool_cents, detail.funding_cents, detail.rounding_cents) == (100000, 99999, 1)
+        assert detail.rounding_words == "$0.01 less than the pool"
+
+    def it_says_more_when_rounding_adds_a_cent():
+        detail = VotingDetail(100, 100, 100, 1, 3, 3, [_guild(1, 34), _guild(2, 34), _guild(3, 34)])
+        assert detail.rounding_words == "$0.02 more than the pool"
+
+    def it_says_equal_when_the_funding_meets_the_pool():
+        assert VotingDetail(100, 100, 100, 1, 1, 1, [_guild(1, 100)]).rounding_words == "equal to the pool"
+
+    def it_explains_the_cent_in_the_voting_section_and_the_tie_out(client: Client):
+        _three_way_vote()
+        _login_admin(client)
+        body = client.get(OCTOBER_PRINT).content.decode()
+        assert "data-audit-voting-funding>$999.99</td>" in body
+        assert "together they come to $0.01 less than the pool" in body
+        assert "funding adds up to $999.99, $0.01 less than the pool $1,000.00: each guild" in body
+        assert 'class="check--warn" data-audit-check="voting"' in body
+
+    def it_ticks_a_vote_whose_funding_meets_the_pool(client: Client):
+        _vote(GuildFactory(name="Wood"), GuildFactory(name="Metal"), GuildFactory(name="Clay"))
+        _login_admin(client)
+        body = client.get(OCTOBER_PRINT).content.decode()
+        assert 'class="check--ok" data-audit-check="voting"' in body
+        assert "data-audit-voting-rounding" not in body
+
+    def it_names_a_guild_that_no_longer_exists_in_the_section_and_the_tie_out(client: Client):
+        GuildFactory(name="Wood")
+        _login_admin(client)
+        with patch("membership.vote_analyzer.serialize_live_votes", return_value=_GONE_VOTES):
+            body = client.get(OCTOBER_PRINT).content.decode()
+        assert 'Gone <span class="flag" data-audit-voting-gone-guild>no longer a guild</span>' in body
+        assert "Gone: named by votes but no longer a guild, so its funding is paid to no guild." in body
+        assert "; Gone $375.00 is no longer a guild, so paid to no guild" in body
+
+
+def _guild(guild_id: int, cents: int) -> Any:
+    from billing.reconciliation import VotingGuild
+
+    return VotingGuild(guild_id, f"Guild {guild_id}", 1, 0, 0, 5, 33.3, cents)
+
+
 def describe_voting_detail():
     def it_projects_the_pool_and_every_guilds_votes():
         wood, metal, clay = GuildFactory(name="Wood"), GuildFactory(name="Metal"), GuildFactory(name="Clay")
@@ -202,12 +259,14 @@ def describe_voting_detail():
     def it_has_none_when_nobody_voted():
         assert build_reconciliation(window=OCTOBER).voting_detail is None
 
-    def it_leaves_out_a_guild_that_no_longer_exists():
+    def it_keeps_a_guild_that_no_longer_exists_by_name_with_no_id():
         wood = GuildFactory(name="Wood")
-        votes = [{"guild_1st_name": "Wood", "guild_2nd_name": "Gone", "guild_3rd_name": "", "is_paying": True}]
-        with patch("membership.vote_analyzer.serialize_live_votes", return_value=votes):
+        with patch("membership.vote_analyzer.serialize_live_votes", return_value=_GONE_VOTES):
             detail = build_reconciliation(window=OCTOBER).voting_detail
-        assert [guild.guild_id for guild in detail.guilds] == [wood.pk]
+        assert [(guild.name, guild.guild_id) for guild in detail.guilds] == [("Wood", wood.pk), ("Gone", None)]
+        assert [guild.name for guild in detail.gone_guilds] == ["Gone"]
+        assert detail.cents_by_guild == {wood.pk: 62500}
+        assert VotingDetail.from_dict(detail.to_dict()) == detail
 
     def it_freezes_the_vote_with_a_snapshot_and_reads_it_back():
         wood, metal, clay = GuildFactory(name="Wood"), GuildFactory(name="Metal"), GuildFactory(name="Clay")
@@ -525,3 +584,121 @@ def describe_a_scoped_viewer():
             period_start=SEPTEMBER.start, period_end=SEPTEMBER.end, results={}, grand_total_cents=0
         )
         assert client.get(f"{PRINT}?snapshot={snapshot.pk}").status_code == 403
+
+
+def _piece_sale(*, pi: str, price_cents: int = 2800) -> Any:
+    """A piece sold in October for ``price_cents`` by one artist, as checkout records it."""
+    from sell.models import Sale
+    from tests.sell.factories import PieceFactory
+
+    piece = PieceFactory(created_by=MemberFactory(full_legal_name="Ida Potter", preferred_name=""), title="Lantern")
+    sale = Sale.record(piece, payment_intent=pi, session_id=f"cs_{pi}", amount_cents=price_cents)
+    Sale.objects.filter(pk=sale.pk).update(sold_at=datetime(2026, 10, 15, 18, tzinfo=UTC))
+    return sale
+
+
+def describe_piece_sale_card_fees():
+    def it_shows_the_fee_taken_out_of_the_net_as_an_estimate_until_stripe_is_read(client: Client):
+        sale = _piece_sale(pi="pi_piece_unread")
+        result = build_reconciliation(window=OCTOBER)
+        audit = result.audit_report()
+        line = next(line for line in audit.lines if line.source_kind == "piece")
+        assert line.source_pk == sale.pk
+        assert (line.gross_cents, line.fee_taken_cents, line.fee_estimated) == (2800, 111, True)
+        assert (audit.fee_taken_cents, audit.fee_estimated_cents, audit.fee_estimated_count) == (111, 111, 1)
+        assert audit.fee_cents == 111  # the estimate stands in for the unread fee, so it is in the figure
+        assert audit.fee_unknown_count == 0
+        assert audit.deposited_unknown_count == 1
+        assert audit.gross_cents - audit.refunded_cents - audit.fee_taken_cents == audit.net_cents
+        assert audit.lines_tie
+        _login_admin(client)
+        body = client.get(OCTOBER_PRINT).content.decode()
+        assert "data-audit-fee-taken>&minus;$1.11</td>" in body
+        assert "$1.11 estimated, Stripe not read yet" in body
+        assert "less card fees taken out of piece sales $1.11 ($1.11 of it estimated) is $26.89, equal to" in body
+        assert "$1.11 of it the fixed card fee on 1 piece sale Stripe has not reported yet" in body
+        assert 'class="check--warn" data-audit-check="fees"' in body
+
+    def it_uses_stripes_own_fee_once_read(client: Client):
+        _piece_sale(pi="pi_piece_read")
+        _recorded_fee("pi_piece_read", 120, amount=2800)
+        audit = build_reconciliation(window=OCTOBER).audit_report()
+        assert (audit.fee_taken_cents, audit.fee_estimated_cents, audit.fee_cents) == (120, 0, 120)
+        assert audit.deposited_unknown_count == 0
+        _login_admin(client)
+        body = client.get(OCTOBER_PRINT).content.decode()
+        assert "data-audit-fees-estimated" not in body
+        assert 'class="check--ok" data-audit-check="fees"' in body
+
+
+def _strip_status_figures(snapshot: ReconciliationSnapshot) -> None:
+    """Make ``snapshot`` look like July or August 2026: rows with totals and voting only, no status figures."""
+    results = dict(snapshot.results)
+    keep = {"label", "recipient_id", "total_cents", "transaction_count", "voting_cents"}
+    results["groups"] = [
+        {"kind": group["kind"], "rows": [{k: v for k, v in row.items() if k in keep} for row in group["rows"]]}
+        for group in results["groups"]
+    ]
+    ReconciliationSnapshot.objects.filter(pk=snapshot.pk).update(results=results)
+
+
+def describe_status_figures_on_old_snapshots():
+    def it_flags_a_producer_whose_status_moved_since_the_month_was_frozen(client: Client, september_snapshot):
+        from billing.payouts import mark_paid_by_hand
+
+        _strip_to_totals(september_snapshot["snapshot"])
+        instructor = september_snapshot["instructor"]
+        mark_paid_by_hand([("class", september_snapshot["reg"].pk, instructor.pk)], by=None)
+        snapshot = ReconciliationSnapshot.objects.get(pk=september_snapshot["snapshot"].pk)
+
+        audit = snapshot_audit_result(snapshot).audit_report()
+
+        [section] = audit.status_drifted
+        assert section.status_drift == [(AuditStatus.OWED_NOW, 7000, 0), (AuditStatus.PAID_BY_HAND, 0, 7000)]
+        assert audit.drifted == []
+        assert audit.ties is False
+        assert audit.status_unfrozen is False
+        _login_admin(client)
+        body = client.get(f"{PRINT}?snapshot={snapshot.pk}").content.decode()
+        assert f'data-audit-status-drift="instructor-{instructor.pk}"' in body
+        assert "Owed now frozen $70.00, read today $0.00; Paid by hand frozen $0.00, read today $70.00" in body
+
+    def it_leaves_a_snapshot_whose_status_still_holds_unflagged(september_snapshot):
+        _strip_to_totals(september_snapshot["snapshot"])
+        snapshot = ReconciliationSnapshot.objects.get(pk=september_snapshot["snapshot"].pk)
+        audit = snapshot_audit_result(snapshot).audit_report()
+        assert audit.status_drifted == []
+        assert audit.ties
+
+    def it_checks_no_status_on_a_snapshot_with_frozen_lines(september_snapshot):
+        from billing.payouts import mark_paid_by_hand
+
+        instructor = september_snapshot["instructor"]
+        mark_paid_by_hand([("class", september_snapshot["reg"].pk, instructor.pk)], by=None)
+        audit = snapshot_audit_result(september_snapshot["snapshot"]).audit_report()
+        assert audit.status_drifted == []
+
+    def it_says_a_month_that_froze_no_status_figures_shows_badges_as_read_today(client: Client, september_snapshot):
+        _strip_to_totals(september_snapshot["snapshot"])
+        _strip_status_figures(september_snapshot["snapshot"])
+        snapshot = ReconciliationSnapshot.objects.get(pk=september_snapshot["snapshot"].pk)
+
+        audit = snapshot_audit_result(snapshot).audit_report()
+
+        assert audit.status_unfrozen is True
+        assert audit.status_drifted == []
+        _login_admin(client)
+        body = client.get(f"{PRINT}?snapshot={snapshot.pk}").content.decode()
+        assert "This month froze no status figures, so the badges are as read today." in body
+        assert "data-audit-status-unfrozen" in body
+
+    def it_says_nothing_of_status_on_a_live_month(october):
+        assert build_reconciliation(window=OCTOBER).audit_report().status_unfrozen is False
+
+
+def describe_payment_ids():
+    def it_never_wraps_an_id(client: Client, october):
+        _login_admin(client)
+        body = client.get(OCTOBER_PRINT).content.decode()
+        assert "font-size: 0.68rem; white-space: nowrap; }" in body
+        assert "word-break: break-all" not in body

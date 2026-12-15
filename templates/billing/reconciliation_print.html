@@ -41,7 +41,8 @@
   table.lines tfoot td { font-weight: 400; border-top: 1px solid #bbb; }
   table.lines tfoot tr.sub td { font-weight: 700; border-top: 2px solid #333; }
   tr { break-inside: avoid; }
-  .pid { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.7rem; word-break: break-all; }
+  .pid { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.68rem; white-space: nowrap; }
+  table.lines .badge { white-space: normal; }
   .flag { font-size: 0.72rem; color: #7a5300; }
   .scroll { overflow-x: auto; }
   .appendix { font-size: 1.15rem; margin: 2rem 0 0.75rem; padding-top: 1rem; border-top: 2px solid #333; }
@@ -70,7 +71,7 @@
   <p class="meta">{{ reconciliation.window.start|date:"F j" }} – {{ reconciliation.window.end|date:"F j, Y" }} · Generated {{ generated_at|date:"M j, Y g:i A" }}</p>
 
   {% if snapshot %}
-  <div class="banner" data-audit-snapshot>Snapshot taken {{ snapshot.taken_at|date:"M j, Y" }}. {% if reconciliation.audit_lines_live %}It was taken before transactions were frozen with a snapshot: its totals are as frozen, and the transactions under them are read today. The tie-out names any total they no longer add up to.{% else %}Its totals and transactions are as frozen that day.{% endif %}</div>
+  <div class="banner" data-audit-snapshot>Snapshot taken {{ snapshot.taken_at|date:"M j, Y" }}. {% if reconciliation.audit_lines_live %}It was taken before transactions were frozen with a snapshot: its totals are as frozen, and the transactions under them are read today. The tie-out names any total they no longer add up to.{% else %}Its totals and transactions are as frozen that day.{% endif %}{% if audit.status_unfrozen %} This month froze no status figures, so the badges are as read today.{% endif %}</div>
   {% endif %}
 
   {% if reconciliation.unassigned_note_count and not reconciliation_scoped %}
@@ -85,10 +86,11 @@
       <table>
         <tr><td>Gross charged</td><td class="r" data-audit-gross>{{ audit.gross_cents|cents_as_dollars }}</td></tr>
         <tr><td>Refunds</td><td class="r" data-audit-refunds>{% if audit.refunded_cents %}&minus;{% endif %}{{ audit.refunded_cents|cents_as_dollars }}</td></tr>
+        {% if audit.fee_taken_cents %}<tr><td>Card fees taken out of piece sales{% if audit.fee_estimated_cents %}<br><span class="muted" data-audit-fees-estimated>{{ audit.fee_estimated_cents|cents_as_dollars }} estimated, Stripe not read yet</span>{% endif %}</td><td class="r" data-audit-fee-taken>&minus;{{ audit.fee_taken_cents|cents_as_dollars }}</td></tr>{% endif %}
         <tr class="total"><td>Net collected</td><td class="r" data-audit-net>{{ reconciliation.grand_total_cents|cents_as_dollars }}</td></tr>
         {% if audit.off_stripe_cents %}<tr><td class="muted">of which paid with credit or by hand</td><td class="r muted">{{ audit.off_stripe_cents|cents_as_dollars }}</td></tr>{% endif %}
-        <tr><td>Stripe fees{% if audit.fee_unknown_count %}<br><span class="muted" data-audit-fees-unknown>{{ audit.fee_unknown_count }} not read yet, not in this figure</span>{% endif %}</td><td class="r" data-audit-fees>{{ audit.fee_cents|cents_as_dollars }}</td></tr>
-        <tr><td>Net deposited{% if audit.fee_unknown_count %}<br><span class="muted">the same {{ audit.fee_unknown_count }} not in it</span>{% endif %}</td><td class="r" data-audit-deposited>{{ audit.deposited_cents|cents_as_dollars }}</td></tr>
+        <tr><td>Stripe fees, all charges{% if audit.fee_taken_cents %}<br><span class="muted">includes the piece sale fees above</span>{% endif %}{% if audit.fee_unknown_count %}<br><span class="muted" data-audit-fees-unknown>{{ audit.fee_unknown_count }} not read yet, not in this figure</span>{% endif %}</td><td class="r" data-audit-fees>{{ audit.fee_cents|cents_as_dollars }}</td></tr>
+        <tr><td>Net deposited{% if audit.deposited_unknown_count %}<br><span class="muted" data-audit-deposited-unknown>{{ audit.deposited_unknown_count }} charge{{ audit.deposited_unknown_count|pluralize }} not read yet, not in it</span>{% endif %}</td><td class="r" data-audit-deposited>{{ audit.deposited_cents|cents_as_dollars }}</td></tr>
       </table>
     </div>
     <div>
@@ -123,11 +125,13 @@
       <thead><tr><th>Guild</th><th class="r">1st</th><th class="r">2nd</th><th class="r">3rd</th><th class="r">Points</th><th class="r">Share</th><th class="r">Funding</th></tr></thead>
       <tbody>
         {% for guild in vote.guilds %}
-        <tr><td>{{ guild.name }}</td><td class="r">{{ guild.votes_1st }}</td><td class="r">{{ guild.votes_2nd }}</td><td class="r">{{ guild.votes_3rd }}</td><td class="r">{{ guild.points }}</td><td class="r">{{ guild.share_pct|floatformat:1 }}%</td><td class="r">{{ guild.cents|cents_as_dollars }}</td></tr>
+        <tr><td>{{ guild.name }}{% if guild.guild_id is None %} <span class="flag" data-audit-voting-gone-guild>no longer a guild</span>{% endif %}</td><td class="r">{{ guild.votes_1st }}</td><td class="r">{{ guild.votes_2nd }}</td><td class="r">{{ guild.votes_3rd }}</td><td class="r">{{ guild.points }}</td><td class="r">{{ guild.share_pct|floatformat:1 }}%</td><td class="r">{{ guild.cents|cents_as_dollars }}</td></tr>
         {% endfor %}
       </tbody>
-      <tfoot><tr><td colspan="6">Pool</td><td class="r">{{ vote.pool_cents|cents_as_dollars }}</td></tr></tfoot>
+      <tfoot><tr><td colspan="6">Funding, added up</td><td class="r" data-audit-voting-funding>{{ vote.funding_cents|cents_as_dollars }}</td></tr><tr><td colspan="6">Pool</td><td class="r">{{ vote.pool_cents|cents_as_dollars }}</td></tr></tfoot>
     </table></div>
+    {% if vote.rounding_cents %}<p class="tag" data-audit-voting-rounding>Each guild's funding is its share of the pool rounded to the cent on its own, so together they come to {{ vote.rounding_words }}. That difference is paid to no guild.</p>{% endif %}
+    {% if vote.gone_guilds %}<p class="tag" data-audit-voting-gone>{% for guild in vote.gone_guilds %}{{ guild.name }}{% if not forloop.last %}, {% endif %}{% endfor %}: named by votes but no longer a guild, so {{ vote.gone_guilds|pluralize:"its,their" }} funding is paid to no guild.</p>{% endif %}
     {% elif reconciliation.voting_total_cents %}
     <p class="tag" data-audit-voting-not-frozen>The votes behind this month's funding were not frozen with its snapshot. Each guild's funding is as frozen.</p>
     <table>
@@ -190,15 +194,18 @@
     <h2>Tie-out</h2>
     <p data-audit-ties="{{ audit.ties|yesno:'yes,no' }}"><strong>{% if audit.ties %}Every total adds up from its transactions.{% else %}Not every total adds up from its transactions; see below.{% endif %}</strong></p>
     <ul class="checks">
-      <li class="check--{{ audit.lines_tie|yesno:'ok,bad' }}" data-audit-check="lines">Transactions net {{ audit.net_cents|cents_as_dollars }}{% if audit.lines_tie %}, equal to{% else %}, not equal to{% endif %} Net collected {{ reconciliation.grand_total_cents|cents_as_dollars }}.</li>
+      <li class="check--{{ audit.lines_tie|yesno:'ok,bad' }}" data-audit-check="lines">Gross {{ audit.gross_cents|cents_as_dollars }} less refunds {{ audit.refunded_cents|cents_as_dollars }}{% if audit.fee_taken_cents %} less card fees taken out of piece sales {{ audit.fee_taken_cents|cents_as_dollars }}{% if audit.fee_estimated_cents %} ({{ audit.fee_estimated_cents|cents_as_dollars }} of it estimated){% endif %}{% endif %} is {{ audit.net_cents|cents_as_dollars }}{% if audit.lines_tie %}, equal to{% else %}, not equal to{% endif %} Net collected {{ reconciliation.grand_total_cents|cents_as_dollars }}.</li>
       <li class="check--{{ audit.split_ties|yesno:'ok,bad' }}" data-audit-check="split">Guilds, producers and Past Lives add up to {{ audit.split_cents|cents_as_dollars }}{% if audit.split_ties %}, equal to{% else %}, not equal to{% endif %} Net collected.</li>
       {% if audit.drifted %}
       {% for section in audit.drifted %}<li class="check--bad" data-audit-drift="{{ section.alloc.kind.value }}-{{ section.alloc.recipient_id|default:'pl' }}">{{ section.alloc.label }}: transactions add up to {{ section.lines_cents|cents_as_dollars }}, the {% if snapshot %}frozen {% endif %}total is {{ section.alloc.total_cents|cents_as_dollars }}{% if reconciliation.audit_lines_live %}. Changed since the snapshot{% endif %}.</li>{% endfor %}
       {% else %}
       <li class="check--ok" data-audit-check="recipients">Every recipient's transactions add up to its total.</li>
       {% endif %}
+      {% for section in audit.status_drifted %}<li class="check--bad" data-audit-status-drift="{{ section.alloc.kind.value }}-{{ section.alloc.recipient_id }}">{{ section.alloc.label }}: {% for status, frozen, live in section.status_drift %}{% if not forloop.first %}; {% endif %}{{ status.label }} frozen {{ frozen|cents_as_dollars }}, read today {{ live|cents_as_dollars }}{% endfor %}. Changed since the snapshot.</li>{% endfor %}
+      {% if audit.status_unfrozen %}<li class="check--warn" data-audit-status-unfrozen>This month's snapshot froze no Owed now, Not yet due or Sent through Stripe figures, so the badges are as read today.</li>{% endif %}
+      {% if reconciliation.voting_detail %}{% with vote=reconciliation.voting_detail %}<li class="check--{% if vote.rounding_cents or vote.gone_guilds %}warn{% else %}ok{% endif %}" data-audit-check="voting">Guild voting funding adds up to {{ vote.funding_cents|cents_as_dollars }}, {{ vote.rounding_words }} {{ vote.pool_cents|cents_as_dollars }}{% if vote.rounding_cents %}: each guild's share is rounded to the cent on its own{% endif %}{% for guild in vote.gone_guilds %}; {{ guild.name }} {{ guild.cents|cents_as_dollars }} is no longer a guild, so paid to no guild{% endfor %}.</li>{% endwith %}{% endif %}
       {% for label, cents in audit.unplaced %}<li class="check--bad" data-audit-unplaced>{{ label }}: {{ cents|cents_as_dollars }} in transactions and no total{% if reconciliation.audit_lines_live %} in the snapshot. Paid since it was taken{% endif %}.</li>{% endfor %}
-      <li class="check--{% if audit.fee_unknown_count %}warn{% else %}ok{% endif %}" data-audit-check="fees">Stripe fees {{ audit.fee_cents|cents_as_dollars }} as Stripe reported them{% if audit.fee_unknown_count %}; {{ audit.fee_unknown_count }} charge{{ audit.fee_unknown_count|pluralize }} not read from Stripe yet, so not in it{% endif %}{% if audit.no_stripe_count %}; {{ audit.no_stripe_count }} line{{ audit.no_stripe_count|pluralize }} had no Stripe charge{% endif %}.</li>
+      <li class="check--{% if audit.fee_unknown_count or audit.fee_estimated_count %}warn{% else %}ok{% endif %}" data-audit-check="fees">Stripe fees {{ audit.fee_cents|cents_as_dollars }} as Stripe reported them{% if audit.fee_estimated_count %}, {{ audit.fee_estimated_cents|cents_as_dollars }} of it the fixed card fee on {{ audit.fee_estimated_count }} piece sale{{ audit.fee_estimated_count|pluralize }} Stripe has not reported yet{% endif %}{% if audit.fee_unknown_count %}; {{ audit.fee_unknown_count }} charge{{ audit.fee_unknown_count|pluralize }} not read from Stripe yet, so not in it{% endif %}{% if audit.no_stripe_count %}; {{ audit.no_stripe_count }} line{{ audit.no_stripe_count|pluralize }} had no Stripe charge{% endif %}.</li>
       {% if reconciliation.pre_cms_count %}<li class="check--ok" data-audit-check="pre-cms">Drupal / pre-CMS net {{ reconciliation.pre_cms_total_cents|cents_as_dollars }} ({{ reconciliation.pre_cms_count }}), outside Net collected.</li>{% endif %}
     </ul>
     {% if audit.flagged_lines %}
