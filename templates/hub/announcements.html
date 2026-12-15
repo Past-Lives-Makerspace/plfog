@@ -6,7 +6,7 @@
 {% endblock %}
 {% block content %}
 {% comment %}
-The Email Members page (#920, once called Announcements): Drafts and Sent tabs over every send this viewer may handle
+The Email Members page (#920, once called Announcements): Drafts, Scheduled (#1724) and Sent tabs over every send this viewer may handle
 (hub.views._announcement_rows). Server rendered tabs (?tab=drafts|sent), so links, Back and
 pagination work. Rows stack into labelled cards at 768px and below (the members table stacking).
 
@@ -19,7 +19,7 @@ My Past Students and each class's roster, each opening the composer on that audi
 Context: tab, can_open, mailing_lists ([(Guild, url)]), mailing_lists_count (guild and student lists), student_lists
 (StudentMailingLists or None, on the Mailing Lists tab), rows ([(AnnouncementDraft, people reached or None, emails sent or None,
 AnnouncementProgress or None)]; the last three only on the Sent tab), page, base_params,
-drafts_count, sent_count, polls_count, can_send_release (the admin only Release Update card, #922). The Polls tab (?tab=polls, #1142)
+drafts_count, scheduled_count, sent_count, polls_count, can_send_release (the admin only Release Update card, #922). The Polls tab (?tab=polls, #1142)
 reads poll_rows ([(EmailPoll with sent_count and answered_count, is_open)]).
 {% endcomment %}
 {% url 'hub_compose' as compose_url %}
@@ -33,6 +33,7 @@ reads poll_rows ([(EmailPoll with sent_count and answered_count, is_open)]).
 <nav class="pl-tabs pl-announcements-tabs" aria-label="Email Members">
   {% if can_open %}
   <a href="{% url 'hub_announcements' %}?tab=drafts" class="vote-tab{% if tab == 'drafts' %} vote-tab--active{% endif %}"{% if tab == 'drafts' %} aria-current="page"{% endif %} data-announcements-tab="drafts">Drafts <span class="hub-badge vote-tab__count" data-announcements-count="drafts">{{ drafts_count }}</span></a>
+  <a href="{% url 'hub_announcements' %}?tab=scheduled" class="vote-tab{% if tab == 'scheduled' %} vote-tab--active{% endif %}"{% if tab == 'scheduled' %} aria-current="page"{% endif %} data-announcements-tab="scheduled" data-guidance-target="announcements.scheduled-tab">Scheduled <span class="hub-badge vote-tab__count" data-announcements-count="scheduled">{{ scheduled_count }}</span></a>
   <a href="{% url 'hub_announcements' %}?tab=sent" class="vote-tab{% if tab == 'sent' %} vote-tab--active{% endif %}"{% if tab == 'sent' %} aria-current="page"{% endif %} data-announcements-tab="sent">Sent <span class="hub-badge vote-tab__count" data-announcements-count="sent">{{ sent_count }}</span></a>
   <a href="{% url 'hub_announcements' %}?tab=polls" class="vote-tab{% if tab == 'polls' %} vote-tab--active{% endif %}"{% if tab == 'polls' %} aria-current="page"{% endif %} data-announcements-tab="polls" data-guidance-target="guild.email-polls-tab">Polls <span class="hub-badge vote-tab__count" data-announcements-count="polls">{{ polls_count }}</span></a>
   {% endif %}
@@ -157,6 +158,9 @@ reads poll_rows ([(EmailPoll with sent_count and answered_count, is_open)]).
         <th scope="col">Sent by</th>
         <th scope="col">Reached</th>
         <th scope="col">Emails</th>
+        {% elif tab == 'scheduled' %}
+        <th scope="col">Sends</th>
+        <th scope="col">Scheduled by</th>
         {% else %}
         <th scope="col">Last edited</th>
         <th scope="col">Edited by</th>
@@ -179,7 +183,7 @@ reads poll_rows ([(EmailPoll with sent_count and answered_count, is_open)]).
         <td data-label="Audience">{{ row.audience_label }}</td>
         <td data-label="Channels" data-channels>{{ row.channel_labels|join:" · " }}</td>
         <td data-label="Status">
-          <span class="hub-pill {% if row.state == 'sent' %}hub-pill--ok{% elif row.state == 'sending' %}hub-pill--warn{% elif row.state == 'could_not_send' %}hub-pill--danger{% else %}hub-pill--neutral{% endif %}">{{ row.state.label }}</span>
+          <span class="hub-pill {% if row.state == 'sent' %}hub-pill--ok{% elif row.state == 'sending' %}hub-pill--warn{% elif row.state == 'could_not_send' %}hub-pill--danger{% elif row.state == 'scheduled' %}hub-pill--info{% else %}hub-pill--neutral{% endif %}">{{ row.state.label }}</span>
           {% if row.state == 'could_not_send' %}
           <span class="pl-announcements-table__note" data-send-error>{{ row.send_error|truncatechars:80 }}</span>
           {% elif row.state == 'sending' %}
@@ -200,8 +204,13 @@ reads poll_rows ([(EmailPoll with sent_count and answered_count, is_open)]).
           </div>
         </td>
         {% else %}
+        {% if tab == 'scheduled' %}
+        <td data-label="Sends" class="pl-announcements-table__when" data-send-at>{{ row.send_at|date:"D, M j, g:i A" }} Pacific</td>
+        <td data-label="Scheduled by" class="pl-announcements-table__who">{{ row.author_label }}</td>
+        {% else %}
         <td data-label="Last edited" class="pl-announcements-table__when">{{ row.updated_at|date:"M j, g:i a" }}</td>
         <td data-label="Edited by" class="pl-announcements-table__who">{{ row.author_label }}</td>
+        {% endif %}
         <td data-label="Actions" class="pl-announcements-table__actions-cell">
           <div class="pl-announcements-table__actions">
             <a href="{% url 'hub_compose_resume' row.pk %}" class="pl-btn pl-btn--secondary pl-btn--sm" data-announcement-edit>Edit</a>
@@ -217,11 +226,13 @@ reads poll_rows ([(EmailPoll with sent_count and answered_count, is_open)]).
 
   {% include "components/table_pagination.html" %}
 
-  {% if tab == 'drafts' %}
+  {% if tab == 'drafts' or tab == 'scheduled' %}
   {% for row, reached, emailed, progress in rows %}
     {% url 'hub_compose_delete_draft' row.pk as delete_url %}
     {% with pks=row.pk|stringformat:"s" %}
-      {% if row.funding_snapshot_id %}
+      {% if row.send_at %}
+      {% include "components/confirm_modal.html" with confirm_id="del-draft-"|add:pks confirm_title="Delete this scheduled email?" confirm_message="It will not be sent. Deleting it cannot be undone." confirm_action_url=delete_url confirm_button_text="Delete email" %}
+      {% elif row.funding_snapshot_id %}
       {% include "components/confirm_modal.html" with confirm_id="del-draft-"|add:pks confirm_title="Delete this draft?" confirm_message="It has not been sent to anyone. It will not be made again on its own; you can start a new one from the Voting page." confirm_action_url=delete_url confirm_button_text="Delete draft" %}
       {% else %}
       {% include "components/confirm_modal.html" with confirm_id="del-draft-"|add:pks confirm_title="Delete this draft?" confirm_message="It has not been sent to anyone. Deleting it cannot be undone." confirm_action_url=delete_url confirm_button_text="Delete draft" %}
@@ -229,6 +240,8 @@ reads poll_rows ([(EmailPoll with sent_count and answered_count, is_open)]).
     {% endwith %}
   {% endfor %}
   {% endif %}
+  {% elif tab == 'scheduled' %}
+  <p class="pl-announcements-empty" data-announcements-empty="scheduled">Nothing scheduled. To send a class email later, choose Schedule under When to send before you send it.</p>
   {% elif tab == 'sent' %}
   <p class="pl-announcements-empty" data-announcements-empty="sent">Nothing sent yet. Each email sent is listed here with when it went out and how many people it reached.</p>
   {% else %}

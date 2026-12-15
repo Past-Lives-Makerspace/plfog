@@ -6,7 +6,7 @@ import json
 import logging
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, NamedTuple, cast
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
@@ -35,6 +35,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils.cache import patch_cache_control
 from django.utils.http import url_has_allowed_host_and_scheme
+from django.utils.formats import date_format
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_POST, require_http_methods
 
@@ -5304,6 +5305,9 @@ def _draft_initial(draft: AnnouncementDraft) -> dict[str, Any]:
         "mention": draft.mention,
         "discord_post_as_me": draft.discord_post_as_me,
         "expires_at": draft.expires_at,
+        # A scheduled class email (#1724) reopens on Schedule with its time; the field shows it in Pacific.
+        "when": "schedule" if draft.send_at is not None else "now",
+        "send_at": draft.send_at,
     }
     # A present selection resumes exactly those recipients; an empty one (the default) is left
     # unset so the form falls back to all-selected.
@@ -5785,6 +5789,11 @@ def _compose_save_posted(request: HttpRequest) -> AnnouncementDraft | HttpRespon
             gone = HttpResponse("Not found", status=404)
             trigger_toast(gone, _DRAFT_GONE_MESSAGE, "error")
             return gone
+        if instance.sending_in_request:
+            # Saving over a row mid send (a scheduled email at its time, #1724) would undo the send's marks.
+            busy = HttpResponse("Sending", status=409)
+            trigger_toast(busy, _EMAIL_SENDING_MESSAGE, "error")
+            return busy
     form = AnnouncementComposeForm(
         request.POST,
         request.FILES,
@@ -6820,9 +6829,18 @@ def hub_compose_save_draft(request: HttpRequest) -> HttpResponse:
     swaps no 4xx but reads the header), and no new row. The checks and the save are
     :func:`_compose_save_posted`, shared with a test that carries a new image.
     """
+    raw_pk = request.POST.get("draft_pk") or ""
+    was_scheduled = (
+        raw_pk.isascii() and raw_pk.isdigit() and AnnouncementDraft.objects.scheduled().filter(pk=int(raw_pk)).exists()
+    )
     saved = _compose_save_posted(request)
     if isinstance(saved, HttpResponse):
         return saved
+    # Saving takes a scheduled email back to a draft (#1724), so the toast says it is not scheduled.
+    if was_scheduled or (request.POST.get("when") == "schedule" and saved.audience == AnnouncementDraft.Audience.CLASS):
+        return _compose_saved_response(
+            request, saved, "Draft saved. It is not scheduled until you press Schedule email."
+        )
     return _compose_saved_response(request, saved, "Draft saved.")
 
 
@@ -6901,7 +6919,37 @@ def hub_compose_send(request: HttpRequest) -> HttpResponse:
         draft = AnnouncementDraft.save_from_form(form, sender, instance=instance, poll=poll)
     if draft.kind == AnnouncementDraft.Kind.POLL:
         return _send_poll_draft(request, draft)
+    send_at = form.cleaned_data["send_at"]
+    if send_at is not None:
+        return _schedule_email_draft(request, draft, send_at)
     return _send_email_draft(request, draft)
+
+
+#: What Save draft or Delete says about an email whose send is running right now (#1724).
+_EMAIL_SENDING_MESSAGE = "This email is sending right now, so it can no longer be changed or deleted."
+
+
+def _schedule_email_draft(request: HttpRequest, draft: AnnouncementDraft, send_at: datetime) -> HttpResponse:
+    """Schedule a saved class email for ``send_at`` and land on the Scheduled tab (#1724).
+
+    A refusal (already sent, a time too soon, nothing to send) is a message and a redirect, as a
+    refused send is (:func:`_compose_send_refused`).
+    """
+    from django.core.exceptions import ValidationError
+
+    from membership.models import AlreadySentError
+
+    try:
+        draft.schedule(send_at)
+    except (AlreadySentError, ValidationError) as exc:
+        return _compose_send_refused(request, draft, exc)
+    messages.success(request, f"Email scheduled for {_pacific_label(send_at)} Pacific.")
+    return redirect(f"{reverse('hub_announcements')}?tab=scheduled")
+
+
+def _pacific_label(moment: datetime) -> str:
+    """``moment`` as the composer and the Scheduled tab say it, in the site's Pacific time: "Tue, Dec 16 at 9:00 AM"."""
+    return date_format(dj_timezone.localtime(moment), "D, M j \\a\\t g:i A")
 
 
 # What a refused Send keeps when it re-renders (#415): only what does not depend on the audience.
@@ -7109,11 +7157,22 @@ def hub_compose_delete_draft(request: HttpRequest, draft_pk: int) -> HttpRespons
     draft = _handled_draft(request, draft_pk)
     if draft is None:
         raise Http404("No such draft.")
+    if draft.sending_in_request:
+        # A scheduled email at its time (#1724), or a send running in another request: it is going out.
+        messages.error(request, _EMAIL_SENDING_MESSAGE)
+        return redirect(_announcements_sent_url())
+    scheduled = draft.send_at is not None
     draft.delete()
-    messages.success(request, "Draft deleted.")
+    messages.success(request, "Scheduled email deleted. It will not be sent." if scheduled else "Draft deleted.")
+    # The class Registrations tab lists its scheduled emails too (#1724) and posts its own page as ``next``.
+    next_url = request.POST.get("next") or ""
+    if next_url and url_has_allowed_host_and_scheme(
+        next_url, allowed_hosts={request.get_host()}, require_https=request.is_secure()
+    ):
+        return redirect(next_url)
     if not _can_open_announcements(request, _get_member(request)):
         return redirect("hub_home")
-    return redirect("hub_announcements")
+    return redirect(f"{reverse('hub_announcements')}?tab=scheduled" if scheduled else reverse("hub_announcements"))
 
 
 @login_required
@@ -7122,7 +7181,8 @@ def announcements_overview(request: HttpRequest) -> HttpResponse:
     guilds whose mailing lists it may manage.
 
     Three tabs by query string, ``?tab=drafts`` (the default, and the reading of any other value),
-    ``?tab=sent`` and ``?tab=mailing-lists`` (#920), server rendered so links, Back and pagination
+    ``?tab=scheduled`` (class emails waiting for their time, soonest first, #1724), ``?tab=sent`` and
+    ``?tab=mailing-lists`` (#920), server rendered so links, Back and pagination
     work. Mailing Lists shows when :func:`membership.permissions.manageable_guilds` is not empty,
     and each row opens that guild's Your Mailing List card in Guild Settings. Someone who has a
     mailing list but may not see Drafts or Sent gets that tab alone. Rows come from
@@ -7161,24 +7221,27 @@ def announcements_overview(request: HttpRequest) -> HttpResponse:
                 "mailing_lists": [(guild, _mailing_list_url(guild)) for guild in guilds],
                 "student_lists": student_lists,
                 "mailing_lists_count": lists_count,
-                "drafts_count": rows.resumable().count() if can_open else 0,
+                "drafts_count": rows.drafts().count() if can_open else 0,
+                "scheduled_count": rows.scheduled().count() if can_open else 0,
                 "sent_count": rows.sent_or_sending().count() if can_open else 0,
                 "polls_count": _sent_polls(rows).count() if can_open else 0,
             },
         )
     if asked == "polls":
         return _polls_tab(request, rows, guilds, lists_count)
-    tab = "sent" if asked == "sent" else "drafts"
+    tab = asked if asked in ("sent", "scheduled") else "drafts"
     rows = rows.select_related("guild", "class_offering", "author__member", "funding_snapshot")
-    drafts = rows.resumable()
+    drafts = rows.drafts()
+    scheduled = rows.scheduled()
     sent = rows.sent_or_sending().annotate(activity_at=Coalesce("sent_at", "send_requested_at"))
-    sort_key = "activity_at" if tab == "sent" else "updated_at"
+    sort_key = {"sent": "activity_at", "scheduled": "send_at"}.get(tab, "updated_at")
     table = prepare_table(
         request,
-        sent if tab == "sent" else drafts,
+        {"sent": sent, "scheduled": scheduled}.get(tab, drafts),
         search_fields=[],
         default_sort=sort_key,
-        default_dir="desc",
+        # The soonest scheduled email first; the newest draft or send first.
+        default_dir="asc" if tab == "scheduled" else "desc",
         per_page=25,
         sortable=frozenset({sort_key}),
     )
@@ -7198,6 +7261,7 @@ def announcements_overview(request: HttpRequest) -> HttpResponse:
             "page": table["page"],
             "base_params": table["base_params"],
             "drafts_count": drafts.count(),
+            "scheduled_count": scheduled.count(),
             "sent_count": sent.count(),
             "polls_count": _sent_polls(rows).count(),
             "can_open": True,
@@ -7247,7 +7311,8 @@ def _polls_tab(
             "poll_rows": [(poll, poll.is_open(now)) for poll in page_polls],
             "page": table["page"],
             "base_params": table["base_params"],
-            "drafts_count": rows.resumable().count(),
+            "drafts_count": rows.drafts().count(),
+            "scheduled_count": rows.scheduled().count(),
             "sent_count": rows.sent_or_sending().count(),
             "polls_count": table["page"].paginator.count,
             "can_open": True,
