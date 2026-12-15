@@ -954,6 +954,12 @@ def guild_detail(request: HttpRequest, slug: str) -> HttpResponse:
 
     cubby_tab = CubbyTab.for_page(guild, member) if member is not None else None
 
+    # The Members tab (#1723): every follower, when they joined and what they are oriented on, for
+    # the guild's lead, its staff and admins (the Cubbies rule, view_as aware). No query for anyone else.
+    from membership.guild_roster import GuildRoster
+
+    guild_roster = GuildRoster.load(guild) if can_manage_cubbies_here else None
+
     # The Kiln Tickets tab (#691): the kiln guild's page only; None (no query) on every other guild.
     from kiln.services import guild_kiln_home
 
@@ -1031,6 +1037,7 @@ def guild_detail(request: HttpRequest, slug: str) -> HttpResponse:
             "show_reservations": bool(guild_reservation_cards),
             "reservation_cards": guild_reservation_cards,
             "cubby_tab": cubby_tab,
+            "guild_roster": guild_roster,
             "orientation_sections": orientation_sections,
             "orientation_going_slot": orientation_going_slot,
             "orientation_has_posted_times": orientation_has_posted_times,

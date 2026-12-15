@@ -1,0 +1,112 @@
+"""The guild page's Members tab (#1723): every follower of a guild, when they joined and what they are oriented on.
+
+A follower is a :class:`~membership.models.GuildMembership` row. "Oriented on" reads the same two
+sources as :meth:`Member.completed_orientation_type_ids` (a completed booking and an admin's
+:class:`~membership.models.OrientationRecord`), over the orientation types the guild owns and the
+types its equipment owns, so the tab can never disagree with the equipment and guild gates.
+:meth:`GuildRoster.load` reads it all in a fixed number of queries, whatever the follower count.
+"""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from dataclasses import dataclass
+
+from django.db.models import Prefetch, Q
+
+from membership.models import Guild, GuildMembership, Member, OrientationBooking, OrientationRecord, OrientationType
+
+
+@dataclass(frozen=True)
+class GuildRosterRow:
+    """One follower's row: who they are, how they followed, and which of the guild's orientations they hold."""
+
+    membership: GuildMembership
+    oriented_on: list[OrientationType]
+
+    @property
+    def member(self) -> Member:
+        """The follower."""
+        return self.membership.member
+
+    @property
+    def is_oriented(self) -> bool:
+        """True when the follower completed at least one of this guild's orientation types."""
+        return bool(self.oriented_on)
+
+    @property
+    def is_account_active(self) -> bool:
+        """True when the follower's account is Active; any other status earns a pill beside the name."""
+        return self.member.status == Member.Status.ACTIVE
+
+    @property
+    def is_discord_linked(self) -> bool:
+        """True when the follower connected Discord in the portal (a verified Discord id)."""
+        return bool(self.member.discord_user_id)
+
+
+@dataclass(frozen=True)
+class GuildRoster:
+    """The Members tab's list: one row per follower, newest follow first."""
+
+    rows: list[GuildRosterRow]
+
+    @classmethod
+    def load(cls, guild: Guild) -> GuildRoster:
+        """Every follower of ``guild`` with the guild's orientation types each one completed.
+
+        Four queries: the guild's types, the follows (members, users and primary emails joined
+        or prefetched), completed bookings and records over those types. Directory privacy does
+        not narrow the list: it governs the public directory, and the guild's leadership already
+        sees every follower's email on Email Members.
+        """
+        from allauth.account.models import EmailAddress
+
+        types = {
+            orientation_type.pk: orientation_type
+            for orientation_type in OrientationType.objects.filter(Q(guild=guild) | Q(equipment__guild=guild)).order_by(
+                "name", "pk"
+            )
+        }
+        memberships = list(
+            GuildMembership.objects.filter(guild=guild)
+            .select_related("member__user")
+            .prefetch_related(
+                Prefetch(
+                    "member__user__emailaddress_set",
+                    queryset=EmailAddress.objects.filter(primary=True),
+                    to_attr="_primary_emailaddresses",
+                )
+            )
+            .order_by("-joined_at", "-pk")
+        )
+        member_ids = [membership.member_id for membership in memberships]
+        completed: defaultdict[int, set[int]] = defaultdict(set)
+        if types and member_ids:
+            pairs = OrientationBooking.objects.filter(
+                member_id__in=member_ids, orientation_type_id__in=types, is_completed=True
+            ).values_list("member_id", "orientation_type_id")
+            records = OrientationRecord.objects.filter(
+                member_id__in=member_ids, orientation_type_id__in=types
+            ).values_list("member_id", "orientation_type_id")
+            for member_id, type_id in [*pairs, *records]:
+                completed[member_id].add(type_id)
+        order = list(types)
+        rows = [
+            GuildRosterRow(
+                membership=membership,
+                oriented_on=[types[pk] for pk in order if pk in completed[membership.member_id]],
+            )
+            for membership in memberships
+        ]
+        return cls(rows=rows)
+
+    @property
+    def oriented_count(self) -> int:
+        """How many followers hold at least one of the guild's orientations."""
+        return sum(1 for row in self.rows if row.is_oriented)
+
+    @property
+    def not_oriented_count(self) -> int:
+        """How many followers hold none of the guild's orientations."""
+        return len(self.rows) - self.oriented_count

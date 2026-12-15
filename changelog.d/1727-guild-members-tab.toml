@@ -1,0 +1,19 @@
+bump = "minor"
+date = "2026-12-15"
+title = "Guild leads see who follows their guild and who is oriented"
+changes = [
+  "A new Members tab on the guild page lists everyone who follows the guild, for its lead, staff and admins.",
+  "Each row shows when and how they joined, whether Discord is linked, and the guild orientations they have done.",
+  "Oriented and Not Oriented chips narrow the list, so leads can see who still needs an orientation.",
+]
+audience = ["guild-staff"]
+feature = "guild.members"
+guidance = "shots"
+target = "guild.members-tab"
+requests = [75]
+
+[[shots]]
+caption = "On your guild's page, press the Members tab."
+
+[[shots]]
+caption = "Press Oriented or Not Oriented to see only those members."

@@ -174,6 +174,7 @@ TAB_NAMES = {
     "links": "Links",
     "meeting_notes": "Meeting Notes",
     "meetings": "Meetings",
+    "members": "Members",
     "mine": "My Home",
     "newmembers": "New Members",
     "notifications": "Notifications",
@@ -627,6 +628,26 @@ _GUIDANCE_LIST = (
             "waitlist",
         ),
         summary="Rent a cubby from your guild and manage your rental.",
+    ),
+    # The guild page's Members tab (#1723): every follower, when they joined and what they are oriented on.
+    _guild_tab(
+        "guild.members",
+        ("guild-staff",),
+        "Guild Members",
+        "members",
+        (
+            "Guild leads, guild staff and admins: open your guild's page and press the Members tab.",
+            "Each row shows who follows the guild, when and how they joined, whether Discord is linked and what they are oriented on.",
+            "Press Oriented or Not Oriented to see only those members; the ... menu emails one.",
+        ),
+        keywords=(
+            "members",
+            "followers",
+            "roster",
+            "oriented",
+            "orientation",
+        ),
+        summary="See who follows your guild and who is oriented.",
     ),
     # Kiln Tickets (#691): the kiln guild's Kiln Tickets tab; a ticket's photos open full screen (#1364).
     Guidance(

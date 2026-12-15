@@ -1,0 +1,9 @@
+{% comment %}
+Menu items for one Members tab row (#1723), rendered inside components/row_actions.html, so it reads
+row (a membership.guild_roster.GuildRosterRow) and person (its member) from the table loop. Email
+opens the viewer's mail app; Open in Manage Members is for admins only (the actual role).
+{% endcomment %}
+{% with email=person.primary_email %}
+{% if email %}<a href="mailto:{{ email }}" class="pl-row-menu__item" role="menuitem" data-testid="guild-member-email" @click="closeAndRefocus()">Email</a>{% else %}<span class="pl-row-menu__item hub-text-muted" role="menuitem" aria-disabled="true">No email on file</span>{% endif %}
+{% endwith %}
+{% if request.view_as.actual_is_admin %}<a href="{% url 'hub_admin_member_edit' person.pk %}" class="pl-row-menu__item" role="menuitem" data-testid="guild-member-manage" hx-boost="false">Open in Manage Members</a>{% endif %}
