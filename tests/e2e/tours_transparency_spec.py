@@ -162,6 +162,10 @@ def describe_tours_for_every_guide():
         page.locator(f'[data-hours-date="{day}"][aria-pressed="true"]').wait_for()
         expect(page.locator('[data-hours-dates-panel] select[name="add_dates-start_time"]')).to_have_value(start)
         expect(page.locator('[data-hours-dates-panel] select[name="add_dates-end_time"]')).to_have_value(end)
+        page.locator("[data-hours-dates-panel] select[name='add_dates-start_time']").scroll_into_view_if_needed()
+        if CAPTURE_DIR:
+            shoot(page, Path(CAPTURE_DIR) / "guidance" / "1721-prefilled.png")
+            page.set_viewport_size(DESKTOP)
         _capture(page, "add-from-gap", full_page=False)
 
         # Upcoming: every guide's tours; the guide acts on their own, reads the others.
