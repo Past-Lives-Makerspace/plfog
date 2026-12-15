@@ -25,13 +25,25 @@
 {# A resumed draft says who saved it last (drafts are shared), or that the snapshot job made it. #}
 <p class="pl-compose-draft-meta" data-compose-draft-meta>
   {% if draft.author %}<span class="pl-compose-draft-meta__line" data-compose-draft-saver>Draft last saved by {{ draft.author_label }}, {{ draft.updated_at|date:"M j, g:i a" }}.</span>{% elif draft.funding_snapshot %}<span class="pl-compose-draft-meta__line" data-compose-draft-automatic>Draft made automatically {{ draft.updated_at|date:"M j, g:i a" }} from the {{ draft.funding_snapshot.cycle_label }} voting results.</span>{% endif %}
+  {% if draft.send_at %}<span class="pl-compose-draft-meta__line" data-compose-draft-scheduled>Scheduled for {{ draft.send_at|date:"D, M j \a\t g:i A" }} Pacific. Change anything and press Schedule email again, or send it now.</span>{% endif %}
   {% if draft.send_given_up %}<span class="pl-compose-draft-meta__line pl-compose-draft-meta__line--failed" data-compose-draft-failed>This email could not be sent: {{ draft.failure_reason }}. Check it and send it again.</span>{% endif %}
 </p>
 {% endif %}
 
 <div class="hub-card pl-wizard"
      x-data="{
-       phase: 1,
+       phase: {% if form.send_at.errors %}2{% else %}1{% endif %},
+       when: '{{ form.when.value|default:"now"|escapejs }}',
+       sendAt: '{{ form.send_at.value|date:"Y-m-d\TH:i"|default:form.send_at.value|default:""|escapejs }}',
+       scheduling() { return this.when === 'schedule' &amp;&amp; this.audience.startsWith('class:'); },
+       sendAtLabel() {
+         // The picker's wall clock time is Pacific already (#1724), so it is read as written, never shifted by the browser's zone.
+         const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(this.sendAt || '');
+         if (!m) { return 'the time you pick'; }
+         const at = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]));
+         const zone = { timeZone: 'UTC' };
+         return at.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', ...zone }) + ' at ' + at.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', ...zone }) + ' Pacific';
+       },
        kind: '{{ compose_kind }}',
        days: {{ poll_form.selected_days }},
        remindOn: {{ poll_form.remind.value|yesno:'true,false' }},
@@ -346,6 +358,15 @@
         </div>
       </div>
 
+      {# When to send (#1724): a class email can go out now or at a Pacific time; every other audience sends now. #}
+      <div class="pl-compose-channel" x-show="audience.startsWith('class:')" x-cloak data-compose-when>
+        <h3 class="pl-compose-channel__title">When to Send</h3>
+        {% include "components/radio_group.html" with field=form.when choice_hints=form.when_hints %}
+        <div x-show="when === 'schedule'" x-cloak data-compose-send-at>
+          {% include "components/form_field.html" with field=form.send_at %}
+        </div>
+      </div>
+
       {# guildPageOnly() mirrors AnnouncementDraft.posts_to_guild_page_only: a guild send with every channel off notifies nobody (#1063). #}
       <p class="pl-wizard-reach" x-show="!guildPageOnly()">
         Reaching <strong x-text="recipientCount"></strong> recipient(s) in the app<span x-show="pushOn"> and by push</span><span x-show="emailOn">, plus email</span>.<span x-show="discordOn &amp;&amp; !audience.startsWith('class') &amp;&amp; audience !== 'students'"> Also posting to Discord.</span>
@@ -361,7 +382,7 @@
         </button>
         <button type="button" class="hub-btn hub-btn--primary" :disabled="!hasBody"
                 @click="sendModalOpen = true" data-compose-send>
-          <span x-show="!guildPageOnly()">Send email</span><span x-show="guildPageOnly()" x-cloak>Post to guild page</span>
+          <span x-show="!guildPageOnly() &amp;&amp; !scheduling()">Send email</span><span x-show="scheduling()" x-cloak data-compose-schedule-label>Schedule email</span><span x-show="guildPageOnly()" x-cloak>Post to guild page</span>
         </button>
       </div>
     </div>
@@ -377,10 +398,11 @@
         <div class="pl-modal__body">
           <p class="pl-compose-confirm" x-show="kind === 'poll'" x-cloak data-compose-poll-confirm>This opens the poll for <strong x-text="pollReach.members" data-compose-poll-members></strong> member(s)<span x-show="pollEmailOn"> and emails each their own link <span x-text="audience === 'site' ? 'within 15 minutes' : 'right now'">right now</span></span><span x-show="!pollEmailOn"> right now</span>. It can't be edited once sent.</p>
           <p class="pl-compose-confirm" x-show="kind === 'poll' &amp;&amp; pollReach.emailOnly > 0" x-cloak data-compose-poll-email-only><span x-text="pollReach.emailOnly"></span> <span x-text="pollReach.emailOnly === 1 ? 'email-only address is' : 'email-only addresses are'"></span> left out: polls reach members only.</p>
-          <p style="margin: 0 0 1.5rem;" x-show="kind === 'email' &amp;&amp; !guildPageOnly()">This will send the email to <strong x-text="recipientCount"></strong> recipient(s) <span data-send-timing x-text="audience === 'site' ? 'within 15 minutes' : 'right now'">right now</span>. This can't be undone.</p>
+          <p style="margin: 0 0 1.5rem;" x-show="kind === 'email' &amp;&amp; scheduling()" x-cloak data-compose-schedule-confirm>This will send the email on <strong x-text="sendAtLabel()"></strong> to everyone registered for the class then, or only the people you kept ticked. You can edit or delete it on the Scheduled tab until then.</p>
+          <p style="margin: 0 0 1.5rem;" x-show="kind === 'email' &amp;&amp; !guildPageOnly() &amp;&amp; !scheduling()">This will send the email to <strong x-text="recipientCount"></strong> recipient(s) <span data-send-timing x-text="audience === 'site' ? 'within 15 minutes' : 'right now'">right now</span>. This can't be undone.</p>
           <p style="margin: 0 0 1.5rem;" x-show="kind === 'email' &amp;&amp; guildPageOnly()" x-cloak data-compose-guild-page-only-confirm>This will post it to the top of the guild page right now. Nobody is notified.</p>
           <div class="pl-modal__actions">
-            <button type="button" class="hub-btn hub-btn--primary" data-pl-busy @click="$refs.wizardForm.requestSubmit()">Yes, send it</button>
+            <button type="button" class="hub-btn hub-btn--primary" data-pl-busy @click="$refs.wizardForm.requestSubmit()"><span x-show="!scheduling()">Yes, send it</span><span x-show="scheduling()" x-cloak>Yes, schedule it</span></button>
             <button type="button" class="hub-btn hub-btn--ghost" data-pl-busy="hold" @click="sendModalOpen = false">Cancel</button>
           </div>
         </div>

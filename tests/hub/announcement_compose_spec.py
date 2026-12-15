@@ -228,7 +228,10 @@ def describe_hub_compose_page():
         # The modal sits inside the form, so the component's lock reaches both of its buttons: the
         # first tap relabels Yes, send it and disables both; Cancel holds its label.
         assert form_html.count('class="pl-modal pl-modal--sm"') == 1
-        assert 'data-pl-busy @click="$refs.wizardForm.requestSubmit()">Yes, send it</button>' in form_html
+        assert (
+            'data-pl-busy @click="$refs.wizardForm.requestSubmit()"><span x-show="!scheduling()">Yes, send it</span>'
+            '<span x-show="scheduling()" x-cloak>Yes, schedule it</span></button>'
+        ) in form_html
         assert 'data-pl-busy="hold" @click="sendModalOpen = false">Cancel</button>' in form_html
         assert content.count("window.plBusySubmitBound") == 2, "busy_submit.html should be included exactly once"
 
@@ -685,15 +688,17 @@ def describe_guild_page_only_send():
         assert f'x-show="guildPageOnly()" x-cloak data-compose-guild-page-only>{_PAGE_ONLY_LINE}</p>' in content
         assert '<p class="pl-wizard-reach" x-show="!guildPageOnly()">' in content
         assert (
-            '<span x-show="!guildPageOnly()">Send email</span><span x-show="guildPageOnly()" x-cloak>'
-            "Post to guild page</span>"
+            '<span x-show="!guildPageOnly() &amp;&amp; !scheduling()">Send email</span><span x-show="scheduling()" x-cloak '
+            'data-compose-schedule-label>Schedule email</span><span x-show="guildPageOnly()" x-cloak>Post to guild page</span>'
         ) in content
         # The confirm lines also read the Email | Poll picker (#1142): a poll has its own line.
         assert (
             f"x-show=\"kind === 'email' &amp;&amp; guildPageOnly()\" x-cloak data-compose-guild-page-only-confirm>{_PAGE_ONLY_CONFIRM}</p>"
             in content
         )
-        assert "x-show=\"kind === 'email' &amp;&amp; !guildPageOnly()\">This will send the email to" in content
+        assert (
+            "x-show=\"kind === 'email' &amp;&amp; !guildPageOnly() &amp;&amp; !scheduling()\">This will send the email to"
+        ) in content
 
     def it_posts_to_the_guild_page_and_tells_nobody(client: Client, mailoutbox):
         guild = GuildFactory()

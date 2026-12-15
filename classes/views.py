@@ -4250,12 +4250,19 @@ def teach_class_registrations(request: HttpRequest, pk: int) -> HttpResponse:
     if not access.can_view_registrations:
         raise Http404("This class's roster is not open to this viewer.")
     offering: ClassOffering = request.class_offering  # type: ignore[attr-defined]
+    from membership.models import AnnouncementDraft
+
+    # The class's scheduled emails (#1724); the template shows them to whoever has its Send Email button.
+    scheduled_emails = list(
+        AnnouncementDraft.objects.scheduled().filter(class_offering=offering).select_related("author__member")
+    )
     return render(
         request,
         "classes/teach/class_registrations.html",
         {
             **_class_screen_context(request, offering, "registrations"),
             **_teach_registrations_context(request, offering),
+            "scheduled_emails": scheduled_emails,
         },
     )
 

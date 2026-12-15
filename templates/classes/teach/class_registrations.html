@@ -16,6 +16,43 @@
         <a href="{% url 'hub_compose' %}?audience=class:{{ offering.pk }}&amp;lock=1" class="hub-btn hub-btn--sm hub-btn--primary"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="margin-right:0.35rem;vertical-align:-2px;"><path d="m3 11 18-5v12L3 14v-3z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/></svg>Send Email</a>
     </div>
     {% endif %}
+
+    {% if scheduled_emails and access.can_send_email %}
+    {# This class's scheduled emails (#1724): each opens in the composer, or is deleted after a confirm, and the page comes back here. #}
+    <section class="hub-card pl-composer__card" style="margin-top:1.5rem;" data-class-scheduled-emails x-data>
+        <h3 class="pl-composer__card-title">Scheduled Emails</h3>
+        <table class="pl-members-table">
+            <thead>
+                <tr>
+                    <th scope="col">Email</th>
+                    <th scope="col">Sends</th>
+                    <th scope="col">Scheduled by</th>
+                    <th scope="col"><span class="sr-only">Actions</span></th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for email in scheduled_emails %}
+                <tr data-class-scheduled-email="{{ email.pk }}">
+                    <td data-label="Email"><a href="{% url 'hub_compose_resume' email.pk %}">{{ email.title }}</a></td>
+                    <td data-label="Sends">{{ email.send_at|date:"D, M j, g:i A" }} Pacific</td>
+                    <td data-label="Scheduled by">{{ email.author_label }}</td>
+                    <td data-label="Actions">
+                        <a href="{% url 'hub_compose_resume' email.pk %}" class="pl-btn pl-btn--secondary pl-btn--sm" data-class-scheduled-edit>Edit</a>
+                        <button type="button" class="pl-btn pl-btn--danger pl-btn--sm" data-class-scheduled-delete
+                                @click="$dispatch('open-confirm', 'del-scheduled-{{ email.pk }}')">Delete</button>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        {% for email in scheduled_emails %}
+        {% url 'hub_compose_delete_draft' email.pk as delete_url %}
+        {% with pks=email.pk|stringformat:"s" %}
+        {% include "components/confirm_modal.html" with confirm_id="del-scheduled-"|add:pks confirm_title="Delete this scheduled email?" confirm_message="It will not be sent. Deleting it cannot be undone." confirm_action_url=delete_url confirm_button_text="Delete email" confirm_next=request.get_full_path %}
+        {% endwith %}
+        {% endfor %}
+    </section>
+    {% endif %}
 </div>
 
 {% include "classes/partials/roster_modals.html" %}

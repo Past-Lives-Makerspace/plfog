@@ -6352,6 +6352,28 @@ class AnnouncementComposeForm(forms.Form):
     # an empty post keeps the draft's saved image, and remove_image takes it off.
     image = AnnouncementImageField(required=False, label="Image (optional)", widget=forms.FileInput)
     remove_image = forms.BooleanField(required=False, widget=forms.HiddenInput)
+    # Class emails only (#1724): send now, or at a chosen Pacific time (the site's TIME_ZONE).
+    when = forms.ChoiceField(
+        required=False,
+        choices=[("now", "Send now"), ("schedule", "Schedule")],
+        initial="now",
+        widget=forms.RadioSelect(attrs={"x-model": "when"}),
+        label="When should it go out?",
+    )
+    #: The line under each When to send choice (components/radio_group.html ``choice_hints``).
+    when_hints = {
+        "now": "It goes out as soon as you confirm.",
+        "schedule": "Pick a day and time. Everyone registered by then gets it.",
+    }
+    send_at = forms.DateTimeField(
+        required=False,
+        label="Send on (Pacific time)",
+        input_formats=["%Y-%m-%dT%H:%M", "%Y-%m-%dT%H:%M:%S"],
+        widget=forms.DateTimeInput(
+            attrs={"type": "datetime-local", "onclick": "this.showPicker?.()", "x-model": "sendAt"},
+            format="%Y-%m-%dT%H:%M",
+        ),
+    )
 
     def __init__(
         self,
@@ -6693,6 +6715,7 @@ class AnnouncementComposeForm(forms.Form):
         )
         cleaned["recipient_selection"] = self._clean_recipients(cleaned, audience)
         cleaned["added_recipients"] = self._clean_added(audience)
+        cleaned["send_at"] = self._clean_send_at(cleaned, audience)
         # The choice field has already refused a class not on the sender's list; any other audience
         # features none, whatever was left chosen before the audience changed.
         chosen_class = cleaned.get("featured_class") or ""
@@ -6702,6 +6725,27 @@ class AnnouncementComposeForm(forms.Form):
             else None
         )
         return cleaned
+
+    def _clean_send_at(self, cleaned: dict[str, Any], audience: str) -> Any:
+        """The time a Schedule asks for, or ``None`` for Send now (#1724).
+
+        Only a class email schedules; any other audience, or Send now, answers ``None`` whatever
+        time was left in the field. Schedule with no time, or one less than
+        :data:`membership.models.SCHEDULE_MIN_LEAD` away, is a field error.
+        """
+        from membership.models import SCHEDULE_MIN_LEAD, AnnouncementDraft
+
+        if audience != AnnouncementDraft.Audience.CLASS.value or cleaned.get("when") != "schedule":
+            return None
+        send_at = cleaned.get("send_at")
+        if send_at is None:
+            if "send_at" not in self.errors:
+                self.add_error("send_at", "Pick the date and time it should go out.")
+            return None
+        if send_at < timezone.now() + SCHEDULE_MIN_LEAD:
+            self.add_error("send_at", "Pick a time at least 5 minutes from now, or send it now.")
+            return None
+        return send_at
 
     def _clean_added(self, audience: str) -> dict[str, list[Any]]:
         """The added people to store, ``{"users": [pk, ...], "custom": ["addr", ...]}``, or ``{}``.

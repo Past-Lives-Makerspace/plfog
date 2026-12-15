@@ -7332,6 +7332,12 @@ ANNOUNCEMENT_ALREADY_SENT = "This announcement was already sent."
 # The longest failure text kept on a draft (``send_error``); exception text can be a page long.
 _SEND_ERROR_LIMIT = 500
 
+# How far ahead a class email may be scheduled at the soonest (#1724): anything sooner is Send now.
+SCHEDULE_MIN_LEAD = timedelta(minutes=5)
+
+# Why a scheduled class email went back to Drafts instead of sending (#1724).
+SCHEDULED_CLASS_CANCELLED = "Not sent: the class was cancelled."
+
 # What a results announcement must address, and what is said when it is pointed elsewhere.
 RESULTS_ANNOUNCEMENT_AUDIENCE_ERROR = "A results email goes to everyone."
 
@@ -7349,13 +7355,22 @@ class AnnouncementDraftQuerySet(models.QuerySet["AnnouncementDraft"]):
     """
 
     def resumable(self) -> "AnnouncementDraftQuerySet":
-        """Rows still in the composer's hands: unsent AND not queued (the Drafts tab).
+        """Rows still in the composer's hands: unsent AND not queued (the Drafts and Scheduled tabs).
 
         A site send queued for the background job is out of the composer's hands, so resuming,
         re-sending, saving over or deleting it is refused. A send the queue gave up on is
-        resumable again and sits here, marked Could not send.
+        resumable again and sits in Drafts, marked Could not send. A scheduled class email (#1724)
+        is resumable too: it can be edited, sent now or deleted until its time comes.
         """
         return self.filter(sent_at__isnull=True, send_requested_at__isnull=True)
+
+    def drafts(self) -> "AnnouncementDraftQuerySet":
+        """Resumable rows with no send time (the Drafts tab)."""
+        return self.resumable().filter(send_at__isnull=True)
+
+    def scheduled(self) -> "AnnouncementDraftQuerySet":
+        """Resumable rows waiting for their send time (the Scheduled tab, #1724), soonest first."""
+        return self.resumable().filter(send_at__isnull=False).order_by("send_at", "pk")
 
     def sent_or_sending(self) -> "AnnouncementDraftQuerySet":
         """Rows that went out or are queued to go out (the Sent tab)."""
@@ -7427,7 +7442,7 @@ class AnnouncementDraftQuerySet(models.QuerySet["AnnouncementDraft"]):
                 created_at__gte=since,
                 **({} if title is None else {"title": title}),
             )
-            .exclude(sent_at__isnull=True, send_requested_at__isnull=True, send_attempts=0)
+            .exclude(sent_at__isnull=True, send_requested_at__isnull=True, send_attempts=0, send_at__isnull=True)
             .order_by("-created_at", "-pk")
         )
         # The two recipient fields are JSON, compared here as values: a JSON text comparison in
@@ -7647,6 +7662,7 @@ class AnnouncementDraft(models.Model):
         """Where an announcement is, derived from its fields and never stored (:attr:`state`)."""
 
         DRAFT = "draft", "Draft"
+        SCHEDULED = "scheduled", "Scheduled"
         COULD_NOT_SEND = "could_not_send", "Could not send"
         SENDING = "sending", "Sending"
         SENT = "sent", "Sent"
@@ -7838,6 +7854,14 @@ class AnnouncementDraft(models.Model):
         db_default=0,
         help_text="How many runs of the background job have tried to send this queued draft. Reset when queued.",
     )
+    send_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text=(
+            "Class emails only (#1724): when a scheduled email goes out, set by the composer's Schedule. "
+            "Blank = not scheduled. Kept after it sends, as the time it was scheduled for."
+        ),
+    )
     send_error = models.TextField(
         blank=True,
         default="",
@@ -7983,6 +8007,8 @@ class AnnouncementDraft(models.Model):
             return self.DraftState.SENT
         if self.send_requested_at is not None:
             return self.DraftState.SENDING
+        if self.send_at is not None:
+            return self.DraftState.SCHEDULED
         if self.send_given_up:
             return self.DraftState.COULD_NOT_SEND
         return self.DraftState.DRAFT
@@ -8789,6 +8815,9 @@ class AnnouncementDraft(models.Model):
         # (:meth:`send_in_request`) must not refuse the resend of the draft it stranded. The
         # composer refuses a row whose send is running before it gets here (``sending_in_request``).
         draft.send_attempts = 0
+        # Saving takes a scheduled email back to a plain draft (#1724): only :meth:`schedule` sets a
+        # time, so Save draft never leaves a time with no task behind it, and Send now never races one.
+        draft.send_at = None
         if draft.audience == cls.Audience.GUILD and draft.guild is None:
             raise ValidationError("Choose a guild for this announcement.")
         if draft.audience == cls.Audience.CLASS and draft.class_offering is None:
@@ -9478,6 +9507,79 @@ class AnnouncementDraft(models.Model):
         self.send_error = reason[:_SEND_ERROR_LIMIT]
         self.save(update_fields=["send_requested_at", "send_error", "updated_at"])
 
+    def schedule(self, send_at: datetime_type) -> None:
+        """Schedule this class email for ``send_at`` and queue its send for then (#1724).
+
+        Stamps the time, clears any earlier failure and queues
+        :func:`membership.announcement_tasks.send_scheduled_announcement` on the durable task queue to
+        run at that time, carrying the time itself, so a task left from an earlier time finds it moved
+        and sends nothing (:meth:`send_scheduled`). Runs the same guards as a send first, so an email
+        that could never send is refused now rather than at its time.
+
+        Raises:
+            AlreadySentError: If this email was already sent.
+            ValidationError: If this is not a class email, the time is less than
+                :data:`SCHEDULE_MIN_LEAD` away, or the body sanitizes empty.
+        """
+        from core.tasks import enqueue_at_on_commit
+
+        from membership.announcement_tasks import send_scheduled_announcement
+
+        if self.audience != self.Audience.CLASS or self.kind != self.Kind.EMAIL:
+            raise ValidationError("Only a class email can be scheduled.")
+        if send_at < timezone.now() + SCHEDULE_MIN_LEAD:
+            raise ValidationError("Pick a time at least 5 minutes from now, or send it now.")
+        self._check_sendable()
+        self.send_at = send_at
+        self.send_error = ""
+        self.send_attempts = 0
+        self.save(update_fields=["send_at", "send_error", "send_attempts", "updated_at"])
+        enqueue_at_on_commit(send_scheduled_announcement, send_at, self.pk, send_at.isoformat())
+
+    def send_scheduled(self, send_at: str) -> bool:
+        """Send this scheduled class email if it is still due at ``send_at``; True when it went out (#1724).
+
+        The task's one step, under a lock on the row so two runs cannot both send. Nothing happens
+        when the email was sent, queued or taken back to a draft since, or when its time moved
+        (``send_at`` is the ISO time the task was queued for): each of those is a run that is no
+        longer owed. A class cancelled by then sends nothing; the email goes back to Drafts saying
+        why (:data:`SCHEDULED_CLASS_CANCELLED`). Any other failure also puts it back in Drafts with
+        the error, then raises, so the task fails and alerts the Webmasters.
+
+        Raises:
+            Exception: Whatever :meth:`send` raised; the email is back in Drafts with the error.
+        """
+        from classes.models import ClassOffering
+
+        failure: Exception | None = None
+        with transaction.atomic():
+            row = type(self).objects.select_for_update().filter(pk=self.pk).first()
+            if row is None or row.state != self.DraftState.SCHEDULED:
+                return False
+            # Compared as instants: the row reads back in UTC, the task carries the Pacific time it was given.
+            if row.send_at != datetime_type.fromisoformat(send_at):
+                return False
+            offering = cast("ClassOffering", row.class_offering)
+            if offering.status == ClassOffering.Status.CANCELLED:
+                row._unschedule(SCHEDULED_CLASS_CANCELLED)
+                return False
+            try:
+                with transaction.atomic():
+                    row.send()
+            except Exception as exc:
+                # Recorded in the outer transaction, which commits; the failed send's own writes rolled back.
+                row._unschedule(str(exc) or type(exc).__name__)
+                failure = exc
+        if failure is not None:
+            raise failure
+        return True
+
+    def _unschedule(self, reason: str) -> None:
+        """Take this scheduled email back to Drafts unsent, keeping why (shown as Could not send)."""
+        self.send_at = None
+        self.send_error = reason[:_SEND_ERROR_LIMIT]
+        self.save(update_fields=["send_at", "send_error", "updated_at"])
+
     def _site_recipients(self) -> "tuple[set[int] | None, list[str]]":
         """A site send's ``(member user-pks, email-only addresses)``: everyone, plus anyone added.
 
@@ -9590,7 +9692,28 @@ class AnnouncementDraft(models.Model):
             return roster_user_ids, roster_emails
         user_ids = {int(pk) for pk in selection.get("users") or []}
         custom_emails = [str(addr).strip().lower() for addr in (selection.get("custom") or [])]
-        return user_ids, custom_emails
+        # Someone chosen from the roster whose registration has since gone (a scheduled email sends
+        # days later, #1724) is left out; someone added who was never registered stays.
+        left_users, left_emails = self._left_class(roster_user_ids, set(roster_emails))
+        return user_ids - left_users, [address for address in custom_emails if address not in left_emails]
+
+    def _left_class(self, roster_user_ids: set[int], roster_emails: set[str]) -> "tuple[set[int], set[str]]":
+        """The accounts and addresses registered for this class at some point but not on its roster now.
+
+        Read from every registration of the class, whatever its status, less the current roster
+        (confirmed, plus waitlisted when :attr:`include_waitlist` is on), so a registrant who cancelled
+        or was refunded is here and someone who never registered is not.
+        """
+        offering = cast("ClassOffering", self.class_offering)
+        left_users: set[int] = set()
+        left_emails: set[str] = set()
+        for user_id, email in offering.registrations.values_list("member__user_id", "email"):
+            if user_id is not None and user_id not in roster_user_ids:
+                left_users.add(user_id)
+            address = (email or "").strip().lower()
+            if user_id is None and address and address not in roster_emails:
+                left_emails.add(address)
+        return left_users, left_emails
 
 
 class GuildMeetingNoteQuerySet(models.QuerySet["GuildMeetingNote"]):
