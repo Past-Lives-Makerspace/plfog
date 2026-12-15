@@ -8031,7 +8031,12 @@ class AnnouncementDraft(models.Model):
         that the row is a plain draft again, and saving it over (:meth:`save_from_form`) resets the
         count before its own send.
         """
-        if self.state != self.DraftState.DRAFT or self.send_attempts == 0 or self.updated_at is None:
+        # A scheduled class email's task marks it the same way while it sends (#1724, :meth:`send_scheduled`).
+        if (
+            self.state not in (self.DraftState.DRAFT, self.DraftState.SCHEDULED)
+            or self.send_attempts == 0
+            or self.updated_at is None
+        ):
             return False
         return self.updated_at >= timezone.now() - ANNOUNCEMENT_RESEND_WINDOW
 
@@ -9551,10 +9556,9 @@ class AnnouncementDraft(models.Model):
         """
         from classes.models import ClassOffering
 
-        failure: Exception | None = None
         with transaction.atomic():
             row = type(self).objects.select_for_update().filter(pk=self.pk).first()
-            if row is None or row.state != self.DraftState.SCHEDULED:
+            if row is None or row.state != self.DraftState.SCHEDULED or row.sending_in_request:
                 return False
             # Compared as instants: the row reads back in UTC, the task carries the Pacific time it was given.
             if row.send_at != datetime_type.fromisoformat(send_at):
@@ -9563,22 +9567,24 @@ class AnnouncementDraft(models.Model):
             if offering.status == ClassOffering.Status.CANCELLED:
                 row._unschedule(SCHEDULED_CLASS_CANCELLED)
                 return False
-            try:
-                with transaction.atomic():
-                    row.send()
-            except Exception as exc:
-                # Recorded in the outer transaction, which commits; the failed send's own writes rolled back.
-                row._unschedule(str(exc) or type(exc).__name__)
-                failure = exc
-        if failure is not None:
-            raise failure
+            # Marked in flight and committed before the fan-out, as an in-request send is
+            # (:attr:`sending_in_request`), so a second run, Send now, Save draft or Delete in the
+            # composer while it sends is refused instead of sending it again or undoing it.
+            row.send_attempts += 1
+            row.save(update_fields=["send_attempts", "updated_at"])
+        try:
+            row.send()
+        except Exception as exc:
+            row._unschedule(str(exc) or type(exc).__name__)
+            raise
         return True
 
     def _unschedule(self, reason: str) -> None:
         """Take this scheduled email back to Drafts unsent, keeping why (shown as Could not send)."""
         self.send_at = None
+        self.send_attempts = 0
         self.send_error = reason[:_SEND_ERROR_LIMIT]
-        self.save(update_fields=["send_at", "send_error", "updated_at"])
+        self.save(update_fields=["send_at", "send_attempts", "send_error", "updated_at"])
 
     def _site_recipients(self) -> "tuple[set[int] | None, list[str]]":
         """A site send's ``(member user-pks, email-only addresses)``: everyone, plus anyone added.

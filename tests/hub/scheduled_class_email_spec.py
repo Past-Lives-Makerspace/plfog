@@ -390,6 +390,7 @@ def describe_the_scheduled_send():
         assert draft.sent_at is None
         assert draft.send_at is None
         assert draft.send_error == "Resend is down"
+        assert draft.send_attempts == 0
 
 
 def describe_email_members():
@@ -475,3 +476,63 @@ def describe_the_registrations_tab():
         _student(offering)
         content = client.get(reverse("classes:teach_class_registrations", args=[offering.pk])).content.decode()
         assert "data-class-scheduled-emails" not in content
+
+
+def describe_an_email_sending_right_now():
+    """The task commits an in flight mark before its fan-out; the composer refuses to undo or repeat it."""
+
+    def _sending(offering: ClassOffering, author: User) -> AnnouncementDraft:
+        draft = _scheduled(offering, author)
+        AnnouncementDraft.objects.filter(pk=draft.pk).update(send_attempts=1, updated_at=timezone.now())
+        draft.refresh_from_db()
+        return draft
+
+    def it_marks_the_row_in_flight_before_it_sends(client: Client):
+        user, offering = _instructor(client)
+        draft = _scheduled(offering, user)
+        seen: list[bool] = []
+        real_send = AnnouncementDraft.send
+
+        def watching(self):
+            seen.append(AnnouncementDraft.objects.get(pk=self.pk).sending_in_request)
+            return real_send(self)
+
+        with patch.object(AnnouncementDraft, "send", watching):
+            assert draft.send_scheduled(draft.send_at.isoformat()) is True
+        assert seen == [True]
+
+    def it_sends_nothing_from_a_second_run(client: Client):
+        user, offering = _instructor(client)
+        draft = _sending(offering, user)
+        with patch.object(AnnouncementDraft, "send") as send:
+            assert draft.send_scheduled(draft.send_at.isoformat()) is False
+        send.assert_not_called()
+
+    def it_refuses_send_now(client: Client):
+        user, offering = _instructor(client)
+        draft = _sending(offering, user)
+        with patch.object(AnnouncementDraft, "send") as send:
+            client.post(
+                reverse("hub_compose_send"),
+                data=_send_data(offering, draft_pk=str(draft.pk), when="now", send_at=""),
+            )
+        send.assert_not_called()
+        draft.refresh_from_db()
+        assert draft.send_at is not None
+
+    def it_refuses_save_draft(client: Client):
+        user, offering = _instructor(client)
+        draft = _sending(offering, user)
+        response = client.post(reverse("hub_compose_save_draft"), data=_send_data(offering, draft_pk=str(draft.pk)))
+        assert response.status_code == 409
+        assert "sending right now" in response["HX-Trigger"]
+        draft.refresh_from_db()
+        assert draft.send_at is not None
+        assert draft.send_attempts == 1
+
+    def it_refuses_delete(client: Client):
+        user, offering = _instructor(client)
+        draft = _sending(offering, user)
+        response = client.post(reverse("hub_compose_delete_draft", args=[draft.pk]))
+        assert AnnouncementDraft.objects.filter(pk=draft.pk).exists()
+        assert response["Location"] == f"{reverse('hub_announcements')}?tab=sent"

@@ -5782,6 +5782,11 @@ def _compose_save_posted(request: HttpRequest) -> AnnouncementDraft | HttpRespon
             gone = HttpResponse("Not found", status=404)
             trigger_toast(gone, _DRAFT_GONE_MESSAGE, "error")
             return gone
+        if instance.sending_in_request:
+            # Saving over a row mid send (a scheduled email at its time, #1724) would undo the send's marks.
+            busy = HttpResponse("Sending", status=409)
+            trigger_toast(busy, _EMAIL_SENDING_MESSAGE, "error")
+            return busy
     form = AnnouncementComposeForm(
         request.POST,
         request.FILES,
@@ -6913,6 +6918,10 @@ def hub_compose_send(request: HttpRequest) -> HttpResponse:
     return _send_email_draft(request, draft)
 
 
+#: What Save draft or Delete says about an email whose send is running right now (#1724).
+_EMAIL_SENDING_MESSAGE = "This email is sending right now, so it can no longer be changed or deleted."
+
+
 def _schedule_email_draft(request: HttpRequest, draft: AnnouncementDraft, send_at: datetime) -> HttpResponse:
     """Schedule a saved class email for ``send_at`` and land on the Scheduled tab (#1724).
 
@@ -7141,6 +7150,10 @@ def hub_compose_delete_draft(request: HttpRequest, draft_pk: int) -> HttpRespons
     draft = _handled_draft(request, draft_pk)
     if draft is None:
         raise Http404("No such draft.")
+    if draft.sending_in_request:
+        # A scheduled email at its time (#1724), or a send running in another request: it is going out.
+        messages.error(request, _EMAIL_SENDING_MESSAGE)
+        return redirect(_announcements_sent_url())
     scheduled = draft.send_at is not None
     draft.delete()
     messages.success(request, "Scheduled email deleted. It will not be sent." if scheduled else "Draft deleted.")
