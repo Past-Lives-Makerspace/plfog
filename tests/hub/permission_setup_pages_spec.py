@@ -13,6 +13,7 @@ import importlib
 
 import pytest
 from django.apps import apps as django_apps
+from django.contrib.auth.models import User
 from django.contrib.messages import get_messages
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
@@ -287,6 +288,13 @@ def describe_reset_tutorials():
         PermissionSetup.for_member(other, Cap.EQUIPMENT).hide()
         signed_in(_holder(Cap.EQUIPMENT)).post(reverse("hub_reset_tutorials"))
         assert PermissionSetup.for_member(other, Cap.EQUIPMENT).hidden_at is not None
+
+    def it_lands_a_user_with_no_member_back_on_settings(client):
+        user = User.objects.create_user(username="memberless-1716", email="memberless-1716@example.com")
+        Member.objects.filter(user=user).delete()
+        client.force_login(user)
+        response = client.post(reverse("hub_reset_tutorials"))
+        assert response["Location"] == f"{reverse('hub_user_settings')}?tab=account"
 
     def it_is_post_only():
         assert signed_in(_holder(Cap.EQUIPMENT)).get(reverse("hub_reset_tutorials")).status_code == 405
