@@ -5,7 +5,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("classes", "0127_drop_retired_columns"),
+        ("classes", "0132_registrationgift_kind"),
     ]
 
     operations = [
