@@ -3,7 +3,7 @@ The "..." menu of one Tours table row (#1274), rendered inside components/row_ac
 booking, tab and the row's rights (booking.can_act: its guide or an admin; booking.can_answer: a request's
 own guide, #1166; booking.can_take, #1308) from the table loop. Upcoming: a request offers Confirm (posts at
 once) and Decline (its confirm in partials/_booking_modals.html) to its own guide; a booked tour offers Edit
-Time (the Edit Time modal), Trade this tour (the tour-trade modal, #1308) and Cancel Tour to whoever may act,
+Time (the Edit Time modal), Trade this tour (the tour-trade modal, #1308), Send Reminder (#1722; Send Reminder Again behind its confirm once this start's reminder went) and Cancel Tour to whoever may act,
 and Take this tour (its confirm, #1308) to anyone but its guide while no trade is open. Past: Mark Attended and Mark No Show, posted
 over htmx so the row comes back, then on an attended or not marked tour Send Follow Up (#1345), which
 reads Send Follow Up Again behind its confirm once one went; on an attended tour with a guide, admins get Someone from this tour joined (#1711). Every row offers Notes, which loads the booking's thread into the page's
@@ -37,6 +37,16 @@ over, offers I'm Giving This Tour (#1451) to any Tour Guide of either tier (book
         hx-get="{% url 'tours:booking_trade' booking.pk %}" hx-target="#tour-trade-body" hx-swap="innerHTML"
         @click="closeAndRefocus(); document.getElementById('tour-trade-body').innerHTML = 'Loading…'; $dispatch('open-modal', 'tour-trade')" data-tour-trade-open="{{ booking.pk }}" data-guidance-target="tours.trade">Trade this tour</button>
 {% if booking.can_take %}<button type="button" class="pl-row-menu__item" role="menuitem" @click="closeAndRefocus(); $dispatch('open-confirm', 'tour-take-{{ pks }}')" data-tour-take="{{ booking.pk }}">Take this tour</button>{% endif %}
+{% if booking.offers_reminder %}
+{% if booking.reminded_at %}
+<button type="button" class="pl-row-menu__item" role="menuitem" @click="closeAndRefocus(); $dispatch('open-confirm', 'tour-reminder-{{ pks }}')" data-tour-reminder-again="{{ booking.pk }}">Send Reminder Again</button>
+{% else %}
+<form method="post" action="{% url 'tours:booking_reminder' booking.pk %}" hx-post="{% url 'tours:booking_reminder' booking.pk %}" hx-target="#tour-booking-{{ booking.pk }}" hx-swap="outerHTML" hx-disabled-elt="find button">
+  {% csrf_token %}
+  <button type="submit" class="pl-row-menu__item" role="menuitem" data-tour-reminder="{{ booking.pk }}">Send Reminder</button>
+</form>
+{% endif %}
+{% endif %}
 <div class="pl-row-menu__divider" role="separator"></div>
 <button type="button" class="pl-row-menu__item pl-row-menu__item--danger" role="menuitem" @click="closeAndRefocus(); $dispatch('open-confirm', 'tour-cancel-{{ pks }}')" data-tour-cancel="{{ booking.pk }}">Cancel Tour</button>
 {% elif tab == "upcoming" and booking.can_take %}

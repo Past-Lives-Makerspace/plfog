@@ -249,7 +249,7 @@ def describe_tour_booking():
         _save_email(page, "guide-booked", _html(guide_booked))
         _save_email(page, "guide-moved", _html(_only("Tour moved", to=GUIDE_EMAIL)))
         _save_email(page, "guide-cancelled", _html(_only("Tour cancelled", to=GUIDE_EMAIL)))
-        reminder = build_reminder_occurrence(soon).messages
+        reminder = build_reminder_occurrence(soon, now=timezone.now()).messages
         assert reminder is not None
         _save_email(page, "visitor-reminder", next(iter(reminder.values())).html_body or "")
 

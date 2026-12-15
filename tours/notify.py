@@ -27,7 +27,9 @@ visitor's email carries the message, and the guide is told unless they are ``act
 naming who acted. Every guide link opens the Tours page's Upcoming tab.
 
 The reminder goes on the morning run before the tour's 24 hour mark
-(:func:`tour_reminder_occurrences`, the ``send_daily_reminders`` job), once per start.
+(:func:`tour_reminder_occurrences`, the ``send_daily_reminders`` job), once per start. A guide sends
+it now from an Upcoming tour's menu (#1722, :func:`send_reminder`) on the same ``EventDelivery`` slot,
+so a tour booked less than a day ahead still gets one and a tour reminded by hand is not reminded again.
 
 The Tour Follow Up email (#1345, Morlock's words) is one message with the guest and Tour Settings'
 Also send to address both on the To line, so the guest's Reply All reaches Sushuma. ``emit``'s
@@ -44,6 +46,7 @@ goes through :func:`core.email.send` directly, audited as ``tour.missed_you``; t
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -54,6 +57,7 @@ import icalendar
 from django.conf import settings
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.formats import date_format
 
 from core.email import add_invite_parties, invite_mimetype
 from core.email import send as send_email
@@ -62,6 +66,7 @@ from core.events.emit import emit
 from core.events.registry import Channel
 from core.events.scheduler import ScheduledOccurrence
 from core.events.senders import email_shell_message, emit_with_email_shell
+from core.models import EventDelivery
 from tours import signals
 from tours.models import (
     TOUR_ADDRESS,
@@ -105,6 +110,14 @@ class MissedYouNotSentError(Exception):
 
 class FollowUpAlreadySentError(Exception):
     """A first Send Follow Up found the follow up already sent or claimed (#1345); nothing was sent again."""
+
+
+class ReminderAlreadySentError(Exception):
+    """A first Send Reminder found this start's reminder already sent (#1722); nothing was sent again."""
+
+
+class ReminderNotSentError(Exception):
+    """The reminder sent by hand did not go out (#1722); its slot was handed back, so it can go again."""
 
 
 def tours_url(path: str) -> str:
@@ -821,30 +834,93 @@ def tell_staff_note(note: TourBookingNote, recipient_ids: set[int]) -> None:
     )
 
 
-def build_reminder_occurrence(booking: TourBooking) -> ScheduledOccurrence:
-    """The visitor's reminder, 24 hours before the tour, as a scheduled occurrence.
+def reminder_period(booking: TourBooking) -> str:
+    """The reminder's ``EventDelivery`` slot: one per booking and start, shared by the automatic send and Send Reminder.
 
-    Keyed on the booking and its start, so it goes once per start: a moved tour gets a
-    reminder for its new time, and a re-run of the tick never sends a second.
+    The start is written in UTC whatever zone the booking holds it in, so a booking fresh from a form
+    and the same booking read back from the database take the same slot.
+    """
+    return f"tour:{booking.pk}:reminder:{booking.starts_at.astimezone(UTC):%Y%m%dT%H%MZ}"
+
+
+def tour_day_label(starts_at: datetime, now: datetime) -> str:
+    """The reminder's "your tour is ..." (#1722): "today", "tomorrow", else "on Tue, Jan 8", in local days."""
+    day, today = timezone.localdate(starts_at), timezone.localdate(now)
+    if day == today:
+        return "today"
+    if day == today + timedelta(days=1):
+        return "tomorrow"
+    return f"on {date_format(day, 'D, M j')}"
+
+
+def build_reminder_occurrence(booking: TourBooking, *, now: datetime) -> ScheduledOccurrence:
+    """The visitor's reminder, 24 hours before the tour, as a scheduled occurrence sent around ``now``.
+
+    Keyed on the booking and its start (:func:`reminder_period`), so it goes once per start: a moved
+    tour gets a reminder for its new time, and a re-run of the tick never sends a second. ``now`` is
+    when it goes, so it says "today", "tomorrow" or the day (:func:`tour_day_label`).
     """
     message: Message = email_shell_message(
         event_key=VISITOR_EVENT,
         subject=f"Reminder: your Past Lives tour is {short_when(booking.starts_at)}",
         text_template="tours/emails/visitor_reminder.txt",
         html_template="tours/emails/visitor_reminder.html",
-        template_context=visitor_context(booking),
+        template_context=visitor_context(booking, tour_day=tour_day_label(booking.starts_at, now)),
     )
     return ScheduledOccurrence(
         event_key=VISITOR_EVENT,
         anchor=booking.starts_at,
         offset=-REMINDER_BEFORE,
         context={"user": None},
-        period=f"tour:{booking.pk}:reminder:{booking.starts_at:%Y%m%dT%H%MZ}",
+        period=reminder_period(booking),
         target=booking,
         messages={Channel.EMAIL: message},
         attachments={Channel.EMAIL: [_ics_attachment(booking)]},
         email_to=booking.visitor_email,
     )
+
+
+def reminders_sent(bookings: list[TourBooking]) -> dict[int, datetime]:
+    """When each booking's reminder for its current start first went (#1722), by booking pk, in one query.
+
+    A booking missing from the result has had no reminder for its start, by hand or automatically.
+    """
+    periods = {reminder_period(booking): booking.pk for booking in bookings}
+    if not periods:
+        return {}
+    sent: dict[int, datetime] = {}
+    rows = EventDelivery.objects.filter(
+        event_key=VISITOR_EVENT, channel=Channel.EMAIL.value, period__in=list(periods)
+    ).values_list("period", "created_at")
+    for period, created_at in rows:
+        pk = periods[period]
+        if pk not in sent or created_at < sent[pk]:
+            sent[pk] = created_at
+    return sent
+
+
+def send_reminder(booking: TourBooking, *, again: bool = False) -> None:
+    """Send the visitor's reminder now, from an Upcoming tour's menu (#1722).
+
+    A first send takes the same ``EventDelivery`` slot as the automatic reminder, so a double click, a
+    stale page or a send racing the morning run sends once, and the morning run skips a tour reminded by
+    hand. Only Send Reminder Again, behind its confirm, passes ``again``: it sends on a slot of its own.
+
+    Raises:
+        ReminderAlreadySentError: A first send found this start's reminder already sent; nothing went.
+        ReminderNotSentError: It did not go out; the slot was handed back.
+    """
+    occurrence = build_reminder_occurrence(booking, now=timezone.now())
+    if again:
+        occurrence = dataclasses.replace(
+            occurrence, period=f"{occurrence.period}:again:{timezone.now():%Y%m%dT%H%M%S%f}"
+        )
+    result = occurrence.fire()
+    if result.delivery_count:
+        return
+    if result.skipped_duplicates:
+        raise ReminderAlreadySentError
+    raise ReminderNotSentError
 
 
 def tour_reminder_occurrences(start: datetime, end: datetime) -> Iterator[ScheduledOccurrence]:
@@ -856,7 +932,7 @@ def tour_reminder_occurrences(start: datetime, end: datetime) -> Iterator[Schedu
         starts_at__lt=end + REMINDER_BEFORE,
     ).select_related("guide")
     for booking in bookings:
-        yield build_reminder_occurrence(booking)
+        yield build_reminder_occurrence(booking, now=start)
 
 
 def follow_up_signer(booking: TourBooking, sender: Member | None) -> tuple[str, str]:

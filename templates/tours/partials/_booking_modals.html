@@ -1,7 +1,7 @@
 {% comment %}
 The confirms one Tours table row's menu opens (#1274), rendered after the table so no modal sits inside
 a <tr>: a request's Decline for its own guide (#1166; it may go to another free guide, #1510; a No preference
-request's says it stays with the other guides, #1255), a booked tour's Cancel Tour for whoever may act, and Take this tour's ask (#1308) for
+request's says it stays with the other guides, #1255), a booked tour's Cancel Tour and Send Reminder Again (#1722, on every row that offers Send Reminder) for whoever may act, and Take this tour's ask (#1308) for
 anyone else. On Past, Send Follow Up Again's confirm (#1345), on every
 row that offers it, so it is there once the first send swaps the row in. For admins, Someone from this tour joined's member pick (#1711) on every Past row with a guide, so it is there once Mark Attended swaps the row in. Context: booking (with its
 row rights), tab, is_admin, joiners.
@@ -14,6 +14,10 @@ row rights), tab, is_admin, joiners.
 {% elif tab == "upcoming" and not booking.is_request and booking.can_act %}
 {% url 'tours:booking_cancel' booking.pk as cancel_url %}
 {% include "components/confirm_modal.html" with confirm_id="tour-cancel-"|add:pks confirm_title="Cancel This Tour?" confirm_body_include="tours/partials/_cancel_confirm_body.html" confirm_hx_post=cancel_url confirm_note_name="message" confirm_note_label="Message to the visitor (optional)" confirm_note_hint="Added to the cancellation email we send them." confirm_button_text="Cancel Tour" confirm_cancel_text="Keep It" %}
+{% endif %}
+{% if tab == "upcoming" and booking.can_act and booking.offers_reminder %}
+{% url 'tours:booking_reminder' booking.pk as reminder_url %}
+{% include "components/confirm_modal.html" with confirm_id="tour-reminder-"|add:pks confirm_title="Send the Reminder Again?" confirm_message="The visitor already got the reminder. They get it a second time." confirm_hx_post=reminder_url confirm_hx_target="#tour-booking-"|add:pks confirm_hx_vals='{"again": "1"}' confirm_button_text="Send Again" confirm_button_style="primary" confirm_cancel_text="Keep It" %}
 {% endif %}
 {% if tab == "upcoming" and booking.can_take %}
 {% url 'tours:booking_take' booking.pk as take_url %}

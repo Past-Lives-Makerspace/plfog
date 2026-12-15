@@ -1291,7 +1291,9 @@ def tour_visitor_cancelled_context(data: SampleData) -> dict[str, Any]:
 
 
 def tour_visitor_reminder_context(data: SampleData) -> dict[str, Any]:
-    return _tour_visitor(data, "Reminder: your Past Lives tour is {when}")
+    context = _tour_visitor(data, "Reminder: your Past Lives tour is {when}")
+    context["tour_day"] = "tomorrow"
+    return context
 
 
 def tour_visitor_follow_up_context(data: SampleData) -> dict[str, Any]:

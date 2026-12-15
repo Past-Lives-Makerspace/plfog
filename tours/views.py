@@ -36,6 +36,7 @@ from django.http import Http404, HttpRequest, HttpResponse, HttpResponseBadReque
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.formats import date_format
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
@@ -112,8 +113,12 @@ from tours.priority import tutorial_point
 from tours.notify import (
     FollowUpAlreadySentError,
     FollowUpNotSentError,
+    ReminderAlreadySentError,
+    ReminderNotSentError,
     guide_first_name,
+    reminders_sent,
     send_follow_up,
+    send_reminder,
     short_when,
     when_label,
 )
@@ -688,6 +693,10 @@ def _with_row_rights(request: HttpRequest, bookings: list[TourBooking]) -> list[
         # Felix (#1274): any active member may become a Tour Guide (#1278), so a visitor's email and
         # phone reach only their own guide and the admins; never rendered for anyone else.
         booking.can_see_contact = booking.can_act  # type: ignore[attr-defined]
+    # Send Reminder (#1722): when this start's reminder went, by hand or by the morning run, in one query.
+    reminded = reminders_sent([booking for booking in bookings if booking.can_act and booking.offers_reminder])
+    for booking in bookings:
+        booking.reminded_at = reminded.get(booking.pk)  # type: ignore[attr-defined]
     return bookings
 
 
@@ -1461,23 +1470,53 @@ def tour_booking_joined(request: HttpRequest, pk: int) -> HttpResponse:
     return _past_row_response(request, booking, text, "success")
 
 
+@tour_guide_access_required
+@require_POST
+def tour_booking_reminder(request: HttpRequest, pk: int) -> HttpResponse:
+    """Send the visitor's tour reminder now from the Upcoming tab (#1722); over htmx the row comes back with a toast.
+
+    Only a booked tour not yet started with a visitor email (400 otherwise). A plain post sends only when
+    this start's reminder has not gone (a stale page or a double click sends nothing); ``again=1``, posted
+    only by Send Reminder Again's confirm, sends once more. A send that fails counts as nothing sent.
+    """
+    booking = _staff_booking(request, pk)
+    if not booking.offers_reminder:
+        return HttpResponseBadRequest("A reminder goes only to a booked tour that has not started.")
+    try:
+        send_reminder(booking, again=request.POST.get("again") == "1")
+    except ReminderAlreadySentError:
+        sent_at = reminders_sent([booking])[booking.pk]
+        text, tone = f"The reminder already went on {date_format(timezone.localtime(sent_at), 'M j')}.", "info"
+    except ReminderNotSentError:
+        text, tone = "The reminder did not send. Try again in a moment.", "error"
+    else:
+        text, tone = f"Reminder sent to {booking.visitor_name}.", "success"
+    return _row_response(request, booking, text, tone, UPCOMING)
+
+
 #: The flash level a Past tab action's toast tone becomes on a plain post.
 _FLASH_LEVELS: dict[str, int] = {"success": messages.SUCCESS, "info": messages.INFO, "error": messages.ERROR}
 
 
 def _past_row_response(request: HttpRequest, booking: TourBooking, text: str, tone: str) -> HttpResponse:
     """A Past tab action's answer: the row and a toast over htmx, else a flash and the Past tab."""
+    return _row_response(request, booking, text, tone, PAST)
+
+
+def _row_response(request: HttpRequest, booking: TourBooking, text: str, tone: str, tab: str) -> HttpResponse:
+    """A row action's answer on ``tab``: the row and a toast over htmx, else a flash and that tab."""
+    tab_url = f"tours:{tab}"
     if request.headers.get("HX-Request") != "true":
         messages.add_message(request, _FLASH_LEVELS[tone], text)
-        return redirect(_back_url(request, "tours:past"))
+        return redirect(_back_url(request, tab_url))
     booking.note_count = booking.note_thread().count()  # type: ignore[attr-defined]
     response = render(
         request,
         "tours/partials/_booking_row.html",
         {
             "booking": _with_row_rights(request, [booking])[0],
-            "tab": PAST,
-            "notes_next": _back_url(request, "tours:past"),
+            "tab": tab,
+            "notes_next": _back_url(request, tab_url),
             "is_admin": _is_admin(request),
             "viewer_pk": _viewer(request).pk,
         },
