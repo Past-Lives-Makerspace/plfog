@@ -724,18 +724,41 @@ def admin_reconciliation_csv(request: HttpRequest) -> StreamingHttpResponse:
 
 @reports_access_required
 def reconciliation_print(request: HttpRequest) -> HttpResponse:
-    """Print-optimized allocation table (Print -> Save as PDF from the browser); scoped for non-admins (#1294)."""
+    """Print-optimized allocation table (Print -> Save as PDF from the browser); scoped for non-admins (#1294).
+
+    For an admin it is the audit report (#986); ``?snapshot=<pk>`` prints a frozen month, admins only.
+    """
+    from django.core.exceptions import PermissionDenied
+    from django.shortcuts import get_object_or_404
+
+    from billing.models import ReconciliationSnapshot
     from billing.payments_panel import parse_window
-    from billing.reconciliation import build_reconciliation
+    from billing.reconciliation import build_reconciliation, snapshot_audit_result
     from billing.scope import PaymentsScope
 
-    window = parse_window(request.GET.get("start", ""), request.GET.get("end", ""))
     scope = PaymentsScope.for_request(request, reports=True)
-    result = scope.scope_reconciliation(build_reconciliation(window=window))
+    snapshot = None
+    snapshot_pk = request.GET.get("snapshot", "")
+    if snapshot_pk:
+        if scope.is_scoped:
+            raise PermissionDenied
+        if not snapshot_pk.isdigit():
+            raise Http404
+        snapshot = get_object_or_404(ReconciliationSnapshot, pk=int(snapshot_pk))
+        result = snapshot_audit_result(snapshot)
+    else:
+        window = parse_window(request.GET.get("start", ""), request.GET.get("end", ""))
+        result = scope.scope_reconciliation(build_reconciliation(window=window))
     return render(
         request,
         "billing/reconciliation_print.html",
-        {"reconciliation": result, "generated_at": timezone.now(), "reconciliation_scoped": scope.is_scoped},
+        {
+            "reconciliation": result,
+            "audit": None if scope.is_scoped else result.audit_report(),
+            "snapshot": snapshot,
+            "generated_at": timezone.now(),
+            "reconciliation_scoped": scope.is_scoped,
+        },
     )
 
 

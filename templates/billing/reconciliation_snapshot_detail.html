@@ -11,6 +11,8 @@
     <a href="/billing/admin/dashboard/?tab=reconciliation" class="pl-text-muted">&larr; Back to reconciliation</a>
     <h1 class="pl-card__title" style="margin-top:0.75rem">{{ snapshot.title|default:"Reconciliation" }}</h1>
     <p class="pl-text-muted">{{ snapshot.period_start|date:"M j" }} – {{ snapshot.period_end|date:"M j, Y" }}</p>
+    {# #986: the month's audit report, printed from what this snapshot froze. #}
+    <a href="{% url 'billing_admin_reconciliation_print' %}?snapshot={{ snapshot.pk }}" target="_blank" data-pl-new-window class="pl-btn pl-btn--secondary pl-btn--sm" data-snapshot-print>Export PDF</a>
   </div>
 
   <div class="pl-banner">As snapshotted {{ snapshot.taken_at|date:"M j, Y" }}{% if snapshot.is_auto %} (automatic){% endif %}. This is an immutable record.</div>

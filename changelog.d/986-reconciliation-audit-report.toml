@@ -1,0 +1,13 @@
+bump = "minor"
+audience = ["admins"]
+date = "2026-12-15"
+title = "The Reconciliation printout is an audit report"
+changes = [
+  "Export PDF now opens with a summary: gross charged, refunds, Stripe fees and net deposited, then the split into guilds, producers and Past Lives.",
+  "Guild voting gets its own section: the pool, who voted, and each guild's votes and funding.",
+  "Every guild, producer and Past Lives total lists the payments behind it, each with its Stripe payment id; producer payments carry an Owed now, Not yet due, Sent or failed badge that prints in colour.",
+  "A tie-out at the end says whether every total adds up, and how many Stripe fees are not read yet.",
+  "A snapshot page has its own Export PDF, and snapshots taken from now on keep their payments and votes as they were that day.",
+]
+feature = "admin.reconciliation"
+guidance = "none"
