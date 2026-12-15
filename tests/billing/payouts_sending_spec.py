@@ -1282,6 +1282,67 @@ def describe_a_date_edit_the_job_missed():
             assert payout.landed_parts()
             emit.assert_called_once()
 
+        def _rejected_after_paying_part(reg: Registration, *, both_refused: bool) -> Payout:
+            """A share paid with two card charges whose transfer was rejected (one part landed unless ``both_refused``),
+            and whose class then lost every session, outside any snapshotted dates."""
+            Registration.objects.filter(pk=reg.pk).update(balance_payment_id="pi_link", balance_paid_cents=6000)
+            calls: list[dict[str, Any]] = []
+
+            def transfer(**kwargs: Any) -> str:
+                calls.append(kwargs)
+                if both_refused or len(calls) > 1:
+                    raise stripe.InvalidRequestError("Insufficient funds.", param=None)
+                return "tr_part"
+
+            with (
+                patch("billing.stripe_utils.charge_for_payment_intent", return_value="ch_789"),
+                patch("billing.stripe_utils.create_transfer", side_effect=transfer),
+                patch("core.events.emit.emit"),
+            ):
+                payouts.run_payouts(NOW)
+            payout = Payout.objects.get()
+            assert payout.status == Payout.Status.FAILED
+            Payout.objects.update(attempted_at=NOW - timedelta(hours=25))
+            reg.class_offering.sessions.all().delete()
+            return payout
+
+        def it_keeps_a_rejected_share_with_a_landed_part_failed_when_the_lookup_is_refused():
+            _turn_on()
+            payout = _rejected_after_paying_part(_registration(_payee()), both_refused=False)
+            assert payout.landed_parts()
+            refused = stripe.AuthenticationError("Invalid key")
+            with (
+                _Stripe() as fake,
+                patch("billing.stripe_utils.find_payout_transfer", side_effect=refused),
+                patch("core.events.emit.emit") as emit,
+            ):
+                payouts.run_payouts(NOW)
+            payout.refresh_from_db()
+            assert fake.transfers == []
+            assert payout.status == Payout.Status.FAILED  # never NOTHING_DUE: the payee holds part of it
+            emit.assert_called_once()
+
+        def it_keeps_it_failed_when_the_lookup_records_a_part_before_stripe_refuses():
+            _turn_on()
+            payout = _rejected_after_paying_part(_registration(_payee()), both_refused=True)
+            assert not payout.landed_parts()
+
+            def lookup(**kwargs: Any) -> str | None:
+                if kwargs.get("payment_intent_id") == "pi_link":
+                    return "tr_link"
+                raise stripe.AuthenticationError("Invalid key")
+
+            with (
+                _Stripe() as fake,
+                patch("billing.stripe_utils.find_payout_transfer", side_effect=lookup),
+                patch("core.events.emit.emit"),
+            ):
+                payouts.run_payouts(NOW)
+            payout.refresh_from_db()
+            assert fake.transfers == []
+            assert payout.status == Payout.Status.FAILED
+            assert list(payout.landed_parts().values()) == ["tr_link"]
+
         def it_records_nothing_due_instead_of_owing_it_by_hand_after_an_outage():
             reg = _waiting()
             reg.class_offering.sessions.all().delete()

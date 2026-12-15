@@ -940,15 +940,13 @@ def _refresh_amount(payout: Payout, earnings: list[Earning] | None = None) -> bo
         if status == EquipmentReservation.Status.PENDING_APPROVAL:
             return False
         if status != EquipmentReservation.Status.CONFIRMED and not cast("Any", payout.reservation).kept_payment:
-            payout.status = Payout.Status.NOTHING_DUE
-            payout.save(update_fields=["status"])
+            payout.record_nothing_due()
             return False
     if earnings is None:
         earnings = _current_earnings(payout)
     share = earnings[0].share_cents if earnings else 0
     if share <= 0:
-        payout.status = Payout.Status.NOTHING_DUE
-        payout.save(update_fields=["status"])
+        payout.record_nothing_due()
         return False
     if share != payout.amount_cents:
         payout.amount_cents = share

@@ -3196,6 +3196,14 @@ class Payout(models.Model):
             self.failure_reason = ""  # a lookup that could not reach Stripe flagged it; this one answered
             self.save(update_fields=["due_at", "failure_reason"])
             return
+        self.record_nothing_due()
+
+    def record_nothing_due(self) -> None:
+        """Nothing is left to send for this share (a refund, a declined reservation, no session left), so it is NOTHING_DUE.
+
+        The one way a row becomes NOTHING_DUE (#993): a share part of which Stripe already sent never does,
+        since the payee holds that money. It stays FAILED and the admins are alerted once (``_keep_retrying``).
+        """
         if self.landed_parts():
             self._keep_retrying("Nothing is left to pay for this share.")
             return
