@@ -119,10 +119,9 @@ def heard_about(registration: Registration) -> str:
     return ""
 
 
-def came_from_and_said(registration: Registration) -> str:
-    """The ``Came from:`` phrase with their own answer beside it: "pastlives.space; they said: Google Search"."""
-    said = heard_about(registration)
-    return f"{came_from(registration)}; they said: {said}" if said else came_from(registration)
+def they_said(registration: Registration) -> str:
+    """Their own answer to "How did you hear about us?" for the ``They said:`` line, or "no answer"."""
+    return heard_about(registration) or "no answer"
 
 
 def came_from_tally(registration: Registration) -> tuple[int, int] | None:
@@ -153,10 +152,14 @@ def came_from_tally(registration: Registration) -> tuple[int, int] | None:
 
 
 def came_from_lines(registration: Registration) -> list[str]:
-    """The ``Came from:`` line and, when the piece can be counted, its running total."""
-    lines = [f"Came from: {came_from_and_said(registration)}"]
+    """The two answers to "how did they find us": what tracking saw, with its running total, and what they said.
+
+    Both, always, on their own lines (Morlock, 2026-12-15: "I want both answers on each new registration email").
+    """
+    lines = [f"Came from (tracking): {came_from(registration)}"]
     tally = came_from_tally(registration)
     if tally is not None:
         count, cents = tally
         lines.append(f"Sign-ups from it so far: {count} (${cents / 100:,.2f} paid)")
+    lines.append(f"They said: {they_said(registration)}")
     return lines

@@ -117,15 +117,12 @@ def describe_heard_about():
         assert marketing.heard_about(_reg()) == ""
 
 
-def describe_came_from_and_said():
-    def it_puts_their_answer_next_to_the_source(db):
-        reg = _said(_reg(came_from_source="website", came_from_medium="homepage"), "Google Search")
-        assert marketing.came_from_and_said(reg) == "pastlives.space (homepage link); they said: Google Search"
+def describe_they_said():
+    def it_is_their_answer(db):
+        assert marketing.they_said(_said(_reg(), "Google Search")) == "Google Search"
 
-    def it_is_the_source_alone_when_they_said_nothing(db):
-        assert (
-            marketing.came_from_and_said(_reg(came_from_source="instagram")) == "Past Lives Makerspace Instagram post"
-        )
+    def it_says_so_when_they_gave_none(db):
+        assert marketing.they_said(_reg()) == "no answer"
 
 
 def describe_came_from_tally():
@@ -161,8 +158,8 @@ def describe_the_sign_up_emails():
         send_admin_registration_notification(reg)
 
         body = mail.outbox[-1].body
-        assert "Paid: $148.00\nCame from: December class catalog email\n" in body
-        assert "Sign-ups from it so far: 2 ($296.00 paid)\nCapacity:" in body
+        assert "Paid: $148.00\nCame from (tracking): December class catalog email\n" in body
+        assert "Sign-ups from it so far: 2 ($296.00 paid)\nThey said: no answer\nCapacity:" in body
 
     def it_leaves_out_the_running_total_when_nothing_is_known(db, settings):
         settings.CLASS_ADMIN_NOTIFY_EMAILS = ""
@@ -171,7 +168,7 @@ def describe_the_sign_up_emails():
         send_admin_registration_notification(_reg())
 
         body = mail.outbox[-1].body
-        assert "Came from: not known (no tracked link)\nCapacity:" in body
+        assert "Came from (tracking): not known (no tracked link)\nThey said: no answer\nCapacity:" in body
         assert "so far" not in body
 
     def it_tells_the_admins_what_they_said_next_to_the_source(db, settings):
@@ -182,7 +179,9 @@ def describe_the_sign_up_emails():
 
         send_admin_registration_notification(reg)
 
-        assert "Came from: pastlives.space (homepage link); they said: Google Search\n" in mail.outbox[-1].body
+        body = mail.outbox[-1].body
+        assert "Came from (tracking): pastlives.space (homepage link)\nSign-ups from it so far:" in body
+        assert "\nThey said: Google Search\nCapacity:" in body
 
     def it_tells_the_instructor_what_they_said_next_to_the_source(db):
         instructor = InstructorFactory(user=UserFactory(email="teach@example.com"))
@@ -192,8 +191,9 @@ def describe_the_sign_up_emails():
         emit_instructor_new_registration(reg)
 
         (msg,) = mail.outbox
-        assert "Came from: not known (no tracked link); they said: Google Search\n" in msg.body
-        assert "not known (no tracked link); they said: Google Search</span>" in msg.alternatives[0][0]
+        assert "Came from (tracking): not known (no tracked link)\nThey said: Google Search\n" in msg.body
+        assert "They said</span><br>" in msg.alternatives[0][0]
+        assert "Google Search</span>" in msg.alternatives[0][0]
 
     def it_tells_the_instructor_the_piece_but_not_every_classes_total(db):
         instructor = InstructorFactory(user=UserFactory(email="teach@example.com"))
@@ -203,10 +203,10 @@ def describe_the_sign_up_emails():
         emit_instructor_new_registration(reg)
 
         (msg,) = mail.outbox
-        assert "Came from: Past Lives Makerspace Instagram post" in msg.body
+        assert "Came from (tracking): Past Lives Makerspace Instagram post" in msg.body
         assert "so far" not in msg.body
         html = msg.alternatives[0][0]
-        assert "Came from</span><br>" in html
+        assert "Came from (tracking)</span><br>" in html
         assert "Past Lives Makerspace Instagram post</span>" in html
 
 
@@ -219,5 +219,7 @@ def describe_the_registration_page():
 
         assert response.status_code == 200
         html = response.content.decode()
-        assert "Came from</td>" in html
-        assert "pastlives.space (homepage link); they said: Google Search</td>" in html
+        assert "Came from (tracking)</td>" in html
+        assert "pastlives.space (homepage link)</td>" in html
+        assert "They said</td>" in html
+        assert "Google Search</td>" in html

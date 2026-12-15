@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any
 
 from django.template.loader import render_to_string
 
-from classes.marketing import came_from_and_said, came_from_lines
+from classes.marketing import came_from, came_from_lines, they_said
 from core import email as core_email
 from django.urls import reverse
 from django.utils import timezone
@@ -343,7 +343,8 @@ def emit_instructor_new_registration(registration: "Registration") -> None:
         "amount_paid": f"{registration.amount_paid_cents / 100:.2f}",
         # The piece of marketing that brought them; the running total stays in the Admins' copy, since
         # it counts every class's sign-ups.
-        "came_from": came_from_and_said(registration),
+        "came_from": came_from(registration),
+        "they_said": they_said(registration),
         "spots_filled": offering.seats_taken,
         "capacity": offering.capacity,
         "minimum_signups": offering.minimum_signups if offering.minimum_signups_at_stake else None,

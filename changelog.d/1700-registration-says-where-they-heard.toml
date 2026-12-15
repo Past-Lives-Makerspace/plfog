@@ -1,9 +1,9 @@
 bump = "patch"
 audience = ["admins", "instructors"]
-date = "2026-12-13"
-title = "New sign-up emails say how the person heard about us"
+date = "2026-12-15"
+title = "New sign-up emails give both answers to how the person found us"
 changes = [
-  "The new registration email now puts the person's answer to \"How did you hear about us?\" beside where they came from, like \"pastlives.space (homepage link); they said: Google Search\".",
+  "The new registration email has two lines: \"Came from (tracking)\", what the link they arrived by says, and \"They said\", their answer to \"How did you hear about us?\".",
   "A link from pastlives.space now says which link they clicked, not just \"pastlives.space\".",
-  "The registration page in Classes admin shows the same Came from line above the answers.",
+  "The registration page in Classes admin shows the same two lines.",
 ]

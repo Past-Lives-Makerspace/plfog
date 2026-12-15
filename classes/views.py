@@ -6364,7 +6364,7 @@ def admin_registrations_export(request: HttpRequest) -> StreamingHttpResponse | 
 @classes_registrations_access_required
 def admin_registration_detail(request: HttpRequest, pk: int) -> HttpResponse:
     from classes.forms import RegistrationMoveForm
-    from classes.marketing import came_from_and_said
+    from classes.marketing import came_from, they_said
 
     from hub.view_as import has_class_refund_authority
 
@@ -6383,7 +6383,8 @@ def admin_registration_detail(request: HttpRequest, pk: int) -> HttpResponse:
         {
             "active_tab": "registrations",
             "registration": registration,
-            "came_from": came_from_and_said(registration),
+            "came_from": came_from(registration),
+            "they_said": they_said(registration),
             "move_form": RegistrationMoveForm(current=registration.class_offering),
             "viewer_has_refund_authority": has_class_refund_authority(request, registration.class_offering),
             "duplicate_payment": duplicate_payment,
