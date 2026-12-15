@@ -1,0 +1,66 @@
+{% extends "hub/base.html" %}
+{% load static classes_tags %}
+{% block title %}Tours: Leaderboard{% endblock %}
+{% block extra_head %}
+<link rel="stylesheet" href="{% static 'css/tours.css' %}">
+<link rel="stylesheet" href="{% static 'css/growth.css' %}">
+<link rel="stylesheet" href="{% static 'css/permission-setup.css' %}">
+{% endblock %}
+{% block content %}
+{# The Leaderboard tab (#1711, tours.views.tour_leaderboard): tours given, joins, referrals and $ earned per guide for a date range. #}
+{# The date bar is the Growth dashboard's (growth.css); the table is .pl-members-table, whose data-label cells stack into cards on a phone. #}
+{# Context: tab, is_admin, form, selection, board (tours.leaderboard.Leaderboard), presets, and _setup's keys. #}
+{% include "tours/partials/_page_top.html" %}
+
+<div class="hub-card pl-growth__card pl-tours-leaderboard" data-tours-leaderboard>
+  <form method="get" action="{% url 'tours:leaderboard' %}" class="pl-growth__range" data-leaderboard-range>
+    <div class="pl-equip-chips pl-growth__presets" role="group" aria-label="Dates">
+      {% for key, label, query in presets %}
+      <a class="pl-equip-chip{% if selection.preset == key %} pl-equip-chip--active{% endif %}" href="?{{ query }}" data-preset="{{ key }}"{% if selection.preset == key %} aria-current="true"{% endif %}>{{ label }}</a>
+      {% endfor %}
+      <label for="tours-leaderboard-from" class="pl-equip-chip{% if selection.preset == 'custom' %} pl-equip-chip--active{% endif %}" data-preset="custom"{% if selection.preset == 'custom' %} aria-current="true"{% endif %}>Custom</label>
+    </div>
+    <div class="pl-growth__dates">
+      {% include "components/form_field.html" with field=form.date_from field_hint_off=True %}
+      {% include "components/form_field.html" with field=form.date_to field_hint_off=True %}
+      <input type="hidden" name="range" value="custom">
+      <button type="submit" class="hub-btn hub-btn--sm hub-btn--primary" data-apply>Apply</button>
+    </div>
+    <p class="pl-growth__range-note" data-range-note>{{ selection.label }}. Tours count by the day they ran, credits by the day the new member joined.</p>
+  </form>
+
+  {% if board.is_empty %}
+  <div class="pl-tours-bookings__empty pl-tours-leaderboard__empty" data-leaderboard-empty>
+    <p class="pl-tours-bookings__empty-title">No tours in these dates. Pick different dates.</p>
+  </div>
+  {% else %}
+  <table class="pl-members-table pl-tours-leaderboard__table" data-leaderboard-table>
+    <thead>
+      <tr>
+        <th scope="col">Guide</th>
+        <th scope="col" class="pl-tours-leaderboard__num">Tours Given</th>
+        <th scope="col" class="pl-tours-leaderboard__num">Joined</th>
+        <th scope="col" class="pl-tours-leaderboard__num">Referrals</th>
+        <th scope="col" class="pl-tours-leaderboard__num">Earned</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in board.rows %}
+      <tr data-leaderboard-row="{{ row.member.pk }}">
+        <td data-label="Guide" class="pl-tours-leaderboard__name">{{ row.member.staff_label }}</td>
+        <td data-label="Tours Given" class="pl-tours-leaderboard__num" data-tours>{{ row.tours }}</td>
+        <td data-label="Joined" class="pl-tours-leaderboard__num" data-joined>{{ row.joined }}</td>
+        <td data-label="Referrals" class="pl-tours-leaderboard__num" data-referrals>{{ row.referrals }}</td>
+        <td data-label="Earned" class="pl-tours-leaderboard__num" data-earned>{{ row.earned_cents|cents_as_amount }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+
+  <p class="hub-text-muted pl-tours-leaderboard__links" data-leaderboard-links>
+    Your credits: <a href="{% url 'hub_user_settings' %}?tab=payouts" data-leaderboard-payouts>Settings, Payouts</a>
+    {% if is_admin %}<span class="pl-tours-leaderboard__sep" aria-hidden="true">·</span> Pay credits: <a href="{% url 'billing_admin_dashboard' %}?tab=reconciliation" data-leaderboard-reconciliation>Reconciliation</a>{% endif %}
+  </p>
+</div>
+{% endblock %}

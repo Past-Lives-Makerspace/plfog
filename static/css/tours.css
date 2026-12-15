@@ -646,3 +646,47 @@
         grid-template-columns: minmax(0, 1fr);
     }
 }
+
+/* The Leaderboard tab (#1711): Growth's date bar (growth.css) over the house table. Numbers sit right
+   on a desktop; on a phone each row is a card, the name across the top and the four numbers two by two. */
+.pl-tours-leaderboard {
+    margin-top: 1.5rem;
+}
+.pl-tours-leaderboard__table {
+    margin-top: 1.25rem;
+}
+.pl-tours-leaderboard__num {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+.pl-tours-leaderboard__table th.pl-tours-leaderboard__num {
+    text-align: right;
+}
+.pl-tours-leaderboard__name {
+    font-weight: 600;
+}
+.pl-tours-leaderboard__empty {
+    margin-top: 1.25rem;
+}
+.pl-tours-leaderboard__links {
+    margin: 1.25rem 0 0;
+    font-size: 0.875rem;
+}
+.pl-tours-leaderboard__sep {
+    margin: 0 0.5rem;
+}
+@media (max-width: 768px) {
+    .pl-tours-leaderboard__table tbody tr {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        column-gap: 1rem;
+    }
+    .pl-tours-leaderboard__table td.pl-tours-leaderboard__name {
+        grid-column: 1 / -1;
+    }
+    .pl-tours-leaderboard__table td.pl-tours-leaderboard__num {
+        text-align: left;
+        white-space: normal;
+    }
+}
