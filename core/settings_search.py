@@ -123,7 +123,6 @@ NOT_INDEXED: dict[str, str] = {
     "core.SiteConfiguration.discord_info_message_id": "the id of the message the bot posted",
     "core.SiteConfiguration.discord_leadership_directory_message_ids": "the ids of the messages the bot posted",
     "core.SiteConfiguration.discord_leadership_directory_hash": "a hash of what the bot last posted",
-    "billing.BillingSettings.default_admin_percent": "on the Billing settings form, but no page draws it",
     "billing.BillingSettings.connect_client_id": "unused, and no form edits it",
     "billing.BillingSettings.test_connect_client_id": "unused, and no form edits it",
     "tours.FacilityTourSettings.kiosk_key": "a secret the kiosk's Rotate button replaces",
