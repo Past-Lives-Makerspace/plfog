@@ -184,6 +184,7 @@ def describe_audit_lines():
         assert [AuditLine.from_dict(line.to_dict()) for line in lines] == lines
 
 
+# A vote names its guild by foreign key, so the ORM cannot build a vanished guild; the vote list is faked instead.
 _GONE_VOTES = [{"guild_1st_name": "Wood", "guild_2nd_name": "Gone", "guild_3rd_name": "", "is_paying": True}]
 
 

@@ -10,4 +10,11 @@ changes = [
   "A snapshot page has its own Export PDF, and snapshots taken from now on keep their payments and votes as they were that day.",
 ]
 feature = "admin.reconciliation"
-guidance = "none"
+target = "reconciliation.snapshot-export-pdf"
+guidance = "shots"
+
+[[shots]]
+caption = "Open Reconciliation and press Detail on a month under Snapshot History."
+
+[[shots]]
+caption = "Press Export PDF to print that month's audit report."
