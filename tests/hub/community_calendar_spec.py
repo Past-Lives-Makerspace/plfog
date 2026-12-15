@@ -497,11 +497,10 @@ def describe_calendar_events_partial_view():
 
     def it_renders_upcoming_events(client: Client):
         _logged_in_user(client, username="caluser4")
-        guild = GuildFactory(name="Art Guild", calendar_url="https://example.com/cal.ics")
         now = timezone.now()
         # Create event in current week (tomorrow is always within the current week if today ≤ Thursday)
         CalendarEvent.objects.create(
-            guild=guild,
+            source=CalendarEvent.Source.GENERAL,
             uid="test-001",
             title="Life Drawing Session",
             start_dt=now + timedelta(days=1),
@@ -513,7 +512,6 @@ def describe_calendar_events_partial_view():
 
     def it_paginates_month_events_to_max_10_per_page(client: Client, midday_now):
         _logged_in_user(client, username="caluser_page")
-        guild = GuildFactory(name="Pagination Guild", calendar_url="https://example.com/pag.ics")
         now = timezone.now()
         today = now.date()
         # month_offset=1 window starts 4 weeks from the current week's Monday.
@@ -524,7 +522,7 @@ def describe_calendar_events_partial_view():
                 year=next_window_start.year, month=next_window_start.month, day=next_window_start.day
             ) + timedelta(days=i)
             CalendarEvent.objects.create(
-                guild=guild,
+                source=CalendarEvent.Source.GENERAL,
                 uid=f"page-event-{i}",
                 title=f"Event {i:02d}",
                 start_dt=event_dt,
@@ -537,7 +535,6 @@ def describe_calendar_events_partial_view():
 
     def it_returns_month_page_2_when_requested(client: Client, midday_now):
         _logged_in_user(client, username="caluser_page2")
-        guild = GuildFactory(name="Page2 Guild", calendar_url="https://example.com/pag2.ics")
         now = timezone.now()
         today = now.date()
         current_week_start = today - timedelta(days=today.weekday())
@@ -547,7 +544,7 @@ def describe_calendar_events_partial_view():
                 year=next_window_start.year, month=next_window_start.month, day=next_window_start.day
             ) + timedelta(days=i)
             CalendarEvent.objects.create(
-                guild=guild,
+                source=CalendarEvent.Source.GENERAL,
                 uid=f"p2-event-{i}",
                 title=f"Page2 Event {i:02d}",
                 start_dt=event_dt,
@@ -570,10 +567,9 @@ def describe_calendar_export_ics_view():
         from datetime import timedelta as td
 
         _logged_in_user(client, username="caluser6")
-        guild = GuildFactory(name="Ceramics", calendar_url="https://example.com/a.ics")
         now = timezone.now()
         CalendarEvent.objects.create(
-            guild=guild,
+            source=CalendarEvent.Source.GENERAL,
             uid="export-001",
             title="Glaze Workshop",
             start_dt=now + td(days=3),
@@ -588,10 +584,9 @@ def describe_calendar_export_ics_view():
         from datetime import timedelta as td
 
         _logged_in_user(client, username="caluser7")
-        guild = GuildFactory(name="Printmaking", calendar_url="https://example.com/b.ics")
         now = timezone.now()
         CalendarEvent.objects.create(
-            guild=guild,
+            source=CalendarEvent.Source.GENERAL,
             uid="escape-001",
             title="Printmaking Open Night",
             description="Line one\nLine two\nLine three",
@@ -610,10 +605,9 @@ def describe_calendar_export_ics_view():
         from datetime import timedelta as td
 
         _logged_in_user(client, username="caluser8")
-        guild = GuildFactory(name="Fiber Arts", calendar_url="https://example.com/c.ics")
         now = timezone.now()
         CalendarEvent.objects.create(
-            guild=guild,
+            source=CalendarEvent.Source.GENERAL,
             uid="allday-export-001",
             title="All Day Fiber Fest",
             all_day=True,
@@ -632,10 +626,9 @@ def describe_calendar_export_ics_view():
         from datetime import timedelta as td
 
         _logged_in_user(client, username="caluser_loc")
-        guild = GuildFactory(name="Metal Shop", calendar_url="https://example.com/metal.ics")
         now = timezone.now()
         CalendarEvent.objects.create(
-            guild=guild,
+            source=CalendarEvent.Source.GENERAL,
             uid="location-001",
             title="Metal Shop Open Night",
             location="1234 Main St, Portland OR",

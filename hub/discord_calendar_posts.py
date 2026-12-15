@@ -6,11 +6,12 @@ AND a non-blank ``discord_calendar_channel_id`` — and both no-op (return 0) wh
 
 The digest is a pure builder (:func:`build_weekly_digest_embeds`) over the same deduped
 grid union the Community Calendar shows (:func:`hub.calendar_entries.upcoming_calendar_events`:
-feed + class + community events, echo-suppressed), limited to the next 7 days, grouped by
+general feed + class + community events, echo-suppressed; a guild's own feed stays on its
+guild page, #1719), limited to the next 7 days, grouped by
 day, chunked under Discord's 4096-char embed-description limit.
 
-The announcer posts one compact embed per *new* upcoming item — a feed/class
-``CalendarEvent`` row from the nightly sync or a newly published ``CommunityEvent`` — and
+The announcer posts one compact embed per *new* upcoming item — a general feed or class
+``CalendarEvent`` row (never a guild feed row, which it neither posts nor stamps) from the nightly sync or a newly published ``CommunityEvent`` — and
 stamps ``channel_announced_at`` so nothing is ever announced twice. Echoes of our own
 Google-pushed events are excluded (same UID set the grid uses), and a run posts at most
 :data:`ANNOUNCE_CAP` items; any overflow is stamped silently and logged.
@@ -129,7 +130,7 @@ def _is_held(item: Any) -> bool:
 
 
 def _digest_items(now: datetime) -> list[Any]:
-    """The next-7-days slice of the events calendar (feed + general + community events),
+    """The next-7-days slice of the events calendar (general feed + community events),
     minus classes, standing studio-hours blocks and events whose announcement is held.
 
     #calendar is events-only: classes have their own #classes digest, so
@@ -355,8 +356,8 @@ def _stamp(objs: list[Any], now: datetime, *, extra_fields: list[str] | None = N
 def announce_new_events() -> int:
     """Announce unannounced upcoming items in #calendar; return how many posted.
 
-    Pulls new feed/class ``CalendarEvent`` rows (future start, echoes of our own
-    Google-pushed events excluded) and newly published non-studio-hours ``CommunityEvent``
+    Pulls new general feed/class ``CalendarEvent`` rows (future start, echoes of our own
+    Google-pushed events and guild feed rows excluded) and newly published non-studio-hours ``CommunityEvent``
     rows, oldest-starting first. A recurring feed series (and a multi-session class)
     materializes one row *per occurrence* sharing a uid — those collapse to a single
     announcement at the earliest upcoming occurrence, with every sibling row stamped in
@@ -381,7 +382,8 @@ def announce_new_events() -> int:
     # stamp, the CommunityEvent to store message ids on or None for a feed row)
     pending: list[tuple[datetime, dict[str, Any], list[dict[str, Any]] | None, list[Any], Any]] = []
     feed_rows = (
-        CalendarEvent.objects.filter(channel_announced_at__isnull=True, start_dt__gt=now)
+        CalendarEvent.objects.on_shared_calendar()
+        .filter(channel_announced_at__isnull=True, start_dt__gt=now)
         # #calendar is events-only — classes announce to #classes, not here.
         .exclude(source=CalendarEvent.Source.CLASSES)
         # Feed-based "open studio hours" blocks carry no event type; drop them by title.

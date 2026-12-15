@@ -9112,8 +9112,8 @@ def _get_calendar_context(
     events_qs = CalendarEvent.objects.filter(
         start_dt__date__gte=fetch_from - timedelta(days=1), start_dt__date__lte=fetch_to + timedelta(days=1)
     )
-    if guild is not None:
-        events_qs = events_qs.filter(guild=guild)
+    # A guild's own feed shows only on its guild calendar, never on the shared one (#1719).
+    events_qs = events_qs.filter(guild=guild) if guild is not None else events_qs.on_shared_calendar()
     # Echo de-dup: hide the iCal copy of any event or class date FOG itself pushed to Google
     # (the daily read re-imports it as a CalendarEvent whose UID matches a stored
     # google_ical_uid), so nothing of ours shows twice on the calendar.
@@ -9394,7 +9394,7 @@ def guild_calendar_events_partial(request: HttpRequest, pk: int) -> HttpResponse
 
 @login_required
 def calendar_export_ics(request: HttpRequest) -> HttpResponse:
-    """Download a combined iCal file of all upcoming events."""
+    """Download a combined iCal file of the shared calendar's upcoming events (guild feeds stay off, #1719)."""
     from membership.models import CalendarEvent, CommunityEvent
 
     from hub.calendar_service import pushed_google_uids
@@ -9404,7 +9404,8 @@ def calendar_export_ics(request: HttpRequest) -> HttpResponse:
     # Echo de-dup: exclude the iCal re-import of any event or class date FOG pushed to Google
     # (matched by the stored google_ical_uid), so the export never carries one of ours twice.
     events = (
-        CalendarEvent.objects.filter(start_dt__gte=now, start_dt__lte=horizon)
+        CalendarEvent.objects.on_shared_calendar()
+        .filter(start_dt__gte=now, start_dt__lte=horizon)
         .exclude(uid__in=pushed_google_uids())
         .select_related("guild")
         .order_by("start_dt")

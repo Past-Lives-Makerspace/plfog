@@ -675,8 +675,9 @@ def upcoming_calendar_events() -> list[Any]:
     """Every upcoming event on the shared Community Calendar as one sorted list.
 
     This is the source for the Community Calendar's **Events tab**, built so the tab
-    lists nothing narrower than the grid: the read-through feed / general / class
-    ``CalendarEvent`` rows (echo-deduped exactly like the grid) *plus* one entry per
+    lists nothing narrower than the grid: the read-through general / class
+    ``CalendarEvent`` rows (echo-deduped exactly like the grid; a guild's own feed stays on
+    its guild page, #1719) *plus* one entry per
     published ``CommunityEvent`` at its next occurrence. A recurring series collapses
     to a single upcoming row (its next hit), so admins get one Edit/Delete affordance
     per event rather than one per occurrence.
@@ -688,11 +689,14 @@ def upcoming_calendar_events() -> list[Any]:
     today = timezone.localdate(now)
     horizon = today + timedelta(days=_EVENTS_TAB_HORIZON_DAYS)
 
-    # Feed / general / class iCal rows still upcoming, minus the iCal echo of any event or
+    # General / class iCal rows still upcoming, minus the iCal echo of any event or
     # class date FOG itself pushed to Google (``pushed_uids``) — the same de-dup the grid
     # applies, so nothing of ours is listed twice.
     entries: list[Any] = list(
-        CalendarEvent.objects.upcoming().exclude(uid__in=pushed_uids()).select_related("guild", "feed")
+        CalendarEvent.objects.on_shared_calendar()
+        .upcoming()
+        .exclude(uid__in=pushed_uids())
+        .select_related("guild", "feed")
     )
 
     # One entry per published CommunityEvent, anchored on its next (or in-progress) occurrence.

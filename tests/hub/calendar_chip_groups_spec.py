@@ -235,7 +235,7 @@ def describe_the_google_group():
             end_dt=_soon() + timedelta(hours=2),
             fetched_at=timezone.now(),
         )
-        chip = _chips(_get_calendar_context(_request()))["Glaze Night"]
+        chip = _chips(_get_calendar_context(_request(), guild=guild))["Glaze Night"]
         assert chip == CalendarChip(colour=str(guild.pk), filters=(str(guild.pk), "event"))
 
 
