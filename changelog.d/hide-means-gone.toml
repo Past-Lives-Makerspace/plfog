@@ -1,0 +1,11 @@
+bump = "minor"
+date = "2026-12-14"
+title = "Hide means hidden"
+audience = ["members", "instructors", "guild-staff", "admins"]
+feature = "account.tutorials"
+guidance = "link"
+target = "account.tutorials"
+changes = [
+  "A Get Set Up card you hide is gone from every page, with no leftover line asking to show it again.",
+  "Reset Tutorials on the Account tab of Settings brings back every Get Set Up card and Get Started checklist you hid.",
+]
