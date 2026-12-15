@@ -6,7 +6,7 @@ once) and Decline (its confirm in partials/_booking_modals.html) to its own guid
 Time (the Edit Time modal), Trade this tour (the tour-trade modal, #1308) and Cancel Tour to whoever may act,
 and Take this tour (its confirm, #1308) to anyone but its guide while no trade is open. Past: Mark Attended and Mark No Show, posted
 over htmx so the row comes back, then on an attended or not marked tour Send Follow Up (#1345), which
-reads Send Follow Up Again behind its confirm once one went. Every row offers Notes, which loads the booking's thread into the page's
+reads Send Follow Up Again behind its confirm once one went; on an attended tour with a guide, admins get Someone from this tour joined (#1711). Every row offers Notes, which loads the booking's thread into the page's
 Notes modal; a row the viewer may not act on offers Notes alone. A booked tour with no guide, not yet
 over, offers I'm Giving This Tour (#1451) to any Tour Guide of either tier (booking.can_give).
 {% endcomment %}
@@ -58,6 +58,10 @@ over, offers I'm Giving This Tour (#1451) to any Tour Guide of either tier (book
   <button type="submit" class="pl-row-menu__item" role="menuitem" data-tour-follow-up="{{ booking.pk }}" data-guidance-target="tours.send-follow-up">Send Follow Up</button>
 </form>
 {% endif %}
+{% endif %}
+{% if is_admin and booking.status == "attended" and booking.guide_id %}
+<div class="pl-row-menu__divider" role="separator"></div>
+<button type="button" class="pl-row-menu__item" role="menuitem" @click="closeAndRefocus(); $dispatch('open-confirm', 'tour-joined-{{ pks }}')" data-tour-joined="{{ booking.pk }}">Someone from this tour joined</button>
 {% endif %}
 {% endif %}
 {% endwith %}

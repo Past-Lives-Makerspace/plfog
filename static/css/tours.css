@@ -690,3 +690,23 @@
         white-space: normal;
     }
 }
+/* A guide's past tours still to mark (#1711): a small link beside Tours Given, to the Past tab for that guide. */
+.pl-tours-leaderboard__to-mark {
+    display: inline-block;
+    margin-left: 0.5rem;
+    padding: 0.05rem 0.5rem;
+    border: 1px solid var(--hub-border);
+    border-radius: 999px;
+    font-size: 0.75rem;
+    white-space: nowrap;
+}
+/* Someone from this tour joined's confirm (#1711): the lead, the member select full width, then its hint. */
+.pl-tours-joined__lead {
+    margin: 0 0 1rem;
+}
+.pl-tours-joined__select {
+    width: 100%;
+}
+.pl-tours-joined__hint {
+    margin: 0.4rem 0 1.25rem;
+}

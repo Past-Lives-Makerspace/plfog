@@ -39,6 +39,7 @@ from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
+from billing.tour_credits import TourCreditRefusedError, credit_tour_by_admin, recent_joiners
 from core.htmx import wants_fragment
 from hours.links import my_hours_url
 from hub.autosave import autosave_refused, autosave_saved, formset_rows, wants_autosave
@@ -740,6 +741,8 @@ def _render_bookings(request: HttpRequest, tab: str) -> HttpResponse:
             "base_params": _with_query("", params).lstrip("?"),
             "notes_open": _notes_to_open(request),
             "notes_next": request.get_full_path(),
+            # Someone from this tour joined (#1711): the members an admin may pick, read once for every row.
+            "joiners": list(recent_joiners()) if tab == PAST and _is_admin(request) else [],
             **_setup(request),
         },
     )
@@ -809,7 +812,7 @@ def tour_leaderboard(request: HttpRequest) -> HttpResponse:
             "is_admin": _is_admin(request),
             "form": form,
             "selection": selection,
-            "board": leaderboard(selection.rng),
+            "board": leaderboard(selection.rng, timezone.now()),
             "presets": [(key, label, urlencode({"range": key})) for key, label in LEADERBOARD_PRESETS if key != CUSTOM],
             **_setup(request),
         },
@@ -1429,6 +1432,33 @@ def tour_booking_follow_up(request: HttpRequest, pk: int) -> HttpResponse:
     else:
         text, tone = f"Follow up sent to {booking.visitor_name}.", "success"
     return _past_row_response(request, booking, text, tone)
+
+
+#: Who may record a credit from a Past row (#1711): the refusal a guide's crafted post gets.
+JOINED_REFUSAL = "Only an admin can record a tour credit."
+
+
+@tour_guide_access_required
+@require_POST
+def tour_booking_joined(request: HttpRequest, pk: int) -> HttpResponse:
+    """Someone from this tour joined (#1711): an admin picks the member, and the tour's guide gets the $50 credit.
+
+    Admins only (403 for a guide). The rules and the guide's notice are :func:`billing.tour_credits.credit_tour_by_admin`'s;
+    a refusal comes back as the toast, naming why. Over htmx the row comes back as the Past tab's other actions do.
+    """
+    if not _is_admin(request):
+        raise PermissionDenied(JOINED_REFUSAL)
+    booking = get_object_or_404(TourBooking.objects.select_related("guide"), pk=pk)
+    raw = request.POST.get("member", "")
+    if not raw.isdigit():
+        return _past_row_response(request, booking, "Pick the member who joined.", "error")
+    member = get_object_or_404(Member, pk=int(raw))
+    try:
+        credit = credit_tour_by_admin(booking, member)
+    except TourCreditRefusedError as exc:
+        return _past_row_response(request, booking, str(exc), "error")
+    text = f"$50 tour credit recorded for {credit.earner.staff_label}: {member.staff_label} joined from this tour."
+    return _past_row_response(request, booking, text, "success")
 
 
 #: The flash level a Past tab action's toast tone becomes on a plain post.

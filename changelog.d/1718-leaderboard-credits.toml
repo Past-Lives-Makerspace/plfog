@@ -1,0 +1,18 @@
+bump = "minor"
+date = "2026-12-15"
+audience = ["members", "admins"]
+feature = "tours.calendar"
+target = "tours.leaderboard"
+guidance = "shots"
+title = "Tours to mark on the Leaderboard, and credits admins can add"
+changes = [
+  "Each guide's past tours still waiting to be marked show on the Leaderboard as \"3 to mark\". Press it to see them on the Past tab. Tours Given still counts only tours marked Attended.",
+  "On the Leaderboard, From and To show once you press Custom.",
+  "Admins: when someone from a tour joins but no credit matched them, open the tour's ... menu on the Past tab, press Someone from this tour joined and pick the member. The guide gets the $50 tour credit and is told. Someone who already has a tour credit, or was a member before, is refused with the reason.",
+]
+
+[[shots]]
+caption = "Press Tours in the sidebar, then Leaderboard. A guide's tours still to mark show beside Tours Given."
+
+[[shots]]
+caption = "Admins: on the Past tab, open a tour's ... menu, press Someone from this tour joined, pick the member and press Record $50 Credit."

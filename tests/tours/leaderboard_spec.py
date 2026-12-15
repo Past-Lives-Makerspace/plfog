@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 
 import pytest
 from django.http import QueryDict
@@ -22,6 +22,8 @@ pytestmark = pytest.mark.django_db
 
 URL = reverse("tours:leaderboard")
 DECEMBER = DateRange(date(2026, 12, 1), date(2026, 12, 31))
+#: After every seeded December tour, so each is a past tour.
+NOW = timezone.make_aware(datetime(2027, 2, 1, 12, 0))
 
 
 def _given(guide: Member, when: datetime, status: str = TourBooking.Status.ATTENDED) -> TourBooking:
@@ -123,14 +125,14 @@ def describe_leaderboard():
         _credit(guide, TourCredit.Kind.TOUR, _joined_at(date(2026, 12, 5)))
         _credit(guide, TourCredit.Kind.REFERRAL, _joined_at(date(2026, 12, 6)))
         _credit(guide, TourCredit.Kind.REFERRAL, _joined_at(date(2026, 12, 7)))
-        (row,) = leaderboard(DECEMBER).rows
+        (row,) = leaderboard(DECEMBER, NOW).rows
         assert (row.member, row.tours, row.joined, row.referrals, row.earned_cents) == (guide, 2, 1, 2, 15000)
 
     def it_counts_only_attended_tours():
         guide = make_guide()
         for status in (TourBooking.Status.NO_SHOW, TourBooking.Status.CANCELLED, TourBooking.Status.BOOKED):
             _given(guide, local(date(2026, 12, 3), 10), status=status)
-        assert leaderboard(DECEMBER).rows[0].tours == 0
+        assert leaderboard(DECEMBER, NOW).rows[0].tours == 0
 
     def it_counts_tours_on_the_first_and_last_day_of_the_month_only():
         guide = make_guide()
@@ -138,7 +140,7 @@ def describe_leaderboard():
         _given(guide, local(date(2026, 12, 31), 23, 30))
         _given(guide, local(date(2026, 11, 30), 23, 30))
         _given(guide, local(date(2027, 1, 1), 0))
-        assert leaderboard(DECEMBER).rows[0].tours == 2
+        assert leaderboard(DECEMBER, NOW).rows[0].tours == 2
 
     def it_counts_credits_by_the_day_the_new_member_joined():
         guide = make_guide()
@@ -146,14 +148,14 @@ def describe_leaderboard():
         _credit(guide, TourCredit.Kind.TOUR, timezone.make_aware(datetime(2026, 12, 31, 23, 59)))
         _credit(guide, TourCredit.Kind.TOUR, timezone.make_aware(datetime(2026, 11, 30, 23, 59)))
         _credit(guide, TourCredit.Kind.TOUR, timezone.make_aware(datetime(2027, 1, 1, 0, 0)))
-        assert leaderboard(DECEMBER).rows[0].joined == 2
+        assert leaderboard(DECEMBER, NOW).rows[0].joined == 2
 
     def it_counts_everything_for_all_time():
         guide = make_guide()
         _given(guide, local(date(2025, 4, 1), 10))
         _given(guide, local(date(2026, 12, 3), 10))
         _credit(guide, TourCredit.Kind.TOUR, _joined_at(date(2025, 4, 2)))
-        row = leaderboard(None).rows[0]
+        row = leaderboard(None, NOW).rows[0]
         assert (row.tours, row.joined) == (2, 1)
 
     def it_sorts_by_tours_then_earned_then_name_with_zeros_last():
@@ -167,7 +169,7 @@ def describe_leaderboard():
         _given(earner, local(date(2026, 12, 5), 10))
         _given(plain, local(date(2026, 12, 6), 10))
         _credit(earner, TourCredit.Kind.TOUR, _joined_at(date(2026, 12, 7)))
-        assert [row.member for row in leaderboard(DECEMBER).rows] == [busy, earner, plain, ivy, zed]
+        assert [row.member for row in leaderboard(DECEMBER, NOW).rows] == [busy, earner, plain, ivy, zed]
 
     def it_lists_a_non_guide_only_with_something_in_the_dates():
         referrer = MemberFactory(full_legal_name="Rae Referrer")
@@ -176,26 +178,57 @@ def describe_leaderboard():
         _credit(referrer, TourCredit.Kind.REFERRAL, _joined_at(date(2026, 10, 5)))
         assert [
             row.member
-            for row in leaderboard(DECEMBER).rows
+            for row in leaderboard(DECEMBER, NOW).rows
             if row.member.full_legal_name in {"Rae Referrer", "Nil Nothing"}
         ] == [referrer]
-        assert all(row.member != referrer for row in leaderboard(DateRange(date(2026, 11, 1), date(2026, 11, 30))).rows)
+        assert all(
+            row.member != referrer for row in leaderboard(DateRange(date(2026, 11, 1), date(2026, 11, 30)), NOW).rows
+        )
 
     def it_is_empty_when_nothing_happened_in_the_dates():
         guide = make_guide()
         _given(guide, local(date(2026, 10, 3), 10))
-        board = leaderboard(DECEMBER)
+        board = leaderboard(DECEMBER, NOW)
         assert [row.member for row in board.rows] == [guide]
         assert board.is_empty
 
-    def it_reads_the_board_in_three_queries_however_many_guides(django_assert_num_queries):
+    def it_reads_the_board_in_four_queries_however_many_guides(django_assert_num_queries):
         for name in ("Ana One", "Ben Two", "Cy Three", "Di Four"):
             guide = make_guide(full_legal_name=name)
             _given(guide, local(date(2026, 12, 3), 10))
             _credit(guide, TourCredit.Kind.TOUR, _joined_at(date(2026, 12, 5)))
-        with django_assert_num_queries(3):
-            rows = leaderboard(DECEMBER).rows
+        with django_assert_num_queries(4):
+            rows = leaderboard(DECEMBER, NOW).rows
             assert [row.member.staff_label for row in rows]
+
+
+def describe_tours_to_mark():
+    def it_counts_a_guides_past_tours_still_booked_whatever_the_dates():
+        guide = make_guide()
+        _given(guide, local(date(2026, 10, 3), 10), status=TourBooking.Status.BOOKED)
+        _given(guide, local(date(2026, 12, 3), 10), status=TourBooking.Status.BOOKED)
+        _given(guide, local(date(2026, 12, 3), 10), status=TourBooking.Status.BOOKED)  # a second party: one row each
+        (row,) = leaderboard(DECEMBER, NOW).rows
+        assert (row.to_mark, row.tours) == (3, 0)
+
+    def it_leaves_out_marked_requested_cancelled_and_coming_tours():
+        guide = make_guide()
+        for status in (
+            TourBooking.Status.ATTENDED,
+            TourBooking.Status.NO_SHOW,
+            TourBooking.Status.PENDING,
+            TourBooking.Status.CANCELLED,
+        ):
+            _given(guide, local(date(2026, 12, 3), 10), status=status)
+        _given(guide, local(date(2027, 3, 1), 10), status=TourBooking.Status.BOOKED)
+        assert leaderboard(DECEMBER, NOW).rows[0].to_mark == 0
+
+    def it_lists_a_former_guide_with_tours_to_mark_and_is_not_empty():
+        former = MemberFactory(full_legal_name="Fay Former")
+        _given(former, local(date(2026, 10, 3), 10), status=TourBooking.Status.BOOKED)
+        board = leaderboard(DECEMBER, NOW)
+        assert [(row.member, row.to_mark) for row in board.rows] == [(former, 1)]
+        assert not board.is_empty
 
 
 def describe_tour_leaderboard_view():
@@ -213,7 +246,7 @@ def describe_tour_leaderboard_view():
         assert f'data-leaderboard-row="{guide.pk}"' in html
         assert "data-tours>1<" in html
         assert "data-earned>$50<" in html
-        assert 'data-preset="month" aria-current="true"' in html
+        assert 'aria-current="true">This Month</a>' in html
 
     def it_links_everyone_to_their_payouts_but_only_admins_to_reconciliation(guide, admin):
         guide_html = signed_in(guide).get(URL).content.decode()
@@ -243,6 +276,18 @@ def describe_tour_leaderboard_view():
         response = client.get(URL)
         assert response.status_code == 302
         assert "login" in response["Location"]
+
+    def it_links_tours_to_mark_to_the_past_tab_for_that_guide(guide):
+        _given(guide, timezone.now() - timedelta(days=1), status=TourBooking.Status.BOOKED)
+        html = signed_in(guide).get(URL).content.decode()
+        assert f'href="{reverse("tours:past")}?guide={guide.pk}"' in html
+        assert 'data-to-mark="1">1 to mark</a>' in html
+
+    def it_hides_from_and_to_until_custom_is_picked(guide):
+        html = signed_in(guide).get(URL).content.decode()
+        assert 'x-show="custom" x-cloak data-leaderboard-dates' in html
+        custom = signed_in(guide).get(URL, {"range": "custom", "date_from": "2026-03-02", "date_to": "2026-03-09"})
+        assert 'x-show="custom" data-leaderboard-dates' in custom.content.decode()
 
     def it_shows_a_bad_custom_range_error_and_this_month(guide):
         html = (

@@ -31,6 +31,7 @@ urlpatterns = [
     path("bookings/<int:pk>/trade/answer/", views.tour_booking_trade_answer, name="booking_trade_answer"),
     path("bookings/<int:pk>/trade/withdraw/", views.tour_booking_trade_withdraw, name="booking_trade_withdraw"),
     path("bookings/<int:pk>/mark/", views.tour_booking_mark, name="booking_mark"),
+    path("bookings/<int:pk>/joined/", views.tour_booking_joined, name="booking_joined"),
     path("bookings/<int:pk>/follow-up/", views.tour_booking_follow_up, name="booking_follow_up"),
     path("bookings/<int:pk>/confirm/", views.tour_booking_confirm, name="booking_confirm"),
     path("bookings/<int:pk>/decline/", views.tour_booking_decline, name="booking_decline"),
