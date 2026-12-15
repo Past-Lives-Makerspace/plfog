@@ -73,7 +73,9 @@ def describe_the_community_calendar_grid():
         assert GENERAL_TITLE in titles
         assert GUILD_TITLE not in titles
 
+        _login(client)
         html = client.get(reverse("hub_community_calendar")).content.decode()
+        assert GENERAL_TITLE in html
         assert GUILD_TITLE not in html
 
 
