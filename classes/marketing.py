@@ -36,6 +36,9 @@ CHANNEL_NAMES = {
 #: The mediums that mean a paid placement: a boosted post's button.
 PAID_MEDIUMS = frozenset({"paid", "boost", "ad", "cpc"})
 
+#: The registration question that asks how they found PLM, however an admin words it.
+_FIND_US_PROMPT = re.compile(r"\bhow did you (hear|find)\b", re.IGNORECASE)
+
 _MONTHS = {name.lower(): number for number, name in enumerate(calendar.month_abbr) if name}
 _CATALOG = re.compile(r"^(?P<month>[a-z]{3})-catalog$")
 
@@ -90,6 +93,9 @@ def came_from(registration: Registration) -> str:
     if source == "instagram" and medium in PAID_MEDIUMS:
         post = f" for {_campaign_words(campaign)}" if campaign else ""
         return f"Past Lives Makerspace Instagram ad (boosted post{post})"
+    if source == "website" and medium:
+        # Which link on pastlives.space they clicked: "homepage" was the whole lead on #665 (2026-12-13).
+        return f"{CHANNEL_NAMES['website']} ({_campaign_words(medium)} link)"
     if source in CHANNEL_NAMES:
         return CHANNEL_NAMES[source]
     if source:
@@ -99,6 +105,23 @@ def came_from(registration: Registration) -> str:
     if registration.source == RegistrationModel.Source.EVENTBRITE:
         return CHANNEL_NAMES["eventbrite"]
     return "not known (no tracked link)"
+
+
+def heard_about(registration: Registration) -> str:
+    """What they answered on "How did you hear about us?", or "" when they left it blank or were never asked.
+
+    The tags only see the last click; this is the person's own word for what came before it (a
+    Google search, a friend), so every place that names the source shows it too.
+    """
+    for answer in registration.custom_answers.all():
+        if _FIND_US_PROMPT.search(answer.question.prompt):
+            return answer.answer_text.strip()
+    return ""
+
+
+def they_said(registration: Registration) -> str:
+    """Their own answer to "How did you hear about us?" for the ``They said:`` line, or "no answer"."""
+    return heard_about(registration) or "no answer"
 
 
 def came_from_tally(registration: Registration) -> tuple[int, int] | None:
@@ -129,10 +152,14 @@ def came_from_tally(registration: Registration) -> tuple[int, int] | None:
 
 
 def came_from_lines(registration: Registration) -> list[str]:
-    """The ``Came from:`` line and, when the piece can be counted, its running total."""
-    lines = [f"Came from: {came_from(registration)}"]
+    """The two answers to "how did they find us": what tracking saw, with its running total, and what they said.
+
+    Both, always, on their own lines (Morlock, 2026-12-15: "I want both answers on each new registration email").
+    """
+    lines = [f"Came from (tracking): {came_from(registration)}"]
     tally = came_from_tally(registration)
     if tally is not None:
         count, cents = tally
         lines.append(f"Sign-ups from it so far: {count} (${cents / 100:,.2f} paid)")
+    lines.append(f"They said: {they_said(registration)}")
     return lines

@@ -43,6 +43,14 @@
         </tr>
         {% endif %}
         <tr>
+            <td style="font-weight:600; color:var(--hub-text-muted);">Came from (tracking)</td>
+            <td>{{ came_from }}</td>
+        </tr>
+        <tr>
+            <td style="font-weight:600; color:var(--hub-text-muted);">They said</td>
+            <td>{{ they_said }}</td>
+        </tr>
+        <tr>
             <td style="font-weight:600; color:var(--hub-text-muted);">Member</td>
             <td>{% if registration.member %}{{ registration.member.full_legal_name }}{% else %}<span style="color:var(--hub-text-muted);">—</span>{% endif %}</td>
         </tr>

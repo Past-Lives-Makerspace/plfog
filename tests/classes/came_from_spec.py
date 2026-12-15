@@ -7,12 +7,13 @@ from typing import cast
 
 import pytest
 from django.core import mail
+from django.urls import reverse
 from django.utils import timezone
 
 from classes import marketing
 from classes.emails import emit_instructor_new_registration, send_admin_registration_notification
 from classes.factories import ClassOfferingFactory, InstructorFactory, RegistrationFactory, UserFactory
-from classes.models import ClassOffering, Registration
+from classes.models import ClassOffering, Registration, RegistrationAnswer, RegistrationQuestion
 from social.models import Newsletter
 from membership.models import Member
 from tests.membership.factories import MemberFactory
@@ -22,6 +23,12 @@ pytestmark = pytest.mark.django_db
 
 def _reg(**tags: object) -> Registration:
     return cast("Registration", RegistrationFactory(status="confirmed", amount_paid_cents=14800, **tags))
+
+
+def _said(reg: Registration, answer: str, prompt: str = "How did you hear about us?") -> Registration:
+    question, _ = RegistrationQuestion.objects.get_or_create(prompt=prompt)
+    RegistrationAnswer.objects.create(registration=reg, question=question, answer_text=answer)
+    return reg
 
 
 def _admin(email: str) -> Member:
@@ -85,6 +92,38 @@ def describe_came_from():
     def it_says_plainly_when_nothing_is_known(db):
         assert marketing.came_from(_reg()) == "not known (no tracked link)"
 
+    def it_names_the_link_on_pastlives_space_they_clicked(db):
+        # Registration #665 (2026-12-13): the homepage's tagged link read as a bare "pastlives.space".
+        reg = _reg(came_from_source="website", came_from_medium="homepage")
+        assert marketing.came_from(reg) == "pastlives.space (homepage link)"
+
+    def it_names_pastlives_space_when_the_link_says_no_more(db):
+        assert marketing.came_from(_reg(came_from_source="website")) == "pastlives.space"
+
+
+def describe_heard_about():
+    def it_reads_what_they_answered_on_how_did_you_hear_about_us(db):
+        reg = _said(_reg(), "Google Search")
+        _said(reg, "Nope", prompt="Any allergies?")
+        assert marketing.heard_about(reg) == "Google Search"
+
+    def it_also_knows_the_question_asked_as_how_did_you_find(db):
+        assert marketing.heard_about(_said(_reg(), "A friend", prompt="How did you find this class?")) == "A friend"
+
+    def it_is_blank_when_they_left_it_empty(db):
+        assert marketing.heard_about(_said(_reg(), "   ")) == ""
+
+    def it_is_blank_when_no_such_question_was_answered(db):
+        assert marketing.heard_about(_reg()) == ""
+
+
+def describe_they_said():
+    def it_is_their_answer(db):
+        assert marketing.they_said(_said(_reg(), "Google Search")) == "Google Search"
+
+    def it_says_so_when_they_gave_none(db):
+        assert marketing.they_said(_reg()) == "no answer"
+
 
 def describe_came_from_tally():
     def it_counts_confirmed_sign_ups_from_the_same_piece_and_what_they_paid(db):
@@ -119,8 +158,8 @@ def describe_the_sign_up_emails():
         send_admin_registration_notification(reg)
 
         body = mail.outbox[-1].body
-        assert "Paid: $148.00\nCame from: December class catalog email\n" in body
-        assert "Sign-ups from it so far: 2 ($296.00 paid)\nCapacity:" in body
+        assert "Paid: $148.00\nCame from (tracking): December class catalog email\n" in body
+        assert "Sign-ups from it so far: 2 ($296.00 paid)\nThey said: no answer\nCapacity:" in body
 
     def it_leaves_out_the_running_total_when_nothing_is_known(db, settings):
         settings.CLASS_ADMIN_NOTIFY_EMAILS = ""
@@ -129,8 +168,32 @@ def describe_the_sign_up_emails():
         send_admin_registration_notification(_reg())
 
         body = mail.outbox[-1].body
-        assert "Came from: not known (no tracked link)\nCapacity:" in body
+        assert "Came from (tracking): not known (no tracked link)\nThey said: no answer\nCapacity:" in body
         assert "so far" not in body
+
+    def it_tells_the_admins_what_they_said_next_to_the_source(db, settings):
+        # Registration #665 (2026-12-13): "Google Search" was saved but the email never said so.
+        settings.CLASS_ADMIN_NOTIFY_EMAILS = ""
+        _admin("admin@example.com")
+        reg = _said(_reg(came_from_source="website", came_from_medium="homepage"), "Google Search")
+
+        send_admin_registration_notification(reg)
+
+        body = mail.outbox[-1].body
+        assert "Came from (tracking): pastlives.space (homepage link)\nSign-ups from it so far:" in body
+        assert "\nThey said: Google Search\nCapacity:" in body
+
+    def it_tells_the_instructor_what_they_said_next_to_the_source(db):
+        instructor = InstructorFactory(user=UserFactory(email="teach@example.com"))
+        offering = ClassOfferingFactory(instructor=instructor, status=ClassOffering.Status.PUBLISHED)
+        reg = _said(_reg(class_offering=offering), "Google Search")
+
+        emit_instructor_new_registration(reg)
+
+        (msg,) = mail.outbox
+        assert "Came from (tracking): not known (no tracked link)\nThey said: Google Search\n" in msg.body
+        assert "They said</span><br>" in msg.alternatives[0][0]
+        assert "Google Search</span>" in msg.alternatives[0][0]
 
     def it_tells_the_instructor_the_piece_but_not_every_classes_total(db):
         instructor = InstructorFactory(user=UserFactory(email="teach@example.com"))
@@ -140,8 +203,23 @@ def describe_the_sign_up_emails():
         emit_instructor_new_registration(reg)
 
         (msg,) = mail.outbox
-        assert "Came from: Past Lives Makerspace Instagram post" in msg.body
+        assert "Came from (tracking): Past Lives Makerspace Instagram post" in msg.body
         assert "so far" not in msg.body
         html = msg.alternatives[0][0]
-        assert "Came from</span><br>" in html
+        assert "Came from (tracking)</span><br>" in html
         assert "Past Lives Makerspace Instagram post</span>" in html
+
+
+def describe_the_registration_page():
+    def it_shows_where_they_came_from_and_what_they_said(admin_user, client, db):
+        reg = _said(_reg(came_from_source="website", came_from_medium="homepage"), "Google Search")
+        client.force_login(admin_user)
+
+        response = client.get(reverse("classes:admin_registration_detail", kwargs={"pk": reg.pk}))
+
+        assert response.status_code == 200
+        html = response.content.decode()
+        assert "Came from (tracking)</td>" in html
+        assert "pastlives.space (homepage link)</td>" in html
+        assert "They said</td>" in html
+        assert "Google Search</td>" in html
