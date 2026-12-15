@@ -1,0 +1,9 @@
+bump = "patch"
+date = "2026-12-15"
+title = "Guild calendars stay on their guild page"
+changes = [
+  "Events from a guild's linked Google Calendar now show only on that guild's own calendar tab.",
+  "The Community Calendar, its Events list, the calendar export and the #calendar posts on Discord carry makerspace events only.",
+]
+feature = "calendar.events"
+guidance = "none"

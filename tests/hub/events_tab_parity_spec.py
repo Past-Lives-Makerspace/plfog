@@ -18,7 +18,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from membership.models import CalendarEvent, CommunityEvent, Member
-from tests.membership.factories import CommunityEventFactory, GuildFactory, MembershipPlanFactory
+from tests.membership.factories import CommunityEventFactory, MembershipPlanFactory
 
 pytestmark = pytest.mark.django_db
 
@@ -39,7 +39,7 @@ def _admin(username: str = "tabadmin") -> User:
     return user
 
 
-def _feed_event(title: str, *, days: int = 3, source: str = "guild", guild=None, url: str = "") -> CalendarEvent:
+def _feed_event(title: str, *, days: int = 3, source: str = "general", guild=None, url: str = "") -> CalendarEvent:
     now = timezone.now()
     return CalendarEvent.objects.create(
         guild=guild,
@@ -57,8 +57,7 @@ def describe_upcoming_calendar_events():
     def it_includes_feed_class_events_not_just_community_events():
         from hub.calendar_entries import upcoming_calendar_events
 
-        guild = GuildFactory(name="Woodshop")
-        _feed_event("Woodshop Open Hours", guild=guild)
+        _feed_event("Woodshop Open Hours")
         CommunityEventFactory(community=True, title="Spring Mixer")
 
         titles = [e.title for e in upcoming_calendar_events()]
@@ -111,8 +110,7 @@ def describe_upcoming_calendar_events():
         # A feed CalendarEvent has no video_url field at all (only the CalendarEntry
         # dataclass does) — duck-typed template reads resolve it to "", so getattr
         # mirrors that rather than asserting a real model attribute exists.
-        guild = GuildFactory(name="Ceramics")
-        _feed_event("Ceramics Open Studio", guild=guild)
+        _feed_event("Ceramics Open Studio")
         entry = next(e for e in upcoming_calendar_events() if e.title == "Ceramics Open Studio")
         assert getattr(entry, "video_url", "") == ""
 
@@ -121,8 +119,7 @@ def describe_events_tab_view():
     def it_lists_a_feed_event_that_shows_on_the_grid(client: Client):
         _member("parity1")
         client.login(username="parity1", password="pass")
-        guild = GuildFactory(name="Metal Guild")
-        _feed_event("Forge Night", guild=guild)
+        _feed_event("Forge Night")
 
         resp = client.get(reverse("hub_community_calendar"))
         assert resp.status_code == 200
@@ -133,9 +130,8 @@ def describe_events_tab_view():
     def it_paginates_when_there_are_more_than_a_page_of_events(client: Client):
         _member("parity_page")
         client.login(username="parity_page", password="pass")
-        guild = GuildFactory(name="Busy Guild")
         for i in range(14):
-            _feed_event(f"Event {i:02d}", days=i + 1, guild=guild)
+            _feed_event(f"Event {i:02d}", days=i + 1)
 
         resp = client.get(reverse("hub_community_calendar"))
         page = resp.context["events_page_obj"]

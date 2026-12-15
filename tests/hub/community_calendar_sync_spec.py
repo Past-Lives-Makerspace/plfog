@@ -43,7 +43,13 @@ CALENDAR_ID = "cal@group.calendar.google.com"
 def _calendar_event(uid: str, title: str, *, days: int = 3) -> CalendarEvent:
     start = timezone.now() + timedelta(days=days)
     return CalendarEvent.objects.create(
-        guild=None, uid=uid, title=title, start_dt=start, end_dt=start + timedelta(hours=2), fetched_at=timezone.now()
+        guild=None,
+        source=CalendarEvent.Source.GENERAL,
+        uid=uid,
+        title=title,
+        start_dt=start,
+        end_dt=start + timedelta(hours=2),
+        fetched_at=timezone.now(),
     )
 
 

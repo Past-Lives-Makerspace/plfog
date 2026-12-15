@@ -20,7 +20,7 @@ from core.integrations.discord_channel import DiscordChannelError
 from core.models import SiteConfiguration
 from hub import discord_calendar_posts as dcp
 from membership.models import CalendarEvent, CommunityEvent
-from tests.membership.factories import CommunityEventFactory, GuildFactory
+from tests.membership.factories import CommunityEventFactory
 
 pytestmark = pytest.mark.django_db
 
@@ -61,8 +61,7 @@ def _sent_embeds(route: respx.Route) -> list[dict]:
 
 def describe_build_weekly_digest_embeds():
     def it_groups_the_next_seven_days_by_day_with_feed_and_community_events():
-        guild = GuildFactory(name="Woodshop")
-        _feed_event("Forge Night", days=2, source="guild", guild=guild)
+        _feed_event("Forge Night", days=2)
         now = timezone.now()
         CommunityEventFactory(
             community=True,

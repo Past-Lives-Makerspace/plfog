@@ -1,9 +1,8 @@
 """End-to-end: the Community Calendar colors a guild's events with its own color.
 
-Guild-colored chips come from synced ``CalendarEvent`` rows (``source="guild"``) —
-the iCal read-through cache the nightly sync fills from each guild's calendar feed.
-The page reads stored rows only (no upstream fetch at render time), so seeding one
-row exercises the whole pipeline: ``source_colors`` maps the guild's pk to its
+Guild-colored chips come from the guild's own Community Events; a guild's synced Google
+Calendar feed stays on its guild page and never reaches this calendar (#1719). Seeding one
+guild event exercises the whole pipeline: ``source_colors`` maps the guild's pk to its
 ``calendar_color``, the legend grows a filter chip, and the grid chip renders in
 that color. Run with ``pytest -m e2e``.
 """
@@ -16,8 +15,7 @@ from django.urls import reverse
 from django.utils import timezone
 from playwright.sync_api import expect
 
-from membership.models import CalendarEvent
-from tests.membership.factories import GuildFactory, MembershipPlanFactory
+from tests.membership.factories import CommunityEventFactory, GuildFactory, MembershipPlanFactory
 
 MEMBER_EMAIL = "calendar-member@example.com"
 GUILD_COLOR = "#aa3366"
@@ -28,14 +26,11 @@ def describe_community_calendar_guild_colors():
         # A plan must exist so the login signal auto-creates the member.
         MembershipPlanFactory()
         guild = GuildFactory(name="Ceramics Guild", calendar_color=GUILD_COLOR)
-        CalendarEvent.objects.create(
+        CommunityEventFactory(
             guild=guild,
-            source=CalendarEvent.Source.GUILD,
-            uid="e2e-glaze-night",
             title="Glaze Night",
-            start_dt=timezone.now() + timedelta(days=2),
-            end_dt=timezone.now() + timedelta(days=2, hours=2),
-            fetched_at=timezone.now(),
+            starts_at=timezone.now() + timedelta(days=2),
+            ends_at=timezone.now() + timedelta(days=2, hours=2),
         )
 
         login_via_code(MEMBER_EMAIL)

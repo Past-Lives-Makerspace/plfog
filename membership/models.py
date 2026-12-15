@@ -15102,6 +15102,15 @@ class CalendarEventQuerySet(models.QuerySet):
         """Events whose end time is now or in the future."""
         return self.filter(end_dt__gte=timezone.now())
 
+    def on_shared_calendar(self) -> CalendarEventQuerySet:
+        """Rows the shared Community Calendar carries: every source but a guild's own feed.
+
+        A guild's linked Google Calendar shows only on that guild's calendar tab (#1719), so the
+        grid, the Events tab, the #calendar digest and announcer, and the combined ``.ics`` all
+        read through this.
+        """
+        return self.exclude(source=CalendarEvent.Source.GUILD)
+
 
 class CalendarEvent(models.Model):
     """Cached calendar event fetched from a guild's or the general makerspace's iCal feed.
