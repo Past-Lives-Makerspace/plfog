@@ -55,6 +55,7 @@ SETTINGS_SECTIONS = {
     "Your earnings": "account.payouts",
     "Manage Email Addresses": "settings.email-addresses",
     "Signed In Devices": "account.devices",
+    "Tutorials": "account.tutorials",
     "Danger Zone": "account.delete",
 }
 
