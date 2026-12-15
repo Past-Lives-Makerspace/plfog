@@ -1,0 +1,80 @@
+{% load hub_tags classes_tags %}
+{% comment %}
+The guild page's Members tab (#1723): every follower of the guild for its lead, staff and admins.
+One card: the header carries the count and the All, Oriented and Not Oriented chips (client side,
+the whole list is on the page), then the house .pl-members-table with an Actions "..." per row,
+stacked into labelled cards on a phone with the "..." pinned top right. roster is a
+membership.guild_roster.GuildRoster. Photo, pronouns and Discord handle follow the member's own
+directory field choices; the list itself does not, since leadership already sees every follower's
+email on Email Members.
+{% endcomment %}
+<section class="hub-card pl-guild-members" aria-label="Guild members" x-data="{ show: 'all' }" data-guild-members>
+  <div class="pl-guild-members__header">
+    <p class="pl-guild-members__count" data-testid="guild-members-count">{{ roster.rows|length }} member{{ roster.rows|length|pluralize }} follow{{ roster.rows|length|pluralize:"s," }} this guild</p>
+    {% if roster.rows %}
+    <div class="pl-equip-chips pl-guild-members__chips" role="group" aria-label="Show">
+      <button type="button" class="pl-equip-chip" :class="show === 'all' && 'pl-equip-chip--active'" :aria-pressed="show === 'all'" @click="show = 'all'" data-members-filter="all">All <span class="pl-guild-members__chip-count">{{ roster.rows|length }}</span></button>
+      <button type="button" class="pl-equip-chip" :class="show === 'oriented' && 'pl-equip-chip--active'" :aria-pressed="show === 'oriented'" @click="show = 'oriented'" data-members-filter="oriented">Oriented <span class="pl-guild-members__chip-count">{{ roster.oriented_count }}</span></button>
+      <button type="button" class="pl-equip-chip" :class="show === 'not' && 'pl-equip-chip--active'" :aria-pressed="show === 'not'" @click="show = 'not'" data-members-filter="not">Not Oriented <span class="pl-guild-members__chip-count">{{ roster.not_oriented_count }}</span></button>
+    </div>
+    {% endif %}
+  </div>
+
+  {% if roster.rows %}
+  <div class="pl-guild-members__table-wrap">
+    <table class="pl-members-table pl-guild-members-table">
+      <thead>
+        <tr>
+          <th scope="col">Member</th>
+          <th scope="col">Joined</th>
+          <th scope="col">Discord</th>
+          <th scope="col">Oriented On</th>
+          <th scope="col" class="pl-guild-members-table__actions">Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in roster.rows %}
+        {% with person=row.member %}
+        {% concat "Actions for " person.display_name as gm_menu_label %}
+        <tr data-testid="guild-member-row" data-member="{{ person.pk }}" data-oriented="{% if row.is_oriented %}yes{% else %}no{% endif %}" x-show="show === 'all' || show === '{% if row.is_oriented %}oriented{% else %}not{% endif %}'">
+          <td class="pl-guild-members-table__member">
+            <div class="pl-guild-members-table__who">
+              {% if person.profile_photo and person|is_public:"profile_photo" %}
+              <img class="pl-guild-members-table__avatar" src="{{ person.profile_photo.url }}" alt="" loading="lazy">
+              {% else %}
+              <span class="pl-guild-members-table__avatar pl-guild-members-table__avatar--initials" aria-hidden="true">{{ person.initials }}</span>
+              {% endif %}
+              <span class="pl-guild-members-table__identity">
+                <span class="pl-guild-members-table__name">{{ person.display_name }}{% if not row.is_account_active %} <span class="hub-pill hub-pill--neutral pl-guild-members-table__status" data-fact="status">{{ person.get_status_display }}</span>{% endif %}</span>
+                {% if person.pronouns and person|is_public:"pronouns" %}<span class="pl-guild-members-table__sub">{{ person.pronouns }}</span>{% endif %}
+                {% if person.discord_handle and person|is_public:"discord_handle" %}<span class="pl-guild-members-table__sub" data-fact="discord-handle">{{ person.discord_handle }}</span>{% endif %}
+              </span>
+            </div>
+          </td>
+          <td data-label="Joined" data-fact="joined">
+            <span class="pl-guild-members-table__date">{{ row.membership.joined_at|date:"M j, Y" }}</span>
+            <span class="pl-guild-members-table__sub">{{ row.membership.get_source_display }}</span>
+          </td>
+          <td data-label="Discord" data-fact="discord">{% if row.is_discord_linked %}<span class="hub-pill hub-pill--ok">Linked</span>{% else %}<span class="hub-pill hub-pill--neutral">Not Linked</span>{% endif %}</td>
+          <td data-label="Oriented On" data-fact="oriented">
+            {% if row.is_oriented %}
+            <span class="pl-guild-members-table__types">{% for orientation_type in row.oriented_on %}<span class="hub-pill hub-pill--ok" data-orientation-type="{{ orientation_type.pk }}">{{ orientation_type.name }}</span>{% endfor %}</span>
+            {% else %}
+            <span class="hub-pill hub-pill--warn">Not Oriented</span>
+            {% endif %}
+          </td>
+          <td class="pl-guild-members-table__actions">
+            {% include "components/row_actions.html" with menu_include="hub/partials/_guild_members_menu.html" menu_label=gm_menu_label %}
+          </td>
+        </tr>
+        {% endwith %}
+        {% endfor %}
+      </tbody>
+    </table>
+    {% if not roster.oriented_count %}<p class="hub-text-muted pl-guild-members__empty" x-show="show === 'oriented'" x-cloak data-testid="guild-members-filter-empty">Nobody who follows this guild is oriented yet.</p>{% endif %}
+    {% if not roster.not_oriented_count %}<p class="hub-text-muted pl-guild-members__empty" x-show="show === 'not'" x-cloak data-testid="guild-members-filter-empty">Everyone who follows this guild is oriented.</p>{% endif %}
+  </div>
+  {% else %}
+  <p class="hub-text-muted pl-guild-members__empty" data-testid="guild-members-empty">Nobody follows this guild yet. Members join from the guild page or by reacting in Discord.</p>
+  {% endif %}
+</section>

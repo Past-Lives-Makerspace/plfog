@@ -1,0 +1,198 @@
+/* The guild page's Members tab (#1723), loaded only for the guild's lead, staff and admins.
+   One card: the header carries the count and the All, Oriented and Not Oriented chips, ruled off
+   from the house .pl-members-table below it, which stacks into labelled cards on a phone with the
+   Actions "..." pinned top right, as New Members on Site Activity does. */
+
+.hub-card.pl-guild-members {
+    padding: 0;
+}
+
+.pl-guild-members__header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem 1.5rem;
+    padding: 1.25rem 1.5rem;
+    border-bottom: 1px solid var(--hub-border);
+}
+
+.pl-guild-members__count {
+    margin: 0;
+    font-size: 0.9375rem;
+    font-weight: 600;
+    color: var(--hub-text);
+}
+
+/* Three chips never overflow, so the shared row's scrollbar room goes. */
+.pl-guild-members__chips {
+    padding-bottom: 0;
+}
+
+.pl-guild-members__chips .pl-equip-chip {
+    cursor: pointer;
+    font: inherit;
+    font-size: 0.85rem;
+}
+
+.pl-guild-members__chip-count {
+    margin-left: 0.25rem;
+    font-weight: 600;
+    color: var(--hub-text);
+}
+
+.pl-guild-members__table-wrap {
+    overflow-x: auto;
+}
+
+.pl-guild-members-table td {
+    vertical-align: middle;
+}
+
+.pl-guild-members-table tbody tr:last-child {
+    border-bottom: 0;
+}
+
+.pl-guild-members-table__who {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    min-width: 0;
+}
+
+.pl-guild-members-table__avatar {
+    flex-shrink: 0;
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    object-fit: cover;
+}
+
+.pl-guild-members-table__avatar--initials {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background-color: rgba(238, 180, 75, 0.15);
+    color: var(--color-tuscan-yellow);
+    font-size: 0.75rem;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+}
+
+.pl-guild-members-table__identity {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.pl-guild-members-table__name {
+    font-weight: 500;
+    color: var(--hub-text);
+    overflow-wrap: anywhere;
+}
+
+.pl-guild-members-table__status {
+    margin-left: 0.35rem;
+    vertical-align: 1px;
+}
+
+.pl-guild-members-table__date,
+.pl-guild-members-table__sub {
+    display: block;
+}
+
+.pl-guild-members-table__sub {
+    margin-top: 0.125rem;
+    font-size: 0.8125rem;
+    color: var(--hub-text-muted);
+    overflow-wrap: anywhere;
+}
+
+.pl-guild-members-table__types {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+}
+
+.pl-guild-members__empty {
+    margin: 0;
+    padding: 1.5rem;
+}
+
+/* Light theme (Slate) contrast for the green and amber pills; .pl-members-table already darkens
+   the neutral and red ones. */
+[data-theme="light"] .pl-guild-members-table .hub-pill--ok { color: #1f7a52; }
+[data-theme="light"] .pl-guild-members-table .hub-pill--warn { color: #9a6a00; }
+
+/* Desktop: the first and last columns line up with the header's 1.5rem inset, the date stays on
+   one line, and Actions takes only the room its "..." needs. */
+@media (min-width: 769px) {
+    .pl-guild-members-table th:first-child,
+    .pl-guild-members-table td:first-child {
+        padding-left: 1.5rem;
+    }
+
+    .pl-guild-members-table th:last-child,
+    .pl-guild-members-table td:last-child {
+        padding-right: 1.5rem;
+    }
+
+    .pl-guild-members-table__date {
+        white-space: nowrap;
+    }
+
+    .pl-guild-members-table__actions {
+        width: 1%;
+        white-space: nowrap;
+    }
+}
+
+/* Phone: the standard stacking (hub.css hides the head and boxes each row); every cell is a block,
+   the member leads, and the "..." sits in the row's top right corner clear of it. */
+@media (max-width: 768px) {
+    .pl-guild-members__header {
+        padding: 1rem;
+    }
+
+    .pl-guild-members__chips {
+        flex: 1 1 100%;
+    }
+
+    .pl-guild-members__chips .pl-equip-chip {
+        flex: 1 1 0;
+        padding: 0.4rem 0.5rem;
+        text-align: center;
+    }
+
+    .pl-guild-members__table-wrap {
+        padding: 1rem 1rem 0.25rem;
+    }
+
+    .pl-guild-members-table tr {
+        position: relative;
+    }
+
+    .pl-guild-members-table tbody tr:last-child {
+        border-bottom: 1px solid var(--hub-border);
+    }
+
+    .pl-guild-members-table td {
+        display: block;
+        padding: 0.4rem 0;
+    }
+
+    .pl-guild-members-table td.pl-guild-members-table__member {
+        padding-right: 3rem;
+    }
+
+    .pl-guild-members-table td.pl-guild-members-table__actions {
+        position: absolute;
+        top: 0.25rem;
+        right: 0.25rem;
+        padding: 0;
+    }
+
+    .pl-guild-members__empty {
+        padding: 1rem;
+    }
+}
