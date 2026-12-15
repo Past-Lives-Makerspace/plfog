@@ -412,7 +412,8 @@ GIVE_TOURS_TUTORIAL = (
     TutorialStep(
         "A Tour Day",
         (
-            "Visitors who booked a day or more ahead get a reminder email 24 hours before the tour.",
+            "Visitors get a reminder email on the morning of their tour. One booked after that morning gets none by "
+            "itself: press the ... on it under Upcoming, then Send Reminder.",
             'Meet them in the lobby. When they check in at the kiosk you get a bell and a push that says "Your '
             '10:00 tour is here".',
             "Afterwards, mark the tour Attended or No Show on the Past tab.",
@@ -694,7 +695,9 @@ def _with_row_rights(request: HttpRequest, bookings: list[TourBooking]) -> list[
         # phone reach only their own guide and the admins; never rendered for anyone else.
         booking.can_see_contact = booking.can_act  # type: ignore[attr-defined]
     # Send Reminder (#1722): when this start's reminder went, by hand or by the morning run, in one query.
-    reminded = reminders_sent([booking for booking in bookings if booking.can_act and booking.offers_reminder])
+    reminded = reminders_sent(
+        [booking for booking in bookings if (is_admin or booking.guide_id == viewer_pk) and booking.offers_reminder]
+    )
     for booking in bookings:
         booking.reminded_at = reminded.get(booking.pk)  # type: ignore[attr-defined]
     return bookings

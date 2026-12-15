@@ -282,7 +282,7 @@ def describe_a_request_meanwhile():
         booking = book_tour(guide=first, starts_at=FOUR, visitor=_visitor(), now=NOW)
         assert list(TourBooking.objects.upcoming(NOW)) == [booking]
         assert list(TourBooking.objects.past(FIVE)) == []
-        assert list(tour_reminder_occurrences(*daily_batch(FOUR - timedelta(hours=24)))) == []
+        assert list(tour_reminder_occurrences(*daily_batch(FOUR))) == []
 
 
 def describe_the_tours_page():

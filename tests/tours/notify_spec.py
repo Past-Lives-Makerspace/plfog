@@ -32,7 +32,8 @@ pytestmark = pytest.mark.django_db
 
 TUESDAY = date(2030, 1, 8)
 FOUR = local(TUESDAY, 16)
-# The morning run the day before FOUR, which sends its reminder.
+# The morning run on FOUR's own day, which sends its reminder (#1722), and the one the day before.
+TOUR_MORNING = local(TUESDAY, 6)
 DAY_BEFORE_MORNING = local(TUESDAY - timedelta(days=1), 6)
 
 
@@ -80,30 +81,39 @@ def describe_visitor_invite_part():
 
 
 def describe_reminders():
-    def it_reminds_once_on_the_morning_before_its_24_hour_mark(booking: TourBooking):
-        assert run_daily([tour_reminder_occurrences], now=DAY_BEFORE_MORNING) == 1
-        assert run_daily([tour_reminder_occurrences], now=DAY_BEFORE_MORNING) == 0
+    def it_reminds_once_on_the_morning_of_the_tours_day(booking: TourBooking):
+        assert run_daily([tour_reminder_occurrences], now=TOUR_MORNING) == 1
+        assert run_daily([tour_reminder_occurrences], now=TOUR_MORNING) == 0
         reminders = _visitor_mail()
         assert [message.subject for message in reminders] == ["Reminder: your Past Lives tour is Tue, Jan 8 at 4:00 PM"]
-        assert "your tour of Past Lives Makerspace is tomorrow!" in reminders[0].body
+        assert "your tour of Past Lives Makerspace is today!" in reminders[0].body
         assert "Answering the calendar invite changes nothing." in reminders[0].body
         assert reminders[0].attachments[0].get_param("method") == "REQUEST"
 
-    def it_waits_for_the_morning_of_the_day_before(booking: TourBooking):
-        assert run_daily([tour_reminder_occurrences], now=DAY_BEFORE_MORNING - timedelta(days=1)) == 0
+    def it_sends_nothing_the_morning_before(booking: TourBooking):
+        assert run_daily([tour_reminder_occurrences], now=DAY_BEFORE_MORNING) == 0
         assert not mail.outbox
+
+    def it_reminds_an_early_morning_tour_on_its_day_once_the_run_is_before_it(guide: Member):
+        TourBookingFactory(guide=guide, starts_at=local(TUESDAY, 9), visitor_email="sam@example.com")
+        assert run_daily([tour_reminder_occurrences], now=DAY_BEFORE_MORNING) == 0
+        assert run_daily([tour_reminder_occurrences], now=TOUR_MORNING) == 1
+
+    def it_sends_none_for_a_tour_booked_after_its_mornings_run(guide: Member):
+        TourBookingFactory(guide=guide, starts_at=FOUR, visitor_email="sam@example.com")
+        assert run_daily([tour_reminder_occurrences], now=TOUR_MORNING + timedelta(days=1)) == 0
 
     def it_never_reminds_about_a_cancelled_tour(booking: TourBooking):
         booking.status = TourBooking.Status.CANCELLED
         booking.save()
-        assert list(tour_reminder_occurrences(*daily_batch(DAY_BEFORE_MORNING))) == []
+        assert list(tour_reminder_occurrences(*daily_batch(TOUR_MORNING))) == []
 
     def it_reminds_again_for_a_moved_tours_new_time(booking: TourBooking):
-        run_daily([tour_reminder_occurrences], now=DAY_BEFORE_MORNING)
+        assert run_daily([tour_reminder_occurrences], now=TOUR_MORNING) == 1
         booking.starts_at = FOUR + timedelta(days=1)
         booking.ends_at = booking.starts_at + timedelta(hours=1)
         booking.save()
-        assert run_daily([tour_reminder_occurrences], now=DAY_BEFORE_MORNING + timedelta(days=1)) == 1
+        assert run_daily([tour_reminder_occurrences], now=TOUR_MORNING + timedelta(days=1)) == 1
 
 
 def describe_who_hears():

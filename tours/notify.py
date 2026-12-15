@@ -26,10 +26,11 @@ A staff cancel (#949) passes ``actor`` (the User who acted) and ``staff_message`
 visitor's email carries the message, and the guide is told unless they are ``actor``, with copy
 naming who acted. Every guide link opens the Tours page's Upcoming tab.
 
-The reminder goes on the morning run before the tour's 24 hour mark
-(:func:`tour_reminder_occurrences`, the ``send_daily_reminders`` job), once per start. A guide sends
-it now from an Upcoming tour's menu (#1722, :func:`send_reminder`) on the same ``EventDelivery`` slot,
-so a tour booked less than a day ahead still gets one and a tour reminded by hand is not reminded again.
+The reminder goes on the morning run of the tour's own day (#1722; it went the morning before the
+24 hour mark until then), from :func:`tour_reminder_occurrences` and the ``send_daily_reminders`` job,
+once per start. A tour booked after that morning's run gets none by itself: a guide sends it from an
+Upcoming tour's menu (:func:`send_reminder`) on the same ``EventDelivery`` slot, so a tour reminded by
+hand is not reminded again.
 
 The Tour Follow Up email (#1345, Morlock's words) is one message with the guest and Tour Settings'
 Also send to address both on the To line, so the guest's Reply All reaches Sushuma. ``emit``'s
@@ -65,6 +66,7 @@ from core.events.channels import Message
 from core.events.emit import emit
 from core.events.registry import Channel
 from core.events.scheduler import ScheduledOccurrence
+from core.events.scheduling import local_noon
 from core.events.senders import email_shell_message, emit_with_email_shell
 from core.models import EventDelivery
 from tours import signals
@@ -88,8 +90,6 @@ GUIDE_CHANGED_EVENT = "tour.visitor_changed"
 GUIDE_CHECKED_IN_EVENT = "tour.checked_in"
 NOTE_ADDED_EVENT = "tour.note_added"
 GUIDE_TRADE_EVENT = "tour.trade"
-#: How long before a tour its reminder goes out.
-REMINDER_BEFORE = timedelta(hours=24)
 #: The Tour Follow Up email's audit label in the Email Log (#1345).
 FOLLOW_UP_TRIGGER = "tour.follow_up"
 #: The Email Log's trigger for Sorry we missed you! (#1596).
@@ -854,11 +854,12 @@ def tour_day_label(starts_at: datetime, now: datetime) -> str:
 
 
 def build_reminder_occurrence(booking: TourBooking, *, now: datetime) -> ScheduledOccurrence:
-    """The visitor's reminder, 24 hours before the tour, as a scheduled occurrence sent around ``now``.
+    """The visitor's reminder as a scheduled occurrence sent around ``now``, due at local noon of the tour's day.
 
-    Keyed on the booking and its start (:func:`reminder_period`), so it goes once per start: a moved
-    tour gets a reminder for its new time, and a re-run of the tick never sends a second. ``now`` is
-    when it goes, so it says "today", "tomorrow" or the day (:func:`tour_day_label`).
+    Noon of the day (:func:`core.events.scheduling.local_noon`) puts it in that day's morning run, never
+    the day before (#1722). Keyed on the booking and its start (:func:`reminder_period`), so it goes once
+    per start: a moved tour gets a reminder for its new time, and a re-run never sends a second. ``now``
+    is when it goes, so it says "today", "tomorrow" or the day (:func:`tour_day_label`).
     """
     message: Message = email_shell_message(
         event_key=VISITOR_EVENT,
@@ -870,7 +871,7 @@ def build_reminder_occurrence(booking: TourBooking, *, now: datetime) -> Schedul
     return ScheduledOccurrence(
         event_key=VISITOR_EVENT,
         anchor=booking.starts_at,
-        offset=-REMINDER_BEFORE,
+        offset=local_noon(timezone.localdate(booking.starts_at)) - booking.starts_at,
         context={"user": None},
         period=reminder_period(booking),
         target=booking,
@@ -924,12 +925,13 @@ def send_reminder(booking: TourBooking, *, again: bool = False) -> None:
 
 
 def tour_reminder_occurrences(start: datetime, end: datetime) -> Iterator[ScheduledOccurrence]:
-    """The tour reminders due by ``end`` (a daily reminder source): booked tours from ``start`` on
-    starting within 24 hours of ``end``, a missed one included. Cancelled tours are never candidates."""
+    """The tour reminders a morning run owns (a daily reminder source): booked tours in its batch,
+    ``[start, end)``, which :func:`core.events.scheduler.run_daily` sends when their day is the run's own.
+    Cancelled tours are never candidates."""
     bookings = TourBooking.objects.filter(
         status=TourBooking.Status.BOOKED,
         starts_at__gte=start,
-        starts_at__lt=end + REMINDER_BEFORE,
+        starts_at__lt=end,
     ).select_related("guide")
     for booking in bookings:
         yield build_reminder_occurrence(booking, now=start)

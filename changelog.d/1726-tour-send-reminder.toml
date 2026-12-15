@@ -1,14 +1,20 @@
 bump = "minor"
 date = "2026-12-15"
-title = "Tour Guides send a visitor their tour reminder now"
+title = "Tour reminders go out on the day, and guides can send one now"
 changes = [
-  "On the Tours page under Upcoming, the ... on your booked tour has Send Reminder. The visitor gets the tour reminder email now, with the time, the address and the calendar invite.",
-  "A tour booked less than a day ahead can now get its reminder. A tour you reminded is not reminded again the next morning.",
+  "Visitors now get their tour reminder email on the morning of their tour, instead of the day before.",
+  "On the Tours page under Upcoming, the ... on your booked tour has Send Reminder. The visitor gets the reminder now, with the time, the address and the calendar invite.",
+  "Use it for a tour booked after that morning's reminders went. A tour you reminded is not reminded again.",
   "Sending it a second time asks first.",
-  "The reminder now says the tour is today, tomorrow or on its day, instead of always tomorrow.",
 ]
 audience = ["members", "admins"]
 feature = "tours.send-reminder"
-guidance = "link"
+guidance = "shots"
 target = "tours.send-reminder"
 requests = [73]
+
+[[shots]]
+caption = "On Upcoming, press the ... on your booked tour, then Send Reminder. The visitor gets the reminder email now."
+
+[[shots]]
+caption = "Once a reminder went, Send Reminder Again asks first, so a visitor never gets it twice by accident."

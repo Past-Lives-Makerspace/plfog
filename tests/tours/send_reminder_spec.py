@@ -204,7 +204,7 @@ def describe_the_morning_run():
         tuesday = date(2030, 1, 8)
         booking = TourBookingFactory(guide=dayzie, starts_at=local(tuesday, 16), visitor_email="sam@example.com")
         send_reminder(booking)
-        assert run_daily([tour_reminder_occurrences], now=local(tuesday - timedelta(days=1), 6)) == 0
+        assert run_daily([tour_reminder_occurrences], now=local(tuesday, 6)) == 0
         assert len(_reminders()) == 1
 
     def it_takes_one_slot_whatever_zone_the_start_is_held_in(dayzie: Member):
@@ -217,8 +217,8 @@ def describe_the_morning_run():
     def it_says_the_day_relative_to_its_own_run(dayzie: Member):
         tuesday = date(2030, 1, 8)
         TourBookingFactory(guide=dayzie, starts_at=local(tuesday, 16), visitor_email="sam@example.com")
-        run_daily([tour_reminder_occurrences], now=local(tuesday - timedelta(days=1), 6))
-        assert "your tour of Past Lives Makerspace is tomorrow!" in _reminders()[0].body
+        run_daily([tour_reminder_occurrences], now=local(tuesday, 6))
+        assert "your tour of Past Lives Makerspace is today!" in _reminders()[0].body
 
 
 def describe_tour_day_label():

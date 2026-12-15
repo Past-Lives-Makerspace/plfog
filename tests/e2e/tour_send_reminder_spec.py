@@ -18,12 +18,13 @@ from django.urls import reverse
 from django.utils import timezone
 
 from membership.models import AdminCapability, Member
-from tests.e2e.guidance import _DARK_JS, FRAMES
+from tests.e2e.guidance import _DARK_JS, FRAMES, shoot
 from tests.membership.factories import MembershipPlanFactory
 from tests.tours.factories import TourBookingFactory
 
 GINA_EMAIL = "tour-guide-reminder-gina@example.com"
 CAPTURE_DIR = os.environ.get("CAPTURE_1722_DIR")
+GUIDANCE_DIR = os.environ.get("GUIDANCE_1722_DIR")
 
 
 def _frame(page) -> None:
@@ -38,6 +39,12 @@ def _capture(page, name: str) -> None:
         Path(CAPTURE_DIR).mkdir(parents=True, exist_ok=True)
         page.wait_for_timeout(350)
         page.screenshot(path=str(Path(CAPTURE_DIR) / f"1722-{name}-desktop-dark.png"))
+
+
+def _guidance_shot(page, step: int, target: str | None = None) -> None:
+    """Step ``step`` of the fragment's shots, ``target`` ringed in gold, when GUIDANCE_1722_DIR is set."""
+    if GUIDANCE_DIR:
+        shoot(page, Path(GUIDANCE_DIR) / f"step-{step}.png", target=target)
 
 
 def _settled(page, selector: str) -> None:
@@ -84,6 +91,7 @@ def describe_send_reminder():
         send = page.locator(f'[data-tour-reminder="{sam.pk}"]')
         send.wait_for()
         _capture(page, "menu")
+        _guidance_shot(page, 1, "tours.send-reminder")
         send.click()
         page.locator(".plt-toast", has_text="Reminder sent to Sam Rivera.").first.wait_for()
         _settled(page, row)
@@ -96,6 +104,7 @@ def describe_send_reminder():
         confirm.wait_for()
         assert page.get_by_text("Send the Reminder Again?").is_visible()
         _capture(page, "again-confirm")
+        _guidance_shot(page, 2)
         with page.expect_response(lambda response: response.url.endswith(f"/bookings/{sam.pk}/reminder/")):
             confirm.click()
         _settled(page, f"{row} [data-tour-booking-status]")

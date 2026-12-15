@@ -1537,8 +1537,8 @@ _GUIDANCE_LIST = (
         target="tours.send-reminder",
         steps=(
             "Press Tours in the sidebar. On Upcoming, press the ... on your tour, then Send Reminder.",
-            "The visitor gets the tour reminder email now, with the time, the address and the calendar invite.",
-            "Visitors who book a day or more ahead still get it on their own the day before. A tour you reminded is not reminded again.",
+            "The visitor gets the tour reminder email now, with the time, the address and the calendar invite. Use it for a tour booked after that morning's reminders went.",
+            "Visitors also get it on their own on the morning of their tour, unless they booked after that morning's reminders went. A tour you reminded is not reminded again.",
             "Send Reminder Again asks first, so a visitor never gets it twice by accident.",
         ),
     ),
