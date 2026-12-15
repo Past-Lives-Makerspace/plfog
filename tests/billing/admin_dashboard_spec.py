@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 from decimal import Decimal
+from html.parser import HTMLParser
 from unittest.mock import patch
 
 import pytest
 from django.contrib.auth.models import User
+from django.contrib.messages import get_messages
 from django.test import Client
 
 from billing.models import BillingSettings, TabCharge
@@ -382,7 +384,92 @@ def describe_billing_admin_tab_detail_api():
         assert data["payment_method"] == ""
 
 
+class _SettingsPost(HTMLParser):
+    """What an untouched Settings tab form posts: each named control's starting value, read from the page.
+
+    An unchecked box posts nothing; a select posts its selected option, else its first.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.inside = False
+        self.posted: dict[str, str] = {}
+        self.select: str | None = None
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attr = dict(attrs)
+        if tag == "form":
+            self.inside = attr.get("action") == "/billing/admin/save-settings/"
+            return
+        if not self.inside:
+            return
+        if tag == "option" and self.select is not None:
+            if self.select not in self.posted or "selected" in attr:
+                self.posted[self.select] = attr.get("value") or ""
+            return
+        name = attr.get("name")
+        if name is None:
+            return
+        if tag == "select":
+            self.select = name
+        elif attr.get("type") == "checkbox":
+            if "checked" in attr:
+                self.posted[name] = attr.get("value") or "on"
+        else:
+            self.posted[name] = attr.get("value") or ""
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "form":
+            self.inside = False
+        elif tag == "select":
+            self.select = None
+
+
+def _settings_tab_post(client: Client) -> dict[str, str]:
+    parser = _SettingsPost()
+    parser.feed(client.get("/billing/admin/dashboard/?tab=settings").content.decode())
+    assert "charge_frequency" in parser.posted
+    return parser.posted
+
+
 def describe_billing_admin_save_settings():
+    def it_saves_exactly_what_the_settings_tab_submits(client: Client):
+        """Regression: the form required a field the tab never drew, so every Save Settings was refused."""
+        _create_superuser(client)
+        BillingSettingsFactory(default_admin_percent=Decimal("15.00"), max_retry_attempts=3)
+        posted = _settings_tab_post(client)
+        posted["max_retry_attempts"] = "6"
+
+        response = client.post("/billing/admin/save-settings/", posted)
+
+        assert response.status_code == 302
+        assert [str(message) for message in get_messages(response.wsgi_request)] == ["Billing settings saved."]
+        settings = BillingSettings.load()
+        assert settings.max_retry_attempts == 6
+        assert settings.default_admin_percent == Decimal("15.00")
+
+    def it_lets_the_tab_change_the_past_lives_share_of_custom_guild_items(client: Client):
+        _create_superuser(client)
+        BillingSettingsFactory()
+        posted = _settings_tab_post(client)
+        posted["default_admin_percent"] = "25.00"
+
+        client.post("/billing/admin/save-settings/", posted)
+
+        assert BillingSettings.load().default_admin_percent == Decimal("25.00")
+
+    def it_names_the_field_that_refused_the_save(client: Client):
+        _create_superuser(client)
+        BillingSettingsFactory()
+        posted = _settings_tab_post(client)
+        posted["default_tab_limit"] = "-50.00"
+
+        response = client.post("/billing/admin/save-settings/", posted)
+
+        assert [str(message) for message in get_messages(response.wsgi_request)] == [
+            "Billing settings not saved. Default tab limit: Tab limit must be zero or positive."
+        ]
+
     def it_requires_staff(client: Client):
         response = client.post("/billing/admin/save-settings/", {})
         assert response.status_code == 302

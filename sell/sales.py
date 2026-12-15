@@ -23,7 +23,9 @@ from typing import TYPE_CHECKING, Any
 from django.db import transaction
 from django.urls import reverse
 
+from core.tasks import enqueue_on_commit
 from core.urls_util import book_absolute_url
+from sell.notices import notify_code_short
 
 if TYPE_CHECKING:
     from billing.credit_spend import CreditSpend
@@ -315,7 +317,7 @@ def settle(
                 code_left,
                 code_cents,
             )
-        Sale.record(
+        sale = Sale.record(
             piece,
             payment_intent=payment_intent,
             session_id=session_id,
@@ -325,6 +327,9 @@ def settle(
             code_cents=taken,
             certificate_id=certificate_id if taken else None,
         )
+        if taken < code_cents:
+            # The card is charged, so the sale stands and Past Lives absorbs the shortfall; admins hear it (Felix).
+            enqueue_on_commit(notify_code_short, sale.pk, certificate_id, code_cents)
     return Outcome.BOUGHT
 
 

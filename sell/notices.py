@@ -23,6 +23,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 if TYPE_CHECKING:
+    from billing.models import GiftCertificate
     from sell.models import Sale, SaleArtist
 
 
@@ -183,3 +184,44 @@ def notify_sold(sale_id: int) -> None:
             recipient_user_ids=set(),
             log_activity=False,
         )
+
+
+def code_short_text(sale: Sale, *, certificate: GiftCertificate, planned_cents: int) -> tuple[str, str]:
+    """The Billing Administrators' alert for a sale whose gift code came up short, as ``(subject, body)``."""
+    short = planned_cents - sale.credit_cents
+    body = (
+        f"A piece sold, but its gift code held less than it was to pay, so Past Lives covered the difference.\n\n"
+        f"Piece: {sale.piece.title} by {sale.piece.public_artist_names}, collected ${sale.price:,.2f}.\n"
+        f"Gift code {certificate.code} ({certificate.amount_display} certificate for {certificate.recipient_name}) "
+        f"was to pay {_dollars(planned_cents)} and paid {_dollars(sale.credit_cents)}.\n"
+        f"Short: {_dollars(short)}. The sale is recorded at what was collected, and its shares split that.\n\n"
+        f"The card was already charged when the code was found short, so the sale stands. "
+        f"Check whether the code was spent twice or its payment was refunded or disputed.\n\n"
+        f"Stripe payment: https://dashboard.stripe.com/payments/{sale.stripe_payment_intent_id}"
+    )
+    return f"Gift code short {_dollars(short)} on {sale.piece.title}", body
+
+
+@task
+def notify_code_short(sale_id: int, certificate_id: int, planned_cents: int) -> None:
+    """``sell.gift_code_short`` to the Billing Administrators: a charged sale's gift code paid less than planned.
+
+    :func:`sell.sales.settle` enqueues it once the sale commits. Forced email, safe to run twice: the
+    period is the sale's own.
+    """
+    from billing.models import GiftCertificate
+    from billing.webhook_handlers import _flat_html
+    from core.events.registry import SELL_GIFT_CODE_SHORT
+    from core.events.senders import emit_flat_email
+    from sell.models import Sale
+
+    sale = Sale.objects.select_related("piece").get(pk=sale_id)
+    certificate = GiftCertificate.objects.get(pk=certificate_id)
+    subject, body = code_short_text(sale, certificate=certificate, planned_cents=planned_cents)
+    emit_flat_email(
+        SELL_GIFT_CODE_SHORT,
+        subject=subject,
+        text_body=body,
+        html_body=_flat_html(body),
+        period=f"sale:{sale.pk}:short",
+    )
