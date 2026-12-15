@@ -12,7 +12,7 @@ email on Email Members.
   <div class="pl-guild-members__header">
     <p class="pl-guild-members__count" data-testid="guild-members-count">{{ roster.rows|length }} member{{ roster.rows|length|pluralize }} follow{{ roster.rows|length|pluralize:"s," }} this guild</p>
     {% if roster.rows %}
-    <div class="pl-equip-chips pl-guild-members__chips" role="group" aria-label="Show">
+    <div class="pl-equip-chips pl-guild-members__chips" role="group" aria-label="Show" data-guidance-target="guild.members-filter">
       <button type="button" class="pl-equip-chip" :class="show === 'all' && 'pl-equip-chip--active'" :aria-pressed="show === 'all'" @click="show = 'all'" data-members-filter="all">All <span class="pl-guild-members__chip-count">{{ roster.rows|length }}</span></button>
       <button type="button" class="pl-equip-chip" :class="show === 'oriented' && 'pl-equip-chip--active'" :aria-pressed="show === 'oriented'" @click="show = 'oriented'" data-members-filter="oriented">Oriented <span class="pl-guild-members__chip-count">{{ roster.oriented_count }}</span></button>
       <button type="button" class="pl-equip-chip" :class="show === 'not' && 'pl-equip-chip--active'" :aria-pressed="show === 'not'" @click="show = 'not'" data-members-filter="not">Not Oriented <span class="pl-guild-members__chip-count">{{ roster.not_oriented_count }}</span></button>

@@ -8,5 +8,12 @@ changes = [
 ]
 audience = ["guild-staff"]
 feature = "guild.members"
-guidance = "link"
+guidance = "shots"
+target = "guild.members-tab"
 requests = [75]
+
+[[shots]]
+caption = "On your guild's page, press the Members tab."
+
+[[shots]]
+caption = "Press Oriented or Not Oriented to see only those members."

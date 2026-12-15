@@ -57,7 +57,10 @@ def describe_who_sees_the_tab():
         lead = _login(client, "gm_lead")
         guild = GuildFactory(guild_lead=lead)
         content = _page(client, guild)
-        assert '@click="section = \'members\'" data-guild-tab="members">Members</button>' in content
+        assert (
+            '@click="section = \'members\'" data-guild-tab="members" data-guidance-target="guild.members-tab">Members</button>'
+            in content
+        )
         assert "if (t === 'members') section = 'members';" in content
         assert "css/guild-members.css" in content
 
@@ -126,6 +129,7 @@ def describe_the_list():
         assert 'data-members-filter="oriented">Oriented <span class="pl-guild-members__chip-count">1</span>' in pane
         assert 'data-members-filter="not">Not Oriented <span class="pl-guild-members__chip-count">1</span>' in pane
         assert 'data-oriented="yes"' in pane and 'data-oriented="no"' in pane
+        assert 'data-guidance-target="guild.members-filter"' in pane
         assert 'data-testid="guild-members-filter-empty"' not in pane
 
     def it_says_when_a_filter_would_show_nobody(client: Client):
