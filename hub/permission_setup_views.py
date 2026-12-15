@@ -1,4 +1,4 @@
-"""The Get Set Up card's buttons (#1167): Got It, Skip This Step, Hide and Show the Get Set Up Card.
+"""The Get Set Up card's buttons (#1167): Got It, Skip This Step and Hide.
 
 Also what a page needs to host the cards (:func:`page_setups`) and the shared Guide page
 (:func:`permission_guide`) for a permission whose page has no Guide tab of its own.
@@ -22,7 +22,7 @@ from django.views.decorators.http import require_POST
 
 from hub.view_as import ROLE_ADMIN
 from membership.models import WikiPage
-from membership.permission_setup import SetupState, spec_for
+from membership.permission_setup import HIDDEN_MESSAGE, SetupState, spec_for
 from membership.permissions import can_edit_wiki_page
 
 if TYPE_CHECKING:
@@ -66,7 +66,7 @@ def page_setups(request: HttpRequest, *permissions: str) -> dict[str, Any]:
 
 @login_required
 def permission_guide(request: HttpRequest, permission: str) -> HttpResponse:
-    """The Guide page (#1167): the wiki page an admin linked to ``permission``, and a hidden card's way back.
+    """The Guide page (#1167): the wiki page an admin linked to ``permission``.
 
     For the holder and for admins (404 for anyone else). A permission whose page has a Guide tab of
     its own (Tour Guide) goes there.
@@ -131,17 +131,8 @@ def permission_setup_skip(request: HttpRequest, permission: str) -> HttpResponse
 @login_required
 @require_POST
 def permission_setup_hide(request: HttpRequest, permission: str) -> HttpResponse:
-    """Hide the card for now; the Guide tab brings it back."""
+    """Hide the card for good; only Reset Tutorials in User Settings brings it back."""
     state = _state(request, permission)
     state.row.hide()
-    messages.info(request, state.spec.hidden_message)
-    return _back(request, state)
-
-
-@login_required
-@require_POST
-def permission_setup_show(request: HttpRequest, permission: str) -> HttpResponse:
-    """Show the Get Set Up Card again, from the Guide tab."""
-    state = _state(request, permission)
-    state.row.show()
+    messages.info(request, HIDDEN_MESSAGE)
     return _back(request, state)

@@ -693,6 +693,47 @@ def late_fee_orphan_payment_alert_context(data: SampleData) -> dict[str, Any]:
     }
 
 
+def _sample_certificate() -> Any:
+    """An unsaved issued certificate for the gift certificate alerts' cards."""
+    from billing.models import GiftCertificate
+
+    return GiftCertificate(
+        pk=12,
+        amount_cents=5000,
+        recipient_name="Sam Okafor",
+        recipient_email="sam@example.com",
+        from_name="Tamsin",
+        buyer_name="Tamsin Lee",
+        buyer_email="tamsin@example.com",
+        code="PL-7KQ4-M2XD",
+        stripe_payment_id="pi_sample_gift",
+    )
+
+
+def gift_certificate_reversed_alert_context(data: SampleData) -> dict[str, Any]:
+    """Renders ``billing.gift_certificates.reversed_alert_text`` itself, for a disputed, partly spent certificate."""
+    from billing.gift_certificates import reversed_alert_text
+    from billing.models import CertificateFreeze
+
+    result = CertificateFreeze(frozen_cents=2000, frozen_before_cents=0, spent_cents=3000)
+    subject, body = reversed_alert_text(_sample_certificate(), reason="dispute", cents=None, result=result)
+    return {"subject": subject, "text_body": body}
+
+
+def gift_code_short_alert_context(data: SampleData) -> dict[str, Any]:
+    """Renders ``sell.notices.code_short_text`` itself, for a sale whose code paid $15 of $20."""
+    from decimal import Decimal
+
+    from sell.models import Sale
+    from sell.notices import code_short_text
+    from tests.sell.factories import PieceFactory
+
+    piece = PieceFactory(created_by=data.member, title="Blue Moth Vase", price=Decimal("28.00"))
+    sale = Sale(piece=piece, price=Decimal("23.00"), credit_cents=1500, stripe_payment_intent_id="pi_sample_piece")
+    subject, body = code_short_text(sale, certificate=_sample_certificate(), planned_cents=2000)
+    return {"subject": subject, "text_body": body}
+
+
 def reminder_context(data: SampleData) -> dict[str, Any]:
     """Mirrors ``classes.emails.build_class_reminder_occurrence``."""
     session = _upcoming_sessions(data)[0]

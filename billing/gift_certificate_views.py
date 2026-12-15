@@ -29,6 +29,13 @@ logger = logging.getLogger(__name__)
 
 #: What the buyer reads when Stripe could not open the payment page.
 CHECKOUT_FAILED = "We couldn't open the payment page just now. Try again in a minute."
+#: The public page's Pay limit, keyed by ``core.abuse_limits.client_rate_key``: each Pay makes a pending
+#: certificate and a Stripe Checkout with no account behind it, so this is a cost ceiling per address,
+#: sized like the guest RSVP's for a shop's shared wifi.
+PUBLIC_BUY_SCOPE = "gift_certificate_buy"
+PUBLIC_BUY_HOURLY_LIMIT = 10
+PUBLIC_BUY_DAILY_LIMIT = 30
+RATE_LIMITED = "Too many gift certificate checkouts from this connection. Try again in an hour."
 
 
 def _signed_in_member(request: HttpRequest) -> Member | None:
@@ -47,28 +54,9 @@ def _buy(request: HttpRequest, *, source: Source, member: Member | None) -> Http
     if request.method == "POST":
         form = GiftCertificateForm(request.POST, public=public)
         if form.is_valid():
-            data = form.cleaned_data
-            if public or member is None:
-                buyer_name, buyer_email = data["buyer_name"], data["buyer_email"]
-            else:
-                buyer_name, buyer_email = member.display_name, member.primary_email
-            try:
-                checkout_url = gift_certificates.start_checkout(
-                    amount_cents=data["amount_cents"],
-                    recipient_name=data["recipient_name"],
-                    recipient_email=data["recipient_email"],
-                    message=data["message"],
-                    from_name=data["from_name"],
-                    buyer_name=buyer_name,
-                    buyer_email=buyer_email,
-                    buyer=member,
-                    source=source,
-                )
-            except Exception:
-                logger.exception("Gift certificate Checkout failed to open.")
-                messages.error(request, CHECKOUT_FAILED)
-            else:
-                return redirect(checkout_url)
+            opened = _open_checkout(request, form, source=source, member=member)
+            if opened is not None:
+                return opened
     else:
         initial: dict[str, str] = {}
         if member is not None:
@@ -89,6 +77,59 @@ def _buy(request: HttpRequest, *, source: Source, member: Member | None) -> Http
     from hub.views import _get_hub_context
 
     return render(request, "billing/gift_certificate.html", {**_get_hub_context(request), **context})
+
+
+def _open_checkout(
+    request: HttpRequest, form: GiftCertificateForm, *, source: Source, member: Member | None
+) -> HttpResponse | None:
+    """Open Checkout for a valid form; None, with a toast saying why, when it cannot.
+
+    The public page spends one of its address's attempts first, since each Pay makes a row.
+    """
+    public = source == "public"
+    if public and not _within_public_limit(request):
+        messages.error(request, RATE_LIMITED)
+        return None
+    data = form.cleaned_data
+    if public or member is None:
+        buyer_name, buyer_email = data["buyer_name"], data["buyer_email"]
+    else:
+        buyer_name, buyer_email = member.display_name, member.primary_email
+    try:
+        checkout_url = gift_certificates.start_checkout(
+            amount_cents=data["amount_cents"],
+            recipient_name=data["recipient_name"],
+            recipient_email=data["recipient_email"],
+            message=data["message"],
+            from_name=data["from_name"],
+            buyer_name=buyer_name,
+            buyer_email=buyer_email,
+            buyer=member,
+            source=source,
+        )
+    except Exception:
+        logger.exception("Gift certificate Checkout failed to open.")
+        messages.error(request, CHECKOUT_FAILED)
+        return None
+    return redirect(checkout_url)
+
+
+def _within_public_limit(request: HttpRequest) -> bool:
+    """Spend one of this address's public Pay attempts; False once it is over the hour's or the day's cap.
+
+    Only a valid form spends one, since only it makes a row and a Checkout.
+    """
+    from core.abuse_limits import client_rate_key, record_keyed_attempt
+
+    allowed, reason = record_keyed_attempt(
+        PUBLIC_BUY_SCOPE,
+        client_rate_key(request),
+        hourly_limit=PUBLIC_BUY_HOURLY_LIMIT,
+        daily_limit=PUBLIC_BUY_DAILY_LIMIT,
+    )
+    if not allowed:
+        logger.warning("Public gift certificate buy rate limited (%s)", reason)
+    return allowed
 
 
 @login_required

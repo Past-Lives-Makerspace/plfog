@@ -1711,6 +1711,7 @@ _GUIDANCE_LIST = (
             "Most steps tick themselves as you do the work, such as reviewing your first proposal. A reading step ends with Got It.",
             "Finish every step to earn that permission's badge on your Member Directory card.",
             "Open the Guide from the card for the full guide, kept up to date by admins on the wiki.",
+            "Hide the card and it stays hidden. Reset Tutorials on the Account tab of Settings brings it back.",
         ),
     ),
     Guidance(
@@ -1889,6 +1890,20 @@ _GUIDANCE_LIST = (
         steps=(
             "Open Settings from your profile menu and press Account.",
             "Signed In Devices lists each phone that can sign you in with your face or a fingerprint. Press Revoke to stop one.",
+        ),
+    ),
+    Guidance(
+        key="account.tutorials",
+        audiences=("members",),
+        title="Reset Tutorials",
+        keywords=("tutorial", "get set up", "get started", "hidden", "bring back", "show again"),
+        summary="Bring back every Get Set Up card and Get Started checklist you hid.",
+        url_name="hub_user_settings",
+        query={"tab": "account"},
+        target="account.tutorials",
+        steps=(
+            "Open Settings from your profile menu and press Account.",
+            "Under Tutorials, press Reset Tutorials. Every Get Set Up card and Get Started you hid shows again.",
         ),
     ),
     Guidance(

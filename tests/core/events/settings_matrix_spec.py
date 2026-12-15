@@ -744,6 +744,9 @@ def describe_padlocked_rows():
         "classes.billing_review_alert",
         "billing.late_fee_orphan_payment",
         "membership.orientation_orphan_payment",
+        # Money that went back or came up short is never silent: a gift certificate's payment, a piece's code.
+        "billing.gift_certificate_reversed",
+        "sell.gift_code_short",
         # The request reaches only the Orientors who must act on it (#1127).
         "orientation_requested",
     }

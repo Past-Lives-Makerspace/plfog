@@ -1474,6 +1474,35 @@ STRUCTURAL_EMAILS: list[GalleryEmail] = [
         context_builder="late_fee_orphan_payment_alert_context",
     ),
     GalleryEmail(
+        key="gift_certificate_reversed_alert",
+        name="Gift certificate payment reversed alert (admin)",
+        section="Billing",
+        renderer=Renderer.INLINE_STRING,
+        trigger_note=(
+            "Sent when a gift certificate's payment is disputed or refunded in Stripe. The app freezes what "
+            "the code and its redeemer's credit from it still hold; the email says what was frozen and what "
+            "was already spent. Goes to the Billing Administrators."
+        ),
+        edit_pointer="Text authored in code (billing/gift_certificates.py::reversed_alert_text)",
+        audience="Holders of the Billing Administrator capability (always emailed).",
+        event_keys=frozenset({"billing.gift_certificate_reversed"}),
+        context_builder="gift_certificate_reversed_alert_context",
+    ),
+    GalleryEmail(
+        key="gift_code_short_alert",
+        name="Gift code short on a piece sale alert (admin)",
+        section="Billing",
+        renderer=Renderer.INLINE_STRING,
+        trigger_note=(
+            "Sent when a piece sale's card was already charged but its gift code held less than it was to pay. "
+            "The sale stands and Past Lives absorbs the difference. Goes to the Billing Administrators."
+        ),
+        edit_pointer="Text authored in code (sell/notices.py::code_short_text)",
+        audience="Holders of the Billing Administrator capability (always emailed).",
+        event_keys=frozenset({"sell.gift_code_short"}),
+        context_builder="gift_code_short_alert_context",
+    ),
+    GalleryEmail(
         key="find_account",
         name="Find my account (login link)",
         section="System/Auth",

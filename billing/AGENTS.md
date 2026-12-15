@@ -17,9 +17,9 @@ Stripe money: tabs, refunds, late fees, orientation bills, payouts (Connect Expr
 | `PayoutAccount` | A payee's Stripe Express account per Stripe mode. ID and status only: no bank, SSN or tax field exists anywhere |
 | `Payout`, `ShareReversal`, `PayoutTransfer` | A payee's share of one source; its reversals; its credit parts and a second card charge's part (`payment_intent_id`, no certificate) |
 | `StripeFeeRecord`, `StripeFeeRefund` | Stripe's fee and payout per charge and per refund |
-| `Credit` | Append only ledger of dollar and hours credit |
+| `Credit` | Append only ledger of dollar and hours credit; FROZEN lines take a reversed certificate's money out of reach |
 | `TourCredit` | $50 owed to a new member's tour guide or referrer (#1311): one per `new_member` and `kind` (`tourcredit_one_per_kind`). Not `Credit`: never a balance |
-| `GiftCertificate` | A bought certificate; code issued on payment |
+| `GiftCertificate` | A bought certificate; code issued on payment; `frozen_at` once its payment was disputed or fully refunded |
 | `StripeAccount` | A guild's own Stripe account for its cubby rentals |
 
 ## Modules
@@ -80,7 +80,8 @@ Guild shares of tab revenue are paid by hand from Reports; only instructor, orie
 - Spending draws oldest certificate first, credit with no certificate last (`CreditQuerySet.member_sources`); a RESTORED line keeps its certificate. Class checkout: `classes/AGENTS.md`, Paying with credit.
 - Refunds: `issue_refund` gives the credit part back (`give_back`, under the source row lock) and sends only `card_cents` to Stripe. `Registration.amount_refunded_cents` counts every row's credit part; Retry sends the card part only.
 - `gift_certificates.mark_issued` (under the row lock) makes the unique code and its BOUGHT line once, then enqueues `send_gift_certificate_emails`. `redeem` moves the balance to a member once; failed codes are rate limited.
-- Buy pages: `hub_gift_certificate` (members) and `gift_certificates` (public), Checkout `kind=gift_certificate`. `gift_certificates_enabled` off 404s both; a paid Checkout is issued regardless.
+- Buy pages: `hub_gift_certificate` (members) and `gift_certificates` (public), Checkout `kind=gift_certificate`. `gift_certificates_enabled` off 404s both; a paid Checkout is issued regardless. The public page's Pay is rate limited per address (`gift_certificate_buy`, 10 an hour, 30 a day).
+- A certificate's payment going back (`charge.dispute.created`, or `charge.refunded` through `_dispatch_charge_refunded`) runs `gift_certificates.reverse_payment`: `GiftCertificate.freeze` writes negative FROZEN lines on the code, then each redeemer, for what they still hold (a partial refund only up to the refunded total), and a dispute or full refund stamps `frozen_at`. `CreditQuerySet.spendable()` drops every line naming a frozen certificate from `dollar_balance`, `member_sources` and `code_balance`, so credit a later refund gives back stays unspendable. A partial refund records its total on `reversed_cents`, and `CreditQuerySet.refund_hidden` keeps whatever it could not freeze off those reads when spent credit comes back. The Billing Administrators get the forced `billing.gift_certificate_reversed` email (what was frozen, what was spent). On the Gift Credit card FROZEN counts against sold.
 - Gift credit is never in a revenue, guild or Past Lives column: the Gift Credit card on Reconciliation (admins) rolls the owed total forward.
 - My Tab (`hub.views.tab_detail`) shows credit to every member, whatever the my_tab switch says.
 

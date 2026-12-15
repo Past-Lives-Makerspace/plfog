@@ -324,6 +324,20 @@ class BillingSettingsForm(forms.ModelForm):
             "charge_frequency": forms.Select(),
             "charge_time": forms.TimeInput(attrs={"type": "time"}),
         }
+        labels = {"default_admin_percent": "Past Lives % on custom guild items"}
+        help_texts = {
+            "default_admin_percent": (
+                "When a member adds a custom item to their tab from a guild page, Past Lives keeps this share "
+                "and the guild gets the rest."
+            ),
+        }
+
+    def error_summary(self) -> str:
+        """Each failing field's label and errors, for the one message the Settings tab shows after a refused save."""
+        return "; ".join(
+            f"{self[name].label if name in self.fields else 'Settings'}: {' '.join(map(str, errors))}"
+            for name, errors in self.errors.items()
+        )
 
     def clean_default_tab_limit(self) -> Decimal:
         value: Decimal = self.cleaned_data["default_tab_limit"]

@@ -556,6 +556,8 @@ CLASSES_ORDER_RECEIPT = "classes.order_receipt"  # the buyer's one receipt for s
 CLASSES_GIFTED_SEAT = "classes.gifted_seat"  # a free seat an instructor or admin gave you, to finish (#1703)
 BILLING_LATE_FEE_ORPHAN_PAYMENT = "billing.late_fee_orphan_payment"  # a paid fee Checkout with no fee to mark
 MEMBERSHIP_ORIENTATION_ORPHAN_PAYMENT = "membership.orientation_orphan_payment"  # a paid Checkout, no booking
+BILLING_GIFT_CERTIFICATE_REVERSED = "billing.gift_certificate_reversed"  # a certificate's payment went back: frozen
+SELL_GIFT_CODE_SHORT = "sell.gift_code_short"  # a piece's card was charged but its gift code held less
 AUTOMATION_FAILED = "automation.failed"  # a scheduled job failed (Webmasters, once a day per job)
 FEEDBACK_REQUEST_LIVE = "feedback.request_live"  # a release listing your request shipped (#693 part 2)
 FEEDBACK_REQUEST_UPDATED = "feedback.request_updated"  # your feature request or bug report moved, or got a note (#693)
@@ -1519,6 +1521,28 @@ _NEW_EVENTS: list[EventType] = [
         key=MEMBERSHIP_ORIENTATION_ORPHAN_PAYMENT,
         label="Orphaned orientation payment",
         description="An orientation was paid online with no booking left to credit. Refund it in Stripe.",
+        category="Billing",
+        recipient=Recipients.BILLING_APPROVERS,
+        channels=(_EMAIL_FORCED,),
+        activity_kind=None,
+    ),
+    # A gift certificate's payment was disputed or refunded in Stripe: the app froze what it still held,
+    # and the Billing Administrators hear what was frozen and what was already spent. Forced, email only.
+    EventType(
+        key=BILLING_GIFT_CERTIFICATE_REVERSED,
+        label="Gift certificate payment reversed",
+        description="A gift certificate's payment was disputed or refunded, so what it still held was frozen.",
+        category="Billing",
+        recipient=Recipients.BILLING_APPROVERS,
+        channels=(_EMAIL_FORCED,),
+        activity_kind=None,
+    ),
+    # A piece sale charged its card hold, but the gift code meant to pay the rest held less by then:
+    # Past Lives absorbs the difference and the Billing Administrators hear it. Forced, email only.
+    EventType(
+        key=SELL_GIFT_CODE_SHORT,
+        label="Gift code short on a piece sale",
+        description="A piece sold but its gift code held less than it was to pay. Past Lives covered the rest.",
         category="Billing",
         recipient=Recipients.BILLING_APPROVERS,
         channels=(_EMAIL_FORCED,),

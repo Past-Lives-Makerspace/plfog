@@ -60,6 +60,7 @@ _BRAND_NEW_KEYS = {
     "billing.late_fee_waived",
     "billing.gift_certificate",
     "billing.gift_certificate_receipt",
+    "billing.gift_certificate_reversed",
     "classes.order_receipt",
     "classes.gifted_seat",
     "billing.orientation_bill",
@@ -81,6 +82,7 @@ _BRAND_NEW_KEYS = {
     "classes.eventbrite_finish_registration",
     "billing.late_fee_orphan_payment",
     "membership.orientation_orphan_payment",
+    "sell.gift_code_short",
     "automation.failed",
     "feedback.request_updated",
     "feedback.request_live",
@@ -232,6 +234,10 @@ def describe_event_registry():
                 *_STAFF_EMAIL_EVENTS,
                 # A waiting orientation request is a line in the lead's morning digest; the digest is the nudge (#1299).
                 "orientation.waiting_to_lead",
+                # Forced billing alerts, email only like the #524 staff emails: a gift certificate's payment
+                # went back, and a piece sale's gift code came up short.
+                "billing.gift_certificate_reversed",
+                "sell.gift_code_short",
             }
             for event in registry.EVENTS:
                 if event.key in no_bell:

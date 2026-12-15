@@ -73,6 +73,20 @@ _CHECKOUT_ASYNC_FAILED_HANDLERS = [
 ]
 
 
+# ``charge.refunded``: the classes app reconciles a refundable source's refunds; a gift certificate's
+# payment refunded in the Stripe dashboard freezes what the certificate still holds. Each self-filters.
+_CHARGE_REFUNDED_HANDLERS = [
+    classes_webhook_handlers.handle_charge_refunded,
+    webhook_handlers.handle_gift_certificate_charge_refunded,
+]
+
+
+def _dispatch_charge_refunded(event: dict[str, Any]) -> None:
+    """Deliver ``charge.refunded`` to each registered handler."""
+    for handler in _CHARGE_REFUNDED_HANDLERS:
+        handler(event)
+
+
 def _dispatch_checkout_completed(event: dict[str, Any]) -> None:
     """Deliver ``checkout.session.completed`` to each registered kind-filtered handler.
 
@@ -110,7 +124,7 @@ _WEBHOOK_HANDLERS = {
     "checkout.session.async_payment_succeeded": _dispatch_checkout_completed,
     "checkout.session.async_payment_failed": _dispatch_checkout_async_failed,
     "checkout.session.expired": _dispatch_checkout_expired,
-    "charge.refunded": classes_webhook_handlers.handle_charge_refunded,
+    "charge.refunded": _dispatch_charge_refunded,
     "refund.updated": classes_webhook_handlers.handle_refund_updated,
     "account.updated": webhook_handlers.handle_account_updated,
     # Cubby rentals (#978): the subscription lifecycle. Each handler ignores what is not a cubby's.
@@ -1156,7 +1170,7 @@ def billing_admin_save_settings(request: HttpRequest) -> HttpResponse:
         form.save()
         django_messages.success(request, "Billing settings saved.")
     else:
-        django_messages.error(request, "Invalid settings — please check the form.")
+        django_messages.error(request, f"Billing settings not saved. {form.error_summary()}")
     return redirect("/billing/admin/dashboard/?tab=settings")
 
 

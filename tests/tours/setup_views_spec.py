@@ -21,6 +21,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from membership.models import AdminCapability, LeadershipBadge, Member, PermissionSetup, WikiPage
+from membership.permission_setup import HIDDEN_MESSAGE
 from tests.membership.factories import MemberFactory
 from tests.tours.conftest import make_guide, signed_in
 from tests.tours.factories import TourBookingFactory, TourHoursFactory
@@ -220,15 +221,15 @@ def describe_the_buttons():
         response = signed_in(guide).post(_url("hide"), {"next": "https://evil.example.com/"})
         assert response["Location"] == UPCOMING
 
-    def it_hides_and_brings_the_card_back(guide: Member):
+    def it_hides_the_card_everywhere_until_reset_tutorials(guide: Member):
         client = signed_in(guide)
         response = client.post(_url("hide"), {"next": UPCOMING})
-        assert "Get Set Up is hidden. Bring it back from the Guide tab." in _flashes(response)
-        guide_tab = client.get(GUIDE).content.decode()
-        assert "data-setup-restore" in guide_tab
-        assert "Show the Get Set Up Card" in guide_tab
-        client.post(_url("show"), {"next": UPCOMING})
+        assert HIDDEN_MESSAGE in _flashes(response)
+        for page in (UPCOMING, GUIDE):
+            assert "data-permission-setup=" not in client.get(page).content.decode()
+        client.post(reverse("hub_reset_tutorials"))
         assert PermissionSetup.objects.get(member=guide).hidden_at is None
+        assert "data-permission-setup=" in client.get(UPCOMING).content.decode()
 
     def it_toasts_the_badge_when_got_it_finishes_setup(guide: Member):
         TourHoursFactory(guide=guide)
@@ -237,7 +238,7 @@ def describe_the_buttons():
         assert tour_setup.TOUR_GUIDE_SETUP.celebration in _flashes(response)
         assert guide.leadership_badges.filter(permission=TOUR_GUIDE).exists()
 
-    @pytest.mark.parametrize("action", ["got_it", "skip", "hide", "show"])
+    @pytest.mark.parametrize("action", ["got_it", "skip", "hide"])
     def it_is_a_404_to_a_member_without_the_grant(plain: Member, action: str):
         assert signed_in(plain).post(_url(action), {"step": tour_setup.LEARN}).status_code == 404
 

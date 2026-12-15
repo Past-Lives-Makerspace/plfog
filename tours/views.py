@@ -105,6 +105,8 @@ from tours.models import (
     guide_filter,
     tour_staff_filter,
 )
+from tours.leaderboard import PRESETS as LEADERBOARD_PRESETS
+from tours.leaderboard import CUSTOM, LeaderboardForm, leaderboard
 from tours.priority import tutorial_point
 from tours.notify import (
     FollowUpAlreadySentError,
@@ -338,7 +340,7 @@ def tour_priority_hours_save(request: HttpRequest) -> HttpResponse:
 
 @tour_guide_access_required
 def tour_guide(request: HttpRequest) -> HttpResponse:
-    """The Guide tab (#1167): the wiki page an admin linked to Tour Guide, and the way back to a hidden card."""
+    """The Guide tab (#1167): the wiki page an admin linked to Tour Guide."""
     page = WikiPage.guide_page_for(AdminCapability.Capability.TOUR_GUIDE)
     if page is not None:
         page = WikiPage.objects.select_related("updated_by").prefetch_related("facts").get(pk=page.pk)
@@ -782,6 +784,36 @@ def tour_upcoming(request: HttpRequest) -> HttpResponse:
 def tour_past(request: HttpRequest) -> HttpResponse:
     """The Past tab: tours that have started, newest first, each to mark attended or no show."""
     return _render_bookings(request, PAST)
+
+
+#: Who the Leaderboard refuses, by URL: it has no Give Tours landing like the other tabs (#1711).
+LEADERBOARD_REFUSAL = "The Leaderboard is for Tour Guides and admins."
+
+
+@login_required
+def tour_leaderboard(request: HttpRequest) -> HttpResponse:
+    """The Leaderboard tab (#1711): tours given, joins, referrals and $ earned per guide, for a date range.
+
+    Tour Guides and admins by the actual role; anyone else gets a 403, not the Give Tours landing.
+    """
+    if not has_tour_guide_access(request):
+        raise PermissionDenied(LEADERBOARD_REFUSAL)
+    form = LeaderboardForm(request.GET, today=timezone.localdate())
+    form.is_valid()
+    selection = form.selection()
+    return render(
+        request,
+        "tours/leaderboard.html",
+        {
+            "tab": "leaderboard",
+            "is_admin": _is_admin(request),
+            "form": form,
+            "selection": selection,
+            "board": leaderboard(selection.rng),
+            "presets": [(key, label, urlencode({"range": key})) for key, label in LEADERBOARD_PRESETS if key != CUSTOM],
+            **_setup(request),
+        },
+    )
 
 
 def _staff_booking(request: HttpRequest, pk: int) -> TourBooking:
