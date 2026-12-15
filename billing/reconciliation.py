@@ -383,11 +383,15 @@ class ReconciliationResult:
     def audit_lines(self) -> list[AuditLine]:
         """Every transaction behind this result's totals (#986): the lines in these dates, then the ones paid earlier
         that fell due in them. A snapshot reads the ones it froze."""
+        from billing.models import TransactionAdjustment
+
         if self.frozen_audit_lines is not None:
             return self.frozen_audit_lines
+        adjusted = any(line.omitted or line.overridden for line in [*self.lines, *self.due_earlier_lines])
+        adjustments = TransactionAdjustment.objects.as_map() if adjusted else {}
         return [
-            *(AuditLine.from_line(line, self.window) for line in self.lines),
-            *(AuditLine.from_line(line, self.window, earlier=True) for line in self.due_earlier_lines),
+            *(AuditLine.from_line(line, self.window, adjustments) for line in self.lines),
+            *(AuditLine.from_line(line, self.window, adjustments, earlier=True) for line in self.due_earlier_lines),
         ]
 
     def audit_report(self) -> AuditReport:
@@ -2285,6 +2289,7 @@ class AuditLine:
     note: str
     earlier: bool
     shares: list[AuditShare]
+    reason: str = ""  # why the treasurer omitted or re-split it (``TransactionAdjustment.reason``)
 
     @property
     def counts(self) -> bool:
@@ -2292,8 +2297,18 @@ class AuditLine:
         return not (self.omitted or self.pre_cms or self.earlier)
 
     @classmethod
-    def from_line(cls, line: TransactionLine, window: PanelWindow, *, earlier: bool = False) -> AuditLine:
-        """``line`` as the audit report prints it, each producer share with its payout state's column and badge."""
+    def from_line(
+        cls,
+        line: TransactionLine,
+        window: PanelWindow,
+        adjustments: dict[AdjustmentKey, TransactionAdjustment],
+        *,
+        earlier: bool = False,
+    ) -> AuditLine:
+        """``line`` as the audit report prints it, each producer share with its payout state's column and badge.
+
+        ``adjustments`` must hold the adjustment of an omitted or re-split line, whose reason it carries.
+        """
         shares: list[AuditShare] = []
         for key, cents in line.shares.items():
             payout = line.payouts[key] if key in line.payouts else None  # a guild or Past Lives share has no state
@@ -2331,6 +2346,7 @@ class AuditLine:
             note=line.note,
             earlier=earlier,
             shares=shares,
+            reason=(adjustments[(line.source_kind, line.source_pk)].reason if line.omitted or line.overridden else ""),
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -2354,6 +2370,7 @@ class AuditLine:
             "pre_cms": self.pre_cms,
             "note": self.note,
             "earlier": self.earlier,
+            "reason": self.reason,
             "shares": [
                 {
                     "kind": share.key[0],
@@ -2392,6 +2409,7 @@ class AuditLine:
             pre_cms=data["pre_cms"],
             note=data["note"],
             earlier=data["earlier"],
+            reason=data["reason"],
             shares=[
                 AuditShare(
                     key=(share["kind"], share["recipient_id"]),

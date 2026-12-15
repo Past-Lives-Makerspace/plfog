@@ -305,13 +305,25 @@ def describe_audit_report():
             class_at=datetime(2026, 10, 14, 18, tzinfo=UTC),
             amount=2000,
         )
-        audit = build_reconciliation(window=OCTOBER).audit_report()
-        flagged = {line.source_pk: (line.omitted, line.overridden, line.unassigned) for line in audit.flagged_lines}
-        assert flagged == {
-            october["owed"].pk: (True, False, False),
-            october["not_due"].pk: (False, True, False),
-            unassigned.pk: (False, False, True),
+        TransactionAdjustment.objects.create(
+            source_kind="class",
+            source_pk=october["earlier"].pk,
+            override_percents={"instructor": "60", "guild": "20", "pl": "20"},
+            reason="Paid in September, re-split",
+        )
+        result = build_reconciliation(window=OCTOBER)
+        audit = result.audit_report()
+        flagged = {
+            line.source_pk: (line.omitted, line.overridden, line.unassigned, line.reason, line.note)
+            for line in audit.flagged_lines
         }
+        assert flagged == {
+            october["owed"].pk: (True, False, False, "Comped", ""),
+            october["not_due"].pk: (False, True, False, "Shared kiln", ""),
+            unassigned.pk: (False, False, True, "", "instructor unset -> Past Lives"),
+        }
+        # A re-split line paid earlier carries its reason too, but is no flag of these dates.
+        assert _line(result, october["earlier"]).reason == "Paid in September, re-split"
         assert all(
             entry.line.source_pk != october["owed"].pk
             for _k, _h, sections in audit.parts
@@ -425,7 +437,7 @@ def describe_print_page():
             'data-audit-status-subtotal="owed_now"',
         ):
             assert marker in body, marker
-        assert "Grand Total (Net Collected)" not in body
+        assert "data-audit-totals" in body  # the totals tables follow the tie-out
         assert "No guild votes behind these dates." in body
 
     def it_prints_the_projected_vote(client: Client):

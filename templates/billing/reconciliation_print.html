@@ -43,6 +43,7 @@
   tr { break-inside: avoid; }
   .pid { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.7rem; word-break: break-all; }
   .flag { font-size: 0.72rem; color: #7a5300; }
+  .appendix { font-size: 1.15rem; margin: 2rem 0 0.75rem; padding-top: 1rem; border-top: 2px solid #333; }
   .checks { list-style: none; padding: 0; margin: 0.5rem 0 1rem; font-size: 0.9rem; }
   .checks li { padding: 0.25rem 0; }
   .check--ok::before { content: "\2713  "; color: #0b6b47; font-weight: 700; }
@@ -203,7 +204,7 @@
       <thead><tr><th>Date</th><th>Payer</th><th>Item</th><th class="r">Net</th><th>Flag</th><th>Note</th></tr></thead>
       <tbody>
         {% for line in audit.flagged_lines %}
-        <tr><td>{{ line.date|date:"M j" }}</td><td>{{ line.payer_name }}</td><td>{{ line.item }}</td><td class="r">{{ line.net_cents|cents_as_dollars }}</td><td>{% if line.omitted %}Omitted{% elif line.overridden %}Adjusted{% else %}Unassigned{% endif %}</td><td>{{ line.note }}</td></tr>
+        <tr><td>{{ line.date|date:"M j" }}</td><td>{{ line.payer_name }}</td><td>{{ line.item }}</td><td class="r">{{ line.net_cents|cents_as_dollars }}</td><td>{% if line.omitted %}Omitted{% elif line.overridden %}Adjusted{% else %}Unassigned{% endif %}</td><td data-audit-note>{{ line.reason }}{% if line.reason and line.note %}; {% endif %}{{ line.note }}</td></tr>
         {% endfor %}
       </tbody>
     </table>
@@ -211,7 +212,7 @@
   </div>
   {% endif %}
 
-  {% if not audit %}
+  {% if audit %}<h2 class="appendix" data-audit-totals>Totals by Recipient</h2>{% endif %}
   {% for kind, heading, rows in reconciliation.ordered_groups %}
   {% if rows or not reconciliation_scoped %}
   <div class="group">
@@ -252,7 +253,6 @@
       <tr><td>Grand Total (Net Collected)</td><td class="r">{{ reconciliation.grand_total_cents|cents_as_dollars }}</td></tr>
     </tfoot>
   </table>
-  {% endif %}
 
   {% if reconciliation.tour_credit_rows %}
   {# #1311: by member. Each credit is held once: in the member's row above, or for a member with none, only here. #}
