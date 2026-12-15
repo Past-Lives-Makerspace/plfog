@@ -16,16 +16,5 @@ Context: tab, is_admin, page (or None), facts, toc, can_edit, setup, setup_next.
 {% endcomment %}
 {% include "tours/partials/_page_top.html" %}
 
-{% if setup and setup.hidden %}
-<div class="hub-card pl-perm-guide__restore" data-setup-restore>
-  <p class="hub-text-muted">Your Get Set Up card is hidden.</p>
-  <form method="post" action="{% url 'hub_permission_setup_show' setup.spec.permission %}">
-    {% csrf_token %}
-    <input type="hidden" name="next" value="{% url 'tours:upcoming' %}">
-    <button type="submit" class="pl-btn pl-btn--secondary pl-btn--sm">Show the Get Set Up Card</button>
-  </form>
-</div>
-{% endif %}
-
 {% include "hub/partials/_permission_guide_body.html" with empty_line="There is no guide for Tour Guides yet." guide_label="Tour Guide" %}
 {% endblock %}

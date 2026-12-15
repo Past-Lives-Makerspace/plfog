@@ -1,7 +1,7 @@
 """The capability Get Set Up cards on their pages and the shared Guide page (#1167, part 2).
 
 Each of the six host pages shows a holder their card and nobody else one; Reservations stacks two.
-A hidden card folds to one line with its Guide and Show Get Set Up. The Guide page shows the wiki
+A hidden card shows nowhere until Reset Tutorials. The Guide page shows the wiki
 page an admin linked to the permission, to its holder and to admins only.
 
 Names are factory strings no changelog could contain (STANDARDS.md section 8).
@@ -13,13 +13,16 @@ import importlib
 
 import pytest
 from django.apps import apps as django_apps
+from django.contrib.auth.models import User
 from django.contrib.messages import get_messages
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
+from hub.views import TUTORIALS_RESET_MESSAGE
 from membership import capability_setup as cs
 from membership.models import AdminCapability, Member, PermissionSetup
+from membership.permission_setup import HIDDEN_MESSAGE
 from tests.membership.factories import CommunityEventFactory, MemberFactory
 from tests.membership.factories import acting_admin
 from tests.tours.conftest import signed_in
@@ -84,14 +87,13 @@ def describe_the_card_on_its_page():
         assert "?status=awaiting_admin" in content
         assert _guide(Cap.CLASS_APPROVER) in content
 
-    def it_folds_a_hidden_card_to_one_line_with_the_way_back():
+    def it_shows_nothing_of_a_hidden_card():
         member = _holder(Cap.SPACE_APPROVER)
         PermissionSetup.for_member(member, Cap.SPACE_APPROVER).hide()
         content = signed_in(member).get(reverse("hub_space_request_review_queue")).content.decode()
-        assert 'data-permission-setup-hidden="space_approver"' in content
         assert 'data-permission-setup="space_approver"' not in content
-        assert reverse("hub_permission_setup_show", args=[Cap.SPACE_APPROVER]) in content
-        assert _guide(Cap.SPACE_APPROVER) in content
+        assert "Get Set Up is hidden" not in content
+        assert _guide(Cap.SPACE_APPROVER) not in content
 
     def it_toasts_the_badge_once_on_the_page_that_sees_setup_finish():
         member = _holder(Cap.BILLING_APPROVER)
@@ -104,17 +106,11 @@ def describe_the_card_on_its_page():
         assert b"data-setup-done" in first.content
         assert cs.BILLING_ADMIN_SETUP.celebration not in _flashes(client.get(reverse("billing_admin_dashboard")))
 
-    @pytest.mark.parametrize(
-        ("capability", "where"),
-        [
-            (Cap.CLASS_APPROVER, "Manage All Classes"),
-            (Cap.EVENT_CREATOR, "the Calendar"),
-            (Cap.EQUIPMENT, "Reservations"),
-        ],
-    )
-    def it_says_where_a_hidden_card_comes_back_from(capability: str, where: str):
-        response = signed_in(_holder(capability)).post(reverse("hub_permission_setup_hide", args=[capability]))
-        assert _flashes(response) == [f"Get Set Up is hidden. Bring it back with Show Get Set Up on {where}."]
+    def it_says_a_hidden_card_comes_back_only_from_reset_tutorials():
+        response = signed_in(_holder(Cap.EVENT_CREATOR)).post(
+            reverse("hub_permission_setup_hide", args=[Cap.EVENT_CREATOR])
+        )
+        assert _flashes(response) == [HIDDEN_MESSAGE]
 
     def it_lands_got_it_back_on_the_page():
         member = _holder(Cap.EQUIPMENT)
@@ -167,18 +163,12 @@ def describe_the_guide_page():
         assert "data-guide-empty" in content
         assert "pick Equipment Administrator under Guide For" in content
 
-    def it_brings_a_hidden_card_back_to_its_page():
+    def it_offers_no_way_back_for_a_hidden_card():
         member = _holder(Cap.CLASS_APPROVER)
         PermissionSetup.for_member(member, Cap.CLASS_APPROVER).hide()
-        client = signed_in(member)
-        content = client.get(_guide(Cap.CLASS_APPROVER)).content.decode()
-        assert "data-setup-restore" in content
-        response = client.post(
-            reverse("hub_permission_setup_show", args=[Cap.CLASS_APPROVER]),
-            {"next": reverse("classes:admin_classes")},
-        )
-        assert response["Location"] == reverse("classes:admin_classes")
-        assert PermissionSetup.for_member(member, Cap.CLASS_APPROVER).hidden_at is None
+        content = signed_in(member).get(_guide(Cap.CLASS_APPROVER)).content.decode()
+        assert "data-permission-setup" not in content
+        assert "Get Set Up card is hidden" not in content
 
     def it_toasts_a_finish_it_is_first_to_see():
         member = _holder(Cap.EQUIPMENT)
@@ -273,3 +263,38 @@ def describe_the_part_three_pages():
         )
         assert response["Location"] == reverse("hub_guild_edit", args=[guild.pk])
         assert _flashes(response) == []
+
+
+def describe_reset_tutorials():
+    def it_sits_on_the_account_tab():
+        content = signed_in(_holder(Cap.EQUIPMENT)).get(reverse("hub_user_settings")).content.decode()
+        assert 'data-guidance-target="account.tutorials"' in content
+        assert reverse("hub_reset_tutorials") in content
+
+    def it_brings_back_every_hidden_card_and_get_started():
+        member = _holder(Cap.EQUIPMENT)
+        PermissionSetup.for_member(member, Cap.EQUIPMENT).hide()
+        PermissionSetup.for_member(member, Cap.EVENT_CREATOR).hide()
+        member.dismiss_onboarding()
+        response = signed_in(member).post(reverse("hub_reset_tutorials"))
+        assert response["Location"] == f"{reverse('hub_user_settings')}?tab=account"
+        assert _flashes(response) == [TUTORIALS_RESET_MESSAGE]
+        assert not PermissionSetup.objects.filter(member=member, hidden_at__isnull=False).exists()
+        member.refresh_from_db()
+        assert member.onboarding_dismissed_at is None
+
+    def it_leaves_another_members_hidden_card_alone():
+        other = _holder(Cap.EQUIPMENT)
+        PermissionSetup.for_member(other, Cap.EQUIPMENT).hide()
+        signed_in(_holder(Cap.EQUIPMENT)).post(reverse("hub_reset_tutorials"))
+        assert PermissionSetup.for_member(other, Cap.EQUIPMENT).hidden_at is not None
+
+    def it_lands_a_user_with_no_member_back_on_settings(client):
+        user = User.objects.create_user(username="memberless-1716", email="memberless-1716@example.com")
+        Member.objects.filter(user=user).delete()
+        client.force_login(user)
+        response = client.post(reverse("hub_reset_tutorials"))
+        assert response["Location"] == f"{reverse('hub_user_settings')}?tab=account"
+
+    def it_is_post_only():
+        assert signed_in(_holder(Cap.EQUIPMENT)).get(reverse("hub_reset_tutorials")).status_code == 405

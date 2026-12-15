@@ -1513,6 +1513,13 @@ class Member(models.Model):
         self.onboarding_dismissed_at = timezone.now()
         self.save(update_fields=["onboarding_dismissed_at"])
 
+    def reset_tutorials(self) -> None:
+        """Reset Tutorials in User Settings: every hidden Get Set Up card and Home's Get Started come back."""
+        PermissionSetup.objects.filter(member=self, hidden_at__isnull=False).update(hidden_at=None)
+        if self.onboarding_dismissed_at is not None:
+            self.onboarding_dismissed_at = None
+            self.save(update_fields=["onboarding_dismissed_at"])
+
     def link_discord(self, discord_user_id: str, handle: str = "") -> None:
         """Record a verified Discord account id for DM notifications.
 
@@ -5202,7 +5209,7 @@ class PermissionSetup(models.Model):
     hidden_at = models.DateTimeField(
         null=True,
         blank=True,
-        help_text="When the member hid the card. Show the Get Set Up Card on the Guide tab clears it.",
+        help_text="When the member hid the card. Reset Tutorials in User Settings clears it.",
     )
     completed_at = models.DateTimeField(
         null=True,
@@ -5243,13 +5250,8 @@ class PermissionSetup(models.Model):
             self.save(update_fields=["skipped_steps"])
 
     def hide(self) -> None:
-        """Hide the card; it comes back from the Guide tab."""
+        """Hide the card for good; :meth:`Member.reset_tutorials` brings it back."""
         self.hidden_at = timezone.now()
-        self.save(update_fields=["hidden_at"])
-
-    def show(self) -> None:
-        """Bring a hidden card back."""
-        self.hidden_at = None
         self.save(update_fields=["hidden_at"])
 
     def finish(self) -> bool:

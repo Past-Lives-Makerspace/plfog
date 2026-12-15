@@ -3,7 +3,7 @@
 Each permission that teaches itself has one :class:`PermissionSetupSpec` in :func:`specs`: its
 steps (:class:`SetupStep`), the words on the card and a ``facts`` function that reads what the
 member has already done (:class:`SetupFacts`). The card (``hub/partials/_permission_setup.html``),
-the Got It, Skip, Hide and Show views (``hub/permission_setup_views.py``) and the grant email are
+the Got It, Skip and Hide views (``hub/permission_setup_views.py``) and the grant email are
 the same for every permission, so a permission joins by adding its spec here, a wiki page linked
 through :attr:`WikiPage.guide_for` and a Guide tab on its page; nothing else changes.
 
@@ -24,6 +24,10 @@ from membership.names import user_display_name
 
 if TYPE_CHECKING:
     from membership.models import LeadershipBadge, Member, PermissionSetup
+
+
+#: The toast after Hide or a finished card's Hide: the card is gone until Reset Tutorials.
+HIDDEN_MESSAGE = "Get Set Up is hidden for good. Reset Tutorials in User Settings brings it back."
 
 
 @dataclass(frozen=True)
@@ -145,13 +149,6 @@ class PermissionSetupSpec:
     def badge_name(self) -> str:
         """What the badge setup earns is called, e.g. Event Creator."""
         return self.badge_label or self.label
-
-    @property
-    def hidden_message(self) -> str:
-        """The toast after Hide: where this card comes back from."""
-        if self.guide_url_name:
-            return "Get Set Up is hidden. Bring it back from the Guide tab."
-        return f"Get Set Up is hidden. Bring it back with Show Get Set Up on {self.page_name}."
 
     @property
     def page_url(self) -> str:
@@ -339,7 +336,7 @@ class SetupState:
 
     @property
     def hidden(self) -> bool:
-        """The member hid the card; the Guide tab offers it back."""
+        """The member hid the card; it shows nowhere until Reset Tutorials in User Settings."""
         return self.row.hidden_at is not None
 
     @property
