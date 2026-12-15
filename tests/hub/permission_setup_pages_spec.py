@@ -18,9 +18,9 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
+from hub.views import TUTORIALS_RESET_MESSAGE
 from membership import capability_setup as cs
 from membership.models import AdminCapability, Member, PermissionSetup
-from hub.views import TUTORIALS_RESET_MESSAGE
 from membership.permission_setup import HIDDEN_MESSAGE
 from tests.membership.factories import CommunityEventFactory, MemberFactory
 from tests.membership.factories import acting_admin
