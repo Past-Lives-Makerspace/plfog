@@ -227,6 +227,51 @@ def describe_a_refunded_certificate():
             assert "Spent before this, or held by a checkout: $45.00." in alert.body
             assert "Frozen now: $5.00." in alert.body
 
+        def describe_when_spent_credit_comes_back_after_it():
+            """A partial refund can freeze only what is left; what it could not take must not come back later."""
+
+            def it_keeps_a_redeemers_credit_given_back_later_to_what_the_refund_left():
+                certificate = _issued()
+                member = _redeemed_and_spent(certificate, 3000)
+                webhook_handlers.handle_gift_certificate_charge_refunded(_refunded(2500, full=False))
+                assert Credit.objects.dollar_balance(member) == 0
+                Credit.objects.create(
+                    unit=Credit.Unit.DOLLARS,
+                    amount=3000,
+                    member=member,
+                    certificate=certificate,
+                    kind=Credit.Kind.RESTORED,
+                )
+                # $50 paid, $25 refunded, nothing spent any more: $25 is all it may still pay.
+                assert Credit.objects.dollar_balance(member) == 2500
+                assert Credit.objects.member_sources(member.pk) == [(certificate.pk, 2500)]
+
+            def it_keeps_a_codes_released_hold_to_what_the_refund_left():
+                certificate = _issued()
+                hold = Credit.objects.create(
+                    unit=Credit.Unit.DOLLARS, amount=-4000, certificate=certificate, kind=Credit.Kind.SPENT
+                )
+                webhook_handlers.handle_gift_certificate_charge_refunded(_refunded(2000, full=False))
+                assert Credit.objects.code_balance(certificate) == 0
+                hold.delete()  # the checkout is abandoned and its hold released
+                assert Credit.objects.code_balance(certificate) == 3000
+                line = certificate.redeem_to(MemberFactory())
+                assert line.amount == 3000
+                assert Credit.objects.code_balance(certificate) == 0
+
+            def it_hides_nothing_once_the_refund_was_frozen_in_full():
+                certificate = _issued()
+                member = _redeemed_and_spent(certificate, 1000)
+                webhook_handlers.handle_gift_certificate_charge_refunded(_refunded(2000, full=False))
+                Credit.objects.create(
+                    unit=Credit.Unit.DOLLARS,
+                    amount=1000,
+                    member=member,
+                    certificate=certificate,
+                    kind=Credit.Kind.RESTORED,
+                )
+                assert Credit.objects.dollar_balance(member) == 3000
+
     def it_ignores_a_refund_event_with_nothing_refunded_or_no_payment():
         certificate = _issued()
         webhook_handlers.handle_gift_certificate_charge_refunded(_refunded(0, full=False))

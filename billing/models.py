@@ -11,7 +11,7 @@ from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured, ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models, transaction
-from django.db.models import DecimalField, F, Min, OuterRef, Q, Subquery, Sum, Value
+from django.db.models import Count, DecimalField, F, Min, OuterRef, Q, Subquery, Sum, Value
 from django.db.models.functions import Coalesce, Now
 from django.utils import timezone
 
@@ -19,6 +19,8 @@ from .exceptions import TabLimitExceededError, TabLockedError
 from .fields import EncryptedCharField
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from django.contrib.auth.models import User
 
     from billing.stripe_utils import Account, ChargeSettlement
@@ -3924,6 +3926,10 @@ class CreditWords:
     detail: str = ""
 
 
+#: How many of the lines read name a partly refunded certificate: 0 means no :meth:`CreditQuerySet.refund_hidden` query.
+_PARTLY_REFUNDED = Count("pk", filter=Q(certificate__reversed_cents__gt=0, certificate__frozen_at__isnull=True))
+
+
 class CreditQuerySet(models.QuerySet["Credit"]):
     """The credit ledger's reads and its one automatic write, the restore (#787, #1490).
 
@@ -3944,14 +3950,62 @@ class CreditQuerySet(models.QuerySet["Credit"]):
 
         A frozen certificate's payment went back (a dispute or a full refund), so nothing drawn
         from it counts on any balance again, even a line written after the freeze, such as a
-        refund's give back or a released hold.
+        refund's give back or a released hold. A partly refunded one is capped by
+        :meth:`refund_hidden` instead.
         """
         return self.filter(Q(certificate__isnull=True) | Q(certificate__frozen_at__isnull=True))
 
+    def refund_hidden(self, certificate_ids: Iterable[int]) -> dict[tuple[int, int | None], int]:
+        """Cents each owner's lines on a partly refunded certificate must not count, by ``(certificate, member)``.
+
+        A partial refund freezes only what its certificate still holds; anything already spent or
+        held by a checkout cannot be frozen. When that money comes back (a released hold, a refund
+        given back as credit) the refund's unfrozen part, ``reversed_cents`` less every FROZEN line,
+        is hidden from the owners again, the code first, then each redeemer oldest first, the
+        order :meth:`GiftCertificate.freeze` takes it in. Reading, not writing, so no path that
+        gives credit back can miss it. The balance reads call it only when a line they read names a
+        partly refunded certificate, so an ordinary balance stays one query.
+        """
+        reversed_by_pk = dict(
+            GiftCertificate.objects.filter(
+                pk__in=list(certificate_ids), reversed_cents__gt=0, frozen_at__isnull=True
+            ).values_list("pk", "reversed_cents")
+        )
+        if not reversed_by_pk:
+            return {}
+        rows = (
+            self.dollars()
+            .filter(certificate_id__in=reversed_by_pk)
+            .order_by()
+            .values("certificate_id", "member_id")
+            .annotate(
+                cents=Sum("amount"),
+                frozen=Coalesce(Sum("amount", filter=Q(kind=Credit.Kind.FROZEN)), 0),
+                first=Min("pk"),
+            )
+        )
+        by_certificate: dict[int, list[dict[str, Any]]] = {}
+        for row in rows:
+            by_certificate.setdefault(row["certificate_id"], []).append(dict(row))
+        hidden: dict[tuple[int, int | None], int] = {}
+        for pk, owners in by_certificate.items():
+            owed = reversed_by_pk[pk] + sum(int(owner["frozen"]) for owner in owners)
+            for owner in sorted(owners, key=lambda owner: (owner["member_id"] is not None, owner["first"])):
+                part = min(max(0, int(owner["cents"])), max(0, owed))
+                if part:
+                    hidden[(pk, owner["member_id"])] = part
+                owed -= part
+        return hidden
+
     def dollar_balance(self, member: Member) -> int:
         """A member's dollar credit, in cents: the sum of their spendable dollar lines, 0 when none."""
-        total = self.dollars().spendable().filter(member=member).aggregate(total=Coalesce(Sum("amount"), 0))["total"]
-        return int(total)
+        lines = self.dollars().spendable().filter(member=member)
+        totals = lines.aggregate(total=Coalesce(Sum("amount"), 0), partly=_PARTLY_REFUNDED)
+        if not totals["partly"]:
+            return int(totals["total"])
+        certificates = lines.filter(certificate__reversed_cents__gt=0).values_list("certificate_id", flat=True)
+        hidden = self.refund_hidden(set(certificates))
+        return int(totals["total"]) - sum(cents for (_, owner), cents in hidden.items() if owner == member.pk)
 
     def member_sources(self, member_id: int) -> list[tuple[int | None, int]]:
         """A member's dollar credit by the certificate whose money it is, oldest first (#1490 part 5).
@@ -3966,18 +4020,26 @@ class CreditQuerySet(models.QuerySet["Credit"]):
             .filter(member_id=member_id)
             .order_by()
             .values("certificate_id")
-            .annotate(cents=Sum("amount"), first=Min("pk"))
+            .annotate(cents=Sum("amount"), first=Min("pk"), partly=_PARTLY_REFUNDED)
         )
         ordered = sorted(rows, key=lambda row: (row["certificate_id"] is None, row["first"]))
-        return [(row["certificate_id"], int(row["cents"])) for row in ordered if row["cents"] > 0]
+        hidden = self.refund_hidden(row["certificate_id"] for row in ordered if row["partly"])
+        sources = [
+            (row["certificate_id"], int(row["cents"]) - hidden.get((row["certificate_id"], member_id), 0))
+            for row in ordered
+        ]
+        return [(certificate_id, cents) for certificate_id, cents in sources if cents > 0]
 
     def code_balance(self, certificate: GiftCertificate) -> int:
         """What a certificate's code still holds, in cents: its own lines, never a member's line that names it.
 
-        0 once the certificate is frozen.
+        0 once the certificate is frozen; less what a partial refund could not freeze (:meth:`refund_hidden`).
         """
         lines = self.dollars().spendable().filter(certificate=certificate, member__isnull=True)
-        return int(lines.aggregate(total=Coalesce(Sum("amount"), 0))["total"])
+        totals = lines.aggregate(total=Coalesce(Sum("amount"), 0), partly=_PARTLY_REFUNDED)
+        if not totals["partly"]:
+            return int(totals["total"])
+        return int(totals["total"]) - self.refund_hidden([certificate.pk]).get((certificate.pk, None), 0)
 
     def hours_by_item(self, member: Member) -> list[HoursBalance]:
         """A member's hours credit above zero on each item, by item name. Two queries for any number of items."""
@@ -4453,6 +4515,12 @@ class GiftCertificate(models.Model):
             "spent again. Blank while it can be spent."
         ),
     )
+    reversed_cents = models.PositiveIntegerField(
+        default=0,
+        help_text=(
+            "Cents of its payment refunded so far by partial refunds: what it and its redeemers may never spend."
+        ),
+    )
     created_at = models.DateTimeField(auto_now_add=True, help_text="When the buyer pressed Pay.")
 
     class Meta:
@@ -4592,7 +4660,8 @@ class GiftCertificate(models.Model):
 
         A dispute or a full refund freezes all of it and stamps ``frozen_at``, which
         :meth:`CreditQuerySet.spendable` reads, so even credit a later refund gives back stays
-        unspendable. A partial refund freezes only the refunded cents not frozen before. Each
+        unspendable. A partial refund freezes only the refunded cents not frozen before, and records
+        the refunded total on ``reversed_cents`` so what it could not freeze stays hidden. Each
         part is a negative FROZEN line on its owner, the code first, then each redeemer oldest
         first, so the ledger stays append only and every balance stays the sum of its lines.
         What was spent before (or is held by a checkout) cannot be frozen; the result says how
@@ -4636,6 +4705,10 @@ class GiftCertificate(models.Model):
         if cents is None and self.frozen_at is None:
             self.frozen_at = timezone.now()
             self.save(update_fields=["frozen_at"])
+        elif cents is not None and cents > self.reversed_cents:
+            # What this freeze could not take stays owed: CreditQuerySet.refund_hidden hides it if credit comes back.
+            self.reversed_cents = cents
+            self.save(update_fields=["reversed_cents"])
         frozen_cents = -sum(line.amount for line in frozen)
         return CertificateFreeze(frozen_cents=frozen_cents, frozen_before_cents=before, spent_cents=spent)
 
