@@ -115,6 +115,23 @@ def describe_the_list():
         assert pane.count('data-fact="status"') == 1
         assert mail.outbox == []
 
+    def it_shows_photo_pronouns_and_discord_handle_whatever_the_directory_privacy(client: Client):
+        lead = _login(client, "gm_privacy_lead")
+        guild = GuildFactory(guild_lead=lead)
+        hidden = MemberFactory(
+            preferred_name="Private Pat",
+            pronouns="xe/xem",
+            discord_handle="pat_private",
+            show_in_directory=False,
+            directory_visibility={"profile_photo": False, "pronouns": False, "discord_handle": False},
+        )
+        Member.objects.filter(pk=hidden.pk).update(profile_photo="members/profile/pat.jpg")
+        GuildMembershipFactory(guild=guild, member=hidden)
+        pane = _pane(_page(client, guild))
+        assert "Private Pat" in pane and "xe/xem" in pane and "pat_private" in pane
+        assert "members/profile/pat.jpg" in pane
+        assert "pl-guild-members-table__avatar--initials" not in pane
+
     def it_marks_oriented_and_not_oriented_with_chip_counts(client: Client):
         lead = _login(client, "gm_orient_lead")
         guild = GuildFactory(guild_lead=lead)

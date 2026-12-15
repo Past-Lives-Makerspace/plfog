@@ -1,12 +1,11 @@
-{% load hub_tags classes_tags %}
+{% load classes_tags %}
 {% comment %}
 The guild page's Members tab (#1723): every follower of the guild for its lead, staff and admins.
 One card: the header carries the count and the All, Oriented and Not Oriented chips (client side,
 the whole list is on the page), then the house .pl-members-table with an Actions "..." per row,
 stacked into labelled cards on a phone with the "..." pinned top right. roster is a
-membership.guild_roster.GuildRoster. Photo, pronouns and Discord handle follow the member's own
-directory field choices; the list itself does not, since leadership already sees every follower's
-email on Email Members.
+membership.guild_roster.GuildRoster. Directory privacy does not apply here: the guild's leadership
+sees every follower's photo, pronouns and Discord handle (the Member Directory keeps its own rules).
 {% endcomment %}
 <section class="hub-card pl-guild-members" aria-label="Guild members" x-data="{ show: 'all' }" data-guild-members>
   <div class="pl-guild-members__header">
@@ -39,15 +38,15 @@ email on Email Members.
         <tr data-testid="guild-member-row" data-member="{{ person.pk }}" data-oriented="{% if row.is_oriented %}yes{% else %}no{% endif %}" x-show="show === 'all' || show === '{% if row.is_oriented %}oriented{% else %}not{% endif %}'">
           <td class="pl-guild-members-table__member">
             <div class="pl-guild-members-table__who">
-              {% if person.profile_photo and person|is_public:"profile_photo" %}
+              {% if person.profile_photo %}
               <img class="pl-guild-members-table__avatar" src="{{ person.profile_photo.url }}" alt="" loading="lazy">
               {% else %}
               <span class="pl-guild-members-table__avatar pl-guild-members-table__avatar--initials" aria-hidden="true">{{ person.initials }}</span>
               {% endif %}
               <span class="pl-guild-members-table__identity">
                 <span class="pl-guild-members-table__name">{{ person.display_name }}{% if not row.is_account_active %} <span class="hub-pill hub-pill--neutral pl-guild-members-table__status" data-fact="status">{{ person.get_status_display }}</span>{% endif %}</span>
-                {% if person.pronouns and person|is_public:"pronouns" %}<span class="pl-guild-members-table__sub">{{ person.pronouns }}</span>{% endif %}
-                {% if person.discord_handle and person|is_public:"discord_handle" %}<span class="pl-guild-members-table__sub" data-fact="discord-handle">{{ person.discord_handle }}</span>{% endif %}
+                {% if person.pronouns %}<span class="pl-guild-members-table__sub">{{ person.pronouns }}</span>{% endif %}
+                {% if person.discord_handle %}<span class="pl-guild-members-table__sub" data-fact="discord-handle">{{ person.discord_handle }}</span>{% endif %}
               </span>
             </div>
           </td>
