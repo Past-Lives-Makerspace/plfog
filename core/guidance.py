@@ -1522,6 +1522,27 @@ _GUIDANCE_LIST = (
         ),
     ),
     Guidance(
+        key="tours.send-reminder",
+        audiences=("members",),
+        requires="tour-guide",
+        title="Send a Tour Reminder",
+        keywords=(
+            "reminder",
+            "remind visitor",
+            "booked today",
+            "last minute tour",
+        ),
+        summary="Email a visitor their tour reminder now.",
+        url_name="tours:upcoming",
+        target="tours.send-reminder",
+        steps=(
+            "Press Tours in the sidebar. On Upcoming, press the ... on your tour, then Send Reminder.",
+            "The visitor gets the tour reminder email now, with the time, the address and the calendar invite.",
+            "Visitors who book a day or more ahead still get it on their own the day before. A tour you reminded is not reminded again.",
+            "Send Reminder Again asks first, so a visitor never gets it twice by accident.",
+        ),
+    ),
+    Guidance(
         key="tours.trade",
         audiences=("members",),
         requires="tour-guide",

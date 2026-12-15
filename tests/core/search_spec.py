@@ -127,7 +127,15 @@ def describe_SearchEntry():
         assert "stop emails" in entry.as_json()["keywords"]
 
 
-TOUR_PAGES = {"tours.hours", "tours.add-tour", "tours.trade", "tours.calendar", "tours.follow-up", "tours.get-set-up"}
+TOUR_PAGES = {
+    "tours.hours",
+    "tours.add-tour",
+    "tours.trade",
+    "tours.calendar",
+    "tours.follow-up",
+    "tours.send-reminder",
+    "tours.get-set-up",
+}
 
 
 def describe_the_tours_gate():

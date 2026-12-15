@@ -43,7 +43,7 @@ over, offers I'm Giving This Tour (#1451) to any Tour Guide of either tier (book
 {% else %}
 <form method="post" action="{% url 'tours:booking_reminder' booking.pk %}" hx-post="{% url 'tours:booking_reminder' booking.pk %}" hx-target="#tour-booking-{{ booking.pk }}" hx-swap="outerHTML" hx-disabled-elt="find button">
   {% csrf_token %}
-  <button type="submit" class="pl-row-menu__item" role="menuitem" data-tour-reminder="{{ booking.pk }}">Send Reminder</button>
+  <button type="submit" class="pl-row-menu__item" role="menuitem" data-tour-reminder="{{ booking.pk }}" data-guidance-target="tours.send-reminder">Send Reminder</button>
 </form>
 {% endif %}
 {% endif %}
