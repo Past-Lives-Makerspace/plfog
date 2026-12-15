@@ -1366,7 +1366,7 @@ def tour_calendar(request: HttpRequest) -> HttpResponse:
                 month_offset=month_offset,
                 event_page=event_page,
             ),
-            "gaps": coverage.uncovered_days(),
+            "gaps": coverage.open_hours(),
             "horizon_days": FacilityTourSettings.load().booking_horizon_days,
             **_setup(request),
         },

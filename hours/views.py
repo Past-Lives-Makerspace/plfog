@@ -38,6 +38,7 @@ from hours import open_all
 from hours.page import KIND_CLASSES, TOURS_KEY, MyHours, hours_people_q
 from hub.autosave import autosave_refused, autosave_saved, wants_autosave
 from hub.calendar_pages import calendar_nav_params
+from hub.forms import half_hour_time_choices
 from hub.toast import trigger_toast
 from hub.view_as import ViewAs, has_hours_access, has_tour_guide_access, hours_access_required
 from membership.models import AdminCapability, Member
@@ -143,6 +144,13 @@ def _day_to_add(raw: str) -> date | None:
     return day if today <= day <= today + timedelta(days=MAX_DATES_AHEAD) else None
 
 
+def _times_to_add(request: HttpRequest) -> dict[str, str]:
+    """The ``?from=HH:MM&until=HH:MM`` an Open Tour Hours range links with (#1721), each kept only when a From/Until choice."""
+    slots = {value for value, _ in half_hour_time_choices(required=True)}
+    picked = {"start_time": request.GET.get("from", ""), "end_time": request.GET.get("until", "")}
+    return {name: value for name, value in picked.items() if value in slots}
+
+
 def _picker(viewer: Member) -> list[dict[str, Any]]:
     """The admin's Whose hours picker: everyone else, each with their Google Calendar's state when it is set up."""
     people = sorted(_people().exclude(pk=viewer.pk), key=lambda m: m.staff_label.casefold())
@@ -189,10 +197,12 @@ def my_hours(request: HttpRequest) -> HttpResponse:
     """My Hours: the week, Every Week, Available On, Days Off, Google Calendar, for an orientor Orientations at Once and, for a guide, Booking Notice.
 
     ``?member=<pk>`` is an admin's pick of whose hours; ``?week_offset=<n>`` moves the week;
-    ``?add=YYYY-MM-DD`` (a gap on the Tours Calendar) opens + Add Dates with that day picked.
+    ``?add=YYYY-MM-DD`` (a gap on the Tours Calendar) opens + Add Dates with that day picked, and its
+    ``&from=HH:MM&until=HH:MM`` (an Open Tour Hours range, #1721) sets From and Until.
     """
     target = _target(request, request.GET.get("member", ""))
-    return _render(request, target, add=_day_to_add(request.GET.get("add", "")))
+    add = _day_to_add(request.GET.get("add", ""))
+    return _render(request, target, add=add, add_times=_times_to_add(request) if add is not None else {})
 
 
 def _render(
@@ -205,6 +215,7 @@ def _render(
     refused: bool = False,
     day_off_form: DayOffForm | None = None,
     add: date | None = None,
+    add_times: dict[str, str] | None = None,
 ) -> HttpResponse:
     viewer = _viewer(request)
     is_admin = ViewAs.for_request(request).actual_is_admin
@@ -216,6 +227,7 @@ def _render(
     add_dates = add_dates or AddDatesForm(context=context)
     if add is not None and not add_dates.is_bound:
         add_dates.picked = [add]
+        add_dates.initial.update(add_times or {})
     is_self = target.pk == viewer.pk
     connection = TourCalendarConnection.objects.filter(guide=target).first()
     guide_settings = TourGuideSettings.objects.filter(guide=target).first()

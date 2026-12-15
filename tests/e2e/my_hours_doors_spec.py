@@ -174,7 +174,7 @@ def describe_every_door():
         gap.wait_for()
         day = gap.get_attribute("data-tours-gap")
         with page.expect_navigation():
-            gap.locator("[data-tours-gap-add]").click()
+            gap.locator("[data-tours-gap-add]").first.click()
         page.locator("[data-hours-dates-panel]").wait_for(state="visible")
         page.locator(f'[data-hours-date="{day}"][aria-pressed="true"]').wait_for()
 

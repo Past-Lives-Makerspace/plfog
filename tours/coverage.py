@@ -1,4 +1,4 @@
-"""Who covers which days (#1274): the Tours page's Calendar tab and its Days With No Tour Hours card.
+"""Who covers which days (#1274): the Tours page's Calendar tab and its Open Tour Hours card (#1721).
 
 Every Tour Guide sees every guide's hours here, so a guide can spot the days nobody gives tours
 and add their own. The calendar is the shared shell (``hub/partials/guild_calendar_app.html``)
@@ -8,8 +8,8 @@ seats (booked, requested or attended) in that guide's colour.
 
 Hours are read as the guides put them in, never carved: a window offers tours whatever the
 minimum notice, the seats taken or a Google Calendar busy time say, so a day is covered when
-some guide's hours apply to it. A gap is a day from today to the booking horizon that no
-offered guide's hours touch (:func:`uncovered_days`).
+some guide's hours apply to it. The card lists, from today to the booking horizon, each day's
+time between 9 AM and 9 PM that no offered guide's hours cover (:func:`open_hours`).
 """
 
 from __future__ import annotations
@@ -24,7 +24,19 @@ from django.utils import timezone
 from hub.calendar_entries import CalendarEntry
 from hub.calendar_pages import ITEM_LEGEND_COLORS, LegendChip, entries_calendar_context
 from hub.calendar_window import calendar_window
-from hub.hour_grid import MINUTES_PER_DAY, Band, Card, GridDay, HourGridWeek, Rail, clock, hour_range, lay_lanes
+from hub.hour_grid import (
+    DEFAULT_FIRST_HOUR,
+    DEFAULT_LAST_HOUR,
+    MINUTES_PER_DAY,
+    Band,
+    Card,
+    GridDay,
+    HourGridWeek,
+    Rail,
+    clock,
+    hour_range,
+    lay_lanes,
+)
 from hours.models import DayOff
 from tours.models import FacilityTourSettings, TourBooking, TourHours, TourPriorityHours
 from tours.notify import short_when
@@ -50,15 +62,42 @@ GRID_DAY_TEMPLATE = "tours/partials/_hour_grid_day.html"
 
 
 @dataclass(frozen=True)
-class GapDay:
-    """A day in the booking window with no guide's tour hours."""
+class OpenRange:
+    """A stretch of one day, in minutes from midnight, that no guide's tour hours cover (#1721)."""
 
     day: date
+    start: int
+    end: int
+
+    @property
+    def label(self) -> str:
+        """``9 AM to 1:30 PM``, as a sentence says it."""
+        return f"{plain_clock(_time_of(self.start))} to {plain_clock(_time_of(self.end))}"
+
+    @property
+    def add_url(self) -> str:
+        """My Hours' + Add Dates on this day with From and Until set to this range (``hours.views.my_hours``)."""
+        start, end = _time_of(self.start), _time_of(self.end)
+        return (
+            f"{reverse('hours:my_hours')}?add={self.day.isoformat()}&from={start:%H:%M}&until={end:%H:%M}#available-on"
+        )
+
+
+@dataclass(frozen=True)
+class GapDay:
+    """A day in the booking window with tour time nobody covers: the whole span, or the ``ranges`` left open."""
+
+    day: date
+    ranges: tuple[OpenRange, ...] = ()
 
     @property
     def add_url(self) -> str:
         """My Hours with + Add Dates open on this day (``hours.views.my_hours``'s ``?add=``)."""
         return f"{reverse('hours:my_hours')}?add={self.day.isoformat()}#available-on"
+
+
+def _time_of(minute_of_day: int) -> time:
+    return time(*divmod(minute_of_day, 60))
 
 
 def _days(first: date, last: date) -> list[date]:
@@ -81,11 +120,42 @@ def _hours_by_day(first: date, last: date) -> dict[date, list[TourHours]]:
     }
 
 
-def uncovered_days(*, today: date | None = None) -> list[GapDay]:
-    """The days from today to the booking horizon (Tour Settings) on which no guide has tour hours."""
-    first = today or timezone.localdate()
+#: The span a day's open hours are read across: the hours the Week grid draws by default.
+SPAN_START, SPAN_END = DEFAULT_FIRST_HOUR * 60, DEFAULT_LAST_HOUR * 60
+
+
+def _open_spans(covered: list[tuple[int, int]], first: int) -> list[tuple[int, int]]:
+    """What is left of ``first`` to the span's end once ``covered`` (overlapping or not) is taken out."""
+    spans, cursor = [], first
+    for start, end in sorted(covered):
+        if start > cursor:
+            spans.append((cursor, min(start, SPAN_END)))
+        cursor = max(cursor, end)
+        if cursor >= SPAN_END:
+            break
+    if cursor < SPAN_END:
+        spans.append((cursor, SPAN_END))
+    return [(start, end) for start, end in spans if start < end]
+
+
+def open_hours(*, now: datetime | None = None) -> list[GapDay]:
+    """Each day from today to the booking horizon (Tour Settings) with tour time no guide's hours cover (#1721).
+
+    Read across 9 AM to 9 PM, the Week grid's default span. Today's open time starts at the next half
+    hour, so a range already past is never offered.
+    """
+    moment = timezone.localtime(now)
+    first = moment.date()
     last = first + timedelta(days=FacilityTourSettings.load().booking_horizon_days)
-    return [GapDay(day) for day, rows in _hours_by_day(first, last).items() if not rows]
+    next_half_hour = -(-_minutes(moment.time()) // 30) * 30
+    gaps = []
+    for day, rows in _hours_by_day(first, last).items():
+        start = max(SPAN_START, next_half_hour) if day == first else SPAN_START
+        covered = [(_minutes(row.start_time), _minutes(row.end_time)) for row in rows]
+        ranges = tuple(OpenRange(day, a, b) for a, b in _open_spans(covered, start))
+        if ranges:
+            gaps.append(GapDay(day, ranges))
+    return gaps
 
 
 def _short_name(guide: Member) -> str:

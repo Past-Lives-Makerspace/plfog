@@ -1496,7 +1496,7 @@ _GUIDANCE_LIST = (
         target="tours.gaps",
         steps=(
             "Press Tours in the sidebar, then Calendar, to see every guide's hours and tours.",
-            "Days With No Tour Hours lists the days nobody covers. Press Add My Hours on one to add your hours for that day.",
+            "Open Tour Hours lists the hours nobody covers on each day. Press Add My Hours beside one to add your hours for that day and time.",
             "Upcoming lists every guide's tours. Use the chips and the Guide menu to narrow it, and the ... on a row for what you can do.",
             "Press Notes on any tour to leave a note for the other guides. On your own tours you can also email it to the visitor.",
         ),

@@ -75,27 +75,52 @@ def booked(guide: Member) -> TourBooking:
 
 
 def describe_coverage():
-    def it_finds_the_days_no_guide_covers(guide: Member, other: Member):
-        _short_horizon(6)
-        weekly_day = _today() + timedelta(days=1)
-        TourHoursFactory(guide=guide, weekday=weekly_day.weekday())
-        dated = _today() + timedelta(days=2)
-        TourHoursFactory(guide=other, weekday=dated.weekday(), date=dated)
-        TourDayOffFactory(guide=guide, starts_on=weekly_day, ends_on=weekly_day)
-        gaps = [gap.day for gap in coverage.uncovered_days(today=_today())]
-        assert dated not in gaps
-        assert weekly_day in gaps
-        assert len(gaps) == 6
-        assert (
-            coverage.uncovered_days(today=_today())[0].add_url == f"{MY_HOURS}?add={_today().isoformat()}#available-on"
-        )
+    def it_lists_the_hours_no_guide_covers_on_each_day(guide: Member, other: Member):
+        _short_horizon(3)
+        morning = local(_today(), 7)
+        split, full, off = (_today() + timedelta(days=offset) for offset in (1, 2, 3))
+        TourHoursFactory(guide=guide, weekday=split.weekday(), date=split, start_time=time(10), end_time=time(12))
+        TourHoursFactory(guide=other, weekday=split.weekday(), date=split, start_time=time(11), end_time=time(14))
+        TourHoursFactory(guide=other, weekday=split.weekday(), date=split, start_time=time(14), end_time=time(15))
+        TourHoursFactory(guide=guide, weekday=full.weekday(), date=full, start_time=time(8), end_time=time(21, 30))
+        TourHoursFactory(guide=guide, weekday=off.weekday(), date=off, start_time=time(9), end_time=time(21))
+        TourDayOffFactory(guide=guide, starts_on=off, ends_on=off)
+        gaps = coverage.open_hours(now=morning)
+        assert [gap.day for gap in gaps] == [_today(), split, off]
+        assert [[r.label for r in gap.ranges] for gap in gaps] == [
+            ["9 AM to 9 PM"],
+            ["9 AM to 10 AM", "3 PM to 9 PM"],
+            ["9 AM to 9 PM"],
+        ]
+        assert gaps[1].ranges[1].add_url == f"{MY_HOURS}?add={split.isoformat()}&from=15:00&until=21:00#available-on"
+
+    def it_clips_hours_outside_9_to_9(guide: Member):
+        _short_horizon(1)
+        tomorrow = _today() + timedelta(days=1)
+        TourHoursFactory(guide=guide, weekday=tomorrow.weekday(), date=tomorrow, start_time=time(7), end_time=time(10))
+        TourHoursFactory(guide=guide, weekday=tomorrow.weekday(), date=tomorrow, start_time=time(18), end_time=time(23))
+        gaps = coverage.open_hours(now=local(_today(), 7))
+        assert [r.label for r in gaps[1].ranges] == ["10 AM to 6 PM"]
+
+    def it_starts_today_at_the_next_half_hour(guide: Member):
+        _short_horizon(0)
+        TourHoursFactory(guide=guide, weekday=_today().weekday(), start_time=time(14), end_time=time(15, 30))
+        assert [r.label for r in coverage.open_hours(now=local(_today(), 13, 10))[0].ranges] == [
+            "1:30 PM to 2 PM",
+            "3:30 PM to 9 PM",
+        ]
+        assert coverage.open_hours(now=local(_today(), 21)) == []
+        assert coverage.open_hours(now=local(_today(), 20, 45)) == []
 
     def it_leaves_out_the_hours_of_someone_who_no_longer_gives_tours(guide: Member):
         _short_horizon(0)
-        TourHoursFactory(guide=guide, weekday=_today().weekday())
-        assert coverage.uncovered_days(today=_today()) == []
+        TourHoursFactory(guide=guide, weekday=_today().weekday(), start_time=time(9), end_time=time(21))
+        assert coverage.open_hours(now=local(_today(), 7)) == []
         guide.admin_capabilities.all().delete()
-        assert [gap.day for gap in coverage.uncovered_days(today=_today())] == [_today()]
+        assert [gap.day for gap in coverage.open_hours(now=local(_today(), 7))] == [_today()]
+
+    def it_keeps_the_week_grids_day_link(guide: Member):
+        assert coverage.GapDay(_today()).add_url == f"{MY_HOURS}?add={_today().isoformat()}#available-on"
 
     def it_puts_every_guides_hours_and_tours_on_the_calendar(guide: Member, other: Member, admin: Member):
         TourHoursFactory(guide=guide, weekday=_next_week().weekday(), start_time=time(11), end_time=time(13))
@@ -148,25 +173,34 @@ def describe_coverage():
 
 
 def describe_calendar_tab():
-    def it_shows_every_guide_the_calendar_and_the_gaps(guide: Member, other: Member):
+    def it_shows_every_guide_the_calendar_and_the_open_hours(guide: Member, other: Member):
         _short_horizon(2)
-        TourHoursFactory(guide=other, weekday=_today().weekday())
+        TourHoursFactory(guide=other, weekday=_today().weekday(), start_time=time(8), end_time=time(21, 30))
+        tomorrow = _today() + timedelta(days=1)
+        TourHoursFactory(guide=other, weekday=tomorrow.weekday(), date=tomorrow, start_time=time(9), end_time=time(13))
         content = signed_in(guide).get(CALENDAR).content.decode()
         assert 'aria-current="page" data-tours-tab="calendar"' in content
         assert "Olive Other" in content and "data-tours-calendar" in content
-        assert f'data-tours-gap="{(_today() + timedelta(days=1)).isoformat()}"' in content
+        assert "Open Tour Hours" in content and "Days With No Tour Hours" not in content
+        assert f'data-tours-gap="{tomorrow.isoformat()}"' in content
         assert f'data-tours-gap="{_today().isoformat()}"' not in content
-        assert f'href="{MY_HOURS}?add={(_today() + timedelta(days=1)).isoformat()}#available-on"' in content
+        assert 'data-tours-gap-range="1 PM to 9 PM"' in content
+        assert f'href="{MY_HOURS}?add={tomorrow.isoformat()}&amp;from=13:00&amp;until=21:00#available-on"' in content
 
     def it_says_so_when_every_day_is_covered(guide: Member):
         _short_horizon(0)
-        TourHoursFactory(guide=guide, weekday=_today().weekday())
+        TourHoursFactory(guide=guide, weekday=_today().weekday(), start_time=time(8), end_time=time(21, 30))
         content = signed_in(guide).get(CALENDAR).content.decode()
         assert "data-tours-gaps-empty" in content and "Every day in the next 0 days" in content
 
     def it_says_so_either_side_of_local_midnight(guide: Member, around_midnight: datetime):
         _short_horizon(0)
-        TourHoursFactory(guide=guide, weekday=timezone.localdate(around_midnight).weekday())
+        TourHoursFactory(
+            guide=guide,
+            weekday=timezone.localdate(around_midnight).weekday(),
+            start_time=time(8),
+            end_time=time(21, 30),
+        )
         content = signed_in(guide).get(CALENDAR).content.decode()
         assert "data-tours-gaps-empty" in content
 

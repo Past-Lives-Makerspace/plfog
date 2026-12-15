@@ -62,6 +62,30 @@ def describe_add_from_a_calendar_gap():
         assert response.context["add_dates_calendar"]["picked"] == [day.isoformat()]
         assert 'id="available-on"' in response.content.decode()
 
+    def it_sets_from_and_until_from_an_open_tour_hours_range():
+        guide = make_guide()
+        day = timezone.localdate() + timedelta(days=3)
+        response = signed_in(guide).get(URL, {"add": day.isoformat(), "from": "09:00", "until": "13:30"})
+        form = response.context["add_dates"]
+        assert form.initial["start_time"] == "09:00" and form.initial["end_time"] == "13:30"
+        content = response.content.decode()
+        assert '<option value="09:00" selected>' in content and '<option value="13:30" selected>' in content
+
+    @pytest.mark.parametrize(("start", "end"), [("9am", "25:00"), ("09:15", ""), ("", "13:31")])
+    def it_leaves_a_time_blank_that_is_not_a_from_or_until_choice(start: str, end: str):
+        guide = make_guide()
+        day = timezone.localdate() + timedelta(days=3)
+        response = signed_in(guide).get(URL, {"add": day.isoformat(), "from": start, "until": end})
+        form = response.context["add_dates"]
+        assert response.status_code == 200
+        assert "start_time" not in form.initial and "end_time" not in form.initial
+
+    def it_ignores_the_times_without_a_day_to_add():
+        guide = make_guide()
+        response = signed_in(guide).get(URL, {"add": "nope", "from": "09:00", "until": "13:30"})
+        assert response.context["add_dates_open"] is False
+        assert "start_time" not in response.context["add_dates"].initial
+
     @pytest.mark.parametrize("raw", ["nope", "2001-01-01", "far"])
     def it_ignores_a_day_add_dates_could_not_pick(raw: str):
         guide = make_guide()

@@ -1,0 +1,18 @@
+bump = "minor"
+date = "2026-12-15"
+audience = ["members"]
+feature = "tours.calendar"
+guidance = "shots"
+target = "tours.gaps"
+requests = [59]
+title = "The Tours Calendar shows the hours nobody covers"
+changes = [
+  "On Tours, Calendar, the Open Tour Hours card lists each day's hours between 9 AM and 9 PM that no guide has claimed, like 9 AM to 11 AM and 3 PM to 9 PM.",
+  "Add My Hours beside a range opens My Hours with that day picked and From and Until already set.",
+]
+
+[[shots]]
+caption = "On Tours, Calendar, Open Tour Hours lists the hours nobody covers on each day."
+
+[[shots]]
+caption = "Add My Hours opens My Hours with the day picked and From and Until set to that range."

@@ -101,7 +101,7 @@ def _tour(guide: Member | None, day: date, hour: int, name: str, party: int, min
 def _seed_week(robin: Member) -> dict[str, object]:
     """The approved mockup's week, on this week's dates, with Wednesday left uncovered."""
     house = FacilityTourSettings.load()
-    house.booking_horizon_days = 3  # a short Days With No Tour Hours card, so the pictures show the grid
+    house.booking_horizon_days = 3  # a short Open Tour Hours card, so the pictures show the grid
     house.save()
     dana = make_guide(full_legal_name="Dana Ortiz")
     marcus = make_guide(full_legal_name="Marcus Tan")
