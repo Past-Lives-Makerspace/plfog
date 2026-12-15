@@ -14,6 +14,7 @@ from django.db import IntegrityError
 
 from billing import payouts
 from billing.models import (
+    PAYOUT_LOOKUP_UNREACHABLE,
     BillingSettings,
     Payout,
     PayoutAccount,
@@ -1080,6 +1081,125 @@ def describe_lookup_errors_and_stripe_modes():
         payout.refresh_from_db()
         assert fake.lookups == [payout.pk]
         assert (payout.status, payout.stripe_transfer_id) == (Payout.Status.SENT, "tr_live")
+
+
+def describe_a_date_edit_the_job_missed():
+    """#993: a waiting share is never sent on a stale date, nor owed by hand for a class that will not happen."""
+
+    def _waiting(**kwargs: Any) -> Registration:
+        """A share recorded PENDING by the October snapshot, due NOW + 7 days."""
+        _turn_on()
+        reg = _registration(_payee(), class_at=NOW + timedelta(days=5), **kwargs)
+        ReconciliationSnapshot.take(period_start=date(2026, 10, 1), period_end=date(2026, 10, 19), title="Oct")
+        assert Payout.objects.get().due_at == NOW + timedelta(days=7)
+        return reg
+
+    def _move_later(reg: Registration) -> None:
+        """The class moves to NOW + 60 days while the job is down: no tick re-dates the row in time."""
+        reg.class_offering.sessions.update(
+            starts_at=NOW + timedelta(days=60), ends_at=NOW + timedelta(days=60, hours=2)
+        )
+
+    def describe_a_class_moved_later():
+        def it_is_not_sent_on_its_old_date_after_an_outage_but_on_the_new_one():
+            reg = _waiting()
+            _move_later(reg)
+            with _Stripe() as fake:
+                payouts.run_payouts(NOW + timedelta(days=8))  # first tick back: the old date has passed
+            payout = Payout.objects.get()
+            assert fake.transfers == []
+            assert fake.lookups == [payout.pk]  # a crash may have rolled back an attempt that landed
+            assert (payout.status, payout.due_at) == (Payout.Status.PENDING, NOW + timedelta(days=62))
+            with _Stripe() as fake:
+                payouts.run_payouts(NOW + timedelta(days=63))
+            assert [t["idempotency_key"] for t in fake.transfers] == [f"payout-{payout.pk}-a1"]
+            assert Payout.objects.get().status == Payout.Status.SENT
+
+        def it_is_marked_sent_when_the_lookup_finds_a_transfer_a_crash_rolled_back():
+            reg = _waiting()
+            _move_later(reg)
+            with _Stripe(existing="tr_landed") as fake:
+                run = payouts.run_payouts(NOW + timedelta(days=8))
+            payout = Payout.objects.get()
+            assert fake.transfers == []
+            assert (payout.status, payout.stripe_transfer_id, run.sent) == (Payout.Status.SENT, "tr_landed", 1)
+
+        def it_changes_nothing_this_run_when_the_lookup_gets_no_answer():
+            reg = _waiting()
+            _move_later(reg)
+            with (
+                _Stripe() as fake,
+                patch("billing.stripe_utils.find_payout_transfer", side_effect=stripe.APIConnectionError("down")),
+            ):
+                payouts.run_payouts(NOW + timedelta(days=8))
+            assert fake.transfers == []
+            payout = Payout.objects.get()
+            assert (payout.status, payout.due_at) == (Payout.Status.PENDING, NOW + timedelta(days=7))
+
+        def it_re_dates_it_when_stripe_refuses_the_lookup_as_a_give_up_would():
+            reg = _waiting()
+            _move_later(reg)
+            with (
+                _Stripe() as fake,
+                patch(
+                    "billing.stripe_utils.find_payout_transfer", side_effect=stripe.AuthenticationError("Invalid key")
+                ),
+            ):
+                payouts.run_payouts(NOW + timedelta(days=8))
+            assert fake.transfers == []
+            assert Payout.objects.get().due_at == NOW + timedelta(days=62)
+
+        def it_is_not_owed_by_hand_when_the_outage_outlasts_the_send_window():
+            reg = _waiting()
+            _move_later(reg)
+            with _Stripe() as fake, patch("core.events.emit.emit") as emit:
+                payouts.run_payouts(NOW + timedelta(days=11))  # 4 days past the old date: stale
+            payout = Payout.objects.get()
+            assert fake.transfers == []
+            emit.assert_not_called()
+            assert (payout.status, payout.owed_since, payout.due_at) == (
+                Payout.Status.PENDING,
+                None,
+                NOW + timedelta(days=62),
+            )
+
+        def it_flags_a_stale_one_stripe_cannot_be_asked_about_then_clears_the_flag_once_it_answers():
+            reg = _waiting()
+            _move_later(reg)
+            with (
+                _Stripe(),
+                patch("billing.stripe_utils.find_payout_transfer", side_effect=stripe.APIConnectionError("down")),
+                patch("core.events.emit.emit") as emit,
+            ):
+                payouts.run_payouts(NOW + timedelta(days=11))
+            payout = Payout.objects.get()
+            emit.assert_called_once()
+            assert (payout.status, payout.failure_reason) == (Payout.Status.PENDING, PAYOUT_LOOKUP_UNREACHABLE)
+            with _Stripe() as fake:
+                payouts.run_payouts(NOW + timedelta(days=12))
+            payout.refresh_from_db()
+            assert fake.transfers == []
+            assert (payout.due_at, payout.failure_reason) == (NOW + timedelta(days=62), "")
+
+    def describe_a_class_with_no_sessions_left():
+        def it_records_nothing_due_and_never_calls_stripe():
+            reg = _waiting()
+            reg.class_offering.sessions.all().delete()
+            with _Stripe() as fake:
+                payouts.run_payouts(NOW + timedelta(days=8))
+            assert (fake.transfers, fake.lookups) == ([], [])
+            assert Payout.objects.get().status == Payout.Status.NOTHING_DUE
+
+        def it_records_nothing_due_instead_of_owing_it_by_hand_after_an_outage():
+            reg = _waiting()
+            reg.class_offering.sessions.all().delete()
+            with _Stripe() as fake, patch("core.events.emit.emit") as emit:
+                payouts.run_payouts(NOW + timedelta(days=11))  # 4 days past due: stale
+            payout = Payout.objects.get()
+            assert fake.transfers == []
+            assert fake.lookups == [payout.pk]
+            emit.assert_not_called()
+            assert (payout.status, payout.owed_since) == (Payout.Status.NOTHING_DUE, None)
 
 
 def describe_carried_into_part_3():
