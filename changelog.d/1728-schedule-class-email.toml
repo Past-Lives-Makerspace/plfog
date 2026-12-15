@@ -1,0 +1,12 @@
+bump = "minor"
+date = "2026-12-15"
+audience = ["instructors"]
+feature = "admin.email-members"
+guidance = "link"
+requests = [76]
+title = "Schedule an email to your class"
+changes = [
+  "When you email a class from its Registrations tab, you can send it now or pick a day and time, in Pacific time, for it to go out.",
+  "It reaches everyone registered when it sends, so people who sign up after you write it get it too.",
+  "Scheduled emails are on the Scheduled tab of Email Members and on the class's Registrations tab, where you can edit or delete them until they go out.",
+]
