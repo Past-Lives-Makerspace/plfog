@@ -3,14 +3,16 @@
 Read only. Tours count by their start (local days), credits by the day their new member joined
 (``Member.became_member_at``), so a month's row reads the same whenever it is opened. Every Tour
 Guide has a row, with zeros; anyone else has one only when a tour or a credit falls in the dates (a
-referral, or a former guide's tours). Three queries whatever the size: attended tours grouped by
-guide, credits grouped by earner and kind, and the members those name.
+referral, or a former guide's tours) or a tour of theirs waits to be marked. Each row also counts that
+backlog, whatever the dates: the tours the Past tab lists still Booked. Four queries whatever the size:
+attended tours and tours to mark, each grouped by guide, credits grouped by earner and kind, and the
+members those name.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from typing import TYPE_CHECKING, Any
 
 from django import forms
@@ -128,13 +130,14 @@ class LeaderboardForm(forms.Form):
 
 @dataclass(frozen=True)
 class LeaderRow:
-    """One member's line: tours given, members joined from their tours, referrals, and dollars earned."""
+    """One member's line: tours given, members joined from their tours, referrals, dollars earned, and tours to mark."""
 
     member: Member
     tours: int
     joined: int
     referrals: int
     earned_cents: int
+    to_mark: int
 
 
 @dataclass(frozen=True)
@@ -145,18 +148,19 @@ class Leaderboard:
 
     @property
     def is_empty(self) -> bool:
-        """No tour given and no credit earned in the dates: the tab shows its empty state."""
-        return not any(row.tours or row.joined or row.referrals for row in self.rows)
+        """No tour given, no credit earned in the dates and nothing to mark: the tab shows its empty state."""
+        return not any(row.tours or row.joined or row.referrals or row.to_mark for row in self.rows)
 
 
 def _in(rng: DateRange | None, field: str) -> Q:
     return Q() if rng is None else rng.q(field)
 
 
-def leaderboard(rng: DateRange | None) -> Leaderboard:
+def leaderboard(rng: DateRange | None, now: datetime) -> Leaderboard:
     """The board for ``rng`` (None for All Time), sorted by tours given, then earned, then name.
 
-    A tour is a guide and a start time, so two attended parties on one tour count once.
+    A tour is a guide and a start time, so two attended parties on one tour count once. Tours to mark
+    are the Past tab's rows at ``now`` still Booked, one per party, as that tab lists them.
     """
     tours: dict[int, int] = dict(
         TourBooking.objects.filter(_in(rng, "starts_at"), status=TourBooking.Status.ATTENDED, guide__isnull=False)
@@ -164,6 +168,14 @@ def leaderboard(rng: DateRange | None) -> Leaderboard:
         .values("guide")
         .annotate(given=Count("starts_at", distinct=True))
         .values_list("guide", "given")
+    )
+    to_mark: dict[int, int] = dict(
+        TourBooking.objects.past(now)
+        .filter(status=TourBooking.Status.BOOKED, guide__isnull=False)
+        .order_by()
+        .values("guide")
+        .annotate(waiting=Count("pk"))
+        .values_list("guide", "waiting")
     )
     joined: dict[int, int] = {}
     referrals: dict[int, int] = {}
@@ -178,7 +190,7 @@ def leaderboard(rng: DateRange | None) -> Leaderboard:
         counts = joined if credit["kind"] == TourCredit.Kind.TOUR else referrals
         counts[credit["earner"]] = credit["count"]
         earned[credit["earner"]] = earned.get(credit["earner"], 0) + credit["cents"]
-    named = set(tours) | set(joined) | set(referrals)
+    named = set(tours) | set(joined) | set(referrals) | set(to_mark)
     members = Member.objects.filter(tour_guide_filter() | Q(pk__in=named)).distinct()
     rows = [
         LeaderRow(
@@ -187,6 +199,7 @@ def leaderboard(rng: DateRange | None) -> Leaderboard:
             joined=joined.get(member.pk, 0),
             referrals=referrals.get(member.pk, 0),
             earned_cents=earned.get(member.pk, 0),
+            to_mark=to_mark.get(member.pk, 0),
         )
         for member in members
     ]

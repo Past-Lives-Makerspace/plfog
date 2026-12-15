@@ -11,6 +11,7 @@ from membership.api_views import (
     MemberViewSet,
     WikiPageViewSet,
 )
+from tours.api_views import TourCreditViewSet
 
 router = DefaultRouter()
 router.register("members", MemberViewSet, basename="member")
@@ -21,5 +22,6 @@ router.register("plans", MembershipPlanViewSet, basename="plan")
 router.register("feedback", FeedbackRequestViewSet, basename="feedback")
 router.register("spotlight", SpotlightViewSet, basename="spotlight")
 router.register("wiki", WikiPageViewSet, basename="wiki")
+router.register("tour-credits", TourCreditViewSet, basename="tour-credit")
 
 urlpatterns = router.urls

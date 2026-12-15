@@ -13,14 +13,15 @@
 {% include "tours/partials/_page_top.html" %}
 
 <div class="hub-card pl-growth__card pl-tours-leaderboard" data-tours-leaderboard>
-  <form method="get" action="{% url 'tours:leaderboard' %}" class="pl-growth__range" data-leaderboard-range>
+  <form method="get" action="{% url 'tours:leaderboard' %}" class="pl-growth__range" x-data="{ custom: {% if selection.preset == 'custom' or form.errors %}true{% else %}false{% endif %} }" data-leaderboard-range>
     <div class="pl-equip-chips pl-growth__presets" role="group" aria-label="Dates">
       {% for key, label, query in presets %}
-      <a class="pl-equip-chip{% if selection.preset == key %} pl-equip-chip--active{% endif %}" href="?{{ query }}" data-preset="{{ key }}"{% if selection.preset == key %} aria-current="true"{% endif %}>{{ label }}</a>
+      <a class="pl-equip-chip" href="?{{ query }}" data-preset="{{ key }}"{% if selection.preset == key %} :class="{ 'pl-equip-chip--active': !custom }" aria-current="true"{% endif %}>{{ label }}</a>
       {% endfor %}
-      <label for="tours-leaderboard-from" class="pl-equip-chip{% if selection.preset == 'custom' %} pl-equip-chip--active{% endif %}" data-preset="custom"{% if selection.preset == 'custom' %} aria-current="true"{% endif %}>Custom</label>
+      <button type="button" class="pl-equip-chip" :class="{ 'pl-equip-chip--active': custom }" :aria-expanded="custom" aria-controls="tours-leaderboard-dates" @click="custom = true; $nextTick(() => document.getElementById('tours-leaderboard-from').focus())" data-preset="custom"{% if selection.preset == 'custom' %} aria-current="true"{% endif %}>Custom</button>
     </div>
-    <div class="pl-growth__dates">
+    {# From and To show only once Custom is picked (#1711), or with a custom range or its error on the page. #}
+    <div id="tours-leaderboard-dates" class="pl-growth__dates" x-show="custom"{% if selection.preset != 'custom' and not form.errors %} x-cloak{% endif %} data-leaderboard-dates>
       {% include "components/form_field.html" with field=form.date_from field_hint_off=True %}
       {% include "components/form_field.html" with field=form.date_to field_hint_off=True %}
       <input type="hidden" name="range" value="custom">
@@ -48,7 +49,7 @@
       {% for row in board.rows %}
       <tr data-leaderboard-row="{{ row.member.pk }}">
         <td data-label="Guide" class="pl-tours-leaderboard__name">{{ row.member.staff_label }}</td>
-        <td data-label="Tours Given" class="pl-tours-leaderboard__num" data-tours>{{ row.tours }}</td>
+        <td data-label="Tours Given" class="pl-tours-leaderboard__num"><span data-tours>{{ row.tours }}</span>{% if row.to_mark %} <a href="{% url 'tours:past' %}?guide={{ row.member.pk }}" class="pl-tours-leaderboard__to-mark" data-to-mark="{{ row.to_mark }}">{{ row.to_mark }} to mark</a>{% endif %}</td>
         <td data-label="Joined" class="pl-tours-leaderboard__num" data-joined>{{ row.joined }}</td>
         <td data-label="Referrals" class="pl-tours-leaderboard__num" data-referrals>{{ row.referrals }}</td>
         <td data-label="Earned" class="pl-tours-leaderboard__num" data-earned>{{ row.earned_cents|cents_as_amount }}</td>
