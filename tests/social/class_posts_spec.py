@@ -833,3 +833,55 @@ def describe_instructor_names():
 
     def it_drops_a_line_whose_first_sentence_alone_does_not_fit():
         assert class_posts._cut("Short.\n" + "x" * 50 + ".", 20) == "Short."
+
+
+@pytest.mark.django_db
+def describe_tagging_the_instructor():
+    """Morlock, 2026-12-16: "make sure to tag the person if you have them." Every automated post was filed with
+    no tags at all; the handle comes from the instructor's own contacts, and a missing one is never guessed."""
+
+    def _future_month() -> datetime.date:
+        return (timezone.localdate().replace(day=1) + datetime.timedelta(days=70)).replace(day=10)
+
+    def _instagram(member: Any, value: str, label: str = "Instagram") -> None:
+        from membership.models import MemberContact
+
+        MemberContact.objects.create(member=member, label=label, value=value, kind=MemberContact.Kind.SOCIAL)
+
+    def it_tags_the_instructor_s_instagram(bucket):
+        day = _future_month()
+        offering = _published(day)
+        _instagram(offering.instructor_list[0], "@anjali.makes")
+        class_posts.file_class_post(offering.class_record_id, day.year, day.month)
+        assert Submission.objects.get().instagram_handles == ["anjali.makes"]
+
+    def it_tags_nobody_without_a_class():
+        assert class_posts.instructor_handles(None) == []
+
+    def it_tags_nobody_when_the_instructor_has_no_instagram(bucket):
+        day = _future_month()
+        offering = _published(day)
+        _instagram(offering.instructor_list[0], "@anjali.makes", label="TikTok")
+        class_posts.file_class_post(offering.class_record_id, day.year, day.month)
+        assert Submission.objects.get().instagram_handles == []
+
+    def it_tags_every_instructor_once(bucket):
+        day = _future_month()
+        offering = _published(day)
+        second = InstructorFactory()
+        offering.set_instructors([offering.instructor_list[0], second])
+        offering = ClassOffering.objects.get(pk=offering.pk)
+        _instagram(offering.instructor_list[0], "@anjali.makes")
+        _instagram(offering.instructor_list[0], "https://www.instagram.com/anjali.makes/", label="Website")
+        _instagram(second, "IG @glenforges", label="Social")
+        class_posts.file_class_post(offering.class_record_id, day.year, day.month)
+        assert Submission.objects.get().instagram_handles == ["anjali.makes", "glenforges"]
+
+    def it_adds_a_handle_on_redraw_and_keeps_the_team_s_own_tags(bucket):
+        day = _future_month()
+        offering = _published(day)
+        class_posts.file_class_post(offering.class_record_id, day.year, day.month)
+        Submission.objects.update(instagram_handles=["pastlivesmakerspace"])
+        _instagram(offering.instructor_list[0], "@anjali.makes")
+        assert class_posts.file_class_post(offering.class_record_id, day.year, day.month) == "updated"
+        assert Submission.objects.get().instagram_handles == ["pastlivesmakerspace", "anjali.makes"]

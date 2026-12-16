@@ -258,3 +258,41 @@ def describe_MemberContact():
 
         def it_falls_back_to_the_link_icon_for_an_unrecognized_label():
             assert MemberContactFactory(label="Mastodon").social_icon == "link"
+
+    def describe_instagram_handle():
+        """The handle a class post tags (Morlock, 2026-12-16: "make sure to tag the person if you have them")."""
+
+        @pytest.mark.parametrize(
+            ("label", "value"),
+            [
+                ("Instagram", "@makerjane"),
+                ("Instagram", "makerjane"),
+                ("IG", "@makerjane."),
+                ("Insta", "makerjane"),
+                ("Social", "Instagram: @makerjane"),
+                ("Social", "IG @makerjane"),
+                ("Website", "https://www.instagram.com/makerjane/"),
+                ("Instagram", "instagram.com/makerjane"),
+                ("Instagram", "https://instagram.com/makerjane?igsh=abc123"),
+            ],
+        )
+        def it_reads_a_handle_that_is_clearly_instagram(label: str, value: str):
+            assert MemberContactFactory.build(label=label, value=value).instagram_handle == "makerjane"
+
+        @pytest.mark.parametrize(
+            ("label", "value"),
+            [
+                ("Website", "@makerjane"),
+                ("TikTok", "@makerjane"),
+                ("Instagram", "find me at the shop"),
+                ("Instagram", "https://www.instagram.com/p/C1abcDEF/"),
+                ("Instagram", "https://www.instagram.com/reel/C1abcDEF/"),
+                ("Instagram", "https://makerjane.com"),
+                ("Instagram", "jane@example.com"),
+                ("Social", "Instagram is where I post"),
+                ("Social", "Instagram: @@@"),
+                ("Social", "TikTok: @makerjane"),
+            ],
+        )
+        def it_never_guesses_one(label: str, value: str):
+            assert MemberContactFactory.build(label=label, value=value).instagram_handle is None
