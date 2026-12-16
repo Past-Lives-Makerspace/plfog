@@ -134,4 +134,9 @@ def listed_class(**kwargs: Any) -> ClassOffering:
         "eventbrite_ticket_class_id": "tc-9",
         "eventbrite_sync_state": ClassOffering.EventbriteSyncState.LISTED,
     }
-    return ClassOfferingFactory(**{**listed, **kwargs})
+    offering = ClassOfferingFactory(**{**listed, **kwargs})
+    if "eventbrite_logo_image" not in kwargs and offering.image:
+        # The publish sent this photo as the event's main image, and remembered which file it was.
+        offering.eventbrite_logo_image = offering.image.name
+        offering.save(update_fields=["eventbrite_logo_image"])
+    return offering
