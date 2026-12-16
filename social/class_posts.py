@@ -669,7 +669,7 @@ def _draw(record: ClassRecord, period: Period, existing: Submission | None) -> s
     lead = post.lead
 
     if existing is None:
-        member = lead.instructor or next(iter(lead.instructor_list), None)  # type: ignore[union-attr]
+        member = next(iter(lead.instructor_list), None)  # type: ignore[union-attr]  # the first listed (#780)
         if member is None:
             return "no instructor to file it under"
         try:
@@ -974,7 +974,8 @@ def file_catalog(year: int, month: int, member: object | None = None) -> str:
     if existing is not None:
         return _redraw_catalog(existing, names, images, render_error, catalog_caption(month_name), last_close)
 
-    filer = member or next((lead.instructor for _p, _g, lead in entries if lead.instructor), None)  # type: ignore[attr-defined]
+    # The first listed instructor of the first class that has one (#780).
+    filer = member or next((first for _p, _g, lead in entries for first in lead.instructor_list[:1]), None)  # type: ignore[attr-defined]
     if filer is None:
         return "no member to file it under"
     submission = Submission.start(

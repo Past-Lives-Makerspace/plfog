@@ -254,6 +254,15 @@ def describe_the_guild_leads_screen():
         assert "This class is in the <strong>Metalsmithing</strong> guild" in html
         assert "<strong>Ren Alvarez</strong>, who teaches it" in html
 
+    def it_names_every_listed_instructor_never_the_payee_column(instructor, guild_lead, guild_class, client):
+        # #780: the line reads the roster; with the payee column blank both teachers are still named.
+        second = InstructorFactory(full_legal_name="Kim Oduya")
+        guild_class.set_instructors([instructor, second])
+        ClassOffering.objects.filter(pk=guild_class.pk).update(instructor=None)
+        client.force_login(guild_lead.user)
+        html = _html(client, "classes:teach_class_emails", guild_class)
+        assert "<strong>Ren Alvarez and Kim Oduya</strong>, who teach it" in html
+
     def it_serves_a_guildless_class_to_no_one_who_neither_teaches_it_nor_is_an_admin(instructor, client, db):
         # Production carries 86 guild-less categories. Before ADR 0004 a fog Guild Officer who
         # also teaches reached the guild leg on them; with the role retired nobody does, so a

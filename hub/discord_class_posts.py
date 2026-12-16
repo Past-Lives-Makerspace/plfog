@@ -111,7 +111,8 @@ def _digest_blocks(now: datetime) -> list[str]:
     flexible = (
         ClassOffering.objects.bookable()
         .filter(scheduling_model=ClassOffering.SchedulingModel.FLEXIBLE)
-        .select_related("instructor", "class_record", "category")
+        .select_related("class_record", "category")
+        .prefetch_related("instructor_rows")
     )
     flexible_lines = [_class_line(offering, time_prefix=_window_prefix(offering)) for offering in flexible]
     if flexible_lines:
@@ -301,7 +302,7 @@ def _pending_offerings() -> list[ClassOffering]:
         ClassOffering.objects.bookable()
         .listed()  # a No longer offered class is not announced as new (#1260)
         .filter(channel_announced_at__isnull=True)
-        .select_related("category", "instructor", "area", "class_record")
+        .select_related("category", "area", "class_record")
         .prefetch_related("sessions", "gallery_images", "instructor_rows")
     )
 

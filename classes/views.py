@@ -135,6 +135,7 @@ from classes.models import (
     Category,
     ClassApproval,
     ClassImage,
+    ClassInstructor,
     ClassNotReadyError,
     ClassOffering,
     ClassRecord,
@@ -1284,7 +1285,7 @@ def _register_run(class_slug: str, pk: int) -> ClassOffering:
     A run whose class is not ``class_slug`` is a 404 too, so one run has one register address.
     """
     offering = get_object_or_404(
-        ClassOffering.objects.public().select_related("category", "instructor", "class_record"),
+        ClassOffering.objects.public().select_related("category", "class_record"),
         pk=pk,
     )
     if offering.register_kwargs["class_slug"] != class_slug:
@@ -2389,7 +2390,7 @@ def _guild_lead_review_queue(member: Member) -> list[dict]:
     """
     offerings = (
         ClassOffering.objects.awaiting_guild_lead(member)
-        .select_related("category", "instructor")
+        .select_related("category")
         .prefetch_related("approvals")
         .order_by("created_at")
     )
@@ -4529,7 +4530,7 @@ def class_preview(request: HttpRequest, pk: int) -> HttpResponse:
     Access control for the share link (#1433).
     """
     offering = get_object_or_404(
-        ClassOffering.objects.select_related("category", "instructor").prefetch_related("sessions", "gallery_images"),
+        ClassOffering.objects.select_related("category").prefetch_related("sessions", "gallery_images"),
         pk=pk,
     )
     access = _preview_access(request, offering)
@@ -4589,7 +4590,7 @@ def class_shared_preview(request: HttpRequest, token: str) -> HttpResponse:
     switched-off token is a 404, and the class number never appears in the link.
     """
     offering = get_object_or_404(
-        ClassOffering.objects.select_related("category", "instructor").prefetch_related("sessions", "gallery_images"),
+        ClassOffering.objects.select_related("category").prefetch_related("sessions", "gallery_images"),
         share_token=token,
     )
     return _render_class_preview(request, offering, is_shared_view=True)
@@ -4606,7 +4607,7 @@ def class_review_preview(request: HttpRequest, token: str) -> HttpResponse:
     """
     approval = get_object_or_404(ClassApproval, token=token)
     offering = get_object_or_404(
-        ClassOffering.objects.select_related("category", "instructor").prefetch_related("sessions", "gallery_images"),
+        ClassOffering.objects.select_related("category").prefetch_related("sessions", "gallery_images"),
         pk=approval.class_offering_id,
     )
     return _render_class_preview(request, offering)
@@ -4682,7 +4683,6 @@ def admin_overview(request: HttpRequest) -> HttpResponse:
                 filter=Q(sessions__starts_at__gte=now, sessions__starts_at__lt=week_end),
             )
         )
-        .select_related("instructor")
         .distinct()
         .order_by("next_session_at")
     )
@@ -4695,7 +4695,6 @@ def admin_overview(request: HttpRequest) -> HttpResponse:
             )
         )
         .filter(waiting__gt=0)
-        .select_related("instructor")
         .order_by("-waiting")
     )
 
@@ -4798,7 +4797,7 @@ def _with_guild_leads_queue(now: Any) -> list[_GuildLeadQueueRow]:
 
     offerings = (
         ClassOffering.objects.awaiting_guild_lead_any()
-        .select_related("instructor", "category__guild__guild_lead")
+        .select_related("category__guild__guild_lead")
         .prefetch_related("approvals")
         .order_by("created_at")
     )
@@ -4866,7 +4865,7 @@ def admin_classes(request: HttpRequest) -> HttpResponse:
     group_filter = request.GET.get("group", "").strip()
 
     base = (
-        ClassOffering.objects.select_related("instructor", "category__guild")
+        ClassOffering.objects.select_related("category__guild")
         .with_lifecycle_inputs()
         # The badge note reads the latest bouncing row, and the Instructor cell every listed name
         # (#686); prefetching keeps both off the per-row path.
@@ -4883,12 +4882,14 @@ def admin_classes(request: HttpRequest) -> HttpResponse:
             # The bookable() contract's name for the same fact, so minimum_signups_at_stake costs no query per row.
             first_session_at=Min("sessions__starts_at"),
             last_session=Max("sessions__starts_at"),
-            # The name the Instructor cell starts with (Member.staff_label leads with the preferred
-            # name, else the legal name), so sorting that column matches what the reader sees. NULL
-            # for instructorless classes.
-            instructor_name=Coalesce(
-                NullIf("instructor__preferred_name", Value("")),
-                "instructor__full_legal_name",
+            # The name the Instructor cell starts with: the first listed instructor's (#780), as
+            # Member.staff_label leads with the preferred name, else the legal name, so sorting that
+            # column matches what the reader sees. NULL for instructorless classes.
+            instructor_name=Subquery(
+                ClassInstructor.objects.filter(class_offering=OuterRef("pk"))
+                .order_by("added_at", "pk")
+                .annotate(name=Coalesce(NullIf("member__preferred_name", Value("")), "member__full_legal_name"))
+                .values("name")[:1]
             ),
         )
     )
@@ -5351,7 +5352,7 @@ def _class_screen_offering(pk: int) -> ClassOffering:
         # Seat-holders only, like the two class lists. No distinct=True: nothing here joins a
         # multi-valued relation (``prefetch_related`` is a second query, not a join), so the
         # count cannot be inflated.
-        ClassOffering.objects.select_related("instructor", "category__guild")
+        ClassOffering.objects.select_related("category__guild")
         .prefetch_related("sessions")
         .annotate(
             registration_count=Count(

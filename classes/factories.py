@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+from typing import Any
 
 import factory
 from django.contrib.auth import get_user_model
@@ -127,6 +128,29 @@ class ClassOfferingFactory(DjangoModelFactory):
     # gallery (empty-state or exact-count tests).
     image = factory.django.ImageField(width=4, height=4, color="blue")
 
+    @classmethod
+    def _create(cls, model_class: Any, *args: Any, **kwargs: Any) -> models.ClassOffering:
+        """``instructor=a`` lists ``a`` as the class's one instructor (#780).
+
+        The member goes on the roster, never into the payee column: the save after
+        :meth:`ClassOffering.set_instructors` writes the column from the first row, as it does for
+        every class in production. ``instructor=None`` makes a class nobody is listed on.
+        """
+        instructor = kwargs.pop("instructor", None)
+        offering = super()._create(model_class, *args, **kwargs)
+        if instructor is not None:
+            offering.set_instructors([instructor])
+        return offering
+
+    @classmethod
+    def _build(cls, model_class: Any, *args: Any, **kwargs: Any) -> models.ClassOffering:
+        """An unsaved class names ``instructor=a`` in :attr:`ClassOffering.instructor_list`, as the composer does."""
+        instructor = kwargs.pop("instructor", None)
+        offering = super()._build(model_class, *args, **kwargs)
+        if instructor is not None:
+            offering.pending_instructors = [instructor]
+        return offering
+
     @factory.post_generation
     def gallery(obj, create, extracted, **kwargs):  # noqa: N805  # factory-boy hook, obj is the instance
         if not create:
@@ -138,9 +162,9 @@ class ClassOfferingFactory(DjangoModelFactory):
     @factory.post_generation
     def instructors(obj, create, extracted, **kwargs):  # noqa: N805  # factory-boy hook, obj is the instance
         """``instructors=[b, a]`` lists exactly those members in that order (#686): b first and the payee,
-        whatever ``instructor`` said. The row ``ClassOffering.save`` seeded from ``instructor`` is
-        cleared first, because ``set_instructors`` keeps a listed member's place and would otherwise
-        put a first ``instructor=a`` ahead of b. Left out, the class keeps that one seeded row.
+        whatever ``instructor`` said. The row ``_create`` listed from ``instructor`` is cleared first,
+        because ``set_instructors`` keeps a listed member's place and would otherwise put a first
+        ``instructor=a`` ahead of b. Left out, the class keeps that one row.
         """
         if not create or extracted is None:
             return

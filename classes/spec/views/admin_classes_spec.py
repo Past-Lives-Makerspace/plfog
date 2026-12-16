@@ -179,6 +179,20 @@ def describe_classes_sorting():
         assert _rows(client, "?sort=instructor_name&dir=asc") == ["by-abe", "by-sam", "by-zed", "nobody"]
         assert _rows(client, "?sort=instructor_name&dir=desc") == ["by-zed", "by-sam", "by-abe", "nobody"]
 
+    def it_sorts_by_the_first_listed_instructor_never_the_payee_column(admin_user, client, db):
+        # #780: the sort reads the roster's first row; a blank or stale payee column changes nothing.
+        from classes.factories import ClassOfferingFactory, InstructorFactory
+        from classes.models import ClassOffering
+
+        client.force_login(admin_user)
+        abe, zed = InstructorFactory(full_legal_name="Abe First"), InstructorFactory(full_legal_name="Zed Last")
+        mid = InstructorFactory(full_legal_name="Mia Middle")
+        zed_first = ClassOfferingFactory(slug="zed-then-abe", instructor=zed, instructors=[zed, abe])
+        mid_only = ClassOfferingFactory(slug="mia", instructor=mid)
+        ClassOffering.objects.filter(pk=zed_first.pk).update(instructor=abe)
+        ClassOffering.objects.filter(pk=mid_only.pk).update(instructor=None)
+        assert _rows(client, "?sort=instructor_name&dir=asc") == ["mia", "zed-then-abe"]
+
     def it_falls_back_to_the_default_order_for_an_unknown_sort(admin_user, client, db):
         from classes.factories import ClassOfferingFactory
 

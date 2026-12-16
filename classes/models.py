@@ -1636,6 +1636,10 @@ def _and_list(names: list[str]) -> str:
 
 
 class ClassOffering(HeroCropMixin, models.Model):
+    #: Who a class not saved yet will list (#780): :attr:`instructor_list` answers with it until the
+    #: class has rows. The composer sets it to the author; nothing stores it.
+    pending_instructors: Sequence["Member"] = ()
+
     class Status(models.TextChoices):
         DRAFT = "draft", "Draft"
         PENDING = "pending", "Pending Review"
@@ -2835,11 +2839,11 @@ class ClassOffering(HeroCropMixin, models.Model):
 
         The rows' manager joins the member, so a queryset that prefetched ``instructor_rows``
         answers this from the cache: a catalog of cards costs one rows query, not one per card.
-        A class not yet saved has no rows; it answers with the payee set in memory (the composer
-        names the author on a new class this way), or nobody.
+        A class not yet saved has no rows; it answers with :attr:`pending_instructors` (the
+        composer names the author on a new class this way), or nobody.
         """
         if self.pk is None:
-            return [self.instructor] if self.instructor is not None else []
+            return list(self.pending_instructors)
         return [row.member for row in self.instructor_rows.all()]
 
     @property
@@ -2885,18 +2889,16 @@ class ClassOffering(HeroCropMixin, models.Model):
         self._sync_payee()
 
     def _sync_payee(self) -> None:
-        """Keep ``instructor`` equal to the first listed instructor, on every save.
+        """Keep the ``instructor`` column equal to the first listed instructor, on every save.
 
-        The rows are the source of truth. A class with rows gets its payee from the first
-        row, whatever was assigned to ``instructor`` in memory. A class with no rows and an
-        ``instructor`` (a factory, Run Again, the legacy import, a row the previous release
-        saved during the deploy window) seeds that member as its first row, so nobody loses
-        the access they had. The write bypasses :meth:`save`, so this cannot recurse.
+        The rows are the only source of truth and nothing reads the column any more (#780). It is
+        still written so the release serving during a deploy reads the right payee, until a later
+        release drops it. A class with no rows leaves it as it is: whoever makes a class lists its
+        instructors with :meth:`set_instructors`. The write bypasses :meth:`save`, so this cannot
+        recurse; comparing with the value in memory only spares a needless write.
         """
         first = self.instructor_rows.order_by("added_at", "pk").values_list("member_id", flat=True).first()
         if first is None:
-            if self.instructor_id is not None:
-                ClassInstructor.objects.create(class_offering=self, member_id=self.instructor_id)
             return
         if first != self.instructor_id:
             type(self)._default_manager.filter(pk=self.pk).update(instructor_id=first)
@@ -5460,9 +5462,8 @@ class ClassOffering(HeroCropMixin, models.Model):
             for faq in ClassFaq.objects.filter(class_offering_id=source_pk).order_by("sort_order", "pk")
             if not is_locked_class_faq(faq.question)
         )
-        # Every instructor comes across in the source's order (#686). The clone's save already
-        # seeded the payee (the source's first) as its first row, so only the rest are added. A
-        # source with nobody listed (six legacy runs carry no instructor) clones with nobody.
+        # Every instructor comes across in the source's order (#686). A source with nobody listed
+        # (six legacy runs carry no instructor) clones with nobody.
         source_instructors = [
             row.member for row in ClassInstructor.objects.filter(class_offering_id=source_pk).select_related("member")
         ]
