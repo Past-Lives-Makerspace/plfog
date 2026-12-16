@@ -289,7 +289,11 @@ def describe_credit_newsletter_click():
         reg = _reg()
         assert marketing.credit_newsletter_click(reg, _Clicks(_click(reg, 2))) is True
         reg.refresh_from_db()
-        assert (reg.came_from_source, reg.came_from_medium, reg.came_from_campaign) == ("newsletter", "email", "dec-catalog")
+        assert (reg.came_from_source, reg.came_from_medium, reg.came_from_campaign) == (
+            "newsletter",
+            "email",
+            "dec-catalog",
+        )
         assert marketing.came_from(reg) == "December class catalog email (sent Dec 5)"
         assert marketing.came_from_tally(reg) == (1, 14800)
 
@@ -346,7 +350,9 @@ def describe_credit_newsletter_click():
         reg.class_offering.instructors.add(InstructorFactory())
         _admin("admin@example.com")
         clicks = _Clicks(_click(reg, 2, "", "Holiday hours"))
-        monkeypatch.setattr("core.integrations.mailchimp.MailchimpClient.from_site_config", classmethod(lambda cls: clicks))
+        monkeypatch.setattr(
+            "core.integrations.mailchimp.MailchimpClient.from_site_config", classmethod(lambda cls: clicks)
+        )
         emit_instructor_new_registration(reg)
         send_admin_registration_notification(reg)
         assert clicks.asked == 1

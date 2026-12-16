@@ -251,7 +251,6 @@ class MailchimpClient:
         logger.warning("Mailchimp tags write failed for %s: %s %s", email, response.status_code, response.text[:300])
         return TagWrite.FAILED
 
-
     def email_clicks(self, email: str, *, timeout: float = CLICK_LOOKUP_TIMEOUT_SECONDS) -> list[EmailClick]:
         """The contact's clicks on our campaigns, newest first. Read-only.
 

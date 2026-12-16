@@ -48,8 +48,12 @@ def describe_email_clicks():
 
     def it_keeps_only_clicks_newest_first(client):
         activity = [
-            {"activity_type": "click", "created_at_timestamp": "2026-12-06T18:41:00+00:00",
-             "campaign_id": "c1", "campaign_title": "December catalog"},
+            {
+                "activity_type": "click",
+                "created_at_timestamp": "2026-12-06T18:41:00+00:00",
+                "campaign_id": "c1",
+                "campaign_title": "December catalog",
+            },
             {"activity_type": "open", "created_at_timestamp": "2026-12-07T17:54:00+00:00", "campaign_id": "c1"},
             {"activity_type": "click", "created_at_timestamp": "2026-12-07T17:54:00Z", "campaign_id": "c2"},
             {"activity_type": "click"},
