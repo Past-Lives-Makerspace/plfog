@@ -137,7 +137,7 @@ def heard_about(registration: Registration) -> str:
     The tags only see the last click; this is the person's own word for what came before it (a
     Google search, a friend), so every place that names the source shows it too.
     """
-    for answer in registration.custom_answers.all():
+    for answer in registration.custom_answers.select_related("question"):
         if _FIND_US_PROMPT.search(answer.question.prompt):
             return answer.answer_text.strip()
     return ""

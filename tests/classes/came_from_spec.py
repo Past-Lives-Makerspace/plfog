@@ -125,6 +125,16 @@ def describe_heard_about():
     def it_is_blank_when_no_such_question_was_answered(db):
         assert marketing.heard_about(_reg()) == ""
 
+    def it_reads_every_answer_in_one_query(db, django_assert_num_queries):
+        # Each answer's question was fetched on its own: one query per answer on every email (bot review, #1690).
+        reg = _reg()
+        for prompt in ("Shirt size?", "Dietary needs?", "Experience level?"):
+            _said(reg, "n/a", prompt=prompt)
+        _said(reg, "Google Search")
+        reg = Registration.objects.get(pk=reg.pk)
+        with django_assert_num_queries(1):
+            assert marketing.heard_about(reg) == "Google Search"
+
 
 def describe_they_said():
     def it_is_their_answer(db):
