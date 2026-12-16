@@ -33,7 +33,8 @@ import contextlib
 from collections import defaultdict
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
+from enum import Enum, auto
 from operator import attrgetter
 from typing import TYPE_CHECKING, Any, cast
 
@@ -787,22 +788,43 @@ def _send_one(pk: int, now: datetime, snapshots: list[tuple[Any, Any]], run: Pay
         if payout is None:
             return
         if payout.status == Payout.Status.FAILED:
-            if in_snapshot(payout.paid_on, snapshots):
-                with contextlib.suppress(*_UNANSWERED):  # no answer from Stripe: try again next run
-                    if payout.give_up():
-                        run.gave_up += 1
+            if not _retry_failed(payout, snapshots, run):
                 return
-            if not _refresh_amount(payout):  # a retry uses a new key, so it may carry a new amount
-                return
-            payout.retry()
-        elif payout.attempted_at is None and not _refresh_amount(payout):
-            return
         else:
+            if payout.attempted_at is None:
+                earnings = _current_earnings(payout)
+                due_at = _moved_later(payout, earnings, now)
+                if due_at is not None:
+                    _hold(payout, due_at, run)  # without a definite answer it waits; the stale path decides
+                    return
+                if not _refresh_amount(payout, earnings):
+                    return
             payout.send()
         if payout.status == Payout.Status.SENT:
             run.sent += 1
         else:
             run.failed += 1
+
+
+def _retry_failed(payout: Payout, snapshots: list[tuple[Any, Any]], run: PayoutRun) -> bool:
+    """Retry a rejected transfer under the caller's lock; False when it is not retried this run.
+
+    A share paid in snapshotted dates is given up instead. One with nothing left to pay (a refund, or a
+    class with no session left, #993) is never owed by hand: ``_hold`` records it NOTHING_DUE. Only a
+    refused lookup goes on to the give up or the refresh, as before.
+    """
+    earnings = _current_earnings(payout)
+    if not earnings and _hold(payout, None, run) is not _Held.REFUSED:
+        return False
+    if in_snapshot(payout.paid_on, snapshots):
+        with contextlib.suppress(*_UNANSWERED):  # no answer from Stripe: try again next run
+            if payout.give_up():
+                run.gave_up += 1
+        return False
+    if not _refresh_amount(payout, earnings):  # a retry uses a new key, so it may carry a new amount
+        return False
+    payout.retry()
+    return True
 
 
 def _give_up_stale(pk: int, now: datetime, run: PayoutRun) -> None:
@@ -817,6 +839,16 @@ def _give_up_stale(pk: int, now: datetime, run: PayoutRun) -> None:
         )
         if payout is None:
             return
+        earnings = _current_earnings(payout)
+        due_at = _moved_later(payout, earnings, now)
+        if due_at is not None or not earnings:
+            # Its class moved later or has no session left (#993): never owed by hand for a class not held.
+            # A refused lookup decides nothing, so it is owed by hand below like any stale share.
+            held = _hold(payout, due_at, run)
+            if held is _Held.NO_ANSWER:
+                payout.alert_unsendable()
+            if held is not _Held.REFUSED:
+                return
         if payout.failure_reason and payout.failure_reason != PAYOUT_LOOKUP_UNREACHABLE:
             reason = f"Not sent within 3 days of falling due. Stripe's last answer: {payout.failure_reason}"
         else:
@@ -827,6 +859,42 @@ def _give_up_stale(pk: int, now: datetime, run: PayoutRun) -> None:
         except _UNANSWERED:
             # The lookup got no answer, so it cannot be owed by hand yet; flag it and alert once.
             payout.alert_unsendable()
+
+
+def _moved_later(payout: Payout, earnings: list[Earning], now: datetime) -> datetime | None:
+    """The new due date of a share Stripe never tried whose class moved past ``now`` (#993), else None.
+
+    ``refresh_unsent_due_dates`` re-dates only a row still ahead of ``now``; one whose old date passed
+    while the job was down is caught here, under the row lock, before it is sent or given up. A
+    settled share's ``Earning.due_at`` is its recorded date, so it never moves here.
+    """
+    if payout.attempted_at is not None or not earnings:
+        return None
+    due_at = earnings[0].due_at
+    return due_at if due_at > now else None
+
+
+class _Held(Enum):
+    """What ``_hold`` did: held the row back (or found it SENT), or changed nothing because Stripe gave no answer
+    or refused the lookup."""
+
+    DONE = auto()
+    NO_ANSWER = auto()
+    REFUSED = auto()
+
+
+def _hold(payout: Payout, due_at: datetime | None, run: PayoutRun) -> _Held:
+    """``Payout.hold_unsent`` under the caller's lock: re-dated to ``due_at``, NOTHING_DUE when None (or kept
+    FAILED when part of it landed), or SENT when an earlier attempt landed."""
+    try:
+        payout.hold_unsent(due_at)
+    except _UNANSWERED:
+        return _Held.NO_ANSWER
+    except stripe.StripeError:
+        return _Held.REFUSED
+    if payout.status == Payout.Status.SENT:
+        run.sent += 1
+    return _Held.DONE
 
 
 def _current_earnings(payout: Payout) -> list[Earning]:
@@ -851,8 +919,10 @@ def _current_earnings(payout: Payout) -> list[Earning]:
     return _earnings([], _bookings().filter(pk=payout.orientation_booking_id))
 
 
-def _refresh_amount(payout: Payout) -> bool:
+def _refresh_amount(payout: Payout, earnings: list[Earning] | None = None) -> bool:
     """Before an attempt under a new key, re-read the share: a refund since it was recorded lowers it.
+
+    ``earnings`` is ``_current_earnings(payout)`` when the caller already read it under the row lock.
 
     A row frozen by a snapshot can wait weeks for its class, and a retry can follow a refund.
     A replay of an unanswered attempt keeps its amount (same key, same request). Returns
@@ -870,14 +940,13 @@ def _refresh_amount(payout: Payout) -> bool:
         if status == EquipmentReservation.Status.PENDING_APPROVAL:
             return False
         if status != EquipmentReservation.Status.CONFIRMED and not cast("Any", payout.reservation).kept_payment:
-            payout.status = Payout.Status.NOTHING_DUE
-            payout.save(update_fields=["status"])
+            payout.record_nothing_due()
             return False
-    earnings = _current_earnings(payout)
+    if earnings is None:
+        earnings = _current_earnings(payout)
     share = earnings[0].share_cents if earnings else 0
     if share <= 0:
-        payout.status = Payout.Status.NOTHING_DUE
-        payout.save(update_fields=["status"])
+        payout.record_nothing_due()
         return False
     if share != payout.amount_cents:
         payout.amount_cents = share
@@ -906,7 +975,12 @@ def freeze_split(snapshot: ReconciliationSnapshot, window: Any) -> None:
         _sales().filter(sold_at__gte=window.start_dt, sold_at__lt=window.end_dt),
         _tour_credits().filter(created_at__gte=window.start_dt, created_at__lt=window.end_dt),
     )
-    earlier = [earning for earning in _fell_due_in(window) if window.start_dt <= earning.due_at < window.end_dt]
+    periods = snapshotted_by_due()
+    earlier = [
+        earning
+        for earning in _fell_due_in(window)
+        if window.start_dt <= owed_from(earning.due_at, periods) < window.end_dt
+    ]
     accounts = _accounts([*paid_in, *earlier])
     since = _payouts_since()
     recorded = [earning for earning in paid_in if earning.payout is not None]
@@ -931,16 +1005,24 @@ def freeze_split(snapshot: ReconciliationSnapshot, window: Any) -> None:
 
 def _fell_due_in(window: Any) -> list[Earning]:
     """Earnings paid before ``window`` that may fall due inside it: by the recorded ``Payout.due_at``
-    once there is a row, else by the base ``run_payouts`` uses. The caller tests ``Earning.due_at``."""
+    once there is a row, else by the base ``run_payouts`` uses; or owed in it after a snapshot froze
+    the day they fell due (``owed_after_snapshot``, #993). The caller tests ``owed_from``."""
     from membership.models import OrientationBooking
 
-    due = fell_due_between(window.start_dt, window.end_dt)
+    periods = snapshotted_by_due()
+
+    def fell_due(relation: str = "payout") -> Q:
+        return fell_due_between(window.start_dt, window.end_dt, relation) | owed_after_snapshot(
+            window.start_dt, periods, relation
+        )
+
+    due = fell_due()
     return _earnings(
         unique_rows(
             _registrations()
             .filter(confirmed_at__lt=window.start_dt, is_pre_cms=False)
             .annotate(due_base=Greatest("first_session_at", "confirmed_at"))
-            .filter(fell_due_between(window.start_dt, window.end_dt, "payouts"))
+            .filter(fell_due("payouts"))
         ),
         _bookings()
         .filter(OrientationBooking.money_before_q(window.start_dt))
@@ -954,10 +1036,7 @@ def _fell_due_in(window: Any) -> list[Earning]:
         _cubby_payments().filter(paid_at__lt=window.start_dt).annotate(due_base=F("paid_at")).filter(due),
         # Nor is a piece sold (#1484); a sale has a row per artist, like a registration.
         unique_rows(
-            _sales()
-            .filter(sold_at__lt=window.start_dt)
-            .annotate(due_base=F("sold_at"))
-            .filter(fell_due_between(window.start_dt, window.end_dt, "payouts"))
+            _sales().filter(sold_at__lt=window.start_dt).annotate(due_base=F("sold_at")).filter(fell_due("payouts"))
         ),
         # Nor is a tour credit (#1311): it falls due 48 hours after it was recorded.
         _tour_credits().filter(created_at__lt=window.start_dt).annotate(due_base=F("created_at")).filter(due),
@@ -973,14 +1052,67 @@ def fell_due_between(start: datetime, end: datetime, relation: str = "payout") -
     (#780); the filter then matches when any of them does, and may list it once per row
     (``unique_rows``).
     """
-    settled = (
+    settled = _settled(relation)
+    moving = Q(due_base__gte=start - PAYOUT_DELAY, due_base__lt=end - PAYOUT_DELAY) & ~settled
+    return moving | (settled & Q(**{f"{relation}__due_at__gte": start, f"{relation}__due_at__lt": end}))
+
+
+def _settled(relation: str) -> Q:
+    """A filter on a source: its share's ``Payout`` row is settled (``Payout.is_settled``)."""
+    return (
         Q(**{f"{relation}__counted_owed_in__isnull": False})
         | Q(**{f"{relation}__owed_since__isnull": False})
         | Q(**{f"{relation}__status__in": Payout.SETTLED_STATUSES})
         | Q(**{f"{relation}__paid_by_hand_at__isnull": False})
     )
-    moving = Q(due_base__gte=start - PAYOUT_DELAY, due_base__lt=end - PAYOUT_DELAY) & ~settled
-    return moving | (settled & Q(**{f"{relation}__due_at__gte": start, f"{relation}__due_at__lt": end}))
+
+
+def snapshotted_by_due() -> list[tuple[date, date]]:
+    """The dates of every snapshot taken since #985, which counted Owed now by the window a share fell due in."""
+    from billing.reconciliation import SPLIT_BY_DUE_KEY
+
+    return list(
+        ReconciliationSnapshot.objects.filter(results__has_key=SPLIT_BY_DUE_KEY).values_list(
+            "period_start", "period_end"
+        )
+    )
+
+
+def owed_from(due_at: datetime, periods: list[tuple[date, date]]) -> datetime:
+    """When a share due at ``due_at`` and counted by no snapshot becomes owed (#993).
+
+    ``due_at`` itself, unless a snapshot in ``periods`` (``snapshotted_by_due``) already froze that
+    day: a class date corrected into those dates after the snapshot was taken would then never be
+    counted, so the share is owed from the first day after the run of snapshotted dates holding it.
+    """
+    from billing.payments_panel import PanelWindow
+
+    day = timezone.localdate(due_at)
+    covering = [end for start, end in periods if start <= day <= end]
+    if not covering:
+        return due_at
+    while covering:
+        day = max(covering) + timedelta(days=1)
+        covering = [end for start, end in periods if start <= day <= end]
+    return PanelWindow(start=day, end=day).start_dt
+
+
+def owed_after_snapshot(start: datetime, periods: list[tuple[date, date]], relation: str = "payout") -> Q:
+    """A filter on a source annotated with ``due_base``: its share, paid by hand and not settled, fell due
+    before ``start`` on or after the first day a snapshot in ``periods`` covers (#993).
+
+    Such a share may be owed in a window starting at ``start`` (``owed_from``); the caller tests that.
+    A share on the Stripe side is left to the send job. Matches nothing when no snapshot was taken
+    since #985.
+    """
+    from billing.payments_panel import PanelWindow
+
+    if not periods:
+        return Q(pk__in=[])
+    first = min(period_start for period_start, _ in periods)
+    since = PanelWindow(start=first, end=first).start_dt
+    by_hand = Q(**{f"{relation}__isnull": True}) | Q(**{f"{relation}__status": Payout.Status.OWED_MANUALLY})
+    return Q(due_base__gte=since - PAYOUT_DELAY, due_base__lt=start - PAYOUT_DELAY) & by_hand & ~_settled(relation)
 
 
 def mark_counted_owed(snapshot: ReconciliationSnapshot, result: ReconciliationResult) -> None:
@@ -1256,7 +1388,8 @@ class LinePayout:
     ``due_at`` is the share's ``Earning.due_at``, the one rule the Stripe payouts follow too.
     ``owed_at`` places an OWED share in the one window whose Owed now counts it (#985): the end
     of the snapshot that already counted it, else when Stripe gave it up (``Payout.owed_since``),
-    else ``due_at``.
+    else ``due_at``, moved past any snapshot that froze that day before its date was corrected into
+    it (``owed_from``, #993).
     """
 
     state: LineState
@@ -1407,6 +1540,7 @@ def line_payouts(
         _tour_credits().filter(pk__in=credit_pks),
     )
     since = _payouts_since()
+    periods = snapshotted_by_due()
     states: dict[ShareKey, LinePayout] = {}
     for earning in earnings:
         state = _line_state(earning, accounts.get(earning.payee.pk), since, now)
@@ -1415,14 +1549,14 @@ def line_payouts(
             state,
             _sent_at(earning),
             earning.due_at,
-            _owed_at(earning),
+            _owed_at(earning, periods),
             None if payout is None else payout.paid_by_hand_at,
         )
     return states
 
 
-def _owed_at(earning: Earning) -> datetime:
-    """Where an owed share counts in Owed now (``LinePayout.owed_at``)."""
+def _owed_at(earning: Earning, periods: list[tuple[date, date]]) -> datetime:
+    """Where an owed share counts in Owed now (``LinePayout.owed_at``); ``periods`` is ``snapshotted_by_due()``."""
     from billing.payments_panel import PanelWindow
 
     payout = earning.payout
@@ -1431,7 +1565,7 @@ def _owed_at(earning: Earning) -> datetime:
         return PanelWindow(start=counted.period_start, end=counted.period_end).end_dt - timedelta(microseconds=1)
     if payout is not None and payout.owed_since is not None:
         return payout.owed_since
-    return earning.due_at
+    return owed_from(earning.due_at, periods)
 
 
 def _line_state(earning: Earning, account: PayoutAccount | None, since: datetime | None, now: datetime) -> LineState:

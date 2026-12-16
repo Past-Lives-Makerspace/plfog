@@ -3175,6 +3175,41 @@ class Payout(models.Model):
         self.save(update_fields=["attempt"])
         self.send()
 
+    def hold_unsent(self, due_at: datetime | None) -> None:
+        """Hold back a share whose class moved later or has nothing left to pay (#993), unless it landed.
+
+        First asks Stripe whether an earlier attempt landed after all: ``send`` runs inside the
+        caller's row lock, so a crash rolls back ``attempted_at`` though the transfer may exist. If it
+        landed, the row is SENT. Only a definite "no transfer" holds it back: ``due_at`` re-dates it to
+        its class's new date, or None records NOTHING_DUE. A share part of which landed is never
+        NOTHING_DUE: it stays FAILED and the admins are alerted, as ``give_up`` does.
+
+        Raises:
+            stripe.StripeError: the lookup got no answer or was refused; nothing changed. A refusal
+                never re-dates: Stripe forgets the idempotency key after 24 hours, so a later send
+                under the same key could pay twice.
+        """
+        if self._find_landed():
+            return
+        if due_at is not None:
+            self.due_at = due_at
+            self.failure_reason = ""  # a lookup that could not reach Stripe flagged it; this one answered
+            self.save(update_fields=["due_at", "failure_reason"])
+            return
+        self.record_nothing_due()
+
+    def record_nothing_due(self) -> None:
+        """Nothing is left to send for this share (a refund, a declined reservation, no session left), so it is NOTHING_DUE.
+
+        The one way a row becomes NOTHING_DUE (#993): a share part of which Stripe already sent never does,
+        since the payee holds that money. It stays FAILED and the admins are alerted once (``_keep_retrying``).
+        """
+        if self.landed_parts():
+            self._keep_retrying("Nothing is left to pay for this share.")
+            return
+        self.status = self.Status.NOTHING_DUE
+        self.save(update_fields=["status"])
+
     def give_up(self, reason: str = "", *, lookup: bool = True, by_snapshot: bool = False) -> bool:
         """Stop trying: the finance lead pays the share by hand, and it is never sent again.
 

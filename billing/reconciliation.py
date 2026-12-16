@@ -1647,7 +1647,7 @@ def _due_earlier_lines(
     (``_owed_for``). A payment inside a period a
     snapshot froze before #985 is left out: that snapshot already counted its share as owed. An
     old class site signup (#1003) is never owed, so it is left out too.
-    Ten queries for any number of lines.
+    Eleven queries for any number of lines.
     """
     from datetime import timedelta
 
@@ -1655,14 +1655,18 @@ def _due_earlier_lines(
     from django.db.models.functions import Greatest
 
     from billing.models import ReconciliationSnapshot
-    from billing.payouts import fell_due_between, in_snapshot, unique_rows
+    from billing.payouts import fell_due_between, in_snapshot, owed_after_snapshot, snapshotted_by_due, unique_rows
     from classes.models import Registration
     from membership.models import CubbyPayment, EquipmentReservation, OrientationBooking
 
-    # Fell due in the window, became owed by hand in it after a give up, or counted by its snapshot.
+    periods = snapshotted_by_due()
+
+    # Fell due in the window, became owed by hand in it after a give up, or counted by its snapshot; or fell
+    # due on a day a snapshot had already frozen, so it is owed from the first day after it (#993).
     def due(relation: str) -> Q:
         return (
             fell_due_between(window.start_dt, min(window.end_dt, now + timedelta(microseconds=1)), relation)
+            | owed_after_snapshot(window.start_dt, periods, relation)
             | Q(**{f"{relation}__owed_since__gte": window.start_dt, f"{relation}__owed_since__lt": window.end_dt})
             | Q(
                 **{

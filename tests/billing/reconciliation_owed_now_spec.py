@@ -763,3 +763,74 @@ def describe_a_cubby_share():
         november = PanelWindow(start=date(2026, 11, 1), end=date(2026, 11, 30))
         with patch("django.utils.timezone.now", return_value=datetime(2026, 11, 5, 18, tzinfo=UTC)):
             assert _cubby_row(build_reconciliation(window=november), payment).owed_now_cents == frozen.total_cents
+
+
+def describe_a_date_corrected_into_a_snapshotted_month():
+    """#993: a class corrected to an earlier date after its month was snapshotted is owed once, in the next open window."""
+
+    NOVEMBER = PanelWindow(start=date(2026, 11, 1), end=date(2026, 11, 30))
+    DECEMBER = PanelWindow(start=date(2026, 12, 1), end=date(2026, 12, 31))
+    DEC_1 = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)  # 1 AM in Portland: November is over
+
+    def _correct_to(reg: Registration, when: datetime) -> None:
+        reg.class_offering.sessions.update(starts_at=when, ends_at=when + timedelta(hours=2))
+
+    def it_counts_it_in_the_next_open_window_and_never_again():
+        instructor = _instructor()
+        reg = _registration(
+            instructor, paid_at=datetime(2026, 9, 20, 18, tzinfo=UTC), class_at=datetime(2026, 11, 20, 18, tzinfo=UTC)
+        )
+        october = _october_snapshot()
+        assert _owed_now(OCTOBER, instructor, NOV_1) == 0  # Not yet due then
+        # On Nov 3 the treasurer learns it ran on Oct 10: its share fell due Oct 12, inside frozen October.
+        _correct_to(reg, datetime(2026, 10, 10, 18, tzinfo=UTC))
+        nov_5 = datetime(2026, 11, 5, 18, tzinfo=UTC)
+        assert _owed_now(NOVEMBER, instructor, nov_5) == 7000
+        with patch("django.utils.timezone.now", return_value=nov_5):
+            november = build_reconciliation(window=NOVEMBER)
+            live_october = build_reconciliation(window=OCTOBER)
+        assert [line.source_pk for line in november.due_earlier_lines] == [reg.pk]
+        assert _owed_now(OCTOBER, instructor, nov_5) == 0
+        assert live_october.due_earlier_lines == []
+        frozen = result_from_snapshot(october).groups[RecipientKind.INSTRUCTOR]
+        assert [alloc for alloc in frozen if alloc.recipient_id == instructor.pk] == []
+
+        with patch("django.utils.timezone.now", return_value=DEC_1):
+            snapshot = ReconciliationSnapshot.take(period_start=NOVEMBER.start, period_end=NOVEMBER.end, title="Nov")
+        assert _row(result_from_snapshot(snapshot), RecipientKind.INSTRUCTOR, instructor).owed_now_cents == 7000
+        payout = Payout.objects.get(registration=reg)
+        assert (payout.status, payout.counted_owed_in) == (Payout.Status.OWED_MANUALLY, snapshot)
+        assert _owed_now(DECEMBER, instructor, datetime(2026, 12, 5, 18, tzinfo=UTC)) == 0
+
+    def it_skips_every_snapshotted_month_in_a_row():
+        instructor = _instructor()
+        reg = _registration(
+            instructor, paid_at=datetime(2026, 8, 20, 18, tzinfo=UTC), class_at=datetime(2026, 11, 20, 18, tzinfo=UTC)
+        )
+        with patch("django.utils.timezone.now", return_value=NOV_1):
+            ReconciliationSnapshot.take(period_start=SEPTEMBER.start, period_end=SEPTEMBER.end, title="Sep")
+        _october_snapshot()
+        _correct_to(reg, datetime(2026, 9, 10, 18, tzinfo=UTC))
+        nov_5 = datetime(2026, 11, 5, 18, tzinfo=UTC)
+        assert _owed_now(NOVEMBER, instructor, nov_5) == 7000
+        assert _owed_now(OCTOBER, instructor, nov_5) == 0
+
+    def it_leaves_a_share_stripe_will_send_to_the_send_job():
+        instructor = _instructor()
+        PayoutAccount.objects.create(
+            member=instructor,
+            stripe_account_id="acct_993",
+            livemode=False,
+            status=PayoutAccount.Status.ACTIVE,
+            active_since=datetime(2026, 9, 1, tzinfo=UTC),
+        )
+        bs = BillingSettings.load()
+        bs.connect_enabled = True
+        bs.save()
+        BillingSettings.objects.filter(pk=1).update(payouts_on_since=datetime(2026, 9, 1, tzinfo=UTC))
+        reg = _registration(
+            instructor, paid_at=datetime(2026, 9, 20, 18, tzinfo=UTC), class_at=datetime(2026, 11, 20, 18, tzinfo=UTC)
+        )
+        _october_snapshot()
+        _correct_to(reg, datetime(2026, 10, 10, 18, tzinfo=UTC))
+        assert _owed_now(NOVEMBER, instructor, datetime(2026, 11, 5, 18, tzinfo=UTC)) == 0
