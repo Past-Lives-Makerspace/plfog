@@ -83,6 +83,18 @@ def chapters_for(year: int, month: int) -> list[tuple[str, list[render.Newslette
     return list(chapters.items())
 
 
+def any_time_for(year: int, month: int) -> list[render.AnyTimeClass]:
+    """The month's Book any time section: public flexible classes bookable in it, past-month titles left out."""
+    from social.class_posts import flexible_entries
+
+    month_start = datetime.date(year, month, 1)
+    entries, _skipped = flexible_entries(year, month)
+    return [
+        render.AnyTimeClass(title=e.title, who=e.who, price=e.cost, link=_utm(e.offering.public_url, month_start))  # type: ignore[attr-defined]
+        for e in entries
+    ]
+
+
 def _save_piece(piece: render.Piece, month: datetime.date, number: int) -> str:
     """Save one picture under its content's fingerprint, so a changed picture never reuses an old URL."""
     buffer = io.BytesIO()
@@ -178,7 +190,7 @@ def build(year: int, month: int) -> str:
     from classes.emails import _absolute_url
 
     catalog_url = _utm(_absolute_url(reverse("classes:public_list")), month_start)
-    rows = render.sections(month_start.strftime("%B"), chapters, catalog_url)
+    rows = render.sections(month_start.strftime("%B"), chapters, catalog_url, any_time_for(year, month))
     saved, n = [], 0
     for row in rows:
         saved_row = []
