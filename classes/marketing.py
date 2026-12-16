@@ -14,10 +14,12 @@ from __future__ import annotations
 
 import calendar
 import re
+from datetime import timedelta
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from classes.models import Registration
+    from core.integrations.mailchimp import EmailClick, MailchimpClient
 
 #: The channels PLM tags its links with, by the name a person would say.
 CHANNEL_NAMES = {
@@ -146,6 +148,64 @@ def heard_about(registration: Registration) -> str:
 def they_said(registration: Registration) -> str:
     """Their own answer to "How did you hear about us?" for the ``They said:`` line, or "no answer"."""
     return heard_about(registration) or "no answer"
+
+
+#: A click on one of our emails this long before booking counts as the newsletter bringing them.
+NEWSLETTER_CLICK_DAYS = 7
+_CLICK_CHECKED = "_newsletter_click_checked"
+
+
+def credit_newsletter_click(registration: Registration, client: MailchimpClient | None = None) -> bool:
+    """Credit the newsletter with a sign-up whose reader clicked one of our emails in the week before.
+
+    Morlock, 2026-12-15: "add the people who clicked through the newsletter beforehand to the newsletter
+    category". A link click from an email app often loses its tags on the way (the app opens the link in
+    its own browser, or they come back later by search), so the sign-up records nothing or Google while
+    Mailchimp saw the click. Only a sign-up with no tagged link of its own is credited, and only for a
+    click, never an open. It is stored as the same tags the email's own links carry (``newsletter`` /
+    ``email`` / ``dec-catalog``), so "Came from" and the running count read it like any other.
+
+    Asked once per sign-up object: both sign-up emails call it, and the second finds it already done.
+    A Mailchimp that cannot answer in time credits nothing; the emails go out regardless.
+
+    Returns:
+        Whether the sign-up was credited.
+    """
+    from classes.models import Registration as RegistrationModel
+    from core.integrations.mailchimp import MailchimpClient
+
+    if getattr(registration, _CLICK_CHECKED, False):
+        return False
+    setattr(registration, _CLICK_CHECKED, True)
+    if registration.came_from_source or not registration.email:
+        return False
+    if registration.source == RegistrationModel.Source.EVENTBRITE:
+        return False
+    booked = registration.registered_at
+    if booked is None:
+        return False
+    client = client or MailchimpClient.from_site_config()
+    window = booked - timedelta(days=NEWSLETTER_CLICK_DAYS)
+    click = next((c for c in client.email_clicks(registration.email) if window <= c.at <= booked), None)
+    if click is None:
+        return False
+    registration.came_from_source = "newsletter"
+    registration.came_from_medium = "email"
+    registration.came_from_campaign = _campaign_tag(click)
+    registration.save(update_fields=["came_from_source", "came_from_medium", "came_from_campaign"])
+    return True
+
+
+def _campaign_tag(click: EmailClick) -> str:
+    """The tag the clicked email's own links carry: a monthly catalog is ``dec-catalog``, anything else its title."""
+    from django.utils.text import slugify
+
+    from social.models import Newsletter
+
+    sent = Newsletter.objects.filter(mailchimp_campaign_id=click.campaign_id).first() if click.campaign_id else None
+    if sent is not None:
+        return f"{calendar.month_abbr[sent.month.month].lower()}-catalog"
+    return slugify(click.title)[:100] or "email"
 
 
 def came_from_tally(registration: Registration) -> tuple[int, int] | None:

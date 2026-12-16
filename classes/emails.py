@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any
 
 from django.template.loader import render_to_string
 
-from classes.marketing import came_from, came_from_lines, they_said
+from classes.marketing import came_from, came_from_lines, credit_newsletter_click, they_said
 from core import email as core_email
 from django.urls import reverse
 from django.utils import timezone
@@ -329,6 +329,8 @@ def emit_instructor_new_registration(registration: "Registration") -> None:
     from core.events.emit import emit
     from core.events.registry import Channel
 
+    # A newsletter click the link's tags lost is credited before either sign-up email names the source.
+    credit_newsletter_click(registration)
     offering = registration.class_offering
     instructors = offering.instructor_list
     if not instructors:
@@ -383,6 +385,7 @@ def send_admin_registration_notification(registration: "Registration") -> None:
     """
     from core.events.senders import emit_flat_email
 
+    credit_newsletter_click(registration)  # a no-op when the instructor's email already asked
     offering = registration.class_offering
     class_url = offering.public_url
     subject = f"[Classes] New registration: {registration.display_name} — {offering.title}"

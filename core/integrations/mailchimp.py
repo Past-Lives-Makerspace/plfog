@@ -15,6 +15,7 @@ from __future__ import annotations
 import hashlib
 import logging
 from dataclasses import dataclass
+from datetime import datetime
 from enum import StrEnum
 
 import requests
@@ -23,6 +24,17 @@ logger = logging.getLogger(__name__)
 
 
 _DEFAULT_TIMEOUT_SECONDS = 5.0
+#: A click lookup runs while a sign-up's emails are being sent: it must never hold them up for long.
+CLICK_LOOKUP_TIMEOUT_SECONDS = 3.0
+
+
+@dataclass(frozen=True)
+class EmailClick:
+    """One click on a link in one of our campaigns, as Mailchimp's activity feed records it."""
+
+    campaign_id: str
+    title: str
+    at: datetime
 
 
 class TagWrite(StrEnum):
@@ -238,6 +250,52 @@ class MailchimpClient:
             return TagWrite.NOT_IN_AUDIENCE
         logger.warning("Mailchimp tags write failed for %s: %s %s", email, response.status_code, response.text[:300])
         return TagWrite.FAILED
+
+
+    def email_clicks(self, email: str, *, timeout: float = CLICK_LOOKUP_TIMEOUT_SECONDS) -> list[EmailClick]:
+        """The contact's clicks on our campaigns, newest first. Read-only.
+
+        Reads ``GET /lists/{id}/members/{hash}/activity-feed``; nothing is written to Mailchimp.
+
+        Args:
+            email: The contact's address. Lowercased before hashing.
+            timeout: Seconds to wait for Mailchimp before giving up.
+
+        Returns:
+            The clicks, or ``[]`` with no credentials, an address not in the audience, or any failure
+            (logged): a lookup that cannot answer is the same as no click.
+        """
+        if self.config is None:
+            return []
+        try:
+            datacenter_url = self.config.base_url
+        except ValueError:
+            logger.warning("Mailchimp click lookup skipped: malformed API key (no datacenter suffix)")
+            return []
+        subscriber_hash = hashlib.md5(email.lower().encode()).hexdigest()  # noqa: S324
+        url = f"{datacenter_url}/lists/{self.config.list_id}/members/{subscriber_hash}/activity-feed"
+        try:
+            response = requests.get(
+                url, params={"count": 100}, auth=("anystring", self.config.api_key), timeout=timeout
+            )
+        except requests.RequestException as exc:
+            logger.warning("Mailchimp click lookup network error: %s", exc)
+            return []
+        if response.status_code == 404:
+            return []
+        if not response.ok:
+            logger.warning("Mailchimp click lookup failed: %s %s", response.status_code, response.text[:300])
+            return []
+        clicks = []
+        for item in response.json().get("activity", []):
+            if item.get("activity_type") != "click" or not item.get("created_at_timestamp"):
+                continue
+            try:
+                at = datetime.fromisoformat(item["created_at_timestamp"].replace("Z", "+00:00"))
+            except ValueError:
+                continue
+            clicks.append(EmailClick(str(item.get("campaign_id") or ""), str(item.get("campaign_title") or ""), at))
+        return sorted(clicks, key=lambda c: c.at, reverse=True)
 
 
 class CampaignDraft:

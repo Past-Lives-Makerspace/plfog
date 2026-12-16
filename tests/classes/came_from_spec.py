@@ -260,3 +260,95 @@ def describe_the_registration_page():
         assert "pastlives.space (homepage link)</td>" in html
         assert "They said</td>" in html
         assert "Google Search</td>" in html
+
+
+class _Clicks:
+    """A Mailchimp client that answers with fixed clicks and counts how often it was asked."""
+
+    def __init__(self, *clicks: object) -> None:
+        self.clicks = list(clicks)
+        self.asked = 0
+
+    def email_clicks(self, email: str) -> list:
+        self.asked += 1
+        return self.clicks
+
+
+def _click(reg: Registration, days_before: float, campaign_id: str = "mc-dec", title: str = "December catalog"):
+    from core.integrations.mailchimp import EmailClick
+
+    return EmailClick(campaign_id, title, reg.registered_at - datetime.timedelta(days=days_before))
+
+
+def describe_credit_newsletter_click():
+    """Morlock, 2026-12-15: "add the people who clicked through the newsletter beforehand to the newsletter category"."""
+
+    def it_credits_a_click_in_the_week_before_as_that_months_catalog(db):
+        sent = timezone.make_aware(datetime.datetime(2026, 12, 5, 11, 0))
+        Newsletter.objects.create(month=datetime.date(2026, 12, 1), sent_at=sent, mailchimp_campaign_id="mc-dec")
+        reg = _reg()
+        assert marketing.credit_newsletter_click(reg, _Clicks(_click(reg, 2))) is True
+        reg.refresh_from_db()
+        assert (reg.came_from_source, reg.came_from_medium, reg.came_from_campaign) == ("newsletter", "email", "dec-catalog")
+        assert marketing.came_from(reg) == "December class catalog email (sent Dec 5)"
+        assert marketing.came_from_tally(reg) == (1, 14800)
+
+    def it_names_any_other_email_by_its_title(db):
+        reg = _reg()
+        marketing.credit_newsletter_click(reg, _Clicks(_click(reg, 1, "mc-promo", "Dec. 2026 - Winter Market Promo")))
+        assert reg.came_from_campaign == "dec-2026-winter-market-promo"
+
+    def it_falls_back_to_email_when_the_click_has_no_title(db):
+        reg = _reg()
+        marketing.credit_newsletter_click(reg, _Clicks(_click(reg, 1, "", "")))
+        assert reg.came_from_campaign == "email"
+
+    def it_ignores_a_click_older_than_a_week_or_after_booking(db):
+        reg = _reg()
+        assert marketing.credit_newsletter_click(reg, _Clicks(_click(reg, 8), _click(reg, -0.5))) is False
+        reg.refresh_from_db()
+        assert reg.came_from_source == ""
+
+    def it_leaves_a_tagged_link_alone(db):
+        reg = _reg(came_from_source="instagram", came_from_campaign="bio")
+        clicks = _Clicks(_click(reg, 1))
+        assert marketing.credit_newsletter_click(reg, clicks) is False
+        assert clicks.asked == 0
+        assert reg.came_from_source == "instagram"
+
+    def it_leaves_eventbrite_and_address_less_sign_ups_alone(db):
+        from classes.models import RegistrationSource
+
+        for reg in (_reg(source=RegistrationSource.EVENTBRITE), _reg(email="")):
+            clicks = _Clicks(_click(reg, 1))
+            assert marketing.credit_newsletter_click(reg, clicks) is False
+            assert clicks.asked == 0
+
+    def it_skips_an_unsaved_sign_up_with_no_booking_time(db):
+        reg = _reg()
+        reg.registered_at = None
+        clicks = _Clicks()
+        assert marketing.credit_newsletter_click(reg, clicks) is False
+        assert clicks.asked == 0
+
+    def it_asks_mailchimp_once_per_sign_up(db):
+        reg = _reg()
+        clicks = _Clicks()
+        marketing.credit_newsletter_click(reg, clicks)
+        marketing.credit_newsletter_click(reg, clicks)
+        assert clicks.asked == 1
+
+    def it_uses_the_site_mailchimp_by_default_and_credits_nothing_without_it(db):
+        assert marketing.credit_newsletter_click(_reg()) is False
+
+    def it_names_the_newsletter_in_both_sign_up_emails(db, monkeypatch):
+        reg = _reg()
+        reg.class_offering.instructors.add(InstructorFactory())
+        _admin("admin@example.com")
+        clicks = _Clicks(_click(reg, 2, "", "Holiday hours"))
+        monkeypatch.setattr("core.integrations.mailchimp.MailchimpClient.from_site_config", classmethod(lambda cls: clicks))
+        emit_instructor_new_registration(reg)
+        send_admin_registration_notification(reg)
+        assert clicks.asked == 1
+        bodies = [m.body for m in mail.outbox]
+        assert any("Past Lives newsletter (holiday-hours)" in b for b in bodies)
