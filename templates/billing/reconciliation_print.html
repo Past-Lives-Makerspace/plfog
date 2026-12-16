@@ -23,10 +23,39 @@
   .muted { color: #777; font-weight: 400; }
   .group--gift { margin-top: 1.5rem; }
   td.r { font-variant-numeric: tabular-nums; }
+  /* #986 audit report: badges and colours print as they show. */
+  .sheet, .sheet * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .badge { display: inline-block; padding: 0.1rem 0.45rem; border-radius: 999px; font-size: 0.72rem; font-weight: 700; white-space: nowrap; }
+  .badge--ok { background: #dcf5e8; color: #0b6b47; }
+  .badge--warn { background: #fdf0cf; color: #7a5300; }
+  .badge--fail { background: #fbe0e0; color: #a32626; }
+  .badge--muted { background: #ececec; color: #555; }
+  .summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 1rem 1.5rem; border: 1px solid #ddd; border-radius: 8px; padding: 1rem 1.25rem; margin-bottom: 1.5rem; }
+  .summary h3 { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.06em; color: #666; margin: 0 0 0.4rem; }
+  .summary td { border-bottom: none; padding: 0.2rem 0; }
+  .summary tr.total td { font-weight: 700; border-top: 1px solid #333; }
+  .recipient { margin: 0 0 1.25rem; }
+  .recipient h3 { display: flex; justify-content: space-between; gap: 1rem; font-size: 1rem; margin: 0.75rem 0 0.2rem; }
+  .tag { font-size: 0.8rem; color: #555; margin: 0 0 0.35rem; }
+  table.lines { font-size: 0.8rem; }
+  table.lines tfoot td { font-weight: 400; border-top: 1px solid #bbb; }
+  table.lines tfoot tr.sub td { font-weight: 700; border-top: 2px solid #333; }
+  tr { break-inside: avoid; }
+  .pid { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.68rem; white-space: nowrap; }
+  table.lines .badge { white-space: normal; }
+  .flag { font-size: 0.72rem; color: #7a5300; }
+  .scroll { overflow-x: auto; }
+  .appendix { font-size: 1.15rem; margin: 2rem 0 0.75rem; padding-top: 1rem; border-top: 2px solid #333; }
+  .checks { list-style: none; padding: 0; margin: 0.5rem 0 1rem; font-size: 0.9rem; }
+  .checks li { padding: 0.25rem 0; }
+  .check--ok::before { content: "\2713  "; color: #0b6b47; font-weight: 700; }
+  .check--bad::before { content: "\2717  "; color: #a32626; font-weight: 700; }
+  .check--warn::before { content: "!  "; color: #7a5300; font-weight: 700; }
   @media print {
     body { background: #fff; padding: 0; }
     .no-print { display: none !important; }
     .sheet { border: none; border-radius: 0; padding: 0; max-width: none; }
+    .scroll { overflow: visible; }
   }
 </style>
 </head>
@@ -41,16 +70,164 @@
   <h1>{% if reconciliation_scoped %}Your Report{% else %}Reconciliation{% endif %}</h1>
   <p class="meta">{{ reconciliation.window.start|date:"F j" }} – {{ reconciliation.window.end|date:"F j, Y" }} · Generated {{ generated_at|date:"M j, Y g:i A" }}</p>
 
+  {% if snapshot %}
+  <div class="banner" data-audit-snapshot>Snapshot taken {{ snapshot.taken_at|date:"M j, Y" }}. {% if reconciliation.audit_lines_live %}It was taken before transactions were frozen with a snapshot: its totals are as frozen, and the transactions under them are read today. The tie-out names any total they no longer add up to.{% else %}Its totals and transactions are as frozen that day.{% endif %}{% if audit.status_unfrozen %} This month froze no status figures, so the badges are as read today.{% endif %}</div>
+  {% endif %}
+
   {% if reconciliation.unassigned_note_count and not reconciliation_scoped %}
   <div class="banner">{{ reconciliation.unassigned_note_count }} payment(s) had no instructor, manager or guild set, so that share went to Past Lives.</div>
   {% endif %}
 
+  {% if audit %}
+  {# #986: the audit report, admins only. 1 Summary. #}
+  <section class="summary" data-audit-summary>
+    <div>
+      <h3>Money In</h3>
+      <table>
+        <tr><td>Gross charged</td><td class="r" data-audit-gross>{{ audit.gross_cents|cents_as_dollars }}</td></tr>
+        <tr><td>Refunds</td><td class="r" data-audit-refunds>{% if audit.refunded_cents %}&minus;{% endif %}{{ audit.refunded_cents|cents_as_dollars }}</td></tr>
+        {% if audit.fee_taken_cents %}<tr><td>Card fees taken out of piece sales{% if audit.fee_estimated_cents %}<br><span class="muted" data-audit-fees-estimated>{{ audit.fee_estimated_cents|cents_as_dollars }} estimated, Stripe not read yet</span>{% endif %}</td><td class="r" data-audit-fee-taken>&minus;{{ audit.fee_taken_cents|cents_as_dollars }}</td></tr>{% endif %}
+        <tr class="total"><td>Net collected</td><td class="r" data-audit-net>{{ reconciliation.grand_total_cents|cents_as_dollars }}</td></tr>
+        {% if audit.off_stripe_cents %}<tr><td class="muted">of which paid with credit or by hand</td><td class="r muted">{{ audit.off_stripe_cents|cents_as_dollars }}</td></tr>{% endif %}
+        <tr><td>Stripe fees, all charges{% if audit.fee_taken_cents %}<br><span class="muted">includes the piece sale fees above</span>{% endif %}{% if audit.fee_unknown_count %}<br><span class="muted" data-audit-fees-unknown>{{ audit.fee_unknown_count }} not read yet, not in this figure</span>{% endif %}</td><td class="r" data-audit-fees>{{ audit.fee_cents|cents_as_dollars }}</td></tr>
+        <tr><td>Net deposited{% if audit.deposited_unknown_count %}<br><span class="muted" data-audit-deposited-unknown>{{ audit.deposited_unknown_count }} charge{{ audit.deposited_unknown_count|pluralize }} not read yet, not in it</span>{% endif %}</td><td class="r" data-audit-deposited>{{ audit.deposited_cents|cents_as_dollars }}</td></tr>
+      </table>
+    </div>
+    <div>
+      <h3>Split</h3>
+      <table>
+        <tr><td>Guilds</td><td class="r">{{ reconciliation.guild_total_cents|cents_as_dollars }}</td></tr>
+        <tr><td>Producers</td><td class="r" data-audit-producers>{{ reconciliation.producer_shares_total_cents|cents_as_dollars }}</td></tr>
+        <tr><td>Past Lives</td><td class="r">{{ reconciliation.pl_total_cents|cents_as_dollars }}</td></tr>
+        <tr class="total"><td>Split total</td><td class="r" data-audit-split>{{ audit.split_cents|cents_as_dollars }}</td></tr>
+        <tr><td class="muted">Guild voting funds, apart</td><td class="r muted">{{ reconciliation.voting_total_cents|cents_as_dollars }}</td></tr>
+      </table>
+    </div>
+    <div>
+      <h3>Producer Shares</h3>
+      <table>
+        <tr><td><span class="badge badge--ok">Owed now</span></td><td class="r" data-audit-owed-now>{{ reconciliation.owed_now_total_cents|cents_as_dollars }}</td></tr>
+        <tr><td><span class="badge badge--warn">Not yet due</span></td><td class="r" data-audit-not-due>{{ reconciliation.not_due_total_cents|cents_as_dollars }}</td></tr>
+        <tr><td><span class="badge badge--muted">Sent through Stripe</span></td><td class="r" data-audit-sent>{{ reconciliation.stripe_total_cents|cents_as_dollars }}</td></tr>
+        {% if reconciliation.retrying_total_cents %}<tr><td><span class="badge badge--fail">Transfer failed, Stripe retrying</span></td><td class="r">{{ reconciliation.retrying_total_cents|cents_as_dollars }}</td></tr>{% endif %}
+        {% if reconciliation.paid_by_hand_total_cents %}<tr><td><span class="badge badge--muted">Paid by hand</span></td><td class="r">{{ reconciliation.paid_by_hand_total_cents|cents_as_dollars }}</td></tr>{% endif %}
+      </table>
+    </div>
+  </section>
+
+  {# 2 Guild voting: the pool and every guild's votes, frozen or projected. #}
+  <div class="group" data-audit-voting>
+    <h2>Guild Voting {% if reconciliation.voting_projected %}<span class="badge badge--warn" data-audit-voting-projected>Projected</span>{% else %}<span class="badge badge--muted" data-audit-voting-frozen>Frozen {{ reconciliation.voting_snapshotted_on|date:"M j, Y" }}</span>{% endif %}</h2>
+    {% with vote=reconciliation.voting_detail %}
+    {% if vote %}
+    <p class="tag">Pool {{ vote.pool_cents|cents_as_dollars }}: {{ vote.paying_voters }} paying voter{{ vote.paying_voters|pluralize }} gave {{ vote.contributed_cents|cents_as_dollars }}{% if vote.minimum_cents > vote.contributed_cents %}, raised to the {{ vote.minimum_cents|cents_as_dollars }} floor{% endif %}. {{ vote.votes_cast }} vote{{ vote.votes_cast|pluralize }} cast, {{ vote.total_points }} points.</p>
+    <div class="scroll"><table>
+      <thead><tr><th>Guild</th><th class="r">1st</th><th class="r">2nd</th><th class="r">3rd</th><th class="r">Points</th><th class="r">Share</th><th class="r">Funding</th></tr></thead>
+      <tbody>
+        {% for guild in vote.guilds %}
+        <tr><td>{{ guild.name }}{% if guild.guild_id is None %} <span class="flag" data-audit-voting-gone-guild>no longer a guild</span>{% endif %}</td><td class="r">{{ guild.votes_1st }}</td><td class="r">{{ guild.votes_2nd }}</td><td class="r">{{ guild.votes_3rd }}</td><td class="r">{{ guild.points }}</td><td class="r">{{ guild.share_pct|floatformat:1 }}%</td><td class="r">{{ guild.cents|cents_as_dollars }}</td></tr>
+        {% endfor %}
+      </tbody>
+      <tfoot><tr><td colspan="6">Funding, added up</td><td class="r" data-audit-voting-funding>{{ vote.funding_cents|cents_as_dollars }}</td></tr><tr><td colspan="6">Pool</td><td class="r">{{ vote.pool_cents|cents_as_dollars }}</td></tr></tfoot>
+    </table></div>
+    {% if vote.rounding_cents %}<p class="tag" data-audit-voting-rounding>Each guild's funding is its share of the pool rounded to the cent on its own, so together they come to {{ vote.rounding_words }}. That difference is paid to no guild.</p>{% endif %}
+    {% if vote.gone_guilds %}<p class="tag" data-audit-voting-gone>{% for guild in vote.gone_guilds %}{{ guild.name }}{% if not forloop.last %}, {% endif %}{% endfor %}: named by votes but no longer a guild, so {{ vote.gone_guilds|pluralize:"its,their" }} funding is paid to no guild.</p>{% endif %}
+    {% elif reconciliation.voting_total_cents %}
+    <p class="tag" data-audit-voting-not-frozen>The votes behind this month's funding were not frozen with its snapshot. Each guild's funding is as frozen.</p>
+    <table>
+      <thead><tr><th>Guild</th><th class="r">Funding</th></tr></thead>
+      <tbody>
+        {% for alloc in audit.voting_rows %}<tr><td>{{ alloc.label }}</td><td class="r">{{ alloc.voting_cents|cents_as_dollars }}</td></tr>{% endfor %}
+      </tbody>
+      <tfoot><tr><td>Total</td><td class="r">{{ reconciliation.voting_total_cents|cents_as_dollars }}</td></tr></tfoot>
+    </table>
+    {% else %}
+    <p class="muted">No guild votes behind these dates.</p>
+    {% endif %}
+    {% endwith %}
+  </div>
+
+  {# 3 to 5: each guild, producer and Past Lives, with every transaction behind its total. #}
+  {% for kind, heading, sections in audit.parts %}
+  <div class="group" data-audit-part="{{ kind.value }}">
+    <h2>{{ heading }}</h2>
+    {% for section in sections %}
+    <div class="recipient" data-audit-recipient="{{ kind.value }}-{{ section.alloc.recipient_id|default:'pl' }}">
+      <h3><span>{{ section.alloc.label }}</span><span>{{ section.alloc.combined_cents|cents_as_dollars }}</span></h3>
+      {% if kind.value == "guild" %}<p class="tag">Voting funds {{ section.alloc.voting_cents|cents_as_dollars }} · Transactions {{ section.alloc.total_cents|cents_as_dollars }}</p>{% endif %}
+      {% if section.entries %}
+      <div class="scroll"><table class="lines">
+        <thead><tr><th>Date</th><th>Payer</th><th>Item</th><th>Stripe payment</th><th class="r">Gross</th><th class="r">Refunds</th><th class="r">Share</th>{% if kind.is_producer %}<th>Status</th>{% endif %}</tr></thead>
+        <tbody>
+          {% for entry in section.entries %}
+          <tr data-audit-line="{{ entry.line.source_kind }}-{{ entry.line.source_pk }}">
+            <td>{{ entry.line.date|date:"M j" }}{% if entry.line.earlier %}<br><span class="muted">paid earlier</span>{% endif %}</td>
+            <td>{{ entry.line.payer_name }}</td>
+            <td>{{ entry.line.item }}{% if entry.line.overridden %} <span class="flag">Adjusted</span>{% endif %}{% if entry.line.unassigned %} <span class="flag">Unassigned</span>{% endif %}</td>
+            <td>{% for payment_id in entry.line.payment_ids %}<span class="pid">{{ payment_id }}</span>{% if not forloop.last %}<br>{% endif %}{% empty %}<span class="muted">No Stripe charge</span>{% endfor %}</td>
+            <td class="r">{{ entry.line.gross_cents|cents_as_dollars }}</td>
+            <td class="r">{{ entry.line.refunded_cents|cents_as_dollars }}</td>
+            <td class="r">{{ entry.share.cents|cents_as_dollars }}</td>
+            {% if kind.is_producer %}<td>{% if entry.share.badge %}<span class="badge badge--{{ entry.share.badge.tone }}" data-audit-badge="{{ entry.share.status }}">{{ entry.share.badge.label }}</span>{% endif %}</td>{% endif %}
+          </tr>
+          {% endfor %}
+        </tbody>
+        <tfoot>
+          {% if kind.is_producer %}{% for status, cents in section.status_subtotals %}
+          <tr data-audit-status-subtotal="{{ status.value }}"><td colspan="6"><span class="badge badge--{{ status.tone }}">{{ status.label }}</span></td><td class="r">{{ cents|cents_as_dollars }}</td><td></td></tr>
+          {% endfor %}{% endif %}
+          <tr class="sub"><td colspan="6">Transactions in these dates</td><td class="r" data-audit-subtotal>{{ section.lines_cents|cents_as_dollars }}</td>{% if kind.is_producer %}<td></td>{% endif %}</tr>
+        </tfoot>
+      </table></div>
+      {% else %}
+      <p class="muted">No transactions in these dates.</p>
+      {% endif %}
+    </div>
+    {% empty %}
+    <p class="muted">No {{ heading }} in these dates.</p>
+    {% endfor %}
+  </div>
+  {% endfor %}
+
+  {# 6 Tie-out: the lines sum to the summary, fees from Stripe, and every flagged line with its note. #}
+  <div class="group" data-audit-tieout>
+    <h2>Tie-out</h2>
+    <p data-audit-ties="{{ audit.ties|yesno:'yes,no' }}"><strong>{% if audit.ties %}Every total adds up from its transactions.{% else %}Not every total adds up from its transactions; see below.{% endif %}</strong></p>
+    <ul class="checks">
+      <li class="check--{{ audit.lines_tie|yesno:'ok,bad' }}" data-audit-check="lines">Gross {{ audit.gross_cents|cents_as_dollars }} less refunds {{ audit.refunded_cents|cents_as_dollars }}{% if audit.fee_taken_cents %} less card fees taken out of piece sales {{ audit.fee_taken_cents|cents_as_dollars }}{% if audit.fee_estimated_cents %} ({{ audit.fee_estimated_cents|cents_as_dollars }} of it estimated){% endif %}{% endif %} is {{ audit.net_cents|cents_as_dollars }}{% if audit.lines_tie %}, equal to{% else %}, not equal to{% endif %} Net collected {{ reconciliation.grand_total_cents|cents_as_dollars }}.</li>
+      <li class="check--{{ audit.split_ties|yesno:'ok,bad' }}" data-audit-check="split">Guilds, producers and Past Lives add up to {{ audit.split_cents|cents_as_dollars }}{% if audit.split_ties %}, equal to{% else %}, not equal to{% endif %} Net collected.</li>
+      {% if audit.drifted %}
+      {% for section in audit.drifted %}<li class="check--bad" data-audit-drift="{{ section.alloc.kind.value }}-{{ section.alloc.recipient_id|default:'pl' }}">{{ section.alloc.label }}: transactions add up to {{ section.lines_cents|cents_as_dollars }}, the {% if snapshot %}frozen {% endif %}total is {{ section.alloc.total_cents|cents_as_dollars }}{% if reconciliation.audit_lines_live %}. Changed since the snapshot{% endif %}.</li>{% endfor %}
+      {% else %}
+      <li class="check--ok" data-audit-check="recipients">Every recipient's transactions add up to its total.</li>
+      {% endif %}
+      {% for section in audit.status_drifted %}<li class="check--warn" data-audit-status-drift="{{ section.alloc.kind.value }}-{{ section.alloc.recipient_id }}">{{ section.alloc.label }}: {% for status, frozen, live in section.status_drift %}{% if not forloop.first %}; {% endif %}{{ status.label }} frozen {{ frozen|cents_as_dollars }}, read today {{ live|cents_as_dollars }}{% endfor %}. Changed since the snapshot.</li>{% endfor %}
+      {% if audit.status_unfrozen %}<li class="check--warn" data-audit-status-unfrozen>This month's snapshot froze no Owed now, Not yet due or Sent through Stripe figures, so the badges are as read today.</li>{% endif %}
+      {% if reconciliation.voting_detail %}{% with vote=reconciliation.voting_detail %}<li class="check--{% if vote.rounding_cents or vote.gone_guilds %}warn{% else %}ok{% endif %}" data-audit-check="voting">Guild voting funding adds up to {{ vote.funding_cents|cents_as_dollars }}, {{ vote.rounding_words }} {{ vote.pool_cents|cents_as_dollars }}{% if vote.rounding_cents %}: each guild's share is rounded to the cent on its own{% endif %}{% for guild in vote.gone_guilds %}; {{ guild.name }} {{ guild.cents|cents_as_dollars }} is no longer a guild, so paid to no guild{% endfor %}.</li>{% endwith %}{% endif %}
+      {% for label, cents in audit.unplaced %}<li class="check--bad" data-audit-unplaced>{{ label }}: {{ cents|cents_as_dollars }} in transactions and no total{% if reconciliation.audit_lines_live %} in the snapshot. Paid since it was taken{% endif %}.</li>{% endfor %}
+      <li class="check--{% if audit.fee_unknown_count or audit.fee_estimated_count %}warn{% else %}ok{% endif %}" data-audit-check="fees">Stripe fees {{ audit.fee_cents|cents_as_dollars }} as Stripe reported them{% if audit.fee_estimated_count %}, {{ audit.fee_estimated_cents|cents_as_dollars }} of it the fixed card fee on {{ audit.fee_estimated_count }} piece sale{{ audit.fee_estimated_count|pluralize }} Stripe has not reported yet{% endif %}{% if audit.fee_unknown_count %}; {{ audit.fee_unknown_count }} charge{{ audit.fee_unknown_count|pluralize }} not read from Stripe yet, so not in it{% endif %}{% if audit.no_stripe_count %}; {{ audit.no_stripe_count }} line{{ audit.no_stripe_count|pluralize }} had no Stripe charge{% endif %}.</li>
+      {% if reconciliation.pre_cms_count %}<li class="check--ok" data-audit-check="pre-cms">Drupal / pre-CMS net {{ reconciliation.pre_cms_total_cents|cents_as_dollars }} ({{ reconciliation.pre_cms_count }}), outside Net collected.</li>{% endif %}
+    </ul>
+    {% if audit.flagged_lines %}
+    <div class="scroll"><table class="lines" data-audit-flagged>
+      <thead><tr><th>Date</th><th>Payer</th><th>Item</th><th class="r">Net</th><th>Flag</th><th>Note</th></tr></thead>
+      <tbody>
+        {% for line in audit.flagged_lines %}
+        <tr><td>{{ line.date|date:"M j" }}</td><td>{{ line.payer_name }}</td><td>{{ line.item }}</td><td class="r">{{ line.net_cents|cents_as_dollars }}</td><td>{% if line.omitted %}Omitted{% elif line.overridden %}Adjusted{% else %}Unassigned{% endif %}</td><td data-audit-note>{{ line.reason }}{% if line.reason and line.note %}; {% endif %}{{ line.note }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table></div>
+    {% endif %}
+  </div>
+  {% endif %}
+
+  {% if audit %}<h2 class="appendix" data-audit-totals>Totals by Recipient</h2>{% endif %}
   {% for kind, heading, rows in reconciliation.ordered_groups %}
   {% if rows or not reconciliation_scoped %}
   <div class="group">
     <h2>{{ heading }}</h2>
     {% if rows %}
-    <table>
+    <div class="scroll"><table>
       <thead>
         <tr>
           <th>Recipient</th><th class="r">Transactions</th><th class="r">Amount</th>
@@ -72,7 +249,7 @@
         </tr>
         {% endfor %}
       </tbody>
-    </table>
+    </table></div>
     {% else %}
     <p class="muted">No {{ heading }} in this window.</p>
     {% endif %}

@@ -18,9 +18,11 @@ from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from enum import Enum
+from functools import cached_property
 from operator import attrgetter
 from typing import TYPE_CHECKING, Any, Iterable, Iterator, Sequence, cast
 
+from django.db import models
 from django.db.models import Q
 from django.http import StreamingHttpResponse
 from django.utils import timezone
@@ -286,6 +288,9 @@ class RecipientAllocation:
     # The part of ``total_cents`` that is tour and referral credits (#1311), no payment's money: kept out of Disbursed
     # To Producers, and frozen in a snapshot so its totals still balance.
     tour_credit_cents: int = 0
+    # A snapshot row that froze its Owed now, Not yet due and Sent through Stripe (#985 on), so the audit report can
+    # check today's transactions against them (#986). Live rows and rows frozen before #985 are False.
+    status_frozen: bool = False
 
     @property
     def owed_keys_param(self) -> str:
@@ -368,6 +373,72 @@ class ReconciliationResult:
     gift_credit: GiftCreditSummary | None = None
     # A snapshot's Tour and Referral Credits card as it was frozen (#1311); None on a live result, which reads its lines.
     frozen_tour_credit_rows: list[TourCreditRow] | None = None
+    # The vote behind the guilds' voting cents (#986); None when nobody voted, voting is off, or a snapshot taken
+    # before #986, which froze each guild's cents only.
+    voting_detail: VotingDetail | None = None
+    # A snapshot's transactions as they were frozen (#986); None on a live result, which reads its lines, and on a
+    # snapshot taken before #986, which froze totals only.
+    frozen_audit_lines: list[AuditLine] | None = None
+    # True when a snapshot taken before #986 is printed with today's transactions beneath its frozen totals.
+    audit_lines_live: bool = False
+
+    @property
+    def audit_lines(self) -> list[AuditLine]:
+        """Every transaction behind this result's totals (#986); a snapshot reads the ones it froze."""
+        return self.read_audit_lines()
+
+    def read_audit_lines(self, *, as_of_end: bool = False) -> list[AuditLine]:
+        """Every transaction behind this result's totals (#986): the lines in these dates, then the ones paid earlier
+        that fell due in them, each share read as it stands now or, with ``as_of_end``, as it stood when these dates
+        ended. A snapshot reads the ones it froze."""
+        from billing.models import TransactionAdjustment
+
+        if self.frozen_audit_lines is not None:
+            return self.frozen_audit_lines
+        adjusted = any(line.omitted or line.overridden for line in [*self.lines, *self.due_earlier_lines])
+        adjustments = TransactionAdjustment.objects.as_map() if adjusted else {}
+        window = self.window
+        return [
+            *(AuditLine.from_line(line, window, adjustments, as_of_end=as_of_end) for line in self.lines),
+            *(
+                AuditLine.from_line(line, window, adjustments, earlier=True, as_of_end=as_of_end)
+                for line in self.due_earlier_lines
+            ),
+        ]
+
+    def audit_report(self) -> AuditReport:
+        """The print page's audit report (#986): summary, voting, every recipient's transactions and the tie-out."""
+        return AuditReport(self, self.audit_lines)
+
+    def _producer_cents(self, attr: str) -> int:
+        """One money column of every producer row, summed."""
+        return sum(getattr(alloc, attr) for kind in GROUP_ORDER if kind.is_producer for alloc in self.groups[kind])
+
+    @property
+    def owed_now_total_cents(self) -> int:
+        """Producer shares owed by hand now, across every producer row."""
+        return self._producer_cents("owed_now_cents")
+
+    @property
+    def not_due_total_cents(self) -> int:
+        """Producer shares paid in these dates that have not fallen due."""
+        return self._producer_cents("not_due_cents")
+
+    @property
+    def stripe_total_cents(self) -> int:
+        """Producer shares sent, or being sent, through Stripe."""
+        return self._producer_cents("stripe_cents")
+
+    @property
+    def guild_total_cents(self) -> int:
+        """The guilds' shares of the payments in these dates, voting funds left out."""
+        return sum(alloc.total_cents for alloc in self.groups[RecipientKind.GUILD])
+
+    @property
+    def producer_shares_total_cents(self) -> int:
+        """The instructors', orientors', managers', cubby payees' and artists' shares of the payments in these dates:
+        ``producers_total_cents`` without the guilds."""
+        return self.producers_total_cents - self.guild_total_cents
 
     @property
     def credit_lines(self) -> list[TransactionLine]:
@@ -470,6 +541,9 @@ class ReconciliationResult:
             "cubby_percents": {k: str(v) for k, v in self.cubby_percents.items()},
             SPLIT_BY_DUE_KEY: True,
             "gift_credit": None if self.gift_credit is None else self.gift_credit.to_dict(),
+            # #986: the transactions and the vote behind the totals, so the month prints as it was.
+            "audit_lines": [line.to_dict() for line in self.audit_lines],
+            "voting": None if self.voting_detail is None else self.voting_detail.to_dict(),
             "tour_credit_rows": [
                 {
                     "member_pk": row.member_pk,
@@ -1249,35 +1323,178 @@ def _tab_lines(
 # ---------------------------------------------------------------------------
 
 
-def _project_voting_cents() -> dict[int, int]:
-    """Live per-guild voting allocation in cents, keyed by guild id (0 if no votes)."""
+def _dollars_to_cents(dollars: Any) -> int:
+    """A Decimal or string dollar amount from the vote calculator, as whole cents."""
+    return int((Decimal(str(dollars)) * 100).quantize(_ONE, rounding=ROUND_HALF_UP))
+
+
+@dataclass(frozen=True)
+class VotingGuild:
+    """One guild's line of the Guild Voting section (#986): its ranked votes, points, share and funding.
+
+    ``guild_id`` is None for a guild the votes name that no longer exists: it is listed, never dropped, and its
+    funding goes to no guild row.
+    """
+
+    guild_id: int | None
+    name: str
+    votes_1st: int
+    votes_2nd: int
+    votes_3rd: int
+    points: int
+    share_pct: float
+    cents: int
+
+
+@dataclass(frozen=True)
+class VotingDetail:
+    """What a month's guild voting funds came from (#986): the pool, who voted, and each guild's votes.
+
+    Frozen into a snapshot from #986 on; a snapshot taken before it holds each guild's cents only.
+    """
+
+    pool_cents: int
+    contributed_cents: int
+    minimum_cents: int
+    paying_voters: int
+    votes_cast: int
+    total_points: int
+    guilds: list[VotingGuild]
+
+    @property
+    def cents_by_guild(self) -> dict[int, int]:
+        """Each existing guild's funding in cents, keyed by guild id."""
+        return {guild.guild_id: guild.cents for guild in self.guilds if guild.guild_id is not None}
+
+    @property
+    def funding_cents(self) -> int:
+        """Every guild's funding added up. Each is its share of the pool rounded to the cent on its own
+        (``membership.vote_calculator``), so the sum can miss the pool by a cent or two."""
+        return sum(guild.cents for guild in self.guilds)
+
+    @property
+    def rounding_cents(self) -> int:
+        """The pool less the funding sum: what rounding each guild's share on its own left over (negative: added)."""
+        return self.pool_cents - self.funding_cents
+
+    @property
+    def rounding_words(self) -> str:
+        """The funding sum against the pool in words: "$0.01 less than the pool", or "equal to the pool"."""
+        if self.rounding_cents == 0:
+            return "equal to the pool"
+        side = "less" if self.rounding_cents > 0 else "more"
+        return f"{_dollars(abs(self.rounding_cents))} {side} than the pool"
+
+    @property
+    def gone_guilds(self) -> list[VotingGuild]:
+        """Guilds the votes name that no longer exist: their funding reaches no guild."""
+        return [guild for guild in self.guilds if guild.guild_id is None]
+
+    def to_dict(self) -> dict[str, Any]:
+        """The ``voting`` entry of a snapshot's ``results`` JSON."""
+        return {
+            "pool_cents": self.pool_cents,
+            "contributed_cents": self.contributed_cents,
+            "minimum_cents": self.minimum_cents,
+            "paying_voters": self.paying_voters,
+            "votes_cast": self.votes_cast,
+            "total_points": self.total_points,
+            "guilds": [
+                {
+                    "guild_id": guild.guild_id,
+                    "name": guild.name,
+                    "votes_1st": guild.votes_1st,
+                    "votes_2nd": guild.votes_2nd,
+                    "votes_3rd": guild.votes_3rd,
+                    "points": guild.points,
+                    "share_pct": guild.share_pct,
+                    "cents": guild.cents,
+                }
+                for guild in self.guilds
+            ],
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> VotingDetail:
+        """Read back what :meth:`to_dict` wrote."""
+        return cls(
+            pool_cents=int(data["pool_cents"]),
+            contributed_cents=int(data["contributed_cents"]),
+            minimum_cents=int(data["minimum_cents"]),
+            paying_voters=int(data["paying_voters"]),
+            votes_cast=int(data["votes_cast"]),
+            total_points=int(data["total_points"]),
+            guilds=[
+                VotingGuild(
+                    guild_id=None if row["guild_id"] is None else int(row["guild_id"]),
+                    name=row["name"],
+                    votes_1st=int(row["votes_1st"]),
+                    votes_2nd=int(row["votes_2nd"]),
+                    votes_3rd=int(row["votes_3rd"]),
+                    points=int(row["points"]),
+                    share_pct=float(row["share_pct"]),
+                    cents=int(row["cents"]),
+                )
+                for row in data["guilds"]
+            ],
+        )
+
+
+def _project_voting() -> VotingDetail | None:
+    """The live guild vote (#986): the pool, the votes and each guild's funding; None when nobody has voted.
+
+    A guild the calculator names that no longer exists is kept with no id, so the report names it.
+    """
     from membership.models import Guild, VotingSettings
     from membership.vote_analyzer import serialize_live_votes
     from membership.vote_calculator import calculate_results
 
     raw = serialize_live_votes()
     if not raw:
-        return {}
+        return None
     votes = [
         {"guild_1st": v["guild_1st_name"], "guild_2nd": v["guild_2nd_name"], "guild_3rd": v["guild_3rd_name"]}
         for v in raw
     ]
     paying = sum(1 for v in raw if v["is_paying"])
     calc = calculate_results(votes, paying_voter_count=paying, minimum_pool=VotingSettings.load().minimum_pool_floor)
-    cents_by_name = {
-        row["guild_name"]: int((Decimal(str(row["funding"])) * 100).quantize(_ONE, rounding=ROUND_HALF_UP))
-        for row in calc["results"]
+    ids_by_name = {
+        guild.name: guild.id for guild in Guild.objects.filter(name__in=[row["guild_name"] for row in calc["results"]])
     }
-    result: dict[int, int] = {}
-    for guild in Guild.objects.filter(name__in=list(cents_by_name.keys())):
-        result[guild.id] = cents_by_name[guild.name]
-    return result
+    return VotingDetail(
+        pool_cents=_dollars_to_cents(calc["total_pool"]),
+        contributed_cents=_dollars_to_cents(calc["contributed_pool"]),
+        minimum_cents=_dollars_to_cents(calc["minimum_pool"]),
+        paying_voters=paying,
+        votes_cast=calc["votes_cast"],
+        total_points=calc["total_points"],
+        guilds=[
+            VotingGuild(
+                guild_id=ids_by_name[row["guild_name"]] if row["guild_name"] in ids_by_name else None,
+                name=row["guild_name"],
+                votes_1st=row["votes_1st"],
+                votes_2nd=row["votes_2nd"],
+                votes_3rd=row["votes_3rd"],
+                points=row["total_points"],
+                share_pct=row["share_pct"],
+                cents=_dollars_to_cents(row["funding"]),
+            )
+            for row in calc["results"]
+        ],
+    )
 
 
-def resolve_voting_allocation(window: PanelWindow) -> tuple[dict[int, int], bool, date | None]:
-    """Voting cents per guild id for the window: frozen if a snapshot exists, else projected.
+def _project_voting_cents() -> dict[int, int]:
+    """Live per-guild voting allocation in cents, keyed by guild id (empty if no votes)."""
+    detail = _project_voting()
+    return {} if detail is None else detail.cents_by_guild
 
-    Returns ``(cents_by_guild_id, projected, snapshotted_on)``.
+
+def resolve_voting(window: PanelWindow) -> tuple[dict[int, int], bool, date | None, VotingDetail | None]:
+    """Voting for the window: frozen if a snapshot exists, else projected, with the vote behind it (#986).
+
+    Returns ``(cents_by_guild_id, projected, snapshotted_on, detail)``. ``detail`` is None when nobody
+    has voted, or for a snapshot taken before #986, which froze each guild's cents only.
     """
     from billing.models import ReconciliationSnapshot
 
@@ -1298,8 +1515,21 @@ def resolve_voting_allocation(window: PanelWindow) -> tuple[dict[int, int], bool
             for row in group.get("rows", []):
                 if row.get("recipient_id") is not None:
                     frozen[int(row["recipient_id"])] = int(row.get("voting_cents", 0))
-        return frozen, False, timezone.localtime(snapshot.taken_at).date()
-    return _project_voting_cents(), True, None
+        # Taken before #986: no vote detail was frozen.
+        voting = snapshot.results.get("voting")
+        detail = None if voting is None else VotingDetail.from_dict(voting)
+        return frozen, False, timezone.localtime(snapshot.taken_at).date(), detail
+    detail = _project_voting()
+    return ({} if detail is None else detail.cents_by_guild), True, None, detail
+
+
+def resolve_voting_allocation(window: PanelWindow) -> tuple[dict[int, int], bool, date | None]:
+    """Voting cents per guild id for the window: frozen if a snapshot exists, else projected.
+
+    Returns ``(cents_by_guild_id, projected, snapshotted_on)``.
+    """
+    cents, projected, snapshotted_on, _detail = resolve_voting(window)
+    return cents, projected, snapshotted_on
 
 
 # ---------------------------------------------------------------------------
@@ -1370,8 +1600,9 @@ def build_reconciliation(
     voting_by_guild: dict[int, int] = {}
     voting_projected = True
     voting_on: date | None = None
+    voting_detail: VotingDetail | None = None
     if include_voting:
-        voting_by_guild, voting_projected, voting_on = resolve_voting_allocation(window)
+        voting_by_guild, voting_projected, voting_on, voting_detail = resolve_voting(window)
 
     groups = _build_groups(aggregate, voting_by_guild, voting_projected, include_voting=include_voting)
     _badge_producers(groups, accounts, payouts_switched_on=settings_obj.connect_enabled)
@@ -1394,6 +1625,7 @@ def build_reconciliation(
         pre_cms_total_cents=aggregate.pre_cms_total_cents,
         pre_cms_count=aggregate.pre_cms_count,
         gift_credit=gift_credit_summary(window),
+        voting_detail=voting_detail,
     )
 
 
@@ -1938,6 +2170,7 @@ def result_from_snapshot(snapshot: ReconciliationSnapshot) -> ReconciliationResu
                 tour_credit_cents=int(row.get("tour_credit_cents", 0)),
             )
             if "owed_now_cents" in row:
+                alloc.status_frozen = True
                 alloc.owed_now_cents = int(row["owed_now_cents"])
                 alloc.not_due_cents = int(row["not_due_cents"])
                 alloc.retrying_cents = int(row["retrying_cents"])
@@ -1985,7 +2218,522 @@ def result_from_snapshot(snapshot: ReconciliationSnapshot) -> ReconciliationResu
             )
             for row in data.get("tour_credit_rows", [])
         ],
+        # Taken before #986: totals only, no transactions and no vote behind the voting cents.
+        voting_detail=VotingDetail.from_dict(data["voting"]) if data.get("voting") else None,
+        frozen_audit_lines=(
+            [AuditLine.from_dict(line) for line in data["audit_lines"]] if "audit_lines" in data else None
+        ),
     )
+
+
+def snapshot_audit_result(snapshot: ReconciliationSnapshot) -> ReconciliationResult:
+    """A snapshot as its audit report prints it (#986).
+
+    A snapshot taken since #986 froze its transactions, so it prints from them alone. One taken before
+    froze totals only: those stay, and its transactions are read live today beneath them, so the tie-out
+    can name every recipient whose transactions no longer add up to what was frozen.
+    """
+    result = result_from_snapshot(snapshot)
+    if result.frozen_audit_lines is not None:
+        return result
+    live = build_reconciliation(window=result.window)
+    # Read as each share stood when the month ended, as it was frozen: settling one since is no drift.
+    return replace(result, frozen_audit_lines=live.read_audit_lines(as_of_end=True), audit_lines_live=True)
+
+
+# ---------------------------------------------------------------------------
+# Audit report (#986): every transaction behind every total, frozen with a snapshot
+# ---------------------------------------------------------------------------
+
+
+class AuditStatus(models.TextChoices):
+    """Which money column of its producer row a share counts in, for the audit report's subtotals (#986)."""
+
+    OWED_NOW = "owed_now", "Owed now"
+    NOT_DUE = "not_due", "Not yet due"
+    DUE_LATER = "due_later", "Owed after these dates"
+    FAILED = "failed", "Transfer failed, Stripe retrying"
+    SENT = "sent", "Sent through Stripe"
+    PAID_BY_HAND = "paid_by_hand", "Paid by hand"
+    NOT_OWED = "not_owed", "Not owed"
+
+    @property
+    def tone(self) -> str:
+        """The badge tone its subtotal wears, the same as its lines' (``billing.payouts._LINE_TONES``)."""
+        return _STATUS_TONES[self]
+
+
+# Each ``billing.payouts.LineState`` value to the column its share counts in, as ``_ProducerSplit`` counts it. Keyed by
+# value so this module need not import ``billing.payouts`` at load.
+_AUDIT_STATUS: dict[str, AuditStatus] = {
+    "sent": AuditStatus.SENT,
+    "taken_back": AuditStatus.SENT,
+    "sending": AuditStatus.SENT,
+    "unconfirmed": AuditStatus.SENT,
+    "retrying": AuditStatus.FAILED,
+    "by_hand": AuditStatus.OWED_NOW,
+    "paid_by_hand": AuditStatus.PAID_BY_HAND,
+    "not_due": AuditStatus.NOT_DUE,
+    "stripe_not_due": AuditStatus.NOT_DUE,
+    "due_later": AuditStatus.DUE_LATER,
+    "pre_cms": AuditStatus.NOT_OWED,
+}
+
+
+_STATUS_TONES: dict[AuditStatus, str] = {
+    AuditStatus.OWED_NOW: "ok",
+    AuditStatus.NOT_DUE: "warn",
+    AuditStatus.DUE_LATER: "warn",
+    AuditStatus.FAILED: "fail",
+    AuditStatus.SENT: "muted",
+    AuditStatus.PAID_BY_HAND: "muted",
+    AuditStatus.NOT_OWED: "muted",
+}
+
+
+def _as_of_window_end(payout: LinePayout, window: PanelWindow) -> LinePayout:
+    """``payout`` as it stood when ``window`` ended (#986), for reading today's lines under a snapshot's frozen figures.
+
+    A share marked paid by hand after ``window`` ended reads as it stood then: Not yet due while ``due_at`` was still
+    ahead, Owed now if it was owed in ``window``, else owed in other dates. So settling a share after its month was
+    frozen never reads as drift. Any other share is unchanged.
+    """
+    from billing.payouts import LineState
+
+    if (
+        payout.state != LineState.PAID_BY_HAND
+        or payout.paid_by_hand_at is None
+        or payout.paid_by_hand_at < window.end_dt
+    ):
+        return payout
+    if payout.due_at is not None and payout.due_at >= window.end_dt:
+        return replace(payout, state=LineState.NOT_DUE, paid_by_hand_at=None)
+    if payout.owed_at is not None and window.start_dt <= payout.owed_at < window.end_dt:
+        return replace(payout, state=LineState.OWED, paid_by_hand_at=None)
+    return replace(payout, state=LineState.DUE_LATER, paid_by_hand_at=None)
+
+
+@dataclass(frozen=True)
+class AuditShare:
+    """One recipient's share of one audit line, with how it is paid when it is a producer's (#986)."""
+
+    key: RecipientKey
+    label: str
+    cents: int
+    status: AuditStatus | None = None  # None for a guild or Past Lives share, which no one pays out
+    badge: PayoutBadge | None = None
+
+
+@dataclass(frozen=True)
+class AuditLine:
+    """One transaction as the audit report prints it and a snapshot freezes it (#986).
+
+    ``stripe_fee_cents`` and ``stripe_net_cents`` stay None while Stripe's figures are not read; never
+    read None as zero. ``earlier`` marks a line paid before these dates whose producer share fell due in
+    them: it holds only those shares and counts in Owed now or Paid by hand, never in a row's Amount.
+    """
+
+    source_kind: str
+    source_pk: int
+    date: datetime
+    payer_name: str
+    item: str
+    payment_ids: list[str]
+    gross_cents: int
+    refunded_cents: int
+    net_cents: int
+    stripe_fee_cents: int | None
+    stripe_net_cents: int | None
+    off_stripe_cents: int  # paid with gift credit or by hand: money Stripe never saw
+    omitted: bool
+    overridden: bool
+    unassigned: bool
+    pre_cms: bool
+    note: str
+    earlier: bool
+    shares: list[AuditShare]
+    reason: str = ""  # why the treasurer omitted or re-split it (``TransactionAdjustment.reason``)
+    fee_estimated: bool = False  # a piece sale's card fee taken out of its net, with no recorded Stripe fee behind it
+
+    @property
+    def fee_taken_cents(self) -> int:
+        """Card fee already taken out of the net before the split: a piece sale's (#1484), nothing on any other line."""
+        return self.gross_cents - self.refunded_cents - self.net_cents
+
+    @property
+    def counts(self) -> bool:
+        """True when the line counts in the totals of these dates: paid in them, not omitted, not pre-CMS."""
+        return not (self.omitted or self.pre_cms or self.earlier)
+
+    @classmethod
+    def from_line(
+        cls,
+        line: TransactionLine,
+        window: PanelWindow,
+        adjustments: dict[AdjustmentKey, TransactionAdjustment],
+        *,
+        earlier: bool = False,
+        as_of_end: bool = False,
+    ) -> AuditLine:
+        """``line`` as the audit report prints it, each producer share with its payout state's column and badge.
+
+        ``adjustments`` must hold the adjustment of an omitted or re-split line, whose reason it carries. ``as_of_end``
+        reads each share as it stood when ``window`` ended (``_as_of_window_end``).
+        """
+        shares: list[AuditShare] = []
+        for key, cents in line.shares.items():
+            payout = line.payouts[key] if key in line.payouts else None  # a guild or Past Lives share has no state
+            if payout is not None and as_of_end:
+                payout = _as_of_window_end(payout, window)
+            if earlier and not (
+                payout is not None
+                and (payout.owed_in(window.start_dt, window.end_dt) or payout.paid_in(window.start_dt, window.end_dt))
+            ):
+                continue  # of a line paid earlier, only the shares owed or paid in these dates count here
+            shares.append(
+                AuditShare(
+                    key=key,
+                    label=line.labels[key],
+                    cents=cents,
+                    status=None if payout is None else _AUDIT_STATUS[payout.state],
+                    badge=None if payout is None else payout.badge,
+                )
+            )
+        return cls(
+            source_kind=line.source_kind,
+            source_pk=line.source_pk,
+            date=line.date,
+            payer_name=line.payer_name,
+            item=line.item,
+            payment_ids=line.stripe_payment_intent_ids,
+            gross_cents=line.gross_cents,
+            refunded_cents=line.refunded_cents,
+            net_cents=line.net_cents,
+            stripe_fee_cents=line.stripe_fee_cents,
+            stripe_net_cents=line.stripe_net_cents,
+            off_stripe_cents=line.credit_cents + line.hand_cents,
+            omitted=line.omitted,
+            overridden=line.overridden,
+            unassigned=line.unassigned,
+            pre_cms=line.pre_cms,
+            note=line.note,
+            earlier=earlier,
+            shares=shares,
+            # The fee taken out of the net with no recorded Stripe fee behind it (a pending record's or the fixed one).
+            fee_estimated=line.gross_cents - line.refunded_cents - line.net_cents > 0 and line.stripe_fee_cents is None,
+            reason=(adjustments[(line.source_kind, line.source_pk)].reason if line.omitted or line.overridden else ""),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        """The line as a snapshot's ``audit_lines`` JSON holds it; the badge is frozen in words as it read that day."""
+        return {
+            "source_kind": self.source_kind,
+            "source_pk": self.source_pk,
+            "date": self.date.isoformat(),
+            "payer_name": self.payer_name,
+            "item": self.item,
+            "payment_ids": self.payment_ids,
+            "gross_cents": self.gross_cents,
+            "refunded_cents": self.refunded_cents,
+            "net_cents": self.net_cents,
+            "stripe_fee_cents": self.stripe_fee_cents,
+            "stripe_net_cents": self.stripe_net_cents,
+            "off_stripe_cents": self.off_stripe_cents,
+            "omitted": self.omitted,
+            "overridden": self.overridden,
+            "unassigned": self.unassigned,
+            "pre_cms": self.pre_cms,
+            "note": self.note,
+            "earlier": self.earlier,
+            "reason": self.reason,
+            "fee_estimated": self.fee_estimated,
+            "shares": [
+                {
+                    "kind": share.key[0],
+                    "recipient_id": share.key[1],
+                    "label": share.label,
+                    "cents": share.cents,
+                    "status": None if share.status is None else share.status.value,
+                    "badge_label": None if share.badge is None else share.badge.label,
+                    "badge_tone": None if share.badge is None else share.badge.tone,
+                }
+                for share in self.shares
+            ],
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> AuditLine:
+        """Read back what :meth:`to_dict` wrote."""
+        from billing.payouts import PayoutBadge
+
+        return cls(
+            source_kind=data["source_kind"],
+            source_pk=int(data["source_pk"]),
+            date=datetime.fromisoformat(data["date"]),
+            payer_name=data["payer_name"],
+            item=data["item"],
+            payment_ids=list(data["payment_ids"]),
+            gross_cents=int(data["gross_cents"]),
+            refunded_cents=int(data["refunded_cents"]),
+            net_cents=int(data["net_cents"]),
+            stripe_fee_cents=data["stripe_fee_cents"],
+            stripe_net_cents=data["stripe_net_cents"],
+            off_stripe_cents=int(data["off_stripe_cents"]),
+            omitted=data["omitted"],
+            overridden=data["overridden"],
+            unassigned=data["unassigned"],
+            pre_cms=data["pre_cms"],
+            note=data["note"],
+            earlier=data["earlier"],
+            reason=data["reason"],
+            fee_estimated=data["fee_estimated"],
+            shares=[
+                AuditShare(
+                    key=(share["kind"], share["recipient_id"]),
+                    label=share["label"],
+                    cents=int(share["cents"]),
+                    status=None if share["status"] is None else AuditStatus(share["status"]),
+                    badge=None
+                    if share["badge_label"] is None
+                    else PayoutBadge(share["badge_label"], share["badge_tone"]),
+                )
+                for share in data["shares"]
+            ],
+        )
+
+
+@dataclass(frozen=True)
+class AuditEntry:
+    """One transaction under one recipient's section: the line and that recipient's share of it."""
+
+    line: AuditLine
+    share: AuditShare
+
+
+@dataclass(frozen=True)
+class AuditSection:
+    """One recipient's row and every transaction behind it (#986)."""
+
+    alloc: RecipientAllocation
+    entries: list[AuditEntry]
+
+    @property
+    def lines_cents(self) -> int:
+        """The shares of the transactions paid in these dates: what the row's Amount adds up from."""
+        return sum(entry.share.cents for entry in self.entries if not entry.line.earlier)
+
+    @property
+    def ties(self) -> bool:
+        """True when the transactions listed add up to the row's Amount."""
+        return self.lines_cents == self.alloc.total_cents
+
+    @property
+    def status_subtotals(self) -> list[tuple[AuditStatus, int]]:
+        """A producer's shares by the column they count in, in a fixed order, columns with nothing left out."""
+        totals: dict[AuditStatus, int] = {}
+        for entry in self.entries:
+            if entry.share.status is not None:
+                totals[entry.share.status] = totals.get(entry.share.status, 0) + entry.share.cents
+        return [(status, totals[status]) for status in AuditStatus if status in totals]
+
+    @property
+    def status_drift(self) -> list[tuple[AuditStatus, int, int]]:
+        """(column, frozen, read today) for each money column of the row its transactions no longer add up to."""
+        live = dict(self.status_subtotals)
+        return [
+            (status, getattr(self.alloc, attr), live.get(status, 0))  # a column none of its lines count in is $0
+            for status, attr in _FROZEN_COLUMNS.items()
+            if getattr(self.alloc, attr) != live.get(status, 0)
+        ]
+
+
+# Each status subtotal to the producer row column it adds up to, as ``_ProducerSplit`` counts it.
+_FROZEN_COLUMNS: dict[AuditStatus, str] = {
+    AuditStatus.OWED_NOW: "owed_now_cents",
+    AuditStatus.NOT_DUE: "not_due_cents",
+    AuditStatus.SENT: "stripe_cents",
+    AuditStatus.FAILED: "retrying_cents",
+    AuditStatus.PAID_BY_HAND: "paid_by_hand_cents",
+}
+
+
+@dataclass(frozen=True)
+class AuditReport:
+    """The Reconciliation print page as an audit report (#986): summary, voting, sections and the tie-out.
+
+    ``lines`` are ``result``'s transactions: frozen with a snapshot, else read live. The summary adds up the lines
+    that count in these dates; the split and the status totals are the rows'.
+    """
+
+    result: ReconciliationResult
+    lines: list[AuditLine]
+
+    @cached_property
+    def counted(self) -> list[AuditLine]:
+        """The lines that count in these dates' totals."""
+        return [line for line in self.lines if line.counts]
+
+    @property
+    def gross_cents(self) -> int:
+        return sum(line.gross_cents for line in self.counted)
+
+    @property
+    def refunded_cents(self) -> int:
+        return sum(line.refunded_cents for line in self.counted)
+
+    @property
+    def net_cents(self) -> int:
+        return sum(line.net_cents for line in self.counted)
+
+    @property
+    def fee_taken_cents(self) -> int:
+        """Card fees already taken out of piece sales' net (#1484), so Gross less Refunds less these is Net collected."""
+        return sum(line.fee_taken_cents for line in self.counted)
+
+    @property
+    def fee_estimated_cents(self) -> int:
+        """The part of ``fee_taken_cents`` that is the fixed estimate, Stripe's own fee not read yet."""
+        return sum(line.fee_taken_cents for line in self.counted if line.fee_estimated)
+
+    @property
+    def fee_estimated_count(self) -> int:
+        return sum(1 for line in self.counted if line.fee_estimated)
+
+    @property
+    def fee_cents(self) -> int:
+        """Stripe's fees: the ones it reported, plus a piece sale's estimate taken out of its net while unread. The other
+        charges not read yet are counted apart, never as $0."""
+        reported = sum(line.stripe_fee_cents for line in self.counted if line.stripe_fee_cents is not None)
+        return reported + sum(
+            line.fee_taken_cents for line in self.counted if line.fee_estimated and line.stripe_fee_cents is None
+        )
+
+    @property
+    def deposited_cents(self) -> int:
+        """What reached the bank, on the lines Stripe has reported."""
+        return sum(line.stripe_net_cents for line in self.counted if line.stripe_net_cents is not None)
+
+    @property
+    def deposited_unknown_count(self) -> int:
+        """Stripe charges whose deposit is not read yet, a piece sale with an estimated fee included."""
+        return sum(1 for line in self.counted if line.stripe_net_cents is None and line.payment_ids)
+
+    @property
+    def fee_unknown_count(self) -> int:
+        """Stripe charges whose fee is not read yet and is in no figure, not even as an estimate."""
+        return sum(
+            1 for line in self.counted if line.stripe_fee_cents is None and line.payment_ids and not line.fee_estimated
+        )
+
+    @property
+    def no_stripe_count(self) -> int:
+        """Lines Stripe never charged (marked paid by staff), so with no fee to read."""
+        return sum(1 for line in self.counted if line.stripe_fee_cents is None and not line.payment_ids)
+
+    @property
+    def off_stripe_cents(self) -> int:
+        """The part paid with gift credit or by hand, which never went through Stripe."""
+        return sum(line.off_stripe_cents for line in self.counted)
+
+    @property
+    def split_cents(self) -> int:
+        """Guilds, producers and Past Lives added up: equal to what was collected when the split balances."""
+        result = self.result
+        return result.guild_total_cents + result.producer_shares_total_cents + result.pl_total_cents
+
+    @property
+    def lines_tie(self) -> bool:
+        """True when the transactions add up to the frozen or live Net collected."""
+        return self.net_cents == self.result.grand_total_cents
+
+    @property
+    def split_ties(self) -> bool:
+        return self.split_cents == self.result.grand_total_cents
+
+    @cached_property
+    def _entries(self) -> dict[RecipientKey, list[AuditEntry]]:
+        """Each recipient's transactions in date order; omitted and pre-CMS lines go to no one."""
+        entries: dict[RecipientKey, list[AuditEntry]] = {}
+        for line in sorted(self.lines, key=attrgetter("date")):
+            if line.omitted or line.pre_cms:
+                continue
+            for share in line.shares:
+                entries.setdefault(share.key, []).append(AuditEntry(line, share))
+        return entries
+
+    def _sections(self, kind: RecipientKind) -> list[AuditSection]:
+        return [
+            AuditSection(alloc, self._entries.get((kind.value, alloc.recipient_id), []))  # a voting-only guild has none
+            for alloc in self.result.groups[kind]
+        ]
+
+    @property
+    def voting_rows(self) -> list[RecipientAllocation]:
+        """The guild rows holding voting funds, for a month whose votes were not frozen with it."""
+        return [alloc for alloc in self.result.groups[RecipientKind.GUILD] if alloc.voting_cents]
+
+    @property
+    def parts(self) -> list[tuple[RecipientKind, str, list[AuditSection]]]:
+        """(kind, heading, sections) in print order: guilds, each producer kind with a row, then Past Lives."""
+        return [
+            (kind, GROUP_LABELS[kind], self._sections(kind))
+            for kind in GROUP_ORDER
+            if not kind.is_producer or self.result.groups[kind]
+        ]
+
+    @property
+    def drifted(self) -> list[AuditSection]:
+        """Every row whose transactions no longer add up to it: on a snapshot taken before #986, money that moved
+        after the month was frozen."""
+        return [section for kind in GROUP_ORDER for section in self._sections(kind) if not section.ties]
+
+    @property
+    def unplaced(self) -> list[tuple[str, int]]:
+        """(label, cents) for a recipient with transactions in these dates and no row: on a snapshot taken before
+        #986, someone paid only after it was frozen."""
+        rows = {(alloc.kind.value, alloc.recipient_id) for allocs in self.result.groups.values() for alloc in allocs}
+        found: list[tuple[str, int]] = []
+        for key, entries in self._entries.items():
+            cents = sum(entry.share.cents for entry in entries if not entry.line.earlier)
+            if key not in rows and cents:
+                found.append((entries[0].share.label, cents))
+        return sorted(found)
+
+    @property
+    def flagged_lines(self) -> list[AuditLine]:
+        """The lines in these dates that were omitted, re-split by hand, or had a recipient unset, with their notes."""
+        return [
+            line
+            for line in self.lines
+            if not line.earlier and not line.pre_cms and (line.omitted or line.overridden or line.unassigned)
+        ]
+
+    @property
+    def status_drifted(self) -> list[AuditSection]:
+        """A snapshot taken before #986 that froze its status figures: every producer whose transactions read today
+        no longer add up to its frozen Owed now, Not yet due, Sent through Stripe, Stripe retrying or Paid by hand."""
+        if not self.result.audit_lines_live:
+            return []
+        return [
+            section
+            for kind in GROUP_ORDER
+            if kind.is_producer
+            for section in self._sections(kind)
+            if section.alloc.status_frozen and section.status_drift
+        ]
+
+    @property
+    def status_unfrozen(self) -> bool:
+        """True for a snapshot taken before #985, which froze no status figures: its badges are as read today."""
+        return self.result.is_snapshot and any(
+            not alloc.status_frozen for kind in GROUP_ORDER if kind.is_producer for alloc in self.result.groups[kind]
+        )
+
+    @property
+    def ties(self) -> bool:
+        """True when every total adds up from its transactions. Status drift is a warning only: it moves money between
+        columns of a row, never its total."""
+        return self.lines_tie and self.split_ties and not self.drifted and not self.unplaced
 
 
 # ---------------------------------------------------------------------------
