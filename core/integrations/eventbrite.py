@@ -975,11 +975,12 @@ def _list(client: EventbriteClient, source: ListingSource) -> tuple[str, str]:
     schedule = source.listing_schedule()
     event = _event_body(source, client, schedule)
     # The class photo is the photo every channel uses: Eventbrite keeps its own copy of the main
-    # image, so it is sent on the create and again whenever the photo is not the one last sent.
+    # image, so it is sent on every create (a new event has none, whatever plfog remembers) and on an
+    # update whenever the photo is not the one last sent.
     photo = source.listing_image
     photo_name = (photo.name or "") if photo else ""
     logo = ""
-    if photo_name and photo_name != source.eventbrite_logo_image:
+    if photo_name and (not source.eventbrite_event_id or photo_name != source.eventbrite_logo_image):
         logo = _logo_id(client, source)
         if logo:
             event["event"]["logo_id"] = logo

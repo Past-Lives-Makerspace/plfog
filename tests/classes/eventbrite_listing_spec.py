@@ -1956,6 +1956,38 @@ def describe_a_copied_class():
         assert (copy.eventbrite_sync_state, copy.eventbrite_published) == (State.LISTED, True)
         assert ClassOffering.objects.get(pk=source.pk).eventbrite_published is True
 
+    @pytest.mark.parametrize("method", ["duplicate", "duplicate_as_new_run"])
+    def it_sends_the_photo_when_a_copy_of_a_listed_class_creates_its_event(eventbrite: FakeEventbrite, method: str):
+        """Review of #1734: the copy carried the source's 'photo already sent', so its new event had no main image."""
+        source = _listed()
+        assert source.eventbrite_logo_image == source.image.name
+
+        copy = getattr(ClassOffering.objects.get(pk=source.pk), method)()
+        copy.refresh_from_db()
+        assert copy.eventbrite_logo_image == ""
+
+        start = timezone.now() + timedelta(days=3)
+        ClassSessionFactory(class_offering=copy, starts_at=start, ends_at=start + timedelta(hours=1))
+        ClassOffering.objects.filter(pk=copy.pk).update(
+            status=ClassOffering.Status.PUBLISHED, eventbrite_enabled=True, eventbrite_rules_agreed_at=timezone.now()
+        )
+        copy.refresh_from_db()
+        copy.sync_eventbrite_listing()
+
+        copy.refresh_from_db()
+        assert eventbrite.args("create_event")[0]["event"]["logo_id"] == "logo-1"
+        assert copy.eventbrite_logo_image == copy.image.name
+
+    def it_sends_the_photo_on_a_create_even_when_it_matches_the_one_remembered(eventbrite: FakeEventbrite):
+        """A create is a new event with no main image, whatever plfog remembers sending."""
+        offering = _opted_in()
+        ClassOffering.objects.filter(pk=offering.pk).update(eventbrite_logo_image=offering.image.name)
+        offering.refresh_from_db()
+
+        offering.publish(None)
+
+        assert eventbrite.args("create_event")[0]["event"]["logo_id"] == "logo-1"
+
 
 def describe_a_queued_class_going_live():
     """AC8: a class with Submit to Eventbrite ticked is checked again when it goes live."""
