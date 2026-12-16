@@ -1,0 +1,9 @@
+bump = "patch"
+audience = ["admins"]
+date = "2026-12-16"
+title = "Automated class posts tag the instructor on Instagram"
+changes = [
+  "Each automated class post now tags its instructors' Instagram accounts, taken from the Instagram contact on their profile.",
+  "An instructor without an Instagram contact is left untagged; the portal never guesses a handle.",
+  "Refreshing a post adds the instructor's tag and keeps any tags the team added by hand.",
+]

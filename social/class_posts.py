@@ -656,6 +656,19 @@ def _take_down(existing: Submission, found: list[Period]) -> str:
     return "taken down"
 
 
+def instructor_handles(offering: ClassOffering | None) -> list[str]:
+    """The Instagram handles of a class's instructors, in listed order, each once (Morlock, 2026-12-16: "make
+    sure to tag the person if you have them"). Only a contact that clearly is Instagram counts; an
+    instructor without one is left untagged, never guessed (``MemberContact.instagram_handle``)."""
+    handles: list[str] = []
+    for member in offering.instructor_list if offering is not None else []:  # type: ignore[attr-defined]
+        for contact in member.contacts.all():
+            handle = contact.instagram_handle
+            if handle and handle.lower() not in (h.lower() for h in handles):
+                handles.append(handle)
+    return handles
+
+
 def _draw(record: ClassRecord, period: Period, existing: Submission | None) -> str:
     """Render ``period``'s post and file it new, or write it over ``existing``."""
     from social.models import FileSpec, Submission
@@ -677,7 +690,7 @@ def _draw(record: ClassRecord, period: Period, existing: Submission | None) -> s
                 submission = Submission.start(
                     member=member,
                     caption=post.caption(),
-                    instagram_handles=[],
+                    instagram_handles=instructor_handles(lead),
                     files=[FileSpec(name, "image/png", len(body)) for name, body in zip(names, images, strict=True)],
                 )
                 _write_assets(submission, names, images)
@@ -729,6 +742,12 @@ def _redraw_in_place(
     if refusal:
         return refusal
     submission.caption = post.caption()
+    # The instructors' handles join whatever the team tagged by hand; a redraw never takes a tag away.
+    tagged = {h.lower() for h in submission.instagram_handles}
+    submission.instagram_handles = [
+        *submission.instagram_handles,
+        *(h for h in instructor_handles(post.lead) if h.lower() not in tagged),
+    ]
     submission.class_record = record  # a post filed before keys gets its class and key on its next redraw
     submission.plan_key = period.key
     submission.plan_month = period.month
@@ -739,6 +758,7 @@ def _redraw_in_place(
     submission.save(
         update_fields=[
             "caption",
+            "instagram_handles",
             "class_record",
             "plan_key",
             "plan_month",
