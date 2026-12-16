@@ -7880,6 +7880,16 @@ class Registration(models.Model):
         db_default="",
         help_text="The website that sent them, by name only (google.com), when the link carried no utm_source.",
     )
+    came_via = models.CharField(
+        max_length=100,
+        blank=True,
+        default="",
+        db_default="",
+        help_text=(
+            "The pastlives.space link they clicked to get here (website · homepage), when the website carried "
+            "over where they were before it; the came_from fields then hold that earlier source."
+        ),
+    )
 
     objects = RegistrationQuerySet.as_manager()
 

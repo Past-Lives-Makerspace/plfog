@@ -85,6 +85,15 @@ def describe_came_from():
     def it_names_a_website_that_sent_them_untagged(db):
         assert marketing.came_from(_reg(came_from_site="google.com")) == "google.com (another website)"
 
+    def it_names_an_untagged_link_on_our_own_website(db):
+        assert marketing.came_from(_reg(came_from_site="pastlives.space")) == "pastlives.space (a link with no tag)"
+
+    def it_names_where_on_eventbrite_the_buyer_found_it(db):
+        reg = _reg(
+            source=Registration.Source.EVENTBRITE, came_from_source="eventbrite", came_from_campaign="ebesessearch"
+        )
+        assert marketing.came_from(reg) == "Eventbrite listing (Eventbrite's code: ebesessearch)"
+
     def it_names_an_eventbrite_booking(db):
         reg = _reg(source=Registration.Source.EVENTBRITE)
         assert marketing.came_from(reg) == "Eventbrite listing"
@@ -116,6 +125,16 @@ def describe_heard_about():
     def it_is_blank_when_no_such_question_was_answered(db):
         assert marketing.heard_about(_reg()) == ""
 
+    def it_reads_every_answer_in_one_query(db, django_assert_num_queries):
+        # Each answer's question was fetched on its own: one query per answer on every email (bot review, #1690).
+        reg = _reg()
+        for prompt in ("Shirt size?", "Dietary needs?", "Experience level?"):
+            _said(reg, "n/a", prompt=prompt)
+        _said(reg, "Google Search")
+        reg = Registration.objects.get(pk=reg.pk)
+        with django_assert_num_queries(1):
+            assert marketing.heard_about(reg) == "Google Search"
+
 
 def describe_they_said():
     def it_is_their_answer(db):
@@ -123,6 +142,24 @@ def describe_they_said():
 
     def it_says_so_when_they_gave_none(db):
         assert marketing.they_said(_reg()) == "no answer"
+
+
+def describe_came_from_by_way_of_pastlives_space():
+    def it_names_where_they_were_before_the_website_then_the_link_they_clicked(db):
+        reg = _reg(came_from_site="google.com", came_via="website · homepage")
+        assert marketing.came_from(reg) == "google.com (another website), then pastlives.space (homepage link)"
+
+    def it_names_a_tagged_first_landing_then_the_website(db):
+        reg = _reg(
+            came_from_source="instagram", came_from_medium="paid", came_from_campaign="wheel-101", came_via="website"
+        )
+        assert marketing.came_from(reg) == (
+            "Past Lives Makerspace Instagram ad (boosted post for wheel 101), then pastlives.space"
+        )
+
+    def it_spells_out_a_way_in_that_is_not_the_website(db):
+        reg = _reg(came_from_site="google.com", came_via="partner · button")
+        assert marketing.came_from(reg) == "google.com (another website), then partner · button"
 
 
 def describe_came_from_tally():

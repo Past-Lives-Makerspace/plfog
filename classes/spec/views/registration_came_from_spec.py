@@ -64,6 +64,23 @@ def it_records_the_sending_site_for_an_untagged_visit(mock_checkout, client):
     assert (registration.came_from_source, registration.came_from_site) == ("", "reddit.com")
 
 
+@patch("billing.stripe_utils.create_class_checkout_session")
+def it_records_a_friends_booking_page_as_a_shared_link(mock_checkout, client):
+    # 2026-12-13: a Block Printing buyer texted their booking page to a friend, who booked a
+    # seat a minute later; that sign-up recorded no source at all.
+    from classes.factories import RegistrationFactory
+
+    mock_checkout.return_value = {"id": "cs_test_1", "url": "https://checkout.stripe.com/c/pay/cs_test_1"}
+    run = _run()
+    first = RegistrationFactory(class_offering=run, email="first-buyer@example.com")
+    client.get(f"/classes/my/{first.self_serve_token}/")
+
+    client.post(run.register_path, data=_SIGN_UP)
+
+    registration = Registration.objects.get(class_offering=run, email="quill@example.com")
+    assert (registration.came_from_source, registration.came_from_medium) == ("booking-link", "shared")
+
+
 def it_finds_registrations_by_where_they_came_from_in_the_registrations_search(admin_user, client):
     from django.urls import reverse
 

@@ -73,6 +73,24 @@ def describe_an_order_coming_in():
 
         assert Registration.objects.get(eventbrite_attendee_id="a-1").amount_paid_cents == 5000
 
+    def it_records_where_on_eventbrite_the_buyer_found_the_class(eventbrite: FakeEventbrite, oversold: MagicMock):
+        listed_class()
+        eventbrite.orders["o-1"] = order("o-1", attendee("a-1", affiliate="ebesessearch"))
+
+        apply_order("o-1")
+
+        row = Registration.objects.get(eventbrite_attendee_id="a-1")
+        assert (row.came_from_source, row.came_from_campaign) == ("eventbrite", "ebesessearch")
+
+    def it_still_names_eventbrite_when_the_ticket_carries_no_affiliate(eventbrite: FakeEventbrite, oversold: MagicMock):
+        listed_class()
+        eventbrite.orders["o-1"] = order("o-1", attendee("a-1"))
+
+        apply_order("o-1")
+
+        row = Registration.objects.get(eventbrite_attendee_id="a-1")
+        assert (row.came_from_source, row.came_from_campaign) == ("eventbrite", "")
+
     def it_logs_the_booking_like_a_paid_site_booking(eventbrite: FakeEventbrite, oversold: MagicMock):
         listed_class()
         eventbrite.orders["o-1"] = order("o-1", attendee("a-1"))

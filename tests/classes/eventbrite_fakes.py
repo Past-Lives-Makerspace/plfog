@@ -101,9 +101,12 @@ def attendee(
     tax: int = 0,
     refunded: bool = False,
     cancelled: bool = False,
+    affiliate: str | None = None,
 ) -> dict[str, Any]:
     """One ticket on an order, as ``GET /orders/{id}/?expand=attendees`` lists it."""
+    extra = {} if affiliate is None else {"affiliate": affiliate}
     return {
+        **extra,
         "id": attendee_id,
         "profile": {"first_name": first, "last_name": last, "email": email},
         "costs": {
