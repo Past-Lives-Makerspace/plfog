@@ -760,6 +760,8 @@ class ListingSource(Protocol):
     eventbrite_sync_error: str
     eventbrite_synced_at: datetime | None
     eventbrite_published: bool
+    # The ``listing_image`` file last sent as the main image; the push sends it again once it differs.
+    eventbrite_logo_image: str
 
     # Whether the source belongs on Eventbrite now, and whether its text may go there.
     @property
@@ -972,10 +974,16 @@ def _list(client: EventbriteClient, source: ListingSource) -> tuple[str, str]:
     """
     schedule = source.listing_schedule()
     event = _event_body(source, client, schedule)
-    if not source.eventbrite_event_id:
+    # The class photo is the photo every channel uses: Eventbrite keeps its own copy of the main
+    # image, so it is sent on the create and again whenever the photo is not the one last sent.
+    photo = source.listing_image
+    photo_name = photo.name if photo else ""
+    if photo_name and photo_name != source.eventbrite_logo_image:
         logo = _logo_id(client, source)
         if logo:
             event["event"]["logo_id"] = logo
+            source.eventbrite_logo_image = photo_name
+    if not source.eventbrite_event_id:
         answer = client.create_event(event)
         source.eventbrite_event_id = str(field(answer, "id"))
     else:

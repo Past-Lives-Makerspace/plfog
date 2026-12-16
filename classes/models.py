@@ -2237,6 +2237,15 @@ class ClassOffering(HeroCropMixin, models.Model):
     eventbrite_synced_at = models.DateTimeField(
         null=True, blank=True, help_text="When the Eventbrite listing last synced."
     )
+    # The class photo is the photo every channel uses. Eventbrite keeps its own copy of the main
+    # image, so the sync remembers which file it sent and sends the class photo again once it changes.
+    eventbrite_logo_image = models.CharField(
+        max_length=255,
+        blank=True,
+        default="",
+        db_default="",
+        help_text="The class photo last sent as the Eventbrite event's main image. Blank until one is sent.",
+    )
     # plfog publishes an Eventbrite event at most once per listing (#720): a published event that
     # reads draft again was taken down outside plfog, and a sync never republishes it.
     eventbrite_published = models.BooleanField(
@@ -4041,6 +4050,7 @@ class ClassOffering(HeroCropMixin, models.Model):
                 "eventbrite_sync_error",
                 "eventbrite_synced_at",
                 "eventbrite_published",
+                "eventbrite_logo_image",
                 "updated_at",
             ]
         )

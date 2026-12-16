@@ -175,7 +175,12 @@ def _listed(**kwargs: Any) -> ClassOffering:
         "eventbrite_ticket_class_id": "tc-9",
         "eventbrite_sync_state": State.LISTED,
     }
-    return _opted_in(**{**listed, **kwargs})
+    offering = _opted_in(**{**listed, **kwargs})
+    if "eventbrite_logo_image" not in kwargs and offering.image:
+        # The publish sent this photo as the event's main image, and remembered which file it was.
+        offering.eventbrite_logo_image = offering.image.name
+        offering.save(update_fields=["eventbrite_logo_image"])
+    return offering
 
 
 def describe_publishing_an_opted_in_class():
@@ -341,6 +346,63 @@ def describe_editing_a_listed_class():
             "set_description",
             "publish",
         ]
+
+
+def describe_the_main_photo_following_the_class_photo():
+    """The class photo is the photo every channel uses: a changed one reaches the listing on the next sync."""
+
+    def it_remembers_which_photo_it_sent_when_it_creates_the_event(eventbrite: FakeEventbrite):
+        offering = _opted_in()
+
+        offering.publish(None)
+
+        offering.refresh_from_db()
+        assert eventbrite.args("create_event")[0]["event"]["logo_id"] == "logo-1"
+        assert offering.eventbrite_logo_image == offering.image.name
+
+    def it_sends_a_changed_class_photo_as_the_new_main_image(eventbrite: FakeEventbrite):
+        offering = _listed(eventbrite_logo_image="classes/images/old-felt-photo.jpg")
+
+        offering.sync_eventbrite_listing()
+
+        assert "upload_logo" in eventbrite.names()
+        assert eventbrite.args("update_event")[1]["event"]["logo_id"] == "logo-1"
+        offering.refresh_from_db()
+        assert offering.eventbrite_logo_image == offering.image.name
+
+    def it_sends_the_photo_of_a_class_listed_before_plfog_remembered_one(eventbrite: FakeEventbrite):
+        offering = _listed(eventbrite_logo_image="")
+
+        offering.sync_eventbrite_listing()
+
+        assert eventbrite.args("update_event")[1]["event"]["logo_id"] == "logo-1"
+
+    def it_does_not_upload_the_same_photo_again(eventbrite: FakeEventbrite):
+        offering = _listed()
+
+        offering.sync_eventbrite_listing()
+
+        assert "upload_logo" not in eventbrite.names()
+        assert "logo_id" not in eventbrite.args("update_event")[1]["event"]
+
+    def it_tries_again_next_sync_when_the_new_photo_will_not_upload(eventbrite: FakeEventbrite):
+        eventbrite.fail["upload_logo"] = EventbriteError("bad image", 400)
+        offering = _listed(eventbrite_logo_image="classes/images/old-felt-photo.jpg")
+
+        offering.sync_eventbrite_listing()
+
+        offering.refresh_from_db()
+        assert "logo_id" not in eventbrite.args("update_event")[1]["event"]
+        assert offering.eventbrite_sync_state == State.LISTED
+        assert offering.eventbrite_logo_image == "classes/images/old-felt-photo.jpg"
+
+    def it_leaves_the_main_image_alone_when_the_class_has_no_photo(eventbrite: FakeEventbrite):
+        offering = _listed(image="", eventbrite_logo_image="classes/images/old-felt-photo.jpg")
+
+        offering.sync_eventbrite_listing()
+
+        assert "upload_logo" not in eventbrite.names()
+        assert "logo_id" not in eventbrite.args("update_event")[1]["event"]
 
 
 def describe_ending_a_listing():
