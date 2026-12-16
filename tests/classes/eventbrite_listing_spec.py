@@ -396,6 +396,34 @@ def describe_the_main_photo_following_the_class_photo():
         assert offering.eventbrite_sync_state == State.LISTED
         assert offering.eventbrite_logo_image == "classes/images/old-felt-photo.jpg"
 
+    def it_sends_the_photo_again_after_an_update_eventbrite_refused(eventbrite: FakeEventbrite):
+        eventbrite.fail["update_event"] = EventbriteError("server error", 500)
+        offering = _listed(eventbrite_logo_image="classes/images/old-felt-photo.jpg")
+
+        offering.sync_eventbrite_listing()
+        offering.refresh_from_db()
+        assert offering.eventbrite_logo_image == "classes/images/old-felt-photo.jpg"
+
+        del eventbrite.fail["update_event"]
+        offering.sync_eventbrite_listing()
+        offering.refresh_from_db()
+        assert eventbrite.args("update_event")[1]["event"]["logo_id"] == "logo-1"
+        assert offering.eventbrite_logo_image == offering.image.name
+
+    def it_sends_the_photo_again_after_a_create_eventbrite_refused(eventbrite: FakeEventbrite):
+        eventbrite.fail["create_event"] = EventbriteError("server error", 500)
+        offering = _opted_in()
+
+        offering.publish(None)
+        offering.refresh_from_db()
+        assert offering.eventbrite_logo_image == ""
+
+        del eventbrite.fail["create_event"]
+        offering.sync_eventbrite_listing()
+        offering.refresh_from_db()
+        assert eventbrite.args("create_event")[0]["event"]["logo_id"] == "logo-1"
+        assert offering.eventbrite_logo_image == offering.image.name
+
     def it_leaves_the_main_image_alone_when_the_class_has_no_photo(eventbrite: FakeEventbrite):
         offering = _listed(image="", eventbrite_logo_image="classes/images/old-felt-photo.jpg")
 
