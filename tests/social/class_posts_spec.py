@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 from django.utils import timezone
 
-from classes.factories import ClassOfferingFactory, ClassSessionFactory
+from classes.factories import ClassOfferingFactory, ClassSessionFactory, InstructorFactory
 from classes.models import ClassOffering
 from social import class_posts
 from social.class_posts import (
@@ -350,6 +350,15 @@ def describe_filing_edge_cases():
         outcome = class_posts.file_class_post(offering.class_record_id, day.year, day.month)
         assert outcome == "no instructor to file it under" and not Submission.objects.exists()
 
+    def it_files_under_the_first_listed_instructor_whatever_the_payee_column_holds(bucket):
+        # #780: the roster names who the post is filed under; the payee column is never read.
+        day = _future_month()
+        first, second = InstructorFactory(), InstructorFactory()
+        offering = _published(day, instructor=first, instructors=[first, second])
+        ClassOffering.objects.filter(pk=offering.pk).update(instructor=None)
+        assert class_posts.file_class_post(offering.class_record_id, day.year, day.month) == "filed"
+        assert Submission.objects.get().submitted_by == first
+
     def it_does_not_boost_a_full_class_and_clears_the_boost_when_one_fills(bucket):
         day = _future_month()
         offering = _published(day)
@@ -397,6 +406,16 @@ def describe_the_catalog_edge_cases():
         offering.instructor_rows.all().delete()
         ClassOffering.objects.filter(pk=offering.pk).update(instructor=None)
         assert class_posts.file_catalog(month.year, month.month) == "no member to file it under"
+
+    def it_files_the_catalog_under_the_first_listed_instructor_whatever_the_payee_column_holds(bucket):
+        # #780: the roster names who the catalog is filed under; the payee column is never read.
+        month = _month()
+        offering = _publish(month.replace(day=5), "Make a Cup!")
+        first, second = InstructorFactory(), InstructorFactory()
+        offering.set_instructors([first, second])
+        ClassOffering.objects.filter(pk=offering.pk).update(instructor=None)
+        assert class_posts.file_catalog(month.year, month.month) == "filed"
+        assert Submission.objects.get(plan_kind=Submission.PlanKind.CATALOG).submitted_by == first
 
 
 @pytest.mark.django_db

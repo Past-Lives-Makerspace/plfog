@@ -10,7 +10,7 @@ from classes.factories import (
     RegistrationFactory,
     UserFactory,
 )
-from classes.models import Registration
+from classes.models import ClassOffering, Registration
 
 
 def _airtable_promote(user):
@@ -114,6 +114,17 @@ def describe_account_overview():
             resp = book_client.get("/account/")
             assert b"bk-banner is-instructor" in resp.content
             assert b"/classes/teach/" in resp.content
+
+        def it_counts_a_class_they_are_listed_second_on(book_client, db):
+            # #780: the count follows the roster, as the teach dashboard does, never the payee column.
+            first, second = InstructorFactory(user=UserFactory()), InstructorFactory(user=UserFactory())
+            offering = ClassOfferingFactory(status="published", instructor=first, instructors=[first, second])
+            ClassSessionFactory(class_offering=offering, starts_at=timezone.now() + timedelta(days=2))
+            ClassOffering.objects.filter(pk=offering.pk).update(instructor=None)
+            book_client.force_login(second.user)
+            resp = book_client.get("/account/")
+            assert resp.context["instructor_upcoming_count"] == 1
+            assert b"bk-banner is-instructor" in resp.content
 
         def it_hides_instructor_banner_when_no_upcoming_classes(book_client, db):
             inst = InstructorFactory(user=UserFactory())

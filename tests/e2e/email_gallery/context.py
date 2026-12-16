@@ -558,7 +558,7 @@ def class_registration_admin_notice_context(data: SampleData) -> dict[str, Any]:
     registration = data.registration
     offering = data.offering
     class_url = offering.public_url
-    instructor = offering.instructor.display_name if offering.instructor else "N/A"
+    instructor = offering.staff_instructor_names or "N/A"
     minimum_line = f"Needs {offering.minimum_signups} confirmed to run.\n" if offering.minimum_signups_at_stake else ""
     return {
         "subject": f"[Classes] New registration: {registration.first_name} {registration.last_name} — {offering.title}",

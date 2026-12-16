@@ -1477,13 +1477,12 @@ class TeachClassOfferingForm(
     ) -> None:
         self.teaching_member = teaching_member
         super().__init__(*args, **kwargs)
-        # What save() will set, set now, so the booking line box on a new class names the
-        # instructor and not "your instructor". The payee follows the instructors list on save
-        # (#686), so nothing posted can point it at someone off the list.
+        # Who save() will list, named now, so the booking line box on a new class names the
+        # instructor and not "your instructor" (#780: held in memory, never in the payee column).
         # A new class only: on a saved class nobody is listed on, the viewer (the guild's staff)
-        # is not its instructor, and save() would seed them as one from this column (#686).
-        if teaching_member is not None and not self.instance.pk and not self.instance.instructor_id:
-            self.instance.instructor = teaching_member
+        # is not its instructor.
+        if teaching_member is not None and not self.instance.pk:
+            self.instance.pending_instructors = [teaching_member]
         self.fields["category"].label = "Class Type"
         self.setup_also_listed_under_field()
         # A new class starts with its author listed; an existing one lists its saved rows. The
@@ -1519,13 +1518,10 @@ class TeachClassOfferingForm(
         offering = super().save(commit=False)
         self.apply_hero_crop_to_instance(offering)
         self.apply_card_focus_to_instance(offering)
-        if self.teaching_member is not None and not offering.pk:
-            # The author is the payee until the list says otherwise, and stays the author (#686).
-            # Both were guarded on a blank instructor before, which __init__ had already set.
-            if not offering.instructor_id:
-                offering.instructor = self.teaching_member
-            if not offering.created_by_id:
-                offering.created_by = self.teaching_member
+        if self.teaching_member is not None and not offering.pk and not offering.created_by_id:
+            # The author stays the author whoever is listed later (#686). They are listed by
+            # save_instructors: a new class's list starts with them (#780: never via the payee column).
+            offering.created_by = self.teaching_member
         _assign_provisional_slug(offering)
         if commit:
             offering.save()

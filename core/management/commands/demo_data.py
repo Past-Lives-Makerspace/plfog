@@ -419,7 +419,6 @@ class Command(BaseCommand):
             defaults={
                 "title": title,
                 "category": category,
-                "instructor": instructor,
                 "description": description,
                 "price_cents": price_cents,
                 "capacity": capacity,
@@ -427,6 +426,7 @@ class Command(BaseCommand):
                 "published_at": timezone.now(),
             },
         )
+        offering.set_instructors([instructor])  # the rows decide who teaches; save writes the payee from them (#780)
         # One 2-hour session, replacing any prior demo session so dates stay current.
         offering.sessions.all().delete()
         ClassSession.objects.create(
@@ -734,7 +734,6 @@ class Command(BaseCommand):
             defaults={
                 "title": "[DEMO] Intro to Lampworking (Pending Approval)",
                 "category": category,
-                "instructor": instructor,
                 "created_by": instructor,
                 "description": DESC_PENDING,
                 "price_cents": 6500,
@@ -742,6 +741,7 @@ class Command(BaseCommand):
                 "status": ClassOffering.Status.PENDING,
             },
         )
+        offering.set_instructors([instructor])  # the rows decide who teaches; save writes the payee from them (#780)
         offering.sessions.all().delete()
         start = now + timedelta(days=10)
         ClassSession.objects.create(class_offering=offering, starts_at=start, ends_at=start + timedelta(hours=2))

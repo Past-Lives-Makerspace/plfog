@@ -87,14 +87,15 @@ class OverviewView(_LoggedInAccountView):
         ctx = super().get_context_data(**kwargs)
         ctx["upcoming"] = list(upcoming_registrations(self.request.user))
 
-        # Instructor banner count — how many classes is this user teaching that
-        # still have a future session?
+        # Instructor banner count: how many classes this member is listed on (any place in the
+        # list, #780) that still have a future session.
         from membership.models import Member as MemberModel
 
         member = MemberModel.objects.filter(user=self.request.user).first()
         if member is not None and member.is_instructor:
             ctx["instructor_upcoming_count"] = (
-                ClassOffering.objects.filter(instructor=member, status=ClassOffering.Status.PUBLISHED)
+                ClassOffering.objects.for_instructor(member)
+                .filter(status=ClassOffering.Status.PUBLISHED)
                 .filter(sessions__starts_at__gte=timezone.now())
                 .distinct()
                 .count()

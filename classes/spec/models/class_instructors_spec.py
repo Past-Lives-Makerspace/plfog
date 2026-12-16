@@ -1,8 +1,9 @@
 """BDD specs for a class's instructors (#686, part 1).
 
 The ``ClassInstructor`` rows are the source of truth: ``teaches`` and the queryset helpers read
-them, ``set_instructors`` writes them in order, and ``instructor`` (the billing payee) follows
-the first row on every save, whatever was assigned to it in memory.
+them, ``set_instructors`` writes them in order, and the ``instructor`` column follows the first
+row on every save. Since #780 nothing reads that column; it is written only for the release
+serving during a deploy.
 """
 
 from __future__ import annotations
@@ -32,13 +33,35 @@ def describe_a_class_saved_with_an_instructor():
         assert _members(offering) == []
         assert offering.instructor_id is None
 
-    def it_seeds_a_row_for_a_payee_a_class_has_without_rows():
-        # The previous release saves instructor alone during the deploy window; the next save heals it.
+    def it_never_lists_anyone_from_the_payee_column():
+        # #780: the column is written from the rows and never read back, so a save lists nobody from it.
         teacher = InstructorFactory()
-        offering = ClassOfferingFactory(instructor=teacher)
-        offering.instructor_rows.all().delete()
+        offering = ClassOfferingFactory(instructor=None)
+        ClassOffering.objects.filter(pk=offering.pk).update(instructor=teacher)
+        offering.refresh_from_db()
         offering.save()
-        assert _members(offering) == [teacher.pk]
+        assert _members(offering) == []
+
+    def it_writes_the_payee_column_from_the_first_row_on_save():
+        # Still written, so the release serving during a deploy reads the right payee (#780).
+        first, second = InstructorFactory(), InstructorFactory()
+        offering = ClassOfferingFactory(instructor=first, instructors=[first, second])
+        ClassOffering.objects.filter(pk=offering.pk).update(instructor=second)
+        offering.refresh_from_db()
+        offering.save()
+        assert ClassOffering.objects.get(pk=offering.pk).instructor_id == first.pk
+
+
+def describe_a_class_not_saved_yet():
+    def it_lists_the_members_named_in_memory():
+        teacher = InstructorFactory()
+        offering = ClassOffering(title="Draft")
+        offering.pending_instructors = [teacher]
+        assert offering.instructor_list == [teacher]
+
+    def it_lists_nobody_by_default_whatever_the_payee_column_holds():
+        offering = ClassOffering(title="Draft", instructor=InstructorFactory())
+        assert offering.instructor_list == []
 
 
 def describe_teaches():

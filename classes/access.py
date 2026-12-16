@@ -445,7 +445,7 @@ def class_screen_required(view_func: _ViewFunc) -> _ViewFunc:
     @login_required
     def wrapper(request: HttpRequest, pk: int, *args: Any, **kwargs: Any) -> HttpResponse:
         offering = get_object_or_404(
-            ClassOffering.objects.select_related("instructor", "category__guild"),
+            ClassOffering.objects.select_related("category__guild"),
             pk=pk,
         )
         access = class_access(request, offering)
