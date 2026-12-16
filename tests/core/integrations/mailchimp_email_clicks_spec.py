@@ -74,6 +74,12 @@ def describe_email_clicks():
         with patch(GET, return_value=_response(500)):
             assert client.email_clicks("ana@example.com") == []
 
+    def it_reads_a_reply_that_is_not_json_as_no_click(client):
+        response = _response(200)
+        response.json.side_effect = ValueError("not json")
+        with patch(GET, return_value=response):
+            assert client.email_clicks("ana@example.com") == []
+
     def it_reads_a_network_error_as_no_click(client):
         with patch(GET, side_effect=requests.Timeout("slow")):
             assert client.email_clicks("ana@example.com") == []

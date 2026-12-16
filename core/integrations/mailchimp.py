@@ -285,8 +285,13 @@ class MailchimpClient:
         if not response.ok:
             logger.warning("Mailchimp click lookup failed: %s %s", response.status_code, response.text[:300])
             return []
+        try:
+            activity = response.json().get("activity", [])
+        except ValueError:  # a 200 that is not JSON is still no answer, never an error in the sign-up emails
+            logger.warning("Mailchimp click lookup: the reply was not JSON")
+            return []
         clicks = []
-        for item in response.json().get("activity", []):
+        for item in activity:
             if item.get("activity_type") != "click" or not item.get("created_at_timestamp"):
                 continue
             try:

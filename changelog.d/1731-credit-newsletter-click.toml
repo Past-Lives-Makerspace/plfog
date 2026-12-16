@@ -1,2 +1,8 @@
 bump = "patch"
-audience = "internal"
+audience = ["admins", "instructors"]
+date = "2026-12-16"
+title = "Sign-ups from newsletter readers now say they came from the newsletter"
+changes = [
+  "When someone clicked one of our emails in the week before booking, the new registration email's \"Came from (tracking)\" line names that email, even when the link lost its tracking on the way.",
+  "Those sign-ups count toward \"Sign-ups from it so far\" for that newsletter.",
+]

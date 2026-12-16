@@ -14,6 +14,7 @@ from classes import marketing
 from classes.emails import emit_instructor_new_registration, send_admin_registration_notification
 from classes.factories import ClassOfferingFactory, InstructorFactory, RegistrationFactory, UserFactory
 from classes.models import ClassOffering, Registration, RegistrationAnswer, RegistrationQuestion
+from core.integrations.mailchimp import EmailClick
 from social.models import Newsletter
 from membership.models import Member
 from tests.membership.factories import MemberFactory
@@ -274,8 +275,9 @@ class _Clicks:
         return self.clicks
 
 
-def _click(reg: Registration, days_before: float, campaign_id: str = "mc-dec", title: str = "December catalog"):
-    from core.integrations.mailchimp import EmailClick
+def _click(
+    reg: Registration, days_before: float, campaign_id: str = "mc-dec", title: str = "December catalog"
+) -> EmailClick:
 
     return EmailClick(campaign_id, title, reg.registered_at - datetime.timedelta(days=days_before))
 
