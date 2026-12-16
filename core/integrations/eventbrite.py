@@ -760,6 +760,8 @@ class ListingSource(Protocol):
     eventbrite_sync_error: str
     eventbrite_synced_at: datetime | None
     eventbrite_published: bool
+    # The ``listing_image`` file last sent as the main image; the push sends it again once it differs.
+    eventbrite_logo_image: str
 
     # Whether the source belongs on Eventbrite now, and whether its text may go there.
     @property
@@ -972,14 +974,24 @@ def _list(client: EventbriteClient, source: ListingSource) -> tuple[str, str]:
     """
     schedule = source.listing_schedule()
     event = _event_body(source, client, schedule)
-    if not source.eventbrite_event_id:
+    # The class photo is the photo every channel uses: Eventbrite keeps its own copy of the main
+    # image, so it is sent on every create (a new event has none, whatever plfog remembers) and on an
+    # update whenever the photo is not the one last sent.
+    photo = source.listing_image
+    photo_name = (photo.name or "") if photo else ""
+    logo = ""
+    if photo_name and (not source.eventbrite_event_id or photo_name != source.eventbrite_logo_image):
         logo = _logo_id(client, source)
         if logo:
             event["event"]["logo_id"] = logo
+    if not source.eventbrite_event_id:
         answer = client.create_event(event)
         source.eventbrite_event_id = str(field(answer, "id"))
     else:
         answer = client.update_event(source.eventbrite_event_id, event)
+    if logo:
+        # Remembered only once Eventbrite took the event write, so a refused one sends the photo again.
+        source.eventbrite_logo_image = photo_name
     status = field(answer, "status")
     if status in _PUBLISHED:
         # Remembered from Eventbrite's answer too, not only after plfog's own publish call: a

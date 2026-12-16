@@ -1,0 +1,6 @@
+bump = "patch"
+date = "2026-12-16"
+title = "A new class photo reaches Eventbrite"
+changes = [
+  "Change a class's photo and its Eventbrite listing shows the new one on the next sync. Before, Eventbrite kept the photo the class was first listed with.",
+]

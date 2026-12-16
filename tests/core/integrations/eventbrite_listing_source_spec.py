@@ -72,6 +72,7 @@ class Party:
         self.eventbrite_sync_error = ""
         self.eventbrite_synced_at: datetime | None = None
         self.eventbrite_published = False
+        self.eventbrite_logo_image = ""
         self.wants_eventbrite_listing = True
         for name, value in fields.items():
             setattr(self, name, value)

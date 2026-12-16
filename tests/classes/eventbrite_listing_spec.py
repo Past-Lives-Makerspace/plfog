@@ -175,7 +175,12 @@ def _listed(**kwargs: Any) -> ClassOffering:
         "eventbrite_ticket_class_id": "tc-9",
         "eventbrite_sync_state": State.LISTED,
     }
-    return _opted_in(**{**listed, **kwargs})
+    offering = _opted_in(**{**listed, **kwargs})
+    if "eventbrite_logo_image" not in kwargs and offering.image:
+        # The publish sent this photo as the event's main image, and remembered which file it was.
+        offering.eventbrite_logo_image = offering.image.name
+        offering.save(update_fields=["eventbrite_logo_image"])
+    return offering
 
 
 def describe_publishing_an_opted_in_class():
@@ -341,6 +346,91 @@ def describe_editing_a_listed_class():
             "set_description",
             "publish",
         ]
+
+
+def describe_the_main_photo_following_the_class_photo():
+    """The class photo is the photo every channel uses: a changed one reaches the listing on the next sync."""
+
+    def it_remembers_which_photo_it_sent_when_it_creates_the_event(eventbrite: FakeEventbrite):
+        offering = _opted_in()
+
+        offering.publish(None)
+
+        offering.refresh_from_db()
+        assert eventbrite.args("create_event")[0]["event"]["logo_id"] == "logo-1"
+        assert offering.eventbrite_logo_image == offering.image.name
+
+    def it_sends_a_changed_class_photo_as_the_new_main_image(eventbrite: FakeEventbrite):
+        offering = _listed(eventbrite_logo_image="classes/images/old-felt-photo.jpg")
+
+        offering.sync_eventbrite_listing()
+
+        assert "upload_logo" in eventbrite.names()
+        assert eventbrite.args("update_event")[1]["event"]["logo_id"] == "logo-1"
+        offering.refresh_from_db()
+        assert offering.eventbrite_logo_image == offering.image.name
+
+    def it_sends_the_photo_of_a_class_listed_before_plfog_remembered_one(eventbrite: FakeEventbrite):
+        offering = _listed(eventbrite_logo_image="")
+
+        offering.sync_eventbrite_listing()
+
+        assert eventbrite.args("update_event")[1]["event"]["logo_id"] == "logo-1"
+
+    def it_does_not_upload_the_same_photo_again(eventbrite: FakeEventbrite):
+        offering = _listed()
+
+        offering.sync_eventbrite_listing()
+
+        assert "upload_logo" not in eventbrite.names()
+        assert "logo_id" not in eventbrite.args("update_event")[1]["event"]
+
+    def it_tries_again_next_sync_when_the_new_photo_will_not_upload(eventbrite: FakeEventbrite):
+        eventbrite.fail["upload_logo"] = EventbriteError("bad image", 400)
+        offering = _listed(eventbrite_logo_image="classes/images/old-felt-photo.jpg")
+
+        offering.sync_eventbrite_listing()
+
+        offering.refresh_from_db()
+        assert "logo_id" not in eventbrite.args("update_event")[1]["event"]
+        assert offering.eventbrite_sync_state == State.LISTED
+        assert offering.eventbrite_logo_image == "classes/images/old-felt-photo.jpg"
+
+    def it_sends_the_photo_again_after_an_update_eventbrite_refused(eventbrite: FakeEventbrite):
+        eventbrite.fail["update_event"] = EventbriteError("server error", 500)
+        offering = _listed(eventbrite_logo_image="classes/images/old-felt-photo.jpg")
+
+        offering.sync_eventbrite_listing()
+        offering.refresh_from_db()
+        assert offering.eventbrite_logo_image == "classes/images/old-felt-photo.jpg"
+
+        del eventbrite.fail["update_event"]
+        offering.sync_eventbrite_listing()
+        offering.refresh_from_db()
+        assert eventbrite.args("update_event")[1]["event"]["logo_id"] == "logo-1"
+        assert offering.eventbrite_logo_image == offering.image.name
+
+    def it_sends_the_photo_again_after_a_create_eventbrite_refused(eventbrite: FakeEventbrite):
+        eventbrite.fail["create_event"] = EventbriteError("server error", 500)
+        offering = _opted_in()
+
+        offering.publish(None)
+        offering.refresh_from_db()
+        assert offering.eventbrite_logo_image == ""
+
+        del eventbrite.fail["create_event"]
+        offering.sync_eventbrite_listing()
+        offering.refresh_from_db()
+        assert eventbrite.args("create_event")[0]["event"]["logo_id"] == "logo-1"
+        assert offering.eventbrite_logo_image == offering.image.name
+
+    def it_leaves_the_main_image_alone_when_the_class_has_no_photo(eventbrite: FakeEventbrite):
+        offering = _listed(image="", eventbrite_logo_image="classes/images/old-felt-photo.jpg")
+
+        offering.sync_eventbrite_listing()
+
+        assert "upload_logo" not in eventbrite.names()
+        assert "logo_id" not in eventbrite.args("update_event")[1]["event"]
 
 
 def describe_ending_a_listing():
@@ -1865,6 +1955,38 @@ def describe_a_copied_class():
         assert "publish" in eventbrite.names()
         assert (copy.eventbrite_sync_state, copy.eventbrite_published) == (State.LISTED, True)
         assert ClassOffering.objects.get(pk=source.pk).eventbrite_published is True
+
+    @pytest.mark.parametrize("method", ["duplicate", "duplicate_as_new_run"])
+    def it_sends_the_photo_when_a_copy_of_a_listed_class_creates_its_event(eventbrite: FakeEventbrite, method: str):
+        """Review of #1734: the copy carried the source's 'photo already sent', so its new event had no main image."""
+        source = _listed()
+        assert source.eventbrite_logo_image == source.image.name
+
+        copy = getattr(ClassOffering.objects.get(pk=source.pk), method)()
+        copy.refresh_from_db()
+        assert copy.eventbrite_logo_image == ""
+
+        start = timezone.now() + timedelta(days=3)
+        ClassSessionFactory(class_offering=copy, starts_at=start, ends_at=start + timedelta(hours=1))
+        ClassOffering.objects.filter(pk=copy.pk).update(
+            status=ClassOffering.Status.PUBLISHED, eventbrite_enabled=True, eventbrite_rules_agreed_at=timezone.now()
+        )
+        copy.refresh_from_db()
+        copy.sync_eventbrite_listing()
+
+        copy.refresh_from_db()
+        assert eventbrite.args("create_event")[0]["event"]["logo_id"] == "logo-1"
+        assert copy.eventbrite_logo_image == copy.image.name
+
+    def it_sends_the_photo_on_a_create_even_when_it_matches_the_one_remembered(eventbrite: FakeEventbrite):
+        """A create is a new event with no main image, whatever plfog remembers sending."""
+        offering = _opted_in()
+        ClassOffering.objects.filter(pk=offering.pk).update(eventbrite_logo_image=offering.image.name)
+        offering.refresh_from_db()
+
+        offering.publish(None)
+
+        assert eventbrite.args("create_event")[0]["event"]["logo_id"] == "logo-1"
 
 
 def describe_a_queued_class_going_live():
