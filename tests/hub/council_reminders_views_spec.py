@@ -15,7 +15,7 @@ from django.utils import timezone
 from core.models import CalendarFeed
 from core.search import GATES
 from hub.view_as import has_council_secretary_access
-from membership.models import AdminCapability, CalendarEvent, CouncilReminder, Member
+from membership.models import AdminCapability, AnnouncementDraft, CalendarEvent, CouncilReminder, Member
 from tests.membership.factories import GuildFactory, MembershipPlanFactory
 
 pytestmark = pytest.mark.django_db
@@ -215,3 +215,73 @@ def describe_the_guild_officers_tab_link():
         html = client.get(HOME_OFFICERS).content.decode()
         assert "data-council-next" in html
         assert "data-council-reminders-link" not in html
+
+
+COMPOSE = reverse("hub_compose")
+SEND = reverse("hub_compose_send")
+
+
+def _send(client: Client, audience: str) -> Any:
+    return client.post(
+        SEND,
+        {
+            "audience": audience,
+            "body": "<p>Council Thursday.</p>",
+            "send_email": "on",
+            "discord_channel": "none",
+            "mention": "none",
+            "draft_pk": "",
+        },
+    )
+
+
+@pytest.fixture
+def lone_secretary(client: Client) -> Member:
+    """A Council Secretary who leads, staffs and teaches nothing, and is no admin."""
+    member = _signed_in(client, _user("lonesecretary"))
+    member.admin_capabilities.create(capability=AdminCapability.Capability.COUNCIL_SECRETARY)
+    return member
+
+
+def describe_email_council_members():
+    def it_links_the_composer_locked_to_guild_leads(client: Client, secretary: Member):
+        html = _page(client)
+        assert f'href="{COMPOSE}?audience=leads&lock=1"' in html
+        assert "Email Council Members</a>" in html
+
+    def it_opens_the_locked_composer_for_a_secretary_who_is_not_an_admin(client: Client, lone_secretary: Member):
+        response = client.get(f"{COMPOSE}?audience=leads&lock=1")
+        assert response.status_code == 200
+        html = response.content.decode()
+        assert "Email Council Members" in html
+        assert "Council Members (every guild lead and staffer)" in html
+        assert "This goes to every guild lead and staffer." in html
+        assert '<input type="hidden" name="audience" value="leads">' in html
+        assert '<input type="hidden" name="lock" value="1">' in html
+
+    def it_offers_guild_leads_and_nothing_admin_only_unlocked(client: Client, lone_secretary: Member):
+        html = client.get(f"{COMPOSE}?audience=leads").content.decode()
+        assert '<option value="leads"' in html
+        assert '<option value="site"' not in html and '<option value="instructor"' not in html
+
+    def it_sends_to_guild_leads_for_a_secretary(client: Client, lone_secretary: Member):
+        _send(client, "leads")
+        draft = AnnouncementDraft.objects.get()
+        assert draft.audience == AnnouncementDraft.Audience.LEADS
+        assert draft.sent_at is not None
+
+    def it_still_refuses_everyone_and_all_instructors_to_a_secretary(client: Client, lone_secretary: Member):
+        assert _send(client, "site").status_code == 403
+        assert _send(client, "instructor").status_code == 403
+        assert AnnouncementDraft.objects.count() == 0
+
+    def it_refuses_guild_leads_to_a_lead_without_the_permission(client: Client, lead: Member):
+        assert _send(client, "leads").status_code == 403
+        assert AnnouncementDraft.objects.count() == 0
+        assert '<option value="leads"' not in client.get(f"{COMPOSE}?audience=leads&lock=1").content.decode()
+
+    def it_turns_away_a_member_who_neither_composes_nor_keeps_the_council(client: Client):
+        _signed_in(client, _user("plainmember"))
+        response = client.get(f"{COMPOSE}?audience=leads&lock=1")
+        assert response.status_code == 302
+        assert AnnouncementDraft.objects.count() == 0

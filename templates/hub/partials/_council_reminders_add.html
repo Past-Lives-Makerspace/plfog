@@ -1,2 +1,3 @@
-{# The Council Reminders page header's action (#1737): + Add Reminder, opening the add modal. #}
+{# The Council Reminders page header's actions (#1737): Email Council Members (the composer locked to Guild leads, AC8) and + Add Reminder, opening the add modal. #}
+<a href="{% url 'hub_compose' %}?audience=leads&lock=1" class="hub-btn hub-btn--sm hub-btn--ghost" data-council-email-members>Email Council Members</a>
 <button type="button" class="hub-btn hub-btn--sm hub-btn--primary" @click="$dispatch('open-modal', 'council-reminder-add')" data-council-reminder-add data-guidance-target="home.council-reminders">+ Add Reminder</button>

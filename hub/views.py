@@ -54,7 +54,16 @@ from core.models import (
 )
 from hub.permission_setup_views import page_setups
 from hours.links import to_my_hours
-from hub.view_as import ALL_ROLES, ROLE_ADMIN, ROLE_GUEST, ROLE_MEMBER, SESSION_ROLE_KEY, ViewAs, fog_admin_required
+from hub.view_as import (
+    ALL_ROLES,
+    ROLE_ADMIN,
+    ROLE_GUEST,
+    ROLE_MEMBER,
+    SESSION_ROLE_KEY,
+    ViewAs,
+    fog_admin_required,
+    has_council_secretary_access,
+)
 from hub.forms import (
     BetaFeedbackForm,
     FeedbackCommentForm,
@@ -4873,6 +4882,10 @@ def _can_enter_compose(request: HttpRequest, member: Member | None, raw_audience
         # My Classes links here for anyone who teaches a class, published or not (#1042), so the
         # link never lands on a refusal; whose students it reaches is decided by _teaching_member.
         return _teaching_member(member) is not None
+    if raw_audience == AnnouncementDraft.Audience.LEADS.value:
+        # Council Reminders' Email Council Members (#1737): a Council Secretary who leads no guild
+        # still emails the council, and only the council (_compose_audience_refusal).
+        return has_council_secretary_access(request)
     from hub.forms import split_audience
 
     _audience, _guild, offering = split_audience(raw_audience)
@@ -5000,6 +5013,8 @@ def _compose_form_kwargs(request: HttpRequest, requested: str | None = None) -> 
             editable_guilds.append(guild)
     return {
         "is_admin": _viewing_as_admin(request),
+        # The Council Secretary addresses Guild leads without being an admin (#1737).
+        "offers_leads": has_council_secretary_access(request),
         "editable_guilds": editable_guilds,
         "editable_classes": editable_classes,
         # The sender is the signed in account (the save names it the author), never a viewed-as member.
@@ -5026,13 +5041,13 @@ def _compose_audience_refusal(request: HttpRequest, raw_audience: str) -> str | 
     from membership.models import AnnouncementDraft
 
     audience, guild, offering = split_audience(raw_audience)
-    admin_only = (
-        AnnouncementDraft.Audience.SITE.value,
-        AnnouncementDraft.Audience.LEADS.value,
-        AnnouncementDraft.Audience.INSTRUCTORS.value,
-    )
+    admin_only = (AnnouncementDraft.Audience.SITE.value, AnnouncementDraft.Audience.INSTRUCTORS.value)
     if audience in admin_only:
         if _viewing_as_admin(request):
+            return None
+    elif audience == AnnouncementDraft.Audience.LEADS.value:
+        # Every guild lead and staffer: admins, and the Council Secretary by the actual role (#1737).
+        if _viewing_as_admin(request) or has_council_secretary_access(request):
             return None
     elif audience == AnnouncementDraft.Audience.STUDENTS.value:
         # Anyone who teaches, admins included and only when they teach (#1042).
@@ -5461,8 +5476,8 @@ def _compose_poll_context(
 def _compose_lock(requested: str | None, want_lock: bool) -> tuple[bool, str, str, str]:
     """Resolve the locked-audience banner from a pre-scoped audience value.
 
-    Returns ``(locked, locked_label, heading, lead)``. Locked only when a class/guild target
-    resolves — a site audience is never locked (nothing to pin it to). Used by both the GET entry
+    Returns ``(locked, locked_label, heading, lead)``. Locked when a class or guild target resolves, or for
+    Guild leads (Council Reminders' Email Council Members, #1737); a site audience is never locked. Used by both the GET entry
     (``?audience=…&lock=1``) and the invalid-POST re-render (the hidden ``lock`` field). A class
     target frames the page as emailing the roster — that is what the class page's "Send Email"
     button promises — so its heading and lead line say so; guild and unlocked composes keep the
@@ -5482,6 +5497,14 @@ def _compose_lock(requested: str | None, want_lock: bool) -> tuple[bool, str, st
         )
     if guild is not None:
         return True, f"Members of {guild.name}", f"Email the members of {guild.name}", ""
+    if requested == AnnouncementDraft.Audience.LEADS.value:
+        # Council Reminders' Email Council Members (#1737).
+        return (
+            True,
+            "Council Members (every guild lead and staffer)",
+            "Email Council Members",
+            "This goes to every guild lead and staffer. Delivered by email plus their app notifications.",
+        )
     return False, "", "", ""
 
 

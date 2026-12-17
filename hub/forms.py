@@ -5855,6 +5855,7 @@ class PushTestForm(forms.Form):
 def _audience_choices(
     *,
     is_admin: bool,
+    offers_leads: bool = False,
     editable_guilds: "Iterable[Guild]",
     editable_classes: "Iterable[ClassOffering]",
     teaching_member: "Member | None",
@@ -5865,7 +5866,8 @@ def _audience_choices(
     My Past Students for a sender who teaches any class (#1042, admins too, as themselves) and one
     "Students in <class>" per class they teach, grouped so an instructor switches between all their
     students and one class's in one place. For anyone but an admin the group leads, so an instructor
-    starts on My Past Students, the first choice.
+    starts on My Past Students, the first choice. ``offers_leads`` adds "leads" for a Council Secretary who is
+    not an admin (#1737), after their own guilds and students.
     """
     from membership.models import AnnouncementDraft
 
@@ -5884,8 +5886,9 @@ def _audience_choices(
         flat = [*top, *guilds, *students]
         grouped: list[tuple[str, Any]] = [*top, *guilds, *([("Your students", students)] if students else [])]
     else:
-        flat = [*students, *guilds]
-        grouped = [*([("Your students", students)] if students else []), *guilds]
+        council = [(audience.LEADS.value, audience.LEADS.label)] if offers_leads else []
+        flat = [*students, *guilds, *council]
+        grouped = [*([("Your students", students)] if students else []), *guilds, *council]
     return flat, grouped
 
 
@@ -6410,6 +6413,7 @@ class AnnouncementComposeForm(forms.Form):
         self,
         *args: Any,
         is_admin: bool = False,
+        offers_leads: bool = False,
         editable_guilds: Any = None,
         editable_classes: Any = None,
         config: SiteConfiguration | None = None,
@@ -6447,6 +6451,7 @@ class AnnouncementComposeForm(forms.Form):
         self._teaching_member = teaching_member
         choices, grouped = _audience_choices(
             is_admin=is_admin,
+            offers_leads=offers_leads,
             editable_guilds=editable_guilds or [],
             editable_classes=editable_classes or [],
             teaching_member=teaching_member,
