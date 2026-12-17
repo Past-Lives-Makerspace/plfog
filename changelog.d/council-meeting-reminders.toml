@@ -1,6 +1,6 @@
 bump = "minor"
 date = "2026-12-17"
-audience = ["admins"]
+audience = ["admins", "guild-staff"]
 feature = "home.council-reminders"
 guidance = "shots"
 target = "home.council-reminders"
