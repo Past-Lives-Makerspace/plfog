@@ -3,12 +3,12 @@
     {% csrf_token %}
     {% if modal.form.non_field_errors %}<div class="pl-field-errors" role="alert" data-council-reminder-errors>{% for error in modal.form.non_field_errors %}<p class="pl-field-error">{{ error }}</p>{% endfor %}</div>{% endif %}
     {% include "components/form_field.html" with field=modal.form.channel %}
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:0.75rem;">
+    <div class="pl-council-reminder__pair">
         {% include "components/form_field.html" with field=modal.form.days_before %}
         {% include "components/form_field.html" with field=modal.form.send_time %}
     </div>
-    <p class="hub-text-muted" style="font-size:0.875rem;margin:0.5rem 0 1rem;" data-council-reminder-hint x-text="hint">0 days before means the day of the meeting.</p>
-    <div style="display:flex;justify-content:flex-end;gap:0.5rem;">
+    <p class="hub-text-muted pl-council-reminder__hint" data-council-reminder-hint x-text="hint">0 days before means the day of the meeting.</p>
+    <div class="pl-council-reminder__actions">
         <button type="button" class="hub-btn hub-btn--sm hub-btn--ghost" @click="$dispatch('close-modal', '{{ modal.modal_id }}')">Cancel</button>
         <button type="submit" class="hub-btn hub-btn--sm hub-btn--primary" data-council-reminder-save>Save</button>
     </div>

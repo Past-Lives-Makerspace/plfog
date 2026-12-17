@@ -5,15 +5,16 @@ Secretary and admins. The ``send_council_reminders`` job calls :func:`send_due` 
 every Council Meeting a reminder could fall due for from ``hub.officer_home.council_meetings_on`` (published Guild
 Lead Meetings and General Calendar entries naming the Council), and sends each reminder
 :meth:`~membership.models.CouncilReminder.is_due` for a meeting's day, once: the reminder is claimed in
-:class:`~membership.models.CouncilReminderSend` first and the claim dropped when the send fails or an email missed
-anyone, so the next tick tries again. With no council meeting on the calendar nothing sends.
+:class:`~membership.models.CouncilReminderSend` first and the claim dropped when the send fails or an email reached
+nobody, so the next tick tries again. With no council meeting on the calendar nothing sends.
 
 - **Discord** posts as the bot in #leadership-general and mentions @Leadership (:data:`LEADERSHIP_GENERAL_CHANNEL_ID`,
   :data:`LEADERSHIP_ROLE_ID`); nobody opts out. The post carries a nonce from the ledger key (:func:`discord_nonce`),
   so the one immediate retry after a timeout never posts twice.
 - **Email** is the ``council.meeting_reminder`` notification to every active guild lead and staffer who has signed in
   (``Recipients.ALL_GUILD_LEADS``), each of whom can turn it off; its period is the reminder and the meeting date, so
-  a retry after a partial send reaches only the rest.
+  a retry after an outage never reaches anyone twice. One that reached anyone counts as sent: a single address that
+  fails is left to the Email Log ``emit`` already writes, never retried, so it cannot fail the job every tick.
 """
 
 from __future__ import annotations
@@ -167,7 +168,11 @@ def _post_discord(reminder: CouncilReminder, meeting: NextCouncilMeeting) -> Non
 
 
 def _send_email(reminder: CouncilReminder, meeting: NextCouncilMeeting) -> bool:
-    """Email every guild lead and staffer; False when any of them was not reached (``emit`` gave their slot back)."""
+    """Email every guild lead and staffer; False only when it reached nobody it tried (a provider outage).
+
+    A recipient whose send failed is in the Email Log and keeps no delivery slot; with anyone else reached the
+    reminder still counts as sent.
+    """
     from core.events.registry import COUNCIL_MEETING_REMINDER
     from core.events.senders import emit_with_email_shell
 
@@ -182,23 +187,23 @@ def _send_email(reminder: CouncilReminder, meeting: NextCouncilMeeting) -> bool:
         period=f"council_reminder:{reminder.pk}:{_local_day(meeting).isoformat()}",
         log_activity=False,
     )
-    return not result.released
+    return bool(result.delivered) or not result.released
 
 
 class CouncilReminderNotDeliveredError(Exception):
-    """An email reminder reached some guild officers but not all; the next tick tries the rest."""
+    """An email reminder reached none of the guild officers it tried; the next tick tries again."""
 
 
 def send(reminder: CouncilReminder, meeting: NextCouncilMeeting) -> None:
     """Send one reminder for one meeting by its channel.
 
-    Raises when Discord refuses the post, and :class:`CouncilReminderNotDeliveredError` when an email did not reach
-    everyone.
+    Raises when Discord refuses the post, and :class:`CouncilReminderNotDeliveredError` when an email reached
+    nobody.
     """
     if reminder.channel == CouncilReminder.Channel.DISCORD:
         _post_discord(reminder, meeting)
     elif not _send_email(reminder, meeting):
-        raise CouncilReminderNotDeliveredError(f"Council reminder {reminder.pk} missed some recipients.")
+        raise CouncilReminderNotDeliveredError(f"Council reminder {reminder.pk} reached nobody.")
 
 
 def send_due(now: datetime) -> int:
@@ -206,10 +211,10 @@ def send_due(now: datetime) -> int:
 
     The meetings are every one whose day a reminder could fall due for now: from the start of the late window
     (:attr:`CouncilReminder.CATCH_UP`) to :attr:`CouncilReminder.MAX_DAYS_BEFORE` days past this tick, ended or not
-    (``hub.officer_home.council_meetings_on``). A send that fails, or an email that missed anyone, gives back its
-    claim, so the next tick retries it while it is still in its late window; ``emit``'s per person ledger then
-    reaches only those who were missed. The others still send, and the first error is raised after them so the job's
-    run records the failure.
+    (``hub.officer_home.council_meetings_on``). A send that fails, or an email that reached nobody, gives back its
+    claim, so the next tick retries it while it is still in its late window. An email that reached anyone is sent;
+    the addresses that failed are in the Email Log and are not retried. The others still send, and the first error is
+    raised after them so the job's run records the failure.
     """
     from core.events.scheduling import DEFAULT_WINDOW
     from hub.officer_home import council_meetings_on

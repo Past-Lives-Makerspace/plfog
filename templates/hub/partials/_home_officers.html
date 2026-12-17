@@ -15,7 +15,7 @@
             {% else %}
             <p class="hub-text-muted pl-officer-next__none" data-council-next-empty>No Council Meeting is scheduled yet.</p>
             {% endif %}
-            {% if council_reminders_access %}<p class="pl-card-link" style="margin:0.25rem 0 0;"><a href="{% url 'hub_council_reminders' %}" data-council-reminders-link>Reminders →</a></p>{% endif %}
+            {% if council_reminders_access %}<p class="pl-card-link pl-officer-next__reminders"><a href="{% url 'hub_council_reminders' %}" data-council-reminders-link>Reminders →</a></p>{% endif %}
         </div>
         {% if next_council_meeting %}
         <div class="pl-officer-next__action" data-council-next-calendar>

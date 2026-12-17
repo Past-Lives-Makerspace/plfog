@@ -356,33 +356,59 @@ def describe_an_all_day_entry():
         assert "is **today** in the Common Area." in posts[0]["content"]
 
 
+def _failing_for(monkeypatch: pytest.MonkeyPatch, failing: set[str]) -> None:
+    """The email adapter fails for the usernames in ``failing`` (as a provider refusal does) and sends the rest."""
+    deliver = EmailAdapter.deliver
+
+    def flaky(self: EmailAdapter, user: User, message: Any, **kwargs: Any) -> bool:
+        if user.username in failing:
+            return False
+        return deliver(self, user, message, **kwargs)
+
+    monkeypatch.setattr(EmailAdapter, "deliver", flaky)
+
+
 def describe_a_missed_email():
-    def it_gives_back_the_claim_and_the_next_tick_reaches_only_who_was_missed(
+    def it_counts_as_sent_when_anyone_was_reached_and_leaves_the_failed_address_alone(
+        no_defaults: None, monkeypatch: pytest.MonkeyPatch
+    ):
+        day = _day()
+        meeting = _entry(_at(day, 18, 30))
+        _lead("reached")
+        _lead("missed")
+        reminder = _reminder(EMAIL, days=3)
+        _failing_for(monkeypatch, {"missed"})
+        tick = _at(day - timedelta(days=3), 10)
+        assert send_due(tick) == 1
+        assert [message.to for message in mail.outbox] == [["reached@example.com"]]
+        assert CouncilReminderSend.objects.filter(reminder=reminder, meeting_date=day).exists()
+        rows = schedule_rows(_meeting(meeting.start_dt, end=meeting.end_dt), tick + timedelta(minutes=15))
+        assert [row.next_send for row in rows] == ["Sent"]
+        assert send_due(tick + timedelta(minutes=15)) == 0
+        assert len(mail.outbox) == 1
+
+    def it_gives_back_the_claim_when_nobody_was_reached_and_the_next_tick_reaches_everyone(
         no_defaults: None, monkeypatch: pytest.MonkeyPatch
     ):
         day = _day()
         _entry(_at(day, 18, 30))
-        _lead("reached")
-        _lead("missed")
+        _lead("first")
+        _lead("second")
         reminder = _reminder(EMAIL, days=3)
-        deliver = EmailAdapter.deliver
-        failing = {"missed"}
-
-        def flaky(self: EmailAdapter, user: User, message: Any, **kwargs: Any) -> bool:
-            if user.username in failing:
-                return False
-            return deliver(self, user, message, **kwargs)
-
-        monkeypatch.setattr(EmailAdapter, "deliver", flaky)
+        failing = {"first", "second"}
+        _failing_for(monkeypatch, failing)
         tick = _at(day - timedelta(days=3), 10)
         with pytest.raises(CouncilReminderNotDeliveredError):
             send_due(tick)
-        assert [message.to for message in mail.outbox] == [["reached@example.com"]]
+        assert mail.outbox == []
         assert not CouncilReminderSend.objects.filter(reminder=reminder).exists()
 
         failing.clear()
         assert send_due(tick + timedelta(minutes=15)) == 1
-        assert [message.to for message in mail.outbox] == [["reached@example.com"], ["missed@example.com"]]
+        assert sorted(address for message in mail.outbox for address in message.to) == [
+            "first@example.com",
+            "second@example.com",
+        ]
         assert CouncilReminderSend.objects.filter(reminder=reminder, meeting_date=day).exists()
 
 
