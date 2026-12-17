@@ -15,6 +15,7 @@
 .pl-officer-next__eyebrow { margin: 0; font-family: var(--font-body, inherit); font-size: 0.8rem; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--hub-text-muted); }
 .pl-officer-next__when { margin: 0.15rem 0 0; font-family: var(--font-heading); font-size: 1.4rem; font-weight: 900; line-height: 1.25; color: var(--hub-text); }
 .pl-officer-next__none { margin: 0.25rem 0 0; }
+.pl-officer-next__reminders { margin: 0.25rem 0 0; }
 .pl-officer-next__action { margin-left: auto; }
 
 /* Who can see it: a padlock and one muted line. */
@@ -101,3 +102,10 @@
     .pl-officer-notes__actions .pl-btn { width: 100%; }
     .pl-officer-dash .pl-report-period__dates .pl-form-group { flex: 1 1 calc(50% - 0.375rem); }
 }
+
+/* Council Reminders (#1737, hub/council_reminders.html): the empty line inside its card, and the add and edit
+   modal's Days before and At side by side, the send date hint under them, and Cancel and Save at the right. */
+.pl-council-reminders__empty { margin: 0; }
+.pl-council-reminder__pair { display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; }
+.pl-council-reminder__hint { font-size: 0.875rem; margin: 0.5rem 0 1rem; }
+.pl-council-reminder__actions { display: flex; justify-content: flex-end; gap: 0.5rem; }

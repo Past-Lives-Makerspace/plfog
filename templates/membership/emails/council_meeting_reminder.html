@@ -1,0 +1,10 @@
+{% extends "membership/emails/notification_shell.html" %}{% comment %}council.meeting_reminder (#1737): an Email reminder on the Council Reminders page fell due before a Council Meeting. Sent once per reminder and meeting date to every active guild lead and staffer by membership.council_reminders; each can turn it off. Context from membership.council_reminders.email_context; the Where line is left out when the calendar names no place.{% endcomment %}{% block content %}
+<h1 style="margin: 0 0 14px; font-size: 24px; line-height: 1.25; color: #092E4C;">{{ headline }}</h1>
+<p style="margin: 0 0 16px;">The Guild Council meets {{ meets }}. Guild leads and council officers are expected; staff are welcome.</p>
+<table role="presentation" cellpadding="0" cellspacing="0" style="margin: 0 0 20px; border-collapse: collapse;">
+<tr><td style="padding: 2px 16px 2px 0; color: #5B6B77;">When</td><td style="padding: 2px 0;">{{ when }}</td></tr>
+{% if where %}<tr><td style="padding: 2px 16px 2px 0; color: #5B6B77;">Where</td><td style="padding: 2px 0;">{{ where }}</td></tr>{% endif %}
+</table>
+<p style="margin: 0 0 24px; text-align: center;"><a href="{{ calendar_url }}" style="display: inline-block; padding: 13px 26px; border-radius: 8px; background: #EEB44B; color: #092E4C; font-weight: 700; text-decoration: none;">Add to my calendar</a></p>
+<p style="margin: 0; font-size: 14px; color: #5B6B77;">You get this because you lead or staff a guild. You can turn off council meeting reminders in your notification settings.</p>
+{% endblock %}

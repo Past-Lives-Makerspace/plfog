@@ -704,6 +704,34 @@ def has_social_manager_access(request: "HttpRequest") -> bool:
     return member is not None and member.has_admin_capability(AdminCapability.Capability.SOCIAL_MEDIA_MANAGER)
 
 
+def council_secretary_required(view_func: _ViewFunc) -> _ViewFunc:
+    """Decorator gating the Council Reminders page and its every write (#1737): admins or Council Secretaries.
+
+    By the actual role, like every gate here; anyone else gets a 403.
+    """
+    from membership.models import AdminCapability
+
+    return _capability_or_admin_required(
+        AdminCapability.Capability.COUNCIL_SECRETARY,
+        "Council Reminders require admin privileges or the Council Secretary permission.",
+    )(view_func)
+
+
+def has_council_secretary_access(request: "HttpRequest") -> bool:
+    """True when the user may keep the Council Reminders: fog-admin (actual) or ``COUNCIL_SECRETARY`` holder.
+
+    The template-side twin of :func:`council_secretary_required`, deciding whether the Reminders link shows; it
+    grants nothing.
+    """
+    from membership.models import AdminCapability
+
+    view_as = getattr(request, "view_as", None)
+    if view_as is not None and view_as.has_actual(ROLE_ADMIN):
+        return True
+    member = getattr(request.user, "member", None)
+    return member is not None and member.has_admin_capability(AdminCapability.Capability.COUNCIL_SECRETARY)
+
+
 def social_archive_access_required(view_func: _ViewFunc) -> _ViewFunc:
     """Decorator gating the Social Media Archive and its downloads (#1457): admins, Managers and Archive Viewers.
 

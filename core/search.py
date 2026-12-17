@@ -82,6 +82,13 @@ def _piece_sales(request: HttpRequest) -> bool:
     return has_piece_sales_access(request)
 
 
+def _council_secretary(request: HttpRequest) -> bool:
+    """Council Reminders' test (``council_secretary_required``): an admin or a Council Secretary."""
+    from hub.view_as import has_council_secretary_access
+
+    return has_council_secretary_access(request)
+
+
 def _payee(request: HttpRequest) -> bool:
     """Settings' Payouts tab's test (``billing.payouts.settings_tab``): a payee while payouts are on."""
     from billing.payouts import is_payee, payouts_on
@@ -129,6 +136,7 @@ GATES: dict[str, Callable[[HttpRequest], bool]] = {
     "payments": _payments,
     "social-manager": _social_manager,
     "piece-sales": _piece_sales,
+    "council-secretary": _council_secretary,
     "payee": _payee,
     "refund-authority": _refund_authority,
     "reconciliation": _reconciliation,

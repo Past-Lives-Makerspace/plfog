@@ -605,6 +605,7 @@ PERMISSION_GRANTED = "permission.granted"  # an admin turned on a permission for
 POLLS_EMAIL_POLL_LIVE = "polls.email_poll_live"  # a poll from Email Members went live, with your link (#1142)
 POLLS_EMAIL_POLL_REMINDER = "polls.email_poll_reminder"  # a poll you have not answered closes soon (#1142)
 COUNCIL_NOTES_POSTED = "council.notes_posted"  # an officer posted Council Meeting notes on Home (#1359)
+COUNCIL_MEETING_REMINDER = "council.meeting_reminder"  # a Council Reminders email before a meeting (#1737)
 SELL_PIECE_SOLD = "sell.piece_sold"  # a Shopper bought a piece you sell: the price and your estimated share (#1484)
 SELL_PIECE_SOLD_ADMIN = "sell.piece_sold_admin"  # Billing Administrators: a piece sold (#1484)
 SELL_PIECE_RECEIPT = "sell.piece_receipt"  # the Shopper's receipt for a piece they bought (#1584)
@@ -2118,6 +2119,19 @@ _NEW_EVENTS: list[EventType] = [
         category="Guilds",
         recipient=Recipients.ALL_GUILD_LEADS,
         channels=(_IN_APP_ON, _EMAIL_ON),
+        activity_kind=None,
+    ),
+    # council.meeting_reminder (#1737): an Email reminder on the Council Reminders page fell due before a Council
+    # Meeting. Every active guild lead and staffer gets one email per reminder and meeting date, from
+    # membership.council_reminders with the membership/emails/council_meeting_reminder.{txt,html} body; each can turn
+    # it off. The Discord reminders post in #leadership-general with the bot and nobody opts out of them.
+    EventType(
+        key=COUNCIL_MEETING_REMINDER,
+        label="Council Meeting reminders",
+        description="A reminder before each Council Meeting, the meeting of guild leads and staff.",
+        category="Guilds",
+        recipient=Recipients.ALL_GUILD_LEADS,
+        channels=(_EMAIL_ON,),
         activity_kind=None,
     ),
     # sell.piece_sold (#1484 part 5): a Shopper bought a piece. Each of its artists hears once per sale, by bell,

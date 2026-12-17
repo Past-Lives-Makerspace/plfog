@@ -71,6 +71,7 @@ An `AdminCapability` both **routes** notifications to its holder and **grants** 
 | `SPACE_MANAGER` | nothing | create rooms and spaces; manages only what they add |
 | `EVENT_CREATOR` | nothing | the event composer; every event is review-first (`permissions.event_create_mode`) |
 | `WEBMASTER` | `automation.failed` (once per job per Pacific day) | nothing |
+| `COUNCIL_SECRETARY` | nothing | the Council Reminders page (`council_secretary_required`) |
 
 - **Routing (`core/events/resolvers.py`):** a capability resolver returns ONLY holders; an admin without the capability gets nothing. `guild_leadership_or_*` resolvers **compose** (guild present: that guild's leadership only; absent: the holders), never a union.
 - **Settings page (`core/events/settings_matrix.py`):** staff events sit in one "Admin / Permissions" section, grouped by permission; a row shows only to someone the send path would deliver to (`_eligible_for`). A forced email only padlocks the Email cell.
@@ -120,6 +121,7 @@ An `AdminCapability` both **routes** notifications to its holder and **grants** 
 
 ## Other modules
 
+- **Council reminders** (#1737): `CouncilReminder` rows (channel, days before, time) are the schedule; `membership/council_reminders.py` `send_due`, run by the quarter hour `send_council_reminders` job, sends each one for every council meeting it falls due for (`hub.officer_home.council_meetings_on`, both sources, ended or not), once per meeting date (`CouncilReminderSend`, claimed before the send and dropped when Discord fails or an email reaches nobody; one address that fails while others were reached is left to the Email Log). The post carries an enforced nonce (`discord_nonce`) so its one immediate retry after a timeout never posts twice. `is_due` skips a meeting whose send time came before the reminder's `updated_at`, which is also why migration 0327 stamps the defaults no earlier than 2026-12-18. Discord posts as the bot in #leadership-general with an @Leadership mention; email is `council.meeting_reminder`.
 - `membership/needs_attention.py`: `RULES`; daily `check_needs_attention` job. Two rules must link to different places.
 - `Guild.next_meeting_occurrence(sources)`: pass `NextMeetingSources.load(guilds)` on pages listing guilds.
 - `membership/guild_invites.py`: `send_invites`, `invite_candidates`; nobody joins until they tap Join.

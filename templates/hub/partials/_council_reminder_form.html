@@ -1,0 +1,39 @@
+{# One council reminder's add or edit form (#1737), the body of its modal on council_reminders.html: Send by, Days before, At, and a hint naming when it would send for the next meeting, worked out in the browser from meeting_day. Reads modal from the page's loop. #}
+<form method="post" action="{{ modal.action }}" x-data="plCouncilReminderHint('{{ meeting_day|date:"Y-m-d" }}')" x-init="refresh()" @input="refresh()" @change="refresh()" data-council-reminder-form="{{ modal.modal_id }}">
+    {% csrf_token %}
+    {% if modal.form.non_field_errors %}<div class="pl-field-errors" role="alert" data-council-reminder-errors>{% for error in modal.form.non_field_errors %}<p class="pl-field-error">{{ error }}</p>{% endfor %}</div>{% endif %}
+    {% include "components/form_field.html" with field=modal.form.channel %}
+    <div class="pl-council-reminder__pair">
+        {% include "components/form_field.html" with field=modal.form.days_before %}
+        {% include "components/form_field.html" with field=modal.form.send_time %}
+    </div>
+    <p class="hub-text-muted pl-council-reminder__hint" data-council-reminder-hint x-text="hint">0 days before means the day of the meeting.</p>
+    <div class="pl-council-reminder__actions">
+        <button type="button" class="hub-btn hub-btn--sm hub-btn--ghost" @click="$dispatch('close-modal', '{{ modal.modal_id }}')">Cancel</button>
+        <button type="submit" class="hub-btn hub-btn--sm hub-btn--primary" data-council-reminder-save>Save</button>
+    </div>
+</form>
+<script>
+if (!window.plCouncilReminderHint) {
+  window.plCouncilReminderHint = function (meetingDay) {
+    return {
+      hint: "0 days before means the day of the meeting.",
+      refresh() {
+        var base = "0 days before means the day of the meeting.";
+        var days = parseInt((this.$el.querySelector("[name$='days_before']") || {}).value, 10);
+        var at = (this.$el.querySelector("[name$='send_time']") || {}).value || "";
+        if (!meetingDay || isNaN(days) || !/^\d{1,2}:\d{2}/.test(at)) { this.hint = base; return; }
+        var meeting = new Date(meetingDay + "T12:00:00");
+        var send = new Date(meeting);
+        send.setDate(send.getDate() - days);
+        var parts = at.split(":");
+        var hour = parseInt(parts[0], 10);
+        var clock = (hour % 12 || 12) + ":" + parts[1].slice(0, 2) + (hour < 12 ? " am" : " pm");
+        var meetingLabel = meeting.toLocaleDateString("en-US", { month: "long", day: "numeric" });
+        var sendLabel = send.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" });
+        this.hint = base + " For the " + meetingLabel + " meeting this sends " + sendLabel + " at " + clock + ".";
+      },
+    };
+  };
+}
+</script>

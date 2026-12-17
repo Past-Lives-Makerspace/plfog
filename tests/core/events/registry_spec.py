@@ -127,6 +127,7 @@ _BRAND_NEW_KEYS = {
     "guild.invited",
     "membership.discord_reconnect",
     "council.notes_posted",
+    "council.meeting_reminder",
     "sell.piece_sold",
     "sell.piece_sold_admin",
     "sell.piece_receipt",
@@ -238,6 +239,8 @@ def describe_event_registry():
                 # went back, and a piece sale's gift code came up short.
                 "billing.gift_certificate_reversed",
                 "sell.gift_code_short",
+                # A Council Meeting reminder is an email the guild officers can turn off, no bell (#1737).
+                "council.meeting_reminder",
             }
             for event in registry.EVENTS:
                 if event.key in no_bell:

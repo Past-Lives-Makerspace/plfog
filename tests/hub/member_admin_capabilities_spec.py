@@ -90,7 +90,7 @@ def describe_capabilities_form():
         form = MemberCapabilitiesForm({"cap_webmaster": "on"})
         assert form.is_valid()
         assert form.selected() == ["webmaster"]
-        assert list(form.fields)[-6] == "cap_webmaster"
+        assert list(form.fields)[-7] == "cap_webmaster"
         assert form.fields["cap_webmaster"].label == "Webmaster"
         assert form.fields["cap_webmaster"].help_text == (
             "Gets an alert when an automation fails, such as the reminder emails, saying what broke and when. "
@@ -119,7 +119,7 @@ def describe_capabilities_form():
         form = MemberCapabilitiesForm({"cap_tour_guide": "on", "cap_full_tour_guide": "on"})
         assert form.is_valid()
         assert form.selected() == ["tour_guide", "full_tour_guide"]
-        assert list(form.fields)[-5:-3] == ["cap_tour_guide", "cap_full_tour_guide"]
+        assert list(form.fields)[-6:-4] == ["cap_tour_guide", "cap_full_tour_guide"]
         assert form.fields["cap_tour_guide"].label == "Limited Tour Guide"
         assert form.fields["cap_full_tour_guide"].label == "Full Tour Guide"
         assert (
@@ -132,7 +132,7 @@ def describe_capabilities_form():
         form = MemberCapabilitiesForm({"cap_social_media_manager": "on", "cap_social_archive_viewer": "on"})
         assert form.is_valid()
         assert form.selected() == ["social_media_manager", "social_archive_viewer"]
-        assert list(form.fields)[-3:-1] == ["cap_social_media_manager", "cap_social_archive_viewer"]
+        assert list(form.fields)[-4:-2] == ["cap_social_media_manager", "cap_social_archive_viewer"]
         assert form.fields["cap_social_media_manager"].label == "Social Media Manager"
         assert form.fields["cap_social_archive_viewer"].label == "Social Archive Viewer"
         for name, capability in (
@@ -148,17 +148,34 @@ def describe_capabilities_form():
         assert initial["cap_social_archive_viewer"] is True
         assert initial["cap_social_media_manager"] is False
 
-    def it_offers_sell_your_work_last_explained_from_admin_capability():
+    def it_offers_sell_your_work_before_council_secretary_explained_from_admin_capability():
         # #1557: Sell Your Work is turned on one member at a time.
         form = MemberCapabilitiesForm({"cap_sell_your_work": "on"})
         assert form.is_valid()
         assert form.selected() == ["sell_your_work"]
-        assert list(form.fields)[-1] == "cap_sell_your_work"
+        assert list(form.fields)[-2] == "cap_sell_your_work"
         assert form.fields["cap_sell_your_work"].label == "Sell Your Work"
         assert (
             form.fields["cap_sell_your_work"].help_text
             == AdminCapability.DESCRIPTIONS[AdminCapability.Capability.SELL_YOUR_WORK]
         )
+
+    def it_offers_council_secretary_last_explained_from_admin_capability():
+        # #1737: the Council Secretary keeps the Council Reminders.
+        form = MemberCapabilitiesForm({"cap_council_secretary": "on"})
+        assert form.is_valid()
+        assert form.selected() == ["council_secretary"]
+        assert list(form.fields)[-1] == "cap_council_secretary"
+        assert form.fields["cap_council_secretary"].label == "Council Secretary"
+        assert (
+            form.fields["cap_council_secretary"].help_text
+            == AdminCapability.DESCRIPTIONS[AdminCapability.Capability.COUNCIL_SECRETARY]
+        )
+
+    def it_initializes_the_council_secretary_toggle_from_an_existing_grant():
+        member = _member_user("secretaryinit").member
+        member.admin_capabilities.create(capability=AdminCapability.Capability.COUNCIL_SECRETARY)
+        assert MemberCapabilitiesForm.initial_for(member)["cap_council_secretary"] is True
 
     def it_initializes_the_sell_your_work_toggle_from_an_existing_grant():
         member = _member_user("sellinit").member

@@ -1,0 +1,12 @@
+{% autoescape off %}{{ headline }}
+
+The Guild Council meets {{ meets }}. Guild leads and council officers are expected; staff are welcome.
+
+When: {{ when }}{% if where %}
+Where: {{ where }}{% endif %}
+
+Add to my calendar: {{ calendar_url }}
+
+You get this because you lead or staff a guild. You can turn off council meeting reminders in your notification settings.
+
+{% include "membership/emails/_footer.txt" %}{% endautoescape %}
