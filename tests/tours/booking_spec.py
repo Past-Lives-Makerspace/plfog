@@ -177,6 +177,9 @@ def describe_what_booking_sends():
         assert f"UID:tour-{booking.pk}@pastlives" in invite
         assert "SEQUENCE:0" in invite
         assert f"/tour/b/{booking.self_serve_token}/reschedule/" in visitor_mail[0].body
+        line = "You can reschedule online until 24 hours before your tour, and cancel any time before it starts."
+        assert line in visitor_mail[0].body
+        assert line in str(visitor_mail[0].alternatives[0][0])
         guide_mail = [message for message in mail.outbox if message.to == [guide.user.email]]
         assert [message.subject for message in guide_mail] == ["New tour booked: Tue, Jan 8 at 4:00 PM"]
         bell = Notification.objects.get(user=guide.user)
@@ -247,7 +250,7 @@ def describe_reschedule_tour():
         with pytest.raises(TourUnavailableError, match=GONE_MESSAGE):
             reschedule_tour(booked, guide=guide, starts_at=local(TUESDAY, 19), now=NOW)
 
-    def it_refuses_inside_the_cancel_cutoff(guide: Member, booked: TourBooking):
+    def it_refuses_inside_the_reschedule_cutoff(guide: Member, booked: TourBooking):
         with pytest.raises(TourLockedError) as refused:
             reschedule_tour(booked, guide=guide, starts_at=FIVE, now=FOUR - timedelta(hours=3))
         assert refused.value.reason == "too_close"
@@ -321,6 +324,24 @@ def describe_cancel_tour_by_visitor():
             Notification.objects.get(user=guide.user).body
             == f"{booked.visitor_name} cancelled their tour on Tue, Jan 8 at 4:00 PM."
         )
+
+    def it_cancels_two_hours_ahead_and_tells_the_guide(
+        guide: Member, booked: TourBooking, django_capture_on_commit_callbacks: Any
+    ):
+        signed_in(guide)
+        guide.refresh_from_db()
+        with django_capture_on_commit_callbacks(execute=True):
+            cancel_tour_by_visitor(booked, now=FOUR - timedelta(hours=2))
+        booked.refresh_from_db()
+        assert booked.status == TourBooking.Status.CANCELLED
+        guide_mail = [message for message in mail.outbox if message.to == [guide.user.email]]
+        assert [message.subject for message in guide_mail] == ["Tour cancelled: Tue, Jan 8 at 4:00 PM"]
+        assert Notification.objects.filter(user=guide.user).count() == 1
+
+    def it_refuses_a_tour_that_has_started(booked: TourBooking):
+        with pytest.raises(TourLockedError) as refused:
+            cancel_tour_by_visitor(booked, now=FOUR + timedelta(minutes=1))
+        assert refused.value.reason == "past"
 
 
 def describe_two_visitors_racing_for_the_last_seats():

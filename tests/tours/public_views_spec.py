@@ -313,11 +313,15 @@ def describe_manage_page():
         assert "data-tour-book-again>Book a new tour</a>" in content
         assert "data-tour-reschedule" not in content
 
-    def it_says_too_close_inside_the_cutoff(guide: Member, hours: Any):
+    def it_offers_cancel_and_says_reschedule_is_closed_inside_the_cutoff(guide: Member, hours: Any):
         soon = TourBookingFactory(guide=guide, starts_at=timezone.now() + timedelta(hours=3))
         content = _client().get(_url("manage", soon)).content.decode()
-        assert "data-tour-too-close>It is too close to your tour to change it online. Email us at" in content
+        assert "data-tour-too-close>It's too close to reschedule online. You can still cancel.</p>" in content
+        assert f'href="{_url("cancel", soon)}"' in content and "data-tour-cancel>Cancel My Tour</a>" in content
         assert "data-tour-reschedule" not in content
+
+    def it_shows_no_reschedule_closed_line_outside_the_cutoff(booking: TourBooking):
+        assert "data-tour-too-close" not in _client().get(_url("manage", booking)).content.decode()
 
     def it_thanks_a_visitor_whose_tour_has_passed(guide: Member, hours: Any):
         past = TourBookingFactory(guide=guide, starts_at=timezone.now() - timedelta(days=1))
@@ -378,9 +382,12 @@ def describe_reschedule_page():
         assert "That time is no longer open, pick another." in content
 
     def it_shows_the_too_close_page_and_refuses_a_forged_post(guide: Member, hours: Any):
-        soon = TourBookingFactory(guide=guide, starts_at=timezone.now() + timedelta(hours=3))
-        page = _client().get(_url("reschedule", soon))
-        assert 'data-tour-reason="too_close"' in page.content.decode()
+        soon = TourBookingFactory(guide=guide, starts_at=timezone.now() + timedelta(hours=2))
+        page = _client().get(_url("reschedule", soon)).content.decode()
+        assert 'data-tour-reason="too_close"' in page
+        assert "Too Close to Reschedule Online</h1>" in page
+        assert "data-tour-too-close>It's too close to reschedule online. You can still <a" in page
+        assert f'href="{_url("cancel", soon)}" data-tour-cancel>cancel</a>' in page
         forged = _client().post(_url("reschedule", soon), {"tour": _key(guide, 17)})
         assert 'data-tour-reason="too_close"' in forged.content.decode()
         before = soon.starts_at
@@ -395,7 +402,7 @@ def describe_reschedule_page():
 
     def it_shows_the_refusal_when_the_booking_locks_between_page_and_post(guide: Member, booking: TourBooking):
         TourBooking.objects.filter(pk=booking.pk).update(status=TourBooking.Status.CANCELLED)
-        with patch("tours.public_views._refusal", return_value=""):
+        with patch("tours.public_views._reschedule_refusal", return_value=""):
             content = _client().post(_url("reschedule", booking), {"tour": _key(guide, 17)}).content.decode()
         assert 'data-tour-reason="cancelled"' in content
 
@@ -415,12 +422,20 @@ def describe_cancel_page():
         tour = open_tour_at(guide, local(_day(), 16))
         assert tour is not None and tour.seats_left == 4
 
-    def it_shows_the_too_close_page_and_refuses_a_forged_post(guide: Member, hours: Any):
-        soon = TourBookingFactory(guide=guide, starts_at=timezone.now() + timedelta(hours=3))
-        assert 'data-tour-reason="too_close"' in _client().get(_url("cancel", soon)).content.decode()
-        assert 'data-tour-reason="too_close"' in _client().post(_url("cancel", soon)).content.decode()
+    def it_cancels_two_hours_ahead(guide: Member, hours: Any):
+        soon = TourBookingFactory(guide=guide, starts_at=timezone.now() + timedelta(hours=2))
+        assert "Cancel Your Tour?</h1>" in _client().get(_url("cancel", soon)).content.decode()
+        response = _client().post(_url("cancel", soon))
+        assert response["Location"] == f"{_url('manage', soon)}?cancelled=1"
         soon.refresh_from_db()
-        assert soon.status == TourBooking.Status.BOOKED
+        assert soon.status == TourBooking.Status.CANCELLED
+
+    def it_refuses_a_started_tour_on_both_links(guide: Member, hours: Any):
+        started = TourBookingFactory(guide=guide, starts_at=timezone.now() - timedelta(minutes=5))
+        for name in ("cancel", "reschedule"):
+            assert 'data-tour-reason="past"' in _client().post(_url(name, started)).content.decode()
+        started.refresh_from_db()
+        assert started.status == TourBooking.Status.BOOKED
 
     def it_refuses_a_past_tour(guide: Member, hours: Any):
         past = TourBookingFactory(guide=guide, starts_at=timezone.now() - timedelta(days=1))
@@ -428,7 +443,7 @@ def describe_cancel_page():
 
     def it_shows_the_refusal_when_the_booking_locks_between_page_and_post(booking: TourBooking):
         TourBooking.objects.filter(pk=booking.pk).update(status=TourBooking.Status.CANCELLED)
-        with patch("tours.public_views._refusal", return_value=""):
+        with patch("tours.public_views._cancel_refusal", return_value=""):
             content = _client().post(_url("cancel", booking)).content.decode()
         assert 'data-tour-reason="cancelled"' in content
 

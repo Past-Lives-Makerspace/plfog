@@ -3,13 +3,14 @@
 {% comment %}
 The visitor's booking (#948, tours.public_views.manage), opened from the email or right after
 booking (just = "booked"), moving ("moved") or cancelling ("cancelled"). Reschedule and Cancel
-show while refusal is empty. A booking waiting on its Confirm First guide shows as booked, naming no
+show while refusal (the cancel rule) is empty; inside the reschedule cutoff (reschedule_refusal
+"too_close", #1739) only Cancel shows, under a line saying rescheduling is closed. A booking waiting on its Confirm First guide shows as booked, naming no
 guide (#1510); only a No preference request (#1255, waiting) says it waits and offers Cancel My Request alone. While a guide's proposed new time is open (#1283,
 proposal_open) the page shows it with Accept New Time and Keep My Time above the usual buttons
 (the email's links add ?proposal=<key>&answer=, picked); an answer lands here as "moved", "kept"
 or "unavailable" (that time filled up or closed). A link to a proposal that no longer applies sets
 proposal_closed ("stale", "already" or "passed") and the page says so.
-Context: booking, when, guide_name, waiting, status_label, confirm_by, refusal, just, address, support_email, proposal_open, proposal_closed,
+Context: booking, when, guide_name, waiting, status_label, confirm_by, refusal, reschedule_refusal, just, address, support_email, proposal_open, proposal_closed,
 proposed_when, new_guide_name, proposal_key, picked.
 {% endcomment %}
 {% block title %}Your Tour | Past Lives Makerspace{% endblock %}
@@ -58,12 +59,13 @@ proposed_when, new_guide_name, proposal_key, picked.
           <a href="{% url 'tours_public:cancel' booking.self_serve_token %}" class="back-link pl-tourpub__secondary" data-tour-cancel>Cancel My Request</a>
         </div>
         {% elif not refusal %}
+        {% if reschedule_refusal == "too_close" %}
+        <p class="pl-tourpub__fine" data-tour-too-close>It's too close to reschedule online. You can still cancel.</p>
+        {% endif %}
         <div class="pl-tourpub__actions">
-          <a href="{% url 'tours_public:reschedule' booking.self_serve_token %}" class="{% if proposal_open %}pl-tourpub__answer-alt{% else %}btn-reg{% endif %}" data-tour-reschedule>Reschedule</a>
+          {% if not reschedule_refusal %}<a href="{% url 'tours_public:reschedule' booking.self_serve_token %}" class="{% if proposal_open %}pl-tourpub__answer-alt{% else %}btn-reg{% endif %}" data-tour-reschedule>Reschedule</a>{% endif %}
           <a href="{% url 'tours_public:cancel' booking.self_serve_token %}" class="back-link pl-tourpub__secondary" data-tour-cancel>Cancel My Tour</a>
         </div>
-        {% elif refusal == "too_close" %}
-        <p class="pl-tourpub__fine" data-tour-too-close>It is too close to your tour to change it online. Email us at <a href="mailto:{{ support_email }}">{{ support_email }}</a>.</p>
         {% elif refusal == "cancelled" %}
         <p class="pl-tourpub__fine">Want to come another time? <a href="/" data-tour-book-again>Book a new tour</a>.</p>
         {% else %}

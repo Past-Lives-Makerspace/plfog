@@ -84,3 +84,9 @@ def describe_facility_tour_settings_form():
         tour_settings.save()
         form = FacilityTourSettingsForm(instance=tour_settings)
         assert ("75", "75 minutes") in form.fields["default_tour_minutes"].choices
+
+
+def describe_the_reschedule_cutoff_label():
+    def it_names_rescheduling_only():
+        form = FacilityTourSettingsForm(instance=FacilityTourSettings.load())
+        assert form.fields["cancel_cutoff_hours"].label == "Reschedule cutoff (hours)"

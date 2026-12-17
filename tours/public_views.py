@@ -263,11 +263,14 @@ def _invalid(request: HttpRequest) -> HttpResponse:
     return render_page(request, "tours/public/refused.html", {"reason": "invalid"}, status=404)
 
 
-def _refusal(booking: TourBooking) -> str:
-    """Why the visitor may not change this booking online right now, or ""."""
-    return booking.self_serve_refusal(
-        now=timezone.now(), cancel_cutoff_hours=FacilityTourSettings.load().cancel_cutoff_hours
-    )
+def _cancel_refusal(booking: TourBooking) -> str:
+    """Why the visitor may not cancel this booking online right now, or "" (no cutoff, #1739)."""
+    return booking.cancel_refusal(timezone.now())
+
+
+def _reschedule_refusal(booking: TourBooking) -> str:
+    """Why the visitor may not reschedule this booking online right now, or "" (#1739: the cutoff binds here only)."""
+    return booking.reschedule_refusal(now=timezone.now(), cutoff_hours=FacilityTourSettings.load().cancel_cutoff_hours)
 
 
 def _refused(request: HttpRequest, booking: TourBooking, reason: str) -> HttpResponse:
@@ -343,7 +346,8 @@ def manage(request: HttpRequest, token: str) -> HttpResponse:
         "tours/public/manage.html",
         {
             **_booking_context(booking),
-            "refusal": _refusal(booking),
+            "refusal": _cancel_refusal(booking),
+            "reschedule_refusal": _reschedule_refusal(booking),
             "proposal_open": not booking.proposal_refusal(booking.proposal_key, timezone.now()),
             "proposal_closed": proposal_closed,
             "picked": "keep" if picked == "keep" else "accept",
@@ -363,7 +367,7 @@ def reschedule(request: HttpRequest, token: str) -> HttpResponse:
     booking = _booking(token)
     if booking is None:
         return _invalid(request)
-    reason = _refusal(booking) or ("request" if booking.is_request and booking.is_shared_request else "")
+    reason = _reschedule_refusal(booking) or ("request" if booking.is_request and booking.is_shared_request else "")
     if reason:
         return _refused(request, booking, reason)
     tour_settings = FacilityTourSettings.load()
@@ -410,11 +414,11 @@ def reschedule(request: HttpRequest, token: str) -> HttpResponse:
 
 @tours_surface_only
 def cancel(request: HttpRequest, token: str) -> HttpResponse:
-    """Confirm (GET) and cancel (POST) the booking; a GET changes nothing."""
+    """Confirm (GET) and cancel (POST) the booking; a GET changes nothing. No cutoff: any time before it starts (#1739)."""
     booking = _booking(token)
     if booking is None:
         return _invalid(request)
-    reason = _refusal(booking)
+    reason = _cancel_refusal(booking)
     if reason:
         return _refused(request, booking, reason)
     if request.method == "POST":

@@ -75,7 +75,7 @@ class FacilityTourSettingsForm(forms.ModelForm):
             "closed_message": "Closed message",
             "booking_horizon_days": "Booking horizon (days)",
             "min_notice_hours": "Default minimum notice (hours)",
-            "cancel_cutoff_hours": "Cancel and reschedule cutoff (hours)",
+            "cancel_cutoff_hours": "Reschedule cutoff (hours)",
             "default_seats": "Default seats per tour",
             "follow_up_after_hours": "Send automatically after the tour ends (hours)",
             "follow_up_also_to": "Also send to",
@@ -103,7 +103,7 @@ class FacilityTourSettingsForm(forms.ModelForm):
         )
         self.fields[
             "cancel_cutoff_hours"
-        ].help_text = "How close to a tour visitors can still cancel or move it from their email."
+        ].help_text = "How close to a tour visitors can still reschedule it from their email. They can cancel any time before it starts."
         self.fields["default_tour_minutes"].help_text = "What a new row of tour hours starts with."
         self.fields["default_seats"].help_text = "What a new row of tour hours starts with. Use 1 to 50."
         self.fields[

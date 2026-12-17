@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, date, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 
 import pytest
 from django.contrib.auth.models import User
@@ -202,3 +202,39 @@ def describe_tour_booking():
         TourBookingFactory(guide=guide, starts_at=start, party_size=5, status=TourBooking.Status.CANCELLED)
         assert TourBooking.objects.seats_taken(guide, start) == 3
         assert TourBooking.objects.seats_taken(guide, start + timedelta(hours=1)) == 0
+
+
+def describe_visitor_self_serve_rules():
+    """#1739: Cancel has no cutoff; only Reschedule keeps the Tour Settings cutoff."""
+
+    def _booking(hours_ahead: float, status: str = TourBooking.Status.BOOKED) -> tuple[TourBooking, datetime]:
+        now = timezone.now()
+        booking = TourBookingFactory.build(
+            guide=MemberFactory.build(), starts_at=now + timedelta(hours=hours_ahead), status=status
+        )
+        return booking, now
+
+    def it_lets_a_visitor_cancel_two_hours_ahead_but_not_reschedule():
+        booking, now = _booking(2)
+        assert booking.cancel_refusal(now) == ""
+        assert booking.reschedule_refusal(now=now, cutoff_hours=24) == "too_close"
+
+    def it_lets_a_visitor_do_both_outside_the_cutoff():
+        booking, now = _booking(30)
+        assert booking.cancel_refusal(now) == ""
+        assert booking.reschedule_refusal(now=now, cutoff_hours=24) == ""
+
+    def it_refuses_both_for_a_started_tour():
+        booking, now = _booking(-0.1)
+        assert booking.cancel_refusal(now) == "past"
+        assert booking.reschedule_refusal(now=now, cutoff_hours=24) == "past"
+
+    def it_refuses_both_for_an_attended_tour():
+        booking, now = _booking(5, TourBooking.Status.ATTENDED)
+        assert booking.cancel_refusal(now) == "past"
+        assert booking.reschedule_refusal(now=now, cutoff_hours=24) == "past"
+
+    def it_refuses_both_for_a_cancelled_tour():
+        booking, now = _booking(2, TourBooking.Status.CANCELLED)
+        assert booking.cancel_refusal(now) == "cancelled"
+        assert booking.reschedule_refusal(now=now, cutoff_hours=24) == "cancelled"

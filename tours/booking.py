@@ -93,7 +93,7 @@ class TourAlreadyBookedError(TourBookingError):
 
 
 class TourLockedError(TourBookingError):
-    """The booking can no longer change online; ``reason`` is ``TourBooking.self_serve_refusal``'s."""
+    """The booking can no longer change online; ``reason`` is ``TourBooking.cancel_refusal``'s or ``reschedule_refusal``'s."""
 
     def __init__(self, reason: str) -> None:
         super().__init__(reason)
@@ -452,10 +452,13 @@ def give_tour(booking: TourBooking, *, guide: Member, now: datetime | None = Non
     return locked
 
 
-def _locked_for_change(booking: TourBooking, now: datetime) -> TourBooking:
-    """The booking's row, locked, after checking the visitor may still change it online."""
+def _locked_for_change(booking: TourBooking, now: datetime, *, rescheduling: bool) -> TourBooking:
+    """The booking's row, locked, after checking the visitor may still reschedule or cancel it online (#1739)."""
     locked = TourBooking.objects.select_for_update().get(pk=booking.pk)
-    reason = locked.self_serve_refusal(now=now, cancel_cutoff_hours=FacilityTourSettings.load().cancel_cutoff_hours)
+    if rescheduling:
+        reason = locked.reschedule_refusal(now=now, cutoff_hours=FacilityTourSettings.load().cancel_cutoff_hours)
+    else:
+        reason = locked.cancel_refusal(now)
     if reason:
         raise TourLockedError(reason)
     return locked
@@ -474,13 +477,13 @@ def reschedule_tour(
     visitor it is booked. Only a No preference request (#1255) waits for a guide to confirm it.
 
     Raises:
-        TourLockedError: the booking is cancelled, past, inside the cancel cutoff, or a No preference request.
+        TourLockedError: the booking is cancelled, past, inside the reschedule cutoff, or a No preference request.
         TourUnavailableError: no bookable tour then, or it is the booking's own tour.
         TourFullError: the tour has fewer seats left than the party.
     """
     moment = now or timezone.now()
     with transaction.atomic():
-        locked = _locked_for_change(booking, moment)
+        locked = _locked_for_change(booking, moment, rescheduling=True)
         if locked.is_request and locked.is_shared_request:
             raise TourLockedError("request")
         return _move(locked, guide=guide, starts_at=starts_at, now=moment, staff=False)
@@ -564,7 +567,7 @@ def cancel_tour_by_visitor(booking: TourBooking, *, now: datetime | None = None)
     """Cancel the booking from the visitor's email link, freeing its seats.
 
     Raises:
-        TourLockedError: the booking is cancelled, past, or inside the cancel cutoff.
+        TourLockedError: the booking is cancelled or past; there is no cutoff on a cancel (#1739).
     """
     moment = now or timezone.now()
     with transaction.atomic():
@@ -572,7 +575,7 @@ def cancel_tour_by_visitor(booking: TourBooking, *, now: datetime | None = None)
         # A guide's answer may have moved the visitor's link to another row of a No preference
         # request (#1255) while this waited for the group's lock: act on the row holding it now.
         current = TourBooking.objects.filter(self_serve_token=booking.self_serve_token).first() or booking
-        locked = _locked_for_change(current, moment)
+        locked = _locked_for_change(current, moment, rescheduling=False)
         # The visitor's email names no guide for a booking still waiting on one (#1510); only a No
         # preference request (#1255) never held a calendar invite to retract (tours.notify).
         was_request = locked.is_request
