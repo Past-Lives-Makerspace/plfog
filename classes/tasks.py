@@ -147,7 +147,7 @@ def refund_cancelled_class_payment(registration_id: int, share_decision: str = "
 
 @task
 def refund_self_cancelled_payment(registration_id: int) -> None:
-    """Refund what is left of a registrant's payment after they cancelled 48 or more hours ahead (#1450).
+    """Refund what is left of a registrant's payment after an on time cancel (#1450) or one after new dates (#1740).
 
     Queued by :meth:`Registration.cancel_by_registrant`. Skips a row that is no longer CANCELLED
     when it runs: staff may have restored it, and a refund landing on a confirmed seat would flip

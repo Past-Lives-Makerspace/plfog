@@ -183,3 +183,77 @@ def describe_refund_self_cancelled_payment():
         ):
             refund_self_cancelled_payment.call(registration.pk)
         alert.assert_called_once_with(failed)
+
+
+def _dates_changed_after_signup(registration: Registration) -> None:
+    """The instructor moved the class after this registration was made (#1740)."""
+    offering = registration.class_offering
+    assert offering.announce_new_dates(["Some earlier date"], actor=None) is True
+
+
+def _signed_up_after_the_change(registration: Registration) -> None:
+    """The class's dates changed an hour before this registration was made (#1740)."""
+    ClassOffering.objects.filter(pk=registration.class_offering_id).update(
+        dates_changed_at=registration.registered_at - timedelta(hours=1)
+    )
+    registration.class_offering.refresh_from_db()
+
+
+def describe_after_the_instructor_changes_the_dates():
+    def it_stamps_the_change_on_the_class():
+        registration = _paid(_class_starting_in(timedelta(hours=10)))
+        _dates_changed_after_signup(registration)
+        offering = ClassOffering.objects.get(pk=registration.class_offering_id)
+        assert offering.dates_changed_at is not None
+        assert registration.dates_changed_since_signup is True
+
+    def it_stamps_nothing_when_the_date_lines_are_the_same():
+        offering = _class_starting_in(timedelta(hours=10))
+        registration = _paid(offering)
+        assert offering.announce_new_dates(offering.date_lines, actor=None) is False
+        offering.refresh_from_db()
+        assert offering.dates_changed_at is None
+        assert registration.dates_changed_since_signup is False
+        assert registration.self_cancel_refund_cents == 0
+
+    def it_refunds_in_full_10_hours_before_for_a_signup_made_before_the_change(
+        mock_create, django_capture_on_commit_callbacks
+    ):
+        registration = _paid(_class_starting_in(timedelta(hours=10)))
+        _dates_changed_after_signup(registration)
+        assert registration.self_cancel_is_late is False
+
+        with django_capture_on_commit_callbacks(execute=True):
+            assert registration.cancel_by_registrant(actor=None) == 37500
+
+        registration.refresh_from_db()
+        assert registration.status == Registration.Status.REFUNDED
+        assert registration.refunds.get().amount_cents == 37500
+
+    def it_refunds_nothing_twice_when_the_refund_task_runs_again(mock_create, django_capture_on_commit_callbacks):
+        registration = _paid(_class_starting_in(timedelta(hours=10)))
+        _dates_changed_after_signup(registration)
+        with django_capture_on_commit_callbacks(execute=True):
+            registration.cancel_by_registrant(actor=None)
+        Registration.objects.filter(pk=registration.pk).update(status=Registration.Status.CANCELLED)
+
+        refund_self_cancelled_payment.call(registration.pk)
+
+        assert mock_create.call_count == 1
+        assert registration.refunds.count() == 1
+
+    def it_refunds_nothing_10_hours_before_for_a_signup_made_after_the_change(mock_create):
+        registration = _paid(_class_starting_in(timedelta(hours=10)))
+        _signed_up_after_the_change(registration)
+        assert registration.dates_changed_since_signup is False
+        assert registration.self_cancel_is_late is True
+
+        assert registration.cancel_by_registrant(actor=None) == 0
+
+        mock_create.assert_not_called()
+
+    def it_refunds_nothing_once_the_first_new_session_has_started():
+        registration = _paid(_class_starting_in(timedelta(minutes=-30)))
+        _dates_changed_after_signup(registration)
+        assert registration.self_cancel_is_late is True
+        assert registration.self_cancel_refund_cents == 0

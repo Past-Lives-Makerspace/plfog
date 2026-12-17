@@ -32,7 +32,7 @@
         </td></tr>
       </table>
       <p style="margin:0 0 14px;color:#55697a;font-size:14px;line-height:1.55;">
-        Can't make the new dates? You can cancel your registration from the link below.
+        {% if refund_on_cancel %}Can't make the new dates? <a href="{{ self_serve_url }}" style="color:#0d4876;">Cancel from your registration page</a> for a full refund.{% else %}Can't make the new dates? You can cancel your registration from the link below.{% endif %}
       </p>
       <p style="margin:18px 0;">
         <a href="{{ class_url }}"

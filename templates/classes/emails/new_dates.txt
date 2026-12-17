@@ -15,7 +15,7 @@ Location: Past Lives Makerspace, 2808 SE 9th Ave, Portland, OR 97202
 See the class:
 {{ class_url }}
 
-Can't make the new dates? Manage or cancel your registration:
+{% if refund_on_cancel %}Can't make the new dates? Cancel from your registration page for a full refund.{% else %}Can't make the new dates? Manage or cancel your registration:{% endif %}
 {{ self_serve_url }}
 
 Questions? Reach us at info@pastlives.space.

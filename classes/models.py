@@ -2122,6 +2122,14 @@ class ClassOffering(HeroCropMixin, models.Model):
             "publicly bookable. The stamp survives unpublish/republish so a class never re-announces."
         ),
     )
+    dates_changed_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text=(
+            "When the instructor last changed this live class's dates (#1740). Anyone signed up "
+            "before it can cancel for a full refund until the first session. NULL = never changed."
+        ),
+    )
     share_token = models.CharField(
         max_length=64,
         unique=True,
@@ -3507,12 +3515,17 @@ class ClassOffering(HeroCropMixin, models.Model):
         stays live and needs no new review. The token makes this change its own dedupe period, so
         the task run twice sends nothing more, while a later change back is told again.
 
+        A change stamps :attr:`dates_changed_at`, which lets everyone signed up before it cancel for
+        a full refund (#1740). It is written with a queryset update so no save side effect reruns.
+
         Returns:
             True when the dates changed and the notices were queued.
         """
         after = self.date_lines
         if after == before:
             return False
+        self.dates_changed_at = timezone.now()
+        ClassOffering.objects.filter(pk=self.pk).update(dates_changed_at=self.dates_changed_at)
         from uuid import uuid4
 
         from classes.tasks import send_new_dates_notices
@@ -8920,13 +8933,26 @@ class Registration(models.Model):
     # --- Registrant cancel and staff Restore (#1450) --------------------------
 
     @property
+    def dates_changed_since_signup(self) -> bool:
+        """True when the instructor changed the class's dates after this registration was made (#1740)."""
+        changed = self.class_offering.dates_changed_at
+        return changed is not None and self.registered_at < changed
+
+    @property
     def self_cancel_is_late(self) -> bool:
         """True inside 48 hours of the class's first session, when a registrant's own cancel refunds nothing.
 
-        A class with no dated session is never late.
+        A class with no dated session is never late. Nor is one whose dates changed after this
+        registration was made (#1740), until its first session starts: the 48 hours protect the
+        instructor from a late change of mind, not from the dates they moved themselves.
         """
         starts = self.class_offering.earliest_session_at
-        return starts is not None and starts - timezone.now() < SELF_CANCEL_REFUND_NOTICE
+        if starts is None:
+            return False
+        until_start = starts - timezone.now()
+        if self.dates_changed_since_signup:
+            return until_start <= timedelta(0)
+        return until_start < SELF_CANCEL_REFUND_NOTICE
 
     @property
     def self_cancel_refund_cents(self) -> int:
@@ -8959,7 +8985,7 @@ class Registration(models.Model):
         return not self.refunds.filter(created_at__gte=cancel.created_at).exists()
 
     def cancel_by_registrant(self, actor: "User | None") -> int:
-        """The registrant cancels their own signup; 48 hours or more ahead, what they paid comes back.
+        """The registrant cancels their own signup; what they paid comes back unless :attr:`self_cancel_is_late`.
 
         The refund task is queued inside the cancel's transaction
         (:func:`core.tasks.enqueue_in_transaction`), so the cancel and the owed refund persist

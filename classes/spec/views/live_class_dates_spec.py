@@ -178,6 +178,7 @@ def describe_an_instructor_moves_a_session():
         offering.refresh_from_db()
         assert offering.status == Status.PUBLISHED
         assert offering.approvals.count() == 0
+        assert offering.dates_changed_at is not None
         after = offering.date_lines
         assert after != before and len(after) == 1
         for address in ("kept@example.com", "paying@example.com", "waiting@example.com"):
@@ -251,6 +252,8 @@ def describe_an_instructor_moves_a_session():
         assert "Class updated." in _messages(resp)
         assert send_new_dates_notices not in queued
         assert mail.outbox == []
+        offering.refresh_from_db()
+        assert offering.dates_changed_at is None
         assert not Notification.objects.filter(trigger__startswith="class_rescheduled").exists()
 
     def it_reads_the_scheduler_fields_only_when_they_are_posted(teacher, client):
@@ -509,3 +512,41 @@ def describe_taking_a_class_out_of_the_catalog():
         assert url not in html
         assert "People are signed up, so use Cancel class to take it down." in html
         assert "Cancel this class?" in html
+
+
+REFUND_LINE = "Can't make the new dates? Cancel from your registration page for a full refund."
+
+
+def describe_the_refund_line_in_the_new_dates_email():
+    def it_tells_a_paid_seat_holder_they_can_cancel_for_a_full_refund_with_the_link(teacher):
+        offering = _live(teacher)
+        registration = RegistrationFactory(
+            class_offering=offering,
+            status=RegStatus.CONFIRMED,
+            email="paid@example.com",
+            amount_paid_cents=5000,
+            stripe_payment_id="pi_new_dates_paid",
+        )
+        send_new_dates_notices.call(offering.pk, ["Old date"], ["New date"], None, "tok")
+        (sent,) = _to("paid@example.com")
+        html = unescape(sent.alternatives[0][0])
+        own_page = reverse("classes:my_registration", kwargs={"token": registration.self_serve_token})
+        assert f"{REFUND_LINE}\nhttp" in sent.body and own_page in sent.body
+        assert "Cancel from your registration page</a> for a full refund." in html
+        assert own_page in html
+
+    def it_leaves_the_refund_out_for_an_unpaid_or_waitlisted_registrant(teacher):
+        offering = _live(teacher)
+        RegistrationFactory(class_offering=offering, status=RegStatus.CONFIRMED, email="free@example.com")
+        RegistrationFactory(
+            class_offering=offering,
+            status=RegStatus.WAITLISTED,
+            email="wait@example.com",
+            amount_paid_cents=5000,
+            stripe_payment_id="pi_new_dates_wait",
+        )
+        send_new_dates_notices.call(offering.pk, ["Old date"], ["New date"], None, "tok")
+        for address in ("free@example.com", "wait@example.com"):
+            (sent,) = _to(address)
+            assert "full refund" not in sent.body
+            assert "full refund" not in sent.alternatives[0][0]
