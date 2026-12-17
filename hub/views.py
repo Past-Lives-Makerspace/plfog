@@ -70,6 +70,7 @@ from hub.forms import (
     GuildStaffTitleForm,
     ManageCmsForm,
     ManageFeaturesForm,
+    MarkOrientedForm,
     MemberAdminEditForm,
     MemberAgreementSettingsForm,
     MemberBadgesForm,
@@ -960,6 +961,8 @@ def guild_detail(request: HttpRequest, slug: str) -> HttpResponse:
     from membership.guild_roster import GuildRoster
 
     guild_roster = GuildRoster.load(guild) if can_manage_cubbies_here else None
+    # Mark Oriented (#1735): the tab's modal form, while there is a follower and a type to mark.
+    mark_oriented_form = MarkOrientedForm(guild) if guild_roster is not None and guild_roster.can_mark else None
 
     # The Kiln Tickets tab (#691): the kiln guild's page only; None (no query) on every other guild.
     from kiln.services import guild_kiln_home
@@ -1003,6 +1006,7 @@ def guild_detail(request: HttpRequest, slug: str) -> HttpResponse:
             "eyop_form": eyop_form,
             "can_edit_this_guild": can_edit_this_guild,
             "can_manage_cubbies": can_manage_cubbies_here,
+            "mark_oriented_form": mark_oriented_form,
             "product_form": product_form,
             "product_splits_formset": product_splits_formset,
             "all_guilds": all_guilds,

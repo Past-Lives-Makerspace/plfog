@@ -104,3 +104,44 @@ def describe_row():
         former, linked = GuildRoster.load(guild).rows
         assert (former.is_account_active, former.is_discord_linked) == (False, False)
         assert (linked.is_account_active, linked.is_discord_linked) == (True, True)
+
+
+def describe_mark_oriented_reads():
+    def it_carries_the_types_and_each_rows_hand_records_on_them():
+        guild = GuildFactory()
+        bed = OrientationTypeFactory(guild=guild, name="Bed Basics")
+        tiller = OrientationTypeFactory(guild=None, equipment=EquipmentFactory(guild=guild), name="Tiller")
+        foreign = OrientationTypeFactory(guild=GuildFactory(), name="Foreign")
+        member = MemberFactory()
+        _follow(guild, member)
+        on_tiller = OrientationRecordFactory(member=member, orientation_type=tiller)
+        on_bed = OrientationRecordFactory(member=member, orientation_type=bed)
+        OrientationRecordFactory(member=member, orientation_type=foreign)
+        roster = GuildRoster.load(guild)
+        assert roster.types == [bed, tiller]
+        (row,) = roster.rows
+        assert row.records == [on_bed, on_tiller]
+        assert row.records[0].orientation_type is roster.types[0]
+        assert row.can_be_marked is False
+
+    def it_puts_the_not_oriented_first_on_the_checklist():
+        guild = GuildFactory()
+        bed = OrientationTypeFactory(guild=guild, name="Bed Basics")
+        OrientationTypeFactory(guild=guild, name="Compost Care")
+        partial, newer, older = MemberFactory(), MemberFactory(), MemberFactory()
+        _follow(guild, partial, days_ago=0)
+        _follow(guild, newer, days_ago=1)
+        _follow(guild, older, days_ago=2)
+        OrientationRecordFactory(member=partial, orientation_type=bed)
+        roster = GuildRoster.load(guild)
+        assert [row.member for row in roster.checklist] == [newer, older, partial]
+        assert roster.can_mark is True
+
+    def it_cannot_mark_without_a_type_or_a_follower():
+        guild = GuildFactory()
+        _follow(guild, MemberFactory())
+        roster = GuildRoster.load(guild)
+        assert (roster.can_mark, roster.checklist) == (False, [])
+        empty = GuildFactory()
+        OrientationTypeFactory(guild=empty)
+        assert GuildRoster.load(empty).can_mark is False

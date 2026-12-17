@@ -12,9 +12,14 @@ from __future__ import annotations
 from collections import defaultdict
 from dataclasses import dataclass
 
-from django.db.models import Prefetch, Q
+from django.db.models import Prefetch, Q, QuerySet
 
 from membership.models import Guild, GuildMembership, Member, OrientationBooking, OrientationRecord, OrientationType
+
+
+def guild_orientation_types(guild: Guild) -> QuerySet[OrientationType]:
+    """The orientation types the Members tab reads and Mark Oriented offers: the guild's own and its equipment's."""
+    return OrientationType.objects.filter(Q(guild=guild) | Q(equipment__guild=guild)).order_by("name", "pk")
 
 
 @dataclass(frozen=True)
@@ -23,6 +28,11 @@ class GuildRosterRow:
 
     membership: GuildMembership
     oriented_on: list[OrientationType]
+    #: The follower's hand records (:class:`OrientationRecord`) on the guild's types, each with its
+    #: type attached: one Remove Orientation per record in the row menu (#1735).
+    records: list[OrientationRecord]
+    #: How many orientation types the guild has, so the row knows whether any is left to mark.
+    type_count: int
 
     @property
     def member(self) -> Member:
@@ -33,6 +43,11 @@ class GuildRosterRow:
     def is_oriented(self) -> bool:
         """True when the follower completed at least one of this guild's orientation types."""
         return bool(self.oriented_on)
+
+    @property
+    def can_be_marked(self) -> bool:
+        """True while the follower lacks at least one of the guild's types: they are on the Mark Oriented checklist."""
+        return len(self.oriented_on) < self.type_count
 
     @property
     def is_account_active(self) -> bool:
@@ -47,9 +62,10 @@ class GuildRosterRow:
 
 @dataclass(frozen=True)
 class GuildRoster:
-    """The Members tab's list: one row per follower, newest follow first."""
+    """The Members tab's list: one row per follower, newest follow first, and the guild's orientation types."""
 
     rows: list[GuildRosterRow]
+    types: list[OrientationType]
 
     @classmethod
     def load(cls, guild: Guild) -> GuildRoster:
@@ -62,12 +78,7 @@ class GuildRoster:
         """
         from allauth.account.models import EmailAddress
 
-        types = {
-            orientation_type.pk: orientation_type
-            for orientation_type in OrientationType.objects.filter(Q(guild=guild) | Q(equipment__guild=guild)).order_by(
-                "name", "pk"
-            )
-        }
+        types = {orientation_type.pk: orientation_type for orientation_type in guild_orientation_types(guild)}
         memberships = list(
             GuildMembership.objects.filter(guild=guild)
             .select_related("member__user")
@@ -82,24 +93,30 @@ class GuildRoster:
         )
         member_ids = [membership.member_id for membership in memberships]
         completed: defaultdict[int, set[int]] = defaultdict(set)
+        records: defaultdict[int, list[OrientationRecord]] = defaultdict(list)
         if types and member_ids:
             pairs = OrientationBooking.objects.filter(
                 member_id__in=member_ids, orientation_type_id__in=types, is_completed=True
             ).values_list("member_id", "orientation_type_id")
-            records = OrientationRecord.objects.filter(
-                member_id__in=member_ids, orientation_type_id__in=types
-            ).values_list("member_id", "orientation_type_id")
-            for member_id, type_id in [*pairs, *records]:
+            for member_id, type_id in pairs:
                 completed[member_id].add(type_id)
+            for record in OrientationRecord.objects.filter(
+                member_id__in=member_ids, orientation_type_id__in=types
+            ).order_by("orientation_type__name", "pk"):
+                record.orientation_type = types[record.orientation_type_id]
+                completed[record.member_id].add(record.orientation_type_id)
+                records[record.member_id].append(record)
         order = list(types)
         rows = [
             GuildRosterRow(
                 membership=membership,
                 oriented_on=[types[pk] for pk in order if pk in completed[membership.member_id]],
+                records=records[membership.member_id],
+                type_count=len(types),
             )
             for membership in memberships
         ]
-        return cls(rows=rows)
+        return cls(rows=rows, types=list(types.values()))
 
     @property
     def oriented_count(self) -> int:
@@ -110,3 +127,13 @@ class GuildRoster:
     def not_oriented_count(self) -> int:
         """How many followers hold none of the guild's orientations."""
         return len(self.rows) - self.oriented_count
+
+    @property
+    def checklist(self) -> list[GuildRosterRow]:
+        """Mark Oriented's checklist (#1735): followers still missing a type, Not Oriented first, newest follow first within each."""
+        return sorted((row for row in self.rows if row.can_be_marked), key=lambda row: row.is_oriented)
+
+    @property
+    def can_mark(self) -> bool:
+        """True when Mark Oriented has something to offer: a follower and a type to mark them on."""
+        return bool(self.rows and self.types)

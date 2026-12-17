@@ -163,6 +163,61 @@ def describe_OrientationRecord():
             assert not Notification.objects.exists()
             assert not EventDelivery.objects.exists()
 
+    def describe_record_many():
+        def it_records_the_rest_and_skips_holders_by_booking_or_record():
+            admin = User.objects.create_user(username="many-admin", email="many-admin@example.com", password="x")
+            bed = OrientationTypeFactory(guild=GuildFactory(), name="Bed Basics")
+            booked, recorded, fresh = MemberFactory(), MemberFactory(), MemberFactory()
+            _completed_booking(booked, bed)
+            OrientationRecordFactory(member=recorded, orientation_type=bed)
+            day = timezone.localdate()
+            mail.outbox.clear()
+            marking = OrientationRecord.record_many(
+                [booked, recorded, fresh], bed, completed_on=day, note="Legacy", recorded_by=admin
+            )
+            assert [record.member for record in marking.recorded] == [fresh]
+            assert marking.already == [booked, recorded]
+            record = OrientationRecord.objects.get(member=fresh)
+            assert (record.completed_on, record.note, record.recorded_by, record.oriented_by) == (
+                day,
+                "Legacy",
+                admin,
+                None,
+            )
+            assert SiteActivity.objects.filter(kind=SiteActivity.Kind.ORIENTATION_RECORDED).count() == 1
+            assert mail.outbox == []
+
+        def it_counts_a_record_a_double_click_just_wrote_as_already():
+            bed = OrientationTypeFactory()
+            first, second = MemberFactory(), MemberFactory()
+            real_record = OrientationRecord.record
+
+            def racing(member, *args, **kwargs):
+                if member == first:
+                    raise IntegrityError("uq_orientationrecord_member_type")
+                return real_record(member, *args, **kwargs)
+
+            with mock.patch.object(OrientationRecord, "record", side_effect=racing):
+                marking = OrientationRecord.record_many([first, second], bed, completed_on=timezone.localdate())
+            assert marking.already == [first]
+            assert [record.member for record in marking.recorded] == [second]
+
+    def describe_marking_summary():
+        def it_counts_and_names_who_already_was():
+            from membership.models import OrientationMarking
+
+            names = [MemberFactory(preferred_name="", full_legal_name=name) for name in ("Ann Ay", "Bea Bee", "Cy Sea")]
+            assert OrientationMarking(recorded=[], already=[]).summary == "0 marked oriented"
+            assert OrientationMarking(recorded=[], already=names[:1]).summary == "0 marked oriented, Ann Ay already was"
+            assert (
+                OrientationMarking(recorded=[], already=names[:2]).summary
+                == "0 marked oriented, Ann Ay and Bea Bee already were"
+            )
+            assert (
+                OrientationMarking(recorded=[], already=names).summary
+                == "0 marked oriented, Ann Ay, Bea Bee and Cy Sea already were"
+            )
+
     def describe_recorded_by_name():
         def it_is_unknown_without_a_recording_user():
             assert OrientationRecordFactory(recorded_by=None).recorded_by_name == "Unknown"

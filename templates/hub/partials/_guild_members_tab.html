@@ -6,15 +6,20 @@ the whole list is on the page), then the house .pl-members-table with an Actions
 stacked into labelled cards on a phone with the "..." pinned top right. roster is a
 membership.guild_roster.GuildRoster. Directory privacy does not apply here: the guild's leadership
 sees every follower's photo, pronouns and Discord handle (the Member Directory keeps its own rules).
++ Mark Oriented (#1735) opens the guild-mark-oriented modal empty; a row's Mark Oriented sends its
+member with pl-mark-oriented so it opens ticked. Each hand record gets a Remove Orientation confirm.
 {% endcomment %}
 <section class="hub-card pl-guild-members" aria-label="Guild members" x-data="{ show: 'all' }" data-guild-members>
   <div class="pl-guild-members__header">
     <p class="pl-guild-members__count" data-testid="guild-members-count">{{ roster.rows|length }} member{{ roster.rows|length|pluralize }} follow{{ roster.rows|length|pluralize:"s," }} this guild</p>
     {% if roster.rows %}
+    <div class="pl-guild-members__tools">
     <div class="pl-equip-chips pl-guild-members__chips" role="group" aria-label="Show" data-guidance-target="guild.members-filter">
       <button type="button" class="pl-equip-chip" :class="show === 'all' && 'pl-equip-chip--active'" :aria-pressed="show === 'all'" @click="show = 'all'" data-members-filter="all">All <span class="pl-guild-members__chip-count">{{ roster.rows|length }}</span></button>
       <button type="button" class="pl-equip-chip" :class="show === 'oriented' && 'pl-equip-chip--active'" :aria-pressed="show === 'oriented'" @click="show = 'oriented'" data-members-filter="oriented">Oriented <span class="pl-guild-members__chip-count">{{ roster.oriented_count }}</span></button>
       <button type="button" class="pl-equip-chip" :class="show === 'not' && 'pl-equip-chip--active'" :aria-pressed="show === 'not'" @click="show = 'not'" data-members-filter="not">Not Oriented <span class="pl-guild-members__chip-count">{{ roster.not_oriented_count }}</span></button>
+    </div>
+    {% if mark_oriented_form %}<button type="button" class="pl-btn pl-btn--primary pl-btn--sm pl-guild-members__mark" data-testid="guild-members-mark-oriented" @click="$dispatch('pl-mark-oriented', {}); $dispatch('open-modal', 'guild-mark-oriented')">+ Mark Oriented</button>{% endif %}
     </div>
     {% endif %}
   </div>
@@ -73,6 +78,13 @@ sees every follower's photo, pronouns and Discord handle (the Member Directory k
     {% if not roster.oriented_count %}<p class="hub-text-muted pl-guild-members__empty" x-show="show === 'oriented'" x-cloak data-testid="guild-members-filter-empty">Nobody who follows this guild is oriented yet.</p>{% endif %}
     {% if not roster.not_oriented_count %}<p class="hub-text-muted pl-guild-members__empty" x-show="show === 'not'" x-cloak data-testid="guild-members-filter-empty">Everyone who follows this guild is oriented.</p>{% endif %}
   </div>
+  {% for row in roster.rows %}{% for record in row.records %}
+  {% url "hub_guild_orientation_record_remove" guild.pk record.pk as gm_remove_url %}
+  {% concat "gm-remove-record-" record.pk as gm_remove_id %}
+  {% concat "Remove " row.member.display_name "'s " record.orientation_type.name " orientation? A booking they completed still counts." as gm_remove_message %}
+  {% include "components/confirm_modal.html" with confirm_id=gm_remove_id confirm_title="Remove Orientation" confirm_message=gm_remove_message confirm_action_url=gm_remove_url confirm_button_text="Remove Orientation" %}
+  {% endfor %}{% endfor %}
+  {% if mark_oriented_form %}{% include "components/modal.html" with modal_id="guild-mark-oriented" modal_title="Mark Oriented" modal_body_include="hub/partials/_guild_mark_oriented_form.html" form=mark_oriented_form %}{% endif %}
   {% else %}
   <p class="hub-text-muted pl-guild-members__empty" data-testid="guild-members-empty">Nobody follows this guild yet. Members join from the guild page or by reacting in Discord.</p>
   {% endif %}

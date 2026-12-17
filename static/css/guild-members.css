@@ -24,6 +24,14 @@
     color: var(--hub-text);
 }
 
+/* The chips and + Mark Oriented (#1735) share the header's right side. */
+.pl-guild-members__tools {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem;
+}
+
 /* Three chips never overflow, so the shared row's scrollbar room goes. */
 .pl-guild-members__chips {
     padding-bottom: 0;
@@ -119,10 +127,53 @@
     padding: 1.5rem;
 }
 
+/* Mark Oriented (#1735): the modal's follower checklist, built on .pl-recipient-checklist. */
+.pl-mark-oriented__members {
+    margin: 0 0 1.5rem;
+    padding: 0;
+    border: 0;
+    min-width: 0;
+}
+
+.pl-mark-oriented__search {
+    width: 100%;
+    max-width: 520px;
+    margin: 0.5rem 0 0.75rem;
+}
+
+.pl-mark-oriented__list {
+    max-height: 10.5rem;
+}
+
+/* Date and Note share a row from 640px up: the date is only as wide as a date. */
+@media (min-width: 640px) {
+    .pl-mark-oriented__pair {
+        display: grid;
+        grid-template-columns: 11rem 1fr;
+        gap: 0 1rem;
+    }
+}
+
+.pl-mark-oriented__held {
+    flex: 0 1 auto;
+    font-size: 0.8125rem;
+    color: var(--hub-text-muted);
+    text-align: right;
+}
+
+.pl-mark-oriented__actions {
+    margin-top: 1.5rem;
+}
+
+.pl-mark-oriented__actions .pl-btn {
+    flex: 1;
+}
+
 /* Light theme (Slate) contrast for the green and amber pills; .pl-members-table already darkens
    the neutral and red ones. */
 [data-theme="light"] .pl-guild-members-table .hub-pill--ok { color: #1f7a52; }
-[data-theme="light"] .pl-guild-members-table .hub-pill--warn { color: #9a6a00; }
+[data-theme="light"] .pl-guild-members-table .hub-pill--warn,
+[data-theme="light"] .pl-mark-oriented .hub-pill--warn { color: #9a6a00; }
 
 /* Desktop: the first and last columns line up with the header's 1.5rem inset, the date stays on
    one line, and Actions takes only the room its "..." needs. */
@@ -154,8 +205,14 @@
         padding: 1rem;
     }
 
-    .pl-guild-members__chips {
+    .pl-guild-members__tools,
+    .pl-guild-members__chips,
+    .pl-guild-members__mark {
         flex: 1 1 100%;
+    }
+
+    .pl-guild-members__mark {
+        min-height: 48px;
     }
 
     .pl-guild-members__chips .pl-equip-chip {

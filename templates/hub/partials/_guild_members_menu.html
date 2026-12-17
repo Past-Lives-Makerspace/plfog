@@ -1,9 +1,13 @@
 {% comment %}
 Menu items for one Members tab row (#1723), rendered inside components/row_actions.html, so it reads
 row (a membership.guild_roster.GuildRosterRow) and person (its member) from the table loop. Email
-opens the viewer's mail app; Open in Manage Members is for admins only (the actual role).
+opens the viewer's mail app; Open in Manage Members is for admins only (the actual role). Mark
+Oriented (#1735) opens the tab's modal with this member ticked, while they lack one of the guild's
+types; each hand record on the guild's types gets a Remove Orientation behind its confirm.
 {% endcomment %}
 {% with email=person.primary_email %}
 {% if email %}<a href="mailto:{{ email }}" class="pl-row-menu__item" role="menuitem" data-testid="guild-member-email" @click="closeAndRefocus()">Email</a>{% else %}<span class="pl-row-menu__item hub-text-muted" role="menuitem" aria-disabled="true">No email on file</span>{% endif %}
 {% endwith %}
 {% if request.view_as.actual_is_admin %}<a href="{% url 'hub_admin_member_edit' person.pk %}" class="pl-row-menu__item" role="menuitem" data-testid="guild-member-manage" hx-boost="false">Open in Manage Members</a>{% endif %}
+{% if row.can_be_marked %}<button type="button" class="pl-row-menu__item" role="menuitem" data-testid="guild-member-mark-oriented" @click="closeAndRefocus(); $dispatch('pl-mark-oriented', {member: '{{ person.pk }}'}); $dispatch('open-modal', 'guild-mark-oriented')">Mark Oriented</button>{% endif %}
+{% for record in row.records %}<button type="button" class="pl-row-menu__item pl-row-menu__item--danger" role="menuitem" data-testid="guild-member-remove-orientation" @click="closeAndRefocus(); $dispatch('open-confirm', 'gm-remove-record-{{ record.pk }}')">Remove Orientation{% if row.records|length > 1 %}: {{ record.orientation_type.name }}{% endif %}</button>{% endfor %}
