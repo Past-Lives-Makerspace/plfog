@@ -5261,6 +5261,9 @@ def _admin_composer(request: HttpRequest, pk: int) -> HttpResponse:
     form = ClassOfferingForm(request.POST or None, request.FILES or None, instance=offering)
     session_formset = ClassSessionFormSet(request.POST or None, instance=offering, prefix="sessions")
     faq_formset = build_class_faq_formset(request.POST or None, offering)
+    # A live class's dates as its registrants read them before this save (#1740), so an admin's
+    # date change is announced and opens the refund exactly like an instructor's.
+    dates_before = offering.date_lines if request.method == "POST" else []
     if (
         request.method == "POST"
         and form.is_valid()
@@ -5279,6 +5282,7 @@ def _admin_composer(request: HttpRequest, pk: int) -> HttpResponse:
             if offering.status == ClassOffering.Status.PUBLISHED:
                 # A live single class given several dates becomes one run per date on this save (#823).
                 runs = offering.split_dates_into_runs(cast("User", request.user))
+                offering.announce_new_dates(dates_before, actor=cast("User", request.user))
         offering.mark_eventbrite_edit_saved()
         _mark_composer_saved(request, offering)
         if request.POST.get("action") == "publish":
