@@ -45,6 +45,12 @@ def _seed_meeting() -> None:
     )
 
 
+def _seed_schedule() -> None:
+    """The three shipped reminders. An earlier live server spec's flush wipes the migration's rows, so seed them here."""
+    for channel, days_before, at in (("email", 3, time(10)), ("discord", 3, time(10)), ("discord", 0, time(12))):
+        CouncilReminder.objects.get_or_create(channel=channel, days_before=days_before, send_time=at)
+
+
 def _sign_in_as_admin(login_via_code) -> None:
     # A plan must exist so the login signal auto-creates the admin's member.
     MembershipPlanFactory()
@@ -60,6 +66,7 @@ def _sign_in_as_admin(login_via_code) -> None:
 def describe_the_council_reminders_page():
     def it_adds_a_reminder_in_the_modal_and_deletes_it_behind_the_confirm(live_server, page, login_via_code):
         _seed_meeting()
+        _seed_schedule()
         _sign_in_as_admin(login_via_code)
         page.goto(f"{live_server.url}{reverse('hub_council_reminders')}")
         expect(page.locator("[data-council-reminder]")).to_have_count(3)
