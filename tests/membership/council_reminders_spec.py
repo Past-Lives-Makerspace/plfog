@@ -82,7 +82,8 @@ THURSDAY_END = _at(date(2027, 1, 21), 20, 0)
 
 def _reminder(channel: str = DISCORD, days: int = 3, at: time = time(10, 0)) -> CouncilReminder:
     reminder = CouncilReminder.objects.create(channel=channel, days_before=days, send_time=at)
-    CouncilReminder.objects.filter(pk=reminder.pk).update(updated_at=timezone.now() - timedelta(days=60))
+    # Saved long before every meeting a spec names, fixed or relative to today, so none is "saved after its time".
+    CouncilReminder.objects.filter(pk=reminder.pk).update(updated_at=_at(date(2020, 1, 1), 0, 0))
     reminder.refresh_from_db()
     return reminder
 
