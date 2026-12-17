@@ -639,6 +639,105 @@ def describe_answering_a_change():
         assert orientations.answer_member_change(booking, confirm=True, key="") == "already"
 
 
+def describe_a_change_once_the_bookings_own_time_started():
+    """A booking on Monday whose member asked for Friday: by Tuesday the change has passed."""
+
+    def _monday_to_friday(prefix: str) -> tuple[_Setup, OrientationBooking]:
+        setup = _Setup(prefix, status=OrientationBooking.Status.CONFIRMED, days=3)
+        booking = _asked(setup, setup.slot(7))
+        mail.outbox.clear()
+        return setup, booking
+
+    def it_confirms_nothing_and_closes_it_on_tuesday():
+        setup, booking = _monday_to_friday("own_conf")
+        key = booking.change_key
+        tuesday = setup.old_slot.starts_at + timedelta(days=1)
+
+        with patch("django.utils.timezone.now", return_value=tuesday):
+            assert not booking.has_open_change
+            assert orientations.change_verdict(booking, key) == "passed"
+            assert orientations.proposal_link_verdict(booking, "confirm_change", key) == "passed"
+            assert orientations.answer_member_change(booking, confirm=True, key=key) == "passed"
+
+        booking.refresh_from_db()
+        assert booking.slot == setup.old_slot
+        assert booking.change_requested_at is None
+        sent = _to(setup.member)
+        assert [m.subject for m in sent] == [f"Your {setup.guild.name} orientation keeps its time"]
+        assert "Nobody confirmed the new time in time." in sent[0].body
+
+    def it_declines_nothing_on_tuesday_either():
+        setup, booking = _monday_to_friday("own_dec")
+        tuesday = setup.old_slot.starts_at + timedelta(days=1)
+
+        with patch("django.utils.timezone.now", return_value=tuesday):
+            assert orientations.answer_member_change(booking, confirm=False, key=booking.change_key) == "passed"
+            assert orientations.answer_member_change(booking, confirm=False, key=booking.change_key) == "stale"
+
+        assert len(_to(setup.member)) == 1
+
+    def it_is_closed_by_the_task_queued_for_the_bookings_own_start():
+        setup, booking = _monday_to_friday("own_task")
+
+        with patch("django.utils.timezone.now", return_value=setup.old_slot.starts_at + timedelta(minutes=1)):
+            orientations.close_passed_change.call(booking.pk, booking.change_key)
+
+        booking.refresh_from_db()
+        assert booking.change_requested_at is None
+        assert len(_to(setup.member)) == 1
+
+
+def describe_confirm_and_the_booking_notice():
+    """The notice is checked when the member asks; an Orientor's Confirm later never re-checks it."""
+
+    def _notice(setup: _Setup, hours: int) -> None:
+        settings_row = setup.guild.orientation_settings
+        settings_row.booking_notice_hours = hours
+        settings_row.save(update_fields=["booking_notice_hours"])
+
+    def it_moves_a_posted_time_asked_48_hours_out_and_confirmed_10_hours_out():
+        setup = _Setup("notice_slot", status=OrientationBooking.Status.CONFIRMED)
+        _notice(setup, 24)
+        start = timezone.now() + timedelta(hours=48)
+        asked = OrientationSlotFactory(
+            guild=setup.guild, orientation_type=setup.type, starts_at=start, ends_at=start + timedelta(hours=1)
+        )
+        booking = _asked(setup, asked)
+
+        with patch("django.utils.timezone.now", return_value=start - timedelta(hours=10)):
+            assert (
+                orientations.answer_member_change(booking, confirm=True, key=booking.change_key) == "change_confirmed"
+            )
+
+        assert setup.fresh().slot == asked
+
+    def it_moves_a_window_start_asked_48_hours_out_and_confirmed_10_hours_out():
+        setup = _Setup("notice_win", status=OrientationBooking.Status.CONFIRMED)
+        _notice(setup, 24)
+        start = (timezone.now() + timedelta(hours=48)).replace(second=0, microsecond=0)
+        block = OrientationAvailabilityBlockFactory(guild=setup.guild, starts_at=start)
+        orientations.change_orientation_time(setup.booking, ChangeTarget(starts_at=start, block=block))
+        booking = setup.fresh()
+
+        with patch("django.utils.timezone.now", return_value=start - timedelta(hours=10)):
+            assert (
+                orientations.answer_member_change(booking, confirm=True, key=booking.change_key) == "change_confirmed"
+            )
+
+        assert setup.fresh().slot.block == block
+
+    def it_still_holds_the_member_to_the_notice_when_asking():
+        setup = _Setup("notice_ask", status=OrientationBooking.Status.CONFIRMED)
+        _notice(setup, 24)
+        start = timezone.now() + timedelta(hours=10)
+        soon = OrientationSlotFactory(
+            guild=setup.guild, orientation_type=setup.type, starts_at=start, ends_at=start + timedelta(hours=1)
+        )
+
+        with pytest.raises(OrientationError):
+            orientations.change_orientation_time(setup.booking, setup.target(soon))
+
+
 def describe_the_emailed_links():
     def it_confirms_through_the_orientors_link_crediting_them():
         setup = _Setup("tok", status=OrientationBooking.Status.CONFIRMED)
@@ -724,16 +823,27 @@ def describe_close_passed_change():
         assert booking.has_open_change
         assert mail.outbox == []
 
-    def it_is_queued_for_the_changes_own_time():
+    def it_is_queued_for_the_bookings_own_start_when_that_comes_first():
         setup = _Setup("pass_q", status=OrientationBooking.Status.CONFIRMED)
-        new_slot = setup.slot(7)
 
         with patch.object(orientations, "enqueue_at_on_commit") as enqueue:
-            orientations.change_orientation_time(setup.booking, setup.target(new_slot))
+            orientations.change_orientation_time(setup.booking, setup.target(setup.slot(7)))
 
         booking = setup.fresh()
         enqueue.assert_called_once_with(
-            orientations.close_passed_change, new_slot.starts_at, booking.pk, booking.change_key
+            orientations.close_passed_change, setup.old_slot.starts_at, booking.pk, booking.change_key
+        )
+
+    def it_is_queued_for_the_changes_own_time_when_that_comes_first():
+        setup = _Setup("pass_q2", status=OrientationBooking.Status.CONFIRMED, days=9)
+        sooner = setup.slot(6)
+
+        with patch.object(orientations, "enqueue_at_on_commit") as enqueue:
+            orientations.change_orientation_time(setup.booking, setup.target(sooner))
+
+        booking = setup.fresh()
+        enqueue.assert_called_once_with(
+            orientations.close_passed_change, sooner.starts_at, booking.pk, booking.change_key
         )
 
 
@@ -758,6 +868,26 @@ def describe_money_and_late_fees():
         refund.assert_not_called()
         capture.assert_not_called()
         assert not LateCancellationFee.objects.filter(orientation_booking=booking).exists()
+
+    def it_charges_the_late_fee_after_a_guild_move_then_a_member_move():
+        setup = _Setup("money_both", status=OrientationBooking.Status.CONFIRMED)
+        _fee_guild(setup)
+        orientations.move_orientation(setup.booking, _at(6), actor=setup.lead)
+        assert setup.fresh().moved_by_guild_at is not None
+        start = timezone.now() + timedelta(hours=30)
+        soon = OrientationSlotFactory(
+            guild=setup.guild, orientation_type=setup.type, starts_at=start, ends_at=start + timedelta(hours=1)
+        )
+        booking = _asked(setup, soon)
+        orientations.answer_member_change(booking, confirm=True, key=booking.change_key)
+        booking.refresh_from_db()
+        assert booking.slot == soon
+        assert booking.moved_by_guild_at is None
+
+        with patch("django.utils.timezone.now", return_value=start - timedelta(hours=5)):
+            fee = orientations.cancel_orientation(booking, actor_label="Member", self_cancel=True)
+
+        assert fee is not None
 
     def it_still_charges_the_late_fee_on_a_later_late_cancel():
         setup = _Setup("money_late", status=OrientationBooking.Status.CONFIRMED)

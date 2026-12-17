@@ -567,7 +567,7 @@ def request_custom_orientation(
 
 
 def _carve_block_slot(
-    block: OrientationAvailabilityBlock, orientation_type: OrientationType, starts_at: datetime
+    block: OrientationAvailabilityBlock, orientation_type: OrientationType, starts_at: datetime, *, notice: bool = True
 ) -> OrientationSlot:
     """Lock the block row, recheck the interval, and carve out its 1-seat ``FROM_BLOCK`` slot.
 
@@ -582,7 +582,7 @@ def _carve_block_slot(
     from membership.models import OrientationAvailabilityBlock, OrientationSlot
 
     locked = OrientationAvailabilityBlock.objects.select_for_update().get(pk=block.pk)
-    locked.ensure_start_valid(orientation_type, starts_at)
+    locked.ensure_start_valid(orientation_type, starts_at, notice=notice)
     return OrientationSlot.objects.create(
         guild=locked.guild,
         orientation_type=orientation_type,
@@ -2472,14 +2472,18 @@ def _ensure_change_target(locked: OrientationBooking, target: ChangeTarget) -> N
     slot.ensure_seat_open()
 
 
-def _take_change_target(locked: OrientationBooking, target: ChangeTarget) -> OrientationSlot:
+def _take_change_target(
+    locked: OrientationBooking, target: ChangeTarget, *, confirming: bool = False
+) -> OrientationSlot:
     """Take a seat at ``target`` for ``locked``: the posted slot re-read under its row lock, or a carved window segment.
 
     The locks every booking path takes, in their order: the orientor (:func:`_lock_orientor`),
     the equipment the type uses (:func:`_lock_used_equipment`), then the slot row or the window
     (:func:`_carve_block_slot`). Under them the seat is checked again, so two members racing for
     a last seat queue on the slot row and the second is refused. Must run inside a savepoint the
-    caller opens, so a refusal leaves no carved slot behind.
+    caller opens, so a refusal leaves no carved slot behind. ``confirming`` is an Orientor's
+    Confirm of a change already asked: the Booking notice was checked when the member asked, so
+    it is not checked again (the time may have come inside it since).
 
     Raises:
         OrientationError: The time is gone, full, busy or no longer this booking's to take.
@@ -2490,7 +2494,7 @@ def _take_change_target(locked: OrientationBooking, target: ChangeTarget) -> Ori
     if target.block is not None:
         _lock_orientor(target.block.orienter_id)
         _lock_used_equipment(orientation_type)
-        slot = _carve_block_slot(target.block, orientation_type, target.starts_at)
+        slot = _carve_block_slot(target.block, orientation_type, target.starts_at, notice=not confirming)
     else:
         posted = cast(OrientationSlot, target.slot)
         _lock_orientor(posted.orienter_id)
@@ -2500,7 +2504,7 @@ def _take_change_target(locked: OrientationBooking, target: ChangeTarget) -> Ori
             raise OrientationError("That time is for a different orientation.")
     if slot.starts_at == locked.slot.starts_at:
         raise OrientationError("That's already your time. Pick another one.")
-    slot.ensure_seat_open()
+    slot.ensure_seat_open(by_staff=confirming)
     return slot
 
 
@@ -2562,7 +2566,9 @@ def change_orientation_time(booking: OrientationBooking, target: ChangeTarget) -
         else:
             _ensure_change_target(locked, target)
             locked.record_change(target)
-            enqueue_at_on_commit(close_passed_change, target.starts_at, locked.pk, locked.change_key)
+            # Closed at its own time, or at the booking's own start when that comes first.
+            closes_at = min(target.starts_at, locked.slot.starts_at)
+            enqueue_at_on_commit(close_passed_change, closes_at, locked.pk, locked.change_key)
     if old_slot is not None:
         _tell_of_moved_request(locked, old_slot)
     else:
@@ -2633,7 +2639,8 @@ def change_verdict(booking: OrientationBooking, key: str) -> str:
     """Whether an answer drawn for change ``key`` may still act on ``booking``: "" when it may.
 
     Otherwise ``"already"`` (the booking is no longer live), ``"stale"`` (that change was
-    answered, withdrawn or replaced, or none was named) or ``"passed"`` (its time came first).
+    answered, withdrawn or replaced, or none was named) or ``"passed"`` (its time, or the
+    booking's own, came first; an answer then closes it and tells the member).
     The one rule for the answer on the locked row and for the no-login page before the click.
     """
     from membership.models import OrientationBooking
@@ -2659,7 +2666,8 @@ def answer_member_change(booking: OrientationBooking, *, confirm: bool, key: str
 
     Returns:
         ``"change_confirmed"``, ``"change_declined"``, ``"unavailable"`` (the time filled up or
-        went away: declined for it), or a :func:`change_verdict` refusal.
+        went away: declined for it), ``"passed"`` (closed, nothing moved), or a
+        :func:`change_verdict` refusal (``"already"``, ``"stale"``).
     """
     from membership.models import OrientationError
 
@@ -2668,11 +2676,15 @@ def answer_member_change(booking: OrientationBooking, *, confirm: bool, key: str
     with transaction.atomic():
         locked = _locked_booking(booking)
         verdict = change_verdict(locked, key)
-        if verdict:
+        if verdict and verdict != "passed":
             return verdict
         asked_at = cast(datetime, locked.change_starts_at)
         target = locked.change_target
-        if not confirm:
+        if verdict == "passed":
+            # Its time, or the booking's own, came first: close it and do nothing else.
+            locked.clear_change()
+            outcome = "passed"
+        elif not confirm:
             locked.clear_change()
             outcome = "change_declined"
         elif target is None:
@@ -2682,7 +2694,7 @@ def answer_member_change(booking: OrientationBooking, *, confirm: bool, key: str
             old_slot = locked.slot
             try:
                 with transaction.atomic():
-                    slot = _take_change_target(locked, target)
+                    slot = _take_change_target(locked, target, confirming=True)
                     locked.change_to(slot, oriented_by=actor)
                     _tidy_left_slot(old_slot)
                 old_starts_at = old_slot.starts_at
@@ -2693,7 +2705,7 @@ def answer_member_change(booking: OrientationBooking, *, confirm: bool, key: str
     if old_starts_at is not None:
         _emit_moved(locked, old_starts_at)
     else:
-        _emit_change_not_made(locked, asked_at, reason="full" if outcome == "unavailable" else "declined")
+        _emit_change_not_made(locked, asked_at, reason=_NOT_MADE_REASONS[outcome])
     return outcome
 
 
@@ -2701,7 +2713,8 @@ def answer_member_change(booking: OrientationBooking, *, confirm: bool, key: str
 def close_passed_change(booking_id: int, key: str) -> None:
     """Close a member's change nobody answered before its time (#1738), and tell the member.
 
-    Enqueued for the change's own start when it is recorded. Safe to run twice and harmless
+    Enqueued for the change's own start, or the booking's own when that comes first, when it is
+    recorded. Safe to run twice and harmless
     after an answer: it acts only while that same change is still recorded and its time has come.
     """
     from membership.models import OrientationBooking
@@ -2718,11 +2731,14 @@ def close_passed_change(booking_id: int, key: str) -> None:
     _emit_change_not_made(locked, asked_at, reason="passed")
 
 
+#: Which sentence tells the member why each answer left their change unmade.
+_NOT_MADE_REASONS = {"change_declined": "declined", "unavailable": "full", "passed": "passed"}
+
 #: Why a member's change did not happen, in the member's words (#1738).
 _CHANGE_NOT_MADE = {
     "declined": "The Orientors couldn't make the new time work.",
     "full": "That time filled up or is no longer open.",
-    "passed": "Nobody confirmed the new time before it came.",
+    "passed": "Nobody confirmed the new time in time.",
 }
 
 

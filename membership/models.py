@@ -17002,7 +17002,9 @@ class OrientationAvailabilityBlock(models.Model):
             candidate += step
         return starts
 
-    def ensure_start_valid(self, orientation_type: OrientationType, starts_at: datetime_type) -> None:
+    def ensure_start_valid(
+        self, orientation_type: OrientationType, starts_at: datetime_type, *, notice: bool = True
+    ) -> None:
         """Raise :class:`OrientationError` unless ``starts_at`` is a bookable start for this type.
 
         Checks (in order): the block is not cancelled, the type belongs to this guild and
@@ -17022,7 +17024,10 @@ class OrientationAvailabilityBlock(models.Model):
             raise OrientationError(f"That window is for {cast(OrientationType, self.orientation_type).name} only.")
         if starts_at <= timezone.now():
             raise OrientationError("That time's already past. Please pick a future time.")
-        orientation_type.ensure_outside_booking_notice(starts_at)
+        # An Orientor confirming a member's change (#1738) passes notice=False: the member's ask
+        # was held to the Booking notice when it was made.
+        if notice:
+            orientation_type.ensure_outside_booking_notice(starts_at)
         offset = starts_at - self.starts_at
         if offset < timedelta(0) or starts_at + timedelta(minutes=orientation_type.duration_minutes) > self.ends_at:
             raise OrientationError("That time doesn't fit inside this availability window.")
@@ -18110,8 +18115,14 @@ class OrientationBooking(models.Model):
 
     @property
     def has_open_change(self) -> bool:
-        """Whether a change the member asked for is waiting on an Orientor: one is recorded and still ahead."""
-        return self.change_starts_at is not None and self.change_starts_at > timezone.now()
+        """Whether a change the member asked for is waiting on an Orientor.
+
+        One is recorded, its time is still ahead, and the booking's own time has not started:
+        once it has, the change has passed whatever time it asked for.
+        """
+        return (
+            self.change_starts_at is not None and self.change_starts_at > timezone.now() and not self.slot.has_started
+        )
 
     @property
     def change_key(self) -> str:
@@ -18158,13 +18169,14 @@ class OrientationBooking(models.Model):
         """Put the booking on ``slot`` for its member's own change of time (#1738).
 
         Unlike :meth:`move_to`, the status stays as it was (a request stays a request) and
-        ``moved_by_guild_at`` is never set, so a later late cancel still carries the fee. The
+        ``moved_by_guild_at`` is cleared, so a later late cancel carries the fee even after an
+        earlier guild move. The
         payment columns are never touched. A confirmed booking is credited to whoever runs the
         new time (:meth:`_runner_for`, ``oriented_by`` the Orientor who confirmed the change).
         Any open proposal or change is cleared.
         """
         self.ensure_movable()
-        changed = ["slot", "moved_by_member_at", *self.PROPOSAL_FIELDS, *self.CHANGE_FIELDS]
+        changed = ["slot", "moved_by_member_at", "moved_by_guild_at", *self.PROPOSAL_FIELDS, *self.CHANGE_FIELDS]
         if self.status == self.Status.CONFIRMED:
             self.oriented_by = self._runner_for(slot, oriented_by)
             changed.append("oriented_by")
@@ -18172,6 +18184,8 @@ class OrientationBooking(models.Model):
         self._drop_change()
         self.slot = slot
         self.moved_by_member_at = timezone.now()
+        # The time is now the member's own choice, not the guild's: a later late cancel pays the fee.
+        self.moved_by_guild_at = None
         self.save(update_fields=changed)
 
     def mark_completed(self, *, oriented_by: Member | None = None) -> None:
