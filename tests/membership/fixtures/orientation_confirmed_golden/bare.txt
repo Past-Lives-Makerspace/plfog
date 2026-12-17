@@ -7,6 +7,7 @@ Good news — your orientation for Wood Guild is confirmed!
 We've attached an updated calendar invite. See you there! To change or cancel, use the links in this email. Answering the calendar invite changes nothing.
 
 The guild page: https://example.com/guilds/wood/
+Need a different time? Change time: https://example.com/guilds/wood/?tab=orientations&type=1&change=2#guild-orientation
 Can't make it? Cancel here: https://example.com/cancel/abc/
 
 
