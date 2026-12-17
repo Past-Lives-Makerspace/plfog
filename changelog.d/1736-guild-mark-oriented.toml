@@ -1,10 +1,11 @@
 bump = "minor"
-date = "2026-12-16"
-title = "Guild leads mark members oriented from the Members tab"
+date = "2026-12-17"
+title = "The Members tab is where guild leads start with a person"
 changes = [
-  "Guild leads, staff and admins can mark one or several followers as oriented from the Members tab, for orientations done before the app or given free.",
-  "Marking someone oriented charges nothing and sends nothing. Anyone already oriented is skipped and named.",
-  "A hand recorded orientation can be removed from the same row's menu.",
+  "Tick members on your guild's Members tab to mark them oriented, or email them all at once. Marking someone oriented charges nothing and sends nothing; anyone already oriented is skipped and named.",
+  "Lead, Staff, Teacher and Cubby tags show beside each name.",
+  "Each member's menu can book them an orientation, assign a cubby, add them to staff or approve them to teach, opening that page with them already picked.",
+  "An orientation recorded by hand can be removed from the same menu.",
 ]
 audience = ["guild-staff"]
 feature = "guild.members"

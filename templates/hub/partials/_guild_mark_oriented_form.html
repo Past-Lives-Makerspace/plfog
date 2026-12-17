@@ -1,39 +1,24 @@
 {% comment %}
 Mark Oriented (#1735), the body of the Members tab's guild-mark-oriented modal. form is a
-hub.forms.MarkOrientedForm; roster (membership.guild_roster.GuildRoster) gives the checklist:
-followers still missing one of the guild's types, Not Oriented first. The search filters the
-rows in the browser. A pl-mark-oriented event resets the picks, ticking the member it names (a
-row menu's Mark Oriented) or nobody (+ Mark Oriented). Save stays off until someone is ticked.
+hub.forms.MarkOrientedForm. The members come from the tab: a pl-mark-oriented event carries
+{members: [{pk, name}]} (the ticked rows, or the one row whose menu was used), which become
+hidden inputs and the names line, and renames the modal "Mark N Members Oriented". The modal
+asks only Orientation, Date and Note.
 {% endcomment %}
 <form method="post" action="{% url 'hub_guild_mark_oriented' guild.pk %}" class="pl-mark-oriented"
-      x-data="{ q: '', ticked: [] }"
-      @pl-mark-oriented.window="ticked = $event.detail.member ? [$event.detail.member] : []; q = ''"
+      x-data="{ members: [] }"
+      @pl-mark-oriented.window="members = $event.detail.members; $dispatch('modal-title', {id: 'guild-mark-oriented', title: 'Mark ' + members.length + (members.length === 1 ? ' Member' : ' Members') + ' Oriented'})"
       data-pl-busy-submit data-pl-busy-label="Saving..." data-testid="mark-oriented-form">
   {% csrf_token %}
-  <fieldset class="pl-mark-oriented__members">
-    <legend class="pl-form-label">Members</legend>
-    {% if roster.checklist %}
-    <input type="search" class="pl-input pl-mark-oriented__search" x-model="q" autocomplete="off" placeholder="Search by name" aria-label="Search members" @keydown.enter.prevent>
-    <div class="pl-recipient-checklist pl-mark-oriented__list" role="group" aria-label="Followers to mark oriented">
-      {% for row in roster.checklist %}
-      <label class="pl-recipient-checklist__row" data-search="{{ row.member.display_name|lower }} {{ row.member.staff_label|lower }}" x-show="!q || $el.dataset.search.includes(q.toLowerCase())" data-testid="mark-oriented-row">
-        <input type="checkbox" name="members" value="{{ row.member.pk }}" x-model="ticked">
-        <span class="pl-recipient-checklist__label">{{ row.member.display_name }}</span>
-        {% if row.is_oriented %}<span class="pl-mark-oriented__held">Oriented on {% for orientation_type in row.oriented_on %}{{ orientation_type.name }}{% if not forloop.last %}, {% endif %}{% endfor %}</span>{% else %}<span class="hub-pill hub-pill--warn">Not Oriented</span>{% endif %}
-      </label>
-      {% endfor %}
-    </div>
-    {% else %}
-    <p class="pl-recipient-checklist__empty" data-testid="mark-oriented-everyone">Everyone here is oriented.</p>
-    {% endif %}
-  </fieldset>
+  <template x-for="person in members" :key="person.pk"><input type="hidden" name="members" :value="person.pk"></template>
+  <p class="pl-mark-oriented__who"><span x-text="members.map((person) => person.name).join(', ')" data-mark-oriented-names></span>. No charge, nothing is sent.</p>
   {% include "components/form_field.html" with field=form.orientation field_hint_off=True %}
   <div class="pl-mark-oriented__pair">
     {% include "components/form_field.html" with field=form.completed_on %}
     {% include "components/form_field.html" with field=form.note %}
   </div>
   <div class="pl-modal__actions pl-mark-oriented__actions">
-    <button type="submit" class="pl-btn pl-btn--primary" :disabled="!ticked.length" data-pl-busy>Mark Oriented</button>
+    <button type="submit" class="pl-btn pl-btn--primary" :disabled="!members.length" data-pl-busy>Mark Oriented</button>
     <button type="button" class="pl-btn pl-btn--secondary" @click="$dispatch('close-modal', 'guild-mark-oriented')">Cancel</button>
   </div>
 </form>

@@ -192,6 +192,7 @@ and closes the modal.
 
   {% if is_staff_view and add_member_form %}
   {% include "components/modal.html" with modal_id="orientation-add-member" modal_title="Add a Member" modal_size="md" modal_body_include="hub/partials/orientation_add_member_form.html" %}
+  {% if open_add_member_modal %}<div x-data x-init="$nextTick(() => $dispatch('open-modal', 'orientation-add-member'))" data-add-member-preselected></div>{% endif %}
   {% endif %}
   {% if is_staff_view and record_form %}
   {% include "components/modal.html" with modal_id="orientation-record" modal_title="Record an Orientation" modal_size="md" modal_body_include="hub/partials/orientation_record_form.html" %}

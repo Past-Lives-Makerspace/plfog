@@ -19,6 +19,9 @@ Parameters (pass via {% include ... with %}):
                   aria-label), for a box whose body is the whole design (top bar search, #1477).
   modal_backdrop_class — optional: one more class on the backdrop, to place the box (search sits
                   near the top instead of centred).
+  modal_dynamic_title — optional: truthy lets the page rename the open modal by dispatching
+                  modal-title with {id: modal_id, title: "..."}; modal_title is the starting text
+                  (the Members tab's "Mark 3 Members Oriented", #1735).
 
 Open from anywhere:
   <button @click="$dispatch('open-modal', 'my-modal-id')">Open</button>
@@ -27,7 +30,8 @@ Modal body is loaded via HTMX into #<modal_id>-body, or set via modal_body varia
 rendered inline from a template path via modal_body_include (with the including context),
 for a server-rendered form whose bound errors must re-render inside the modal.
 {% endcomment %}
-<div x-data="{ open: false }"{% if modal_required %}
+<div x-data="{ open: false{% if modal_dynamic_title %}, title: '{{ modal_title|escapejs }}'{% endif %} }"{% if modal_dynamic_title %}
+     @modal-title.window="if ($event.detail.id === '{{ modal_id }}') title = $event.detail.title"{% endif %}{% if modal_required %}
      x-init="$nextTick(() => open = true)"{% endif %}
      x-show="open"
      x-transition:enter="modal-enter"
@@ -42,7 +46,7 @@ for a server-rendered form whose bound errors must re-render inside the modal.
      {% if modal_headless %}aria-label="{{ modal_title }}"{% else %}aria-labelledby="{{ modal_id }}-title"{% endif %}>
     <div class="pl-modal pl-modal--{{ modal_size|default:'md' }}{% if modal_class %} {{ modal_class }}{% endif %}"{% if not modal_static and not modal_required %} @click.outside="open = false"{% endif %}>
         {% if not modal_headless %}<div class="pl-modal__header">
-            <h2 class="pl-modal__title" id="{{ modal_id }}-title">{{ modal_title }}</h2>
+            <h2 class="pl-modal__title" id="{{ modal_id }}-title"{% if modal_dynamic_title %} x-text="title"{% endif %}>{{ modal_title }}</h2>
             {% if not modal_required %}<button type="button" @click="open = false" class="pl-modal__close" aria-label="Close">&times;</button>{% endif %}
         </div>{% endif %}
         <div class="pl-modal__body" id="{{ modal_id }}-body">

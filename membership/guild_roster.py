@@ -4,7 +4,8 @@ A follower is a :class:`~membership.models.GuildMembership` row. "Oriented on" r
 sources as :meth:`Member.completed_orientation_type_ids` (a completed booking and an admin's
 :class:`~membership.models.OrientationRecord`), over the orientation types the guild owns and the
 types its equipment owns, so the tab can never disagree with the equipment and guild gates.
-:meth:`GuildRoster.load` reads it all in a fixed number of queries, whatever the follower count.
+:meth:`GuildRoster.load` reads it all in a fixed number of queries, whatever the follower count,
+including the Lead, Staff, Teacher and Cubby pills beside each name (#1735).
 """
 
 from __future__ import annotations
@@ -14,12 +15,32 @@ from dataclasses import dataclass
 
 from django.db.models import Prefetch, Q, QuerySet
 
-from membership.models import Guild, GuildMembership, Member, OrientationBooking, OrientationRecord, OrientationType
+from membership.models import (
+    CubbyRental,
+    Guild,
+    GuildMembership,
+    Member,
+    OrientationBooking,
+    OrientationRecord,
+    OrientationType,
+)
 
 
 def guild_orientation_types(guild: Guild) -> QuerySet[OrientationType]:
     """The orientation types the Members tab reads and Mark Oriented offers: the guild's own and its equipment's."""
     return OrientationType.objects.filter(Q(guild=guild) | Q(equipment__guild=guild)).order_by("name", "pk")
+
+
+def preselected_follower(guild: Guild, raw: str | None) -> int | None:
+    """The member pk a Members tab link passed as ``?member=`` (#1735), when it names one of ``guild``'s followers.
+
+    Anything else (missing, not a number, someone who does not follow the guild) is ``None``,
+    so the page opens as it always does: a stray link is ignored, never an error.
+    """
+    if not raw or not raw.isdigit():
+        return None
+    pk = int(raw)
+    return pk if GuildMembership.objects.filter(guild=guild, member_id=pk).exists() else None
 
 
 @dataclass(frozen=True)
@@ -31,8 +52,12 @@ class GuildRosterRow:
     #: The follower's hand records (:class:`OrientationRecord`) on the guild's types, each with its
     #: type attached: one Remove Orientation per record in the row menu (#1735).
     records: list[OrientationRecord]
-    #: How many orientation types the guild has, so the row knows whether any is left to mark.
-    type_count: int
+    #: The pills beside the name (#1735): the guild's lead, on its staff, an approved teacher.
+    is_lead: bool
+    is_staff: bool
+    is_teacher: bool
+    #: The label of the guild cubby the follower holds ("B3"), or "" for none.
+    cubby_label: str
 
     @property
     def member(self) -> Member:
@@ -43,11 +68,6 @@ class GuildRosterRow:
     def is_oriented(self) -> bool:
         """True when the follower completed at least one of this guild's orientation types."""
         return bool(self.oriented_on)
-
-    @property
-    def can_be_marked(self) -> bool:
-        """True while the follower lacks at least one of the guild's types: they are on the Mark Oriented checklist."""
-        return len(self.oriented_on) < self.type_count
 
     @property
     def is_account_active(self) -> bool:
@@ -71,8 +91,9 @@ class GuildRoster:
     def load(cls, guild: Guild) -> GuildRoster:
         """Every follower of ``guild`` with the guild's orientation types each one completed.
 
-        Four queries: the guild's types, the follows (members, users and primary emails joined
-        or prefetched), completed bookings and records over those types. Directory privacy does
+        Seven queries: the guild's types, the follows (members, users and primary emails joined
+        or prefetched), completed bookings and records over those types, then the guild's staff,
+        approved teachers and live cubby rentals for the pills. Directory privacy does
         not narrow the list: it governs the public directory, and the guild's leadership already
         sees every follower's email on Email Members.
         """
@@ -106,13 +127,24 @@ class GuildRoster:
                 record.orientation_type = types[record.orientation_type_id]
                 completed[record.member_id].add(record.orientation_type_id)
                 records[record.member_id].append(record)
+        staff_ids = set(guild.staff_memberships.values_list("member_id", flat=True))
+        teacher_ids = set(guild.approved_teachers.values_list("pk", flat=True))
+        cubbies = dict(
+            CubbyRental.objects.live()
+            .filter(cubby__unit__guild=guild)
+            .exclude(status=CubbyRental.Status.PENDING_PAYMENT)
+            .values_list("member_id", "cubby__label")
+        )
         order = list(types)
         rows = [
             GuildRosterRow(
                 membership=membership,
                 oriented_on=[types[pk] for pk in order if pk in completed[membership.member_id]],
                 records=records[membership.member_id],
-                type_count=len(types),
+                is_lead=membership.member_id == guild.guild_lead_id,
+                is_staff=membership.member_id in staff_ids,
+                is_teacher=membership.member_id in teacher_ids,
+                cubby_label=cubbies.get(membership.member_id, ""),
             )
             for membership in memberships
         ]
@@ -127,11 +159,6 @@ class GuildRoster:
     def not_oriented_count(self) -> int:
         """How many followers hold none of the guild's orientations."""
         return len(self.rows) - self.oriented_count
-
-    @property
-    def checklist(self) -> list[GuildRosterRow]:
-        """Mark Oriented's checklist (#1735): followers still missing a type, Not Oriented first, newest follow first within each."""
-        return sorted((row for row in self.rows if row.can_be_marked), key=lambda row: row.is_oriented)
 
     @property
     def can_mark(self) -> bool:

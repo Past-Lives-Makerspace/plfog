@@ -1504,6 +1504,12 @@ def _guild_edit_context(
     settings_obj, _ = GuildOrientationSettings.objects.get_or_create(guild=guild)
     ctx = _get_hub_context(request)
     recipients = guild.announcement_recipients()
+    # The Members tab's Add to Staff and Approve to Teach (#1735) link here with ?member=<pk>: a
+    # follower of this guild starts picked in both add forms; any other pk is ignored.
+    from membership.guild_roster import preselected_follower
+
+    preselect = preselected_follower(guild, request.GET.get("member"))
+    member_initial = {"member": preselect} if preselect is not None else None
 
     # The Reservations tab's item list (#502): every item the guild owns, active first, with a
     # Manage link only where the viewer may manage that item (editing the guild is not managing
@@ -1536,6 +1542,7 @@ def _guild_edit_context(
         "class_reviewer_ids": guild.class_reviewer_ids(),
         "can_set_class_reviewers": can_set_class_reviewers(request, guild),
         "staff_add_form": GuildStaffAddForm(
+            initial=member_initial,
             member_queryset=_staff_candidates(guild),
             guild=guild,
             allow_co_lead=_viewing_as_admin(request),
@@ -1570,7 +1577,7 @@ def _guild_edit_context(
         "reservations_settings_form": GuildReservationsSettingsForm(instance=guild),
         # The Teachers tab (#1677): the Only approved teachers switch, its message, and the list.
         "teachers_settings_form": GuildTeachersSettingsForm(instance=guild),
-        "approved_teacher_add_form": GuildApprovedTeacherAddForm(guild=guild),
+        "approved_teacher_add_form": GuildApprovedTeacherAddForm(guild=guild, initial=member_initial),
         "approved_teachers": guild.approved_teachers.order_by("full_legal_name"),
         # The Cubbies tab (#977): the guild page switch; the shelves live on the Cubbies manager.
         # Only whoever runs the guild's cubbies sees it (#1015): the lead, staff and admins.

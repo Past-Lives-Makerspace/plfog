@@ -5271,7 +5271,8 @@ class _OrientationTypeChoiceField(forms.ModelChoiceField):
 class MarkOrientedForm(forms.Form):
     """Mark Oriented on the guild page's Members tab (#1735): followers oriented at no charge.
 
-    One orientation type for every ticked follower, each written through
+    The members arrive as hidden inputs from the tab's row checkboxes or a row menu; the modal
+    asks only Orientation, Date and Note. One orientation type for every chosen follower, each written through
     :meth:`OrientationRecord.record_many`, which skips anyone who already holds the type.
     Members are the guild's followers and types the guild's own and its equipment's
     (:func:`membership.guild_roster.guild_orientation_types`), so a crafted POST naming anyone
@@ -5282,8 +5283,8 @@ class MarkOrientedForm(forms.Form):
     members = forms.ModelMultipleChoiceField(
         queryset=Member.objects.none(),
         label="Members",
-        help_text="The followers to mark oriented.",
-        widget=forms.CheckboxSelectMultiple,
+        help_text="The followers ticked on the Members tab, or the one whose row menu opened the modal.",
+        widget=forms.MultipleHiddenInput,
         error_messages={
             "required": "Tick at least one member.",
             "invalid_choice": "Pick members who follow this guild.",

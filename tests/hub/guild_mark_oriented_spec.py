@@ -22,6 +22,8 @@ from django.utils import timezone
 
 from membership.models import Member, OrientationBooking, OrientationRecord, OrientationType
 from tests.membership.factories import (
+    CubbyFactory,
+    CubbyRentalFactory,
     EquipmentFactory,
     GuildFactory,
     GuildMembershipFactory,
@@ -32,6 +34,7 @@ from tests.membership.factories import (
     OrientationRecordFactory,
     OrientationSlotFactory,
     OrientationTypeFactory,
+    ShelfUnitFactory,
 )
 
 pytestmark = pytest.mark.django_db
@@ -89,8 +92,53 @@ def _toasts(response) -> list[str]:
     return [str(message) for message in get_messages(response.wsgi_request)]
 
 
+def describe_the_selection():
+    def it_gives_each_row_a_checkbox_and_the_head_a_select_all_for_the_rows_shown(client: Client):
+        lead = _login(client, "mo_pick_lead")
+        guild = GuildFactory(guild_lead=lead)
+        OrientationTypeFactory(guild=guild)
+        olive = MemberFactory(preferred_name="Olive", _pre_signup_email="olive@example.com")
+        GuildMembershipFactory(guild=guild, member=olive)
+        _follower(guild, "Nell")
+        pane = _pane(client, guild)
+        assert pane.count("data-members-pick ") == 2
+        assert f'value="{olive.pk}" x-model="picked" aria-label="Select Olive" data-members-pick' in pane
+        assert 'data-state="not" data-name="Olive" data-email="olive@example.com"' in pane
+        assert ':checked="allShown()" @change="toggleAll($event.target.checked)"' in pane
+        assert "this.show === 'all' || this.show === box.dataset.state" in pane
+
+    def it_shows_the_bar_with_the_count_mark_oriented_email_and_clear(client: Client):
+        lead = _login(client, "mo_bar_lead")
+        guild = GuildFactory(guild_lead=lead)
+        OrientationTypeFactory(guild=guild)
+        _follower(guild, "Olive")
+        bar = _pane(client, guild).split('data-testid="guild-members-selection"', 1)[1].split("</div>", 1)[0]
+        assert "x-text=\"picked.length + ' selected'\"" in _pane(client, guild)
+        assert '@click="mark()" data-testid="guild-members-mark-oriented">Mark Oriented</button>' in bar
+        assert ':href="mailto()" hx-boost="false" data-testid="guild-members-email">Email</a>' in bar
+        assert '@click="picked = []" data-testid="guild-members-clear">Clear</button>' in bar
+
+    def it_puts_the_chosen_emails_in_bcc_and_leaves_out_members_without_one(client: Client):
+        lead = _login(client, "mo_bcc_lead")
+        guild = GuildFactory(guild_lead=lead)
+        GuildMembershipFactory(guild=guild, member=MemberFactory(preferred_name="Nomail", _pre_signup_email=""))
+        pane = _pane(client, guild)
+        assert 'data-name="Nomail" data-email=""' in pane
+        assert "'mailto:?bcc=' + this.chosen().map((box) => box.dataset.email).filter(Boolean)" in pane
+
+    def it_leaves_mark_oriented_out_of_the_bar_without_a_type(client: Client):
+        lead = _login(client, "mo_none_lead")
+        guild = GuildFactory(guild_lead=lead)
+        _follower(guild, "Olive")
+        pane = _pane(client, guild)
+        assert 'data-testid="guild-members-selection"' in pane
+        assert 'data-testid="guild-members-mark-oriented"' not in pane
+        assert 'data-testid="guild-member-mark-oriented"' not in pane
+        assert "guild-mark-oriented-title" not in pane
+
+
 def describe_the_modal():
-    def it_opens_from_the_header_with_checklist_search_orientation_date_and_note(client: Client):
+    def it_asks_only_orientation_date_and_note_under_the_names(client: Client):
         lead = _login(client, "mo_modal_lead")
         guild = GuildFactory(guild_lead=lead, name="Gardeners")
         own = OrientationTypeFactory(guild=guild, name="Bed Basics")
@@ -98,33 +146,19 @@ def describe_the_modal():
         OrientationTypeFactory(guild=GuildFactory(), name="Elsewhere Type")
         _follower(guild, "Olive")
         pane = _pane(client, guild)
-        assert "$dispatch('open-modal', 'guild-mark-oriented')\">+ Mark Oriented</button>" in pane
-        assert 'id="guild-mark-oriented-title">Mark Oriented</h2>' in pane
-        assert 'placeholder="Search by name" aria-label="Search members"' in pane
-        assert f'<option value="{own.pk}">Gardeners — Bed Basics</option>' in pane
-        assert f'<option value="{tool.pk}">' in pane
-        assert "Elsewhere Type" not in pane
-        assert f'name="completed_on" value="{timezone.localdate().isoformat()}"' in pane
-        assert 'name="note"' in pane
-        assert "data-pl-busy>Mark Oriented</button>" in pane
+        form = pane.split('data-testid="mark-oriented-form"', 1)[1].split("</form>", 1)[0]
+        assert 'id="guild-mark-oriented-title" x-text="title">Mark Members Oriented</h2>' in pane
+        assert "'Mark ' + members.length + (members.length === 1 ? ' Member' : ' Members') + ' Oriented'" in pane
+        assert '<template x-for="person in members" :key="person.pk"><input type="hidden" name="members"' in form
+        assert "</span>. No charge, nothing is sent.</p>" in form
+        assert f'<option value="{own.pk}">Gardeners — Bed Basics</option>' in form
+        assert f'<option value="{tool.pk}">' in form
+        assert "Elsewhere Type" not in form
+        assert f'name="completed_on" value="{timezone.localdate().isoformat()}"' in form
+        assert 'name="note"' in form
+        assert 'type="checkbox"' not in form and 'type="search"' not in form
+        assert "data-pl-busy>Mark Oriented</button>" in form
         assert f'action="{reverse("hub_guild_mark_oriented", args=[guild.pk])}"' in pane
-
-    def it_lists_not_oriented_followers_first_and_leaves_out_the_fully_oriented(client: Client):
-        lead = _login(client, "mo_order_lead")
-        guild = GuildFactory(guild_lead=lead)
-        bed = OrientationTypeFactory(guild=guild, name="Bed Basics")
-        compost = OrientationTypeFactory(guild=guild, name="Compost Care")
-        done = _follower(guild, "Doneperson")
-        OrientationRecordFactory(member=done, orientation_type=bed)
-        OrientationRecordFactory(member=done, orientation_type=compost)
-        partial = _follower(guild, "Partialperson")
-        OrientationRecordFactory(member=partial, orientation_type=bed)
-        _follower(guild, "Newperson")
-        form = _pane(client, guild).split('data-testid="mark-oriented-form"', 1)[1]
-        assert form.count('data-testid="mark-oriented-row"') == 2
-        assert form.index("Newperson") < form.index("Partialperson")
-        assert "Doneperson" not in form
-        assert '<span class="pl-mark-oriented__held">Oriented on Bed Basics</span>' in form
 
     def it_labels_a_retired_type(client: Client):
         lead = _login(client, "mo_retired_lead")
@@ -133,43 +167,84 @@ def describe_the_modal():
         _follower(guild, "Olive")
         assert "Retirees — Old Way (retired)</option>" in _pane(client, guild)
 
-    def it_says_everyone_is_oriented_when_nobody_is_left_to_mark(client: Client):
-        lead = _login(client, "mo_everyone_lead")
-        guild = GuildFactory(guild_lead=lead)
-        bed = OrientationTypeFactory(guild=guild, name="Bed Basics")
-        OrientationRecordFactory(member=_follower(guild, "Olive"), orientation_type=bed)
-        pane = _pane(client, guild)
-        assert "Everyone here is oriented." in pane
-        assert 'data-testid="mark-oriented-row"' not in pane
-        assert 'data-testid="guild-member-mark-oriented"' not in pane
-
-    def it_offers_nothing_without_a_type_or_a_follower(client: Client):
-        lead = _login(client, "mo_none_lead")
-        guild = GuildFactory(guild_lead=lead)
-        _follower(guild, "Olive")
-        pane = _pane(client, guild)
-        assert 'data-testid="guild-members-mark-oriented"' not in pane
-        assert "guild-mark-oriented" not in pane
-        other = GuildFactory(guild_lead=lead)
-        OrientationTypeFactory(guild=other)
-        assert 'data-testid="guild-members-mark-oriented"' not in _pane(client, other)
-
-    def it_opens_from_a_rows_menu_with_that_member_ticked(client: Client):
+    def it_opens_from_a_rows_menu_for_that_one_member(client: Client):
         lead = _login(client, "mo_row_lead")
         guild = GuildFactory(guild_lead=lead)
         OrientationTypeFactory(guild=guild)
         olive = _follower(guild, "Olive")
-        pane = _pane(client, guild)
         assert (
-            f"$dispatch('pl-mark-oriented', {{member: '{olive.pk}'}}); $dispatch('open-modal', 'guild-mark-oriented')\""
-            ">Mark Oriented</button>"
-        ) in pane
-        assert "ticked = $event.detail.member ? [$event.detail.member] : []" in pane
-        assert f'name="members" value="{olive.pk}" x-model="ticked"' in pane
+            f"$dispatch('pl-mark-oriented', {{members: [{{pk: '{olive.pk}', name: 'Olive'}}]}}); "
+            "$dispatch('open-modal', 'guild-mark-oriented')\">Mark Oriented</button>"
+        ) in _pane(client, guild)
+
+
+def describe_role_pills():
+    def it_shows_lead_staff_teacher_and_cubby_beside_the_name(client: Client):
+        lead = _login(client, "mo_pill_lead")
+        guild = GuildFactory(guild_lead=lead)
+        GuildMembershipFactory(guild=guild, member=lead)
+        staffer, teacher, renter = _follower(guild, "Staffer"), _follower(guild, "Teacher"), _follower(guild, "Renter")
+        _follower(guild, "Plain")
+        GuildStaffMembershipFactory(guild=guild, member=staffer)
+        guild.approved_teachers.add(teacher)
+        CubbyRentalFactory(member=renter, cubby=CubbyFactory(unit=ShelfUnitFactory(guild=guild), label="B3"))
+        pane = _pane(client, guild)
+        assert '<span class="hub-pill hub-pill--ok" data-role="lead">Lead</span>' in pane
+        assert '<span class="hub-pill hub-pill--neutral" data-role="staff">Staff</span>' in pane
+        assert '<span class="hub-pill hub-pill--neutral" data-role="teacher">Teacher</span>' in pane
+        assert '<span class="hub-pill hub-pill--neutral" data-role="cubby">Cubby B3</span>' in pane
+        assert pane.count('data-fact="roles"') == 4
+
+
+def describe_the_row_menu():
+    def it_reads_in_the_approved_order_with_links_that_preselect_the_member(client: Client):
+        lead = _login(client, "mo_menu_lead")
+        guild = GuildFactory(guild_lead=lead)
+        OrientationTypeFactory(guild=guild)
+        olive = MemberFactory(preferred_name="Olive", _pre_signup_email="olive@example.com")
+        GuildMembershipFactory(guild=guild, member=olive)
+        pane = _pane(client, guild)
+        menu = pane.split('aria-label="Actions for Olive"', 1)[1].split("</tr>", 1)[0]
+        order = [
+            'data-testid="guild-member-email"',
+            'data-testid="guild-member-mark-oriented"',
+            'data-testid="guild-member-book"',
+            'class="pl-row-menu__sep"',
+            'data-testid="guild-member-cubby"',
+            'data-testid="guild-member-staff"',
+            'data-testid="guild-member-teach"',
+        ]
+        assert [menu.index(marker) for marker in order] == sorted(menu.index(marker) for marker in order)
+        assert f"{reverse('hub_orientations')}?view=bookings&amp;guild={guild.pk}&amp;member={olive.pk}" in menu
+        assert f"{reverse('hub_guild_cubbies_rentals', args=[guild.pk])}?member={olive.pk}" in menu
+        assert f"{reverse('hub_guild_edit', args=[guild.pk])}?tab=staff&amp;member={olive.pk}" in menu
+        assert f"{reverse('hub_guild_edit', args=[guild.pk])}?tab=teachers&amp;member={olive.pk}" in menu
+        assert ">Approve to Teach</a>" in menu
+        assert "Edit Member" not in menu and 'data-testid="guild-member-manage"' not in menu
+
+    def it_offers_remove_from_teachers_behind_a_confirm_once_approved(client: Client):
+        lead = _login(client, "mo_unteach_lead")
+        guild = GuildFactory(guild_lead=lead)
+        teacher = _follower(guild, "Teacher")
+        guild.approved_teachers.add(teacher)
+        pane = _pane(client, guild)
+        assert f"$dispatch('open-confirm', 'gm-unteach-{teacher.pk}')\">Remove from Teachers</button>" in pane
+        assert f'action="{reverse("hub_guild_approved_teacher_remove", args=[guild.pk, teacher.pk])}"' in pane
+        assert 'data-testid="guild-member-teach"' not in pane
+
+    def it_ends_with_edit_member_for_an_admin_only(client: Client):
+        guild = GuildFactory()
+        olive = _follower(guild, "Olive")
+        _login(client, "mo_menu_admin", fog_role=Member.FogRole.ADMIN)
+        menu = _pane(client, guild).split('aria-label="Actions for Olive"', 1)[1].split("</tr>", 1)[0]
+        edit = f'href="{reverse("hub_admin_member_edit", args=[olive.pk])}"'
+        assert edit in menu
+        assert menu.index('data-testid="guild-member-staff"') < menu.index(edit)
+        assert ">Edit Member</a>" in menu
 
 
 def describe_marking():
-    def it_records_each_ticked_follower_silently_and_free(client: Client):
+    def it_records_each_chosen_follower_silently_and_free(client: Client):
         lead = _login(client, "mo_save_lead")
         guild = GuildFactory(guild_lead=lead)
         bed = OrientationTypeFactory(guild=guild, name="Bed Basics")
