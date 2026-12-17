@@ -19,7 +19,6 @@ def describe_facility_tour_settings_form():
             "closed_message": "Back soon.",
             "booking_horizon_days": "30",
             "min_notice_hours": "24",
-            "cancel_cutoff_hours": "24",
             "default_tour_minutes": "60",
             "default_seats": "6",
         }
@@ -30,14 +29,13 @@ def describe_facility_tour_settings_form():
         return FacilityTourSettingsForm(_post(**overrides), instance=FacilityTourSettings.load())
 
     def it_saves_every_rule():
-        form = _form(booking_horizon_days="7", min_notice_hours="0", cancel_cutoff_hours="336", default_seats="50")
+        form = _form(booking_horizon_days="7", min_notice_hours="0", default_seats="50")
         assert form.is_valid(), form.errors
         form.save()
         saved = FacilityTourSettings.load()
-        assert (saved.booking_horizon_days, saved.min_notice_hours, saved.cancel_cutoff_hours, saved.default_seats) == (
+        assert (saved.booking_horizon_days, saved.min_notice_hours, saved.default_seats) == (
             7,
             0,
-            336,
             50,
         )
 
@@ -47,7 +45,6 @@ def describe_facility_tour_settings_form():
             ("booking_horizon_days", "0", "Use 1 to 365 days."),
             ("booking_horizon_days", "366", "Use 1 to 365 days."),
             ("min_notice_hours", "337", "Use 0 to 336 hours."),
-            ("cancel_cutoff_hours", "337", "Use 0 to 336 hours."),
             ("default_seats", "0", "Use 1 to 50 seats."),
             ("default_seats", "51", "Use 1 to 50 seats."),
         ],
@@ -86,7 +83,6 @@ def describe_facility_tour_settings_form():
         assert ("75", "75 minutes") in form.fields["default_tour_minutes"].choices
 
 
-def describe_the_reschedule_cutoff_label():
-    def it_names_rescheduling_only():
-        form = FacilityTourSettingsForm(instance=FacilityTourSettings.load())
-        assert form.fields["cancel_cutoff_hours"].label == "Reschedule cutoff (hours)"
+def describe_the_cutoff_leaving_the_settings_page():
+    def it_is_not_on_the_form():
+        assert "cancel_cutoff_hours" not in FacilityTourSettingsForm().fields

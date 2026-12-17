@@ -64,7 +64,6 @@ class FacilityTourSettingsForm(forms.ModelForm):
             "closed_message",
             "booking_horizon_days",
             "min_notice_hours",
-            "cancel_cutoff_hours",
             "default_tour_minutes",
             "default_seats",
             "follow_up_after_hours",
@@ -75,7 +74,6 @@ class FacilityTourSettingsForm(forms.ModelForm):
             "closed_message": "Closed message",
             "booking_horizon_days": "Booking horizon (days)",
             "min_notice_hours": "Default minimum notice (hours)",
-            "cancel_cutoff_hours": "Reschedule cutoff (hours)",
             "default_seats": "Default seats per tour",
             "follow_up_after_hours": "Send automatically after the tour ends (hours)",
             "follow_up_also_to": "Also send to",
@@ -84,7 +82,6 @@ class FacilityTourSettingsForm(forms.ModelForm):
             "closed_message": forms.TextInput(attrs={"class": _TEXT}),
             "booking_horizon_days": forms.NumberInput(attrs={"min": "1", "max": "365", "class": _NARROW}),
             "min_notice_hours": forms.NumberInput(attrs={"min": "0", "max": "336", "class": _NARROW}),
-            "cancel_cutoff_hours": forms.NumberInput(attrs={"min": "0", "max": "336", "class": _NARROW}),
             "default_seats": forms.NumberInput(attrs={"min": "1", "max": str(MAX_SEATS), "class": _NARROW}),
             "follow_up_after_hours": forms.NumberInput(attrs={"min": "0", "max": "336", "class": _NARROW}),
             "follow_up_also_to": forms.EmailInput(attrs={"class": _TEXT}),
@@ -101,9 +98,6 @@ class FacilityTourSettingsForm(forms.ModelForm):
             "How far ahead visitors must book a guide who has not set their own notice on My Hours. A guide may "
             "pick less or more."
         )
-        self.fields[
-            "cancel_cutoff_hours"
-        ].help_text = "How close to a tour visitors can still reschedule it from their email. They can cancel any time before it starts."
         self.fields["default_tour_minutes"].help_text = "What a new row of tour hours starts with."
         self.fields["default_seats"].help_text = "What a new row of tour hours starts with. Use 1 to 50."
         self.fields[

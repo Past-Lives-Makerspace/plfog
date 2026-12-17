@@ -228,15 +228,12 @@ def describe_tour_booking():
         assert second.user is None
         assert not User.objects.filter(email="pat.noaccount@example.com").exists()
 
-        # Too close to reschedule online; Cancel still works (#1739).
-        soon = TourBookingFactory(guide=guide, starts_at=timezone.now() + timedelta(hours=3), visitor_name="Pat Late")
+        # Two hours out, both buttons still show: no cutoff (#1739).
+        soon = TourBookingFactory(guide=guide, starts_at=timezone.now() + timedelta(hours=2), visitor_name="Pat Late")
         page.goto(f"{live_server.url}/tour/b/{soon.self_serve_token}/")
-        page.locator("[data-tour-too-close]").wait_for()
-        assert page.locator("[data-tour-reschedule]").count() == 0
-        _capture(page, "manage-too-close")
-        page.goto(f"{live_server.url}/tour/b/{soon.self_serve_token}/reschedule/")
-        page.locator('[data-tour-reason="too_close"]').wait_for()
-        _capture(page, "too-close")
+        page.locator("[data-tour-reschedule]").wait_for()
+        page.locator("[data-tour-cancel]").wait_for()
+        _capture(page, "manage-two-hours")
 
         # Bookings closed.
         tour_settings = FacilityTourSettings.load()

@@ -177,7 +177,7 @@ def describe_what_booking_sends():
         assert f"UID:tour-{booking.pk}@pastlives" in invite
         assert "SEQUENCE:0" in invite
         assert f"/tour/b/{booking.self_serve_token}/reschedule/" in visitor_mail[0].body
-        line = "You can reschedule online until 24 hours before your tour, and cancel any time before it starts."
+        line = "You can reschedule or cancel online any time before your tour starts."
         assert line in visitor_mail[0].body
         assert line in str(visitor_mail[0].alternatives[0][0])
         guide_mail = [message for message in mail.outbox if message.to == [guide.user.email]]
@@ -250,10 +250,17 @@ def describe_reschedule_tour():
         with pytest.raises(TourUnavailableError, match=GONE_MESSAGE):
             reschedule_tour(booked, guide=guide, starts_at=local(TUESDAY, 19), now=NOW)
 
-    def it_refuses_inside_the_reschedule_cutoff(guide: Member, booked: TourBooking):
+    def it_moves_a_tour_two_hours_ahead(guide: Member, booked: TourBooking):
+        # No cutoff (#1739); the new time still keeps its own 24 hour notice, so it is the next day.
+        TourHoursFactory(guide=guide, weekday=TUESDAY.weekday() + 1)
+        reschedule_tour(booked, guide=guide, starts_at=FOUR + timedelta(days=1), now=FOUR - timedelta(hours=2))
+        booked.refresh_from_db()
+        assert (booked.starts_at, booked.sequence) == (FOUR + timedelta(days=1), 1)
+
+    def it_refuses_a_tour_that_has_started(guide: Member, booked: TourBooking):
         with pytest.raises(TourLockedError) as refused:
-            reschedule_tour(booked, guide=guide, starts_at=FIVE, now=FOUR - timedelta(hours=3))
-        assert refused.value.reason == "too_close"
+            reschedule_tour(booked, guide=guide, starts_at=FIVE, now=FOUR + timedelta(minutes=1))
+        assert refused.value.reason == "past"
 
     def it_tells_the_visitor_and_the_guide(guide: Member, booked: TourBooking, django_capture_on_commit_callbacks: Any):
         signed_in(guide)

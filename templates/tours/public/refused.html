@@ -1,7 +1,6 @@
 {% extends "tours/public/base.html" %}
 {% comment %}
-Why a tour link cannot act (#948): reason is "too_close" (a reschedule inside the reschedule cutoff; a cancel has none, #1739),
-"cancelled", "past", "request" (a No preference request no guide has confirmed yet, #1255), or "invalid" (a tampered or unknown token, served with a 404).
+Why a tour link cannot act (#948): reason is "cancelled", "past", "request" (a No preference request no guide has confirmed yet, #1255), or "invalid" (a tampered or unknown token, served with a 404).
 Context: reason, booking and when (not for "invalid"), address, support_email.
 {% endcomment %}
 {% block title %}Your Tour | Past Lives Makerspace{% endblock %}
@@ -13,14 +12,12 @@ Context: reason, booking and when (not for "invalid"), address, support_email.
       <div class="detail-head">
         <div>
           <div class="dc-cat">Your Tour</div>
-          <h1 class="dc-title">{% if reason == "invalid" %}We Could Not Find That Tour{% elif reason == "too_close" %}Too Close to Reschedule Online{% elif reason == "cancelled" %}This Tour Was Cancelled{% elif reason == "request" %}Waiting for Your Guide{% else %}This Tour Has Passed{% endif %}</h1>
+          <h1 class="dc-title">{% if reason == "invalid" %}We Could Not Find That Tour{% elif reason == "cancelled" %}This Tour Was Cancelled{% elif reason == "request" %}Waiting for Your Guide{% else %}This Tour Has Passed{% endif %}</h1>
         </div>
       </div>
       <div class="detail-body">
         {% if reason == "invalid" %}
         <p class="pl-tourpub__lead">This link does not match a tour booking. It may be mistyped or incomplete. Check the link in your email, or email us at <a href="mailto:{{ support_email }}">{{ support_email }}</a>.</p>
-        {% elif reason == "too_close" %}
-        <p class="pl-tourpub__lead" data-tour-too-close>It's too close to reschedule online. You can still <a href="{% url 'tours_public:cancel' booking.self_serve_token %}" data-tour-cancel>cancel</a>.</p>
         {% elif reason == "request" %}
         <p class="pl-tourpub__lead" data-tour-request-wait>Your guide has not confirmed this tour yet, so it cannot be moved. Once they confirm, the email we send you has a Reschedule link. You can also cancel this request and book another time.</p>
         {% elif reason == "cancelled" %}

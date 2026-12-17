@@ -2,9 +2,8 @@ bump = "minor"
 date = "2026-12-17"
 audience = ["members", "admins"]
 guidance = "none"
-title = "Tour visitors can cancel from their email until the tour starts"
+title = "Tour visitors can reschedule or cancel from their email until the tour starts"
 changes = [
-  "A visitor who can't make their tour can now cancel it from the link in their email right up to the start, instead of being told to email us inside 24 hours. Their guide hears about it as about any cancel.",
-  "Rescheduling online still closes 24 hours before the tour. Inside that window the visitor's page says so and still offers Cancel.",
-  "On Tours, Settings, the cutoff is now called Reschedule cutoff (hours).",
+  "A visitor can now reschedule or cancel their tour from the link in their email right up to the start, instead of being told to email us inside 24 hours. Their guide hears about it as about any change.",
+  "Tours, Settings no longer has a cancel and reschedule cutoff.",
 ]

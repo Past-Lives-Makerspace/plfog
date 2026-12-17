@@ -204,8 +204,8 @@ def describe_tour_booking():
         assert TourBooking.objects.seats_taken(guide, start + timedelta(hours=1)) == 0
 
 
-def describe_visitor_self_serve_rules():
-    """#1739: Cancel has no cutoff; only Reschedule keeps the Tour Settings cutoff."""
+def describe_visitor_self_serve_rule():
+    """#1739: no cutoff; a visitor reschedules or cancels until the tour starts."""
 
     def _booking(hours_ahead: float, status: str = TourBooking.Status.BOOKED) -> tuple[TourBooking, datetime]:
         now = timezone.now()
@@ -214,27 +214,18 @@ def describe_visitor_self_serve_rules():
         )
         return booking, now
 
-    def it_lets_a_visitor_cancel_two_hours_ahead_but_not_reschedule():
+    def it_lets_a_visitor_change_a_tour_two_hours_ahead():
         booking, now = _booking(2)
-        assert booking.cancel_refusal(now) == ""
-        assert booking.reschedule_refusal(now=now, cutoff_hours=24) == "too_close"
+        assert booking.self_serve_refusal(now) == ""
 
-    def it_lets_a_visitor_do_both_outside_the_cutoff():
-        booking, now = _booking(30)
-        assert booking.cancel_refusal(now) == ""
-        assert booking.reschedule_refusal(now=now, cutoff_hours=24) == ""
-
-    def it_refuses_both_for_a_started_tour():
+    def it_refuses_a_started_tour():
         booking, now = _booking(-0.1)
-        assert booking.cancel_refusal(now) == "past"
-        assert booking.reschedule_refusal(now=now, cutoff_hours=24) == "past"
+        assert booking.self_serve_refusal(now) == "past"
 
-    def it_refuses_both_for_an_attended_tour():
+    def it_refuses_an_attended_tour():
         booking, now = _booking(5, TourBooking.Status.ATTENDED)
-        assert booking.cancel_refusal(now) == "past"
-        assert booking.reschedule_refusal(now=now, cutoff_hours=24) == "past"
+        assert booking.self_serve_refusal(now) == "past"
 
-    def it_refuses_both_for_a_cancelled_tour():
+    def it_refuses_a_cancelled_tour():
         booking, now = _booking(2, TourBooking.Status.CANCELLED)
-        assert booking.cancel_refusal(now) == "cancelled"
-        assert booking.reschedule_refusal(now=now, cutoff_hours=24) == "cancelled"
+        assert booking.self_serve_refusal(now) == "cancelled"

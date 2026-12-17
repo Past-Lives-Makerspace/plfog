@@ -16,7 +16,7 @@ Facility tours, booked on tours.pastlives.space, at the lobby kiosk, or added by
 
 | Model | One line |
 |-------|----------|
-| `FacilityTourSettings` | Singleton `load()`: accepting bookings, horizon, default notice (for guides with none; never a floor), cancel cutoff, defaults, kiosk key (`rotate_kiosk_key`), follow up hours (null is off), `follow_up_auto_since`. |
+| `FacilityTourSettings` | Singleton `load()`: accepting bookings, horizon, default notice (for guides with none; never a floor), defaults, kiosk key (`rotate_kiosk_key`), follow up hours (null is off), `follow_up_auto_since`. |
 | `TourHours` | One guide's window, weekly or one `date` (`weekday` must match, `ck_tourhours_date_weekday`), `tour_minutes`, `seats`; `carve_spans`, `overlaps`, `posted_order`. Follows its `hours.Hours` set. |
 | `TourDayOff` | A run of days off; offers nothing those days, booked tours stay. Mirrors into `hours.DayOff`. |
 | `TourGuideSettings` | Per guide: `min_notice_minutes` (blank is the house default), `confirm_mode` (`automatic` default, or `first`). No row means automatic. `min_notice_hours` is unread. |
@@ -57,7 +57,7 @@ Facility tours, booked on tours.pastlives.space, at the lobby kiosk, or added by
 ## Public site and kiosk
 
 - **Host.** `TOURS_HOSTS` is the `tours` surface in `core.middleware.SurfaceMiddleware`; only `TOURS_ALLOWED_VIEW_NAMES` and allauth sign in resolve there, and the views 404 elsewhere (`tours_surface_only`). The rate limits key on `CF-Connecting-IP` (`core.abuse_limits.client_rate_key`), so the `tours` CNAME must stay proxied through Cloudflare.
-- **Links** carry `self_serve_token` (random, stored, lives as long as the booking; unknown token is a friendly 404). Cancel refuses through `cancel_refusal` (cancelled or started, no cutoff, #1739) and Reschedule through `reschedule_refusal` (that plus the Tour Settings cutoff); Cancel's GET only confirms. While not accepting bookings, Reschedule moves nothing and Cancel still works. Analytics redacts it.
+- **Links** carry `self_serve_token` (random, stored, lives as long as the booking; unknown token is a friendly 404). Reschedule and Cancel refuse through `self_serve_refusal` (cancelled or started only; no cutoff, #1739); Cancel's GET only confirms. While not accepting bookings, Reschedule moves nothing and Cancel still works. Analytics redacts it.
 - **Abuse.** Booking POST spends `record_keyed_attempt("tour_booking", ...)` first, then a `website` honeypot. The kiosk has its own scopes (`tour_kiosk_booking`, `tour_kiosk_check_in`, `WALK_IN_SCOPE`), never the website's.
 - **Kiosk** (`tours/kiosk_views.py`, `tours/kiosk.py`, `templates/tours/kiosk/`): an admin creates or rotates the key on Settings (`tours:kiosk_key`); the link sets cookie `pl_tour_kiosk` holding the key's SHA-256, never the key. Without a valid cookie every kiosk path redirects to the public booking page. Rotating the key means updating `/etc/kiosk.conf` on cairn and restarting the `kiosk` service. Check in (`kiosk.name_matches`) never marks attended; a tapped name asks "Is this you?" first. Nothing lingers: `never_cache`, `autocomplete="off"`, results popped from the session, idle reset in `static/js/tours-kiosk.js`. cairn has a keyboard and no pointer: keep every screen keyboard drivable (`[data-kiosk-arrows]`, Escape goes home). Guides appear by first name only.
 

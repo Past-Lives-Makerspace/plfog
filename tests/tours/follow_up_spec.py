@@ -307,7 +307,6 @@ def describe_tour_settings():
                 "accepting_bookings": "on",
                 "booking_horizon_days": "30",
                 "min_notice_hours": "24",
-                "cancel_cutoff_hours": "24",
                 "default_tour_minutes": "60",
                 "default_seats": "6",
                 "follow_up_after_hours": "0",

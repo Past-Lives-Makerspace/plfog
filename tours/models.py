@@ -1726,31 +1726,21 @@ class TourBooking(models.Model):
         """
         return self.status != self.Status.CANCELLED and not self.is_shared_request
 
-    def cancel_refusal(self, now: datetime) -> str:
-        """Why the visitor may not cancel this tour from the email links, or "" when they may.
+    def self_serve_refusal(self, now: datetime) -> str:
+        """Why the visitor may not reschedule or cancel this tour from the email links, or "" when they may.
 
         ``"cancelled"`` for a cancelled tour and ``"past"`` for one that has started or been marked
-        attended or no show. No cutoff (#1739): a tour is free, so a cancel up to its start only
+        attended or no show. No cutoff (#1739): a tour is free, so a change up to its start only
         frees the guide. Checked on the GET that shows a page and again on the POST that acts, so a
-        forged POST is refused the same way. A request (#1166) may be cancelled like a booking.
+        forged POST is refused the same way. A request (#1166) may be cancelled like a booking; only
+        Reschedule waits for a No preference request's guide to confirm it
+        (:func:`tours.booking.reschedule_tour`).
         """
         if self.status == self.Status.CANCELLED:
             return "cancelled"
         if self.status not in self.UPCOMING or self.starts_at <= now:
             return "past"
         return ""
-
-    def reschedule_refusal(self, *, now: datetime, cutoff_hours: int) -> str:
-        """Why the visitor may not reschedule this tour from the email links, or "" when they may.
-
-        :meth:`cancel_refusal`'s reasons, then ``"too_close"`` inside the reschedule cutoff (Tour
-        Settings ``cancel_cutoff_hours``, #1739). Only Reschedule waits for a No preference request's
-        guide to confirm it (:func:`tours.booking.reschedule_tour`).
-        """
-        reason = self.cancel_refusal(now)
-        if not reason and self.starts_at - now < timedelta(hours=cutoff_hours):
-            return "too_close"
-        return reason
 
 
 # --- Google Calendar per guide (#951) -----------------------------------------------------------

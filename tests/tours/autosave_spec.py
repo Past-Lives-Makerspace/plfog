@@ -32,7 +32,6 @@ def _settings_post(**values: Any) -> dict[str, Any]:
         "closed_message": "",
         "booking_horizon_days": "30",
         "min_notice_hours": "24",
-        "cancel_cutoff_hours": "24",
         "default_tour_minutes": "60",
         "default_seats": "6",
     }
