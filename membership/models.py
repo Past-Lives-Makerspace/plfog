@@ -15400,6 +15400,31 @@ class OrientationError(Exception):
 BUSY_MESSAGE = "That time is no longer free. Please pick another time."
 
 
+@dataclass(frozen=True)
+class ChangeTarget:
+    """A time a member may change their orientation to: a posted slot, or a start inside an open window.
+
+    Exactly one of ``slot`` and ``block`` is set; ``starts_at`` is the slot's start or the
+    picked start inside the window.
+    """
+
+    starts_at: datetime_type
+    slot: OrientationSlot | None = None
+    block: OrientationAvailabilityBlock | None = None
+
+
+def moment_key(moment: datetime_type | None) -> str:
+    """Microseconds since the epoch of ``moment``, exact integer arithmetic, or "" for none.
+
+    An open proposal's or change's identity in its links: one minted for one moment never
+    matches a later one.
+    """
+    if moment is None:
+        return ""
+    epoch = datetime_type(1970, 1, 1, tzinfo=UTC)
+    return str((moment - epoch) // timedelta(microseconds=1))
+
+
 class HoldCaptureFailed(OrientationError):
     """Stripe answered that a booking's card hold cannot be charged (#1128): it expired or the card declined.
 
@@ -17424,6 +17449,36 @@ class OrientationSlot(models.Model):
             self.orientation_type_id, self.starts_at, self.ends_at
         ).exists()
 
+    def ensure_seat_open(self, *, by_staff: bool = False) -> None:
+        """Raise :class:`OrientationError` unless this slot has a seat a member could take now.
+
+        The slot's half of :meth:`ensure_bookable_for`, shared with a member changing their own
+        booking's time (#1738): bookable with a free seat (read live, never from a picker's
+        annotation), its orientor not otherwise busy (#1300), and clear of the type's Booking
+        notice (#766) unless a staffer is seating someone by hand (``by_staff``).
+        """
+        from hours.busy import is_busy
+
+        # The seat cap must read live on the write path: a picker-annotated instance
+        # carries a ``seat_holding_count`` snapshot that would let a second book() on
+        # the same object overbook the last seat. Drop the snapshot before the check.
+        self.__dict__.pop("seat_holding_count", None)
+        if not self.is_bookable:
+            if not self.is_cancelled and not self.has_started and self.is_full and self.pending_hold_count > 0:
+                raise OrientationError(
+                    "That slot's remaining seat is held by a member finishing checkout. "
+                    "It frees up within an hour if they don't complete payment."
+                )
+            raise OrientationError("This orientation slot is not available to book.")
+        if self.orienter_id is not None and is_busy(
+            self.orienter_id, self.starts_at, self.ends_at, except_slot=self.pk, own_seats=self.seats_taken
+        ):
+            raise OrientationError(BUSY_MESSAGE)
+        # The Booking notice (#766): a member books at least N hours ahead. A staffer seating
+        # someone by hand is the lead's own call on their own time, so it stands aside.
+        if not by_staff:
+            self.orientation_type.ensure_outside_booking_notice(self.starts_at)
+
     def ensure_bookable_for(self, member: Member, *, by_staff: bool = False) -> None:
         """Raise :class:`OrientationError` unless ``member`` may take a seat on this slot.
 
@@ -17451,27 +17506,7 @@ class OrientationSlot(models.Model):
             OrientationError: If the slot can't be booked, or the member is already
                 oriented for, mid-checkout on, or actively booked on this orientation type.
         """
-        from hours.busy import is_busy
-
-        # The seat cap must read live on the write path: a picker-annotated instance
-        # carries a ``seat_holding_count`` snapshot that would let a second book() on
-        # the same object overbook the last seat. Drop the snapshot before the check.
-        self.__dict__.pop("seat_holding_count", None)
-        if not self.is_bookable:
-            if not self.is_cancelled and not self.has_started and self.is_full and self.pending_hold_count > 0:
-                raise OrientationError(
-                    "That slot's remaining seat is held by a member finishing checkout. "
-                    "It frees up within an hour if they don't complete payment."
-                )
-            raise OrientationError("This orientation slot is not available to book.")
-        if self.orienter_id is not None and is_busy(
-            self.orienter_id, self.starts_at, self.ends_at, except_slot=self.pk, own_seats=self.seats_taken
-        ):
-            raise OrientationError(BUSY_MESSAGE)
-        # The Booking notice (#766): a member books at least N hours ahead. A staffer seating
-        # someone by hand is the lead's own call on their own time, so it stands aside.
-        if not by_staff:
-            self.orientation_type.ensure_outside_booking_notice(self.starts_at)
+        self.ensure_seat_open(by_staff=by_staff)
         if member.is_oriented_for_type(self.orientation_type):
             raise OrientationError("You've already completed this orientation.")
         # The block until paid (#456): an unpaid late cancellation fee closes every member
@@ -17753,6 +17788,36 @@ class OrientationBooking(models.Model):
         related_name="orientation_times_proposed",
         help_text="The leader who proposed the open new time.",
     )
+    # --- A member's own change of time (#1738) ---------------------------------------------
+    change_starts_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text=(
+            "The time the member asked to move this confirmed booking to, waiting on an Orientor (#1738). "
+            "The booking keeps its own time until then. Empty when no change is open."
+        ),
+    )
+    change_slot = models.ForeignKey(
+        OrientationSlot,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+        help_text="The posted time the open change asks for. It holds no seat until an Orientor confirms.",
+    )
+    change_block = models.ForeignKey(
+        OrientationAvailabilityBlock,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+        help_text="The open window the open change asks for a start inside. Nothing is carved until an Orientor confirms.",
+    )
+    change_requested_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When the open change was asked. Its Confirm and Decline links carry it, so a replaced change's links go stale.",
+    )
     # --- A bill sent from Record Orientation (#1111) --------------------------------------
     bill_amount_cents = models.PositiveIntegerField(
         default=0,
@@ -17807,6 +17872,13 @@ class OrientationBooking(models.Model):
 
     #: The columns an open proposal lives in; cleared together on accept, keep, decline and cancel.
     PROPOSAL_FIELDS: ClassVar[tuple[str, ...]] = ("proposed_starts_at", "proposed_at", "proposed_by")
+    #: The columns a member's open change lives in (#1738); cleared together on every answer.
+    CHANGE_FIELDS: ClassVar[tuple[str, ...]] = (
+        "change_starts_at",
+        "change_slot",
+        "change_block",
+        "change_requested_at",
+    )
 
     objects = OrientationBookingQuerySet.as_manager()
 
@@ -17882,20 +17954,22 @@ class OrientationBooking(models.Model):
         self.save(update_fields=["status", "confirmed_at", "oriented_by"])
 
     def decline(self) -> None:
-        """Turn down the request. Clears any open proposal. A note for the member is a message on its thread."""
+        """Turn down the request. Clears any open proposal or change. A note for the member is a message on its thread."""
         self._refuse_checkout_hold()
         self.status = self.Status.DECLINED
         self.declined_at = timezone.now()
         self._drop_proposal()
-        self.save(update_fields=["status", "declined_at", *self.PROPOSAL_FIELDS])
+        self._drop_change()
+        self.save(update_fields=["status", "declined_at", *self.PROPOSAL_FIELDS, *self.CHANGE_FIELDS])
 
     def cancel(self) -> None:
-        """Cancel the booking, freeing its seat. Clears any open proposal."""
+        """Cancel the booking, freeing its seat. Clears any open proposal or change."""
         self._refuse_checkout_hold()
         self.status = self.Status.CANCELLED
         self.cancelled_at = timezone.now()
         self._drop_proposal()
-        self.save(update_fields=["status", "cancelled_at", *self.PROPOSAL_FIELDS])
+        self._drop_change()
+        self.save(update_fields=["status", "cancelled_at", *self.PROPOSAL_FIELDS, *self.CHANGE_FIELDS])
 
     # --- Moving to another time (#853) ---------------------------------------
 
@@ -17921,10 +17995,7 @@ class OrientationBooking(models.Model):
         Microseconds since the epoch of ``proposed_at``, exact integer arithmetic, so a link
         minted for one proposal never matches a later one.
         """
-        if self.proposed_at is None:
-            return ""
-        epoch = datetime_type(1970, 1, 1, tzinfo=UTC)
-        return str((self.proposed_at - epoch) // timedelta(microseconds=1))
+        return moment_key(self.proposed_at)
 
     def _drop_proposal(self) -> None:
         """Clear the open proposal in memory; the caller saves ``PROPOSAL_FIELDS``."""
@@ -17966,7 +18037,7 @@ class OrientationBooking(models.Model):
         (which keeps the old slot's orientor): that orientor while they still run the owner's
         orientations, else ``oriented_by`` (the leader who moved it, or who proposed the time the
         member accepted), else the defaults.
-        Any open proposal is cleared.
+        Any open proposal, and any change the member asked for (#1738), is cleared.
         """
         self.ensure_movable()
         now = timezone.now()
@@ -17979,6 +18050,10 @@ class OrientationBooking(models.Model):
         if self.proposed_at is not None:
             self._drop_proposal()
             changed += list(self.PROPOSAL_FIELDS)
+        if self.change_requested_at is not None:
+            # The guild moved it: a change the member asked for is answered by the move.
+            self._drop_change()
+            changed += list(self.CHANGE_FIELDS)
         self.slot = slot
         self.moved_by_guild_at = now
         # Only what changed, so a stale write can never put back a status someone else just set.
@@ -17996,6 +18071,93 @@ class OrientationBooking(models.Model):
         """The member kept their current time: drop the open proposal."""
         self._drop_proposal()
         self.save(update_fields=list(self.PROPOSAL_FIELDS))
+
+    # --- The member changing their own time (#1738) --------------------------
+
+    @property
+    def is_member_changeable(self) -> bool:
+        """Whether the member may change this booking's time themselves (#1738): Change time shows.
+
+        A requested or confirmed booking that has not started, nor been oriented or billed. Any
+        time before it starts: there is no late window (Felix, 2026-12-17).
+        """
+        return (
+            self.status in (self.Status.REQUESTED, self.Status.CONFIRMED)
+            and not self.is_completed
+            and self.billed_at is None
+            and not self.slot.has_started
+        )
+
+    def ensure_member_changeable(self) -> None:
+        """Raise :class:`OrientationError` unless the member may change this booking's time now."""
+        self._refuse_checkout_hold()
+        if not self.is_member_changeable:
+            raise OrientationError("This orientation can't change time anymore.")
+
+    @property
+    def has_open_change(self) -> bool:
+        """Whether a change the member asked for is waiting on an Orientor: one is recorded and still ahead."""
+        return self.change_starts_at is not None and self.change_starts_at > timezone.now()
+
+    @property
+    def change_key(self) -> str:
+        """The open change's identity for its Confirm and Decline links, or "" when none is open."""
+        return moment_key(self.change_requested_at)
+
+    def _drop_change(self) -> None:
+        """Clear the open change in memory; the caller saves ``CHANGE_FIELDS``."""
+        self.change_starts_at = None
+        self.change_slot = None
+        self.change_block = None
+        self.change_requested_at = None
+
+    def record_change(self, target: ChangeTarget) -> None:
+        """Record the time a confirmed booking's member asked to move to, replacing any open change.
+
+        The booking keeps its own time and seat: nothing is reserved at ``target`` until an
+        Orientor confirms (:func:`membership.orientations.answer_member_change`).
+        """
+        self.change_starts_at = target.starts_at
+        self.change_slot = target.slot
+        self.change_block = target.block
+        self.change_requested_at = timezone.now()
+        self.save(update_fields=list(self.CHANGE_FIELDS))
+
+    def clear_change(self) -> None:
+        """The change was withdrawn, declined or can no longer happen: drop it."""
+        self._drop_change()
+        self.save(update_fields=list(self.CHANGE_FIELDS))
+
+    @property
+    def change_target(self) -> ChangeTarget | None:
+        """The open change as a target to take, or ``None`` when none is recorded or its time is gone.
+
+        A posted time or window deleted since the member asked (the FK is ``SET_NULL``) leaves
+        no target.
+        """
+        starts_at = self.change_starts_at
+        if starts_at is None or (self.change_slot is None and self.change_block is None):
+            return None
+        return ChangeTarget(starts_at=starts_at, slot=self.change_slot, block=self.change_block)
+
+    def change_to(self, slot: OrientationSlot, *, oriented_by: Member | None = None) -> None:
+        """Put the booking on ``slot`` for its member's own change of time (#1738).
+
+        Unlike :meth:`move_to`, the status stays as it was (a request stays a request) and
+        ``moved_by_guild_at`` is never set, so a later late cancel still carries the fee. The
+        payment columns are never touched. A confirmed booking is credited to whoever runs the
+        new time (:meth:`_runner_for`, ``oriented_by`` the Orientor who confirmed the change).
+        Any open proposal or change is cleared.
+        """
+        self.ensure_movable()
+        changed = ["slot", *self.PROPOSAL_FIELDS, *self.CHANGE_FIELDS]
+        if self.status == self.Status.CONFIRMED:
+            self.oriented_by = self._runner_for(slot, oriented_by)
+            changed.append("oriented_by")
+        self._drop_proposal()
+        self._drop_change()
+        self.slot = slot
+        self.save(update_fields=changed)
 
     def mark_completed(self, *, oriented_by: Member | None = None) -> None:
         """Record that the orientation happened — this is what marks the member oriented.
@@ -18513,6 +18675,12 @@ class OrientationBooking(models.Model):
     def member_messages_url(self) -> str:
         """The member's page for this booking and its messages: where a message to them links."""
         return reverse("hub_orientation_booking", args=[self.pk])
+
+    @property
+    def member_change_path(self) -> str:
+        """The booking's card on its owner page with the Change Time picker open (#1738): the emails' link."""
+        path, _hash, anchor = self.orientation_type.orientation_anchor_path().partition("#")
+        return f"{path}&change={self.pk}#{anchor}"
 
     @property
     def staff_messages_url(self) -> str:

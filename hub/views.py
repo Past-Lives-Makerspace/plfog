@@ -687,6 +687,8 @@ def _orientation_sections(
         policy = policy_for_type(orientation_type, site=site)
         # The cancel modal's fee line (#456); "" otherwise, so the modal is unchanged.
         late_cancel_warning = booking_cancel_warning(live_booking, policy) if live_booking is not None else ""
+        # Change Time (#1738): any requested or confirmed booking before it starts.
+        can_change = live_booking is not None and live_booking.is_member_changeable
         sections.append(
             {
                 "type": orientation_type,
@@ -706,6 +708,7 @@ def _orientation_sections(
                 # The booking prompts append this; "" when no late fee applies to the type.
                 "late_cancel_sentence": booking_sentence(policy, no_show=True),
                 "late_cancel_warning": late_cancel_warning,
+                "can_change": can_change,
             }
         )
     return sections
@@ -2699,6 +2702,15 @@ def orientation_respond(request: HttpRequest, booking_pk: int) -> HttpResponse:
                     booking, note=request.POST.get("note", ""), actor=cast(User, request.user)
                 )
                 messages.success(request, "Orientation declined. We let the member know.")
+            elif action in ("confirm_change", "decline_change"):
+                # A member's change of time (#1738): the form carries the change it was drawn for.
+                result = orientations.answer_member_change(
+                    booking,
+                    confirm=action == "confirm_change",
+                    key=request.POST.get("change", ""),
+                    actor=_get_member(request),
+                )
+                messages.info(request, _CHANGE_ANSWER_MESSAGES[result])
         except OrientationError as exc:
             # E.g. a PENDING_PAYMENT checkout hold — not a booking yet, never actionable here.
             messages.error(request, str(exc))
@@ -2706,6 +2718,17 @@ def orientation_respond(request: HttpRequest, booking_pk: int) -> HttpResponse:
         return redirect(_safe_next(request, reverse("hub_orientation_respond", args=[booking.pk])))
 
     return _respond_page(request, booking)
+
+
+#: The request page's line after an Orientor answers a member's change of time (#1738).
+_CHANGE_ANSWER_MESSAGES = {
+    "change_confirmed": "The new time is confirmed. We emailed the member an updated invite.",
+    "change_declined": "Change declined. The booking keeps its time, and we let the member know.",
+    "unavailable": "That time can't be booked anymore, so the booking keeps its time. We let the member know.",
+    "passed": "That new time already passed, so the booking keeps its time.",
+    "stale": "That change was withdrawn or replaced. The page shows where things stand.",
+    "already": "This booking is no longer live, so nothing changed.",
+}
 
 
 def _respond_page(request: HttpRequest, booking: Any, *, message_form: Any = None) -> HttpResponse:
@@ -3010,6 +3033,84 @@ def orientation_cancel_mine(request: HttpRequest, booking_pk: int) -> HttpRespon
         )
         return _orientation_return(request, booking.orientation_type)
     return redirect(checkout_url)
+
+
+def _own_booking_or_403(request: HttpRequest, booking_pk: int) -> tuple[Any, HttpResponse | None]:
+    """The booking at ``booking_pk`` and ``None``, or a 403 when it is not the signed in member's own (#1738)."""
+    from membership.models import OrientationBooking
+
+    booking = get_object_or_404(
+        OrientationBooking.objects.select_related(
+            "slot", "guild", "member", "orientation_type__guild", "orientation_type__equipment"
+        ),
+        pk=booking_pk,
+    )
+    member = _get_member(request)
+    if member is None or booking.member_id != member.pk:
+        return booking, HttpResponse("Forbidden", status=403)
+    return booking, None
+
+
+@login_required
+def orientation_change_mine(request: HttpRequest, booking_pk: int) -> HttpResponse:
+    """The member's Change Time (#1738): GET the picker into the card's modal, POST the picked time.
+
+    Only the booking's member, any time before it starts (the service refuses after, whatever
+    was posted). A request moves at once; a confirmed booking keeps its time until an
+    Orientor confirms. Lands on ``next`` when it is a local path, else the owner page.
+    """
+    from hub.forms import OrientationChangeForm
+    from membership import orientations
+    from membership.models import OrientationBooking, OrientationError
+
+    booking, forbidden = _own_booking_or_403(request, booking_pk)
+    if forbidden is not None:
+        return forbidden
+    if request.method != "POST":
+        next_url = request.GET.get("next", "")
+        if not url_has_allowed_host_and_scheme(next_url, allowed_hosts={request.get_host()}):
+            next_url = ""
+        return render(
+            request,
+            "hub/partials/_orientation_change_picker.html",
+            {
+                "booking": booking,
+                "form": OrientationChangeForm(booking=booking, auto_id=f"id_change_{booking.pk}_%s")
+                if booking.is_member_changeable
+                else None,
+                "next_url": next_url,
+            },
+        )
+    form = OrientationChangeForm(request.POST, booking=booking)
+    if not form.is_valid():
+        messages.error(request, "That time is no longer open. Pick another one.")
+        return _orientation_return(request, booking.orientation_type)
+    try:
+        changed = orientations.change_orientation_time(booking, form.cleaned_data["target"])
+    except OrientationError as exc:
+        messages.error(request, str(exc))
+        return _orientation_return(request, booking.orientation_type)
+    if changed.status == OrientationBooking.Status.REQUESTED:
+        messages.success(request, "Your request moved to the new time. The Orientors for it will confirm it.")
+    else:
+        messages.success(request, "We asked the Orientors to move you. Your time stays the same until one confirms.")
+    return _orientation_return(request, booking.orientation_type)
+
+
+@login_required
+@require_POST
+def orientation_change_keep(request: HttpRequest, booking_pk: int) -> HttpResponse:
+    """Keep My Current Time (#1738): the member withdraws the change they asked for. Only the booking's member."""
+    from membership import orientations
+
+    booking, forbidden = _own_booking_or_403(request, booking_pk)
+    if forbidden is not None:
+        return forbidden
+    if orientations.withdraw_member_change(booking):
+        messages.success(request, "You kept your current time.")
+    else:
+        messages.info(request, "That change was already answered. Your booking shows where things stand.")
+    return _orientation_return(request, booking.orientation_type)
 
 
 def _own_pending_hold_or_none(request: HttpRequest, booking_pk: int) -> Any:

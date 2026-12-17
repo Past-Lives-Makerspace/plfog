@@ -64,6 +64,7 @@ EXPECTED_PAIRS = {
     "council_notes_posted",
     "permission_granted",
     "orientation_time_proposed",
+    "orientation_change_not_made",
     "guild_welcome",
     "wiki_guild_digest",
     "wiki_page_archived",

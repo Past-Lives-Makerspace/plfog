@@ -1,7 +1,10 @@
-New orientation request for {{ owner_name }}
+{% if moving_from %}Orientation time change request for {{ owner_name }}
+
+{{ booking.member.staff_label }} wants to move their confirmed orientation from {{ moving_from.starts_at|date:"l, F j" }} at {{ moving_from.starts_at|time:"g:i A" }} to this time. It stays at the old time until someone confirms:
+{% else %}New orientation request for {{ owner_name }}
 
 {{ booking.member.staff_label }} requested {% if slot.orienter %}one of {{ slot.orienter_first_name }}'s orientation slots{% else %}an orientation{% endif %}:
-
+{% endif %}
 {% if orientation_type %}  Orientation: {{ orientation_type.name }}
 {% endif %}  When: {{ slot.starts_at|date:"l, F j" }} at {{ slot.starts_at|time:"g:i A" }}
 {% if slot.location %}  Where: {{ slot.location }}

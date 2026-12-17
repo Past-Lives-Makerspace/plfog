@@ -817,6 +817,21 @@ def orientation_time_proposed_context(data: SampleData) -> dict[str, Any]:
     }
 
 
+def orientation_change_not_made_context(data: SampleData) -> dict[str, Any]:
+    """Mirrors ``membership.orientations._emit_change_not_made``: an Orientor declined a time two days later."""
+    from datetime import timedelta
+
+    booking = data.booking
+    return {
+        "subject": f"Your {booking.orientation_type.owner_name} orientation keeps its time",
+        "template_context": _orientation_context(
+            data,
+            asked_starts_at=booking.slot.starts_at + timedelta(days=2),
+            because="The Orientors couldn't make the new time work.",
+        ),
+    }
+
+
 def orientation_thankyou_context(data: SampleData) -> dict[str, Any]:
     """Mirrors ``membership.orientations.complete_orientation``.
 

@@ -9286,6 +9286,18 @@ p.pl-qr-discount__note[data-qr-discount-empty] {
     border-radius: 6px;
     background: var(--hub-input-bg);
 }
+/* Change Time (#1738): the picker in the booking card's modal, rows in the guild page's slot layout. */
+.pl-orient-change__ask { margin: 0 0 1.5rem; }
+.pl-orient-change__lead { margin: 0 0 1rem; font-size: 0.9rem; color: var(--hub-text); }
+.pl-orient-change__list { margin: 0; padding: 0; border: 0; max-height: 50vh; overflow-y: auto; }
+.pl-orient-change__list legend { margin-bottom: 0.5rem; }
+.pl-orient-change__row { cursor: pointer; padding-left: 0.5rem; padding-right: 0.5rem; border-radius: 6px; }
+.pl-orient-change__row input { flex: none; margin: 0; accent-color: var(--color-tuscan-yellow); }
+.pl-orient-change__row:has(input:checked) { background: var(--hub-input-bg); }
+.pl-orient-change__actions { display: flex; justify-content: flex-end; gap: 0.5rem; margin-top: 1.5rem; }
+@media (max-width: 640px) {
+    .pl-orient-change__actions .pl-btn { flex: 1; }
+}
 .pl-orient-proposal__text {
     margin: 0 0 0.5rem;
     font-size: 0.9rem;
