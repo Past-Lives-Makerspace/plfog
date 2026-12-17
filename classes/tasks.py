@@ -208,9 +208,12 @@ def send_new_dates_notices(
     actor = User.objects.filter(pk=actor_id).select_related("member").first() if actor_id is not None else None
     actor_member = getattr(actor, "member", None) if actor is not None else None
     by_instructor = actor_member is not None and offering.teaches(actor_member)
+    # Read once per change, not once per registrant: an admin's change, or a class with no one
+    # listed, reads as Past Lives (#1740).
+    changed_by = (offering.public_instructor_names if by_instructor else "") or "Past Lives"
     registrations = offering.registrations.seat_holding().exclude(email="").select_related("member__user", "gift")
     for registration in registrations:
-        send_new_dates(registration, before=before, after=after, token=token, by_instructor=by_instructor)
+        send_new_dates(registration, before=before, after=after, token=token, changed_by=changed_by)
     send_new_dates_lead_notice(offering, before=before, after=after, actor_id=actor_id, token=token)
 
 

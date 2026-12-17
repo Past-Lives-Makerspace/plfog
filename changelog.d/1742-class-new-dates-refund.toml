@@ -1,5 +1,6 @@
 bump = "minor"
 audience = ["members", "instructors"]
+feature = "classes.teach"
 date = "2026-12-17"
 title = "Cancel for a full refund when your class moves"
 changes = [

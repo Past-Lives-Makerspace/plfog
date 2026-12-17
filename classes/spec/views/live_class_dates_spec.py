@@ -11,6 +11,8 @@ from unittest.mock import patch
 import pytest
 from django.contrib.messages import get_messages
 from django.core import mail
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
@@ -616,3 +618,16 @@ def describe_who_the_new_dates_email_says_changed_them():
         assert "When:\nNew date\nWas Old date\n" in sent.body
         html = sent.alternatives[0][0]
         assert html.index("New date") < html.index('Was <span style="text-decoration: line-through;">Old date</span>')
+
+    def it_reads_the_instructors_once_per_change_not_once_per_registrant(teacher):
+        def instructor_reads(registrants: int, token: str) -> int:
+            offering = _live(teacher, slug=f"zz-spoon-carving-{token}")
+            for index in range(registrants):
+                RegistrationFactory(
+                    class_offering=offering, status=RegStatus.CONFIRMED, email=f"{token}{index}@example.com"
+                )
+            with CaptureQueriesContext(connection) as queries:
+                send_new_dates_notices.call(offering.pk, ["Old date"], ["New date"], teacher.user.pk, token)
+            return sum('FROM "classes_classinstructor"' in q["sql"] for q in queries.captured_queries)
+
+        assert instructor_reads(1, "one") == instructor_reads(3, "three")
