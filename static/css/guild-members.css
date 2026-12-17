@@ -166,6 +166,11 @@
     color: var(--hub-text);
 }
 
+/* The "..." wrapper: the first row's carries the guidance ring, sized to the trigger. */
+.pl-guild-members-table__menu {
+    display: inline-block;
+}
+
 .pl-row-menu__sep {
     height: 1px;
     margin: 0.25rem 0;

@@ -37,7 +37,7 @@ record and each approved teacher gets its confirm here, opened from the row menu
   {% if roster.rows %}
   <div class="pl-guild-members__selection" role="region" aria-label="Selected members" x-show="picked.length" x-cloak data-testid="guild-members-selection">
     <span class="pl-guild-members__selection-count" x-text="picked.length + ' selected'"></span>
-    {% if mark_oriented_form %}<button type="button" class="pl-btn pl-btn--primary pl-btn--sm" @click="mark()" data-testid="guild-members-mark-oriented">Mark Oriented</button>{% endif %}
+    {% if mark_oriented_form %}<button type="button" class="pl-btn pl-btn--primary pl-btn--sm" @click="mark()" data-testid="guild-members-mark-oriented" data-guidance-target="guild.members-mark-oriented">Mark Oriented</button>{% endif %}
     <a class="pl-btn pl-btn--secondary pl-btn--sm" :href="mailto()" hx-boost="false" data-testid="guild-members-email">Email</a>
     <button type="button" class="pl-btn pl-btn--secondary pl-btn--sm" @click="picked = []" data-testid="guild-members-clear">Clear</button>
   </div>
@@ -86,7 +86,7 @@ record and each approved teacher gets its confirm here, opened from the row menu
             {% endif %}
           </td>
           <td class="pl-guild-members-table__actions">
-            {% include "components/row_actions.html" with menu_include="hub/partials/_guild_members_menu.html" menu_label=gm_menu_label %}
+            <span class="pl-guild-members-table__menu"{% if forloop.first %} data-guidance-target="guild.members-actions"{% endif %}>{% include "components/row_actions.html" with menu_include="hub/partials/_guild_members_menu.html" menu_label=gm_menu_label %}</span>
           </td>
         </tr>
         {% endwith %}

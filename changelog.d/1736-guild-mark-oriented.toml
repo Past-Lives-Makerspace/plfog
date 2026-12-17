@@ -9,4 +9,14 @@ changes = [
 ]
 audience = ["guild-staff"]
 feature = "guild.members"
-guidance = "link"
+guidance = "shots"
+target = "guild.members-mark-oriented"
+
+[[shots]]
+caption = "On your guild's Members tab, tick the members you want."
+
+[[shots]]
+caption = "Press Mark Oriented, pick the orientation and the date, then save."
+
+[[shots]]
+caption = "Press ... on a member to book them, give them a cubby, add them to staff or approve them to teach."

@@ -114,7 +114,10 @@ def describe_the_selection():
         _follower(guild, "Olive")
         bar = _pane(client, guild).split('data-testid="guild-members-selection"', 1)[1].split("</div>", 1)[0]
         assert "x-text=\"picked.length + ' selected'\"" in _pane(client, guild)
-        assert '@click="mark()" data-testid="guild-members-mark-oriented">Mark Oriented</button>' in bar
+        assert (
+            '@click="mark()" data-testid="guild-members-mark-oriented" data-guidance-target="guild.members-mark-oriented">Mark Oriented</button>'
+        ) in bar
+        assert 'data-guidance-target="guild.members-actions"' in _pane(client, guild)
         assert ':href="mailto()" hx-boost="false" data-testid="guild-members-email">Email</a>' in bar
         assert '@click="picked = []" data-testid="guild-members-clear">Clear</button>' in bar
 
