@@ -9900,7 +9900,7 @@ class CouncilReminder(models.Model):
     meeting's local date minus ``days_before``, at ``send_time`` in the makerspace's clock time, so a daylight saving
     change never moves it. One saved after its time for a meeting starts with the next meeting: :meth:`is_due` reads
     ``updated_at`` as the floor, which is why the shipped defaults are stamped no earlier than the day after the
-    feature's first deploy (migration ``0326``).
+    feature's first deploy (migration ``0327``).
     """
 
     class Channel(models.TextChoices):

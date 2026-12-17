@@ -41,7 +41,7 @@ def drop_defaults(apps, schema_editor) -> None:
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("membership", "0325_announcementdraft_send_at"),
+        ("membership", "0326_orientationbooking_change"),
     ]
 
     operations = [
