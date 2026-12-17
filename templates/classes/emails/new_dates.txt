@@ -1,18 +1,16 @@
-NEW DATES
-
 Hi {{ registration.greeting_name }},
 
-{% if offering.instructor_names %}{{ offering.instructor_names }} changed{% else %}The instructor changed{% endif %} the dates of {{ offering.title }}. Your {% if is_waitlisted %}waitlist spot{% else %}place{% endif %} stays as it is, and you do not need to sign up again.
+Your class "{{ offering.title }}" has new dates. Your {% if is_waitlisted %}waitlist spot{% else %}place{% endif %} stays as it is, and you do not need to sign up again.
 
-Was:
-{% for line in before %}{{ line }}
-{% endfor %}
-Now:
+New dates:
 {% for line in after %}{{ line }}
+{% endfor %}
+Before:
+{% for line in before %}{{ line }}
 {% endfor %}
 Location: Past Lives Makerspace, 2808 SE 9th Ave, Portland, OR 97202
 
-See the class:
+Click to see full class details:
 {{ class_url }}
 
 {% if refund_on_cancel and refund_to_gifter %}Can't make the new dates? Cancel from your registration page and the full price goes back to whoever gifted your seat.{% elif refund_on_cancel %}Can't make the new dates? Cancel from your registration page for a full refund.{% else %}Can't make the new dates? Manage or cancel your registration:{% endif %}

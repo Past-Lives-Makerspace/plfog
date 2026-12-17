@@ -1,51 +1,61 @@
-<!DOCTYPE html>
-<html>
+{% load site_urls %}<!DOCTYPE html>
+<html lang="en">
 <head>
-<meta charset="utf-8">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="color-scheme" content="light dark">
 <meta name="supported-color-schemes" content="light dark">
 <title>{{ offering.title }} has new dates</title>
 </head>
-<body style="margin:0;padding:24px;background:#eef0f3;font-family:Helvetica,Arial,sans-serif;color:#33424F;">
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;margin:0 auto;background:#eef0f3;border-radius:10px;overflow:hidden;">
-    <tr><td style="padding:24px 28px 8px;">
-      <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.18em;color:#0d4876;">New dates</div>
-      <h1 style="font-family:'Lato',sans-serif;font-size:26px;font-weight:800;margin:8px 0 4px;color:#092E4C;">Your class has new dates</h1>
-      <div style="color:#55697a;font-size:14px;"><a href="{{ class_url }}" style="color:#0d4876;text-decoration:none;">{{ offering.title }}</a></div>
-    </td></tr>
-    <tr><td style="padding:14px 28px;">
-      <p style="margin:0 0 14px;color:#33424f;font-size:16px;line-height:1.55;">
-        Hi {{ registration.greeting_name }}, {% if offering.instructor_names %}{{ offering.instructor_names }} changed{% else %}the instructor changed{% endif %} the dates of this class. Your {% if is_waitlisted %}waitlist spot{% else %}place{% endif %} stays as it is, and you do not need to sign up again.
-      </p>
-      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-bottom:8px;">
-        <tr><td style="padding:12px 0;border-top:1px solid rgba(13,72,118,0.12);">
-          <span style="font-size:12px;color:#55697a;text-transform:uppercase;letter-spacing:0.08em;">Was</span><br>
-          {% for line in before %}<span style="font-size:14px;color:#55697a;text-decoration:line-through;">{{ line }}</span>{% if not forloop.last %}<br>{% endif %}{% endfor %}
-        </td></tr>
-        <tr><td style="padding:12px 0;border-top:1px solid rgba(13,72,118,0.12);">
-          <span style="font-size:12px;color:#55697a;text-transform:uppercase;letter-spacing:0.08em;">Now</span><br>
-          {% for line in after %}<span style="font-size:14px;color:#33424f;font-weight:700;">{{ line }}</span>{% if not forloop.last %}<br>{% endif %}{% endfor %}
-        </td></tr>
-        <tr><td style="padding:12px 0;border-top:1px solid rgba(13,72,118,0.12);">
-          <span style="font-size:12px;color:#55697a;text-transform:uppercase;letter-spacing:0.08em;">Location</span><br>
-          <span style="font-size:14px;color:#33424f;">Past Lives Makerspace, 2808 SE 9th Ave, Portland, OR 97202</span>
-        </td></tr>
-      </table>
-      <p style="margin:0 0 14px;color:#55697a;font-size:14px;line-height:1.55;">
-        {% if refund_on_cancel and refund_to_gifter %}Can't make the new dates? <a href="{{ self_serve_url }}" style="color:#0d4876;">Cancel from your registration page</a> and the full price goes back to whoever gifted your seat.{% elif refund_on_cancel %}Can't make the new dates? <a href="{{ self_serve_url }}" style="color:#0d4876;">Cancel from your registration page</a> for a full refund.{% else %}Can't make the new dates? You can cancel your registration from the link below.{% endif %}
-      </p>
-      <p style="margin:18px 0;">
-        <a href="{{ class_url }}"
-           style="display:inline-block;padding:14px 28px;background:#0d4876;color:#FFFFFF;font-weight:800;letter-spacing:0.04em;text-decoration:none;border-radius:6px;font-size:14px;text-transform:uppercase;">See the Class</a>
-      </p>
-      <p style="margin:14px 0 0;font-size:12px;color:#55697a;line-height:1.55;">
-        <a href="{{ self_serve_url }}" style="color:#0d4876;text-decoration:none;">Manage or cancel your registration</a>
-        &nbsp;&middot;&nbsp; Questions? <a href="mailto:info@pastlives.space" style="color:#0d4876;text-decoration:none;">Reach us at info@pastlives.space</a>
-      </p>
-    </td></tr>
-  </table>
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;margin:0 auto;">
+<body style="margin: 0; padding: 0; background-color: #eef0f3; font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color: #eef0f3; padding: 40px 20px;">
+<tr>
+<td align="center">
+<table role="presentation" width="480" cellpadding="0" cellspacing="0" style="max-width: 480px; width: 100%;">
+    <!-- Header -->
+    <tr>
+    <td style="text-align: center; padding-bottom: 32px;">
+        <a href="{% member_base_url %}" style="font-size: 22px; font-weight: 700; color: #092E4C; letter-spacing: 0.02em; text-decoration:none;">Past Lives Makerspace</a>
+    </td>
+    </tr>
+    <!-- Card -->
+    <tr>
+    <td style="background-color: #eef0f3; border-radius: 12px; padding: 40px 32px;">
+        <p style="margin: 0 0 8px; font-size: 14px; color: #55697a; font-weight: 400;">Hi {{ registration.greeting_name }},</p>
+        <p style="margin: 0 0 8px; font-size: 18px; font-weight: 700; color: #092E4C;">Your class has new dates</p>
+        <p style="margin: 0 0 24px; font-size: 14px; color: #33424f; line-height: 1.5;">Your {% if is_waitlisted %}waitlist spot{% else %}place{% endif %} stays as it is, and you do not need to sign up again.</p>
+
+        <!-- Class info card: the new dates, then what they replaced -->
+        <div style="margin: 0 0 24px; padding: 16px 20px; background-color: #FFFFFF; border-radius: 8px;">
+            <p style="margin: 0 0 12px; font-size: 16px; font-weight: 700;"><a href="{{ class_url }}" style="color: #0d4876; text-decoration: none;">{{ offering.title }}</a></p>
+            <p style="margin: 0 0 4px; font-size: 12px; color: #0d4876; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em;">New dates</p>
+            {% for line in after %}<p style="margin: 0 0 4px; font-size: 15px; font-weight: 700; color: #092E4C;">{{ line }}</p>{% endfor %}
+            <p style="margin: 14px 0 4px; padding-top: 12px; border-top: 1px solid rgba(13, 72, 118, 0.12); font-size: 12px; color: #55697a; text-transform: uppercase; letter-spacing: 0.08em;">Before</p>
+            {% for line in before %}<p style="margin: 0 0 4px; font-size: 13px; color: #55697a;">{{ line }}</p>{% endfor %}
+        </div>
+
+        <!-- Location -->
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+            <tr>
+            <td style="padding: 12px 0; border-top: 1px solid rgba(13, 72, 118, 0.12);">
+                <span style="font-size: 12px; color: #55697a; text-transform: uppercase; letter-spacing: 0.08em;">Location</span><br>
+                <span style="font-size: 14px; color: #33424f;">Past Lives Makerspace, 2808 SE 9th Ave, Portland, OR 97202</span>
+            </td>
+            </tr>
+        </table>
+
+        <!-- CTA -->
+        <div style="text-align: center; margin: 24px 0 0;">
+            <a href="{{ self_serve_url }}" style="display: inline-block; padding: 12px 32px; background-color: #0d4876; color: #FFFFFF; font-size: 14px; font-weight: 700; text-decoration: none; border-radius: 6px;">Manage Registration</a>
+        </div>
+        <p style="margin: 16px 0 0; text-align: center; font-size: 13px; color: #33424f; line-height: 1.5;">{% if refund_on_cancel and refund_to_gifter %}Can't make the new dates? <a href="{{ self_serve_url }}" style="color: #0d4876;">Cancel from your registration page</a> and the full price goes back to whoever gifted your seat.{% elif refund_on_cancel %}Can't make the new dates? <a href="{{ self_serve_url }}" style="color: #0d4876;">Cancel from your registration page</a> for a full refund.{% else %}Can't make the new dates? <a href="{{ self_serve_url }}" style="color: #0d4876;">Cancel your registration</a>.{% endif %}</p>
+    </td>
+    </tr>
+    <!-- Footer -->
     {% include "membership/emails/_footer.html" %}
-  </table>
+</table>
+</td>
+</tr>
+</table>
 </body>
 </html>
