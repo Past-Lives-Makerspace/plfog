@@ -469,12 +469,33 @@ class Submission(models.Model):
             self._lock_in(Submission.Status.INBOX, "scheduled")
             if Submission.objects.filter(pk=self.pk).values_list("render_error", flat=True).get():
                 raise SubmissionStatusError("Its slides didn't draw, so it can't be scheduled. Fix what it says first.")
+            self._check_instructor_handles()
             self._check_room(day)
             self.status = Submission.Status.SCHEDULED
             self.scheduled_for = day
             self.post_at = None  # a post added to a day takes that day's recommended time
             self.save(update_fields=["status", "scheduled_for", "post_at"])
             self._log("SOCIAL_SCHEDULED", by, {"day": day.isoformat()})
+
+    def _check_instructor_handles(self) -> None:
+        """A class post goes on the calendar only once its caption names each instructor's @handle (Morlock,
+        2026-12-17: "in the copy of each post, always include the ig handle of instructors").
+
+        Raises:
+            SubmissionStatusError: An instructor has no handle on file, or the caption leaves one out.
+        """
+        if self.plan_kind != Submission.PlanKind.SINGLE or self.class_offering is None:
+            return
+        from social.class_posts import handle_problems
+
+        caption = Submission.objects.filter(pk=self.pk).values_list("caption", flat=True).get()
+        problems = handle_problems(self.class_offering, caption)
+        if problems:
+            raise SubmissionStatusError(
+                f"Every class post names its instructors' Instagram, and this one can't yet: {'; '.join(problems)}. "
+                "Add a missing handle to the instructor's contacts (the post picks it up on its next refresh), "
+                "and keep each @handle in the caption."
+            )
 
     def ideal_plan(self) -> PostPlan | None:
         """The rule's own plan for this post, or ``None`` for a post no rule covers."""

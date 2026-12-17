@@ -357,7 +357,9 @@ class ClassPost:
         )
 
     def caption(self) -> str:
-        return caption(self.title, self.about, when_line(self.runs), self.who, self.cost)
+        # The caption names each instructor with their @handle (Morlock, 2026-12-17); the slides keep ``who``.
+        credit = credit_line(self.lead) if self.lead is not None else self.who
+        return caption(self.title, self.about, when_line(self.runs), credit, self.cost)
 
     def plan(self) -> schedule.PostPlan:
         if self.post_on is not None:
@@ -654,6 +656,45 @@ def _take_down(existing: Submission, found: list[Period]) -> str:
             return refusal
         existing.delete_softly()
     return "taken down"
+
+
+def _handle_of(member: object) -> str | None:
+    """The first Instagram handle a member's own contacts clearly give, or None (never guessed)."""
+    for contact in member.contacts.all():  # type: ignore[attr-defined]
+        handle = contact.instagram_handle
+        if handle:
+            return str(handle)
+    return None
+
+
+def credit_line(offering: ClassOffering) -> str:
+    """The caption's instructors, each named with their @handle when one is on file: "Anjali (@anjali.makes) &
+    Glen (@glenforges)" (Morlock, 2026-12-17: "in the copy of each post, always include the ig handle of
+    instructors"). One with no handle is named bare, and :func:`handle_problems` keeps that post off the calendar.
+    """
+    parts = []
+    for member in offering.instructor_list:  # type: ignore[attr-defined]
+        handle = _handle_of(member)
+        name = person(member.public_name)
+        parts.append(f"{name} (@{handle})" if handle else name)
+    return ", ".join(parts[:-1]) + f" & {parts[-1]}" if len(parts) > 1 else "".join(parts)
+
+
+def handle_problems(offering: ClassOffering, caption_text: str) -> list[str]:
+    """Why a class post's caption does not yet name each instructor's @handle, one line per instructor; empty
+    when every one is there. An instructor with no handle on file is a problem too: the post waits until someone
+    adds it to their contacts, never posting without it (Morlock, 2026-12-17: "make sure this doesn't happen
+    again")."""
+    words = {word.strip(".,;:!?()").lower() for word in caption_text.split()}
+    problems = []
+    for member in offering.instructor_list:  # type: ignore[attr-defined]
+        handle = _handle_of(member)
+        name = person(member.public_name)
+        if handle is None:
+            problems.append(f"{name} has no Instagram handle on file")
+        elif f"@{handle}".lower() not in words:
+            problems.append(f"the caption doesn't name {name} as @{handle}")
+    return problems
 
 
 def instructor_handles(offering: ClassOffering | None) -> list[str]:

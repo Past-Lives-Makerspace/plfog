@@ -25,7 +25,8 @@ from social.class_posts import (
     time_range,
     when_line,
 )
-from social.models import Submission
+from social.models import Submission, SubmissionStatusError
+from tests.membership.factories import MemberFactory
 
 D = datetime.date
 TZ = timezone.get_current_timezone()
@@ -885,3 +886,84 @@ def describe_tagging_the_instructor():
         _instagram(offering.instructor_list[0], "@anjali.makes")
         assert class_posts.file_class_post(offering.class_record_id, day.year, day.month) == "updated"
         assert Submission.objects.get().instagram_handles == ["pastlivesmakerspace", "anjali.makes"]
+
+
+@pytest.mark.django_db
+def describe_the_caption_naming_the_instructor():
+    """Morlock, 2026-12-17: "in the copy of each post, always include the ig handle of instructors" and "make sure
+    this doesn't happen again". The caption names each instructor with their @handle; a class post whose instructor
+    has no handle on file waits in the Inbox and cannot be scheduled, so it never reaches Instagram without one."""
+
+    def _future_month() -> datetime.date:
+        return (timezone.localdate().replace(day=1) + datetime.timedelta(days=70)).replace(day=10)
+
+    def _instagram(member: Any, value: str) -> None:
+        from membership.models import MemberContact
+
+        MemberContact.objects.create(member=member, label="Instagram", value=value, kind=MemberContact.Kind.SOCIAL)
+
+    def _day() -> datetime.date:
+        return timezone.localdate() + datetime.timedelta(days=3)
+
+    def it_names_the_instructor_with_their_handle_in_the_caption(bucket):
+        day = _future_month()
+        offering = _published(day)
+        teacher = offering.instructor_list[0]
+        _instagram(teacher, "@anjali.makes")
+
+        class_posts.file_class_post(offering.class_record_id, day.year, day.month)
+
+        assert f"Taught by {teacher.public_name} (@anjali.makes) · $60" in Submission.objects.get().caption
+
+    def it_names_every_instructor_with_their_own_handle(bucket):
+        day = _future_month()
+        offering = _published(day)
+        second = InstructorFactory()
+        offering.set_instructors([offering.instructor_list[0], second])
+        offering = ClassOffering.objects.get(pk=offering.pk)
+        first = offering.instructor_list[0]
+        _instagram(first, "@anjali.makes")
+        _instagram(second, "IG @glenforges")
+
+        class_posts.file_class_post(offering.class_record_id, day.year, day.month)
+
+        caption = Submission.objects.get().caption
+        assert f"Taught by {first.public_name} (@anjali.makes) & {second.public_name} (@glenforges)" in caption
+
+    def it_refuses_to_schedule_a_class_post_whose_instructor_has_no_handle(bucket):
+        day = _future_month()
+        offering = _published(day)
+        teacher = offering.instructor_list[0]
+        class_posts.file_class_post(offering.class_record_id, day.year, day.month)
+        post = Submission.objects.get()
+        assert "@" not in post.caption
+
+        with pytest.raises(SubmissionStatusError, match=teacher.public_name):
+            post.schedule(_day(), by=MemberFactory())
+
+        post.refresh_from_db()
+        assert post.status == Submission.Status.INBOX
+
+    def it_schedules_once_the_handle_is_on_file_and_the_post_refreshed(bucket):
+        day = _future_month()
+        offering = _published(day)
+        class_posts.file_class_post(offering.class_record_id, day.year, day.month)
+        _instagram(offering.instructor_list[0], "@anjali.makes")
+        class_posts.file_class_post(offering.class_record_id, day.year, day.month)
+        post = Submission.objects.get()
+
+        post.schedule(_day(), by=MemberFactory())
+
+        assert post.status == Submission.Status.SCHEDULED
+
+    def it_refuses_when_the_handle_was_taken_out_of_the_caption(bucket):
+        day = _future_month()
+        offering = _published(day)
+        _instagram(offering.instructor_list[0], "@anjali.makes")
+        class_posts.file_class_post(offering.class_record_id, day.year, day.month)
+        post = Submission.objects.get()
+        Submission.objects.filter(pk=post.pk).update(caption=post.caption.replace(" (@anjali.makes)", ""))
+        post.refresh_from_db()
+
+        with pytest.raises(SubmissionStatusError, match="@anjali.makes"):
+            post.schedule(_day(), by=MemberFactory())

@@ -22,6 +22,8 @@ Read before changing code:
 
 **Tests.** Every change ships specs in the same PR, under `tests/<app>/`; CI fails changed lines under 98% covered, branches included. Run what the `affected` check runs: `python .github/scripts/affected_specs.py origin/main | xargs -r pytest`.
 
+**Class post captions name each instructor with their Instagram @handle** (Morlock, 2026-12-17: "in the copy of each post, always include the ig handle of instructors"; "make sure this doesn't happen again"). The handle comes only from the instructor's own contacts (`MemberContact.instagram_handle`), never guessed. A class post whose instructor has no handle on file, or whose caption leaves one out, waits in the Inbox: `Submission.schedule` refuses it and says who is missing (`social.class_posts.handle_problems`). Never weaken that gate to get a post out; add the handle to the instructor's contacts.
+
 **Protected surfaces.** A change to `.github/`, the coverage or pytest settings in `pyproject.toml`, `requirements*.in`, a `conftest.py`, or a migration that deletes data needs an issue that says why.
 
 ### Use what exists
