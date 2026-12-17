@@ -272,10 +272,11 @@ def build_ics(booking: OrientationBooking, *, method: str, status: str) -> bytes
     event.add("dtstart", slot.starts_at)
     event.add("dtend", slot.ends_at)
     event.add("dtstamp", timezone.now())
-    if booking.moved_by_guild_at is not None:
-        # A moved booking (#853) keeps its UID, so calendars update the event in place; a
-        # later SEQUENCE is what tells them this copy supersedes the one they hold.
-        event.add("sequence", ics_sequence(booking.moved_by_guild_at))
+    if booking.last_moved_at is not None:
+        # A moved booking (#853, and a member's own move, #1738) keeps its UID, so calendars
+        # update the event in place; a later SEQUENCE is what tells them this copy supersedes
+        # the one they hold.
+        event.add("sequence", ics_sequence(booking.last_moved_at))
     event.add("status", status)
     # An invitation from us to the member at the address the email goes to, so their calendar
     # applies a move or a cancel (#1287).
@@ -424,6 +425,23 @@ def _lock_used_equipment(orientation_type: OrientationType) -> None:
     list(Equipment.objects.select_for_update().filter(pk__in=used).order_by("pk"))
 
 
+def _lock_slot(slot: OrientationSlot) -> OrientationSlot:
+    """``slot`` re-read under its row lock, the last lock every seat taking path takes (#1738).
+
+    A new booking, a checkout hold and a member's change of time all take it after the
+    orientor and equipment locks, then check the seat on the locked row, so two of them racing
+    for a last seat queue here and the second sees the first. ``of=("self",)``: the nullable
+    guild join must stay outside FOR UPDATE on Postgres. Must run inside ``transaction.atomic()``.
+    """
+    from membership.models import OrientationSlot
+
+    return (
+        OrientationSlot.objects.select_for_update(of=("self",))
+        .select_related("orientation_type", "guild", "orienter", "availability")
+        .get(pk=slot.pk)
+    )
+
+
 def request_orientation(
     slot: OrientationSlot, member: Member, *, note: str = "", by_staff: bool = False, actor: User | None = None
 ) -> OrientationBooking:
@@ -443,7 +461,7 @@ def request_orientation(
     with transaction.atomic():
         _lock_orientor(slot.orienter_id)
         _lock_used_equipment(slot.orientation_type)
-        booking = slot.book(member, note=note, by_staff=by_staff)
+        booking = _lock_slot(slot).book(member, note=note, by_staff=by_staff)
     _fan_out_request(booking, actor=actor)
     return booking
 
@@ -722,7 +740,7 @@ def start_orientation_checkout(
         raise OrientationError("This orientation doesn't charge to book.")
 
     def create_hold() -> OrientationBooking:
-        slot.ensure_bookable_for(member)
+        _lock_slot(slot).ensure_bookable_for(member)
         # amount_paid_cents stays 0 until money is actually in hand: the finalize step
         # records the card hold, and only confirming charges it. A provisional amount
         # here would make never-paid holds render as paid rows in staff surfaces.
@@ -2477,12 +2495,7 @@ def _take_change_target(locked: OrientationBooking, target: ChangeTarget) -> Ori
         posted = cast(OrientationSlot, target.slot)
         _lock_orientor(posted.orienter_id)
         _lock_used_equipment(orientation_type)
-        # of=("self",): the nullable guild join must stay outside FOR UPDATE on Postgres.
-        slot = (
-            OrientationSlot.objects.select_for_update(of=("self",))
-            .select_related("orientation_type", "guild", "orienter", "availability")
-            .get(pk=posted.pk)
-        )
+        slot = _lock_slot(posted)
         if slot.orientation_type_id != orientation_type.pk:
             raise OrientationError("That time is for a different orientation.")
     if slot.starts_at == locked.slot.starts_at:
@@ -2570,12 +2583,23 @@ def change_orientation_time(booking: OrientationBooking, target: ChangeTarget) -
 
 
 def _tell_of_moved_request(booking: OrientationBooking, old_slot: OrientationSlot) -> None:
-    """A request moved by its member: the new time's people get the request, the old time's a bell.
+    """A request moved by its member: they get the request email again, the new time's people the request, the old time's a bell.
+
+    The member's email is the request-received one for the new time, with its tentative invite
+    under the booking's own UID at a later SEQUENCE (:func:`build_ics`), so their calendar moves
+    the old tentative event rather than keeping it beside the new one.
 
     The new time's notice is the one a new booking sends, on its own period so the people who
     already heard of this booking still hear of the new time. The old time's people get only a
     bell, like a cancel: it no longer needs them.
     """
+    _emit_member_email(
+        booking,
+        action=f"request:{booking.slot_id}",
+        subject=f"Orientation request received — {booking.orientation_type.owner_name}",
+        template="orientation_request",
+        ics=_ics(booking, method="REQUEST", status="TENTATIVE"),
+    )
     _emit_lead_request(
         booking,
         _RequestNotice(period=f"booking:{booking.pk}:request:{booking.slot_id}", slot=booking.slot, new_request=False),

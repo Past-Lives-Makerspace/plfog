@@ -409,6 +409,68 @@ def describe_changing_a_request():
             orientations.change_orientation_time(setup.booking, setup.target(same_time))
 
 
+def _invite(message: Any) -> str:
+    return message.attachments[0].get_content()
+
+
+def _field(invite: str, name: str) -> str:
+    return next(line.split(":", 1)[1] for line in invite.splitlines() if line.startswith(f"{name}:"))
+
+
+def describe_the_members_calendar_invite():
+    def it_moves_the_tentative_invite_of_a_moved_request_in_place():
+        setup = _Setup("ics_req")
+        orientations._fan_out_request(setup.booking)
+        first = _invite(_to(setup.member)[0])
+        new_slot = setup.slot(7)
+        mail.outbox.clear()
+
+        orientations.change_orientation_time(setup.booking, setup.target(new_slot))
+
+        sent = _to(setup.member)
+        assert [m.subject for m in sent] == [f"Orientation request received — {setup.guild.name}"]
+        moved = _invite(sent[0])
+        assert "METHOD:REQUEST" in moved
+        assert "STATUS:TENTATIVE" in moved
+        assert _field(moved, "UID") == _field(first, "UID") == f"orientation-{setup.booking.pk}@pastlives"
+        assert "SEQUENCE" not in first
+        booking = setup.fresh()
+        assert int(_field(moved, "SEQUENCE")) == orientations.ics_sequence(booking.moved_by_member_at)
+        assert booking.moved_by_guild_at is None
+
+    def it_keeps_the_later_sequence_on_the_confirmation_that_follows():
+        setup = _Setup("ics_conf")
+        orientations.change_orientation_time(setup.booking, setup.target(setup.slot(7)))
+        mail.outbox.clear()
+
+        orientations.confirm_orientation(setup.fresh(), oriented_by=setup.orientor_a)
+
+        booking = setup.fresh()
+        confirmed = _invite(_to(setup.member)[0])
+        assert int(_field(confirmed, "SEQUENCE")) == orientations.ics_sequence(booking.moved_by_member_at)
+
+    def it_supersedes_the_invite_when_a_confirmed_change_is_confirmed():
+        setup = _Setup("ics_chg", status=OrientationBooking.Status.CONFIRMED)
+        booking = _asked(setup, setup.slot(7))
+        mail.outbox.clear()
+
+        orientations.answer_member_change(booking, confirm=True, key=booking.change_key)
+
+        booking.refresh_from_db()
+        moved = _invite(_to(setup.member)[0])
+        assert "STATUS:CONFIRMED" in moved
+        assert int(_field(moved, "SEQUENCE")) == orientations.ics_sequence(booking.moved_by_member_at)
+
+    def it_reads_the_latest_of_a_guild_move_and_a_member_move():
+        booking = OrientationBookingFactory()
+        assert booking.last_moved_at is None
+        earlier = timezone.now() - timedelta(days=1)
+        booking.moved_by_guild_at = earlier
+        assert booking.last_moved_at == earlier
+        booking.moved_by_member_at = timezone.now()
+        assert booking.last_moved_at == booking.moved_by_member_at
+
+
 def describe_changing_a_confirmed_booking():
     def it_keeps_its_time_and_asks_the_new_times_orientor():
         setup = _Setup("conf", status=OrientationBooking.Status.CONFIRMED)
@@ -759,6 +821,53 @@ def describe_the_race_for_a_last_seat():
             orientations.change_orientation_time(stale, setup.target(setup.slot(7)))
 
         assert setup.fresh().slot == setup.old_slot
+
+    @pytest.mark.postgres_only
+    @pytest.mark.django_db(transaction=True)
+    def it_seats_exactly_one_of_a_new_booking_and_a_change_racing_on_postgres():
+        setup = _Setup("pgmix")
+        last = setup.slot(7, seats=1)
+        newcomer = _member("pgmix_new")
+        start = threading.Barrier(2)
+        outcomes: list[str] = []
+        real_seat_open = OrientationSlot.ensure_seat_open
+
+        def slow_seat_open(slot: OrientationSlot, *, by_staff: bool = False) -> None:
+            # Inside the locks, after the seat was found free: without the slot row lock both would pass here.
+            real_seat_open(slot, by_staff=by_staff)
+            time.sleep(0.3)
+
+        def change() -> None:
+            try:
+                start.wait()
+                orientations.change_orientation_time(setup.booking, ChangeTarget(starts_at=last.starts_at, slot=last))
+                outcomes.append("changed")
+            except OrientationError as refusal:
+                outcomes.append(str(refusal))
+            finally:
+                connection.close()
+
+        def book() -> None:
+            try:
+                start.wait()
+                orientations.request_orientation(OrientationSlot.objects.get(pk=last.pk), newcomer)
+                outcomes.append("booked")
+            except OrientationError as refusal:
+                outcomes.append(str(refusal))
+            finally:
+                connection.close()
+
+        with patch.object(OrientationSlot, "ensure_seat_open", slow_seat_open):
+            threads = [threading.Thread(target=change), threading.Thread(target=book)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+
+        assert len(outcomes) == 2
+        assert "This orientation slot is not available to book." in outcomes
+        assert {"changed", "booked"} & set(outcomes)
+        assert OrientationBooking.objects.filter(slot=last).count() == 1
 
     @pytest.mark.postgres_only
     @pytest.mark.django_db(transaction=True)

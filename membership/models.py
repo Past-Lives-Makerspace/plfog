@@ -17789,6 +17789,14 @@ class OrientationBooking(models.Model):
         help_text="The leader who proposed the open new time.",
     )
     # --- A member's own change of time (#1738) ---------------------------------------------
+    moved_by_member_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text=(
+            "When the member last moved this booking to another time themselves (#1738). Only the "
+            "calendar invite reads it, to supersede the one the member holds; it never waives a late fee."
+        ),
+    )
     change_starts_at = models.DateTimeField(
         null=True,
         blank=True,
@@ -17974,6 +17982,12 @@ class OrientationBooking(models.Model):
     # --- Moving to another time (#853) ---------------------------------------
 
     @property
+    def last_moved_at(self) -> datetime_type | None:
+        """When the booking last moved to another time, by the guild or its member: the invite's SEQUENCE reads it."""
+        moves = [moment for moment in (self.moved_by_guild_at, self.moved_by_member_at) if moment is not None]
+        return max(moves) if moves else None
+
+    @property
     def moved_by_guild(self) -> bool:
         """Whether the guild moved this booking: its member's cancel never carries a late fee."""
         return self.moved_by_guild_at is not None
@@ -18150,13 +18164,14 @@ class OrientationBooking(models.Model):
         Any open proposal or change is cleared.
         """
         self.ensure_movable()
-        changed = ["slot", *self.PROPOSAL_FIELDS, *self.CHANGE_FIELDS]
+        changed = ["slot", "moved_by_member_at", *self.PROPOSAL_FIELDS, *self.CHANGE_FIELDS]
         if self.status == self.Status.CONFIRMED:
             self.oriented_by = self._runner_for(slot, oriented_by)
             changed.append("oriented_by")
         self._drop_proposal()
         self._drop_change()
         self.slot = slot
+        self.moved_by_member_at = timezone.now()
         self.save(update_fields=changed)
 
     def mark_completed(self, *, oriented_by: Member | None = None) -> None:
