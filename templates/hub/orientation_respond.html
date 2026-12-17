@@ -87,6 +87,26 @@
   </div>
   {% elif booking.status == "confirmed" %}
   <div class="hub-card" style="padding:1.5rem; margin-bottom:1.5rem;">
+    {% if booking.has_open_change %}
+    {# The member asked to move (#1738): Confirm moves it there, still confirmed; Decline keeps this time. #}
+    <div class="pl-orient-proposal pl-orient-change__ask" data-booking-change>
+      <p class="pl-orient-proposal__text">{{ booking.member.staff_label }} asked to move from {{ booking.slot.starts_at|date:"l, F j" }} at {{ booking.slot.starts_at|time:"g:i A" }} to <strong>{{ booking.change_starts_at|date:"l, F j" }} at {{ booking.change_starts_at|time:"g:i A" }}</strong>. Their time stays the same until someone confirms.</p>
+      <div class="pl-orient-card__actions">
+        <form method="post">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="confirm_change">
+          <input type="hidden" name="change" value="{{ booking.change_key }}">
+          <button type="submit" class="pl-btn pl-btn--primary pl-btn--sm" data-change-confirm>Confirm new time</button>
+        </form>
+        <form method="post">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="decline_change">
+          <input type="hidden" name="change" value="{{ booking.change_key }}">
+          <button type="submit" class="pl-btn pl-btn--secondary pl-btn--sm" data-change-decline>Decline</button>
+        </form>
+      </div>
+    </div>
+    {% endif %}
     <button type="button" class="hub-btn hub-btn--sm hub-btn--danger" @click="$dispatch('open-confirm', 'respond-cancel')">Cancel this orientation</button>
     {% url 'hub_orientation_lead_cancel' booking.pk as lead_cancel_url %}
     {% if booking.amount_paid_cents %}

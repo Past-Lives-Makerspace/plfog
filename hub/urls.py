@@ -323,6 +323,16 @@ urlpatterns = [
         name="hub_orientation_proposal_answer",
     ),
     path(
+        "orientation/bookings/<int:booking_pk>/change/",
+        views.orientation_change_mine,
+        name="hub_orientation_change_mine",
+    ),
+    path(
+        "orientation/bookings/<int:booking_pk>/change/keep/",
+        views.orientation_change_keep,
+        name="hub_orientation_change_keep",
+    ),
+    path(
         "orientation/bookings/<int:booking_pk>/cancel/",
         views.orientation_cancel_mine,
         name="hub_orientation_cancel_mine",

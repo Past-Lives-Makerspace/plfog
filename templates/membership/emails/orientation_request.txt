@@ -23,6 +23,7 @@ To change or cancel, use the links in this email. Answering the calendar
 invite changes nothing.
 
 Manage your request: {{ owner_url }}
+{% autoescape off %}Need a different time? Change time: {{ change_url }}{% endautoescape %}
 Need to cancel? {{ cancel_url }}
 
 {% include "membership/emails/_footer.txt" %}

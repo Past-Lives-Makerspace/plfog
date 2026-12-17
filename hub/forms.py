@@ -4862,6 +4862,34 @@ class OrientationCustomRequestForm(forms.Form):
         return starts
 
 
+class OrientationChangeForm(forms.Form):
+    """The member's Change Time picker (#1738): one of the open times their booking may move to.
+
+    The choices are :func:`membership.orientations.change_options`, read fresh for the
+    booking, so a posted value that is no longer offered (taken, passed, made up) is refused
+    here, and ``cleaned_data["target"]`` is the :class:`~membership.models.ChangeTarget` the
+    service takes, checked again under its locks.
+    """
+
+    time = forms.ChoiceField(label="New time", widget=forms.RadioSelect, help_text="Your current time is left out.")
+
+    def __init__(self, *args: Any, booking: OrientationBooking, **kwargs: Any) -> None:
+        from membership.orientations import change_options
+
+        super().__init__(*args, **kwargs)
+        self.options = change_options(booking)
+        self._by_value = {option.value: option for option in self.options}
+        time_field = cast(forms.ChoiceField, self.fields["time"])
+        time_field.choices = [(option.value, option.value) for option in self.options]
+
+    def clean(self) -> dict[str, Any]:
+        cleaned = super().clean() or {}
+        # A refused choice never reaches cleaned_data, so there is nothing to look up.
+        if "time" in cleaned:
+            cleaned["target"] = self._by_value[cleaned["time"]].target
+        return cleaned
+
+
 class OrientationMoveForm(forms.Form):
     """Move a booking to another time (#853): a date, a half hour start, how it moves, and a message.
 

@@ -1,0 +1,36 @@
+{% comment %}
+The Change Time picker (#1738), loaded into the booking card's change-time modal by
+hub.views.orientation_change_mine. The open times are the ones the owner page offers a new
+booking of this type (posted times with a seat, window starts), the current one left out, in
+the guild page's slot rows. Context:
+  booking  — the member's booking
+  form     — OrientationChangeForm (its options) while the booking may change, else None
+  next_url — local path the POST lands back on, or ""
+{% endcomment %}
+{% if form is None %}
+<p class="pl-form-note" data-change-closed>This orientation can't change time anymore.</p>
+{% elif not form.options %}
+<p class="pl-form-note" data-change-none>No other open times right now. Write to the Orientors below.</p>
+{% else %}
+<form method="post" action="{% url 'hub_orientation_change_mine' booking.pk %}" class="pl-orient-change" data-change-picker="{{ booking.pk }}">
+  {% csrf_token %}
+  {% if next_url %}<input type="hidden" name="next" value="{{ next_url }}">{% endif %}
+  <p class="pl-orient-change__lead">Now: <strong>{{ booking.slot.starts_at|date:"l, F j" }} at {{ booking.slot.starts_at|time:"g:i A" }}</strong>.
+    {% if booking.status == "confirmed" %}It stays until an Orientor confirms the new time.{% else %}Your request moves to the new time right away.{% endif %}</p>
+  <fieldset class="pl-orient-change__list">
+    <legend class="pl-form-label">Pick a new time</legend>
+    {% for option in form.options %}
+    <label class="pl-orient-slots__row pl-orient-change__row">
+      <input type="radio" name="time" value="{{ option.value }}" required data-change-option>
+      <span class="pl-orient-slots__date">{{ option.target.starts_at|date:"D M j" }}</span>
+      <span class="pl-orient-slots__time">{{ option.target.starts_at|time:"g:i A" }} to {{ option.ends_at|time:"g:i A" }}</span>
+      <span class="pl-orient-slots__with">{{ option.with_label }}</span>
+    </label>
+    {% endfor %}
+  </fieldset>
+  <div class="pl-orient-change__actions">
+    <button type="button" class="pl-btn pl-btn--secondary" @click="$dispatch('close-modal', 'change-time-{{ booking.pk }}')">Cancel</button>
+    <button type="submit" class="pl-btn pl-btn--primary" data-change-submit>Change time</button>
+  </div>
+</form>
+{% endif %}

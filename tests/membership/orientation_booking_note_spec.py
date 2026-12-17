@@ -52,6 +52,7 @@ def _fixed_context(kind: str) -> dict[str, Any]:
         "owner_url": "https://example.com/guilds/wood/",
         "owner_page_label": "guild page",
         "cancel_url": "https://example.com/cancel/abc/",
+        "change_url": "https://example.com/guilds/wood/?tab=orientations&type=1&change=2#guild-orientation",
         "cancellation_policy": "Cancel 24 hours ahead or pay a $10 late fee." if full else "",
     }
 
