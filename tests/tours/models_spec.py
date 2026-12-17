@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, date, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 
 import pytest
 from django.contrib.auth.models import User
@@ -202,3 +202,30 @@ def describe_tour_booking():
         TourBookingFactory(guide=guide, starts_at=start, party_size=5, status=TourBooking.Status.CANCELLED)
         assert TourBooking.objects.seats_taken(guide, start) == 3
         assert TourBooking.objects.seats_taken(guide, start + timedelta(hours=1)) == 0
+
+
+def describe_visitor_self_serve_rule():
+    """#1739: no cutoff; a visitor reschedules or cancels until the tour starts."""
+
+    def _booking(hours_ahead: float, status: str = TourBooking.Status.BOOKED) -> tuple[TourBooking, datetime]:
+        now = timezone.now()
+        booking = TourBookingFactory.build(
+            guide=MemberFactory.build(), starts_at=now + timedelta(hours=hours_ahead), status=status
+        )
+        return booking, now
+
+    def it_lets_a_visitor_change_a_tour_two_hours_ahead():
+        booking, now = _booking(2)
+        assert booking.self_serve_refusal(now) == ""
+
+    def it_refuses_a_started_tour():
+        booking, now = _booking(-0.1)
+        assert booking.self_serve_refusal(now) == "past"
+
+    def it_refuses_an_attended_tour():
+        booking, now = _booking(5, TourBooking.Status.ATTENDED)
+        assert booking.self_serve_refusal(now) == "past"
+
+    def it_refuses_a_cancelled_tour():
+        booking, now = _booking(2, TourBooking.Status.CANCELLED)
+        assert booking.self_serve_refusal(now) == "cancelled"

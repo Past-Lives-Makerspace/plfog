@@ -6,7 +6,7 @@ root is :func:`book`. No login: the email links carry the booking's ``self_serve
 unguessable string stored on the row, so a link works as long as the booking exists, and a
 tampered or unknown token finds no row and lands on a friendly page. Reschedule and Cancel show
 a page on GET and act only on POST, so an email client prefetching the link changes nothing; both
-refuse a cancelled or past tour and anything inside the cancel cutoff, on GET and POST alike.
+refuse a cancelled or started tour (no cutoff, #1739), on GET and POST alike.
 """
 
 from __future__ import annotations
@@ -264,10 +264,8 @@ def _invalid(request: HttpRequest) -> HttpResponse:
 
 
 def _refusal(booking: TourBooking) -> str:
-    """Why the visitor may not change this booking online right now, or ""."""
-    return booking.self_serve_refusal(
-        now=timezone.now(), cancel_cutoff_hours=FacilityTourSettings.load().cancel_cutoff_hours
-    )
+    """Why the visitor may not change this booking online right now, or "" (no cutoff, #1739)."""
+    return booking.self_serve_refusal(timezone.now())
 
 
 def _refused(request: HttpRequest, booking: TourBooking, reason: str) -> HttpResponse:

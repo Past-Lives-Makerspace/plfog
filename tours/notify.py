@@ -289,7 +289,6 @@ def visitor_context(booking: TourBooking, **extra: Any) -> dict[str, Any]:
         "address": TOUR_ADDRESS,
         "guide_name": "" if unnamed else guide_first_name(booking.guide),
         "support_email": support_email(),
-        "cancel_cutoff_hours": FacilityTourSettings.load().cancel_cutoff_hours,
         **visitor_links(booking),
         **extra,
     }

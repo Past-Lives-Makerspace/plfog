@@ -11,7 +11,7 @@ push, and :data:`tours.signals.tour_booking_changed` for part 5's Google sync) r
 the transaction has committed (:func:`_after_commit`).
 
 Staff (a Tour Guide or an admin, #949) move and cancel through the same locks with three
-differences: neither the cancel cutoff nor the minimum notice binds them (a tour that has not
+differences: the minimum notice does not bind them (a tour that has not
 started yet is theirs to change), the visitor's email may carry the staff member's message, and
 the guide hears about it only when someone else acted. Who may act on which booking, and move
 it to whose tour, is the view's check (``tours.views``).
@@ -453,9 +453,9 @@ def give_tour(booking: TourBooking, *, guide: Member, now: datetime | None = Non
 
 
 def _locked_for_change(booking: TourBooking, now: datetime) -> TourBooking:
-    """The booking's row, locked, after checking the visitor may still change it online."""
+    """The booking's row, locked, after checking the visitor may still change it online (no cutoff, #1739)."""
     locked = TourBooking.objects.select_for_update().get(pk=booking.pk)
-    reason = locked.self_serve_refusal(now=now, cancel_cutoff_hours=FacilityTourSettings.load().cancel_cutoff_hours)
+    reason = locked.self_serve_refusal(now)
     if reason:
         raise TourLockedError(reason)
     return locked
@@ -474,7 +474,7 @@ def reschedule_tour(
     visitor it is booked. Only a No preference request (#1255) waits for a guide to confirm it.
 
     Raises:
-        TourLockedError: the booking is cancelled, past, inside the cancel cutoff, or a No preference request.
+        TourLockedError: the booking is cancelled, past, or a No preference request.
         TourUnavailableError: no bookable tour then, or it is the booking's own tour.
         TourFullError: the tour has fewer seats left than the party.
     """
@@ -564,7 +564,7 @@ def cancel_tour_by_visitor(booking: TourBooking, *, now: datetime | None = None)
     """Cancel the booking from the visitor's email link, freeing its seats.
 
     Raises:
-        TourLockedError: the booking is cancelled, past, or inside the cancel cutoff.
+        TourLockedError: the booking is cancelled or past (no cutoff, #1739).
     """
     moment = now or timezone.now()
     with transaction.atomic():
