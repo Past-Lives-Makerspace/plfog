@@ -313,11 +313,11 @@ def describe_manage_page():
         assert "data-tour-book-again>Book a new tour</a>" in content
         assert "data-tour-reschedule" not in content
 
-    def it_says_too_close_inside_the_cutoff(guide: Member, hours: Any):
-        soon = TourBookingFactory(guide=guide, starts_at=timezone.now() + timedelta(hours=3))
+    def it_offers_both_buttons_two_hours_ahead(guide: Member, hours: Any):
+        soon = TourBookingFactory(guide=guide, starts_at=timezone.now() + timedelta(hours=2))
         content = _client().get(_url("manage", soon)).content.decode()
-        assert "data-tour-too-close>It is too close to your tour to change it online. Email us at" in content
-        assert "data-tour-reschedule" not in content
+        assert f'href="{_url("reschedule", soon)}"' in content and "data-tour-reschedule>Reschedule</a>" in content
+        assert f'href="{_url("cancel", soon)}"' in content and "data-tour-cancel>Cancel My Tour</a>" in content
 
     def it_thanks_a_visitor_whose_tour_has_passed(guide: Member, hours: Any):
         past = TourBookingFactory(guide=guide, starts_at=timezone.now() - timedelta(days=1))
@@ -377,15 +377,14 @@ def describe_reschedule_page():
         content = _client().post(_url("reschedule", booking), {"tour": "bad"}).content.decode()
         assert "That time is no longer open, pick another." in content
 
-    def it_shows_the_too_close_page_and_refuses_a_forged_post(guide: Member, hours: Any):
-        soon = TourBookingFactory(guide=guide, starts_at=timezone.now() + timedelta(hours=3))
-        page = _client().get(_url("reschedule", soon))
-        assert 'data-tour-reason="too_close"' in page.content.decode()
-        forged = _client().post(_url("reschedule", soon), {"tour": _key(guide, 17)})
-        assert 'data-tour-reason="too_close"' in forged.content.decode()
-        before = soon.starts_at
+    def it_moves_a_tour_two_hours_ahead(guide: Member, hours: Any):
+        soon = TourBookingFactory(guide=guide, starts_at=timezone.now() + timedelta(hours=2))
+        page = _client().get(f"{_url('reschedule', soon)}?tour={_key(guide, 17)}").content.decode()
+        assert "data-tour-move-form" in page
+        response = _client().post(_url("reschedule", soon), {"tour": _key(guide, 17)})
+        assert response["Location"] == f"{_url('manage', soon)}?moved=1"
         soon.refresh_from_db()
-        assert (soon.starts_at, soon.sequence) == (before, 0)
+        assert (soon.starts_at, soon.sequence) == (local(_day(), 17), 1)
 
     def it_refuses_a_cancelled_tour(booking: TourBooking):
         booking.status = TourBooking.Status.CANCELLED
@@ -415,12 +414,20 @@ def describe_cancel_page():
         tour = open_tour_at(guide, local(_day(), 16))
         assert tour is not None and tour.seats_left == 4
 
-    def it_shows_the_too_close_page_and_refuses_a_forged_post(guide: Member, hours: Any):
-        soon = TourBookingFactory(guide=guide, starts_at=timezone.now() + timedelta(hours=3))
-        assert 'data-tour-reason="too_close"' in _client().get(_url("cancel", soon)).content.decode()
-        assert 'data-tour-reason="too_close"' in _client().post(_url("cancel", soon)).content.decode()
+    def it_cancels_two_hours_ahead(guide: Member, hours: Any):
+        soon = TourBookingFactory(guide=guide, starts_at=timezone.now() + timedelta(hours=2))
+        assert "Cancel Your Tour?</h1>" in _client().get(_url("cancel", soon)).content.decode()
+        response = _client().post(_url("cancel", soon))
+        assert response["Location"] == f"{_url('manage', soon)}?cancelled=1"
         soon.refresh_from_db()
-        assert soon.status == TourBooking.Status.BOOKED
+        assert soon.status == TourBooking.Status.CANCELLED
+
+    def it_refuses_a_started_tour_on_both_links(guide: Member, hours: Any):
+        started = TourBookingFactory(guide=guide, starts_at=timezone.now() - timedelta(minutes=5))
+        for name in ("cancel", "reschedule"):
+            assert 'data-tour-reason="past"' in _client().post(_url(name, started)).content.decode()
+        started.refresh_from_db()
+        assert started.status == TourBooking.Status.BOOKED
 
     def it_refuses_a_past_tour(guide: Member, hours: Any):
         past = TourBookingFactory(guide=guide, starts_at=timezone.now() - timedelta(days=1))

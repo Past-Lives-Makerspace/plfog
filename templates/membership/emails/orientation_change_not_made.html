@@ -1,0 +1,11 @@
+{% extends "membership/emails/_base.html" %}
+{% block content %}
+<p style="margin: 0 0 8px; font-size: 14px; color: #55697a;">Hi {{ greeting_name }},</p>
+<p style="margin: 0 0 16px; font-size: 18px; font-weight: 700; color: #33424f;">Your orientation keeps its time</p>
+<p style="margin: 0 0 8px; font-size: 14px; color: #33424f; line-height: 1.6;">Your <strong><a href="{{ owner_url }}" style="color: #0d4876; text-decoration: none;">{{ owner_name }}</a></strong> orientation didn't move to {{ asked_starts_at|date:"l, F j" }} at {{ asked_starts_at|time:"g:i A" }}. {{ because }} It stays at your current time.</p>
+{% include "membership/emails/_slot.html" %}
+<div style="text-align: center; margin: 24px 0 0;">
+    <a href="{{ change_url }}" data-change-time style="display: inline-block; padding: 12px 32px; background-color: #0d4876; color: #FFFFFF; font-size: 14px; font-weight: 700; text-decoration: none; border-radius: 6px;">Pick another time</a>
+</div>
+<p style="margin: 16px 0 0; text-align: center; font-size: 12px; color: #55697a;">Can't make it? <a href="{{ cancel_url }}" style="color: #0d4876;">Cancel your orientation</a></p>
+{% endblock %}

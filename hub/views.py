@@ -79,6 +79,7 @@ from hub.forms import (
     GuildStaffTitleForm,
     ManageCmsForm,
     ManageFeaturesForm,
+    MarkOrientedForm,
     MemberAdminEditForm,
     MemberAgreementSettingsForm,
     MemberBadgesForm,
@@ -696,6 +697,8 @@ def _orientation_sections(
         policy = policy_for_type(orientation_type, site=site)
         # The cancel modal's fee line (#456); "" otherwise, so the modal is unchanged.
         late_cancel_warning = booking_cancel_warning(live_booking, policy) if live_booking is not None else ""
+        # Change Time (#1738): any requested or confirmed booking before it starts.
+        can_change = live_booking is not None and live_booking.is_member_changeable
         sections.append(
             {
                 "type": orientation_type,
@@ -715,6 +718,7 @@ def _orientation_sections(
                 # The booking prompts append this; "" when no late fee applies to the type.
                 "late_cancel_sentence": booking_sentence(policy, no_show=True),
                 "late_cancel_warning": late_cancel_warning,
+                "can_change": can_change,
             }
         )
     return sections
@@ -969,6 +973,8 @@ def guild_detail(request: HttpRequest, slug: str) -> HttpResponse:
     from membership.guild_roster import GuildRoster
 
     guild_roster = GuildRoster.load(guild) if can_manage_cubbies_here else None
+    # Mark Oriented (#1735): the tab's modal form, while there is a follower and a type to mark.
+    mark_oriented_form = MarkOrientedForm(guild) if guild_roster is not None and guild_roster.can_mark else None
 
     # The Kiln Tickets tab (#691): the kiln guild's page only; None (no query) on every other guild.
     from kiln.services import guild_kiln_home
@@ -1012,6 +1018,7 @@ def guild_detail(request: HttpRequest, slug: str) -> HttpResponse:
             "eyop_form": eyop_form,
             "can_edit_this_guild": can_edit_this_guild,
             "can_manage_cubbies": can_manage_cubbies_here,
+            "mark_oriented_form": mark_oriented_form,
             "product_form": product_form,
             "product_splits_formset": product_splits_formset,
             "all_guilds": all_guilds,
@@ -1509,6 +1516,12 @@ def _guild_edit_context(
     settings_obj, _ = GuildOrientationSettings.objects.get_or_create(guild=guild)
     ctx = _get_hub_context(request)
     recipients = guild.announcement_recipients()
+    # The Members tab's Add to Staff and Approve to Teach (#1735) link here with ?member=<pk>: a
+    # follower of this guild starts picked in both add forms; any other pk is ignored.
+    from membership.guild_roster import preselected_follower
+
+    preselect = preselected_follower(guild, request.GET.get("member"))
+    member_initial = {"member": preselect} if preselect is not None else None
 
     # The Reservations tab's item list (#502): every item the guild owns, active first, with a
     # Manage link only where the viewer may manage that item (editing the guild is not managing
@@ -1541,6 +1554,7 @@ def _guild_edit_context(
         "class_reviewer_ids": guild.class_reviewer_ids(),
         "can_set_class_reviewers": can_set_class_reviewers(request, guild),
         "staff_add_form": GuildStaffAddForm(
+            initial=member_initial,
             member_queryset=_staff_candidates(guild),
             guild=guild,
             allow_co_lead=_viewing_as_admin(request),
@@ -1575,7 +1589,7 @@ def _guild_edit_context(
         "reservations_settings_form": GuildReservationsSettingsForm(instance=guild),
         # The Teachers tab (#1677): the Only approved teachers switch, its message, and the list.
         "teachers_settings_form": GuildTeachersSettingsForm(instance=guild),
-        "approved_teacher_add_form": GuildApprovedTeacherAddForm(guild=guild),
+        "approved_teacher_add_form": GuildApprovedTeacherAddForm(guild=guild, initial=member_initial),
         "approved_teachers": guild.approved_teachers.order_by("full_legal_name"),
         # The Cubbies tab (#977): the guild page switch; the shelves live on the Cubbies manager.
         # Only whoever runs the guild's cubbies sees it (#1015): the lead, staff and admins.
@@ -2708,6 +2722,15 @@ def orientation_respond(request: HttpRequest, booking_pk: int) -> HttpResponse:
                     booking, note=request.POST.get("note", ""), actor=cast(User, request.user)
                 )
                 messages.success(request, "Orientation declined. We let the member know.")
+            elif action in ("confirm_change", "decline_change"):
+                # A member's change of time (#1738): the form carries the change it was drawn for.
+                result = orientations.answer_member_change(
+                    booking,
+                    confirm=action == "confirm_change",
+                    key=request.POST.get("change", ""),
+                    actor=_get_member(request),
+                )
+                messages.info(request, _CHANGE_ANSWER_MESSAGES[result])
         except OrientationError as exc:
             # E.g. a PENDING_PAYMENT checkout hold — not a booking yet, never actionable here.
             messages.error(request, str(exc))
@@ -2715,6 +2738,17 @@ def orientation_respond(request: HttpRequest, booking_pk: int) -> HttpResponse:
         return redirect(_safe_next(request, reverse("hub_orientation_respond", args=[booking.pk])))
 
     return _respond_page(request, booking)
+
+
+#: The request page's line after an Orientor answers a member's change of time (#1738).
+_CHANGE_ANSWER_MESSAGES = {
+    "change_confirmed": "The new time is confirmed. We emailed the member an updated invite.",
+    "change_declined": "Change declined. The booking keeps its time, and we let the member know.",
+    "unavailable": "That time can't be booked anymore, so the booking keeps its time. We let the member know.",
+    "passed": "That new time already passed, so the booking keeps its time.",
+    "stale": "That change was withdrawn or replaced. The page shows where things stand.",
+    "already": "This booking is no longer live, so nothing changed.",
+}
 
 
 def _respond_page(request: HttpRequest, booking: Any, *, message_form: Any = None) -> HttpResponse:
@@ -3019,6 +3053,84 @@ def orientation_cancel_mine(request: HttpRequest, booking_pk: int) -> HttpRespon
         )
         return _orientation_return(request, booking.orientation_type)
     return redirect(checkout_url)
+
+
+def _own_booking_or_403(request: HttpRequest, booking_pk: int) -> tuple[Any, HttpResponse | None]:
+    """The booking at ``booking_pk`` and ``None``, or a 403 when it is not the signed in member's own (#1738)."""
+    from membership.models import OrientationBooking
+
+    booking = get_object_or_404(
+        OrientationBooking.objects.select_related(
+            "slot", "guild", "member", "orientation_type__guild", "orientation_type__equipment"
+        ),
+        pk=booking_pk,
+    )
+    member = _get_member(request)
+    if member is None or booking.member_id != member.pk:
+        return booking, HttpResponse("Forbidden", status=403)
+    return booking, None
+
+
+@login_required
+def orientation_change_mine(request: HttpRequest, booking_pk: int) -> HttpResponse:
+    """The member's Change Time (#1738): GET the picker into the card's modal, POST the picked time.
+
+    Only the booking's member, any time before it starts (the service refuses after, whatever
+    was posted). A request moves at once; a confirmed booking keeps its time until an
+    Orientor confirms. Lands on ``next`` when it is a local path, else the owner page.
+    """
+    from hub.forms import OrientationChangeForm
+    from membership import orientations
+    from membership.models import OrientationBooking, OrientationError
+
+    booking, forbidden = _own_booking_or_403(request, booking_pk)
+    if forbidden is not None:
+        return forbidden
+    if request.method != "POST":
+        next_url = request.GET.get("next", "")
+        if not url_has_allowed_host_and_scheme(next_url, allowed_hosts={request.get_host()}):
+            next_url = ""
+        return render(
+            request,
+            "hub/partials/_orientation_change_picker.html",
+            {
+                "booking": booking,
+                "form": OrientationChangeForm(booking=booking, auto_id=f"id_change_{booking.pk}_%s")
+                if booking.is_member_changeable
+                else None,
+                "next_url": next_url,
+            },
+        )
+    form = OrientationChangeForm(request.POST, booking=booking)
+    if not form.is_valid():
+        messages.error(request, "That time is no longer open. Pick another one.")
+        return _orientation_return(request, booking.orientation_type)
+    try:
+        changed = orientations.change_orientation_time(booking, form.cleaned_data["target"])
+    except OrientationError as exc:
+        messages.error(request, str(exc))
+        return _orientation_return(request, booking.orientation_type)
+    if changed.status == OrientationBooking.Status.REQUESTED:
+        messages.success(request, "Your request moved to the new time. The Orientors for it will confirm it.")
+    else:
+        messages.success(request, "We asked the Orientors to move you. Your time stays the same until one confirms.")
+    return _orientation_return(request, booking.orientation_type)
+
+
+@login_required
+@require_POST
+def orientation_change_keep(request: HttpRequest, booking_pk: int) -> HttpResponse:
+    """Keep My Current Time (#1738): the member withdraws the change they asked for. Only the booking's member."""
+    from membership import orientations
+
+    booking, forbidden = _own_booking_or_403(request, booking_pk)
+    if forbidden is not None:
+        return forbidden
+    if orientations.withdraw_member_change(booking):
+        messages.success(request, "You kept your current time.")
+    else:
+        messages.info(request, "That change was already answered. Your booking shows where things stand.")
+    return _orientation_return(request, booking.orientation_type)
 
 
 def _own_pending_hold_or_none(request: HttpRequest, booking_pk: int) -> Any:

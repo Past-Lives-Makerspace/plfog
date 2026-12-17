@@ -34,6 +34,7 @@ from core.events.senders import emit_with_email_shell
 from core.events.templates import rendered_message
 from core.models import SiteActivity
 from core.urls_util import member_absolute_url
+from core.tasks import enqueue_at_on_commit
 from hours.follow import lock_person
 
 if TYPE_CHECKING:
@@ -47,6 +48,7 @@ if TYPE_CHECKING:
     from core.models import EventDelivery
 
     from membership.models import (
+        ChangeTarget,
         Equipment,
         Guild,
         Member,
@@ -62,12 +64,14 @@ logger = logging.getLogger(__name__)
 
 _ACTION_SALT = "orientation-action"
 _ACTION_MAX_AGE = 90 * 24 * 3600  # 90 days — long enough to schedule, bounded for safety
-_ACTIONS = frozenset({"confirm", "decline", "cancel", "accept_time", "keep_time"})
+_ACTIONS = frozenset({"confirm", "decline", "cancel", "accept_time", "keep_time", "confirm_change", "decline_change"})
 #: Marks a link minted for the one person whose email carries it (#1127): a guild request's
 #: per person send. Every other link carries no marker (see :func:`read_action_addressed`).
 _ADDRESSED_VERSION = 2
 #: The member's answers to a proposed new time (#853). Their links carry the proposal they answer.
 PROPOSAL_ACTIONS = frozenset({"accept_time", "keep_time"})
+#: An Orientor's answers to a member's change of time (#1738). Their links carry the change they answer.
+CHANGE_ACTIONS = frozenset({"confirm_change", "decline_change"})
 
 _CHECKOUT_SALT = "orientation-checkout"
 _CHECKOUT_MAX_AGE = 30 * 24 * 3600  # 30 days — outlives any Checkout session by a wide margin
@@ -188,7 +192,8 @@ def apply_token_action(
 
     Returns a short status: "confirmed", "declined", "cancelled", "accepted", "kept",
     an Accept or Keep link's refusal from :func:`answer_proposal` ("stale", "passed",
-    "unavailable"), "already" (when the booking was no longer in a state the action
+    "unavailable"), a member change's answer from :func:`answer_member_change`
+    ("change_confirmed", "change_declined", or the same refusals), "already" (when the booking was no longer in a state the action
     applies to), or for a confirm whose card hold would not charge (#1128) "card_failed"
     (declined, the member emailed) or "try_again" (Stripe unreachable, nothing changed).
     """
@@ -196,6 +201,10 @@ def apply_token_action(
 
     if action in PROPOSAL_ACTIONS:
         return answer_proposal(booking, accept=action == "accept_time", proposal=proposal)
+    if action in CHANGE_ACTIONS:
+        # Credit, as for a confirm: the link's addressee only while they still run this booking.
+        runner = recipient if recipient is not None and booking.may_be_run_by(recipient) else None
+        return answer_member_change(booking, confirm=action == "confirm_change", key=proposal, actor=runner)
     actor = recipient.user if recipient is not None else None
     statuses = OrientationBooking.Status
     if action == "cancel":
@@ -263,10 +272,11 @@ def build_ics(booking: OrientationBooking, *, method: str, status: str) -> bytes
     event.add("dtstart", slot.starts_at)
     event.add("dtend", slot.ends_at)
     event.add("dtstamp", timezone.now())
-    if booking.moved_by_guild_at is not None:
-        # A moved booking (#853) keeps its UID, so calendars update the event in place; a
-        # later SEQUENCE is what tells them this copy supersedes the one they hold.
-        event.add("sequence", ics_sequence(booking.moved_by_guild_at))
+    if booking.last_moved_at is not None:
+        # A moved booking (#853, and a member's own move, #1738) keeps its UID, so calendars
+        # update the event in place; a later SEQUENCE is what tells them this copy supersedes
+        # the one they hold.
+        event.add("sequence", ics_sequence(booking.last_moved_at))
     event.add("status", status)
     # An invitation from us to the member at the address the email goes to, so their calendar
     # applies a move or a cancel (#1287).
@@ -304,6 +314,8 @@ def _context(booking: OrientationBooking, **extra: Any) -> dict[str, Any]:
         "owner_url": booking.orientation_type.owner_page_url(),
         "owner_page_label": "equipment page" if booking.orientation_type.is_equipment_owned else "guild page",
         "cancel_url": _action_url(booking, "cancel", recipient=member),
+        # Change Time (#1738): the booking's card on its owner page, signed in, the picker open.
+        "change_url": _absolute_url(booking.member_change_path),
         # The member's booking page, where they read and answer the booking's messages.
         "messages_url": _absolute_url(booking.member_messages_url),
         # The cancelled email's guarded fee block (#456): the row and its page, set by cancel_orientation.
@@ -413,6 +425,23 @@ def _lock_used_equipment(orientation_type: OrientationType) -> None:
     list(Equipment.objects.select_for_update().filter(pk__in=used).order_by("pk"))
 
 
+def _lock_slot(slot: OrientationSlot) -> OrientationSlot:
+    """``slot`` re-read under its row lock, the last lock every seat taking path takes (#1738).
+
+    A new booking, a checkout hold and a member's change of time all take it after the
+    orientor and equipment locks, then check the seat on the locked row, so two of them racing
+    for a last seat queue here and the second sees the first. ``of=("self",)``: the nullable
+    guild join must stay outside FOR UPDATE on Postgres. Must run inside ``transaction.atomic()``.
+    """
+    from membership.models import OrientationSlot
+
+    return (
+        OrientationSlot.objects.select_for_update(of=("self",))
+        .select_related("orientation_type", "guild", "orienter", "availability")
+        .get(pk=slot.pk)
+    )
+
+
 def request_orientation(
     slot: OrientationSlot, member: Member, *, note: str = "", by_staff: bool = False, actor: User | None = None
 ) -> OrientationBooking:
@@ -432,7 +461,7 @@ def request_orientation(
     with transaction.atomic():
         _lock_orientor(slot.orienter_id)
         _lock_used_equipment(slot.orientation_type)
-        booking = slot.book(member, note=note, by_staff=by_staff)
+        booking = _lock_slot(slot).book(member, note=note, by_staff=by_staff)
     _fan_out_request(booking, actor=actor)
     return booking
 
@@ -538,7 +567,7 @@ def request_custom_orientation(
 
 
 def _carve_block_slot(
-    block: OrientationAvailabilityBlock, orientation_type: OrientationType, starts_at: datetime
+    block: OrientationAvailabilityBlock, orientation_type: OrientationType, starts_at: datetime, *, notice: bool = True
 ) -> OrientationSlot:
     """Lock the block row, recheck the interval, and carve out its 1-seat ``FROM_BLOCK`` slot.
 
@@ -553,7 +582,7 @@ def _carve_block_slot(
     from membership.models import OrientationAvailabilityBlock, OrientationSlot
 
     locked = OrientationAvailabilityBlock.objects.select_for_update().get(pk=block.pk)
-    locked.ensure_start_valid(orientation_type, starts_at)
+    locked.ensure_start_valid(orientation_type, starts_at, notice=notice)
     return OrientationSlot.objects.create(
         guild=locked.guild,
         orientation_type=orientation_type,
@@ -711,7 +740,7 @@ def start_orientation_checkout(
         raise OrientationError("This orientation doesn't charge to book.")
 
     def create_hold() -> OrientationBooking:
-        slot.ensure_bookable_for(member)
+        _lock_slot(slot).ensure_bookable_for(member)
         # amount_paid_cents stays 0 until money is actually in hand: the finalize step
         # records the card hold, and only confirming charges it. A provisional amount
         # here would make never-paid holds render as paid rows in staff surfaces.
@@ -1446,7 +1475,7 @@ def orientor_audience(booking: OrientationBooking, cache: AudienceCache | None =
     return audience
 
 
-def request_resolver_context(booking: OrientationBooking) -> dict[str, Any]:
+def request_resolver_context(booking: OrientationBooking, *, slot: OrientationSlot | None = None) -> dict[str, Any]:
     """The ``orientation_requested`` resolver context, keyed by the booking's owner type.
 
     Public because a member's message on the booking reaches the same audience
@@ -1454,11 +1483,14 @@ def request_resolver_context(booking: OrientationBooking) -> dict[str, Any]:
 
     Equipment-owned routes via the composed resolver's equipment leg
     (:func:`core.events.resolvers.guild_orienters_or_equipment_managers`);
-    guild-owned keeps the guild + slot keys so personal-slot narrowing survives.
+    guild-owned keeps the guild + slot keys so personal-slot narrowing survives. ``slot`` is the
+    time the audience is for when it is not the booking's own: a member's change asks the
+    people who run the new time (#1738).
     """
+    asked_for = slot if slot is not None else booking.slot
     if booking.orientation_type.is_equipment_owned:
-        return {"equipment": booking.orientation_type.equipment, "slot": booking.slot}
-    return {"guild": booking.guild, "slot": booking.slot}
+        return {"equipment": booking.orientation_type.equipment, "slot": asked_for}
+    return {"guild": booking.guild, "slot": asked_for}
 
 
 class _Confirmer(Enum):
@@ -1467,7 +1499,31 @@ class _Confirmer(Enum):
     SAME_AS_RUNNER = "same_as_runner"
 
 
-def _emit_lead_request(booking: OrientationBooking) -> None:
+@dataclass(frozen=True)
+class _RequestNotice:
+    """What one request notice asks the Orientors to answer (#1738).
+
+    A new request (the default), a request the member moved to another time (its own
+    ``period``, so the new time's people hear it), or a confirmed booking's change of time:
+    ``slot`` is the time asked for, ``moving_from`` the time it leaves, and the Confirm and
+    Decline links carry ``key``, the change they answer.
+    """
+
+    period: str
+    slot: OrientationSlot
+    confirm_action: str = "confirm"
+    decline_action: str = "decline"
+    key: str = ""
+    moving_from: OrientationSlot | None = None
+    new_request: bool = True
+
+
+def _new_request(booking: OrientationBooking) -> _RequestNotice:
+    """The notice of a new request for the booking's own time: one per booking, whoever it reaches."""
+    return _RequestNotice(period=f"booking:{booking.pk}:request", slot=booking.slot)
+
+
+def _emit_lead_request(booking: OrientationBooking, notice: _RequestNotice | None = None) -> None:
     """Tell the request's audience a member asked for an orientation: email + bell (Decision 7).
 
     One audience for every channel, the ``orientation_requested`` resolver
@@ -1485,26 +1541,34 @@ def _emit_lead_request(booking: OrientationBooking) -> None:
     keeps one send to every manager whose links name the slot's manager, or nobody, unaddressed.
 
     The guild lead and Co-Leads get a line in the next morning's staff digest too
-    (:func:`_queue_lead_digest_line`, #1299).
+    (:func:`_queue_lead_digest_line`, #1299), for a new request only.
+
+    ``notice`` is what is asked (:class:`_RequestNotice`); by default a new request for the
+    booking's own time. A moved request or a member's change of time reaches the people who
+    run the time it asks for.
     """
     from core.events.resolvers import guild_orienters_or_equipment_managers
     from membership.models import Member
 
-    user_ids = [user.pk for user, _reason in guild_orienters_or_equipment_managers(request_resolver_context(booking))]
+    notice = notice or _new_request(booking)
+    context = request_resolver_context(booking, slot=notice.slot)
+    user_ids = [user.pk for user, _reason in guild_orienters_or_equipment_managers(context)]
     members = {member.user_id: member for member in Member.objects.filter(user_id__in=user_ids)}
-    _queue_lead_digest_line(booking, [members[user_id] for user_id in user_ids if user_id in members])
+    if notice.new_request:
+        _queue_lead_digest_line(booking, [members[user_id] for user_id in user_ids if user_id in members])
     if booking.orientation_type.is_equipment_owned:
         # Managers confirm explicitly, so a shared slot's email-link decline is unattributed;
         # make_action_token accepts recipient=None.
-        responder = booking.slot.orienter if booking.slot.orienter_id is not None else None
-        _send_request(booking, responder=responder, recipient_user_ids=None, addressed=False)
+        responder = notice.slot.orienter if notice.slot.orienter_id is not None else None
+        _send_request(booking, notice, responder=responder, recipient_user_ids=None, addressed=False)
         return
     for user_id in user_ids:
-        _send_request(booking, responder=members[user_id], recipient_user_ids={user_id}, addressed=True)
+        _send_request(booking, notice, responder=members[user_id], recipient_user_ids={user_id}, addressed=True)
 
 
 def _send_request(
     booking: OrientationBooking,
+    notice: _RequestNotice,
     *,
     responder: Member | None,
     recipient_user_ids: set[int] | None,
@@ -1514,26 +1578,47 @@ def _send_request(
 
     ``addressed`` marks the links as minted for their one reader. No activity row: the
     caller (:func:`_fan_out_request`) logs the request's own row with its member and booking.
+    A member's change of time (``notice.moving_from``) says so in the subject, the bell and
+    the email, which shows both times.
     """
+    owner_name = booking.orientation_type.owner_name
+    name = booking.member.staff_label
     ctx = _context(
         booking,
+        slot=notice.slot,
+        moving_from=notice.moving_from,
         # The member's newest message: the request's note, shown as the email's Note line.
         member_message=booking.latest_message(from_staff=False),
         respond_url=_absolute_url(reverse("hub_orientation_respond", args=[booking.pk])),
-        confirm_url=_action_url(booking, "confirm", recipient=responder, addressed=addressed),
-        decline_url=_action_url(booking, "decline", recipient=responder, addressed=addressed),
+        confirm_url=_action_url(
+            booking, notice.confirm_action, recipient=responder, proposal=notice.key, addressed=addressed
+        ),
+        decline_url=_action_url(
+            booking, notice.decline_action, recipient=responder, proposal=notice.key, addressed=addressed
+        ),
     )
+    if notice.moving_from is None:
+        subject = f"New orientation request — {owner_name}"
+        title = "New orientation request"
+        body = f"{name} requested an orientation for {owner_name}."
+    else:
+        subject = f"Orientation time change request — {owner_name}"
+        title = "Orientation time change request"
+        body = (
+            f"{name} asked to move their {owner_name} orientation from "
+            f"{_when(notice.moving_from.starts_at)} to {_when(notice.slot.starts_at)}."
+        )
     emit_with_email_shell(
         "orientation_requested",
-        context=request_resolver_context(booking),
-        subject=f"New orientation request — {booking.orientation_type.owner_name}",
+        context=request_resolver_context(booking, slot=notice.slot),
+        subject=subject,
         text_template="membership/emails/orientation_lead_request.txt",
         html_template="membership/emails/orientation_lead_request.html",
         template_context=ctx,
-        in_app_title="New orientation request",
-        in_app_body=f"{booking.member.staff_label} requested an orientation for {booking.orientation_type.owner_name}.",
+        in_app_title=title,
+        in_app_body=body,
         url=reverse("hub_orientation_respond", args=[booking.pk]),
-        period=f"booking:{booking.pk}:request",
+        period=notice.period,
         recipient_user_ids=recipient_user_ids,
         log_activity=False,
     )
@@ -1656,9 +1741,17 @@ def send_waiting_requests(member_id: int, guild_id: int | None = None, equipment
             continue
         if booking.orientation_type.is_equipment_owned:
             responder = booking.slot.orienter if booking.slot.orienter_id is not None else None
-            _send_request(booking, responder=responder, recipient_user_ids={member.user_id}, addressed=False)
+            _send_request(
+                booking,
+                _new_request(booking),
+                responder=responder,
+                recipient_user_ids={member.user_id},
+                addressed=False,
+            )
         else:
-            _send_request(booking, responder=member, recipient_user_ids={member.user_id}, addressed=True)
+            _send_request(
+                booking, _new_request(booking), responder=member, recipient_user_ids={member.user_id}, addressed=True
+            )
 
 
 @dataclass(frozen=True)
@@ -2222,7 +2315,13 @@ def proposal_verdict(booking: OrientationBooking, proposal: str) -> str:
 
 
 def proposal_link_verdict(booking: OrientationBooking, action: str, proposal: str) -> str:
-    """What the no-login page says before the click: "" for a live link or any other action's link."""
+    """What the no-login page says before the click: "" for a live link or any other action's link.
+
+    An Accept or Keep link answers a proposal; a change's Confirm or Decline (#1738) answers the
+    change its ``proposal`` key names.
+    """
+    if action in CHANGE_ACTIONS:
+        return change_verdict(booking, proposal)
     if action not in PROPOSAL_ACTIONS:
         return ""
     return proposal_verdict(booking, proposal)
@@ -2281,6 +2380,387 @@ def answer_proposal(booking: OrientationBooking, *, accept: bool, proposal: str)
         _tell_lead_of_confirmation(locked, confirmer=proposer)
     _tell_leaders_of_answer(locked, key, accepted=accept)
     return "accepted" if accept else "kept"
+
+
+# ── A member changing their own time (#1738) ─────────────────────────────────
+
+
+@dataclass(frozen=True)
+class ChangeOption:
+    """One time the Change Time picker offers: its form value, when, with whom, and what taking it takes."""
+
+    value: str
+    target: ChangeTarget
+    ends_at: datetime
+    with_label: str
+
+
+def change_options(booking: OrientationBooking) -> list[ChangeOption]:
+    """The open times a member may change ``booking`` to, soonest first.
+
+    The times the owner page offers a new booking of the same type: posted times with a free
+    seat (``bookable()``, then the type's Booking notice, :meth:`OrientationType.offerable_slots`)
+    and, for a guild's type, every start inside its open windows
+    (:meth:`OrientationAvailabilityBlock.valid_starts_for`). The booking's own time is left out.
+    A fixed number of queries: the slots, the windows and their free time.
+    """
+    from membership.models import ChangeTarget, OrientationAvailabilityBlock, OrientationSlot
+
+    orientation_type = booking.orientation_type
+    current = booking.slot.starts_at
+    slots = (
+        OrientationSlot.objects.bookable()
+        .filter(orientation_type=orientation_type)
+        .with_seat_holding_count()  # is_full reads the annotation: no COUNT per row
+        .select_related("orientation_type", "orienter")
+        .order_by("starts_at")
+    )
+    options = [
+        ChangeOption(
+            value=f"slot:{slot.pk}",
+            target=ChangeTarget(starts_at=slot.starts_at, slot=slot),
+            ends_at=slot.ends_at,
+            with_label=slot.with_label,
+        )
+        for slot in orientation_type.offerable_slots([slot for slot in slots if not slot.is_full])
+        if slot.starts_at != current
+    ]
+    if orientation_type.guild_id is not None:
+        blocks = list(
+            OrientationAvailabilityBlock.objects.offered()
+            .filter(guild_id=orientation_type.guild_id)
+            .select_related("orienter", "guild", "orientation_type")
+            .order_by("starts_at")
+        )
+        free_by_block = OrientationAvailabilityBlock.free_intervals_by_block(blocks)
+        length = timedelta(minutes=orientation_type.duration_minutes)
+        for block in blocks:
+            if not block.admits(orientation_type):
+                continue
+            for start in block.valid_starts_for(orientation_type, free=free_by_block[block.pk]):
+                if start == current:
+                    continue
+                options.append(
+                    ChangeOption(
+                        value=f"block:{block.pk}:{start.isoformat()}",
+                        target=ChangeTarget(starts_at=start, block=block),
+                        ends_at=start + length,
+                        with_label=f"with {block.orienter.display_name}",
+                    )
+                )
+    return sorted(options, key=lambda option: (option.target.starts_at, option.value))
+
+
+def _ensure_change_target(locked: OrientationBooking, target: ChangeTarget) -> None:
+    """Raise :class:`OrientationError` unless ``target`` is a time ``locked`` may change to right now.
+
+    The check a confirmed booking's change is recorded under: the time is this booking's type,
+    is not its own time, and has a seat (a posted slot, :meth:`OrientationSlot.ensure_seat_open`)
+    or a free start (a window, :meth:`OrientationAvailabilityBlock.ensure_start_valid`). Nothing
+    is reserved; :func:`_take_change_target` checks again under the locks when it is taken.
+    """
+    from membership.models import OrientationError
+
+    if target.starts_at == locked.slot.starts_at:
+        raise OrientationError("That's already your time. Pick another one.")
+    if target.block is not None:
+        target.block.ensure_start_valid(locked.orientation_type, target.starts_at)
+        return
+    slot = cast("OrientationSlot", target.slot)
+    if slot.orientation_type_id != locked.orientation_type_id:
+        raise OrientationError("That time is for a different orientation.")
+    slot.ensure_seat_open()
+
+
+def _take_change_target(
+    locked: OrientationBooking, target: ChangeTarget, *, confirming: bool = False
+) -> OrientationSlot:
+    """Take a seat at ``target`` for ``locked``: the posted slot re-read under its row lock, or a carved window segment.
+
+    The locks every booking path takes, in their order: the orientor (:func:`_lock_orientor`),
+    the equipment the type uses (:func:`_lock_used_equipment`), then the slot row or the window
+    (:func:`_carve_block_slot`). Under them the seat is checked again, so two members racing for
+    a last seat queue on the slot row and the second is refused. Must run inside a savepoint the
+    caller opens, so a refusal leaves no carved slot behind. ``confirming`` is an Orientor's
+    Confirm of a change already asked: the Booking notice was checked when the member asked, so
+    it is not checked again (the time may have come inside it since).
+
+    Raises:
+        OrientationError: The time is gone, full, busy or no longer this booking's to take.
+    """
+    from membership.models import OrientationError, OrientationSlot
+
+    orientation_type = locked.orientation_type
+    if target.block is not None:
+        _lock_orientor(target.block.orienter_id)
+        _lock_used_equipment(orientation_type)
+        slot = _carve_block_slot(target.block, orientation_type, target.starts_at, notice=not confirming)
+    else:
+        posted = cast(OrientationSlot, target.slot)
+        _lock_orientor(posted.orienter_id)
+        _lock_used_equipment(orientation_type)
+        slot = _lock_slot(posted)
+        if slot.orientation_type_id != orientation_type.pk:
+            raise OrientationError("That time is for a different orientation.")
+    if slot.starts_at == locked.slot.starts_at:
+        raise OrientationError("That's already your time. Pick another one.")
+    slot.ensure_seat_open(by_staff=confirming)
+    return slot
+
+
+def _asked_slot(booking: OrientationBooking, target: ChangeTarget) -> OrientationSlot:
+    """The time a change asks for, as a slot: the posted one, or an unsaved one inside the window.
+
+    Never saved. It names the time, the place and the orientor for the request notice and its
+    audience (a window's own orientor, like the segment a booking would carve there).
+    """
+    from membership.models import OrientationSlot
+
+    if target.slot is not None:
+        return target.slot
+    block = cast("OrientationAvailabilityBlock", target.block)
+    orientation_type = booking.orientation_type
+    return OrientationSlot(
+        guild=block.guild,
+        orientation_type=orientation_type,
+        orienter=block.orienter,
+        block=block,
+        starts_at=target.starts_at,
+        ends_at=target.starts_at + timedelta(minutes=orientation_type.duration_minutes),
+        seats=1,
+        location=block.location or orientation_type.default_location,
+        source=OrientationSlot.Source.FROM_BLOCK,
+    )
+
+
+def change_orientation_time(booking: OrientationBooking, target: ChangeTarget) -> OrientationBooking:
+    """The member's Change Time: move a request now, or ask the Orientors to move a confirmed booking.
+
+    Decides on the row-locked booking, any time before it starts
+    (:meth:`OrientationBooking.ensure_member_changeable`). A request moves at once to
+    ``target`` and stays a request, its payment or card hold with it; the new time's people get
+    the request notice a new booking gets, and the old time's people a bell that it moved. A
+    confirmed booking keeps its time: the change is recorded, the people who run the new time get
+    Confirm and Decline, and it closes by itself once its time passes
+    (:func:`close_passed_change`). A second change replaces the first. Nothing is refunded or
+    charged, and the booking never counts as moved by the guild.
+
+    Returns:
+        The booking as saved.
+
+    Raises:
+        OrientationError: A booking that can no longer change, or a time that is gone, full or busy.
+    """
+    from membership.models import OrientationBooking
+
+    old_slot: OrientationSlot | None = None
+    with transaction.atomic():
+        locked = _locked_booking(booking)
+        locked.ensure_member_changeable()
+        if locked.status == OrientationBooking.Status.REQUESTED:
+            old_slot = locked.slot
+            with transaction.atomic():
+                slot = _take_change_target(locked, target)
+                locked.change_to(slot)
+                _tidy_left_slot(old_slot)
+        else:
+            _ensure_change_target(locked, target)
+            locked.record_change(target)
+            # Closed at its own time, or at the booking's own start when that comes first.
+            closes_at = min(target.starts_at, locked.slot.starts_at)
+            enqueue_at_on_commit(close_passed_change, closes_at, locked.pk, locked.change_key)
+    if old_slot is not None:
+        _tell_of_moved_request(locked, old_slot)
+    else:
+        key = locked.change_key
+        _emit_lead_request(
+            locked,
+            _RequestNotice(
+                period=f"booking:{locked.pk}:change:{key}",
+                slot=_asked_slot(locked, target),
+                confirm_action="confirm_change",
+                decline_action="decline_change",
+                key=key,
+                moving_from=locked.slot,
+                new_request=False,
+            ),
+        )
+    return locked
+
+
+def _tell_of_moved_request(booking: OrientationBooking, old_slot: OrientationSlot) -> None:
+    """A request moved by its member: they get the request email again, the new time's people the request, the old time's a bell.
+
+    The member's email is the request-received one for the new time, with its tentative invite
+    under the booking's own UID at a later SEQUENCE (:func:`build_ics`), so their calendar moves
+    the old tentative event rather than keeping it beside the new one.
+
+    The new time's notice is the one a new booking sends, on its own period so the people who
+    already heard of this booking still hear of the new time. The old time's people get only a
+    bell, like a cancel: it no longer needs them.
+    """
+    _emit_member_email(
+        booking,
+        action=f"request:{booking.slot_id}",
+        subject=f"Orientation request received — {booking.orientation_type.owner_name}",
+        template="orientation_request",
+        ics=_ics(booking, method="REQUEST", status="TENTATIVE"),
+    )
+    _emit_lead_request(
+        booking,
+        _RequestNotice(period=f"booking:{booking.pk}:request:{booking.slot_id}", slot=booking.slot, new_request=False),
+    )
+    emit(
+        "orientation_requested",
+        context=request_resolver_context(booking, slot=old_slot),
+        title="Orientation request moved",
+        body=(
+            f"{booking.member.staff_label} moved their {booking.orientation_type.owner_name} orientation request "
+            f"from {_when(old_slot.starts_at)} to {_when(booking.slot.starts_at)}."
+        ),
+        url=reverse("hub_orientation_respond", args=[booking.pk]),
+        period=f"booking:{booking.pk}:moved_from:{old_slot.pk}",
+        suppress_email=True,
+        log_activity=False,
+    )
+
+
+def withdraw_member_change(booking: OrientationBooking) -> bool:
+    """Keep My Current Time: drop the member's open change. False when none was open any more."""
+    with transaction.atomic():
+        locked = _locked_booking(booking)
+        if locked.change_requested_at is None:
+            return False
+        locked.clear_change()
+    return True
+
+
+def change_verdict(booking: OrientationBooking, key: str) -> str:
+    """Whether an answer drawn for change ``key`` may still act on ``booking``: "" when it may.
+
+    Otherwise ``"already"`` (the booking is no longer live), ``"stale"`` (that change was
+    answered, withdrawn or replaced, or none was named) or ``"passed"`` (its time, or the
+    booking's own, came first; an answer then closes it and tells the member).
+    The one rule for the answer on the locked row and for the no-login page before the click.
+    """
+    from membership.models import OrientationBooking
+
+    if booking.status not in (OrientationBooking.Status.REQUESTED, OrientationBooking.Status.CONFIRMED):
+        return "already"
+    if not key or key != booking.change_key:
+        return "stale"
+    if not booking.has_open_change:
+        return "passed"
+    return ""
+
+
+def answer_member_change(booking: OrientationBooking, *, confirm: bool, key: str, actor: Member | None = None) -> str:
+    """An Orientor's Confirm or Decline of the member's change ``key`` (the request page or an emailed link).
+
+    Confirm takes a seat at the new time under the locks (:func:`_take_change_target`) and moves
+    the booking there, still confirmed, credited to whoever runs the new time; the member gets
+    the moved email with a new invite. Decline, or a time that can no longer be had, drops the
+    change and leaves the booking where it was; the member is told. Both decide on the
+    row-locked booking (:func:`change_verdict`), so a second answer, a withdrawal or a newer
+    change that landed first wins and this one changes nothing. No money moves.
+
+    Returns:
+        ``"change_confirmed"``, ``"change_declined"``, ``"unavailable"`` (the time filled up or
+        went away: declined for it), ``"passed"`` (closed, nothing moved), or a
+        :func:`change_verdict` refusal (``"already"``, ``"stale"``).
+    """
+    from membership.models import OrientationError
+
+    outcome = ""
+    old_starts_at: datetime | None = None
+    with transaction.atomic():
+        locked = _locked_booking(booking)
+        verdict = change_verdict(locked, key)
+        if verdict and verdict != "passed":
+            return verdict
+        asked_at = cast(datetime, locked.change_starts_at)
+        target = locked.change_target
+        if verdict == "passed":
+            # Its time, or the booking's own, came first: close it and do nothing else.
+            locked.clear_change()
+            outcome = "passed"
+        elif not confirm:
+            locked.clear_change()
+            outcome = "change_declined"
+        elif target is None:
+            locked.clear_change()
+            outcome = "unavailable"
+        else:
+            old_slot = locked.slot
+            try:
+                with transaction.atomic():
+                    slot = _take_change_target(locked, target, confirming=True)
+                    locked.change_to(slot, oriented_by=actor)
+                    _tidy_left_slot(old_slot)
+                old_starts_at = old_slot.starts_at
+                outcome = "change_confirmed"
+            except OrientationError:
+                locked.clear_change()
+                outcome = "unavailable"
+    if old_starts_at is not None:
+        _emit_moved(locked, old_starts_at)
+    else:
+        _emit_change_not_made(locked, asked_at, reason=_NOT_MADE_REASONS[outcome])
+    return outcome
+
+
+@task
+def close_passed_change(booking_id: int, key: str) -> None:
+    """Close a member's change nobody answered before its time (#1738), and tell the member.
+
+    Enqueued for the change's own start, or the booking's own when that comes first, when it is
+    recorded. Safe to run twice and harmless
+    after an answer: it acts only while that same change is still recorded and its time has come.
+    """
+    from membership.models import OrientationBooking
+
+    booking = OrientationBooking.objects.filter(pk=booking_id).first()
+    if booking is None:
+        return
+    with transaction.atomic():
+        locked = _locked_booking(booking)
+        if change_verdict(locked, key) != "passed":
+            return
+        asked_at = cast(datetime, locked.change_starts_at)
+        locked.clear_change()
+    _emit_change_not_made(locked, asked_at, reason="passed")
+
+
+#: Which sentence tells the member why each answer left their change unmade.
+_NOT_MADE_REASONS = {"change_declined": "declined", "unavailable": "full", "passed": "passed"}
+
+#: Why a member's change did not happen, in the member's words (#1738).
+_CHANGE_NOT_MADE = {
+    "declined": "The Orientors couldn't make the new time work.",
+    "full": "That time filled up or is no longer open.",
+    "passed": "Nobody confirmed the new time in time.",
+}
+
+
+def _emit_change_not_made(booking: OrientationBooking, asked_at: datetime, *, reason: str) -> None:
+    """Email and bell the member that their change of time did not happen; their booking stays where it was."""
+    from membership.models import moment_key
+
+    owner_name = booking.orientation_type.owner_name
+    because = _CHANGE_NOT_MADE[reason]
+    _emit_member_email(
+        booking,
+        action=f"change_not_made:{moment_key(asked_at)}:{reason}",
+        subject=f"Your {owner_name} orientation keeps its time",
+        template="orientation_change_not_made",
+        extra_context={"asked_starts_at": asked_at, "because": because},
+        ics=None,
+        in_app_title="Your orientation keeps its time",
+        in_app_body=(
+            f"Your orientation for {owner_name} didn't move to {_when(asked_at)}. {because} "
+            f"It stays on {_when(booking.slot.starts_at)}."
+        ),
+    )
 
 
 def cancel_slot(slot: OrientationSlot, *, reason: str = "", actor: User | None = None) -> None:

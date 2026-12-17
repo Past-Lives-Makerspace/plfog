@@ -1726,21 +1726,20 @@ class TourBooking(models.Model):
         """
         return self.status != self.Status.CANCELLED and not self.is_shared_request
 
-    def self_serve_refusal(self, *, now: datetime, cancel_cutoff_hours: int) -> str:
-        """Why the visitor may not move or cancel this tour from the email links, or "" when they may.
+    def self_serve_refusal(self, now: datetime) -> str:
+        """Why the visitor may not reschedule or cancel this tour from the email links, or "" when they may.
 
-        ``"cancelled"`` for a cancelled tour, ``"past"`` for one that has started or been marked
-        attended or no show, and ``"too_close"`` inside the cancel cutoff (Tour Settings). Checked
-        on the GET that shows a page and again on the POST that acts, so a forged POST is refused
-        the same way. A request (#1166) may be cancelled like a booking; only Reschedule waits for
-        the guide to confirm it (:func:`tours.booking.reschedule_tour`).
+        ``"cancelled"`` for a cancelled tour and ``"past"`` for one that has started or been marked
+        attended or no show. No cutoff (#1739): a tour is free, so a change up to its start only
+        frees the guide. Checked on the GET that shows a page and again on the POST that acts, so a
+        forged POST is refused the same way. A request (#1166) may be cancelled like a booking; only
+        Reschedule waits for a No preference request's guide to confirm it
+        (:func:`tours.booking.reschedule_tour`).
         """
         if self.status == self.Status.CANCELLED:
             return "cancelled"
         if self.status not in self.UPCOMING or self.starts_at <= now:
             return "past"
-        if self.starts_at - now < timedelta(hours=cancel_cutoff_hours):
-            return "too_close"
         return ""
 
 

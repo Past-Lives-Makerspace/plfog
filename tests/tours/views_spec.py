@@ -96,7 +96,6 @@ def describe_tour_settings():
             "closed_message": "Back soon.",
             "booking_horizon_days": "7",
             "min_notice_hours": "12",
-            "cancel_cutoff_hours": "48",
             "default_tour_minutes": "90",
             "default_seats": "8",
         }
@@ -111,10 +110,9 @@ def describe_tour_settings():
         assert (
             saved.booking_horizon_days,
             saved.min_notice_hours,
-            saved.cancel_cutoff_hours,
             saved.default_tour_minutes,
             saved.default_seats,
-        ) == (7, 12, 48, 90, 8)
+        ) == (7, 12, 90, 8)
 
     def it_shows_a_field_error_and_saves_nothing_out_of_range(admin: Member):
         response = signed_in(admin).post(SETTINGS, _post(booking_horizon_days="400"))

@@ -6,24 +6,46 @@ the whole list is on the page), then the house .pl-members-table with an Actions
 stacked into labelled cards on a phone with the "..." pinned top right. roster is a
 membership.guild_roster.GuildRoster. Directory privacy does not apply here: the guild's leadership
 sees every follower's photo, pronouns and Discord handle (the Member Directory keeps its own rules).
+The tab is the lead's starting point for one person (#1735): a checkbox per row and one in the head
+for every row the filter shows; ticking any shows the selection bar (N selected, Mark Oriented,
+Email in BCC, Clear). Mark Oriented sends the chosen members with pl-mark-oriented to the
+guild-mark-oriented modal. Lead, Staff, Teacher and Cubby pills sit beside the name. Each hand
+record and each approved teacher gets its confirm here, opened from the row menu.
 {% endcomment %}
-<section class="hub-card pl-guild-members" aria-label="Guild members" x-data="{ show: 'all' }" data-guild-members>
+<section class="hub-card pl-guild-members" aria-label="Guild members" data-guild-members
+         x-data="{ show: 'all', picked: [],
+                   boxes() { return [...this.$root.querySelectorAll('[data-members-pick]')]; },
+                   shown() { return this.boxes().filter((box) => this.show === 'all' || this.show === box.dataset.state); },
+                   allShown() { const shown = this.shown(); return shown.length > 0 && shown.every((box) => this.picked.includes(box.value)); },
+                   toggleAll(on) { const values = this.shown().map((box) => box.value); this.picked = on ? [...new Set([...this.picked, ...values])] : this.picked.filter((value) => !values.includes(value)); },
+                   chosen() { return this.boxes().filter((box) => this.picked.includes(box.value)); },
+                   mailto() { return 'mailto:?bcc=' + this.chosen().map((box) => box.dataset.email).filter(Boolean).map(encodeURIComponent).join(','); },
+                   mark() { this.$dispatch('pl-mark-oriented', {members: this.chosen().map((box) => ({pk: box.value, name: box.dataset.name}))}); this.$dispatch('open-modal', 'guild-mark-oriented'); } }">
   <div class="pl-guild-members__header">
     <p class="pl-guild-members__count" data-testid="guild-members-count">{{ roster.rows|length }} member{{ roster.rows|length|pluralize }} follow{{ roster.rows|length|pluralize:"s," }} this guild</p>
     {% if roster.rows %}
+    <div class="pl-guild-members__tools">
     <div class="pl-equip-chips pl-guild-members__chips" role="group" aria-label="Show" data-guidance-target="guild.members-filter">
       <button type="button" class="pl-equip-chip" :class="show === 'all' && 'pl-equip-chip--active'" :aria-pressed="show === 'all'" @click="show = 'all'" data-members-filter="all">All <span class="pl-guild-members__chip-count">{{ roster.rows|length }}</span></button>
       <button type="button" class="pl-equip-chip" :class="show === 'oriented' && 'pl-equip-chip--active'" :aria-pressed="show === 'oriented'" @click="show = 'oriented'" data-members-filter="oriented">Oriented <span class="pl-guild-members__chip-count">{{ roster.oriented_count }}</span></button>
       <button type="button" class="pl-equip-chip" :class="show === 'not' && 'pl-equip-chip--active'" :aria-pressed="show === 'not'" @click="show = 'not'" data-members-filter="not">Not Oriented <span class="pl-guild-members__chip-count">{{ roster.not_oriented_count }}</span></button>
     </div>
+    </div>
     {% endif %}
   </div>
 
   {% if roster.rows %}
+  <div class="pl-guild-members__selection" role="region" aria-label="Selected members" x-show="picked.length" x-cloak data-testid="guild-members-selection">
+    <span class="pl-guild-members__selection-count" x-text="picked.length + ' selected'"></span>
+    {% if mark_oriented_form %}<button type="button" class="pl-btn pl-btn--primary pl-btn--sm" @click="mark()" data-testid="guild-members-mark-oriented" data-guidance-target="guild.members-mark-oriented">Mark Oriented</button>{% endif %}
+    <a class="pl-btn pl-btn--secondary pl-btn--sm" :href="mailto()" hx-boost="false" data-testid="guild-members-email">Email</a>
+    <button type="button" class="pl-btn pl-btn--secondary pl-btn--sm" @click="picked = []" data-testid="guild-members-clear">Clear</button>
+  </div>
   <div class="pl-guild-members__table-wrap">
     <table class="pl-members-table pl-guild-members-table">
       <thead>
         <tr>
+          <th scope="col" class="pl-guild-members-table__pick"><input type="checkbox" aria-label="Select every member shown" :checked="allShown()" @change="toggleAll($event.target.checked)" data-testid="guild-members-pick-all"></th>
           <th scope="col">Member</th>
           <th scope="col">Joined</th>
           <th scope="col">Discord</th>
@@ -36,6 +58,7 @@ sees every follower's photo, pronouns and Discord handle (the Member Directory k
         {% with person=row.member %}
         {% concat "Actions for " person.display_name as gm_menu_label %}
         <tr data-testid="guild-member-row" data-member="{{ person.pk }}" data-oriented="{% if row.is_oriented %}yes{% else %}no{% endif %}" x-show="show === 'all' || show === '{% if row.is_oriented %}oriented{% else %}not{% endif %}'">
+          <td class="pl-guild-members-table__pick"><input type="checkbox" value="{{ person.pk }}" x-model="picked" aria-label="Select {{ person.display_name }}" data-members-pick data-state="{% if row.is_oriented %}oriented{% else %}not{% endif %}" data-name="{{ person.display_name }}" data-email="{{ person.primary_email|default:'' }}"></td>
           <td class="pl-guild-members-table__member">
             <div class="pl-guild-members-table__who">
               {% if person.profile_photo %}
@@ -44,7 +67,7 @@ sees every follower's photo, pronouns and Discord handle (the Member Directory k
               <span class="pl-guild-members-table__avatar pl-guild-members-table__avatar--initials" aria-hidden="true">{{ person.initials }}</span>
               {% endif %}
               <span class="pl-guild-members-table__identity">
-                <span class="pl-guild-members-table__name">{{ person.display_name }}{% if not row.is_account_active %} <span class="hub-pill hub-pill--neutral pl-guild-members-table__status" data-fact="status">{{ person.get_status_display }}</span>{% endif %}</span>
+                <span class="pl-guild-members-table__name">{{ person.display_name }}{% if not row.is_account_active %} <span class="hub-pill hub-pill--neutral pl-guild-members-table__status" data-fact="status">{{ person.get_status_display }}</span>{% endif %}{% if row.is_lead or row.is_staff or row.is_teacher or row.cubby_label %} <span class="pl-guild-members-table__roles" data-fact="roles">{% if row.is_lead %}<span class="hub-pill hub-pill--ok" data-role="lead">Lead</span>{% endif %}{% if row.is_staff %}<span class="hub-pill hub-pill--neutral" data-role="staff">Staff</span>{% endif %}{% if row.is_teacher %}<span class="hub-pill hub-pill--neutral" data-role="teacher">Teacher</span>{% endif %}{% if row.cubby_label %}<span class="hub-pill hub-pill--neutral" data-role="cubby">Cubby {{ row.cubby_label }}</span>{% endif %}</span>{% endif %}</span>
                 {% if person.pronouns %}<span class="pl-guild-members-table__sub">{{ person.pronouns }}</span>{% endif %}
                 {% if person.discord_handle %}<span class="pl-guild-members-table__sub" data-fact="discord-handle">{{ person.discord_handle }}</span>{% endif %}
               </span>
@@ -63,7 +86,7 @@ sees every follower's photo, pronouns and Discord handle (the Member Directory k
             {% endif %}
           </td>
           <td class="pl-guild-members-table__actions">
-            {% include "components/row_actions.html" with menu_include="hub/partials/_guild_members_menu.html" menu_label=gm_menu_label %}
+            <span class="pl-guild-members-table__menu"{% if forloop.first %} data-guidance-target="guild.members-actions"{% endif %}>{% include "components/row_actions.html" with menu_include="hub/partials/_guild_members_menu.html" menu_label=gm_menu_label %}</span>
           </td>
         </tr>
         {% endwith %}
@@ -73,6 +96,17 @@ sees every follower's photo, pronouns and Discord handle (the Member Directory k
     {% if not roster.oriented_count %}<p class="hub-text-muted pl-guild-members__empty" x-show="show === 'oriented'" x-cloak data-testid="guild-members-filter-empty">Nobody who follows this guild is oriented yet.</p>{% endif %}
     {% if not roster.not_oriented_count %}<p class="hub-text-muted pl-guild-members__empty" x-show="show === 'not'" x-cloak data-testid="guild-members-filter-empty">Everyone who follows this guild is oriented.</p>{% endif %}
   </div>
+  {% for row in roster.rows %}{% for record in row.records %}
+  {% url "hub_guild_orientation_record_remove" guild.pk record.pk as gm_remove_url %}
+  {% concat "gm-remove-record-" record.pk as gm_remove_id %}
+  {% concat "Remove " row.member.display_name "'s " record.orientation_type.name " orientation? A booking they completed still counts." as gm_remove_message %}
+  {% include "components/confirm_modal.html" with confirm_id=gm_remove_id confirm_title="Remove Orientation" confirm_message=gm_remove_message confirm_action_url=gm_remove_url confirm_button_text="Remove Orientation" %}
+  {% endfor %}{% if row.is_teacher %}
+  {% url "hub_guild_approved_teacher_remove" guild.pk row.member.pk as gm_unteach_url %}
+  {% concat "gm-unteach-" row.member.pk as gm_unteach_id %}
+  {% include "components/confirm_modal.html" with confirm_id=gm_unteach_id confirm_title="Remove from Teachers?" confirm_message="They will no longer be able to file new classes for this guild while only approved teachers can teach. Their classes stay as they are." confirm_action_url=gm_unteach_url confirm_button_text="Remove Teacher" %}
+  {% endif %}{% endfor %}
+  {% if mark_oriented_form %}{% include "components/modal.html" with modal_id="guild-mark-oriented" modal_title="Mark Members Oriented" modal_dynamic_title=True modal_body_include="hub/partials/_guild_mark_oriented_form.html" form=mark_oriented_form %}{% endif %}
   {% else %}
   <p class="hub-text-muted pl-guild-members__empty" data-testid="guild-members-empty">Nobody follows this guild yet. Members join from the guild page or by reacting in Discord.</p>
   {% endif %}

@@ -881,6 +881,23 @@ STRUCTURAL_EMAILS: list[GalleryEmail] = [
         context_builder="orientation_time_proposed_context",
     ),
     GalleryEmail(
+        key="orientation_change_not_made",
+        name="Orientation change of time not made",
+        section="Guilds & Orientations",
+        renderer=Renderer.SHELL_TEMPLATE,
+        trigger_note=(
+            "Sent when a member asked to move their confirmed orientation to another time (#1738) and it "
+            "did not happen: an Orientor declined, the time filled up, or nobody confirmed before it came. "
+            "Goes to the booked member; their booking keeps its time."
+        ),
+        edit_pointer=_tpl("membership/emails", "orientation_change_not_made"),
+        audience="The member whose change of time did not go through.",
+        event_keys=frozenset({"orientation_update"}),
+        text_template="membership/emails/orientation_change_not_made.txt",
+        html_template="membership/emails/orientation_change_not_made.html",
+        context_builder="orientation_change_not_made_context",
+    ),
+    GalleryEmail(
         key="orientation_thankyou",
         name="Orientation thank-you",
         section="Guilds & Orientations",

@@ -22,6 +22,7 @@ from . import (
     feedback_views,
     growth_views,
     guild_invite_views,
+    guild_members_views,
     guild_teacher_views,
     leadership_views,
     location_views,
@@ -150,6 +151,17 @@ urlpatterns = [
         name="hub_cubby_rental_portal_return",
     ),
     path("guilds/<int:pk>/orientations/", views.guild_orientations, name="hub_guild_orientations"),
+    # The Members tab's Mark Oriented and Remove Orientation (#1735).
+    path(
+        "guilds/<int:pk>/members/mark-oriented/",
+        guild_members_views.hub_guild_mark_oriented,
+        name="hub_guild_mark_oriented",
+    ),
+    path(
+        "guilds/<int:pk>/members/records/<int:record_pk>/remove/",
+        guild_members_views.hub_guild_orientation_record_remove,
+        name="hub_guild_orientation_record_remove",
+    ),
     path("guilds/<int:pk>/qr.<str:fmt>/", views.guild_qr_download, name="hub_guild_qr"),
     path("guilds/<int:pk>/flyer/", views.guild_flyer, name="hub_guild_flyer"),
     path("guilds/<int:pk>/donate-qr.<str:fmt>/", views.guild_donate_qr_download, name="hub_guild_donate_qr"),
@@ -310,6 +322,16 @@ urlpatterns = [
         "orientation/bookings/<int:booking_pk>/new-time/",
         views.orientation_proposal_answer,
         name="hub_orientation_proposal_answer",
+    ),
+    path(
+        "orientation/bookings/<int:booking_pk>/change/",
+        views.orientation_change_mine,
+        name="hub_orientation_change_mine",
+    ),
+    path(
+        "orientation/bookings/<int:booking_pk>/change/keep/",
+        views.orientation_change_keep,
+        name="hub_orientation_change_keep",
     ),
     path(
         "orientation/bookings/<int:booking_pk>/cancel/",

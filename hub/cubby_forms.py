@@ -488,7 +488,8 @@ class CubbyAssignForm(forms.Form):
         },
     )
 
-    def __init__(self, *args: Any, guild: Guild, **kwargs: Any) -> None:
+    def __init__(self, *args: Any, guild: Guild, member_pk: int | None = None, **kwargs: Any) -> None:
+        """``member_pk`` starts that member picked in the search box (the Members tab's Assign Cubby, #1735)."""
         super().__init__(*args, **kwargs)
         self.guild = guild
         open_cubbies = [
@@ -507,6 +508,15 @@ class CubbyAssignForm(forms.Form):
         cast(forms.TypedChoiceField, self.fields["cubby"]).choices = [("", "Pick a cubby"), *groups.items()]
         #: (label, the small line beside it) for each row of the member list.
         self.member_options, self._members_by_label = _member_picker(guild)
+        if member_pk is not None:
+            from membership.forms import member_picker_key
+
+            picked = [
+                label
+                for label, _note in self.member_options
+                if self._members_by_label[member_picker_key(label)].pk == member_pk
+            ]
+            self.initial["member"] = picked[0] if picked else ""
 
     def clean_member(self) -> Any:
         return _picked_member(self._members_by_label, self.cleaned_data["member"])

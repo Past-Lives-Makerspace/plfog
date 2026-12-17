@@ -3,7 +3,7 @@
 {% comment %}
 The visitor's booking (#948, tours.public_views.manage), opened from the email or right after
 booking (just = "booked"), moving ("moved") or cancelling ("cancelled"). Reschedule and Cancel
-show while refusal is empty. A booking waiting on its Confirm First guide shows as booked, naming no
+show while refusal is empty, which is until the tour starts (no cutoff, #1739). A booking waiting on its Confirm First guide shows as booked, naming no
 guide (#1510); only a No preference request (#1255, waiting) says it waits and offers Cancel My Request alone. While a guide's proposed new time is open (#1283,
 proposal_open) the page shows it with Accept New Time and Keep My Time above the usual buttons
 (the email's links add ?proposal=<key>&answer=, picked); an answer lands here as "moved", "kept"
@@ -62,8 +62,6 @@ proposed_when, new_guide_name, proposal_key, picked.
           <a href="{% url 'tours_public:reschedule' booking.self_serve_token %}" class="{% if proposal_open %}pl-tourpub__answer-alt{% else %}btn-reg{% endif %}" data-tour-reschedule>Reschedule</a>
           <a href="{% url 'tours_public:cancel' booking.self_serve_token %}" class="back-link pl-tourpub__secondary" data-tour-cancel>Cancel My Tour</a>
         </div>
-        {% elif refusal == "too_close" %}
-        <p class="pl-tourpub__fine" data-tour-too-close>It is too close to your tour to change it online. Email us at <a href="mailto:{{ support_email }}">{{ support_email }}</a>.</p>
         {% elif refusal == "cancelled" %}
         <p class="pl-tourpub__fine">Want to come another time? <a href="/" data-tour-book-again>Book a new tour</a>.</p>
         {% else %}

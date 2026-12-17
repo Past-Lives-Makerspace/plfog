@@ -1,0 +1,22 @@
+bump = "minor"
+date = "2026-12-17"
+title = "Change your orientation to another time yourself"
+changes = [
+  "Press Change time on your orientation booking and pick another open time. You no longer have to cancel and book again.",
+  "A request moves to the new time right away. A confirmed orientation keeps its time until an Orientor confirms the new one, and you can press Keep my current time to take the ask back.",
+  "Changing time never refunds or charges you. Cancelling late afterwards still costs the late fee.",
+  "Your request and confirmation emails now have a Change time link.",
+]
+audience = ["members", "orientors"]
+feature = "guild.orientations"
+guidance = "shots"
+target = "orientations.change-time"
+
+[[shots]]
+caption = "On your orientation booking, press Change time."
+
+[[shots]]
+caption = "Pick a new time and press Change time."
+
+[[shots]]
+caption = "A confirmed orientation keeps its time until an Orientor confirms. Press Keep my current time to stay put."

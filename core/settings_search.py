@@ -126,6 +126,7 @@ NOT_INDEXED: dict[str, str] = {
     "billing.BillingSettings.connect_client_id": "unused, and no form edits it",
     "billing.BillingSettings.test_connect_client_id": "unused, and no form edits it",
     "tours.FacilityTourSettings.kiosk_key": "a secret the kiosk's Rotate button replaces",
+    "tours.FacilityTourSettings.cancel_cutoff_hours": "unused since #1739, and no form edits it; dropped in a follow-up",
 }
 
 _SITE_SETTINGS = "hub.forms.SiteSettingsForm"

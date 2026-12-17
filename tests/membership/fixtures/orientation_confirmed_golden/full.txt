@@ -11,6 +11,7 @@ We charged the $25 held on your card.
 We've attached an updated calendar invite. See you there! To change or cancel, use the links in this email. Answering the calendar invite changes nothing.
 
 The guild page: https://example.com/guilds/wood/
+Need a different time? Change time: https://example.com/guilds/wood/?tab=orientations&type=1&change=2#guild-orientation
 Can't make it? Cancel here: https://example.com/cancel/abc/
 Cancel 24 hours ahead or pay a $10 late fee.
 
