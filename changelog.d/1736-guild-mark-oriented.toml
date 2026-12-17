@@ -1,0 +1,11 @@
+bump = "minor"
+date = "2026-12-16"
+title = "Guild leads mark members oriented from the Members tab"
+changes = [
+  "Guild leads, staff and admins can mark one or several followers as oriented from the Members tab, for orientations done before the app or given free.",
+  "Marking someone oriented charges nothing and sends nothing. Anyone already oriented is skipped and named.",
+  "A hand recorded orientation can be removed from the same row's menu.",
+]
+audience = ["guild-staff"]
+feature = "guild.members"
+guidance = "link"
