@@ -1,0 +1,8 @@
+bump = "minor"
+audience = ["members", "instructors"]
+date = "2026-12-17"
+title = "Cancel for a full refund when your class moves"
+changes = [
+  "When an instructor changes a class's dates, everyone already signed up can cancel from their registration page for a full refund, right up to the first new session.",
+  "The new dates email says so and links straight to your registration.",
+]
