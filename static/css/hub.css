@@ -9296,6 +9296,9 @@ p.pl-qr-discount__note[data-qr-discount-empty] {
 .pl-orient-change__row:has(input:checked) { background: var(--hub-input-bg); }
 .pl-orient-change__actions { display: flex; justify-content: flex-end; gap: 0.5rem; margin-top: 1.5rem; }
 @media (max-width: 640px) {
+    .pl-orient-change__row { row-gap: 0.25rem; }
+    /* The wrapped "with" line starts under the date, past the radio and its gap. */
+    .pl-orient-change__row .pl-orient-slots__with { padding-left: calc(1rem + 13px); }
     .pl-orient-change__actions .pl-btn { flex: 1; }
 }
 .pl-orient-proposal__text {
