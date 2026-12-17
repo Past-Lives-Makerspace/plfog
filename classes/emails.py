@@ -979,7 +979,9 @@ def send_registration_moved(registration: "Registration", *, source: "ClassOffer
     )
 
 
-def send_new_dates(registration: "Registration", *, before: list[str], after: list[str], token: str) -> None:
+def send_new_dates(
+    registration: "Registration", *, before: list[str], after: list[str], token: str, by_instructor: bool = True
+) -> None:
     """Tell one registrant their live class has new dates: old and new, the class page, their registration (#1186).
 
     Sent by :func:`classes.tasks.send_new_dates_notices` after the class's instructor saved a
@@ -991,6 +993,8 @@ def send_new_dates(registration: "Registration", *, before: list[str], after: li
         before: The class's dates before the save (:attr:`ClassOffering.date_lines`).
         after: Its dates now.
         token: The change's own id, minted by :meth:`ClassOffering.announce_new_dates`.
+        by_instructor: Whether one of the class's instructors made the change; an admin's change
+            reads as Past Lives (#1740).
     """
     from core.events.senders import emit_with_email_shell
 
@@ -1006,6 +1010,9 @@ def send_new_dates(registration: "Registration", *, before: list[str], after: li
         "is_waitlisted": registration.status == registration.Status.WAITLISTED,
         "refund_on_cancel": registration.took_payment and registration.status != registration.Status.WAITLISTED,
         "refund_to_gifter": registration.paid_by_someone_else,
+        "gift": registration.gift_or_none,
+        "changed_by": (offering.public_instructor_names if by_instructor else "") or "Past Lives",
+        "photo_url": _absolute_photo_url(offering.card_photo_url),
     }
     emit_with_email_shell(
         "class_rescheduled",

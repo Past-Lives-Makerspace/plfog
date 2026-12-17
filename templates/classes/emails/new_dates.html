@@ -1,4 +1,4 @@
-{% load site_urls %}<!DOCTYPE html>
+{% load site_urls %}{# The new dates email (#1186, #1740) on the gift email's design (#1611): the release email's shell, the class photo (navy when there is none), inline styles only, whole with images off. #}<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
@@ -8,52 +8,93 @@
 <title>{{ offering.title }} has new dates</title>
 </head>
 <body style="margin: 0; padding: 0; background-color: #eef0f3; font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color: #eef0f3; padding: 40px 20px;">
+<div style="display: none; max-height: 0; overflow: hidden; mso-hide: all;">{{ offering.title }} has new dates{% if after %}: {{ after.0 }}{% endif %}.</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color: #eef0f3; padding: 24px 12px;">
 <tr>
 <td align="center">
-<table role="presentation" width="480" cellpadding="0" cellspacing="0" style="max-width: 480px; width: 100%;">
-    <!-- Header -->
+    <table role="presentation" width="600" cellpadding="0" cellspacing="0" style="max-width: 600px; width: 100%;">
     <tr>
-    <td style="text-align: center; padding-bottom: 32px;">
-        <a href="{% member_base_url %}" style="font-size: 22px; font-weight: 700; color: #092E4C; letter-spacing: 0.02em; text-decoration:none;">Past Lives Makerspace</a>
+        <td style="text-align: center; padding-bottom: 16px;">
+            <a href="{% member_base_url %}" style="font-size: 20px; font-weight: 700; color: #092E4C; letter-spacing: 0.02em; text-decoration: none;">Past Lives Makerspace</a>
+        </td>
+    </tr>
+    <tr>
+    <td style="background-color: #092E4C; border-radius: 12px 12px 0 0; padding: 32px 28px 28px; text-align: center;">
+        <span style="display: inline-block; background-color: #EEB44B; color: #092E4C; font-size: 12px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; padding: 5px 14px; border-radius: 20px;">&#128197; New Dates</span>
+        <h1 style="margin: 16px 0 6px; font-size: 26px; line-height: 1.25; font-weight: 800; color: #FFFFFF;">Your class has new dates</h1>
+        <p style="margin: 0; font-size: 15px; line-height: 1.5; color: #B9C7D3;">{{ offering.title }}{% if after %}<br>{{ after.0 }}{% endif %}</p>
     </td>
     </tr>
-    <!-- Card -->
     <tr>
-    <td style="background-color: #eef0f3; border-radius: 12px; padding: 40px 32px;">
-        <p style="margin: 0 0 8px; font-size: 14px; color: #55697a; font-weight: 400;">Hi {{ registration.greeting_name }},</p>
-        <p style="margin: 0 0 8px; font-size: 18px; font-weight: 700; color: #092E4C;">Your class has new dates</p>
-        <p style="margin: 0 0 24px; font-size: 14px; color: #33424f; line-height: 1.5;">Your {% if is_waitlisted %}waitlist spot{% else %}place{% endif %} stays as it is, and you do not need to sign up again.</p>
-
-        <!-- Class info card: the new dates, then what they replaced -->
-        <div style="margin: 0 0 24px; padding: 16px 20px; background-color: #FFFFFF; border-radius: 8px;">
-            <p style="margin: 0 0 12px; font-size: 16px; font-weight: 700;"><a href="{{ class_url }}" style="color: #0d4876; text-decoration: none;">{{ offering.title }}</a></p>
-            <p style="margin: 0 0 4px; font-size: 12px; color: #0d4876; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em;">New dates</p>
-            {% for line in after %}<p style="margin: 0 0 4px; font-size: 15px; font-weight: 700; color: #092E4C;">{{ line }}</p>{% endfor %}
-            <p style="margin: 14px 0 4px; padding-top: 12px; border-top: 1px solid rgba(13, 72, 118, 0.12); font-size: 12px; color: #55697a; text-transform: uppercase; letter-spacing: 0.08em;">Before</p>
-            {% for line in before %}<p style="margin: 0 0 4px; font-size: 13px; color: #55697a;">{{ line }}</p>{% endfor %}
-        </div>
-
-        <!-- Location -->
-        <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
-            <tr>
-            <td style="padding: 12px 0; border-top: 1px solid rgba(13, 72, 118, 0.12);">
-                <span style="font-size: 12px; color: #55697a; text-transform: uppercase; letter-spacing: 0.08em;">Location</span><br>
-                <span style="font-size: 14px; color: #33424f;">Past Lives Makerspace, 2808 SE 9th Ave, Portland, OR 97202</span>
+    {% if photo_url %}
+    <td style="background-color: #0d4876; padding: 0;">
+        <a href="{{ class_url }}" style="display: block; text-decoration: none;"><img src="{{ photo_url }}" width="600" alt="{{ offering.title }}" style="display: block; width: 100%; max-width: 100%; height: auto; border: 0; background-color: #0d4876; color: #FFFFFF; font-size: 14px;"></a>
+    </td>
+    {% else %}
+    <td style="background-color: #0d4876; padding: 28px; text-align: center;">
+        <a href="{{ class_url }}" style="font-size: 20px; font-weight: 800; color: #EEB44B; text-decoration: none;">{{ offering.title }}</a>
+    </td>
+    {% endif %}
+    </tr>
+    <tr>
+    <td style="background-color: #FFFFFF; padding: 28px 28px 8px;">
+        <p style="margin: 0 0 8px; font-size: 15px; color: #55697a;">Hi {{ registration.greeting_name }},</p>
+        <p style="margin: 0 0 22px; font-size: 15px; line-height: 1.6; color: #33424f;">{{ changed_by }} changed the dates of <a href="{{ class_url }}" style="color: #0d4876; font-weight: 700; text-decoration: none;">{{ offering.title }}</a>. Your {% if is_waitlisted %}waitlist spot{% else %}seat{% endif %} stays as it is; there's nothing you need to do.</p>
+        <p style="margin: 0 0 12px; font-size: 12px; font-weight: 700; color: #0d4876; text-transform: uppercase; letter-spacing: 0.08em;">Your Class</p>
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin: 0 0 10px; background-color: #eef4f9; border-radius: 10px;">
+        <tr>
+            <td width="64" valign="top" style="width: 64px; padding: 16px 0 16px 18px;">
+                <div style="width: 40px; height: 40px; line-height: 40px; text-align: center; font-size: 20px; background-color: #FFFFFF; border-radius: 20px;">&#128197;</div>
             </td>
-            </tr>
+            <td valign="top" style="padding: 16px 18px 16px 4px;">
+                <p style="margin: 0 0 4px; font-size: 12px; font-weight: 700; color: #55697a; text-transform: uppercase; letter-spacing: 0.08em;">When</p>
+                {% for line in after %}<p style="margin: {% if forloop.first %}0{% else %}6px{% endif %} 0 0; font-size: 15px; font-weight: 700; color: #092E4C;">{{ line }}</p>{% endfor %}
+                {% for line in before %}<p style="margin: {% if forloop.first %}10px{% else %}4px{% endif %} 0 0; font-size: 13px; color: #8193a3;">{% if forloop.first %}Was {% endif %}<span style="text-decoration: line-through;">{{ line }}</span></p>{% endfor %}
+            </td>
+        </tr>
         </table>
-
-        <!-- CTA -->
-        <div style="text-align: center; margin: 24px 0 0;">
-            <a href="{{ self_serve_url }}" style="display: inline-block; padding: 12px 32px; background-color: #0d4876; color: #FFFFFF; font-size: 14px; font-weight: 700; text-decoration: none; border-radius: 6px;">Manage Registration</a>
-        </div>
-        <p style="margin: 16px 0 0; text-align: center; font-size: 13px; color: #33424f; line-height: 1.5;">{% if refund_on_cancel and refund_to_gifter %}Can't make the new dates? <a href="{{ self_serve_url }}" style="color: #0d4876;">Cancel from your registration page</a> and the full price goes back to whoever gifted your seat.{% elif refund_on_cancel %}Can't make the new dates? <a href="{{ self_serve_url }}" style="color: #0d4876;">Cancel from your registration page</a> for a full refund.{% else %}Can't make the new dates? <a href="{{ self_serve_url }}" style="color: #0d4876;">Cancel your registration</a>.{% endif %}</p>
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin: 0 0 24px; background-color: #eef4f9; border-radius: 10px;">
+        <tr>
+            <td width="64" valign="top" style="width: 64px; padding: 16px 0 16px 18px;">
+                <div style="width: 40px; height: 40px; line-height: 40px; text-align: center; font-size: 20px; background-color: #FFFFFF; border-radius: 20px;">&#128205;</div>
+            </td>
+            <td valign="top" style="padding: 16px 18px 16px 4px;">
+                <p style="margin: 0 0 4px; font-size: 12px; font-weight: 700; color: #55697a; text-transform: uppercase; letter-spacing: 0.08em;">Where</p>
+                <p style="margin: 0; font-size: 15px; font-weight: 700; color: #092E4C;">Past Lives Makerspace</p>
+                <p style="margin: 4px 0 0; font-size: 14px; color: #33424f;">2808 SE 9th Ave, Portland, OR 97202</p>
+                <p style="margin: 6px 0 0; font-size: 14px;"><a href="https://www.google.com/maps/search/?api=1&amp;query=2808+SE+9th+Ave+Portland+OR+97202" style="color: #0d4876; font-weight: 700; text-decoration: none;">Get Directions &rarr;</a></p>
+            </td>
+        </tr>
+        </table>
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin: 0 0 24px;">
+        <tr>
+            <td width="8" style="width: 8px; background-color: #EEB44B; border-radius: 10px 0 0 10px;">&nbsp;</td>
+            <td style="background-color: #FBF3DF; border: 1px solid #F1DDA8; border-left: 0; border-radius: 0 10px 10px 0; padding: 18px 22px 20px;">
+                <p style="margin: 0 0 10px; font-size: 12px; font-weight: 700; color: #8A5D0B; text-transform: uppercase; letter-spacing: 0.1em;">Can't make the new dates?</p>
+                <p style="margin: 0; font-size: 15px; line-height: 1.55; color: #4A3A16;" data-new-dates-refund>{% if refund_on_cancel and refund_to_gifter %}Cancel from Manage Registration and the full price goes back to {% if gift.buyer_first_name %}{{ gift.buyer_first_name }}, who{% else %}whoever{% endif %} gifted your seat.{% elif refund_on_cancel %}Cancel from Manage Registration for a full refund.{% else %}Cancel from Manage Registration.{% endif %}</p>
+            </td>
+        </tr>
+        </table>
+        <table role="presentation" cellpadding="0" cellspacing="0" align="center" style="margin: 4px auto 10px;">
+        <tr>
+            <td style="border-radius: 8px; background-color: #0d4876;">
+                <a href="{{ self_serve_url }}" style="display: inline-block; padding: 15px 40px; font-size: 16px; font-weight: 800; color: #FFFFFF; text-decoration: none; border-radius: 8px;">Manage Registration</a>
+            </td>
+        </tr>
+        </table>
+        <p style="margin: 0 0 24px; font-size: 13px; color: #55697a; text-align: center;"><a href="{{ class_url }}" style="color: #0d4876; text-decoration: none;">See the class page</a></p>
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin: 0 0 20px; border-top: 1px solid #e3e7ec;">
+        <tr>
+            <td style="padding: 18px 0 0;">
+                <p style="margin: 0; font-size: 14px; line-height: 1.6; color: #55697a;">Questions about the class? Email <a href="mailto:classes@pastlives.space" style="color: #0d4876;">classes@pastlives.space</a>.</p>
+            </td>
+        </tr>
+        </table>
     </td>
     </tr>
-    <!-- Footer -->
+    <tr><td style="background-color: #FFFFFF; border-radius: 0 0 12px 12px; height: 12px; line-height: 12px; font-size: 0;">&nbsp;</td></tr>
     {% include "membership/emails/_footer.html" %}
-</table>
+    </table>
 </td>
 </tr>
 </table>

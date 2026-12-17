@@ -536,6 +536,9 @@ def new_dates_context(data: SampleData) -> dict[str, Any]:
             "is_waitlisted": False,
             "refund_on_cancel": True,
             "refund_to_gifter": False,
+            "gift": None,
+            "changed_by": data.offering.public_instructor_names or "Past Lives",
+            "photo_url": "",
         },
     }
 

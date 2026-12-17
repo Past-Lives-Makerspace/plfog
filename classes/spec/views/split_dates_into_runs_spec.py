@@ -276,7 +276,8 @@ def describe_an_admin_moving_a_live_classes_dates():
         assert live.dates_changed_at is not None
         (sent,) = [m for m in mail.outbox if m.to == ["admin-moved@example.com"]]
         assert sent.subject == "Make a Cup has new dates"
-        assert "Cancel from your registration page for a full refund." in sent.body
+        assert "Past Lives changed the dates of Make a Cup." in sent.body
+        assert "Cancel from Manage Registration for a full refund." in sent.body
         registration = Registration.objects.get(pk=paid.pk)
         assert registration.self_cancel_is_late is False
         assert registration.self_cancel_refund_cents == 5000
