@@ -23,7 +23,7 @@ from classes.factories import (
     UserFactory,
 )
 from classes.forms import LIVE_NO_SESSIONS_MESSAGE, LIVE_PAST_SESSION_MESSAGE
-from classes.models import ClassOffering, ClassSession, Registration
+from classes.models import ClassOffering, ClassSession, Registration, RegistrationGift
 from classes.spec.live_edit import live_facts
 from classes.tasks import send_new_dates_notices
 from core import tasks as core_tasks
@@ -515,6 +515,7 @@ def describe_taking_a_class_out_of_the_catalog():
 
 
 REFUND_LINE = "Can't make the new dates? Cancel from your registration page for a full refund."
+GIFT_REFUND_LINE = "Can't make the new dates? Cancel from your registration page and the full price goes back to whoever gifted your seat."
 
 
 def describe_the_refund_line_in_the_new_dates_email():
@@ -550,3 +551,24 @@ def describe_the_refund_line_in_the_new_dates_email():
             (sent,) = _to(address)
             assert "full refund" not in sent.body
             assert "full refund" not in sent.alternatives[0][0]
+
+    def it_tells_a_gifted_seat_the_full_price_goes_back_to_whoever_gifted_it(teacher):
+        offering = _live(teacher)
+        registration = RegistrationFactory(
+            class_offering=offering,
+            status=RegStatus.CONFIRMED,
+            email="gifted@example.com",
+            amount_paid_cents=5000,
+            stripe_payment_id="pi_new_dates_gift",
+        )
+        RegistrationGift.objects.create(
+            registration=registration, buyer_first_name="Tamsin", buyer_last_name="Lee", buyer_email="t@example.com"
+        )
+        send_new_dates_notices.call(offering.pk, ["Old date"], ["New date"], None, "tok")
+        (sent,) = _to("gifted@example.com")
+        html = unescape(sent.alternatives[0][0])
+        assert f"{GIFT_REFUND_LINE}\nhttp" in sent.body
+        assert REFUND_LINE not in sent.body
+        assert (
+            "Cancel from your registration page</a> and the full price goes back to whoever gifted your seat." in html
+        )

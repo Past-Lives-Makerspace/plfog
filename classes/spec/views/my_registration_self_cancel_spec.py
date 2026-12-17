@@ -182,8 +182,8 @@ def describe_after_the_instructor_changes_the_dates():
             registration=registration, buyer_first_name="Tamsin", buyer_last_name="Lee", buyer_email="t@example.com"
         )
         html = _page(client, Registration.objects.get(pk=registration.pk))
-        assert _line(html) == "The dates changed, so if you cancel, the class is refunded to Tamsin."
-        assert "The dates changed, so the class is refunded to Tamsin." in html
+        assert _line(html) == "If you cancel, the full price goes back to whoever gifted your seat."
+        assert "Cancel your registration? If you cancel, the full price goes back to whoever gifted your seat." in html
         assert "48 hours" not in html
 
     def it_cancels_and_refunds_10_hours_ahead_after_the_change(client, mock_create, django_capture_on_commit_callbacks):

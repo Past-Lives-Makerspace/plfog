@@ -525,6 +525,8 @@ def new_dates_context(data: SampleData) -> dict[str, Any]:
             "after": ["Sun, Nov 30, 2026 at 2:00 PM to 4:00 PM"],
             **_class_urls(data, registration),
             "is_waitlisted": False,
+            "refund_on_cancel": True,
+            "refund_to_gifter": False,
         },
     }
 

@@ -1005,6 +1005,7 @@ def send_new_dates(registration: "Registration", *, before: list[str], after: li
         "self_serve_url": _absolute_url(self_serve_path),
         "is_waitlisted": registration.status == registration.Status.WAITLISTED,
         "refund_on_cancel": registration.took_payment and registration.status != registration.Status.WAITLISTED,
+        "refund_to_gifter": registration.paid_by_someone_else,
     }
     emit_with_email_shell(
         "class_rescheduled",
