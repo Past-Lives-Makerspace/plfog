@@ -17,6 +17,8 @@ from django.urls import reverse
 
 from membership.models import GuildMembership, Member
 from tests.membership.factories import (
+    CubbyFactory,
+    CubbyRentalFactory,
     EquipmentFactory,
     GuildFactory,
     GuildMembershipFactory,
@@ -25,6 +27,7 @@ from tests.membership.factories import (
     MembershipPlanFactory,
     OrientationRecordFactory,
     OrientationTypeFactory,
+    ShelfUnitFactory,
 )
 
 pytestmark = pytest.mark.django_db
@@ -189,12 +192,16 @@ def describe_query_count():
         lead = _login(client, "gm_queries_lead")
         guild = GuildFactory(guild_lead=lead)
         shop = OrientationTypeFactory(guild=guild, name="Shop Basics")
+        unit = ShelfUnitFactory(guild=guild, rows=6, columns=6)
 
         def add_followers(count: int) -> None:
             for _ in range(count):
                 member = MemberFactory(pronouns="they/them", discord_handle="handle")
                 GuildMembershipFactory(guild=guild, member=member)
                 OrientationRecordFactory(member=member, orientation_type=shop)
+                GuildStaffMembershipFactory(guild=guild, member=member)
+                guild.approved_teachers.add(member)
+                CubbyRentalFactory(member=member, cubby=CubbyFactory(unit=unit))
 
         add_followers(2)
         _page(client, guild)
@@ -204,4 +211,5 @@ def describe_query_count():
         with CaptureQueriesContext(connection) as six:
             content = _page(client, guild)
         assert _pane(content).count('data-testid="guild-member-row"') == 6
+        assert _pane(content).count('data-role="cubby"') == 6
         assert len(six) == len(two)

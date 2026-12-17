@@ -1,0 +1,24 @@
+{% comment %}
+Mark Oriented (#1735), the body of the Members tab's guild-mark-oriented modal. form is a
+hub.forms.MarkOrientedForm. The members come from the tab: a pl-mark-oriented event carries
+{members: [{pk, name}]} (the ticked rows, or the one row whose menu was used), which become
+hidden inputs and the names line, and renames the modal "Mark N Members Oriented". The modal
+asks only Orientation, Date and Note.
+{% endcomment %}
+<form method="post" action="{% url 'hub_guild_mark_oriented' guild.pk %}" class="pl-mark-oriented"
+      x-data="{ members: [] }"
+      @pl-mark-oriented.window="members = $event.detail.members; $dispatch('modal-title', {id: 'guild-mark-oriented', title: 'Mark ' + members.length + (members.length === 1 ? ' Member' : ' Members') + ' Oriented'})"
+      data-pl-busy-submit data-pl-busy-label="Saving..." data-testid="mark-oriented-form">
+  {% csrf_token %}
+  <template x-for="person in members" :key="person.pk"><input type="hidden" name="members" :value="person.pk"></template>
+  <p class="pl-mark-oriented__who"><span x-text="members.map((person) => person.name).join(', ')" data-mark-oriented-names></span>. No charge, nothing is sent.</p>
+  {% include "components/form_field.html" with field=form.orientation field_hint_off=True %}
+  <div class="pl-mark-oriented__pair">
+    {% include "components/form_field.html" with field=form.completed_on %}
+    {% include "components/form_field.html" with field=form.note %}
+  </div>
+  <div class="pl-modal__actions pl-mark-oriented__actions">
+    <button type="submit" class="pl-btn pl-btn--primary" :disabled="!members.length" data-pl-busy>Mark Oriented</button>
+    <button type="button" class="pl-btn pl-btn--secondary" @click="$dispatch('close-modal', 'guild-mark-oriented')">Cancel</button>
+  </div>
+</form>

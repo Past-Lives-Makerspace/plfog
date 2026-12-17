@@ -1,0 +1,22 @@
+bump = "minor"
+date = "2026-12-17"
+title = "The Members tab is where guild leads start with a person"
+changes = [
+  "Tick members on your guild's Members tab to mark them oriented, or email them all at once. Marking someone oriented charges nothing and sends nothing; anyone already oriented is skipped and named.",
+  "Lead, Staff, Teacher and Cubby tags show beside each name.",
+  "Each member's menu can book them an orientation, assign a cubby, add them to staff or approve them to teach, opening that page with them already picked.",
+  "An orientation recorded by hand can be removed from the same menu.",
+]
+audience = ["guild-staff"]
+feature = "guild.members"
+guidance = "shots"
+target = "guild.members-mark-oriented"
+
+[[shots]]
+caption = "On your guild's Members tab, tick the members you want."
+
+[[shots]]
+caption = "Press Mark Oriented, pick the orientation and the date, then save."
+
+[[shots]]
+caption = "Press ... on a member to book them, give them a cubby, add them to staff or approve them to teach."

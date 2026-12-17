@@ -32,7 +32,7 @@ if TYPE_CHECKING:
     from django.http import QueryDict
 
     from classes.models import ClassOffering
-    from membership.models import AnnouncementDraft, GuildStaffMembership
+    from membership.models import AnnouncementDraft, GuildStaffMembership, OrientationMarking
 
 from core.html_sanitize import clean_rich_body, clean_rich_html, limit_rich_text
 from polls.models import (
@@ -5256,6 +5256,70 @@ class OrientationRecordForm(forms.Form):
             self.cleaned_data["orientation"],
             completed_on=self.cleaned_data["completed_on"],
             oriented_by=self.cleaned_data["oriented_by"],
+            note=self.cleaned_data["note"],
+            recorded_by=recorded_by,
+        )
+
+
+class _OrientationTypeChoiceField(forms.ModelChoiceField):
+    """A type as Record Orientation labels it: "<owner> — <name>", a retired one with "(retired)" after."""
+
+    def label_from_instance(self, obj: OrientationType) -> str:
+        return str(obj) if obj.is_active else f"{obj}{OrientationRecordForm.RETIRED_SUFFIX}"
+
+
+class MarkOrientedForm(forms.Form):
+    """Mark Oriented on the guild page's Members tab (#1735): followers oriented at no charge.
+
+    The members arrive as hidden inputs from the tab's row checkboxes or a row menu; the modal
+    asks only Orientation, Date and Note. One orientation type for every chosen follower, each written through
+    :meth:`OrientationRecord.record_many`, which skips anyone who already holds the type.
+    Members are the guild's followers and types the guild's own and its equipment's
+    (:func:`membership.guild_roster.guild_orientation_types`), so a crafted POST naming anyone
+    or anything else fails the form. Date and Note are Record Orientation's own fields, with
+    its rule that a record is history: today or a day in the past.
+    """
+
+    members = forms.ModelMultipleChoiceField(
+        queryset=Member.objects.none(),
+        label="Members",
+        help_text="The followers ticked on the Members tab, or the one whose row menu opened the modal.",
+        widget=forms.MultipleHiddenInput,
+        error_messages={
+            "required": "Tick at least one member.",
+            "invalid_choice": "Pick members who follow this guild.",
+            "invalid_pk_value": "Pick members who follow this guild.",
+        },
+    )
+    orientation = _OrientationTypeChoiceField(
+        queryset=OrientationType.objects.none(),
+        label="Orientation",
+        help_text="One of this guild's orientations, or its equipment's.",
+        empty_label="Pick an orientation",
+        error_messages={"required": "Pick an orientation.", "invalid_choice": "Pick an orientation from the list."},
+    )
+    completed_on = OrientationRecordForm.base_fields["completed_on"]
+    note = OrientationRecordForm.base_fields["note"]
+
+    clean_completed_on = OrientationRecordForm.clean_completed_on
+
+    def __init__(self, guild: Guild, *args: Any, **kwargs: Any) -> None:
+        from membership.guild_roster import guild_orientation_types
+
+        super().__init__(*args, **kwargs)
+        cast(forms.ModelMultipleChoiceField, self.fields["members"]).queryset = Member.objects.filter(
+            guild_memberships__guild=guild
+        )
+        types = guild_orientation_types(guild)
+        cast(forms.ModelChoiceField, self.fields["orientation"]).queryset = types
+        self.fields["completed_on"].initial = timezone.localdate()
+
+    def save(self, *, recorded_by: User) -> OrientationMarking:
+        """Write one silent record per ticked member who does not hold the type yet."""
+        return OrientationRecord.record_many(
+            self.cleaned_data["members"],
+            self.cleaned_data["orientation"],
+            completed_on=self.cleaned_data["completed_on"],
             note=self.cleaned_data["note"],
             recorded_by=recorded_by,
         )

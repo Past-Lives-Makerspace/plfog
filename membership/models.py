@@ -18842,6 +18842,51 @@ class OrientationRecord(models.Model):
         )
         return record
 
+    @classmethod
+    def record_many(
+        cls,
+        members: Iterable[Member],
+        orientation_type: OrientationType,
+        *,
+        completed_on: date_type,
+        note: str = "",
+        recorded_by: User | None = None,
+    ) -> OrientationMarking:
+        """Record ``orientation_type`` for each of ``members`` who does not hold it yet (#1735).
+
+        Who already holds it, by a completed booking or a record, is read in two queries and
+        skipped; everyone else gets one :meth:`record`, silent like it. Each write sits in its
+        own savepoint, so a record a double click wrote a moment ago counts as "already was"
+        instead of failing the rest.
+        """
+        members = list(members)
+        member_ids = [member.pk for member in members]
+        holders = set(
+            OrientationBooking.objects.filter(
+                member_id__in=member_ids, orientation_type=orientation_type, is_completed=True
+            ).values_list("member_id", flat=True)
+        ) | set(
+            cls.objects.filter(member_id__in=member_ids, orientation_type=orientation_type).values_list(
+                "member_id", flat=True
+            )
+        )
+        recorded: list[OrientationRecord] = []
+        already: list[Member] = []
+        for member in members:
+            if member.pk in holders:
+                already.append(member)
+                continue
+            try:
+                with transaction.atomic():
+                    recorded.append(
+                        cls.record(
+                            member, orientation_type, completed_on=completed_on, note=note, recorded_by=recorded_by
+                        )
+                    )
+            except IntegrityError:
+                already.append(member)
+        return OrientationMarking(recorded=recorded, already=already)
+
     def remove(self, *, removed_by: User | None) -> None:
         """Delete this record and log it. Never touches a booking."""
         from core.models import SiteActivity
@@ -18850,6 +18895,24 @@ class OrientationRecord(models.Model):
         payload = self.activity_payload()
         self.delete()
         SiteActivity.log(SiteActivity.Kind.ORIENTATION_RECORD_REMOVED, actor=removed_by, target=member, payload=payload)
+
+
+@dataclass(frozen=True)
+class OrientationMarking:
+    """What :meth:`OrientationRecord.record_many` did: the records it wrote and who already held the type."""
+
+    recorded: list[OrientationRecord]
+    already: list[Member]
+
+    @property
+    def summary(self) -> str:
+        """The toast: "3 marked oriented", then ", Sarah Laird already was" when anyone was skipped."""
+        text = f"{len(self.recorded)} marked oriented"
+        if not self.already:
+            return text
+        names = [member.staff_label for member in self.already]
+        joined = names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+        return f"{text}, {joined} already {'was' if len(names) == 1 else 'were'}"
 
 
 # ── Signage slideshow ─────────────────────────────────────────────────────────

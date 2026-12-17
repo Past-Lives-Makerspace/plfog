@@ -33,6 +33,7 @@ from hub.cubby_views import manage_context
 from hub.views import _get_hub_context, _get_member
 from membership import cubbies, cubby_rentals, cubby_waitlist
 from membership.cubby_exports import stream_rentals_csv
+from membership.guild_roster import preselected_follower
 from membership.models import Cubby, CubbyRental, Guild
 from membership.permissions import can_manage_cubbies
 
@@ -59,12 +60,15 @@ def _staff_guild(request: HttpRequest, pk: int) -> Guild:
 
 
 def _render_rentals(request: HttpRequest, guild: Guild, *, assign_form: CubbyAssignForm | None = None) -> HttpResponse:
+    # The Members tab's Assign Cubby (#1735) links here with ?member=<pk>: a follower of this guild
+    # opens Assign a Cubby with them picked; any other pk is ignored.
+    preselect = preselected_follower(guild, request.GET.get("member")) if assign_form is None else None
     context: dict[str, Any] = {
         **manage_context(request, guild, "rentals"),
         "summary": cubbies.RentalsSummary.load(guild),
         "waitlist_count": cubby_waitlist.waiting_count(guild),
-        "assign_form": assign_form or CubbyAssignForm(guild=guild),
-        "open_assign_modal": assign_form is not None,
+        "assign_form": assign_form or CubbyAssignForm(guild=guild, member_pk=preselect),
+        "open_assign_modal": assign_form is not None or preselect is not None,
     }
     if request.GET.get("show") == WAITLIST_CHIP:
         # The Waitlist chip (#980): who waits for a cubby here, in the order they hear.

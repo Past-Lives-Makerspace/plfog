@@ -386,6 +386,23 @@ def _qr_sheet_types(request: HttpRequest) -> list[OrientationType]:
     )
 
 
+def _add_member_preselect(request: HttpRequest) -> int | None:
+    """The member a guild's Members tab Book an Orientation (#1735) names: ``?guild=<pk>&member=<pk>``.
+
+    Add Member opens with them picked only when the guild exists, the viewer runs its members
+    (:func:`membership.permissions.can_manage_cubbies`, the Members tab's gate) and they follow
+    it; anything else is ignored and the tab opens as it always does.
+    """
+    from membership.guild_roster import preselected_follower
+    from membership.permissions import can_manage_cubbies
+
+    raw_guild = request.GET.get("guild", "")
+    guild = Guild.objects.filter(pk=int(raw_guild)).first() if raw_guild.isdigit() else None
+    if guild is None or not can_manage_cubbies(request, guild):
+        return None
+    return preselected_follower(guild, request.GET.get("member"))
+
+
 def _staff_extras(request: HttpRequest, member: Member | None) -> dict[str, Any]:
     """What sits above the staff table: the hours nudge, Add Member and Record Orientation.
 
@@ -418,6 +435,7 @@ def _staff_extras(request: HttpRequest, member: Member | None) -> dict[str, Any]
         for slot in slots
         if slot.orientation_type.is_paid
     }
+    preselect = _add_member_preselect(request)
     record_form = OrientationRecordForm(
         None,
         type_queryset=manageable_orientation_types(request, OrientationType.objects.all(), honour_preview=True),
@@ -431,7 +449,15 @@ def _staff_extras(request: HttpRequest, member: Member | None) -> dict[str, Any]
         # Lands on the Oriented list, where the new record shows.
         "record_next": f"{reverse('hub_orientations')}?view=bookings&oriented=yes",
         "hours_nudge_guilds": hours_nudge_guilds,
-        "add_member_form": OrientationAddMemberForm(slot_queryset=_manageable_slots(request)) if slots else None,
+        "add_member_form": (
+            OrientationAddMemberForm(
+                slot_queryset=_manageable_slots(request),
+                initial={"member": preselect} if preselect is not None else None,
+            )
+            if slots
+            else None
+        ),
+        "open_add_member_modal": bool(slots) and preselect is not None,
         "paid_slot_prices_json": json.dumps(paid_slot_prices),
     }
 
