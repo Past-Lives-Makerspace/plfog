@@ -1,22 +1,31 @@
 NEW DATES
+Your class has new dates
+{{ offering.title }}{% if after %}
+{{ after.0 }}{% endif %}
 
 Hi {{ registration.greeting_name }},
 
-{% if offering.instructor_names %}{{ offering.instructor_names }} changed{% else %}The instructor changed{% endif %} the dates of {{ offering.title }}. Your {% if is_waitlisted %}waitlist spot{% else %}place{% endif %} stays as it is, and you do not need to sign up again.
+{{ changed_by }} changed the dates of {{ offering.title }}. Your {% if is_waitlisted %}waitlist spot{% else %}seat{% endif %} stays as it is; there's nothing you need to do.
 
-Was:
-{% for line in before %}{{ line }}
-{% endfor %}
-Now:
+YOUR CLASS
+
+When:
 {% for line in after %}{{ line }}
+{% endfor %}{% for line in before %}{% if forloop.first %}Was {% endif %}{{ line }}
 {% endfor %}
-Location: Past Lives Makerspace, 2808 SE 9th Ave, Portland, OR 97202
+Where:
+Past Lives Makerspace
+2808 SE 9th Ave, Portland, OR 97202
+Get Directions: https://www.google.com/maps/search/?api=1&query=2808+SE+9th+Ave+Portland+OR+97202
 
-See the class:
-{{ class_url }}
+CAN'T MAKE THE NEW DATES?
+{% if refund_on_cancel and refund_to_gifter %}Cancel from Manage Registration and the full price goes back to {% if gift.buyer_first_name %}{{ gift.buyer_first_name }}, who{% else %}whoever{% endif %} gifted your seat.{% elif refund_on_cancel %}Cancel from Manage Registration for a full refund.{% else %}Cancel from Manage Registration.{% endif %}
 
-Can't make the new dates? Manage or cancel your registration:
+Manage Registration:
 {{ self_serve_url }}
 
-Questions? Reach us at info@pastlives.space.
+See the class page:
+{{ class_url }}
+
+Questions about the class? Email classes@pastlives.space.
 {% include "membership/emails/_footer.txt" %}

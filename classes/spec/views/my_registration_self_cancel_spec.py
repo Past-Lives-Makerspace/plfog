@@ -17,7 +17,7 @@ from django.utils import timezone
 
 from billing.models import PaymentRefund
 from classes.factories import ClassOfferingFactory, ClassSessionFactory, RegistrationFactory
-from classes.models import ClassOffering, Registration
+from classes.models import ClassOffering, Registration, RegistrationGift
 
 pytestmark = pytest.mark.django_db
 
@@ -147,3 +147,50 @@ def describe_my_registration_cancel():
         assert response.status_code == 302
         registration.refresh_from_db()
         assert registration.status == Registration.Status.CONFIRMED
+
+
+def _dates_changed(registration: Registration, *, after_signup: bool) -> Registration:
+    """Stamp the class's last date change before or after this registration was made (#1740)."""
+    shift = timedelta(hours=1) if after_signup else -timedelta(hours=1)
+    ClassOffering.objects.filter(pk=registration.class_offering_id).update(
+        dates_changed_at=registration.registered_at + shift
+    )
+    return Registration.objects.get(pk=registration.pk)
+
+
+def describe_after_the_instructor_changes_the_dates():
+    def _line(html: str) -> str:
+        start = html.find("data-self-cancel-refund>")
+        return "" if start == -1 else html[start + len("data-self-cancel-refund>") : html.index("</div>", start)]
+
+    def it_offers_the_full_refund_10_hours_ahead_to_a_signup_made_before_the_change(client):
+        registration = _dates_changed(_signup(timedelta(hours=10)), after_signup=True)
+        html = _page(client, registration)
+        assert _line(html) == "If you cancel, you'll be refunded $375.00."
+        assert "You\\'ll be refunded $375.00." in html
+        assert LATE not in html
+
+    def it_says_a_signup_made_after_the_change_is_not_refunded_10_hours_ahead(client):
+        registration = _dates_changed(_signup(timedelta(hours=10)), after_signup=False)
+        html = _page(client, registration)
+        assert _line(html) == LATE
+        assert "refunded $" not in html
+
+    def it_tells_a_gifted_seat_the_buyer_gets_the_refund_because_the_dates_changed(client):
+        registration = _dates_changed(_signup(timedelta(hours=10)), after_signup=True)
+        RegistrationGift.objects.create(
+            registration=registration, buyer_first_name="Tamsin", buyer_last_name="Lee", buyer_email="t@example.com"
+        )
+        html = _page(client, Registration.objects.get(pk=registration.pk))
+        assert _line(html) == "If you cancel, the full price goes back to whoever gifted your seat."
+        assert "Cancel your registration? If you cancel, the full price goes back to whoever gifted your seat." in html
+        assert "48 hours" not in html
+
+    def it_cancels_and_refunds_10_hours_ahead_after_the_change(client, mock_create, django_capture_on_commit_callbacks):
+        registration = _dates_changed(_signup(timedelta(hours=10)), after_signup=True)
+        with django_capture_on_commit_callbacks(execute=True):
+            resp = _cancel(client, registration)
+        assert resp.status_code == 302
+        registration.refresh_from_db()
+        assert registration.status == Registration.Status.REFUNDED
+        assert registration.refunds.get().status == PaymentRefund.Status.SUCCEEDED

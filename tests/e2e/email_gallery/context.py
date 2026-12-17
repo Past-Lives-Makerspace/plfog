@@ -513,6 +513,15 @@ def moved_context(data: SampleData) -> dict[str, Any]:
     }
 
 
+def _date_line(starts: Any) -> str:
+    """One two hour date as :attr:`ClassOffering.date_lines` writes it, for the date a class moved from."""
+    from django.utils.dateformat import format as date_format
+
+    local = timezone.localtime(starts)
+    ends = local + timedelta(hours=2)
+    return f"{date_format(local, 'D, M j, Y')} at {date_format(local, 'g:i A')} to {date_format(ends, 'g:i A')}"
+
+
 def new_dates_context(data: SampleData) -> dict[str, Any]:
     """Mirrors ``classes.emails.send_new_dates``: one session moved to a new day and time."""
     registration = data.registration
@@ -521,10 +530,15 @@ def new_dates_context(data: SampleData) -> dict[str, Any]:
         "template_context": {
             "registration": registration,
             "offering": data.offering,
-            "before": ["Sat, Nov 22, 2026 at 10:00 AM to 12:00 PM"],
-            "after": ["Sun, Nov 30, 2026 at 2:00 PM to 4:00 PM"],
+            "before": [_date_line(timezone.now() + timedelta(days=5))],
+            "after": data.offering.date_lines,
             **_class_urls(data, registration),
             "is_waitlisted": False,
+            "refund_on_cancel": True,
+            "refund_to_gifter": False,
+            "gift": None,
+            "changed_by": data.offering.public_instructor_names or "Past Lives",
+            "photo_url": "",
         },
     }
 

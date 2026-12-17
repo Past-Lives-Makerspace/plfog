@@ -11,6 +11,8 @@ from unittest.mock import patch
 import pytest
 from django.contrib.messages import get_messages
 from django.core import mail
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
@@ -23,7 +25,7 @@ from classes.factories import (
     UserFactory,
 )
 from classes.forms import LIVE_NO_SESSIONS_MESSAGE, LIVE_PAST_SESSION_MESSAGE
-from classes.models import ClassOffering, ClassSession, Registration
+from classes.models import ClassOffering, ClassSession, Registration, RegistrationGift
 from classes.spec.live_edit import live_facts
 from classes.tasks import send_new_dates_notices
 from core import tasks as core_tasks
@@ -178,6 +180,7 @@ def describe_an_instructor_moves_a_session():
         offering.refresh_from_db()
         assert offering.status == Status.PUBLISHED
         assert offering.approvals.count() == 0
+        assert offering.dates_changed_at is not None
         after = offering.date_lines
         assert after != before and len(after) == 1
         for address in ("kept@example.com", "paying@example.com", "waiting@example.com"):
@@ -227,7 +230,9 @@ def describe_an_instructor_moves_a_session():
         assert resp.status_code == 302
         assert offering.sessions.count() == 3
         (sent,) = _to("series@example.com")
-        assert sent.body.count("at 10:00 AM to 12:00 PM") == 4  # one before, three after
+        assert (
+            sent.body.count("at 10:00 AM to 12:00 PM") == 5
+        )  # the first new date in the header, then one before and three after
 
     def it_sends_nothing_when_no_date_changed(teacher, lead, client, django_capture_on_commit_callbacks):
         offering = _live(teacher, guild_lead=lead)
@@ -251,6 +256,8 @@ def describe_an_instructor_moves_a_session():
         assert "Class updated." in _messages(resp)
         assert send_new_dates_notices not in queued
         assert mail.outbox == []
+        offering.refresh_from_db()
+        assert offering.dates_changed_at is None
         assert not Notification.objects.filter(trigger__startswith="class_rescheduled").exists()
 
     def it_reads_the_scheduler_fields_only_when_they_are_posted(teacher, client):
@@ -303,9 +310,9 @@ def describe_sending_the_notices():
         for body in (sent.body, html):
             assert offering.public_path in body
             assert reverse("classes:my_registration", kwargs={"token": registration.self_serve_token}) in body
-        assert "Can't make the new dates?" in sent.body
+        assert "CAN'T MAKE THE NEW DATES?" in sent.body
         for dash in ("—", "–", " - "):
-            assert dash not in sent.body.split("Questions?")[0]
+            assert dash not in sent.body.split("Questions about the class?")[0]
 
 
 def describe_the_rules_on_a_live_classes_dates():
@@ -509,3 +516,118 @@ def describe_taking_a_class_out_of_the_catalog():
         assert url not in html
         assert "People are signed up, so use Cancel class to take it down." in html
         assert "Cancel this class?" in html
+
+
+REFUND_LINE = "Cancel from Manage Registration for a full refund."
+
+
+def describe_the_refund_callout_in_the_new_dates_email():
+    def it_tells_a_paid_seat_holder_they_can_cancel_for_a_full_refund_with_the_link(teacher):
+        offering = _live(teacher)
+        registration = RegistrationFactory(
+            class_offering=offering,
+            status=RegStatus.CONFIRMED,
+            email="paid@example.com",
+            amount_paid_cents=5000,
+            stripe_payment_id="pi_new_dates_paid",
+        )
+        send_new_dates_notices.call(offering.pk, ["Old date"], ["New date"], None, "tok")
+        (sent,) = _to("paid@example.com")
+        html = unescape(sent.alternatives[0][0])
+        own_page = reverse("classes:my_registration", kwargs={"token": registration.self_serve_token})
+        assert f"CAN'T MAKE THE NEW DATES?\n{REFUND_LINE}\n\nManage Registration:\nhttp" in sent.body
+        assert own_page in sent.body
+        assert f"data-new-dates-refund>{REFUND_LINE}</p>" in html
+        assert own_page in html
+
+    def it_offers_only_the_cancel_to_an_unpaid_or_waitlisted_registrant(teacher):
+        offering = _live(teacher)
+        RegistrationFactory(class_offering=offering, status=RegStatus.CONFIRMED, email="free@example.com")
+        RegistrationFactory(
+            class_offering=offering,
+            status=RegStatus.WAITLISTED,
+            email="wait@example.com",
+            amount_paid_cents=5000,
+            stripe_payment_id="pi_new_dates_wait",
+        )
+        send_new_dates_notices.call(offering.pk, ["Old date"], ["New date"], None, "tok")
+        for address in ("free@example.com", "wait@example.com"):
+            (sent,) = _to(address)
+            assert "CAN'T MAKE THE NEW DATES?\nCancel from Manage Registration.\n" in sent.body
+            assert "full refund" not in sent.body
+            assert "full refund" not in sent.alternatives[0][0]
+
+    def it_tells_a_gifted_seat_the_full_price_goes_back_to_the_buyer_by_name(teacher):
+        offering = _live(teacher)
+        registration = RegistrationFactory(
+            class_offering=offering,
+            status=RegStatus.CONFIRMED,
+            email="gifted@example.com",
+            amount_paid_cents=5000,
+            stripe_payment_id="pi_new_dates_gift",
+        )
+        RegistrationGift.objects.create(
+            registration=registration, buyer_first_name="Tamsin", buyer_last_name="Lee", buyer_email="t@example.com"
+        )
+        send_new_dates_notices.call(offering.pk, ["Old date"], ["New date"], None, "tok")
+        (sent,) = _to("gifted@example.com")
+        line = "Cancel from Manage Registration and the full price goes back to Tamsin, who gifted your seat."
+        assert line in sent.body
+        assert REFUND_LINE not in sent.body
+        assert f"data-new-dates-refund>{line}</p>" in unescape(sent.alternatives[0][0])
+
+    def it_says_whoever_gifted_the_seat_when_the_buyer_left_no_first_name(teacher):
+        offering = _live(teacher)
+        registration = RegistrationFactory(
+            class_offering=offering,
+            status=RegStatus.CONFIRMED,
+            email="nameless@example.com",
+            amount_paid_cents=5000,
+            stripe_payment_id="pi_new_dates_nameless",
+        )
+        RegistrationGift.objects.create(
+            registration=registration, buyer_first_name="", buyer_last_name="", buyer_email="n@example.com"
+        )
+        send_new_dates_notices.call(offering.pk, ["Old date"], ["New date"], None, "tok")
+        (sent,) = _to("nameless@example.com")
+        assert "Cancel from Manage Registration and the full price goes back to whoever gifted your seat." in sent.body
+
+
+def describe_who_the_new_dates_email_says_changed_them():
+    def it_names_the_instructor_when_they_moved_their_own_class(teacher):
+        offering = _live(teacher)
+        RegistrationFactory(class_offering=offering, status=RegStatus.CONFIRMED, email="who@example.com")
+        send_new_dates_notices.call(offering.pk, ["Old date"], ["New date"], teacher.user.pk, "tok")
+        (sent,) = _to("who@example.com")
+        assert f"{offering.public_instructor_names} changed the dates of Zz Spoon Carving." in sent.body
+
+    def it_says_past_lives_for_anyone_else_or_no_one(teacher):
+        offering = _live(teacher)
+        RegistrationFactory(class_offering=offering, status=RegStatus.CONFIRMED, email="studio@example.com")
+        someone = UserFactory(username="studio-admin@example.com", email="studio-admin@example.com")
+        send_new_dates_notices.call(offering.pk, ["Old date"], ["New date"], someone.pk, "tok1")
+        send_new_dates_notices.call(offering.pk, ["New date"], ["Old date"], None, "tok2")
+        for sent in _to("studio@example.com"):
+            assert "Past Lives changed the dates of Zz Spoon Carving." in sent.body
+
+    def it_shows_the_new_dates_bold_with_the_old_ones_struck_below(teacher):
+        offering = _live(teacher)
+        RegistrationFactory(class_offering=offering, status=RegStatus.CONFIRMED, email="when@example.com")
+        send_new_dates_notices.call(offering.pk, ["Old date"], ["New date"], None, "tok")
+        (sent,) = _to("when@example.com")
+        assert "When:\nNew date\nWas Old date\n" in sent.body
+        html = sent.alternatives[0][0]
+        assert html.index("New date") < html.index('Was <span style="text-decoration: line-through;">Old date</span>')
+
+    def it_reads_the_instructors_once_per_change_not_once_per_registrant(teacher):
+        def instructor_reads(registrants: int, token: str) -> int:
+            offering = _live(teacher, slug=f"zz-spoon-carving-{token}")
+            for index in range(registrants):
+                RegistrationFactory(
+                    class_offering=offering, status=RegStatus.CONFIRMED, email=f"{token}{index}@example.com"
+                )
+            with CaptureQueriesContext(connection) as queries:
+                send_new_dates_notices.call(offering.pk, ["Old date"], ["New date"], teacher.user.pk, token)
+            return sum('FROM "classes_classinstructor"' in q["sql"] for q in queries.captured_queries)
+
+        assert instructor_reads(1, "one") == instructor_reads(3, "three")

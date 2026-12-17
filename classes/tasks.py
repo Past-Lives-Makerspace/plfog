@@ -147,7 +147,7 @@ def refund_cancelled_class_payment(registration_id: int, share_decision: str = "
 
 @task
 def refund_self_cancelled_payment(registration_id: int) -> None:
-    """Refund what is left of a registrant's payment after they cancelled 48 or more hours ahead (#1450).
+    """Refund what is left of a registrant's payment after an on time cancel (#1450) or one after new dates (#1740).
 
     Queued by :meth:`Registration.cancel_by_registrant`. Skips a row that is no longer CANCELLED
     when it runs: staff may have restored it, and a refund landing on a confirmed seat would flip
@@ -198,13 +198,22 @@ def send_new_dates_notices(
     lead already told about this change is skipped. A class cancelled or taken down before the
     task ran sends nothing; its own notice, if any, has already gone out.
     """
+    from django.contrib.auth.models import User
+
     from classes.emails import send_new_dates, send_new_dates_lead_notice
 
     offering = ClassOffering.objects.get(pk=offering_id)
     if offering.status != ClassOffering.Status.PUBLISHED:
         return
-    for registration in offering.registrations.seat_holding().exclude(email="").select_related("member__user"):
-        send_new_dates(registration, before=before, after=after, token=token)
+    actor = User.objects.filter(pk=actor_id).select_related("member").first() if actor_id is not None else None
+    actor_member = getattr(actor, "member", None) if actor is not None else None
+    by_instructor = actor_member is not None and offering.teaches(actor_member)
+    # Read once per change, not once per registrant: an admin's change, or a class with no one
+    # listed, reads as Past Lives (#1740).
+    changed_by = (offering.public_instructor_names if by_instructor else "") or "Past Lives"
+    registrations = offering.registrations.seat_holding().exclude(email="").select_related("member__user", "gift")
+    for registration in registrations:
+        send_new_dates(registration, before=before, after=after, token=token, changed_by=changed_by)
     send_new_dates_lead_notice(offering, before=before, after=after, actor_id=actor_id, token=token)
 
 

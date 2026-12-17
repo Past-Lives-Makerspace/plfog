@@ -15,6 +15,7 @@ import httpx
 import pytest
 import respx
 from django.contrib.messages import get_messages
+from django.core import mail
 from django.urls import reverse
 from django.utils import timezone
 
@@ -235,3 +236,60 @@ def describe_an_admin_saving_several_dates():
         assert response.status_code == 302
         assert ClassSession.objects.filter(class_offering=draft).count() == 3
         assert _runs(draft) == []
+
+
+def describe_an_admin_moving_a_live_classes_dates():
+    """An admin's date change on a live class counts exactly like an instructor's (#1740)."""
+
+    @pytest.fixture
+    def live() -> ClassOffering:
+        offering = _single(10, price_cents=5000, category=CategoryFactory(), instructor=InstructorFactory())
+        offering.publish(UserFactory())
+        return offering
+
+    @pytest.fixture
+    def paid(live: ClassOffering) -> Registration:
+        return RegistrationFactory(
+            class_offering=live,
+            status=Registration.Status.CONFIRMED,
+            email="admin-moved@example.com",
+            amount_paid_cents=5000,
+            stripe_payment_id="pi_admin_moved",
+        )
+
+    def _moved_to(offering: ClassOffering, hours_ahead: int) -> dict[str, Any]:
+        payload = _composer_payload(offering)
+        start = timezone.localtime(timezone.now() + timedelta(hours=hours_ahead))
+        payload["sessions-0-starts_at"] = start.strftime("%Y-%m-%dT%H:%M")
+        payload["sessions-0-ends_at"] = (start + timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M")
+        return payload
+
+    def it_emails_the_new_dates_and_opens_the_full_refund(
+        live, paid, admin_user, client, django_capture_on_commit_callbacks
+    ):
+        mail.outbox = []
+        client.force_login(admin_user)
+        with django_capture_on_commit_callbacks(execute=True):
+            response = client.post(reverse("classes:teach_class_edit", kwargs={"pk": live.pk}), _moved_to(live, 10))
+        assert response.status_code == 302
+        live.refresh_from_db()
+        assert live.dates_changed_at is not None
+        (sent,) = [m for m in mail.outbox if m.to == ["admin-moved@example.com"]]
+        assert sent.subject == "Make a Cup has new dates"
+        assert "Past Lives changed the dates of Make a Cup." in sent.body
+        assert "Cancel from Manage Registration for a full refund." in sent.body
+        registration = Registration.objects.get(pk=paid.pk)
+        assert registration.self_cancel_is_late is False
+        assert registration.self_cancel_refund_cents == 5000
+
+    def it_sends_nothing_and_opens_nothing_on_a_save_with_the_same_dates(
+        live, paid, admin_user, client, django_capture_on_commit_callbacks
+    ):
+        mail.outbox = []
+        client.force_login(admin_user)
+        with django_capture_on_commit_callbacks(execute=True):
+            response = client.post(reverse("classes:teach_class_edit", kwargs={"pk": live.pk}), _composer_payload(live))
+        assert response.status_code == 302
+        live.refresh_from_db()
+        assert live.dates_changed_at is None
+        assert [m for m in mail.outbox if "new dates" in m.subject] == []
