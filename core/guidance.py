@@ -133,6 +133,7 @@ PAGE_NAMES = {
     "hub_guild_orientations": "Guild Settings › Orientations",
     "hub_guild_voting": "Guild Voting",
     "hub_home": "Home",
+    "hub_council_reminders": "Home › Council Reminders",
     "hub_manage_bookings": "Manage Bookings",
     "hub_member_directory": "Member Directory",
     "hub_orientations": "Orientations",
@@ -347,6 +348,22 @@ _GUIDANCE_LIST = (
             "On Home, the Guild Officers tab opens first for guild leads and staff; My Home is one tab over.",
             "See the next council meeting and press Add to my calendar.",
             "Read the Council Meeting Notes, or press + Add Notes to post them; every officer hears about new notes.",
+        ),
+    ),
+    # Council Reminders (#1737): the reminders before every Council Meeting, for the Council Secretary and admins.
+    Guidance(
+        key="home.council-reminders",
+        audiences=("admins",),
+        requires="council-secretary",
+        title="Council Reminders",
+        keywords=("council", "council meeting", "reminder", "leadership-general", "secretary"),
+        summary="Choose when Council Meeting reminders go out on Discord and by email.",
+        url_name="hub_council_reminders",
+        target="home.council-reminders",
+        steps=(
+            "On Home's Guild Officers tab, press Reminders under the next Council Meeting.",
+            "Press + Add Reminder, pick Discord or Email, how many days before (0 is the day of) and the time.",
+            "Each reminder goes out once before every council meeting. Use the ... menu to edit or delete one.",
         ),
     ),
     Guidance(

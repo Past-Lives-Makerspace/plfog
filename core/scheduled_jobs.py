@@ -128,6 +128,10 @@ _TEN_A_RUN = (
     "skips any that started since the last run, so a week apart loses most of them."
 )
 _HOURLY_AND_BELOW = (Cadence.HOURLY, Cadence.DAILY, Cadence.WEEKLY, Cadence.MONTHLY)
+_COUNCIL_CATCH_UP = (
+    "Sends a reminder only within 6 hours after its time (CouncilReminder.CATCH_UP), so a wider gap skips "
+    "reminders for good."
+)
 
 
 def _excluding(cadences: tuple[str, ...], reason: str) -> tuple[tuple[str, str], ...]:
@@ -315,6 +319,18 @@ SCHEDULED_JOBS: list[ScheduledJob] = [
         schedule_label="Every 15 min",
         cadence=Cadence.ALWAYS,
         excluded_cadences=_excluding(_HOURLY_AND_BELOW, _NEXT_15_MINUTES),
+    ),
+    ScheduledJob(
+        key="send_council_reminders",
+        name="Council Meeting reminders",
+        description=(
+            "Sends the reminders set on the Council Reminders page before the next Council Meeting: Discord posts "
+            "in #leadership-general and emails to guild leads and staff, each once per meeting."
+        ),
+        command="send_council_reminders",
+        schedule_label="Every 15 min",
+        cadence=Cadence.ALWAYS,
+        excluded_cadences=_excluding((Cadence.DAILY, Cadence.WEEKLY, Cadence.MONTHLY), _COUNCIL_CATCH_UP),
     ),
     ScheduledJob(
         key="send_tour_follow_ups",

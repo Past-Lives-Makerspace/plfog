@@ -78,6 +78,7 @@ from membership.names import member_label, user_display_name, user_label, user_n
 from membership.permission_setup import spec_for
 from membership.space_open import SpaceUse
 from membership.models import (
+    CouncilReminder,
     ANNOUNCEMENT_IMAGE_EXTENSIONS,
     STAFF_ORDER_STALE,
     ANNOUNCEMENT_IMAGE_INVALID,
@@ -1820,6 +1821,11 @@ class MemberCapabilitiesForm(forms.Form):
         label=AdminCapability.Capability.SELL_YOUR_WORK.label,
         help_text=AdminCapability.DESCRIPTIONS[AdminCapability.Capability.SELL_YOUR_WORK],
     )
+    cap_council_secretary = forms.BooleanField(
+        required=False,
+        label=AdminCapability.Capability.COUNCIL_SECRETARY.label,
+        help_text=AdminCapability.DESCRIPTIONS[AdminCapability.Capability.COUNCIL_SECRETARY],
+    )
 
     # Field name → the capability it grants. The single source of truth both
     # ``initial_for`` and ``selected`` read, so the two never drift.
@@ -1839,6 +1845,7 @@ class MemberCapabilitiesForm(forms.Form):
         "cap_social_media_manager": AdminCapability.Capability.SOCIAL_MEDIA_MANAGER,
         "cap_social_archive_viewer": AdminCapability.Capability.SOCIAL_ARCHIVE_VIEWER,
         "cap_sell_your_work": AdminCapability.Capability.SELL_YOUR_WORK,
+        "cap_council_secretary": AdminCapability.Capability.COUNCIL_SECRETARY,
     }
 
     @classmethod
@@ -2880,6 +2887,30 @@ class GuildMeetingNoteForm(forms.ModelForm):
     def clean_body(self) -> str:
         """The Markdown body, refused when over the rich text size limit."""
         return limit_rich_text(self.cleaned_data["body"])
+
+
+class CouncilReminderForm(forms.ModelForm):
+    """Add or edit one Council Meeting reminder on the Council Reminders page (#1737): how, how many days before, when.
+
+    A second reminder with the same channel, days and time is refused by the model's unique constraint.
+    """
+
+    class Meta:
+        model = CouncilReminder
+        fields = ["channel", "days_before", "send_time"]
+        labels = {"channel": "Send by", "days_before": "Days before", "send_time": "At"}
+        widgets = {
+            "days_before": forms.NumberInput(attrs={"min": 0, "max": CouncilReminder.MAX_DAYS_BEFORE}),
+            "send_time": forms.TimeInput(attrs={"type": "time"}, format="%H:%M"),
+        }
+        help_texts = {"channel": "", "days_before": "", "send_time": ""}
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        cast(forms.ChoiceField, self.fields["channel"]).choices = [
+            (CouncilReminder.Channel.DISCORD, "Discord (#leadership-general)"),
+            (CouncilReminder.Channel.EMAIL, CouncilReminder.Channel.EMAIL.label),
+        ]
 
 
 class GuildMeetingNoteAttachmentForm(forms.ModelForm):

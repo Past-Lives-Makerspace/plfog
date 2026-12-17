@@ -1,0 +1,3 @@
+{# A council reminder's "..." menu (#1737), inside components/row_actions.html: Edit opens its modal, Delete its confirm. Reads page_row from council_reminders.html. #}
+<button type="button" class="pl-row-menu__item" role="menuitem" @click="closeAndRefocus(); $dispatch('open-modal', '{{ page_row.edit_modal }}')" data-council-reminder-edit>Edit</button>
+<button type="button" class="pl-row-menu__item pl-row-menu__item--danger" role="menuitem" @click="closeAndRefocus(); $dispatch('open-confirm', '{{ page_row.confirm_id }}')" data-council-reminder-delete>Delete</button>

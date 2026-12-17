@@ -1,0 +1,18 @@
+bump = "minor"
+date = "2026-12-17"
+audience = ["admins"]
+feature = "home.council-reminders"
+guidance = "shots"
+target = "home.council-reminders"
+title = "Council Meetings send their own reminders"
+changes = [
+  "Before every Council Meeting on the calendar, reminders now go out on their own: a post in #leadership-general that mentions @Leadership, and an email to every guild lead and staffer, who can turn it off in notification settings.",
+  "The new Council Secretary permission, and admins, choose when they go out on the Council Reminders page, linked from the next Council Meeting on Home's Guild Officers tab.",
+  "It starts with email and Discord 3 days before at 10:00 am, and Discord at noon the day of. Each reminder goes out once per meeting.",
+]
+
+[[shots]]
+caption = "On Council Reminders, each reminder shows how it goes out, when, and its next send. Press + Add Reminder for another."
+
+[[shots]]
+caption = "Pick Discord or Email, how many days before and the time. The line under them says when it sends for the next meeting."

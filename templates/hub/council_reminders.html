@@ -1,0 +1,41 @@
+{% extends "hub/base.html" %}
+{# Council Reminders (#1737, mockups/1737-council-reminders.html): the reminders sent before every Council Meeting, for the Council Secretary and admins (hub.council_reminders_views). Add and Edit open a modal each (a refused form re-renders with its modal open); Delete confirms first. #}
+{% block title %}Council Reminders{% endblock %}
+{% block content %}
+{% include "components/page_header.html" with title="Council Reminders" description="Reminders go out before every council meeting on the calendar. Discord posts go to #leadership-general and mention @Leadership; emails go to every guild lead and staffer, who can turn them off." action_include="hub/partials/_council_reminders_add.html" new_key="home.council-reminders" %}
+<p class="hub-text-muted" data-council-reminders-next>{% if next_council_meeting %}Next meeting: <strong>{{ next_council_meeting.when }}</strong>{% else %}No council meeting is on the calendar, so nothing sends.{% endif %}</p>
+<div class="hub-card" data-council-reminders>
+    {% if reminder_rows %}
+    <table class="pl-members-table" data-council-reminders-table>
+        <thead>
+            <tr>
+                <th scope="col">Channel</th>
+                <th scope="col">When</th>
+                <th scope="col">Next send</th>
+                <th scope="col"><span class="sr-only">Actions</span></th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for page_row in reminder_rows %}{% with reminder=page_row.row.reminder %}
+            <tr data-council-reminder="{{ reminder.pk }}">
+                <td data-label="Channel"><span class="hub-pill" data-council-reminder-channel>{{ reminder.get_channel_display }}</span></td>
+                <td data-label="When" data-council-reminder-when>{{ reminder.when_label }}</td>
+                <td data-label="Next send" data-council-reminder-next>{{ page_row.row.next_send }}</td>
+                <td>
+                    {% include "components/row_actions.html" with menu_include="hub/partials/_council_reminder_menu.html" menu_label="Actions for "|add:reminder.when_label %}
+                    {% url 'hub_council_reminder_delete' reminder.pk as delete_url %}
+                    {% include "components/confirm_modal.html" with confirm_id=page_row.confirm_id confirm_title="Delete this reminder?" confirm_message="It stops going out before council meetings. This can't be undone." confirm_action_url=delete_url confirm_button_text="Delete Reminder" %}
+                </td>
+            </tr>
+            {% endwith %}{% endfor %}
+        </tbody>
+    </table>
+    {% else %}
+    <p class="hub-text-muted" style="margin:0;" data-council-reminders-empty>No reminders. Council meetings will go unannounced.</p>
+    {% endif %}
+</div>
+{% for modal in reminder_modals %}
+{% include "components/modal.html" with modal_id=modal.modal_id modal_title=modal.title modal_size="sm" modal_body_include="hub/partials/_council_reminder_form.html" %}
+{% endfor %}
+{% if open_modal %}<div x-data x-init="$nextTick(() => $dispatch('open-modal', '{{ open_modal }}'))" hidden></div>{% endif %}
+{% endblock %}

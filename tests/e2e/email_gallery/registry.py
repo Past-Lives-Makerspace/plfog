@@ -847,6 +847,23 @@ STRUCTURAL_EMAILS: list[GalleryEmail] = [
         context_builder="council_notes_posted_context",
     ),
     GalleryEmail(
+        key="council_meeting_reminder",
+        name="Council Meeting reminder",
+        section="Guilds & Orientations",
+        renderer=Renderer.SHELL_TEMPLATE,
+        trigger_note=(
+            "Sent once per Email reminder on the Council Reminders page before each Council Meeting, to every "
+            "active guild lead and staffer, who can turn it off (#1737). The Where line shows only when the "
+            "calendar names a place."
+        ),
+        edit_pointer=_tpl("membership/emails", "council_meeting_reminder"),
+        audience="Every active guild lead and staffer.",
+        event_keys=frozenset({"council.meeting_reminder"}),
+        text_template="membership/emails/council_meeting_reminder.txt",
+        html_template="membership/emails/council_meeting_reminder.html",
+        context_builder="council_meeting_reminder_context",
+    ),
+    GalleryEmail(
         key="orientation_time_proposed",
         name="Orientation new time proposed",
         section="Guilds & Orientations",

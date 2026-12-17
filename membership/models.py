@@ -4878,6 +4878,8 @@ class AdminCapability(models.Model):
     ``SELL_YOUR_WORK`` (#1557) is action-only too: it opens Sell Your Work to an active member while the
     Piece sales switch is on (``hub.view_as.has_piece_sales_access``), and only holders are offered as
     co-artists. Admins pass by the actual role.
+    ``COUNCIL_SECRETARY`` (#1737) is action-only too: it opens the Council Reminders page
+    (``hub.view_as.council_secretary_required``) and routes nothing. Admins pass by the actual role.
     For every capability but ``REFUNDS`` the capability is the master switch: ONLY holders
     receive the matching notifications (and see them on the settings page); the refund
     notice above is the one union with the Admin role. A plain Admin who does not hold it gets nothing
@@ -4901,6 +4903,7 @@ class AdminCapability(models.Model):
         SOCIAL_MEDIA_MANAGER = "social_media_manager", "Social Media Manager"
         SOCIAL_ARCHIVE_VIEWER = "social_archive_viewer", "Social Archive Viewer"
         SELL_YOUR_WORK = "sell_your_work", "Sell Your Work"
+        COUNCIL_SECRETARY = "council_secretary", "Council Secretary"
 
     #: What each duty actually does, in one plain sentence — the SINGLE source of the
     #: human explanation. The member edit Permissions tab reads it for its toggle help
@@ -4958,6 +4961,9 @@ class AdminCapability(models.Model):
         Capability.SELL_YOUR_WORK: (
             "Lists pieces they made on Sell Your Work, to sell from the shelf, while piece sales are on. "
             "Only members who hold it can be added as co-artists."
+        ),
+        Capability.COUNCIL_SECRETARY: (
+            "Sets when Council Meeting reminders go out on Discord and by email, on the Council Reminders page."
         ),
     }
 
@@ -5092,6 +5098,13 @@ class AdminCapability(models.Model):
                 GuidePage("Take the Walkthrough", "sell:pieces", "?tour=sell-your-work"),
             ),
         ),
+        Capability.COUNCIL_SECRETARY: PermissionGuide(
+            Capability.COUNCIL_SECRETARY.label,
+            DESCRIPTIONS[Capability.COUNCIL_SECRETARY],
+            "Open the Guild Officers tab on Home and press Reminders beside the next Council Meeting. Add, edit or "
+            "delete a reminder: Discord or Email, how many days before, and at what time.",
+            (GuidePage("Council Reminders", "hub_council_reminders"),),
+        ),
         INSTRUCTOR: PermissionGuide(
             "Instructor",
             Member.INSTRUCTOR_PERMISSION_DESCRIPTION,
@@ -5171,6 +5184,7 @@ class SetupPermission(models.TextChoices):
     SOCIAL_MEDIA_MANAGER = "social_media_manager", "Social Media Manager"
     SOCIAL_ARCHIVE_VIEWER = "social_archive_viewer", "Social Archive Viewer"
     SELL_YOUR_WORK = "sell_your_work", "Sell Your Work"
+    COUNCIL_SECRETARY = "council_secretary", "Council Secretary"
     INSTRUCTOR = "instructor", "Instructor"
     ADMIN_ROLE = "admin_role", "Admin"
     CLASS_REVIEWER = "class_reviewer", "Class Reviewer"
@@ -9875,6 +9889,117 @@ class GuildMeetingNoteAttachment(models.Model):
         if self.file and self.file.name:
             return self.file.name.rsplit("/", 1)[-1]
         return self.url
+
+
+class CouncilReminder(models.Model):
+    """One reminder sent before every Council Meeting (#1737): by Discord or email, N days before at a time.
+
+    The Council Secretary (``AdminCapability.Capability.COUNCIL_SECRETARY``) and admins keep the schedule on the
+    Council Reminders page (``hub.council_reminders_views``); the ``send_council_reminders`` job sends each one
+    once per meeting date (:class:`CouncilReminderSend`, ``membership.council_reminders``). A reminder fires on the
+    meeting's local date minus ``days_before``, at ``send_time`` in the makerspace's clock time, so a daylight saving
+    change never moves it. One saved after its time for a meeting starts with the next meeting: :meth:`is_due` reads
+    ``updated_at`` as the floor, which is why the shipped defaults are stamped no earlier than the day after the
+    feature's first deploy (migration ``0326``).
+    """
+
+    class Channel(models.TextChoices):
+        DISCORD = "discord", "Discord"
+        EMAIL = "email", "Email"
+
+    #: The most days before a meeting a reminder may go out; council meetings are a month apart.
+    MAX_DAYS_BEFORE = 30
+    #: How late a reminder may still go out after its time, so a missed or failed tick is made up.
+    CATCH_UP = timedelta(hours=6)
+
+    channel = models.CharField(
+        max_length=10,
+        choices=Channel.choices,
+        help_text="Discord posts in #leadership-general and mentions @Leadership; Email goes to every guild lead and staffer.",
+    )
+    days_before = models.PositiveSmallIntegerField(
+        validators=[MaxValueValidator(MAX_DAYS_BEFORE)],
+        help_text="How many days before the meeting it goes out. 0 means the day of the meeting.",
+    )
+    send_time = models.TimeField(help_text="The time of day it goes out, in the makerspace's local time.")
+    created_at = models.DateTimeField(auto_now_add=True, help_text="When this reminder was added.")
+    updated_at = models.DateTimeField(
+        auto_now=True,
+        help_text="When this reminder was last saved; a meeting whose send time came before this is not reminded.",
+    )
+
+    class Meta:
+        ordering = ["-days_before", "send_time", "-channel"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["channel", "days_before", "send_time"],
+                name="uq_councilreminder_schedule",
+                violation_error_message="There is already a reminder sent that way at that time.",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.get_channel_display()}: {self.when_label}"
+
+    @property
+    def when_label(self) -> str:
+        """ "3 days before at 10:00 am", "1 day before at 9:00 am" or "The day of at 12:00 pm"."""
+        from hub.officer_home import clock_range
+
+        at = clock_range(self.send_time, None)
+        if self.days_before == 0:
+            return f"The day of at {at}"
+        return f"{self.days_before} day{'s' if self.days_before != 1 else ''} before at {at}"
+
+    def fire_at(self, meeting_day: date_type) -> datetime_type:
+        """When this reminder goes out for a meeting on ``meeting_day``, as an aware moment in local clock time."""
+        day = meeting_day - timedelta(days=self.days_before)
+        return timezone.make_aware(datetime_type.combine(day, self.send_time))
+
+    def is_due(self, meeting_day: date_type, now: datetime_type) -> bool:
+        """Whether the tick at ``now`` sends this reminder for the meeting on ``meeting_day``.
+
+        Due from the quarter hour tick at or before its time (``core.events.scheduling.send_tick``) until
+        :attr:`CATCH_UP` after it, and only when it was saved before that time. The ledger, not this, stops a second
+        send.
+        """
+        from core.events.scheduling import send_tick
+
+        fire = self.fire_at(meeting_day)
+        return fire >= self.updated_at and send_tick(fire) <= now < fire + self.CATCH_UP
+
+    def claim(self, meeting_day: date_type) -> CouncilReminderSend | None:
+        """Record this reminder as sent for ``meeting_day`` before sending; None when a run already did."""
+        try:
+            with transaction.atomic():
+                return CouncilReminderSend.objects.create(reminder=self, meeting_date=meeting_day)
+        except IntegrityError:
+            return None
+
+
+class CouncilReminderSend(models.Model):
+    """The ledger of :class:`CouncilReminder` sends (#1737): one row per reminder and meeting date, so it sends once.
+
+    Written before the send and deleted when the send fails, so the next tick tries again. A meeting moved to a
+    new date has no row for it yet and is reminded again.
+    """
+
+    reminder = models.ForeignKey(
+        CouncilReminder,
+        on_delete=models.CASCADE,
+        related_name="sends",
+        help_text="The reminder that went out.",
+    )
+    meeting_date = models.DateField(help_text="The local date of the Council Meeting it reminded about.")
+    sent_at = models.DateTimeField(auto_now_add=True, help_text="When it went out.")
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["reminder", "meeting_date"], name="uq_councilremindersend_once"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.reminder} for {self.meeting_date:%Y-%m-%d}"
 
 
 class GuildMembershipManager(models.Manager["GuildMembership"]):

@@ -46,12 +46,19 @@ _SERIES_HORIZON = timedelta(days=3660)
 
 @dataclass(frozen=True)
 class NextCouncilMeeting:
-    """When the next Council Meeting is, as a moment and as words, and its Add to my calendar links."""
+    """When the next Council Meeting is, as a moment and as words, and its Add to my calendar links.
+
+    ``title``, ``end`` (None for an all day entry) and ``location`` (blank when the calendar names none) are what the
+    council reminders say about it (#1737, ``membership.council_reminders``).
+    """
 
     start: datetime
     when: str
     google_event_url: str
     ics_url: str
+    title: str = "Council Meeting"
+    end: datetime | None = None
+    location: str = ""
 
 
 def _clock(moment: time, *, meridiem: bool = True) -> str:
@@ -89,7 +96,7 @@ def _portal_council_meetings(now: datetime) -> Iterator[NextCouncilMeeting]:
     # From yesterday, so a meeting running past midnight is still on until its end passes.
     frm = timezone.localdate(now) - timedelta(days=1)
     lead_meetings = CommunityEvent.objects.published().upcoming()
-    for event in lead_meetings.filter(event_type=CommunityEvent.EventType.LEAD_MEETING):
+    for event in lead_meetings.filter(event_type=CommunityEvent.EventType.LEAD_MEETING).select_related("area"):
         duration = event.ends_at - event.starts_at
         for start in event.occurrences_in(frm, frm + _SERIES_HORIZON):
             if start + duration >= now:
@@ -98,6 +105,9 @@ def _portal_council_meetings(now: datetime) -> Iterator[NextCouncilMeeting]:
                     when=_when(start, start + duration),
                     google_event_url=google_calendar_event_url(event, start, event.public_url_on(start)),
                     ics_url=reverse("hub_event_ics", args=[event.pk]) + event.date_query(start),
+                    title=event.title,
+                    end=start + duration,
+                    location=event.location or (event.area.name if event.area is not None else ""),
                 )
                 break
 
@@ -121,6 +131,9 @@ def _synced_council_meeting() -> NextCouncilMeeting | None:
         when=when,
         google_event_url=google_calendar_entry_url(entry),
         ics_url=reverse("hub_calendar_entry_ics", args=[entry.pk]),
+        title=entry.title,
+        end=None if entry.all_day else entry.end_dt,
+        location=entry.location,
     )
 
 
@@ -138,6 +151,8 @@ def next_council_meeting() -> NextCouncilMeeting | None:
 
 def officer_tab_context(request: HttpRequest, greeting: str) -> dict[str, Any]:
     """What ``templates/hub/partials/_home_officers.html`` draws: the council band, then the guild dashboard (#1514)."""
+    from hub.view_as import has_council_secretary_access
+
     now = timezone.now()
     notes = GuildMeetingNote.objects.council()
     shown = list(notes.select_related("created_by__member").prefetch_related("attachments")[:NOTES_ON_HOME])
@@ -145,6 +160,7 @@ def officer_tab_context(request: HttpRequest, greeting: str) -> dict[str, Any]:
     return {
         "officer_greeting": greeting,
         "next_council_meeting": next_council_meeting(),
+        "council_reminders_access": has_council_secretary_access(request),
         "council_notes": shown,
         "council_notes_total": total,
         "council_notes_more": total > len(shown),

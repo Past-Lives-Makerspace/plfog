@@ -6,6 +6,7 @@ from billing import gift_certificate_views
 from . import (
     admin_home_views,
     council_notes_views,
+    council_reminders_views,
     announcement_admin_views,
     cubby_rental_views,
     cubby_staff_views,
@@ -918,6 +919,18 @@ urlpatterns = [
     path("home/officers/csv/", admin_home_views.home_officers_csv, name="hub_home_officers_csv"),
     # The Council Meeting's notes on Home's Guild Officers tab (#1359): guild officers and admins, a 404 for anyone else.
     path("home/council-notes/", council_notes_views.council_notes_list, name="hub_council_notes"),
+    path("home/council-reminders/", council_reminders_views.council_reminders, name="hub_council_reminders"),
+    path("home/council-reminders/add/", council_reminders_views.council_reminder_add, name="hub_council_reminder_add"),
+    path(
+        "home/council-reminders/<int:pk>/edit/",
+        council_reminders_views.council_reminder_edit,
+        name="hub_council_reminder_edit",
+    ),
+    path(
+        "home/council-reminders/<int:pk>/delete/",
+        council_reminders_views.council_reminder_delete,
+        name="hub_council_reminder_delete",
+    ),
     path("home/council-notes/add/", council_notes_views.council_note_edit, name="hub_council_note_add"),
     path("home/council-notes/<int:pk>/edit/", council_notes_views.council_note_edit, name="hub_council_note_edit"),
     path(

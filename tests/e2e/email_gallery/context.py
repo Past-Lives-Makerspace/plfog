@@ -1601,6 +1601,33 @@ def council_notes_posted_context(data: SampleData) -> dict[str, Any]:
     return {"subject": council_notes.subject(note), "template_context": council_notes.email_context(note)}
 
 
+def council_meeting_reminder_context(data: SampleData) -> dict[str, Any]:
+    """Mirrors ``membership.council_reminders._send_email``: the Monday email before a Thursday Council Meeting."""
+    from datetime import datetime, time
+
+    from django.utils import timezone
+
+    from hub.officer_home import NextCouncilMeeting
+    from membership import council_reminders
+    from membership.models import CouncilReminder
+
+    start = timezone.make_aware(datetime(2027, 1, 21, 18, 30))
+    meeting = NextCouncilMeeting(
+        start=start,
+        when="Thursday, January 21 · 6:30 to 8:00 pm",
+        google_event_url="https://calendar.google.com/calendar/render",
+        ics_url="/calendar/entries/1/event.ics",
+        title="Guild Council Meeting",
+        end=timezone.make_aware(datetime(2027, 1, 21, 20, 0)),
+        location="Common Area",
+    )
+    reminder = CouncilReminder(channel=CouncilReminder.Channel.EMAIL, days_before=3, send_time=time(10, 0))
+    return {
+        "subject": council_reminders.email_subject(reminder, meeting),
+        "template_context": council_reminders.email_context(reminder, meeting),
+    }
+
+
 def piece_sold_context(data: SampleData) -> dict[str, Any]:
     """Mirrors ``sell.notices.notify_sold``: the sample member's mug, made with a co-artist, sold for $28."""
     from decimal import Decimal
