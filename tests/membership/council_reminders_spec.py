@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from io import StringIO
 from typing import Any
 from uuid import uuid4
@@ -13,13 +13,16 @@ from django.core import mail
 from django.core.management import call_command
 from django.utils import timezone
 
+from core.events.channels import EmailAdapter
 from core.integrations import discord_channel
 from core.models import CalendarFeed
-from hub.officer_home import NextCouncilMeeting
+from hub.officer_home import NextCouncilMeeting, council_meetings_on, next_council_meeting
 from membership import council_reminders
 from membership.council_reminders import (
     LEADERSHIP_GENERAL_CHANNEL_ID,
     LEADERSHIP_ROLE_ID,
+    CouncilReminderNotDeliveredError,
+    discord_nonce,
     discord_text,
     email_context,
     email_subject,
@@ -304,6 +307,133 @@ def describe_send_due():
         assert send_due(tick + timedelta(minutes=15)) == 1
         assert CouncilReminderSend.objects.filter(reminder=failing, meeting_date=day).exists()
         assert len(calls) == 3
+
+
+def describe_every_meeting_in_reach():
+    def it_sends_a_long_lead_reminder_for_a_later_meeting_while_an_earlier_one_is_next(
+        no_defaults: None, posts: list[dict[str, Any]]
+    ):
+        # A 30 day reminder for the later meeting falls due while the earlier one is still the next meeting.
+        soon, later = _day(3), _day(31)
+        _entry(_at(soon, 18, 30))
+        _entry(_at(later, 18, 30))
+        _reminder(DISCORD, days=30)
+        tick = _at(later - timedelta(days=30), 10)
+        assert next_council_meeting() is not None and timezone.localdate(next_council_meeting().start) == soon
+        assert send_due(tick) == 1
+        assert list(CouncilReminderSend.objects.values_list("meeting_date", flat=True)) == [later]
+
+    def it_sends_a_day_of_reminder_set_after_the_meeting_has_ended(no_defaults: None, posts: list[dict[str, Any]]):
+        day = timezone.localdate() - timedelta(days=1)
+        CommunityEventFactory(lead_meeting=True, starts_at=_at(day, 9), ends_at=_at(day, 10))
+        _reminder(DISCORD, days=0, at=time(21, 0))
+        assert send_due(_at(day, 21)) == 1
+        assert CouncilReminderSend.objects.filter(meeting_date=day).exists()
+
+    def it_counts_the_google_echo_of_a_pushed_portal_meeting_once():
+        day = _day(5)
+        event = CommunityEventFactory(
+            lead_meeting=True, pushed=True, starts_at=_at(day, 18, 30), ends_at=_at(day, 20), title="Council Meeting"
+        )
+        _entry(_at(day, 18, 29), title=event.title, uid=event.google_ical_uid)
+        meetings = council_meetings_on(day, day)
+        assert len(meetings) == 1
+        assert meetings[0].ics_url.startswith(f"/events/{event.pk}/")
+
+    def it_leaves_out_meetings_outside_the_days_asked_for():
+        _entry(_at(_day(5), 18, 30))
+        assert council_meetings_on(_day(6), _day(9)) == []
+
+
+def describe_an_all_day_entry():
+    def it_is_reminded_on_the_day_it_names_when_stored_at_utc_midnight(no_defaults: None, posts: list[dict[str, Any]]):
+        day = _day(5)
+        midnight = datetime.combine(day, time.min, tzinfo=UTC)
+        _entry(midnight, all_day=True, end_dt=midnight + timedelta(days=1))
+        _reminder(DISCORD, days=0, at=time(12, 0))
+        assert send_due(_at(day, 12)) == 1
+        assert list(CouncilReminderSend.objects.values_list("meeting_date", flat=True)) == [day]
+        assert "is **today** in the Common Area." in posts[0]["content"]
+
+
+def describe_a_missed_email():
+    def it_gives_back_the_claim_and_the_next_tick_reaches_only_who_was_missed(
+        no_defaults: None, monkeypatch: pytest.MonkeyPatch
+    ):
+        day = _day()
+        _entry(_at(day, 18, 30))
+        _lead("reached")
+        _lead("missed")
+        reminder = _reminder(EMAIL, days=3)
+        deliver = EmailAdapter.deliver
+        failing = {"missed"}
+
+        def flaky(self: EmailAdapter, user: User, message: Any, **kwargs: Any) -> bool:
+            if user.username in failing:
+                return False
+            return deliver(self, user, message, **kwargs)
+
+        monkeypatch.setattr(EmailAdapter, "deliver", flaky)
+        tick = _at(day - timedelta(days=3), 10)
+        with pytest.raises(CouncilReminderNotDeliveredError):
+            send_due(tick)
+        assert [message.to for message in mail.outbox] == [["reached@example.com"]]
+        assert not CouncilReminderSend.objects.filter(reminder=reminder).exists()
+
+        failing.clear()
+        assert send_due(tick + timedelta(minutes=15)) == 1
+        assert [message.to for message in mail.outbox] == [["reached@example.com"], ["missed@example.com"]]
+        assert CouncilReminderSend.objects.filter(reminder=reminder, meeting_date=day).exists()
+
+
+def describe_the_discord_nonce():
+    def it_is_the_ledger_key_in_25_characters_or_fewer(no_defaults: None):
+        reminder = _reminder()
+        nonce = discord_nonce(reminder, date(2027, 1, 21))
+        assert nonce == f"cr{reminder.pk}-20270121"
+        assert len(discord_nonce(CouncilReminder(pk=2**31 - 1), date(2027, 1, 21))) <= 25
+
+    def it_asks_discord_to_enforce_it(monkeypatch: pytest.MonkeyPatch):
+        sent: list[dict[str, Any]] = []
+        monkeypatch.setattr(discord_channel, "bot_disabled", lambda _what: False)
+        monkeypatch.setattr(
+            discord_channel, "_send_payload", lambda method, url, payload, count, **kwargs: sent.append(payload) or {}
+        )
+        discord_channel.post_channel_message("1", [], content="hi", nonce="cr1-20270121")
+        discord_channel.post_channel_message("1", [], content="hi")
+        assert sent[0] == {"embeds": [], "content": "hi", "nonce": "cr1-20270121", "enforce_nonce": True}
+        assert sent[1] == {"embeds": [], "content": "hi"}
+
+    def it_tries_a_timed_out_post_once_more_at_once_with_the_same_nonce(
+        no_defaults: None, monkeypatch: pytest.MonkeyPatch
+    ):
+        day = _day()
+        _entry(_at(day, 18, 30))
+        reminder = _reminder(DISCORD, days=3)
+        nonces: list[str] = []
+
+        def time_out_first(channel_id: str, embeds: list[dict[str, Any]], **kwargs: Any) -> dict[str, Any]:
+            nonces.append(kwargs["nonce"])
+            if len(nonces) == 1:
+                raise discord_channel.DiscordChannelError("timed out")
+            return {"id": "1"}
+
+        monkeypatch.setattr(discord_channel, "post_channel_message", time_out_first)
+        assert send_due(_at(day - timedelta(days=3), 10)) == 1
+        assert nonces == [discord_nonce(reminder, day)] * 2
+
+    def it_gives_back_the_claim_when_the_second_try_times_out_too(no_defaults: None, monkeypatch: pytest.MonkeyPatch):
+        day = _day()
+        _entry(_at(day, 18, 30))
+        reminder = _reminder(DISCORD, days=3)
+
+        def time_out(channel_id: str, embeds: list[dict[str, Any]], **kwargs: Any) -> dict[str, Any]:
+            raise discord_channel.DiscordChannelError("timed out")
+
+        monkeypatch.setattr(discord_channel, "post_channel_message", time_out)
+        with pytest.raises(discord_channel.DiscordChannelError):
+            send_due(_at(day - timedelta(days=3), 10))
+        assert not CouncilReminderSend.objects.filter(reminder=reminder).exists()
 
 
 def describe_schedule_rows():

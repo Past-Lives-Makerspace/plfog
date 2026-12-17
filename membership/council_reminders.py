@@ -2,13 +2,15 @@
 
 The schedule is :class:`membership.models.CouncilReminder` rows, kept on the Council Reminders page by the Council
 Secretary and admins. The ``send_council_reminders`` job calls :func:`send_due` on every quarter hour tick: it reads
-the next Council Meeting from ``hub.officer_home.next_council_meeting`` (a published Guild Lead Meeting or a General
-Calendar entry naming the Council), and sends each reminder :meth:`~membership.models.CouncilReminder.is_due` for
-that meeting's local date, once: the reminder is claimed in :class:`~membership.models.CouncilReminderSend` first and
-the claim dropped when the send fails, so the next tick tries again. With no meeting on the calendar nothing sends.
+every Council Meeting a reminder could fall due for from ``hub.officer_home.council_meetings_on`` (published Guild
+Lead Meetings and General Calendar entries naming the Council), and sends each reminder
+:meth:`~membership.models.CouncilReminder.is_due` for a meeting's day, once: the reminder is claimed in
+:class:`~membership.models.CouncilReminderSend` first and the claim dropped when the send fails or an email missed
+anyone, so the next tick tries again. With no council meeting on the calendar nothing sends.
 
 - **Discord** posts as the bot in #leadership-general and mentions @Leadership (:data:`LEADERSHIP_GENERAL_CHANNEL_ID`,
-  :data:`LEADERSHIP_ROLE_ID`); nobody opts out.
+  :data:`LEADERSHIP_ROLE_ID`); nobody opts out. The post carries a nonce from the ledger key (:func:`discord_nonce`),
+  so the one immediate retry after a timeout never posts twice.
 - **Email** is the ``council.meeting_reminder`` notification to every active guild lead and staffer who has signed in
   (``Recipients.ALL_GUILD_LEADS``), each of whom can turn it off; its period is the reminder and the meeting date, so
   a retry after a partial send reaches only the rest.
@@ -18,6 +20,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
 from django.conf import settings
@@ -45,7 +48,8 @@ def _day_label(day: date) -> str:
 
 
 def _local_day(meeting: NextCouncilMeeting) -> date:
-    return timezone.localdate(meeting.start)
+    """The day the calendar draws the meeting on: an all day entry stored at UTC midnight keeps the date it names."""
+    return meeting.day if meeting.day is not None else timezone.localdate(meeting.start)
 
 
 def _today_word(meeting: NextCouncilMeeting) -> str:
@@ -130,23 +134,44 @@ def email_context(reminder: CouncilReminder, meeting: NextCouncilMeeting) -> dic
     }
 
 
+def discord_nonce(reminder: CouncilReminder, meeting_day: date) -> str:
+    """The post's nonce, the ledger's key in 25 characters or fewer: "cr42-20270121"."""
+    return f"cr{reminder.pk}-{meeting_day:%Y%m%d}"
+
+
 def _post_discord(reminder: CouncilReminder, meeting: NextCouncilMeeting) -> None:
-    from core.integrations.discord_channel import SCHEDULED_READ_TIMEOUT_SECONDS, post_channel_message
+    """Post in #leadership-general; a timeout is tried once more at once with the same nonce.
 
-    post_channel_message(
-        LEADERSHIP_GENERAL_CHANNEL_ID,
-        [],
-        content=discord_text(reminder, meeting),
-        allowed_mentions={"parse": [], "roles": [LEADERSHIP_ROLE_ID]},
-        timeout=SCHEDULED_READ_TIMEOUT_SECONDS,
-    )
+    Discord may have stored the post when the answer timed out. The second try, within the few minutes Discord
+    remembers a nonce for, then gets the stored message back instead of a second post. A refusal (a status code) is
+    not retried here; it raises and the next tick tries again.
+    """
+    from core.integrations import discord_channel
+
+    def post() -> None:
+        discord_channel.post_channel_message(
+            LEADERSHIP_GENERAL_CHANNEL_ID,
+            [],
+            content=discord_text(reminder, meeting),
+            allowed_mentions={"parse": [], "roles": [LEADERSHIP_ROLE_ID]},
+            timeout=discord_channel.SCHEDULED_READ_TIMEOUT_SECONDS,
+            nonce=discord_nonce(reminder, _local_day(meeting)),
+        )
+
+    try:
+        post()
+    except discord_channel.DiscordChannelError as error:
+        if error.status_code is not None:
+            raise
+        post()
 
 
-def _send_email(reminder: CouncilReminder, meeting: NextCouncilMeeting) -> None:
+def _send_email(reminder: CouncilReminder, meeting: NextCouncilMeeting) -> bool:
+    """Email every guild lead and staffer; False when any of them was not reached (``emit`` gave their slot back)."""
     from core.events.registry import COUNCIL_MEETING_REMINDER
     from core.events.senders import emit_with_email_shell
 
-    emit_with_email_shell(
+    result = emit_with_email_shell(
         COUNCIL_MEETING_REMINDER,
         target=reminder,
         context={},
@@ -157,44 +182,59 @@ def _send_email(reminder: CouncilReminder, meeting: NextCouncilMeeting) -> None:
         period=f"council_reminder:{reminder.pk}:{_local_day(meeting).isoformat()}",
         log_activity=False,
     )
+    return not result.released
+
+
+class CouncilReminderNotDeliveredError(Exception):
+    """An email reminder reached some guild officers but not all; the next tick tries the rest."""
 
 
 def send(reminder: CouncilReminder, meeting: NextCouncilMeeting) -> None:
-    """Send one reminder for one meeting by its channel; raises when Discord refuses the post."""
+    """Send one reminder for one meeting by its channel.
+
+    Raises when Discord refuses the post, and :class:`CouncilReminderNotDeliveredError` when an email did not reach
+    everyone.
+    """
     if reminder.channel == CouncilReminder.Channel.DISCORD:
         _post_discord(reminder, meeting)
-    else:
-        _send_email(reminder, meeting)
+    elif not _send_email(reminder, meeting):
+        raise CouncilReminderNotDeliveredError(f"Council reminder {reminder.pk} missed some recipients.")
 
 
 def send_due(now: datetime) -> int:
-    """Send every reminder due at ``now`` for the next Council Meeting, each once; return how many went out.
+    """Send every reminder due at ``now`` for every Council Meeting it is due for, each once; return how many went out.
 
-    A reminder that fails gives back its claim, so the next tick retries it while it is still due; the others still
-    send, and the first error is raised after them so the job's run records the failure.
+    The meetings are every one whose day a reminder could fall due for now: from the start of the late window
+    (:attr:`CouncilReminder.CATCH_UP`) to :attr:`CouncilReminder.MAX_DAYS_BEFORE` days past this tick, ended or not
+    (``hub.officer_home.council_meetings_on``). A send that fails, or an email that missed anyone, gives back its
+    claim, so the next tick retries it while it is still in its late window; ``emit``'s per person ledger then
+    reaches only those who were missed. The others still send, and the first error is raised after them so the job's
+    run records the failure.
     """
-    from hub.officer_home import next_council_meeting
+    from core.events.scheduling import DEFAULT_WINDOW
+    from hub.officer_home import council_meetings_on
 
-    meeting = next_council_meeting()
-    if meeting is None:
-        return 0
-    day = _local_day(meeting)
+    frm = timezone.localdate(now - CouncilReminder.CATCH_UP)
+    to = timezone.localdate(now + DEFAULT_WINDOW) + timedelta(days=CouncilReminder.MAX_DAYS_BEFORE)
+    reminders = list(CouncilReminder.objects.all())
     sent = 0
     errors: list[Exception] = []
-    for reminder in CouncilReminder.objects.all():
-        if not reminder.is_due(day, now):
-            continue
-        claim = reminder.claim(day)
-        if claim is None:
-            continue
-        try:
-            send(reminder, meeting)
-        except Exception as error:
-            claim.delete()
-            logger.exception("Council reminder %s failed for the %s meeting", reminder.pk, day)
-            errors.append(error)
-            continue
-        sent += 1
+    for meeting in council_meetings_on(frm, to):
+        day = _local_day(meeting)
+        for reminder in reminders:
+            if not reminder.is_due(day, now):
+                continue
+            claim = reminder.claim(day)
+            if claim is None:
+                continue
+            try:
+                send(reminder, meeting)
+            except Exception as error:
+                claim.delete()
+                logger.exception("Council reminder %s failed for the %s meeting", reminder.pk, day)
+                errors.append(error)
+                continue
+            sent += 1
     if errors:
         raise errors[0]
     return sent

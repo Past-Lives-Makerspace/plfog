@@ -146,6 +146,7 @@ def post_channel_message(
     components: list[dict[str, Any]] | None = None,
     allowed_mentions: dict[str, Any] | None = None,
     timeout: float = DEFAULT_TIMEOUT_SECONDS,
+    nonce: str = "",
 ) -> dict[str, Any]:
     """POST one message carrying ``embeds`` to the channel; return the created message JSON.
 
@@ -162,10 +163,16 @@ def post_channel_message(
     ``timeout`` is how long one request waits for Discord. Keep the 5 second default for
     anything that can run inside a web request (#845 hit gunicorn's 30 second limit); only
     a scheduled job may pass longer.
+
+    ``nonce`` (at most 25 characters) is sent with ``enforce_nonce``, so Discord answers a repeat of the same nonce
+    within a few minutes with the message it already made instead of posting again: a caller that retries after a
+    timeout whose post did land passes the same one (the council reminders, #1737).
     """
     if bot_disabled("channel post"):
         return {}
     payload = _message_payload(embeds, content=content, components=components, allowed_mentions=allowed_mentions)
+    if nonce:
+        payload |= {"nonce": nonce, "enforce_nonce": True}
     return _send_payload("POST", f"{API_BASE}/channels/{channel_id}/messages", payload, len(embeds), timeout=timeout)
 
 
