@@ -1,8 +1,9 @@
 bump = "patch"
 audience = ["admins"]
 date = "2026-12-17"
-title = "Class post captions name each instructor's Instagram"
+title = "Class posts tag and name each instructor's Instagram"
 changes = [
-  "Each automated class post's caption now names its instructors with their Instagram @handle, taken from the Instagram contact on their profile.",
+  "Each automated class post now tags its instructors' Instagram accounts and names them in the caption with their @handle, taken from the Instagram contact on their profile. The portal never guesses a handle.",
+  "Refreshing a post adds the instructor's tag and keeps any tags the team added by hand.",
   "A class post whose instructor has no Instagram contact, or whose caption leaves the handle out, stays in the Inbox: Schedule says who is missing until the handle is added.",
 ]

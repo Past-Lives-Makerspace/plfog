@@ -463,7 +463,8 @@ class Submission(models.Model):
         """Put an Inbox submission on the Content Calendar for ``day``, and record it in the activity feed.
 
         Raises:
-            SubmissionStatusError: It is not in the Inbox, or its slides did not draw (``render_error``).
+            SubmissionStatusError: It is not in the Inbox, its slides did not draw (``render_error``), or it is a
+                class post whose caption does not name each instructor's @handle.
         """
         with transaction.atomic():
             self._lock_in(Submission.Status.INBOX, "scheduled")
