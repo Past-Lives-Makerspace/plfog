@@ -2933,6 +2933,35 @@ class MemberContact(models.Model):
         platform = self._platform_for(self.label)
         return platform.profile_url(value) if platform is not None else None
 
+    # A profile on instagram.com: one path segment, never a post (/p/), reel or other page of the site.
+    _INSTAGRAM_PROFILE_RE = re.compile(
+        r"^(?:https?://)?(?:www\.)?instagram\.com/([A-Za-z0-9._]+)/?(?:[?#]\S*)?$", re.IGNORECASE
+    )
+    _INSTAGRAM_PAGES = frozenset({"p", "reel", "reels", "explore", "stories", "accounts", "tv"})
+
+    @property
+    def instagram_handle(self) -> str | None:
+        """The Instagram handle this contact clearly gives, without the ``@``, or None.
+
+        A class post tags it (Morlock, 2026-12-16: "tag the person if you have them"), so it is read only
+        where the contact says Instagram: an instagram.com profile link, ``Instagram: @name`` in the value,
+        or a handle under an Instagram label. Anything else is None, never a guess.
+        """
+        value = self.value.strip()
+        profile = self._INSTAGRAM_PROFILE_RE.match(value)
+        if profile is not None:
+            name = profile.group(1).rstrip(".")
+            return None if name.lower() in self._INSTAGRAM_PAGES else name
+        instagram = _CONTACT_PLATFORMS[0]
+        prefixed = self._PREFIXED_HANDLE_RE.match(value)
+        if prefixed is not None and instagram.names(prefixed.group(1)):
+            handle = _HANDLE_RE.match(prefixed.group(2) or prefixed.group(3))
+            return handle.group(1) if handle is not None else None
+        if self._platform_for(self.label) is instagram:
+            handle = _HANDLE_RE.match(value)
+            return handle.group(1) if handle is not None else None
+        return None
+
     @property
     def as_link(self) -> SafeString:
         """Render :attr:`value` as a hyperlink when it clearly is one, else escaped text.

@@ -357,7 +357,9 @@ class ClassPost:
         )
 
     def caption(self) -> str:
-        return caption(self.title, self.about, when_line(self.runs), self.who, self.cost)
+        # The caption names each instructor with their @handle (Morlock, 2026-12-17); the slides keep ``who``.
+        credit = credit_line(self.lead) if self.lead is not None else self.who
+        return caption(self.title, self.about, when_line(self.runs), credit, self.cost)
 
     def plan(self) -> schedule.PostPlan:
         if self.post_on is not None:
@@ -656,6 +658,58 @@ def _take_down(existing: Submission, found: list[Period]) -> str:
     return "taken down"
 
 
+def _handle_of(member: object) -> str | None:
+    """The first Instagram handle a member's own contacts clearly give, or None (never guessed)."""
+    for contact in member.contacts.all():  # type: ignore[attr-defined]
+        handle = contact.instagram_handle
+        if handle:
+            return str(handle)
+    return None
+
+
+def credit_line(offering: ClassOffering) -> str:
+    """The caption's instructors, each named with their @handle when one is on file: "Anjali (@anjali.makes) &
+    Glen (@glenforges)" (Morlock, 2026-12-17: "in the copy of each post, always include the ig handle of
+    instructors"). One with no handle is named bare, and :func:`handle_problems` keeps that post off the calendar.
+    """
+    parts = []
+    for member in offering.instructor_list:  # type: ignore[attr-defined]
+        handle = _handle_of(member)
+        name = person(member.public_name)
+        parts.append(f"{name} (@{handle})" if handle else name)
+    return ", ".join(parts[:-1]) + f" & {parts[-1]}" if len(parts) > 1 else "".join(parts)
+
+
+def handle_problems(offering: ClassOffering, caption_text: str) -> list[str]:
+    """Why a class post's caption does not yet name each instructor's @handle, one line per instructor; empty
+    when every one is there. An instructor with no handle on file is a problem too: the post waits until someone
+    adds it to their contacts, never posting without it (Morlock, 2026-12-17: "make sure this doesn't happen
+    again")."""
+    words = {word.strip(".,;:!?()").lower() for word in caption_text.split()}
+    problems = []
+    for member in offering.instructor_list:  # type: ignore[attr-defined]
+        handle = _handle_of(member)
+        name = person(member.public_name)
+        if handle is None:
+            problems.append(f"{name} has no Instagram handle on file")
+        elif f"@{handle}".lower() not in words:
+            problems.append(f"the caption doesn't name {name} as @{handle}")
+    return problems
+
+
+def instructor_handles(offering: ClassOffering | None) -> list[str]:
+    """The Instagram handles of a class's instructors, in listed order, each once (Morlock, 2026-12-16: "make
+    sure to tag the person if you have them"). Only a contact that clearly is Instagram counts; an
+    instructor without one is left untagged, never guessed (``MemberContact.instagram_handle``)."""
+    handles: list[str] = []
+    for member in offering.instructor_list if offering is not None else []:  # type: ignore[attr-defined]
+        for contact in member.contacts.all():
+            handle = contact.instagram_handle
+            if handle and handle.lower() not in (h.lower() for h in handles):
+                handles.append(handle)
+    return handles
+
+
 def _draw(record: ClassRecord, period: Period, existing: Submission | None) -> str:
     """Render ``period``'s post and file it new, or write it over ``existing``."""
     from social.models import FileSpec, Submission
@@ -677,7 +731,7 @@ def _draw(record: ClassRecord, period: Period, existing: Submission | None) -> s
                 submission = Submission.start(
                     member=member,
                     caption=post.caption(),
-                    instagram_handles=[],
+                    instagram_handles=instructor_handles(lead),
                     files=[FileSpec(name, "image/png", len(body)) for name, body in zip(names, images, strict=True)],
                 )
                 _write_assets(submission, names, images)
@@ -729,6 +783,12 @@ def _redraw_in_place(
     if refusal:
         return refusal
     submission.caption = post.caption()
+    # The instructors' handles join whatever the team tagged by hand; a redraw never takes a tag away.
+    tagged = {h.lower() for h in submission.instagram_handles}
+    submission.instagram_handles = [
+        *submission.instagram_handles,
+        *(h for h in instructor_handles(post.lead) if h.lower() not in tagged),
+    ]
     submission.class_record = record  # a post filed before keys gets its class and key on its next redraw
     submission.plan_key = period.key
     submission.plan_month = period.month
@@ -739,6 +799,7 @@ def _redraw_in_place(
     submission.save(
         update_fields=[
             "caption",
+            "instagram_handles",
             "class_record",
             "plan_key",
             "plan_month",
