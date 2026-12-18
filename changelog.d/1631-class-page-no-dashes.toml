@@ -1,5 +1,6 @@
 bump = "patch"
 date = "2026-12-11"
+feature = "classes.catalog"
 title = "Class pages read times as \"3:30 to 6:30 PM\""
 changes = [
   "Session times on a class page, your registration and the payment page read \"3:30 to 6:30 PM\", the way the class posts and flyers say them.",
