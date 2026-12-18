@@ -133,6 +133,11 @@ def _origin(registration: Registration) -> str:
     return "not known (no tracked link)"
 
 
+def asks_how_they_found_us(prompt: str) -> bool:
+    """True for the "How did you hear about us?" question: the buyer's, asked once per order and kept on every seat."""
+    return bool(_FIND_US_PROMPT.search(prompt))
+
+
 def heard_about(registration: Registration) -> str:
     """What they answered on "How did you hear about us?", or "" when they left it blank or were never asked.
 
@@ -140,7 +145,7 @@ def heard_about(registration: Registration) -> str:
     Google search, a friend), so every place that names the source shows it too.
     """
     for answer in registration.custom_answers.select_related("question"):
-        if _FIND_US_PROMPT.search(answer.question.prompt):
+        if asks_how_they_found_us(answer.question.prompt):
             return answer.answer_text.strip()
     return ""
 

@@ -8,6 +8,7 @@ with too few uses. Paying the Checkout is ``seat_webhook_spec``; one seat's refu
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 from unittest.mock import patch
 
@@ -208,6 +209,53 @@ def describe_a_group_order():
         assert 'x-bind:required="hasMe"' in body
         response = client.post(offering.register_path, order(JORDAN))
         assert response.status_code == 302
+
+    @patch(CHECKOUT, return_value=checkout_session())
+    def it_asks_how_they_heard_on_a_gift_only_order_and_keeps_the_answer_on_every_seat(mock_checkout: Any, client: Any):
+        # Registrations #684 and #688 were gifts with no Me row: the question was hidden and nobody was asked.
+        seats_on(gifts=True)
+        heard = RegistrationQuestion.objects.create(
+            prompt="How did you hear about us?",
+            question_type=RegistrationQuestion.QuestionType.SINGLE_CHOICE,
+            choices_json=["Instagram", "A friend"],
+            is_required=True,
+        )
+        offering = paid_class()
+        page = client.get(offering.register_path).content.decode()
+        (field,) = re.findall(rf'<[^>]*name="custom_q_{heard.pk}"[^>]*>', page)
+        assert "required" in field and "hasMe" not in field
+
+        assert "#order-questions-block" in page  # a returning guest's saved answer redraws it with the email
+
+        unanswered = client.post(offering.register_path, order({**SAM, "gift": True}))
+        assert unanswered.status_code == 200 and not _rows(offering)
+
+        answered = order({**SAM, "gift": True}, JORDAN, **{f"custom_q_{heard.pk}": "A friend"})
+        assert client.post(offering.register_path, answered).status_code == 302
+        sam, jordan = _rows(offering)
+        assert sam.is_gift
+        for seat in (sam, jordan):
+            assert [(a.question_id, a.answer_text) for a in seat.custom_answers.all()] == [(heard.pk, "A friend")]
+
+    @patch(CHECKOUT, return_value=checkout_session())
+    def it_keeps_the_answer_on_the_others_seats_beside_a_me_row(mock_checkout: Any, client: Any):
+        seats_on()
+        heard = RegistrationQuestion.objects.create(
+            prompt="How did you find us?", question_type=RegistrationQuestion.QuestionType.SHORT_TEXT, is_required=True
+        )
+        allergies = RegistrationQuestion.objects.create(
+            prompt="Any allergies?", question_type=RegistrationQuestion.QuestionType.SHORT_TEXT
+        )
+        offering = paid_class()
+        data = order("me", SAM, **{f"custom_q_{heard.pk}": "Google", f"custom_q_{allergies.pk}": "Nuts"})
+        assert client.post(offering.register_path, data).status_code == 302
+        me, sam = _rows(offering)
+        assert {a.question_id: a.answer_text for a in me.custom_answers.all()} == {
+            heard.pk: "Google",
+            allergies.pk: "Nuts",
+        }
+        # The buyer's allergies are theirs alone; how they found us is the order's.
+        assert {a.question_id: a.answer_text for a in sam.custom_answers.all()} == {heard.pk: "Google"}
 
     @patch(CHECKOUT, return_value=checkout_session())
     def it_still_asks_for_the_buyers_own_waiver_with_a_me_row(mock_checkout: Any, client: Any):
