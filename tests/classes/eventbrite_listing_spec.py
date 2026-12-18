@@ -103,11 +103,19 @@ class FakeEventbrite:
 
     def create_ticket_class(self, event_id: str, body: dict[str, Any]) -> dict[str, Any]:
         self._record("create_ticket_class", event_id, body)
+        self.sales_end_on_file = body.get("ticket_class", {}).get("sales_end")
         return {"id": "tc-1"}
 
     def update_ticket_class(self, event_id: str, ticket_class_id: str, body: dict[str, Any]) -> dict[str, Any]:
         self._record("update_ticket_class", event_id, ticket_class_id, body)
         sales_end = body.get("ticket_class", {}).get("sales_end")
+        if self.sales_end_on_file is None:
+            # A class this spec seeds as already listed was published before the fake existed, so
+            # its first push re-sends the close Eventbrite already holds. Comparing that close to
+            # the real clock failed 22 specs every day after 10 AM Pacific: a seeded session starts
+            # at 10:00 two days out, so a 48 h cutoff closes sales at 10:00 today (merge queue,
+            # 2026-12-18). eventbrite_listing_source_spec seeds the close and tests the refusal.
+            self.sales_end_on_file = sales_end
         if sales_end and sales_end != self.sales_end_on_file:
             if datetime.strptime(sales_end, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC) <= timezone.now():
                 # Eventbrite refuses a new sales_end that is not in the future, so a whole-second
