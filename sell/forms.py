@@ -45,9 +45,9 @@ class PieceForm(forms.ModelForm):
     ``artist`` is the signed in member. On New Piece they become the creator; on Edit the creator
     stays whoever listed it, and is never offered as a co-artist, so no edit can remove them.
 
-    Co-artists are offered from :meth:`MemberQuerySet.piece_sellers` (admins and active Sell Your Work
-    holders, #1557) plus anyone already an artist on the piece, so an edit still saves after a co-artist
-    loses the permission; a posted pk outside that list fails validation.
+    Co-artists are offered from :meth:`MemberQuerySet.piece_sellers` (admins and active members, #1752)
+    plus anyone already an artist on the piece, so an edit still saves after a co-artist stops being
+    active; a posted pk outside that list fails validation.
 
     Each artist's share is posted as ``share_<member pk>``. Only the creator changes the co-artists and
     the shares: for anyone else the field is gone and a post that changes either is refused. With no

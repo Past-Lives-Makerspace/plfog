@@ -52,10 +52,11 @@ def describe_the_shop_setting():
     def it_refuses_a_get():
         assert signed_in(SellerFactory()).get(reverse("sell:shop")).status_code == 405
 
-    def it_refuses_a_member_without_sell_your_work():
-        member = MemberFactory()
+    def it_refuses_a_member_who_is_not_active():
+        member = MemberFactory(status=Member.Status.FORMER)
         response = signed_in(member).post(reverse("sell:shop"), {"shop_visibility": "off"})
-        assert response.status_code == 403
+        assert response.status_code == 302
+        assert response.url.startswith("/accounts/locked/")
         member.refresh_from_db()
         assert member.shop_visibility == Member.ShopVisibility.LISTED
 

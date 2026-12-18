@@ -16,7 +16,7 @@ from django.urls import reverse
 from playwright.sync_api import Page, expect
 
 from billing.models import BillingSettings
-from membership.models import AdminCapability, Member
+from membership.models import Member
 from tests.e2e.sell_your_work_spec import _piece, _sign_in
 from tests.membership.factories import MemberFactory
 
@@ -60,7 +60,6 @@ def describe_the_shop_pages():
         page.context.add_init_script(DARK)
         artist = _sign_in(login_via_code, ARTIST_EMAIL, "Oriel Vantmoor")
         Member.objects.filter(pk=artist.pk).update(show_in_directory=True)
-        artist.admin_capabilities.create(capability=AdminCapability.Capability.SELL_YOUR_WORK)
         teapot = _piece(artist, "Ember Glaze Teapot", "29.15", ((150, 82, 48), (60, 30, 22)))
         _piece(artist, "Tidepool Bowl", "41.50", ((40, 110, 130), (18, 44, 60)))
         _piece(artist, "Ash Fired Cup", "18.40", ((180, 170, 150), (90, 80, 70)))

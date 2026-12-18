@@ -54,7 +54,7 @@ def describe_access():
     def it_refuses_everyone_while_piece_sales_is_off():
         response = signed_in(SellerFactory()).get(LIST)
         assert response.status_code == 403
-        assert b"once piece sales are on" in response.content
+        assert b"for active members, while piece sales are on" in response.content
 
     def it_sends_a_signed_out_visitor_to_sign_in(piece_sales_on):
         assert Client().get(LIST).status_code == 302
