@@ -172,6 +172,13 @@
           <div class="reg-sale-note">Sale price applied — discount codes can't be combined with this offer.</div>
           {% endif %}
 
+          {# How they heard is the order's, so every buyer is asked it, gift only orders too; it is kept on every seat. #}
+          {% if form.order_question_fields %}
+          <div id="order-questions-block">
+          {% include "classes/public/_custom_questions.html" with question_fields=form.order_question_fields %}
+          </div>
+          {% endif %}
+
           {# Your answers, your newsletter box and your waiver are for your own seat (#1671): shown only while a row is Me. #}
           <div class="pl-seats-mine"{% if form.seats %} x-show="hasMe"{% endif %}>
           <div id="custom-questions-block">

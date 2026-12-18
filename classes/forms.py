@@ -53,6 +53,7 @@ from classes.models import (
     _unique_slug,
     is_locked_class_faq,
 )
+from classes.marketing import asks_how_they_found_us
 from classes.questions import active_questions, collect_answers, inject_fields
 from classes.video_providers import validate_video_url
 from membership.forms import (
@@ -2795,6 +2796,8 @@ class RegistrationForm(forms.ModelForm):
         self.refresh_oob = select_oob
         if self._custom_questions:
             select_oob += ",#custom-questions-block"
+        if self.order_question_fields:
+            select_oob += ",#order-questions-block"
         url = self.offering.register_path
         if self._refresh_params:
             url += "?" + urlencode(self._refresh_params)
@@ -2952,9 +2955,11 @@ class RegistrationForm(forms.ModelForm):
 
         ``hasMe`` is the Who's Coming? component's (``templates/classes/public/_seats.html``), so a hidden
         field never blocks the browser's submit; a submit with no Me row does not require them either.
+        "How did you hear about us?" is not among them: it is the order's, asked of every buyer, so a gift
+        with no Me row is asked it too (registrations #684 and #688 never were).
         """
         names: list[str] = [name for name in ("liability_signature", "accepts_liability") if name in self.fields]
-        names += [f"custom_q_{q.pk}" for q in self._custom_questions if self.fields[f"custom_q_{q.pk}"].required]
+        names += [f"custom_q_{q.pk}" for q in self._attendee_questions if self.fields[f"custom_q_{q.pk}"].required]
         for name in names:
             self.fields[name].widget.attrs["x-bind:required"] = "hasMe"
             if self.is_bound and not self.has_me:
@@ -3039,11 +3044,13 @@ class RegistrationForm(forms.ModelForm):
 
         Me is this form's own row, saved as one seat always is, with the buyer's waiver and answers. Someone
         else is a row of their own, with the buyer on a :class:`RegistrationGift` as its payer, a gift when
-        the row's box was ticked and a group seat otherwise: no waiver, which they sign themselves, and no
-        answers, which they give themselves. Each row is saved on its own, so its seat change queues the
+        the row's box was ticked and a group seat otherwise: no waiver, which they sign themselves, and of
+        the answers only the order's ("How did you hear about us?"); the rest they give themselves. Each row is saved on its own, so its seat change queues the
         Eventbrite quantity push once. ``stamp`` copies how this visit came here onto each unsaved row. Call
         inside a transaction.
         """
+        order_ids = {q.pk for q in self._order_questions}
+        order_answers = {qid: text for qid, text in self.custom_answers().items() if qid in order_ids}
         rows = []
         for seat in cast("BaseSeatFormSet", self.seats).forms:
             if seat.cleaned_data["kind"] == SEAT_ME:
@@ -3070,6 +3077,10 @@ class RegistrationForm(forms.ModelForm):
                 buyer_email=self.cleaned_data["email"],
                 buyer_phone=self.cleaned_data.get("phone", ""),
                 buyer_member=self.member,
+            )
+            RegistrationAnswer.objects.bulk_create(
+                RegistrationAnswer(registration=registration, question_id=qid, answer_text=text)
+                for qid, text in order_answers.items()
             )
             rows.append(registration)
         return rows
@@ -3260,13 +3271,30 @@ class RegistrationForm(forms.ModelForm):
             RegistrationAnswer.objects.bulk_create(rows)
 
     @property
+    def _order_questions(self) -> list[RegistrationQuestion]:
+        """The questions about the order, not the person: asked of every buyer, answered once for every seat."""
+        return [q for q in self._custom_questions if asks_how_they_found_us(q.prompt)]
+
+    @property
+    def _attendee_questions(self) -> list[RegistrationQuestion]:
+        """The questions about the person attending, which only they can answer: the buyer's, on a Me seat."""
+        return [q for q in self._custom_questions if not asks_how_they_found_us(q.prompt)]
+
+    @property
     def custom_question_fields(self):
         """Iterable of bound BoundField objects for the dynamic custom questions.
 
         Lets templates render the custom questions as their own fieldset
-        without iterating the entire form.
+        without iterating the entire form. With Who's Coming? on, these are the Me seat's alone and
+        :attr:`order_question_fields` are drawn apart, outside the Me-only block.
         """
-        return [self[f"custom_q_{q.pk}"] for q in self._custom_questions]
+        questions = self._custom_questions if self.seats is None else self._attendee_questions
+        return [self[f"custom_q_{q.pk}"] for q in questions]
+
+    @property
+    def order_question_fields(self) -> list[forms.BoundField]:
+        """With Who's Coming? on, the questions every buyer answers whoever the seats are for; else none."""
+        return [] if self.seats is None else [self[f"custom_q_{q.pk}"] for q in self._order_questions]
 
     def _create_waivers(self, registration: Registration) -> None:
         """The buyer's own signatures, on their own seat: nobody signs for anyone else (#1671)."""

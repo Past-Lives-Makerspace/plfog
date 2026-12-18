@@ -1,0 +1,8 @@
+bump = "patch"
+audience = ["admins", "instructors"]
+date = "2026-12-18"
+title = "Gift and group orders say how the buyer heard about us"
+changes = [
+  "Someone booking a class only for other people, a gift included, is now asked \"How did you hear about us?\" too. Before, the question was hidden unless they booked a seat for themselves.",
+  "Their answer is kept on every seat of the order, so each seat's new registration email has its \"They said\" line.",
+]
