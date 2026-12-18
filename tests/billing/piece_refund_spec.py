@@ -369,6 +369,17 @@ def describe_the_deploy_backfill():
         assert PaymentRefund.objects.get().amount_cents == 1000
         assert _piece(sale).status == Piece.Status.SOLD
 
+    def it_takes_the_refund_and_the_restock_back_out_on_reverse():
+        sale = _sale(_artist())
+        _settled(sale, 2800)
+        _run()
+        BACKFILL.unbackfill(django_apps, None)
+        assert not PaymentRefund.objects.exists()
+        piece = _piece(sale)
+        assert (piece.status, piece.quantity) == (Piece.Status.SOLD, 0)
+        sale.refresh_from_db()
+        assert sale.refunded_at is None
+
     def it_does_nothing_without_a_piece_sale():
         _run()
         assert not PaymentRefund.objects.exists()

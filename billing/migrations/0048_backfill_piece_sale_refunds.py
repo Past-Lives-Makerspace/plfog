@@ -4,7 +4,7 @@ Before #1744 a ``charge.refunded`` on a piece sale's payment was skipped, so the
 heard of it. The Stripe fee sync did read each settled refund (``StripeFeeRefund``), so this writes
 one ``PaymentRefund`` for each succeeded one whose payment is a sale's and whose refund the ledger
 does not have yet. A sale whose card part is then refunded in full is stamped refunded, and its copy
-goes back to the piece, which returns to Draft. Generic, never an id; running it again writes nothing.
+goes back to the piece, which returns to Draft. Generic, never an id; running it again writes nothing. The reverse takes it all back out.
 """
 
 from django.db import migrations
@@ -64,11 +64,32 @@ def backfill(apps, schema_editor):
         piece.save(update_fields=["quantity", "is_draft", "is_hidden", "updated_at"])
 
 
+def unbackfill(apps, schema_editor):
+    """Undo the backfill: drop the ledger's piece sale refunds and take each restocked copy back off the shelf.
+
+    0047's reverse removes ``PaymentRefund.sale``, so no sale refund can stay on the ledger. A sale stamped
+    refunded goes back to Sold: its copy comes off again and its piece leaves Draft.
+    """
+    Sale = apps.get_model("sell", "Sale")
+    Piece = apps.get_model("sell", "Piece")
+    PaymentRefund = apps.get_model("billing", "PaymentRefund")
+
+    PaymentRefund.objects.filter(sale__isnull=False).delete()
+    for sale in Sale.objects.filter(refunded_at__isnull=False):
+        piece = Piece.objects.get(pk=sale.piece_id)
+        piece.quantity = max(piece.quantity - 1, 0)
+        piece.is_draft = False
+        piece.is_hidden = False
+        piece.save(update_fields=["quantity", "is_draft", "is_hidden", "updated_at"])
+        sale.refunded_at = None
+        sale.save(update_fields=["refunded_at"])
+
+
 class Migration(migrations.Migration):
     dependencies = [
         ("billing", "0047_paymentrefund_sale"),
     ]
 
     operations = [
-        migrations.RunPython(backfill, migrations.RunPython.noop),
+        migrations.RunPython(backfill, unbackfill),
     ]
