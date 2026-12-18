@@ -77,9 +77,9 @@ its day's list and the month list.
                 <span class="pl-social-hover" role="tooltip" id="pl-social-hover-{{ card.submission.pk }}" data-social-hover="{{ card.submission.pk }}">
                     <strong class="pl-social-hover__title">{{ card.submission.headline|default:"No caption"|truncatechars:70 }}</strong>
                     <span class="pl-social-hover__row">{{ card.submission.scheduled_for|date:"D, M j" }}{% if card.submission.status == "scheduled" %} · <span data-social-cal-time>{{ card.submission.post_time|time:"g:i A" }}</span>{% if not card.submission.post_at %} (recommended){% endif %}{% endif %}</span>
-                    <span class="pl-social-hover__row">{% if card.submission.status == "posted" %}Posted{% elif card.not_posting %}<span class="pl-social-late" data-social-publish="{{ card.submission.publish_status }}">{{ card.not_posting }}</span>{% elif can_manage and day.date < today %}<span class="pl-social-late">Not marked posted</span>{% else %}Scheduled{% endif %} · {{ card.slides|length }} slide{{ card.slides|length|pluralize }}</span>
+                    <span class="pl-social-hover__row">{% if card.submission.status == "posted" %}Posted{% if card.submission.posted_outside_portal %} outside the portal{% endif %}{% elif card.not_posting %}<span class="pl-social-late" data-social-publish="{{ card.submission.publish_status }}">{{ card.not_posting }}</span>{% elif can_manage and day.date < today %}<span class="pl-social-late">Not marked posted</span>{% else %}Scheduled{% endif %} · {{ card.slides|length }} slide{{ card.slides|length|pluralize }}</span>
                     {% if can_manage %}
-                    <span class="pl-social-hover__row">From {{ card.submission.submitted_by.display_name|default:"a former member" }}</span>
+                    <span class="pl-social-hover__row">From {% if card.submission.posted_outside_portal %}Instagram{% else %}{{ card.submission.submitted_by.display_name|default:"a former member" }}{% endif %}</span>
                     {% if card.submission.is_boosted %}<span class="pl-social-hover__row pl-social-hover__boost">Boosted {{ card.submission.boost_budget_dollars }}{% if card.submission.boost_starts_on %} · {{ card.submission.boost_starts_on|date:"M j" }}–{{ card.submission.boost_ends_on|date:"M j" }}{% endif %}{% if card.submission.boost_per_day_dollars %} · {{ card.submission.boost_per_day_dollars }}{% endif %}</span>{% else %}<span class="pl-social-hover__row">Not boosted</span>{% endif %}
                     {% if card.submission.has_pending_change %}<span class="pl-social-hover__row"><span class="pl-social-change-badge">Change requested</span></span>{% endif %}
                     {% endif %}
@@ -101,7 +101,7 @@ its day's list and the month list.
             <span class="pl-social-thumb">{% if card.cover.url %}{% if card.cover.is_video %}<video src="{{ card.cover.url }}" muted playsinline preload="metadata"></video>{% else %}<img src="{{ card.cover.url }}" alt="" loading="lazy">{% endif %}{% endif %}</span>
             <span class="pl-social-daysheet__text">
                 <strong>{{ card.submission.headline|default:"No caption"|truncatechars:60 }}</strong>
-                <span>{% if card.submission.status == "scheduled" %}{{ card.submission.post_time|time:"g:i A" }}{% if not card.submission.post_at %} (recommended){% endif %} · {{ card.not_posting|default:"Scheduled" }}{% else %}Posted{% endif %}</span>
+                <span>{% if card.submission.status == "scheduled" %}{{ card.submission.post_time|time:"g:i A" }}{% if not card.submission.post_at %} (recommended){% endif %} · {{ card.not_posting|default:"Scheduled" }}{% else %}Posted{% if card.submission.posted_outside_portal %} outside the portal{% endif %}{% endif %}</span>
                 {% if can_manage %}<span class="{% if card.submission.is_boosted %}pl-social-hover__boost{% endif %}">{% if card.submission.is_boosted %}Boosted {{ card.submission.boost_budget_dollars }}{% if card.submission.boost_per_day_dollars %} · {{ card.submission.boost_per_day_dollars }}{% endif %}{% else %}Not boosted{% endif %}</span>{% endif %}
             </span>
         </a>

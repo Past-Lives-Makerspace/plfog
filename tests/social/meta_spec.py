@@ -166,3 +166,32 @@ def describe_errors():
         assert raised.value.transient is True and raised.value.reason == "Couldn't reach Instagram (ConnectError)."
         assert TOKEN not in str(raised.value) and raised.value.__cause__ is None
         assert TOKEN not in caplog.text and "r2.test" not in caplog.text
+
+
+def describe_posted_media():
+    def it_lists_the_newest_posts_with_their_files(graph, on):
+        route = graph.get(f"{GRAPH}/{IG}/media").respond(json={"data": [{"id": "m1"}]})
+        assert meta.posted_media(limit=7) == [{"id": "m1"}]
+        request = route.calls.last.request
+        assert (request.url.params["fields"], request.url.params["limit"]) == (meta.POSTED_FIELDS, "7")
+        assert "children{media_type,media_url}" in meta.POSTED_FIELDS
+        assert request.headers["Authorization"] == f"Bearer {TOKEN}" and TOKEN not in str(request.url)
+
+
+def describe_download():
+    def it_fetches_instagrams_file_with_no_token(graph, on):
+        route = graph.get("https://cdn.test/reel.mp4").respond(content=b"reel bytes")
+        assert meta.download("https://cdn.test/reel.mp4") == b"reel bytes"
+        assert "Authorization" not in route.calls.last.request.headers
+
+    def it_counts_a_refused_file_as_try_again_later(graph, on):
+        graph.get("https://cdn.test/gone.mp4").respond(403)
+        with pytest.raises(meta.MetaError, match="answered 403") as raised:
+            meta.download("https://cdn.test/gone.mp4")
+        assert raised.value.transient
+
+    def it_counts_an_unreachable_file_server_as_try_again_later(graph, on):
+        graph.get("https://cdn.test/slow.mp4").mock(side_effect=httpx.ConnectTimeout("slow"))
+        with pytest.raises(meta.MetaError, match="ConnectTimeout") as raised:
+            meta.download("https://cdn.test/slow.mp4")
+        assert raised.value.transient

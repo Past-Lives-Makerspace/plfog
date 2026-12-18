@@ -180,3 +180,16 @@ def describe_publish_url():
     def it_signs_a_video_without_reading_it(stubbed):
         asset = AssetFactory(key="inbox/v.mp4", kind=Asset.Kind.VIDEO, content_type="video/mp4")
         assert "/inbox/v.mp4?" in uploads.publish_url(asset)
+
+
+def describe_store():
+    def it_puts_a_fetched_file_at_the_assets_key_and_marks_it_uploaded(stubbed):
+        asset = AssetFactory(content_type="video/mp4", key="inbox/fetched.mp4", uploaded_at=None)
+        stubbed.add_response(
+            "put_object",
+            {},
+            {"Bucket": "plfog-social", "Key": "inbox/fetched.mp4", "Body": b"reel", "ContentType": "video/mp4"},
+        )
+        uploads.store(asset, b"reel")
+        asset.refresh_from_db()
+        assert asset.uploaded_at is not None

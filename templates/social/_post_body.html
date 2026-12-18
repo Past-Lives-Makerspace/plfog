@@ -55,7 +55,7 @@ Boost (the team's) and From. When and Boost each have a Change that opens their 
             <dl class="pl-social-facts" data-social-facts>
                 <div class="pl-social-facts__row">
                     <dt>Status</dt>
-                    <dd data-social-status="{{ submission.status }}">{% if submission.status == "posted" %}{% if submission.published_by_portal %}<span data-social-by-portal>Posted by the portal</span>{% else %}Posted by {% if submission.posted_by %}{{ submission.posted_by.display_name }}{% else %}a former member{% endif %}{% endif %}{% elif submission.status == "inbox" %}In the Inbox{% else %}{{ submission.get_status_display }}{% endif %}{% if card.not_posting %}<span class="pl-social-late" data-social-publish="{{ submission.publish_status }}">. {{ card.not_posting }}</span>{% endif %}{% if submission.status == "scheduled" and can_manage and submission.scheduled_for < today %}<span class="pl-social-late">. The day has passed and it isn't marked posted.</span>{% endif %}</dd>
+                    <dd data-social-status="{{ submission.status }}">{% if submission.status == "posted" %}{% if submission.published_by_portal %}<span data-social-by-portal>Posted by the portal</span>{% elif submission.posted_outside_portal %}<span data-social-outside>Posted outside the portal</span>{% else %}Posted by {% if submission.posted_by %}{{ submission.posted_by.display_name }}{% else %}a former member{% endif %}{% endif %}{% elif submission.status == "inbox" %}In the Inbox{% else %}{{ submission.get_status_display }}{% endif %}{% if card.not_posting %}<span class="pl-social-late" data-social-publish="{{ submission.publish_status }}">. {{ card.not_posting }}</span>{% endif %}{% if submission.status == "scheduled" and can_manage and submission.scheduled_for < today %}<span class="pl-social-late">. The day has passed and it isn't marked posted.</span>{% endif %}</dd>
                 </div>
                 {% if can_manage and submission.render_error %}
                 <div class="pl-social-facts__row">
@@ -104,7 +104,7 @@ Boost (the team's) and From. When and Boost each have a Change that opens their 
                 {% endif %}
                 <div class="pl-social-facts__row">
                     <dt>From</dt>
-                    <dd>{% if submission.submitted_by %}{{ submission.submitted_by.display_name }}{% else %}a former member{% endif %}, sent {{ submission.created_at|date:"M j, g:i A" }}</dd>
+                    <dd>{% if submission.posted_outside_portal %}Found on Instagram by the portal, {{ submission.created_at|date:"M j, g:i A" }}{% else %}{% if submission.submitted_by %}{{ submission.submitted_by.display_name }}{% else %}a former member{% endif %}, sent {{ submission.created_at|date:"M j, g:i A" }}{% endif %}</dd>
                 </div>
             </dl>
 
