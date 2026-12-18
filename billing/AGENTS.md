@@ -11,7 +11,7 @@ Stripe money: tabs, refunds, late fees, orientation bills, payouts (Connect Expr
 | `Tab` | One per member; `use_credit` (default on), `is_locked`; `charge_preview()` plans the next charge as `bill_tabs` would |
 | `TabEntry`, `TabEntrySplit` | A line item; its split is frozen onto `TabEntrySplit` at creation. Reports SELECT the frozen rows, never recompute |
 | `TabCharge` | One per tab per cycle. `amount` is Decimal dollars; `amount_cents` is the one boundary to cents (`dollars_to_cents`); `credit_cents` paid by credit, `card_cents` charged by Stripe |
-| `PaymentRefund` | Exactly one source: registration, orientation_booking, late_fee or reservation (`ck_refund_one_source`). `credit_cents` is the credit part of `amount_cents`, `card_cents` the rest. `share_decision` records what happened to a sent payout share |
+| `PaymentRefund` | Exactly one source: registration, orientation_booking, late_fee, reservation or sale (`ck_refund_one_source`; a piece sale's is a Stripe dashboard refund, #1744). `credit_cents` is the credit part of `amount_cents`, `card_cents` the rest. `share_decision` records what happened to a sent payout share |
 | `TransactionAdjustment`, `ReconciliationSnapshot` | Reconciliation edits; frozen months |
 | `LateCancellationFee` | A late self cancel's fee on one orientation booking or reservation. Never on the tab |
 | `PayoutAccount` | A payee's Stripe Express account per Stripe mode. ID and status only: no bank, SSN or tax field exists anywhere |
@@ -74,7 +74,7 @@ Guild shares of tab revenue are paid by hand from Reports; only instructor, orie
 | Product (tab) | `ProductRevenueSplit` rows |
 | Reservation | `BillingSettings.reservation_*_percent` (manager / guild / Past Lives) |
 | Cubby | `cubby_guild_percent` / `cubby_pl_percent` (must sum to 100); no frozen payee keeps it all with Past Lives |
-| Piece sale | `piece_artist_percent` / `piece_pl_percent`, frozen as `sell.Sale.past_lives_percent`. The one split net of a fixed card fee (2.9% plus 30 cents); every other source splits the gross. No refunds |
+| Piece sale | `piece_artist_percent` / `piece_pl_percent`, frozen as `sell.Sale.past_lives_percent`. The one split net of a fixed card fee (2.9% plus 30 cents); every other source splits the gross. A refund comes off what it splits (`Sale.split(refunded_cents)`, #1744); a full one returns the piece to Draft |
 
 ## Credit and gift certificates
 

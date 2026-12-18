@@ -1010,7 +1010,8 @@ def piece_sales() -> Any:
         Sale.objects.with_fee()
         .select_related("piece")
         .prefetch_related(
-            Prefetch("artist_shares", queryset=SaleArtist.objects.select_related("member").order_by("pk"))
+            Prefetch("artist_shares", queryset=SaleArtist.objects.select_related("member").order_by("pk")),
+            "refunds",
         )
     )
 
@@ -1026,11 +1027,14 @@ def _piece_line(sale: Any) -> TransactionLine:
     ``sale`` comes from :func:`piece_sales`. The artists' parts are fixed at the sale (#1586). Net is
     the price less the fee Stripe charged once the fee sync reads it, the fixed fee until then, and Past
     Lives gets the net less the artists' parts, so it covers a fee above the fixed one (a foreign card)
-    and the lines always sum to Net. All sales are final: nothing is refunded, adjusted or omitted.
+    and the lines always sum to Net. A refund (#1744, made in the Stripe dashboard) comes off what the sale
+    splits; Stripe keeps its fee, so a sale refunded in full leaves Past Lives that fee short. Nothing is
+    adjusted or omitted.
     """
-    split = sale.split()
+    refunded = sale.refunded_cents
+    split = sale.split(refunded)
     fee = _piece_fee_cents(sale, split.fee_cents)
-    net = split.price_cents - fee
+    net = split.price_cents - refunded - fee
     past_lives = net - sum(cents for _row, cents in split.artists)
     pl_key: RecipientKey = ("pl", None)
     shares: dict[RecipientKey, int] = {pl_key: past_lives}
@@ -1056,7 +1060,7 @@ def _piece_line(sale: Any) -> TransactionLine:
         payer_name="Shopper",
         item=sale.piece.title,
         gross_cents=split.price_cents,
-        refunded_cents=0,
+        refunded_cents=refunded,
         net_cents=net,
         shares=shares,
         labels=labels,
@@ -1229,10 +1233,20 @@ class ShareSource:
             return 0
         return line.shares[("cubby_payee", payee.id)]
 
+    @staticmethod
+    def for_sale(sale: Any, payee_pk: int, refunded_cents: int | None = None) -> int:
+        """``payee_pk``'s part of a piece sale (#1484), of what it kept after refunds so far (or less
+        ``refunded_cents``, #1744); 0 for someone who is not one of its artists."""
+        split = sale.split(sale.refunded_cents if refunded_cents is None else refunded_cents)
+        return next((cents for row, cents in split.artists if row.member_id == payee_pk), 0)
+
     def for_payout(self, payout: Any, refunded_cents: int | None = None) -> int:
-        """The share ``payout`` records, as the split reads it now: a class's part for its payee (#780)."""
+        """The share ``payout`` records, as the split reads it now: a class's part for its payee (#780), a piece
+        sale's for its artist."""
         if payout.registration_id is not None:
             return self.for_registration(payout.registration, payout.payee, refunded_cents)
+        if payout.sale_id is not None:
+            return self.for_sale(payout.sale, payout.payee_id, refunded_cents)
         share = {
             "orientation": self.for_booking,
             "reservation": self.for_reservation,

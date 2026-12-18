@@ -306,13 +306,13 @@ def describe_payouts():
         content = client.get("/billing/admin/dashboard/?tab=reconciliation").content.decode()
         assert "Brindlewick Lantern sale" in content
 
-    def it_never_flags_a_refund_on_a_piece_share():
+    def it_flags_nothing_on_a_piece_share_with_no_refund():
         artist = _artist("Ember Kittridge")
         sale = _sale([(artist, 100)])
         payout = Payout.objects.create(
             sale=sale, payee=artist, amount_cents=2151, due_at=_now(), status=Payout.Status.SENT, sent_at=_now()
         )
-        payouts.flag_refunds_past_a_send(payout)  # all sales are final: there is no refund to flag
+        payouts.flag_refunds_past_a_send(payout)  # no refund, so the share sent is still all due
         assert payouts.sent_payouts_for(sale) == [payout]
 
 
