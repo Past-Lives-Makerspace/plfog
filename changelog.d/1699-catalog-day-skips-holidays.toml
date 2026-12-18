@@ -1,5 +1,6 @@
 bump = "patch"
 audience = ["admins"]
+feature = "social.settings"
 date = "2026-12-13"
 title = "The monthly catalog post steps back past weekends and the year-end holidays"
 changes = [
