@@ -296,7 +296,7 @@ appends and runs it on the first boosted arrival here (FRONTEND.md, Scripts unde
             <h2 class="cp-detail__h2">{% if offering.is_series %}Series Schedule{% else %}Schedule{% endif %}<span class="cp-detail__h2-sub">{% if offering.is_series %} · {{ schedule_sessions|length }} session{{ schedule_sessions|length|pluralize }}{% endif %}{% if total_min %} · {{ total_min|duration_words }} total{% endif %}</span></h2>
           {% endwith %}
           {% if offering.is_series and schedule_sessions|length > 1 %}
-            <p class="cp-detail__prose">This is a multi-session series — <strong>one registration enrolls you in all {{ schedule_sessions|length }} sessions</strong> listed below. You sign up once for the whole series.</p>
+            <p class="cp-detail__prose">This is a multi-session series: <strong>one registration enrolls you in all {{ schedule_sessions|length }} sessions</strong> listed below. You sign up once for the whole series.</p>
           {% endif %}
           <ol class="cp-detail__sessions">
             {% for session in schedule_sessions %}
@@ -304,7 +304,7 @@ appends and runs it on the first boosted arrival here (FRONTEND.md, Scripts unde
                 {% if schedule_sessions|length > 1 %}<span class="cp-detail__session-num">{{ forloop.counter }}</span>{% endif %}
                 <div class="cp-detail__session-body">
                   <div class="cp-detail__session-date">{{ session.starts_at|date:"l, F j, Y" }}{% if session.starts_at < now %} <span class="cp-detail__session-done">· already happened</span>{% endif %}</div>
-                  <div class="cp-detail__session-time">{{ session.starts_at|time:"g:i A" }} – {{ session.ends_at|time:"g:i A" }}<span class="cp-detail__session-dur"> · {{ session|session_duration_words }}</span></div>
+                  <div class="cp-detail__session-time">{{ session|session_time_range }}<span class="cp-detail__session-dur"> · {{ session|session_duration_words }}</span></div>
                 </div>
               </li>
             {% endfor %}
@@ -418,7 +418,7 @@ appends and runs it on the first boosted arrival here (FRONTEND.md, Scripts unde
       {% if offering.age_minimum %}
         <section class="cp-detail__section">
           <h3 class="cp-detail__h3">Age</h3>
-          <div class="cp-detail__prose">Open to ages {{ offering.age_minimum }}+{% if offering.age_guardian_note %} — {{ offering.age_guardian_note }}{% endif %}.</div>
+          <div class="cp-detail__prose">Open to ages {{ offering.age_minimum }}+.{% if offering.age_guardian_note %} {{ offering.age_guardian_note|full_stop }}{% endif %}</div>
         </section>
       {% endif %}
 
@@ -495,7 +495,7 @@ appends and runs it on the first boosted arrival here (FRONTEND.md, Scripts unde
           {% if is_flexible %}
             <div class="cp-detail__waitlist-hint" data-flexible-closed>This class's booking window ended {{ flexible_ends_on|date:"M j, Y" }}.</div>
           {% else %}
-            <div class="cp-detail__waitlist-hint">This {% if offering.is_series %}series{% else %}class{% endif %} has already started — sign-ups are closed.</div>
+            <div class="cp-detail__waitlist-hint">This {% if offering.is_series %}series{% else %}class{% endif %} has already started, so sign-ups are closed.</div>
           {% endif %}
         {% elif not registration_open %}
           {# Past the cutoff (hours before the first session): no CTA and no waitlist. The hours come off the row. #}

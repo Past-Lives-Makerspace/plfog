@@ -111,7 +111,7 @@ def describe_series_option_dates():
         for run in (published_series, second_run):
             labels = _date_labels(run)
             assert f'<span class="cls-schedule__date cls-schedule__date--list">{", ".join(labels)}</span>' in body
-            assert f'cls-schedule__date--list">{labels[0]} – {labels[-1]}<' not in body
+            assert f'cls-schedule__date--list">{labels[0]} to {labels[-1]}<' not in body
         assert body.count('<span class="cls-schedule__time">3 sessions</span>') == 2
 
     def it_lists_every_date_on_the_class_pages_other_date_rows(published_series, second_run, client):
@@ -120,12 +120,12 @@ def describe_series_option_dates():
         ).content.decode()
         labels = _date_labels(second_run)
         assert f'<span class="cp-detail__other-date-when">{", ".join(labels)} · 3 sessions</span>' in body
-        assert f'other-date-when">{labels[0]} – {labels[-1]} ·' not in body
+        assert f'other-date-when">{labels[0]} to {labels[-1]} ·' not in body
 
     def it_keeps_the_first_to_last_span_in_the_register_pages_run_picker(published_series, second_run, client):
         body = client.get(published_series.register_path).content.decode()
         labels = _date_labels(second_run)
-        assert f">{labels[0]} – {labels[-1]} · 3 sessions · 6 left</option>" in body
+        assert f">{labels[0]} to {labels[-1]} · 3 sessions · 6 left</option>" in body
         assert ", ".join(labels) not in body
 
 
