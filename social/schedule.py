@@ -42,6 +42,8 @@ REPEAT_EVERY_DAYS = 14
 SINGLE_CLASS_BOOST_CENTS_PER_DAY = 150
 
 CATALOG_LEAD_DAYS = 7
+#: (month, day) the catalog never goes up on, besides weekends: Christmas Eve and Day, New Year's Eve and Day.
+CATALOG_SKIP_DAYS = frozenset({(12, 24), (12, 25), (12, 31), (1, 1)})
 #: The catalog advertises every class for the month, so it gets a little more per day than one class
 #: (Morlock left this open; $2.00 a day, about $76 for a 31-day month with its week of lead).
 CATALOG_BOOST_CENTS_PER_DAY = 200
@@ -159,12 +161,19 @@ def repeat_plan(
 
 
 def catalog_post_day(year: int, month: int) -> datetime.date:
-    """The day the catalog for ``year``/``month`` goes up: ``CATALOG_LEAD_DAYS`` before the 1st."""
-    return datetime.date(year, month, 1) - datetime.timedelta(days=CATALOG_LEAD_DAYS)
+    """The day the catalog for ``year``/``month`` goes up, the same day as the catalog email (MARKETING, 2026-12-13).
+
+    ``CATALOG_LEAD_DAYS`` before the 1st, stepped back a day at a time past weekends and
+    :data:`CATALOG_SKIP_DAYS`: January's lands on Wed Dec 23, not on Christmas.
+    """
+    day = datetime.date(year, month, 1) - datetime.timedelta(days=CATALOG_LEAD_DAYS)
+    while day.weekday() >= 5 or (day.month, day.day) in CATALOG_SKIP_DAYS:
+        day -= datetime.timedelta(days=1)
+    return day
 
 
 def catalog_plan(year: int, month: int, last_class_closes_at: datetime.datetime | None = None) -> PostPlan:
-    """The monthly catalog for ``year``/``month``: up a week before the 1st, boosted until its classes close.
+    """The monthly catalog for ``year``/``month``: up about a week before the 1st (:func:`catalog_post_day`), boosted until its classes close.
 
     Args:
         year: The catalog's year.

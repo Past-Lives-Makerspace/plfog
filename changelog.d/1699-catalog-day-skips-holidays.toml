@@ -1,0 +1,8 @@
+bump = "patch"
+audience = ["admins"]
+feature = "social.settings"
+date = "2026-12-13"
+title = "The monthly catalog post steps back past weekends and the year-end holidays"
+changes = [
+  "The catalog post is still planned a week before the 1st, but when that day is a Saturday, Sunday, Dec 24, Dec 25, Dec 31 or Jan 1 it moves to the weekday before, the same day as the catalog email. January's goes up Wed Dec 23, not on Christmas.",
+]

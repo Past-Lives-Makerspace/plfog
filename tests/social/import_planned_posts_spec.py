@@ -124,7 +124,10 @@ def describe_import_planned_posts():
             },
         )
         post = Submission.objects.get()
-        assert (post.scheduled_for, post.boost_ends_on) == (D(2029, 12, 25), D(2030, 1, 17))
+        assert (post.scheduled_for, post.boost_ends_on) == (
+            D(2029, 12, 21),
+            D(2030, 1, 17),
+        )  # 25th, 24th, then a weekend
 
     def it_keeps_the_closing_time_when_a_manager_moves_the_post(tmp_path, bucket, poster):
         _run(

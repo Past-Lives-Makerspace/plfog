@@ -55,11 +55,11 @@ def describe_single_class_plan():
 
 def describe_catalog_plan():
     def it_posts_a_week_before_the_first_and_stops_the_day_before_the_next_catalog_goes_up():
-        plan = schedule.catalog_plan(2027, 1)
-        assert plan.post_on == D(2026, 12, 25)
-        assert plan.boost_ends_on == D(2027, 1, 24)  # February's catalog goes up Jan 25
-        assert plan.boost_days == 31
-        assert plan.boost_budget_cents == 6200
+        plan = schedule.catalog_plan(2027, 2)
+        assert plan.post_on == D(2027, 1, 25)
+        assert plan.boost_ends_on == D(2027, 2, 21)  # March's catalog goes up Feb 22
+        assert plan.boost_days == 28
+        assert plan.boost_budget_cents == 5600
 
     def it_knows_february_is_short():
         assert schedule.catalog_plan(2027, 2).boost_ends_on == D(2027, 2, 21)  # March's goes up Feb 22
@@ -71,7 +71,32 @@ def describe_catalog_plan():
 
     def it_never_outruns_the_next_catalog_even_for_a_late_class():
         plan = schedule.catalog_plan(2026, 12, last_class_closes_at=DT(2026, 12, 29, 18, 0))
-        assert plan.boost_ends_on == D(2026, 12, 24)
+        assert plan.boost_ends_on == D(2026, 12, 22)  # January's goes up Dec 23
+
+
+def describe_catalog_post_day():
+    # MARKETING, 2026-12-13: the catalog post goes up the same day as the catalog email. Start a week
+    # before the 1st and step back past weekends and the year-end days nobody reads email.
+    @pytest.mark.parametrize(
+        ("year", "month", "day"),
+        [
+            (2027, 1, D(2026, 12, 23)),  # Dec 25 is Christmas, Dec 24 Christmas Eve
+            (2027, 2, D(2027, 1, 25)),
+            (2027, 3, D(2027, 2, 22)),
+            (2027, 4, D(2027, 3, 25)),
+            (2027, 5, D(2027, 4, 23)),  # Apr 24 is a Saturday
+            (2027, 6, D(2027, 5, 25)),
+            (2027, 8, D(2027, 7, 23)),  # Jul 25 is a Sunday, Jul 24 a Saturday
+        ],
+    )
+    def it_goes_up_a_week_before_the_first_or_the_weekday_before_that(year, month, day):
+        assert schedule.catalog_post_day(year, month) == day
+
+    def it_never_lands_on_a_weekend_or_a_year_end_holiday():
+        for year in (2026, 2027, 2028, 2029):
+            for month in range(1, 13):
+                day = schedule.catalog_post_day(year, month)
+                assert day.weekday() < 5 and (day.month, day.day) not in schedule.CATALOG_SKIP_DAYS
 
 
 def describe_worth_boosting():
