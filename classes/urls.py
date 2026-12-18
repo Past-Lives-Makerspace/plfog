@@ -6,7 +6,7 @@ from django.urls import path, reverse
 from django.views.generic.base import RedirectView
 
 from billing import gift_certificate_views
-from classes import views
+from classes import feed, views
 
 app_name = "classes"
 
@@ -41,6 +41,8 @@ urlpatterns = [
     # Public portal
     path("", views.public_list, name="public_list"),
     path("category/<slug:slug>/", views.public_category, name="public_category"),
+    # The pastlives.space homepage carousel reads this cross-origin (plm-website specs/classes-feed.md).
+    path("feed/open.json", feed.open_classes_feed, name="open_classes_feed"),
     path("instructors/<slug:slug>/", views.public_instructor, name="public_instructor"),
     # Buy a Gift Certificate, anyone, no account (#1490 part 2); 404 while selling is off. The two
     # Checkout landings serve both buy pages and stay open, so a paid Checkout is always issued.
