@@ -74,6 +74,7 @@ class FakeEventbrite:
         self.refuse_image_modules: EventbriteError | None = None
         self.refuse_widgets: EventbriteError | None = None
         self.uploads = 0
+        self.sales_end_on_file: str | None = None  # the ticket's close as Eventbrite holds it
 
     def _record(self, name: str, *args: Any) -> None:
         self.calls.append((name, args))
@@ -106,6 +107,14 @@ class FakeEventbrite:
 
     def update_ticket_class(self, event_id: str, ticket_class_id: str, body: dict[str, Any]) -> dict[str, Any]:
         self._record("update_ticket_class", event_id, ticket_class_id, body)
+        sales_end = body.get("ticket_class", {}).get("sales_end")
+        if sales_end and sales_end != self.sales_end_on_file:
+            if datetime.strptime(sales_end, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC) <= timezone.now():
+                # Eventbrite refuses a new sales_end that is not in the future, so a whole-second
+                # "now" has already passed when it arrives (run 685, 2026-12-18). The close it
+                # already holds may be re-sent unchanged: 47 listed runs do that on every push.
+                raise EventbriteError("ARGUMENTS_ERROR: sales_end - INVALID", 400)
+            self.sales_end_on_file = sales_end
         return {"id": ticket_class_id}
 
     def get_ticket_class(self, event_id: str, ticket_class_id: str) -> dict[str, Any]:
