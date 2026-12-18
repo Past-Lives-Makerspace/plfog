@@ -103,6 +103,9 @@ class Command(BaseCommand):
         if Submission.objects.exclude(status=Submission.Status.DECLINED).filter(caption=caption).exists():
             self.stdout.write(f"  skip (already on the calendar): {caption.splitlines()[0]}")
             return
+        if self._runs_already_covered(post):
+            self.stdout.write(f"  skip (a live post already covers these runs): {caption.splitlines()[0]}")
+            return
         ideal = self._plan(post)
         # A post whose rule day has passed goes up today, with the same budget squeezed into the days left.
         # One post a day where a free day is near; a shared day only when none is.
@@ -130,6 +133,25 @@ class Command(BaseCommand):
             f" (${plan.cents_per_day / 100:.2f}/day)  "
             f"{caption.splitlines()[0]}"
         )
+
+    @staticmethod
+    def _runs_already_covered(post: dict[str, Any]) -> bool:
+        """Whether a live post (not declined) already stands for this class post's runs: the same class
+        title on its first line and the same first and last run days, whatever the rest of the copy says.
+
+        The caption check alone let #39 (Hand Embroidery 101) be filed a second time under new copy for runs
+        whose post was already up on Instagram, and it would have posted twice.
+        """
+        if post["kind"] != Submission.PlanKind.SINGLE:
+            return False
+        last = post.get("last_starts_on")
+        title = post["caption"].splitlines()[0].strip()
+        same_runs = Submission.objects.exclude(status=Submission.Status.DECLINED).filter(
+            plan_kind=Submission.PlanKind.SINGLE,
+            plan_first_starts_on=datetime.date.fromisoformat(post["first_starts_on"]),
+            plan_last_starts_on=datetime.date.fromisoformat(last) if last else None,
+        )
+        return any((other.caption.splitlines() or [""])[0].strip() == title for other in same_runs)
 
     @staticmethod
     def _remember_rule(submission: Submission, post: dict[str, Any]) -> None:
