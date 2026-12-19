@@ -1,0 +1,6 @@
+bump = "patch"
+date = "2026-12-19"
+title = "A class page's gallery shows each photo whole"
+changes = [
+  "The big picture in a class page's gallery is now a square that shows the whole photo, so rims, feet and handles are no longer cut off. A photo that isn't square sits on a soft, blurred copy of itself.",
+]
