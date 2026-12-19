@@ -586,7 +586,10 @@ def describe_the_composer():
         ):
             assert f'<div class="pl-toggle-label">{label}' in html
         assert "data-compose-write-in-hint>People who pick this type their own answer.</p>" in html
-        assert f'data-compose-poll-test data-guidance-target="announcements.poll-test"\n          hx-post="{reverse("hub_compose_poll_test")}"' in html
+        assert (
+            f'data-compose-poll-test data-guidance-target="announcements.poll-test"\n          hx-post="{reverse("hub_compose_poll_test")}"'
+            in html
+        )
 
 
 def describe_guild_settings():
