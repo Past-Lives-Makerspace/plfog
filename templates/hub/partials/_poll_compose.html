@@ -1,7 +1,7 @@
 {% comment %}
 The Poll side of Email Members (#1142). Included twice from hub/announcement_compose.html: part "questions"
-(title, intro and the question list, under the audience) and part "settings" (Runs for, the three switches
-and the actions, under Recipients). poll_form is hub.forms.EmailPollComposeForm, question_formset an
+(title, intro and the question list, under the audience) and part "settings" (Runs for, the four switches
+and the actions: Save draft, Send a test to me and Send poll, under Recipients). poll_form is hub.forms.EmailPollComposeForm, question_formset an
 EmailPollQuestionFormSet (extra=0; + Add question clones the <template>, as the guild FAQ editor does).
 Each question is a plPollQuestion component: its type shows or hides the options, + Add option shows the
 next of four rows, and Remove shifts the rows below it up. The list is plPollQuestions: Delete question
@@ -35,19 +35,24 @@ drops the row (a gap in the indexes is an empty row the server skips) and + Add 
   <p class="pl-poll-compose__closes" x-text="closes()" data-compose-poll-closes>Closes {{ poll_form.closes_preview }}</p>
   {% for error in poll_form.run_days.errors %}<p class="pl-field-error">{{ error }}</p>{% endfor %}
   <div class="pl-poll-q__switches">
-    {% include "components/toggle.html" with field=poll_form.send_email toggle_label="Email when it goes live" toggle_description="Everyone it goes to gets an email with their own Answer the Poll link." %}
-    {% include "components/toggle.html" with field=poll_form.remind toggle_label="Remind before it closes" toggle_description="One reminder to those who have not answered yet." %}
+    {% include "components/toggle.html" with field=poll_form.send_email toggle_label="Email everyone a link when it opens" toggle_description="Each person gets their own link to answer." %}
+    {% include "components/toggle.html" with field=poll_form.remind toggle_label="Remind anyone who hasn't answered" toggle_description="One email before it closes." %}
     <div class="pl-poll-q__remind" x-show="remindOn" x-cloak data-compose-poll-remind>
       {% include "components/form_field.html" with field=poll_form.remind_days_before %}
     </div>
-    {% include "components/toggle.html" with field=poll_form.audience_only toggle_label="Only the people it was sent to can answer" toggle_description="Anyone else who opens the poll's link is told it was sent to a different group." %}
-    {% include "components/toggle.html" with field=poll_form.public_results toggle_label="Public results" toggle_description="Any signed in member can open the poll's link and see the totals. Written answers, write-in text and who picked what stay with you and admins." %}
+    {% include "components/toggle.html" with field=poll_form.audience_only toggle_label="Only the people I send it to can answer" toggle_description="Anyone else who opens the link is told it was for another group." %}
+    {% include "components/toggle.html" with field=poll_form.public_results toggle_label="Let any member see the totals" toggle_description="Who picked what and written answers stay with you and admins." %}
   </div>
 </div>
 <div class="pl-wizard-actions">
   <button type="button" class="hub-btn hub-btn--ghost" data-compose-poll-save
           hx-post="{% url 'hub_compose_save_draft' %}" hx-include="closest form" hx-swap="none">
     <span class="htmx-indicator pl-spin" aria-hidden="true"></span> Save draft
+  </button>
+  {# Send a test to me (#1764 AC7): the live poll email to the sender, built from the form unsaved; its link answers nothing. #}
+  <button type="button" class="hub-btn hub-btn--ghost" data-compose-poll-test
+          hx-post="{% url 'hub_compose_poll_test' %}" hx-include="closest form" hx-params="not image" hx-swap="none">
+    <span class="htmx-indicator pl-spin" aria-hidden="true"></span> Send a test to me
   </button>
   <button type="button" class="hub-btn hub-btn--primary" @click="readPollReach(); sendModalOpen = true" data-compose-poll-send>Send poll</button>
 </div>

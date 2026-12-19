@@ -1,0 +1,14 @@
+bump = "minor"
+date = "2026-12-19"
+audience = ["members", "guild-staff", "admins"]
+feature = "guild.polls"
+guidance = "link"
+target = "guild.polls-new"
+title = "One New Poll for every guild"
+changes = [
+  "A guild's Polls tab lists its polls, open ones first, each with Answer or View Results. Leads and staff also see how many have answered.",
+  "Guild leads and staff press New Poll on the Polls tab, or beside Email Members on the guild page. It opens the poll composer for that guild.",
+  "A poll sent to everyone shows on Home while it is open, and Past Polls lists every poll once it closes.",
+  "After you send a poll you land on its page and see its results. Send a test to me emails you the poll first, and its link answers nothing.",
+  "The poll's switches read in plain words, and Email Your Members comes first on a guild's Email Members settings.",
+]

@@ -51,6 +51,30 @@ def poll_with(*answers: str, votes: tuple[int, ...] = (), **kwargs: object) -> P
     return poll
 
 
+def posted_poll(
+    *,
+    now: datetime,
+    question: str = "Zorblax next?",
+    choices: tuple[str, ...] | list[str] = ("Laser", "Lathe"),
+    days: int = 7,
+    guild: object = None,
+    allows_write_in: bool = False,
+    by: object = None,
+) -> Poll:
+    """An old one-question poll opened at ``now`` for ``days``, as ``Poll.post`` made them before #1764 removed it."""
+    poll = PollFactory(
+        question=question,
+        opens_at=now,
+        closes_at=now + timedelta(days=days),
+        guild=guild,
+        allows_write_in=allows_write_in,
+        created_by=by,
+    )
+    for index, text in enumerate(choices):
+        PollChoiceFactory(poll=poll, text=text, position=index)
+    return poll
+
+
 class EmailPollFactory(factory.django.DjangoModelFactory):
     """A draft email poll (#1142) on a site wide Poll row, with no questions until given some."""
 

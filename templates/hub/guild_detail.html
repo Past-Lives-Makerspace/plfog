@@ -191,7 +191,11 @@
             <div style="display:flex; align-items:center; justify-content:space-between; gap:1rem; flex-wrap:wrap;">
                 <h2 class="pl-guild-section__h2" style="margin:0;">Announcements</h2>
                 {% if can_edit_this_guild %}
+                {# Email Members and New Poll (#1764 AC1): the composer locked to this guild, on Email or on Poll. #}
+                <span class="pl-guild-section__actions">
                 <a href="{% url 'hub_compose' %}?audience=guild:{{ guild.pk }}&amp;lock=1" class="hub-btn hub-btn--sm hub-btn--primary"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="margin-right:0.35rem;vertical-align:-2px;"><path d="m3 11 18-5v12L3 14v-3z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/></svg>Email Members</a>
+                <a href="{% url 'hub_compose' %}?audience=guild:{{ guild.pk }}&amp;lock=1&amp;kind=poll" class="hub-btn hub-btn--sm hub-btn--secondary" data-guild-announce-new-poll><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="pl-guild-section__icon"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>New Poll</a>
+                </span>
                 {% endif %}
             </div>
             {% if announcement %}
