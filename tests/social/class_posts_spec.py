@@ -47,7 +47,7 @@ def describe_wording():
         assert when_line([Run((D(2026, 12, 16),), "6 to 7:30 PM")]) == "Wed Dec 16 · 6 to 7:30 PM"
         runs = [Run((D(2026, 12, 12),), "10 AM to 1 PM"), Run((D(2026, 12, 19),), "10 AM to 1 PM")]
         assert when_line(runs) == "Dec 12 or 19 · 10 AM to 1 PM"
-        assert cover_dates(runs) == "Dec 12 or 19"
+        assert cover_dates(runs) == "Dec 12 or Dec 19"
 
     def it_words_a_two_day_class_and_a_weekly_series():
         days = [Run((D(2026, 12, 5), D(2026, 12, 6)), ""), Run((D(2026, 12, 19), D(2026, 12, 20)), "")]
@@ -518,7 +518,7 @@ def describe_post_title():
         offering = _published(day)
         ClassOffering.objects.filter(pk=offering.pk).update(title=f"Glimmer Forge {day.month}-{day.day}")
         post = class_posts.class_post(offering.class_record, day.year, day.month)
-        assert post is not None and post.title == "Glimmer Forge" and bool(post.cover_lines()[0])
+        assert post is not None and post.title == "Glimmer Forge" and post.cover().size == (1080, 1350)
         class_posts.file_class_post(offering.class_record_id, day.year, day.month)
         filed = Submission.objects.get()
         assert filed.caption.startswith("Glimmer Forge\n") and f"{day.month}-{day.day}" not in filed.caption

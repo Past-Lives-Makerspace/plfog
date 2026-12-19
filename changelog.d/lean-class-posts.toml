@@ -1,9 +1,0 @@
-bump = "minor"
-audience = "internal"
-date = "2026-12-19"
-title = "Class posts are the class photo with a few small words, never the framed print"
-changes = [
-  "Each automatic class post is now one picture: the class photo in its own shape, with the class name, its dates and who teaches it set small where the photo is calmest. Times, price and the full description are in the caption.",
-  "The framed print (photo window, crest and kraft note) is gone, so no refresh or class save can draw it again.",
-  "A photo the words can't be read on is filed bare, says why in the Inbox, and can't be scheduled until someone picks another photo or crop in Edit Layout.",
-]

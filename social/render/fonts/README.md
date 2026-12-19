@@ -29,6 +29,6 @@ f.save("BaskervvilleSC-Lining-Variable.ttf")
 PY
 ```
 
-- `Lato-Semibold.ttf`, `Lato-Regular.ttf`: Lato 2.015, unmodified (its OFL reserves the name "Lato", so
-  these files are never altered). The class post cover's name and its two small lines
-  (`social.render.lean`, ported from plm/programs/class-catalog/lean-ig-2026-12-15).
+- `Lato-Regular.ttf`, `Lato-Bold.ttf`, `Lato-Italic.ttf`: Lato 2.015, unmodified (its OFL reserves the name "Lato", so
+  these files are never altered). The class post cover's CLASS label, teacher and dates lines
+  (`social.render.class_cover`, ported from plm org/marketing/channels/instagram/posts-2027-01).
