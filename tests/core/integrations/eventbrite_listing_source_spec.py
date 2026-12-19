@@ -119,6 +119,7 @@ def _listed(**fields: Any) -> Party:
 @pytest.fixture
 def eventbrite() -> Iterator[FakeEventbrite]:
     fake = FakeEventbrite()
+    fake.sales_end_on_file = STARTS.strftime("%Y-%m-%dT%H:%M:%SZ")  # a listed party's scheduled close
     with patch.object(EventbriteClient, "from_settings", return_value=fake):
         yield fake
 
@@ -277,14 +278,14 @@ def describe_listing_a_new_source():
 
 
 def describe_ending_a_listing():
-    def it_closes_sales_at_now_unpublishes_and_records_ended(eventbrite: FakeEventbrite):
+    def it_closes_sales_a_minute_ahead_unpublishes_and_records_ended(eventbrite: FakeEventbrite):
         party = _listed(wants_eventbrite_listing=False)
 
         with _at(BEFORE):
             sync_listing(party)
 
         assert eventbrite.names() == ["get_event", "update_ticket_class", "unpublish"]
-        assert eventbrite.args("update_ticket_class")[2] == {"ticket_class": {"sales_end": "2026-12-01T12:00:00Z"}}
+        assert eventbrite.args("update_ticket_class")[2] == {"ticket_class": {"sales_end": "2026-12-01T12:01:00Z"}}
         assert (party.eventbrite_sync_state, party.eventbrite_sync_error, party.eventbrite_published) == (
             State.ENDED,
             "",
@@ -340,14 +341,14 @@ def describe_ending_a_listing():
         assert "update_ticket_class" not in eventbrite.names()
         assert (party.eventbrite_sync_state, party.eventbrite_sync_error) == (State.ENDED, EventbriteSync.STILL_UP)
 
-    def it_closes_sales_at_now_for_a_source_with_no_dates_left(eventbrite: FakeEventbrite):
+    def it_closes_sales_a_minute_ahead_for_a_source_with_no_dates_left(eventbrite: FakeEventbrite):
         party = Undated(**_listed(wants_eventbrite_listing=False).__dict__)
 
         with _at(AFTER):
             sync_listing(party)
 
         assert eventbrite.names() == ["get_event", "update_ticket_class", "unpublish"]
-        assert eventbrite.args("update_ticket_class")[2] == {"ticket_class": {"sales_end": "2026-12-06T12:00:00Z"}}
+        assert eventbrite.args("update_ticket_class")[2] == {"ticket_class": {"sales_end": "2026-12-06T12:01:00Z"}}
         assert party.eventbrite_sync_state == State.ENDED
 
     def it_goes_idle_with_nothing_on_eventbrite(eventbrite: FakeEventbrite):

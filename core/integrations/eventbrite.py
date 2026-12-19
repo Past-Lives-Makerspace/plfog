@@ -29,7 +29,7 @@ import html as html_module
 import logging
 import re
 from dataclasses import dataclass, replace
-from datetime import UTC
+from datetime import UTC, timedelta
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any, ClassVar, Protocol
 
@@ -59,6 +59,7 @@ _TIMEOUT_SECONDS = 10.0
 # so a slow Eventbrite must not hold that request for long; a miss is retried on the scheduler.
 QUANTITY_PUSH_TIMEOUT_SECONDS = 3.0
 _SYNC_ERROR_MAX = 500
+_CLOSE_LEAD = timedelta(minutes=1)  # how far ahead ending a listing closes ticket sales (#1694 follow-up)
 _EVENT_TIMEZONE = "America/Los_Angeles"
 _SUMMARY_MAX = 140
 _DRAFT = "draft"  # the event status Eventbrite publishes from (others: live, started, ended, completed, canceled)
@@ -1043,7 +1044,10 @@ def _end(client: EventbriteClient, source: ListingSource) -> str:
     """
     event_id = source.eventbrite_event_id
     if source.eventbrite_ticket_class_id and not _event_has_ended(source):
-        closed = {"ticket_class": {"sales_end": _utc(timezone.now())}}
+        # A minute ahead: Eventbrite refuses a new sales_end that is not in the future, and a
+        # whole-second "now" has already passed when it arrives (run 685, 2026-12-18). The
+        # unpublish right after stops sales in that minute for every event without orders.
+        closed = {"ticket_class": {"sales_end": _utc(timezone.now() + _CLOSE_LEAD)}}
         client.update_ticket_class(event_id, source.eventbrite_ticket_class_id, closed)
     try:
         client.unpublish(event_id)
