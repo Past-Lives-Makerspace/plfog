@@ -8,9 +8,10 @@ import pytest
 from django.urls import reverse
 from django.utils import timezone
 
-from classes.factories import ClassOfferingFactory, ClassSessionFactory, daytime
+from classes.factories import ClassOfferingFactory, ClassSessionFactory, RegistrationFactory, daytime
 from classes.feed import FEED_LIMIT
-from classes.models import ClassOffering
+from classes.models import ClassOffering, RegistrationStatus
+from tests.membership.factories import MemberFactory
 
 pytestmark = pytest.mark.django_db
 
@@ -71,6 +72,25 @@ def describe_open_classes_feed():
         assert [e["title"] for e in entries] == ["Forge Basics"]
         assert entries[0]["starts_at"] == timezone.localtime(sooner.sessions.get().starts_at).isoformat()
 
+    def it_dates_a_class_by_its_soonest_run_with_a_seat_left(client):
+        # A card reading "Starts Dec 19" for a full run sends people to a waitlist (WEBSITE, 2026-12-18).
+        full = _published("Cutting Board", 4, capacity=2)
+        RegistrationFactory.create_batch(2, class_offering=full, status=RegistrationStatus.CONFIRMED)
+        open_run = _published("Cutting Board", 30, slug="cutting-board-2", class_record=full.class_record)
+
+        entries = client.get(FEED).json()["classes"]
+
+        assert [e["title"] for e in entries] == ["Cutting Board"]
+        assert entries[0]["starts_at"] == timezone.localtime(open_run.sessions.get().starts_at).isoformat()
+        assert entries[0]["url"] == open_run.public_url
+
+    def it_leaves_out_a_class_whose_every_run_is_full(client):
+        full = _published("Sushi Set", 4, capacity=1)
+        RegistrationFactory(class_offering=full, status=RegistrationStatus.PENDING)
+        _published("Open Pottery", 6)
+
+        assert _titles(client) == ["Open Pottery"]
+
     def it_stops_at_the_limit(client):
         for n in range(FEED_LIMIT + 2):
             _published(f"Class Number {n}", 2 + n)
@@ -100,7 +120,17 @@ def describe_open_classes_feed():
                 "sessions": 3,
                 "flexible": False,
                 "category": run.category.name,
+                "instructors": [run.instructor.public_name],
             }
+
+        def it_names_every_instructor_in_the_order_added(client):
+            run = _published("Two Hands Pottery", 5)
+            first, second = MemberFactory(), MemberFactory()
+            run.set_instructors([first, second])
+
+            entry = client.get(FEED).json()["classes"][0]
+
+            assert entry["instructors"] == [first.public_name, second.public_name]
 
         def it_gives_book_any_time_no_date(client):
             _flexible("Any Time Lathe")
