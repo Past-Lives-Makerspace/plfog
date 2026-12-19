@@ -1,0 +1,5 @@
+{% extends "membership/emails/notification_shell.html" %}{% comment %}guild.mailing_list_unsubscribed (#1763): a guest pressed Unsubscribe on a guild email. Sent once per opt out to the guild's lead and staff by membership.guild_mailing_list.notify_unsubscribed. Context from membership.guild_mailing_list.email_context.{% endcomment %}{% block content %}
+<h1 style="margin: 0 0 14px; font-size: 24px; line-height: 1.25; color: #092E4C;">{{ headline }}</h1>
+<p style="margin: 0 0 20px; color: #33424F;"><strong>{{ email }}</strong> unsubscribed from the {{ guild_name }} mailing list. They won't get your guild's emails any more, and the list won't take the address back.</p>
+<p style="margin: 0; text-align: center;"><a href="{{ list_url }}" style="display: inline-block; padding: 13px 26px; border-radius: 8px; background: #EEB44B; color: #092E4C; font-weight: 700; text-decoration: none;">See Your Mailing List</a></p>
+{% endblock %}

@@ -722,6 +722,11 @@ confirm modal carries its own POST form, and template content can't nest a form.
               <p class="pl-mailing-list-member" data-mailing-list-member="{{ f.instance.user_id }}"><span class="pl-mailing-list-member__name">{{ f.instance.member_label }}</span> <span class="pl-mailing-list-member__tag">Member</span></p>
               <div hidden>{{ f.email }}</div>
               {% include "components/form_field.html" with field=f.label %}
+            {% elif f.instance.pk and f.instance.is_unsubscribed %}
+              {# A guest who unsubscribed from the guild's emails (#1763): read only, removed with Delete, never re-added. #}
+              <p class="pl-mailing-list-member" data-mailing-list-unsubscribed="{{ f.instance.pk }}"><span class="pl-mailing-list-member__name">{{ f.instance.email }}</span> <span class="pl-mailing-list-member__tag">Unsubscribed</span></p>
+              <div hidden>{{ f.email }}</div>
+              {% include "components/form_field.html" with field=f.label %}
             {% else %}
             <div style="display:flex; gap:1rem; flex-wrap:wrap;">
               <div style="flex:2; min-width:200px;">{% include "components/form_field.html" with field=f.email %}</div>

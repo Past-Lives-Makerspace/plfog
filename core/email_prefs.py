@@ -13,6 +13,7 @@ in ``core.email.send`` — the one place that knows who each message is going to
 
 from __future__ import annotations
 
+import re
 import secrets
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -172,3 +173,96 @@ def finalize_stop_link(
     if html_body is not None:
         html_body = html_body.replace(stop_link.placeholder, token)
     return text_body, html_body, stop_url(token) if token else ""
+
+
+# The guild mailing list unsubscribe link (#1763): a guild email to a guest (an address on the guild's
+# mailing list with no account) ends with "You're on the <Guild> mailing list. Unsubscribe" in place of
+# the footer's account sentence, linking to a no login page signed for that guild and that address.
+# The send names the guild in a :class:`GuildListLink` and only the guest fan out passes one, so a
+# guild member's copy of the same email keeps the account footer.
+_GUILD_LIST_SALT = "guild-mailing-list-unsubscribe"
+
+# The footer's "why you got this" sentence, wrapped in ``_footer.html`` so a guest's copy can swap it.
+_FOOTER_WHY = re.compile(r"<span data-pl-footer-why>.*?</span>", re.DOTALL)
+# The text footer's preferences line, which sends a guest to a sign in page they cannot pass.
+_TEXT_PREFS_LINE = re.compile(r"^Manage your email preferences or unsubscribe: .*$\n?", re.MULTILINE)
+
+
+@dataclass(frozen=True)
+class GuildListLink:
+    """Which guild's mailing list a guest's email unsubscribes them from.
+
+    Attributes:
+        guild_pk: The guild whose mailing list the address is on.
+        guild_name: Its name, as the unsubscribe line shows it.
+    """
+
+    guild_pk: int
+    guild_name: str
+
+
+def make_guild_list_token(guild_pk: int, email: str) -> str:
+    """A signed token naming one guild and one address (lowercased) for the unsubscribe page."""
+    return signing.dumps([guild_pk, email.strip().lower()], salt=_GUILD_LIST_SALT)
+
+
+def read_guild_list_token(token: str) -> tuple[int, str] | None:
+    """The ``(guild pk, address)`` an unsubscribe token names, or ``None`` when this site did not sign it.
+
+    No ``max_age``, as with the stop token: the link must keep working however long the email sits in
+    an inbox, and all it can do is take that one address off that one guild's list.
+    """
+    try:
+        payload = signing.loads(token, salt=_GUILD_LIST_SALT)
+    except signing.BadSignature:
+        return None
+    if not (isinstance(payload, list) and len(payload) == 2):
+        return None
+    guild_pk, email = payload
+    if not isinstance(guild_pk, int) or not isinstance(email, str) or not email:
+        return None
+    return guild_pk, email
+
+
+def guild_list_url(token: str) -> str:
+    """The absolute unsubscribe page URL for ``token``, on the members site."""
+    from django.urls import reverse
+
+    return settings.MEMBER_BASE_URL.rstrip("/") + reverse("hub_guild_mailing_list_unsubscribe", args=[token])
+
+
+def guild_list_lines(guild_name: str, url: str) -> tuple[str, str]:
+    """The ``(html, text)`` unsubscribe line a guest's guild email carries in its footer."""
+    from django.utils.html import escape
+
+    html = (
+        f"<span data-guild-list-unsubscribe>You're on the {escape(guild_name)} mailing list.<br>"
+        f'<a href="{escape(url)}" style="color:#092E4C; text-decoration:underline;">Unsubscribe</a></span>'
+    )
+    return html, f"You're on the {guild_name} mailing list. Unsubscribe: {url}"
+
+
+def finalize_guild_list_link(
+    text_body: str, html_body: str | None, recipients: list[str], link: GuildListLink | None
+) -> tuple[str, str | None, str]:
+    """Give a guest's guild email its own unsubscribe line in place of the account footer.
+
+    Returns the bodies and the unsubscribe URL for the ``List-Unsubscribe`` header, ``""`` when
+    nothing changed. Without a ``link``, or on a send to several addresses at once, the bodies are
+    returned untouched. The HTML footer's "why you got this" sentence is replaced; a body with no such
+    footer gets the line at its end. The text part loses its preferences line and ends with the
+    unsubscribe line.
+    """
+    if link is None or len(recipients) != 1:
+        return text_body, html_body, ""
+    url = guild_list_url(make_guild_list_token(link.guild_pk, recipients[0]))
+    line_html, line_text = guild_list_lines(link.guild_name, url)
+    if html_body is not None:
+        if _FOOTER_WHY.search(html_body):
+            html_body = _FOOTER_WHY.sub(lambda _match: line_html, html_body, count=1)
+        else:
+            paragraph = f'<p style="font-size:11px; color:#5B6B77;">{line_html}</p>'
+            index = html_body.rfind("</body>")
+            html_body = html_body + paragraph if index == -1 else html_body[:index] + paragraph + html_body[index:]
+    text_body = f"{_TEXT_PREFS_LINE.sub('', text_body).rstrip()}\n\n{line_text}"
+    return text_body, html_body, url
