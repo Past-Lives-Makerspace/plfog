@@ -52,21 +52,26 @@ def _entry(run: ClassOffering, request: HttpRequest) -> dict[str, Any]:
         "sessions": 1 if flexible else len(run.sessions.all()),
         "flexible": flexible,
         "category": run.category.name,
+        # The website names every class's instructor on its card; the same public names the class page shows.
+        "instructors": [member.public_name for member in run.instructor_list],
     }
 
 
 @require_safe
 def open_classes_feed(request: HttpRequest) -> JsonResponse:
-    """GET /classes/feed/open.json: one entry per class open for sign-up, soonest first.
+    """GET /classes/feed/open.json: one entry per class with a seat someone can take, soonest first.
 
-    ``registration_open()`` holds every rule (published, public, no demo, first session still
-    ahead and before its cutoff, a flexible window still open). A class with several open runs
-    is one entry, its soonest. Book-any-time classes come after every dated one.
+    ``giftable()`` is ``registration_open()`` (published, public, no demo, first session still
+    ahead and before its cutoff, a flexible window still open) narrowed to runs with a seat left,
+    so a class is dated by the soonest run a visitor can actually join, never a full one that
+    only offers a waitlist, and a class whose every run is full is left out (WEBSITE, 2026-12-18:
+    the Cutting Board card read Dec 19 while Dec 19 and Jan 9 were full). A class with several
+    open runs is one entry, its soonest. Book-any-time classes come after every dated one.
     """
     runs = (
-        ClassOffering.objects.registration_open()
+        ClassOffering.objects.giftable()
         .select_related("category", "class_record")
-        .prefetch_related("sessions")
+        .prefetch_related("sessions", "instructor_rows")
     )
     soonest: dict[str, ClassOffering] = {}
     for run in runs:

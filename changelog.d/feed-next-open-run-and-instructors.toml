@@ -1,0 +1,8 @@
+bump = "patch"
+audience = "internal"
+date = "2026-12-18"
+title = "The website's open classes feed dates each class by a run with a seat left, and names its instructors"
+changes = [
+  "The open classes feed the pastlives.space homepage reads now dates each class by its soonest run that still has a seat, never a full one, and leaves out a class whose every run is full.",
+  "Each class in the feed lists its instructors' public names.",
+]
