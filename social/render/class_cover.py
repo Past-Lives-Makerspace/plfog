@@ -170,9 +170,13 @@ def title_font(text: str) -> ImageFont.FreeTypeFont:
     return font
 
 
-def _lines(title: str, who: str, line: str) -> list[tuple[str, tuple[float, int], ImageFont.FreeTypeFont, str]]:
+#: One line of the block: its text, where it starts, its font and which ink it takes.
+BlockLine = tuple[str, tuple[float, int], ImageFont.FreeTypeFont, str]
+
+
+def _lines(title: str, who: str, line: str) -> list[BlockLine]:
     """The block's lines: (text, where, font, which ink)."""
-    lines = [(title.upper(), (M - 2, TITLE_TOP), title_font(title), "title")]
+    lines: list[BlockLine] = [(title.upper(), (M - 2, TITLE_TOP), title_font(title), "title")]
     if who:
         lines.append((f"with {who}", (M, WHO_TOP), _lato(40, "Italic"), "who"))
     lines.append((line, (M, LINE_TOP), _lato(40), "line"))
@@ -186,7 +190,7 @@ def _label(draw: ImageDraw.ImageDraw, fill: int | tuple[int, int, int]) -> None:
         x += draw.textlength(char, font=font) + TRACK
 
 
-def _reads(background: Image.Image, mode: str, lines: list) -> bool:
+def _reads(background: Image.Image, mode: str, lines: list[BlockLine]) -> bool:
     """Whether every line of the block reaches ``MIN_CONTRAST`` on ``background`` in ``mode``'s inks."""
     ink = INKS[mode]
     label = Image.new("L", (W, H))
