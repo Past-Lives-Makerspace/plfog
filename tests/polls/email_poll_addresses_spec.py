@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import timedelta
 
 import pytest
@@ -166,8 +167,9 @@ def describe_the_email():
 
         assert poll.deliver() == 1
         (sent,) = [message for message in mail.outbox if message.to == [LIST_ADDRESS]]
-        token = poll.make_address_token(LIST_ADDRESS)
-        assert reverse("polls:email_poll_address_link", args=[token]) in sent.body
+        # The token carries a timestamp, so read it back rather than compare strings.
+        token = re.search(r"/polls/ask/address/([^/\s]+)/", sent.body).group(1)
+        assert EmailPoll.read_address_token(token, timezone.now()) == (poll, LIST_ADDRESS)
         assert "Hi there," in sent.body
         assert "All your polls" not in sent.body
         assert "See all your polls" not in sent.alternatives[0][0]
