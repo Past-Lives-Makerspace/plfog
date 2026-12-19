@@ -14,7 +14,7 @@ it, checked per 8px tile; a photo with no such place is refused (:class:`CoverDo
 from __future__ import annotations
 
 from dataclasses import dataclass
-from functools import cache
+from functools import cache, reduce
 from pathlib import Path
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageStat
@@ -226,16 +226,9 @@ def _candidates(
     if x1 < x0 or y1 < y0:
         return []
     width, height = x1 - x0 + 1, y1 - y0 + 1
-    lightest = darkest = None
-    for dy in range(tiles_h):
-        for dx in range(tiles_w):
-            if not footprint.getpixel((dx, dy)):
-                continue
-            under = light.crop((x0 + dx, y0 + dy, x0 + dx + width, y0 + dy + height))
-            lightest = under if lightest is None else ImageChops.lighter(lightest, under)
-            darkest = under if darkest is None else ImageChops.darker(darkest, under)
-    if lightest is None or darkest is None:
-        return []
+    offsets = [(dx, dy) for dy in range(tiles_h) for dx in range(tiles_w) if footprint.getpixel((dx, dy))]
+    unders = [light.crop((x0 + dx, y0 + dy, x0 + dx + width, y0 + dy + height)) for dx, dy in offsets]
+    lightest, darkest = reduce(ImageChops.lighter, unders), reduce(ImageChops.darker, unders)
     found = []
     for (ink, shade), worst in zip(INKS, (lightest, darkest), strict=True):
         ink_l = _luminance(ink)

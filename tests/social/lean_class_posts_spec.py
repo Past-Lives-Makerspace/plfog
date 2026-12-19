@@ -111,6 +111,21 @@ def describe_a_filed_class_post():
 
 
 @pytest.mark.django_db
+def describe_a_chosen_square_that_no_longer_fits():
+    def it_falls_back_to_the_whole_photo(bucket):
+        from classes.models import ClassRecord
+
+        day = _day()
+        offering = _published(day)  # a 4 x 4 photo
+        ClassRecord.objects.filter(pk=offering.class_record_id).update(
+            square_crop_x=0, square_crop_y=0, square_crop_size=500
+        )
+        assert class_posts.file_class_post(offering.class_record_id, day.year, day.month) == "filed"
+        picture = _picture(bucket, Submission.objects.get().assets.get())
+        assert picture.size == (1080, 1080) and _near(picture.getpixel((2, 2)), (0, 0, 255))
+
+
+@pytest.mark.django_db
 def describe_a_photo_the_words_cannot_read_on():
     def it_files_the_bare_photo_and_holds_it_back_from_schedule(bucket, monkeypatch):
         monkeypatch.setattr(lean, "MIN_CONTRAST", 50.0)
@@ -267,3 +282,10 @@ def describe_the_cover():
             Image.new("RGB", (900, 600), "gray"), (450, 300), (0, 0, 600), "Glimmer", ["Jan 6"]
         )
         assert picture.size == (1080, 1080) and "Pick another photo" in problem
+
+    def it_scores_no_letters_as_nothing_to_read():
+        empty = Image.new("L", (40, 40), 0)
+        assert lean.worst_contrast(Image.new("RGB", (40, 40)), empty, (255, 255, 255)) == 99.0
+
+    def it_finds_no_place_on_a_photo_smaller_than_the_words():
+        assert lean._candidates(Image.new("RGB", (100, 100)), *lean._layout("Glimmer Forge", ["Jan 6"])) == []
