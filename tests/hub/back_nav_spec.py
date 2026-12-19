@@ -83,6 +83,16 @@ def describe_back_nav():
             assert reverse(name, kwargs=kwargs)
 
 
+def describe_the_back_nav_tag():
+    def it_draws_nothing_without_a_request():
+        from django.template import Context, Template
+
+        rendered = Template("{% load hub_tags %}{% back_nav as back %}[{{ back.show }}|{{ back.url }}]").render(
+            Context()
+        )
+        assert rendered == "[False|]"
+
+
 def describe_the_sidebar_and_the_top_level_names():
     @pytest.fixture(autouse=True)
     def _setup(settings):
