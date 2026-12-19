@@ -15,5 +15,6 @@ urlpatterns = [
     path("guild/<slug:slug>/<int:pk>/close/", views.guild_poll_close, name="guild_close"),
     path("ask/<int:pk>/", views.email_poll, name="email_poll"),
     path("ask/link/<str:token>/", views.email_poll_link, name="email_poll_link"),
+    path("ask/address/<str:token>/", views.email_poll_address_link, name="email_poll_address_link"),
     path("mine/", views.my_email_polls, name="mine"),
 ]

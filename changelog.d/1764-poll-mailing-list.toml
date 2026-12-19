@@ -1,0 +1,10 @@
+bump = "minor"
+date = "2026-12-19"
+audience = ["guild-staff"]
+feature = "guild.email-polls"
+title = "Your guild's mailing list can answer its polls"
+changes = [
+  "A poll you send your guild also goes to the addresses on your guild's mailing list, each with its own link. They answer without an account and can change their answers until the poll closes.",
+  "Anyone on the list who has not answered gets the reminder, unless you took them off the list.",
+  "Results and the Responses table show their answers by email address, and the results email goes to them too.",
+]
