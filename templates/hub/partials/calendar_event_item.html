@@ -51,7 +51,7 @@ Params:
                  data-event-desc>{{ event.description }}</div>
             <button type="button" class="pl-calendar-list__more" x-show="overflows || open" @click="open = !open"
                     aria-expanded="false" :aria-expanded="open ? 'true' : 'false'" :aria-controls="$id('event-desc')"
-                    x-text="open ? 'Show Less' : 'Read More'" data-event-desc-more>Read More</button>
+                    x-text="open ? 'Show Less' : 'Read More'" data-event-desc-more data-guidance-target="calendar.read-more">Read More</button>
         </div>
         {% elif event.description %}
         <div class="pl-calendar-list__desc" data-event-desc>{{ event.description }}</div>

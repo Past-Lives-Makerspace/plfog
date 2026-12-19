@@ -1,8 +1,17 @@
 bump = "patch"
 date = "2026-12-18"
-feature = "calendar.events"
-requests = [78]
 title = "Read the whole description of a calendar event"
 changes = [
   "On the Calendar and Events tabs, an event with a long description no longer stops mid sentence. Press Read More under it to see the rest, and Show Less to fold it again.",
 ]
+audience = ["members"]
+feature = "calendar.events"
+guidance = "shots"
+target = "calendar.read-more"
+requests = [78]
+
+[[shots]]
+caption = "On the Calendar, press Read More under an event's long description."
+
+[[shots]]
+caption = "The whole description shows. Press Show Less to fold it back."
