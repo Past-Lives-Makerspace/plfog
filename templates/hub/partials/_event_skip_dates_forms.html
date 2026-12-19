@@ -1,0 +1,17 @@
+{% comment %}
+The Skipped Dates card's own forms (#1760), placed after the composer's </form> because a form
+may not nest. One per listed date (Skip, or Restore for a skipped one), and the stretch's, whose
+date inputs stay in the card and join it through their form attribute. Each saves at once.
+Same parameters as hub/partials/_event_skip_dates_card.html, plus skip_dates_url.
+{% endcomment %}
+{% for row in skip_dates_rows %}
+<form method="post" action="{{ skip_dates_url }}" id="event-skip-date-{{ forloop.counter }}" hidden>
+  {% csrf_token %}
+  <input type="hidden" name="action" value="{% if row.skipped %}restore{% else %}skip{% endif %}">
+  <input type="hidden" name="first" value="{{ row.on|date:'Y-m-d' }}">
+</form>
+{% endfor %}
+<form method="post" action="{{ skip_dates_url }}" id="{{ skip_stretch_form_id }}" hidden>
+  {% csrf_token %}
+  <input type="hidden" name="action" value="skip">
+</form>

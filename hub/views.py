@@ -781,7 +781,7 @@ def guild_detail(request: HttpRequest, slug: str) -> HttpResponse:
             "featured_class__instructor_rows",
             "products__splits__guild",
             # Feeds Guild.studio_hours_display() + next_meeting_occurrence() from one cache (no N+1).
-            "events",
+            "events__skips",
         ),
         slug=slug,
     )
@@ -8450,6 +8450,41 @@ def _event_photo_context() -> dict[str, Any]:
     }
 
 
+def _skip_dates_context(event: CommunityEvent, url: str) -> dict[str, Any]:
+    """The composer's Skipped Dates card (#1760), for a saved repeating event; nothing for any other.
+
+    Built before a POST binds the composer form, which writes the posted repeat onto the
+    instance: the card lists the series as saved, the one its Skip and Restore act on.
+    """
+    from hub.forms import SKIP_STRETCH_FORM_ID, EventSkipDatesForm
+
+    if event.pk is None or event.recurrence == CommunityEvent.Recurrence.NONE:
+        return {}
+    return {
+        "skip_dates_url": url,
+        "skip_dates_rows": event.skip_card_dates(),
+        "skip_stretch_form": EventSkipDatesForm(event=event, auto_id="skip_%s"),
+        "skip_stretch_form_id": SKIP_STRETCH_FORM_ID,
+    }
+
+
+def _skip_dates_post(request: HttpRequest, event: CommunityEvent, composer_url: str) -> HttpResponse:
+    """Skip or restore what the Skipped Dates card posted, then go back to the composer.
+
+    Saves at once and on its own: the composer's other fields are not part of this post. The
+    event re-pushes to Google and Discord itself when it is live; nobody is told.
+    """
+    from hub.forms import EventSkipDatesForm
+
+    user: User = request.user  # type: ignore[assignment]  # callers are @login_required
+    form = EventSkipDatesForm(request.POST, event=event)
+    if form.is_valid():
+        messages.success(request, form.save(by=user))
+    else:
+        messages.error(request, form.refusal)
+    return redirect(composer_url)
+
+
 def _event_guild_choices(request: HttpRequest, event: CommunityEvent) -> QuerySet[Guild]:
     """The guilds this request may file ``event`` under.
 
@@ -8489,6 +8524,9 @@ def guild_event_edit(request: HttpRequest, pk: int, event_pk: int | None = None)
         return forbidden
     event = get_object_or_404(CommunityEvent, pk=event_pk, guild=guild) if event_pk is not None else CommunityEvent()
     is_new = event.pk is None
+    skip_dates = _skip_dates_context(
+        event, reverse("hub_guild_event_skip_dates", args=[guild.pk, event.pk]) if event.pk else ""
+    )
 
     # Passing this gate already proves lead/staff/admin authority here, but the audience and
     # kind questions ask the one question in `membership/permissions.py` (#505 constraint),
@@ -8552,8 +8590,25 @@ def guild_event_edit(request: HttpRequest, pk: int, event_pk: int | None = None)
             "delete_confirm_message": _event_delete_confirm_message(event) if event.pk else None,
             **_event_photo_context(),
             **event_media_context(event),
+            **skip_dates,
         },
     )
+
+
+@login_required
+@require_POST
+def guild_event_skip_dates(request: HttpRequest, pk: int, event_pk: int) -> HttpResponse:
+    """Skip or restore dates of a guild's repeating event (#1760). POST only, editor only, fetched guild-scoped."""
+    from membership.models import CommunityEvent
+
+    guild = get_object_or_404(Guild, pk=pk)
+    forbidden = _require_can_edit_guild(request, guild)
+    if forbidden is not None:
+        return forbidden
+    event = get_object_or_404(CommunityEvent, pk=event_pk, guild=guild)
+    if not can_edit_event(request, event):
+        return HttpResponse("Forbidden", status=403)
+    return _skip_dates_post(request, event, reverse("hub_guild_event_edit", args=[guild.pk, event.pk]))
 
 
 @login_required
@@ -8690,6 +8745,7 @@ def event_edit(request: HttpRequest, event_pk: int | None = None) -> HttpRespons
     is_new = event.pk is None
     review_first = mode == EventCreateMode.REVIEW
     cancel_url = reverse("hub_community_calendar") + "?tab=events"
+    skip_dates = _skip_dates_context(event, reverse("hub_event_skip_dates", args=[event.pk]) if event.pk else "")
     form_kwargs = _event_composer_kwargs(request, event, review_first=review_first)
 
     if request.method == "POST":
@@ -8735,8 +8791,21 @@ def event_edit(request: HttpRequest, event_pk: int | None = None) -> HttpRespons
             "delete_confirm_message": _event_delete_confirm_message(event) if can_delete else None,
             **_event_photo_context(),
             **event_media_context(event),
+            **skip_dates,
         },
     )
+
+
+@login_required
+@require_POST
+def event_skip_dates(request: HttpRequest, event_pk: int) -> HttpResponse:
+    """Skip or restore dates of a repeating event from the Calendar's composer (#1760). POST only; :func:`can_edit_event`, else 403."""
+    from membership.models import CommunityEvent
+
+    event = get_object_or_404(CommunityEvent, pk=event_pk)
+    if not can_edit_event(request, event):
+        return HttpResponse("Forbidden", status=403)
+    return _skip_dates_post(request, event, reverse("hub_event_edit", args=[event.pk]))
 
 
 @login_required
@@ -9667,7 +9736,7 @@ def calendar_export_ics(request: HttpRequest) -> HttpResponse:
     # (same lines the per-event .ics uses, so the two never drift). A recurring series
     # emits ONE VEVENT carrying an RRULE the subscriber expands itself. Only PUBLISHED
     # events export (pending/declined proposals never leave FOG).
-    for ev in CommunityEvent.objects.published().upcoming().select_related("guild"):
+    for ev in CommunityEvent.objects.published().upcoming().with_skips().select_related("guild"):
         lines += ev.ics_vevent_lines(ev.starts_at)
 
     lines.append("END:VCALENDAR")

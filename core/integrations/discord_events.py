@@ -277,9 +277,19 @@ def pushes_as_native_series(event: CommunityEvent) -> bool:
     year (see :func:`_crosses_utc_date_line`); the other cadences (every-2/3/6-months,
     twice-a-month, yearly-by-weekday) never can. The cron uses this to catch a series that
     was pushed as a rule before the map tightened.
+
+    Nor can a series with a skipped date today or later (#1760): Discord's public API has no
+    way to except one date from a rule, so the series takes the fallback, whose dates come
+    from :meth:`~membership.models.CommunityEvent.occurrences_in` and so leave the skipped
+    date out, until its last skipped date has passed or is restored.
     """
+    from django.utils import timezone
+
     from membership.models import CommunityEvent as CE
 
+    today = timezone.localdate()
+    if any(on >= today for on in event.skipped_dates):
+        return False
     if event.recurrence == CE.Recurrence.WEEKLY:
         return True
     return event.recurrence == CE.Recurrence.MONTHLY and not _crosses_utc_date_line(event)
@@ -522,6 +532,34 @@ def _retire_native_series(client: DiscordScheduledEventsClient, event: Community
     return True
 
 
+def _retire_single_occurrence(client: DiscordScheduledEventsClient, event: CommunityEvent) -> bool:
+    """Clear the single date a series holds on Discord as its fallback, ahead of its push as a
+    native rule again (its skipped dates passed or were restored, #1760). True once it is out
+    of the way.
+
+    A date still to come is deleted, or Discord would show it twice: once on its own and once
+    as the new series' first date. One that has begun has completed, or will, on Discord and
+    cannot be PATCHed into a series, so only its id is dropped. A failed delete marks the row
+    FAILED with the id kept, as :func:`_retire_native_series` does, so the retry cron runs the
+    whole push again.
+    """
+    from django.utils import timezone
+
+    from membership.models import CommunityEvent as CE
+
+    pushed = event.discord_pushed_occurrence
+    if pushed is not None and pushed > timezone.now():
+        try:
+            client.delete_event(client.server_id, event.discord_event_id)
+        except DiscordEventsError as exc:
+            if "404" not in str(exc):
+                logger.warning("Discord event %s delete failed for event %s: %s", event.discord_event_id, event.pk, exc)
+                _mark(event, CE.SyncState.FAILED, f"Old single date {event.discord_event_id}: {exc}"[:_SYNC_ERROR_MAX])
+                return False
+    event.discord_event_id = ""
+    return True
+
+
 def push_community_event(event: CommunityEvent, *, actor: User | None = None) -> None:
     """Create or update the event as a Discord Guild Scheduled Event; set the sync fields.
 
@@ -548,25 +586,45 @@ def push_community_event(event: CommunityEvent, *, actor: User | None = None) ->
         _mark(event, CE.SyncState.PENDING, DiscordEventsConfig.SYNC_OFF)
         return
 
-    occurrence: datetime | None = None
     if event.recurrence != CE.Recurrence.NONE and not pushes_as_native_series(event):
-        if event.discord_event_id and event.discord_pushed_occurrence is None:
-            # A native series became unmappable (an edit moved a monthly event past 5 PM, or
-            # the map tightened). Left alone, the old series keeps showing its wrong dates
-            # beside the new single instance, so it goes first.
-            if not _retire_native_series(client, event):
-                return
-        occurrence = _next_occurrence(event)
-        if occurrence is None:
-            # Nothing in the horizon yet — record SYNCED with no remote event; the nightly
-            # roll-forward pushes one when an occurrence enters the window.
-            event.discord_pushed_occurrence = None
-            _mark(event, CE.SyncState.SYNCED, "")
+        _push_single_occurrence(client, event)
+        return
+    if event.discord_event_id and event.discord_pushed_occurrence is not None:
+        # A series held as its single next date can be a rule again (its skipped dates passed
+        # or were restored, #1760). PATCHing a rule onto that single event would turn a
+        # completed one into the series, so it goes and a fresh series is created.
+        if not _retire_single_occurrence(client, event):
             return
-        if event.discord_event_id and occurrence != event.discord_pushed_occurrence:
-            # The previously-pushed single occurrence has rolled forward: the old Discord
-            # event auto-completed and cannot be PATCHed into the future — create a fresh one.
-            event.discord_event_id = ""
+    _push_body(client, event, occurrence=None)
+
+
+def _push_single_occurrence(client: DiscordScheduledEventsClient, event: CommunityEvent) -> None:
+    """Push a series Discord cannot hold as a rule as its single next date (the fallback, §5.3)."""
+    from membership.models import CommunityEvent as CE
+
+    if event.discord_event_id and event.discord_pushed_occurrence is None:
+        # A native series became unmappable (an edit moved a monthly event past 5 PM, the map
+        # tightened, or a date was skipped). Left alone, the old series keeps showing its wrong
+        # dates beside the new single instance, so it goes first.
+        if not _retire_native_series(client, event):
+            return
+    occurrence = _next_occurrence(event)
+    if occurrence is None:
+        # Nothing in the horizon yet — record SYNCED with no remote event; the nightly
+        # roll-forward pushes one when an occurrence enters the window.
+        event.discord_pushed_occurrence = None
+        _mark(event, CE.SyncState.SYNCED, "")
+        return
+    if event.discord_event_id and occurrence != event.discord_pushed_occurrence:
+        # The previously-pushed single occurrence has rolled forward: the old Discord
+        # event auto-completed and cannot be PATCHed into the future — create a fresh one.
+        event.discord_event_id = ""
+    _push_body(client, event, occurrence=occurrence)
+
+
+def _push_body(client: DiscordScheduledEventsClient, event: CommunityEvent, *, occurrence: datetime | None) -> None:
+    """Send the event's body (a single date at ``occurrence``, else the event or its series) and record the result."""
+    from membership.models import CommunityEvent as CE
 
     body = _build_scheduled_event_body(event, occurrence=occurrence)
     try:

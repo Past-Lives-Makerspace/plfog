@@ -185,7 +185,8 @@ def _build_event_body(event: CommunityEvent, *, actor: User | None) -> dict[str,
     Attribution ("Added by <name> via FOG") is appended to the description. Events are
     always timed (``dateTime`` + Portland timezone) — ``CommunityEvent`` has no
     ``all_day`` field, so Google's all-day ``date`` form is reserved for a future field.
-    A recurring event carries its ``ical_rrule()`` as a single ``RRULE`` line.
+    A recurring event carries its ``ical_rrule()`` as a single ``RRULE`` line, and an
+    ``EXDATE`` line for each skipped date (#1760), so Google leaves those dates out.
     """
     who = _display_name(event.created_by or event.submitted_by or actor)
     # The plain text of the description: the composer stores editor HTML (#831).
@@ -203,7 +204,7 @@ def _build_event_body(event: CommunityEvent, *, actor: User | None) -> dict[str,
     }
     rrule = event.ical_rrule()
     if rrule:
-        body["recurrence"] = [f"RRULE:{rrule}"]
+        body["recurrence"] = [f"RRULE:{rrule}", *event.exdate_lines()]
     return body
 
 

@@ -156,6 +156,7 @@ def _event_activities(area_ids: set[int], now: datetime) -> list[AreaActivity]:
     none = CommunityEvent.Recurrence.NONE
     events = (
         CommunityEvent.objects.published()
+        .with_skips()
         .exclude(event_type=CommunityEvent.EventType.STUDIO_HOURS)
         .filter(area_id__in=area_ids)
         .filter(Q(recurrence=none, starts_at__lte=now, ends_at__gt=now) | (~Q(recurrence=none) & Q(starts_at__lte=now)))

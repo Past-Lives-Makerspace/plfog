@@ -631,7 +631,7 @@ def community_event_entries(fetch_from: date, fetch_to: date, guild: Guild | Non
     feed_keys = google_target_feed_keys()
 
     entries: list[CalendarEntry] = []
-    for ev in qs.select_related("guild"):
+    for ev in qs.with_skips().select_related("guild"):
         duration = ev.ends_at - ev.starts_at
         for i, occ_start in enumerate(ev.occurrences_in(fetch_from, fetch_to)):
             entries.append(
@@ -703,7 +703,7 @@ def upcoming_calendar_events() -> list[Any]:
     # Same feed-key stamping as the site-wide grid, so the Events tab lists each FOG
     # event under the same chip/color as its grid rendering.
     feed_keys = google_target_feed_keys()
-    for ev in CommunityEvent.objects.published().upcoming().select_related("guild"):
+    for ev in CommunityEvent.objects.published().upcoming().with_skips().select_related("guild"):
         duration = ev.ends_at - ev.starts_at
         upcoming_occ = [occ for occ in ev.occurrences_in(today, horizon) if occ + duration >= now]
         # No in-window occurrence → a still-running non-recurring event (started before

@@ -110,7 +110,7 @@ def _seat_line(taken: int, seats: int, words: str) -> str:
 def _event_items(guild: Guild, today: date, horizon: date, now: datetime) -> list[UpcomingItem]:
     """The guild's published events, each at its next occurrence in the window. One query."""
     items: list[UpcomingItem] = []
-    events = CommunityEvent.objects.published().upcoming().for_guild(guild).select_related("guild", "area")
+    events = CommunityEvent.objects.published().upcoming().for_guild(guild).with_skips().select_related("guild", "area")
     for event in events:
         occurrence = _next_occurrence(event, today, horizon, now)
         if occurrence is None:

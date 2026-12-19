@@ -61,6 +61,9 @@
       {% include "components/form_field.html" with field=form.recurrence field_hint="A weekly event repeats on the same weekday; a monthly event repeats on the same weekday-of-month as the start (e.g. the 2nd Saturday)." %}
     </div>
 
+    {# A saved repeating event's Skipped Dates (#1760): its controls post their own forms, rendered after this one closes. #}
+    {% if skip_dates_url %}{% include "hub/partials/_event_skip_dates_card.html" %}{% endif %}
+
     {% include "hub/partials/_event_page_card.html" with form=form %}
 
     {% if not form.review_first %}
@@ -152,6 +155,7 @@
       {% endif %}
     </div>
   </form>
+  {% if skip_dates_url %}{% include "hub/partials/_event_skip_dates_forms.html" %}{% endif %}
   {% if delete_url %}
     {% include "components/confirm_modal.html" with confirm_id="delete-event" confirm_title="Delete this event?" confirm_message=delete_confirm_message confirm_action_url=delete_url confirm_button_text="Delete event" %}
   {% endif %}

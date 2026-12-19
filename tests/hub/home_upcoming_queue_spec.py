@@ -462,9 +462,9 @@ def describe_the_home_page():
             many = _count_home_queries(client)
             assert many == few
 
-        def it_reads_every_kind_in_five_queries(django_assert_num_queries):
-            # The bookings, the events with their guild and area, the class rows, the sessions behind
-            # them with each class and category, and every instructor between those classes.
+        def it_reads_every_kind_in_six_queries(django_assert_num_queries):
+            # The bookings, the events with their guild and area, their skipped dates, the class rows,
+            # the sessions behind them with each class and category, and every instructor between those classes.
             member = MemberFactory()
             guild = GuildFactory()
             GuildMembershipFactory(guild=guild, member=member)
@@ -473,7 +473,7 @@ def describe_the_home_page():
                 _booking(member, days=1 + n)
                 CommunityEventFactory(guild=guild, area=LocationFactory(), starts_at=_in(2 + n))
                 _class(f"Class {n}", days=1 + n, image="", category=category, instructors=[MemberFactory()])
-            with django_assert_num_queries(5):
+            with django_assert_num_queries(6):
                 items = _upcoming_items(member)
                 assert all(item.instructors and item.photo_url for item in items if item.kind == "Class")
                 assert all(item.location for item in items if item.kind == "Meeting")
@@ -481,7 +481,7 @@ def describe_the_home_page():
         def it_reads_no_sessions_when_no_class_is_upcoming(django_assert_num_queries):
             member = MemberFactory()
             CommunityEventFactory(community=True)
-            with django_assert_num_queries(3):
+            with django_assert_num_queries(4):
                 assert len(_upcoming_items(member)) == 1
 
 

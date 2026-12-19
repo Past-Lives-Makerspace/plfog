@@ -855,6 +855,11 @@ urlpatterns = [
         views.guild_event_delete,
         name="hub_guild_event_delete",
     ),
+    path(
+        "guilds/<int:pk>/events/<int:event_pk>/skip-dates/",
+        views.guild_event_skip_dates,
+        name="hub_guild_event_skip_dates",
+    ),
     path("guilds/<int:pk>/cart/confirm/", views.guild_cart_confirm, name="hub_guild_cart_confirm"),
     path("guilds/<int:pk>/eyop-form/", views.guild_eyop_form, name="hub_guild_eyop_form"),
     path(
@@ -979,6 +984,7 @@ urlpatterns = [
     path("events/add/", views.event_edit, name="hub_event_add"),
     path("events/<int:event_pk>/edit/", views.event_edit, name="hub_event_edit"),
     path("events/<int:event_pk>/delete/", views.event_delete, name="hub_event_delete"),
+    path("events/<int:event_pk>/skip-dates/", views.event_skip_dates, name="hub_event_skip_dates"),
     # The editor's reminder toggles with fresh send times, for the guild and admin surfaces alike.
     path("events/send-toggles/", views.event_send_toggles, name="hub_event_send_toggles"),
     # Shared by all three composers — the photo field's own delete endpoint.
