@@ -50,9 +50,6 @@
    The way back to the Announcements page, and the line about the draft you opened
    (who saved it last, or that the snapshot job made it, and why a send gave up).
    ------------------------------------------------------------------------- */
-.pl-compose-back {
-    margin: 0 0 1rem;
-}
 .pl-compose-draft-meta {
     margin: -0.5rem 0 1.5rem;
     color: var(--hub-text-muted);

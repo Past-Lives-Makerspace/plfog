@@ -13,6 +13,7 @@ everyone who reaches the page runs the HQ (hq.access.hq_gate).
 <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="{% static 'css/hq.css' %}">
 {% endblock %}
+{% block back_url %}{% url 'hq:page' hub.slug %}{% endblock %}
 {% block content %}
 <div class="pl-hq-vol" data-hq-volunteers>
   <header class="pl-hq-vol__header">
@@ -20,7 +21,6 @@ everyone who reaches the page runs the HQ (hq.access.hq_gate).
       <h1 class="pl-hq-vol__title">{{ card.title }}</h1>
       <p class="pl-hq-vol__subline" data-hq-vol-subline>{{ hub.title }}{% if hub.date_line %} · {{ hub.date_line }}{% endif %}</p>
     </div>
-    <a href="{% url 'hq:page' hub.slug %}" class="pl-hq-vol__back" data-hq-vol-back>&larr; HQ</a>
   </header>
 
   {% include "hq/partials/_volunteer_band.html" with band=band %}

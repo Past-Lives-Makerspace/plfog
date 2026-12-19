@@ -1,13 +1,11 @@
 {% extends "hub/base.html" %}
 {% load static %}
 {% block title %}{% if event.pk %}Edit{% else %}Add{% endif %} event{% if guild %} · {{ guild.name }}{% endif %}{% endblock %}
+{% block back_url %}{{ cancel_url }}{% endblock %}
 {% block content %}
 {# Quill and the rich editor init, once, above the description field (core.widgets.RichBodyEditorWidget). #}
 {% include "_components/rich_editor_assets.html" %}
 <div x-data="{}">
-  <p style="margin-bottom:0.75rem;">
-    <a href="{{ cancel_url }}" class="hub-btn hub-btn--sm hub-btn--ghost">{% if guild %}← Back to {{ guild.name }} · Events{% else %}← Back{% endif %}</a>
-  </p>
   <h1 class="hub-page-title">{% if event.pk %}Edit event{% else %}Add event{% endif %}{% if guild %} · {{ guild.name }}{% endif %}</h1>
 
   {% if google_sync_enabled and event.pk %}

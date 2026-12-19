@@ -10,8 +10,7 @@
 .pl-credit-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 1.5rem; flex-wrap: wrap; margin-bottom: 1.5rem; }
 .pl-credit-head__lead { margin-top: 0.25rem; color: var(--hub-text-muted); max-width: 60ch; }
 
-/* The page's way back (My Tab), and the public page's frame on the classes site. */
-.pl-gift-back { margin-bottom: 1rem; }
+/* The public page's frame on the classes site. */
 .pl-gift-public { padding-top: 2rem; padding-bottom: 4rem; }
 
 /* ==========================================================================

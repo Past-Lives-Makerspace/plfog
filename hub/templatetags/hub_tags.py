@@ -7,6 +7,8 @@ from django.utils.html import conditional_escape
 from django.utils.safestring import SafeString, mark_safe
 
 from core.phone import tel_number
+from hub.back_nav import BackNav
+from hub.back_nav import back_nav as decide_back_nav
 from membership.logos import logo_prefix_for
 
 if TYPE_CHECKING:
@@ -54,6 +56,19 @@ def active_nav(context: dict[str, Any], *args: str | int) -> str:
         if request.path == target:
             return "active"
     return ""
+
+
+@register.simple_tag(takes_context=True)
+def back_nav(context: dict[str, Any]) -> BackNav:
+    """The hub's Back control for this page (#1762): whether it shows, and its no-history parent.
+
+    Example:
+        {% back_nav as back %}{% if back.show %}<a href="{{ back.url }}">Back</a>{% endif %}
+    """
+    request = context.get("request")
+    if request is None:
+        return BackNav(show=False, url="")
+    return decide_back_nav(request.path, getattr(request, "urlconf", None))
 
 
 @register.simple_tag(takes_context=True)

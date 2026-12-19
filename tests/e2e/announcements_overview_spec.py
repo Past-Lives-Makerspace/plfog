@@ -107,7 +107,7 @@ def describe_the_announcements_page():
         expect(page.locator("[data-compose-draft-automatic]")).to_contain_text("September 2026 voting results")
 
         # Back to Email Members, then a new guild announcement, saved as a draft.
-        page.locator("[data-compose-back]").click()
+        page.locator("[data-pl-back]").click()
         expect(results_row).to_be_visible()
         _start_a_guild_announcement(page, guild, reader, "Factory forge night moves to Thursday.")
         page.locator("[data-compose-save-draft]:visible").click()
@@ -116,7 +116,7 @@ def describe_the_announcements_page():
         expect(page).to_have_url(f"{live_server.url}{reverse('hub_compose_resume', args=[saved_pk])}")
 
         # Back to Email Members finds it on the Drafts tab.
-        page.locator("[data-compose-back]").click()
+        page.locator("[data-pl-back]").click()
         saved_row = _row(page, saved_pk)
         expect(saved_row).to_be_visible()
         expect(saved_row.locator('td[data-label="Audience"]')).to_have_text(GUILD_NAME)

@@ -1,9 +1,5 @@
 /* Sell Your Work (#1484), templates/sell/. Theme tokens only, so both themes come from hub.css. */
 
-.pl-sell-back {
-    margin-bottom: 1rem;
-}
-
 .pl-sell-list {
     list-style: none;
     margin: 0;
@@ -338,7 +334,6 @@
         margin: 0.5in;
     }
 
-    .pl-sell-back,
     .hub-page-header,
     .pl-sell-label-actions,
     .pl-sell-label-hint,

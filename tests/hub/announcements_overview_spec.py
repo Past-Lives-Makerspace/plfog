@@ -827,10 +827,7 @@ def describe_the_sent_view():
     def it_links_back_to_the_sent_tab(client: Client):
         _login_admin(client)
         html = _view(client, _sent_site_row())
-        assert (
-            f'<a href="{reverse("hub_announcements")}?tab=sent" class="hub-btn hub-btn--sm hub-btn--ghost" data-announcement-back>'
-            in html
-        )
+        assert f'<a href="{reverse("hub_announcements")}?tab=sent" class="pl-back" data-pl-back>' in html
 
 
 def describe_the_entry_points():

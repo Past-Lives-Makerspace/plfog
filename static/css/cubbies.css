@@ -208,7 +208,6 @@
 .pl-cubby-toolstats { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: auto; padding-top: 0.25rem; }
 
 /* ---- Staff manager page ---- */
-.pl-cubby-back { display: inline-flex; align-items: center; gap: 0.25rem; margin-bottom: 0.75rem; font-size: 0.875rem; font-weight: 600; color: var(--hub-link); text-decoration: none; }
 .pl-cubby-manage-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 1rem; margin-bottom: 1.5rem; }
 .pl-cubby-manage-head .hub-page-title { margin: 0; }
 .pl-cubby-manage-head__lead { margin-top: 0.5rem; color: var(--hub-text-muted); }

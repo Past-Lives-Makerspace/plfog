@@ -122,10 +122,7 @@ def describe_release_compose_view():
         assert response.status_code == 200
         assert b'name="mode" value="release"' in response.content
         assert b"Heads-Up: New Member Portal Features" in response.content
-        assert (
-            f'href="{reverse("hub_announcements")}" class="hub-btn hub-btn--sm hub-btn--ghost" data-release-back'.encode()
-            in response.content
-        )
+        assert f'href="{reverse("hub_announcements")}" class="pl-back" data-pl-back'.encode() in response.content
 
     def it_treats_a_post_without_a_release_action_as_a_fresh_draft(client, release_env, mailoutbox):
         _login_admin(client)

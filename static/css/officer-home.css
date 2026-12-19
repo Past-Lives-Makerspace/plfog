@@ -91,7 +91,6 @@
 .pl-officer-shortcuts__tile small { display: block; font-size: 0.8rem; font-weight: 400; color: var(--hub-text-muted); }
 
 /* The All council notes page. */
-.pl-officer-back { margin: 0 0 0.75rem; }
 .pl-officer-notes-page__head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin-bottom: 0.5rem; }
 
 @media (max-width: 639px) {

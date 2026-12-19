@@ -5,6 +5,7 @@
 <link rel="stylesheet" href="{% static 'css/announcement-compose.css' %}">
 <link rel="stylesheet" href="{% static 'css/announcements.css' %}">
 {% endblock %}
+{% block back_url %}{% url 'hub_announcements' %}?tab=sent{% endblock %}
 {% block content %}
 {% comment %}
 The read-only record of a sent or sending announcement (hub.views.announcement_sent): who it
@@ -16,9 +17,6 @@ band Discord swap a boosted arrival would try to apply.
 Context: row, reach (AnnouncementReach or None), preview_html, preview_subject, discord_title,
 discord_description_html, push_title, push_body.
 {% endcomment %}
-<p class="pl-announcements-back">
-  <a href="{% url 'hub_announcements' %}?tab=sent" class="hub-btn hub-btn--sm hub-btn--ghost" data-announcement-back>&larr; Back to Email Members</a>
-</p>
 <div class="pl-announcement-heading">
   <h1 class="hub-page-title">{{ row.title }}</h1>
   <span class="hub-pill {% if row.state == 'sent' %}hub-pill--ok{% else %}hub-pill--warn{% endif %}" data-announcement-state="{{ row.state }}">{{ row.state.label }}</span>

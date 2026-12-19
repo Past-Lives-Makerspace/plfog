@@ -6,11 +6,6 @@ Each fact shows once, as a plain labelled line (#1551): Status, Slides (a drawin
 Boost (the team's) and From. When and Boost each have a Change that opens their form in place.
 {% endcomment %}
 
-    {% if not popup %}<p class="pl-social-back">
-        {% if submission.status == "posted" %}<a href="{% url 'social:archive' %}">&#8249; Archive</a>
-        {% elif submission.status == "scheduled" or not can_manage %}<a href="{% url 'social:calendar' %}?month={{ submission.scheduled_for|date:'Y-m' }}">&#8249; Content Calendar</a>
-        {% else %}<a href="{% url 'social:inbox' %}">&#8249; Inbox</a>{% endif %}
-    </p>{% endif %}
 
     {% if change %}
     {% with request_=change.request %}

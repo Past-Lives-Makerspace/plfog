@@ -177,10 +177,7 @@ def describe_posting_editing_and_deleting():
         _login(client, _lead("lead"))
         html = client.get(reverse("hub_council_note_add")).content.decode()
         assert "Add Council Meeting Notes" in html and "data-council-lock" in html
-        assert (
-            f'href="{council_notes.home_path()}" class="hub-btn hub-btn--sm hub-btn--ghost" data-meeting-note-back'
-            in html
-        )
+        assert f'href="{council_notes.home_path()}" class="pl-back" data-pl-back' in html
 
     def it_lets_any_officer_edit_a_note_another_officer_posted(client: Client, django_capture_on_commit_callbacks):
         poster = _lead("poster")
