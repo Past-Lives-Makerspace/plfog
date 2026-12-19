@@ -5,7 +5,7 @@ Members sell pieces they made from a shelf at Past Lives; a Shopper scans a piec
 ## Switch and access
 
 - **Switch:** `BillingSettings.piece_sales_enabled`, off by default, on the billing dashboard's Billing Settings tab (not a Manage Features switch). `BillingSettings.piece_sales_on()` reads it in one query and never creates the row.
-- **Members' pages:** `hub.view_as.piece_sales_access_required` / `has_piece_sales_access`: while the switch is on, an admin by the actual role or an active member holding `AdminCapability.Capability.SELL_YOUR_WORK`. Switch off: nobody, admins included. Anyone else (an account with no member record included) gets 403. Revoking the permission leaves their pieces up and buyable.
+- **Members' pages:** `hub.view_as.piece_sales_access_required` / `has_piece_sales_access`: while the switch is on, an admin by the actual role or any active member (no per-person grant since #1752). Switch off: nobody, admins included. Anyone else (an account with no member record included) gets 403. A member who stops being active keeps their pieces up and buyable.
 - The sidebar entry (`hub.context_processors._sell_nav`) and search (`piece-sales` gate in `core.search.GATES`) follow the same rule.
 - A piece is looked up through `Piece.objects.for_artist`, so anyone else gets 404.
 
@@ -20,7 +20,7 @@ Members sell pieces they made from a shelf at Past Lives; a Shopper scans a piec
 | `SaleArtist` | Each `PieceArtist` share copied when the piece sells. Money splits by these frozen shares, which may be uneven. |
 
 - **Shares:** `Piece.set_artists(co_artists, shares)`. With no shares, an unchanged set keeps its shares and a changed one splits evenly (`Piece.even_split`, remainder to the creator).
-- **Co-artists:** `PieceForm` offers active holders, admins and anyone already an artist on the piece; a posted pk outside that list fails validation.
+- **Co-artists:** `PieceForm` offers `Member.objects.piece_sellers()` (active members and admins, hidden accounts left out) and anyone already an artist on the piece; a posted pk outside that list fails validation.
 
 ## Members' pages (`sell/urls.py`, `/sell/`)
 
@@ -35,7 +35,7 @@ Members sell pieces they made from a shelf at Past Lives; a Shopper scans a piec
 - **`/p/<uuid>/`** (`sell.public_urls`: `public_views.piece_page`, `buy`, `bought`, `label_sheet`). `Piece.public_url` builds it with `core.urls_util.book_absolute_url`. **Never change this address: labels are printed.** `/p/` is in `PUBLIC_ONLY_PATH_PREFIXES` (members host 302s there) and `LOCKED_OUT_BOOK_PATH_PREFIXES` (a signed in guest still opens it). `noindex`, in no sitemap.
 - The page names each artist by `public_name` and nothing else about them. **Yes, buy it** shows only while `Piece.open_for_checkout()`; quantity 0 shows **Sold**.
 - **Not for sale** (`sell/public/wrong_piece.html`): **No, this isn't it** (`?wrong=1`) is a 200; an unknown address gets the wrong-piece help and a hidden piece "no longer for sale", both 404 (`_not_for_sale`, also used by `buy` and `label_sheet`). `Piece.objects.on_public_page(token)` decides and accepts malformed ids; a draft reads as an unknown address.
-- **Shops** (`sell.shop_urls`): `/shop/` (`past_lives_shop`) and `/shop/<artist>/` (`artist_shop`), 404 while the switch is off, `noindex`, no sitemap, in no top menu. `Member.artist_slug` is the address; `Member.shop_visibility` is Listed (own page and `/shop/`), Unlisted (own page only) or Off. Pieces shown: `Piece.objects.for_sale()`.
+- **Shops** (`sell.shop_urls`): `/shop/` (`past_lives_shop`) and `/shop/<artist>/` (`artist_shop`), 404 while the switch is off, `noindex`, no sitemap. The classes host's topbar and phone drawer link `/shop/` as Shop while the switch is on (`{% shop_open %}`, `sell/templatetags/shop.py`), current on both shop pages (`SHOP_NAV`). `Member.artist_slug` is the address; `Member.shop_visibility` is Listed (own page and `/shop/`), Unlisted (own page only) or Off. Pieces shown: `Piece.objects.for_sale()`.
 
 ## Checkout and settling (`sell/sales.py`)
 
@@ -54,6 +54,7 @@ Members sell pieces they made from a shelf at Past Lives; a Shopper scans a piec
 - **Gift code paid:** the split is the same as a card sale's (the fixed fee on the full price), so artists get exactly a card sale's share; Past Lives keeps the fee the code's part did not pay. Each share is sent by how the sale was paid (`Payout.transfer_parts`): the card's part from the sale's charge, the code's from its certificate's.
 - **Payouts:** a sale is a `billing.payouts.Earning` at once. Each artist's part is a `billing.Payout` with `sale` set (`payout_sale_payee_once`) through `run_payouts`, due 48 hours after payment.
 - **Reconciliation** (`billing.reconciliation._piece_line`): one line per sale, artists under `RecipientKind.ARTIST`, Past Lives gets Net less the artists' parts.
+- **Refunds** (#1744): made in the Stripe dashboard only. `charge.refunded` (`classes.webhook_handlers`) finds the sale by its PaymentIntent and records a `billing.PaymentRefund` with `sale` set; `Sale` is a `billing.refunds.RefundableSource` (no Shopper email). `Sale.split(refunded_cents)` splits what was kept, so a full refund earns nobody anything: the earnings and Sell Your Work read Refunded at $0, an unsent share becomes Nothing due, a sent one is Not asked (Past Lives covers it). The full refund (`Sale.on_fully_refunded`, once, guarded by `refunded_at`) puts the copy back and the piece back to Draft.
 - **Payments** (`payments_panel._piece_rows`): one Paid row per sale, no refund action ("All sales are final"). Visible to admins and Billing Administrators only (`PaymentsScope.restrict("piece")`, `PaymentsScope.piece_sales`); guild leads, staff and instructors see none.
 
 ## Notices (`sell/notices.py`)

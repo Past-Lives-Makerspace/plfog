@@ -1,0 +1,22 @@
+bump = "minor"
+date = "2026-12-18"
+audience = ["members"]
+feature = "sell.your-work"
+guidance = "tour"
+title = "Every member can sell their work"
+changes = [
+  "Sell Your Work is open to every active member. Press it in the sidebar, then New Piece to list something you made. Nobody has to turn it on for you.",
+  "Print a piece's label from its ... menu and put it beside the piece on the shelf. A shopper scans it and pays by card.",
+  "Share My Shop gives you a link to your own shop page, with every piece of yours for sale.",
+  "The classes site has Shop in its top menu, with pieces from every artist whose shop is Listed.",
+  "Any active member can be added as a co-artist on a piece you made together.",
+]
+
+[[shots]]
+caption = "Press Sell Your Work in the sidebar, then New Piece to list a piece you made."
+
+[[shots]]
+caption = "Press Share My Shop to send people the link to your own shop page."
+
+[[shots]]
+caption = "While your shop is Listed, shoppers find your pieces under Shop in the top menu of the classes site."

@@ -5,6 +5,7 @@
 <link rel="stylesheet" href="{% static 'css/permission-setup.css' %}">
 {% endblock %}
 
+{% block back_url %}{{ back_url }}{% endblock %}
 {% block content %}
 {% comment %}
 A permission's Guide page (#1167, hub.permission_setup_views.permission_guide), for a permission
@@ -13,7 +14,6 @@ linked to the permission.
 
 Context: spec, is_admin, page (or None), facts, toc, can_edit, setup (or None), back_url, tab.
 {% endcomment %}
-<p class="pl-perm-guide__back"><a href="{{ back_url }}" class="hub-btn hub-btn--sm hub-btn--ghost" data-guide-back>&larr; Back to {{ spec.page_name }}</a></p>
 {% include "components/page_header.html" with title=spec.badge_name|add:" Guide" description="How this permission works, kept up to date by admins on the wiki." %}
 
 {% include "hub/partials/_permission_guide_body.html" with empty_line="There is no guide for this permission yet." guide_label=spec.label %}

@@ -248,6 +248,9 @@ def _drag(page, locator, dx: float, dy: float) -> None:
     marker is not a booted editor, and once pages got lighter (#1436) a drag could land before the script ran.
     """
     page.wait_for_function("() => !!(document.querySelector('[data-editor-stage]') || {}).plStageReady")
+    # A mouse press off the viewport never lands, and the layout's Back row (#1762) put the marker
+    # just under the fold of a 720px window.
+    locator.scroll_into_view_if_needed()
     box = locator.bounding_box()
     assert box, "the marker is not laid out, so there is nothing to drag"
     start_x = box["x"] + box["width"] / 2

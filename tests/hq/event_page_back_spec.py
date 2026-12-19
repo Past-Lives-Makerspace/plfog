@@ -63,6 +63,15 @@ def describe_the_event_page():
         assert "&larr; Holiday Bizarre HQ</a>" in body
         assert body.index(BACK) < body.index("data-event-hero")
 
+    def it_stands_in_for_the_layouts_back_so_a_member_sees_one(hub, event, member_client):
+        """#1762: the layout draws one Back on every hub page; here the HQ's link is that Back."""
+        marked = member_client.get(_page(event, "?from=hq")).content.decode()
+        plain = member_client.get(_page(event)).content.decode()
+
+        assert _back_link(hub) in marked
+        assert "data-pl-back" not in marked
+        assert "data-pl-back" in plain
+
     def it_is_unchanged_without_the_marker(hub, event):
         plain = Client().get(_page(event)).content.decode()
         other = Client().get(_page(event, "?from=elsewhere")).content.decode()

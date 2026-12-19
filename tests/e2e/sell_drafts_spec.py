@@ -18,7 +18,7 @@ from django.utils import timezone
 from PIL import Image
 
 from billing.models import BillingSettings
-from membership.models import AdminCapability, Member
+from membership.models import Member
 from sell.models import Piece
 from tests.membership.factories import MembershipPlanFactory
 
@@ -39,7 +39,6 @@ def _sign_in(login_via_code) -> Member:
     member.guided_tours_enabled = False
     member.save()
     member.sync_user_permissions()
-    member.admin_capabilities.create(capability=AdminCapability.Capability.SELL_YOUR_WORK)
     return member
 
 

@@ -6,19 +6,12 @@ from decimal import Decimal
 
 import factory
 
-from membership.models import AdminCapability
 from sell.models import Piece, PieceArtist, PiecePhoto, Sale
 from tests.membership.factories import MemberFactory
 
 
 class SellerFactory(MemberFactory):
-    """An active member holding Sell Your Work (#1557), as an admin grants it on the Permissions tab."""
-
-    @factory.post_generation
-    def sell_your_work(self, create: bool, extracted: object, **kwargs: object) -> None:
-        """Grant the permission, so the member gets into Sell Your Work and is offered as a co-artist."""
-        if create:
-            AdminCapability.objects.get_or_create(member=self, capability=AdminCapability.Capability.SELL_YOUR_WORK)
+    """An active member: every one of them may sell their work while Piece sales is on (#1752)."""
 
 
 class PieceFactory(factory.django.DjangoModelFactory):

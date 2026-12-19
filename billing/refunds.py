@@ -6,7 +6,8 @@ emission, failure alerts, and retry — for class registrations now and
 orientation bookings when the paid-orientations spec lands. Source models stay
 thin: each implements the small :class:`RefundableSource` protocol and a
 one-line ``issue_refund`` delegate. Late cancellation fees (#456) are the
-third source and equipment reservations (#749) the fourth.
+third source, equipment reservations (#749) the fourth and piece sales (#1744), refunded only in
+the Stripe dashboard, the fifth.
 
 Race guard (deliberate, documented tradeoff): ``issue_refund`` holds a
 ``select_for_update`` lock on the SOURCE row across one short Stripe call, and
@@ -71,9 +72,12 @@ def source_field_name(source: Any) -> str:
     """
     from classes.models import Registration
     from membership.models import EquipmentReservation, OrientationBooking
+    from sell.models import Sale
 
     if isinstance(source, Registration):
         return "registration"
+    if isinstance(source, Sale):
+        return "sale"
     if isinstance(source, OrientationBooking):
         return "orientation_booking"
     if isinstance(source, LateCancellationFee):
@@ -388,7 +392,8 @@ def _mark_succeeded(refund: PaymentRefund) -> None:
     from billing.payouts import settle_refund_share
 
     settle_refund_share(refund)  # #662: take a sent share back, or record Past Lives covering it
-    transaction.on_commit(lambda: _emit_refund_receipt(refund, source))
+    if refund.sale_id is None:  # a piece sale's Shopper gets no refund email (#1744)
+        transaction.on_commit(lambda: _emit_refund_receipt(refund, source))
     if source.refundable_cents <= 0:
         # For a Retry that re-succeeds on an already-REFUNDED registration this
         # runs again but is harmless: no status transition, and waitlist
@@ -477,6 +482,9 @@ def _refund_admin_url(refund: PaymentRefund) -> str:
     if refund.reservation_id is not None:
         # A reservation (#749) has no admin page of its own; its Retry lives on the Payments ledger.
         return _absolute_url(f"{reverse('billing_admin_dashboard')}?tab=payments&source=reservation&status=failed")
+    if refund.sale_id is not None:
+        # A piece sale (#1744) is refunded in the Stripe dashboard; its row is on the Payments tab.
+        return _absolute_url(cast("Any", refund.sale).activity_url)
     return _absolute_url(f"{reverse('billing_admin_dashboard')}?tab=payments&source=late_fee&status=failed")
 
 

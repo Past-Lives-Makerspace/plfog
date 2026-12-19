@@ -12,7 +12,7 @@ from django.urls import reverse
 from core.guidance import GUIDANCE
 from core.tours import TOURS, _piece_seller, _tour_payload, entry_url_for, tour_offer_context
 from core.whats_new import Entry, tour_url
-from membership.models import AdminCapability, Member
+from membership.models import Member
 from plfog.version import CHANGELOG
 from tests.membership.factories import MemberFactory
 from tests.sell.conftest import signed_in, user_of
@@ -83,8 +83,8 @@ def describe_the_sell_your_work_tour():
 
 
 def describe_who_gets_it():
-    def it_admits_an_active_holder_while_piece_sales_is_on(piece_sales_on):
-        assert _piece_seller(SellerFactory()) is True
+    def it_admits_any_active_member_while_piece_sales_is_on(piece_sales_on):
+        assert _piece_seller(MemberFactory()) is True
 
     def it_admits_an_admin_while_piece_sales_is_on(piece_sales_on):
         assert _piece_seller(MemberFactory(fog_role=Member.FogRole.ADMIN)) is True
@@ -95,48 +95,41 @@ def describe_who_gets_it():
         member.refresh_from_db()
         assert _piece_seller(member) is True
 
-    def it_refuses_a_holder_and_an_admin_while_piece_sales_is_off():
+    def it_refuses_a_member_and_an_admin_while_piece_sales_is_off():
         assert _piece_seller(SellerFactory()) is False
         assert _piece_seller(MemberFactory(fog_role=Member.FogRole.ADMIN)) is False
 
-    def it_refuses_a_member_without_the_permission(piece_sales_on):
-        assert _piece_seller(MemberFactory()) is False
-
-    def it_refuses_a_holder_who_is_not_active(piece_sales_on):
+    def it_refuses_a_member_who_is_not_active(piece_sales_on):
         assert _piece_seller(SellerFactory(status=Member.Status.INVITED)) is False
         assert _piece_seller(MemberFactory(fog_role=Member.FogRole.ADMIN, status=Member.Status.INVITED)) is False
 
-    def it_starts_for_a_holder_on_the_tour_link(piece_sales_on):
+    def it_starts_for_a_member_on_the_tour_link(piece_sales_on):
         response = signed_in(SellerFactory()).get(TOUR_URL)
         assert response.status_code == 200
         assert response.context["tour_autostart"] is True
         assert response.context["tour_json"]["key"] == "sell-your-work"
 
-    def it_shows_a_holder_the_page_without_a_tour_when_there_is_no_link(piece_sales_on):
+    def it_shows_a_member_the_page_without_a_tour_when_there_is_no_link(piece_sales_on):
         response = signed_in(SellerFactory()).get(reverse("sell:pieces"))
         assert response.status_code == 200
         assert response.context["tour_json"] is None
 
-    def it_ignores_the_tour_link_for_anyone_else(piece_sales_on):
-        member = MemberFactory()
+    def it_ignores_the_tour_link_for_a_member_who_is_not_active(piece_sales_on):
+        member = MemberFactory(status=Member.Status.FORMER)
         assert tour_offer_context(_request(member), "sell-your-work")["tour"] is None
-        assert signed_in(member).get(TOUR_URL).status_code == 403
+        response = signed_in(member).get(TOUR_URL)
+        assert response.status_code == 302
+        assert response.url.startswith("/accounts/locked/")
 
 
 def describe_where_it_starts():
     def it_is_named_by_the_sell_your_work_guidance():
         assert GUIDANCE["sell.your-work"].tour == "sell-your-work"
 
-    def it_is_offered_on_whats_new_to_a_seller_only(piece_sales_on):
-        [raw] = [entry for entry in CHANGELOG if entry.get("feature") == "sell.your-work"]
-        entry = Entry.from_changelog(raw)
-        assert entry.guidance == "tour"
-        assert tour_url(entry, SellerFactory()) == TOUR_URL
-        assert tour_url(entry, MemberFactory()) == ""
-
-    def it_is_on_the_grant_emails_take_the_walkthrough_button():
-        pages = AdminCapability.GUIDES[AdminCapability.Capability.SELL_YOUR_WORK].pages
-        assert [(page.label, f"{reverse(page.url_name)}{page.query}") for page in pages] == [
-            ("Sell Your Work", reverse("sell:pieces")),
-            ("Take the Walkthrough", TOUR_URL),
-        ]
+    def it_is_offered_on_whats_new_to_an_active_member_only(piece_sales_on):
+        entries = [Entry.from_changelog(raw) for raw in CHANGELOG if raw.get("feature") == "sell.your-work"]
+        assert entries
+        for entry in entries:
+            assert entry.guidance == "tour"
+            assert tour_url(entry, MemberFactory()) == TOUR_URL
+            assert tour_url(entry, MemberFactory(status=Member.Status.FORMER)) == ""

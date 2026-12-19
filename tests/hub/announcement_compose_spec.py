@@ -1,6 +1,6 @@
 """The announcement compose wizard views (/announcements/compose/) — page, drafts, send, mention.
 
-Covers: GET renders both phases, the Back to Email Members link and both Save draft buttons;
+Covers: GET renders both phases, the layout's Back (to Email Members) and both Save draft buttons;
 audience gating (admins see site-wide, leads see their guilds, plain members get bounced
 Home); shared drafts (anyone who may address a draft's stored audience may resume, save over,
 send or delete it; anyone else gets a 404 or a refusal, never the row); Save draft's upsert, its
@@ -149,7 +149,7 @@ def describe_hub_compose_page():
         # both phases' action rows, and the dead drafts panel stays gone.
         _login_admin(client)
         content = client.get(reverse("hub_compose")).content.decode()
-        back = f'<a href="{reverse("hub_announcements")}" class="hub-btn hub-btn--sm hub-btn--ghost" data-compose-back>'
+        back = f'<a href="{reverse("hub_announcements")}" class="pl-back" data-pl-back>'
         assert content.count(back) == 1
         assert content.count("data-compose-save-draft") == 2
         # Two on the Email side, one on the Poll side (#1142, data-compose-poll-save).
@@ -187,7 +187,8 @@ def describe_hub_compose_page():
             client, username="lockonly", slug=False, status=ClassOffering.Status.DRAFT
         )
         content = client.get(f"{reverse('hub_compose')}?audience=class:{offering.pk}&lock=1").content.decode()
-        assert "data-compose-back" not in content
+        assert f'<a href="{reverse("hub_home")}" class="pl-back" data-pl-back>' in content
+        assert f'<a href="{reverse("hub_announcements")}" class="pl-back"' not in content
 
     def it_offers_the_site_option_to_an_admin(client: Client):
         _login_admin(client)

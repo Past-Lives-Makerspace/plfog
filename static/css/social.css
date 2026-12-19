@@ -556,10 +556,6 @@
 }
 
 /* A post: the card beside what the person posting it needs. */
-.pl-social-back {
-    margin: 1rem 0;
-    font-size: 0.875rem;
-}
 
 .pl-social-post {
     display: grid;
