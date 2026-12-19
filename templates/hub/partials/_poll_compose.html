@@ -50,7 +50,7 @@ drops the row (a gap in the indexes is an empty row the server skips) and + Add 
     <span class="htmx-indicator pl-spin" aria-hidden="true"></span> Save draft
   </button>
   {# Send a test to me (#1764 AC7): the live poll email to the sender, built from the form unsaved; its link answers nothing. #}
-  <button type="button" class="hub-btn hub-btn--ghost" data-compose-poll-test
+  <button type="button" class="hub-btn hub-btn--ghost" data-compose-poll-test data-guidance-target="announcements.poll-test"
           hx-post="{% url 'hub_compose_poll_test' %}" hx-include="closest form" hx-params="not image" hx-swap="none">
     <span class="htmx-indicator pl-spin" aria-hidden="true"></span> Send a test to me
   </button>

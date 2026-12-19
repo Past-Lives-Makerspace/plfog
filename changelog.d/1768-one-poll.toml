@@ -2,7 +2,7 @@ bump = "minor"
 date = "2026-12-19"
 audience = ["members", "guild-staff", "admins"]
 feature = "guild.polls"
-guidance = "link"
+guidance = "shots"
 target = "guild.polls-new"
 title = "One New Poll for every guild"
 changes = [
@@ -12,3 +12,12 @@ changes = [
   "After you send a poll you land on its page and see its results. Send a test to me emails you the poll first, and its link answers nothing.",
   "The poll's switches read in plain words, and Email Your Members comes first on a guild's Email Members settings.",
 ]
+
+[[shots]]
+caption = "On your guild's Polls tab, press New Poll. Your polls list under it, with how many have answered."
+
+[[shots]]
+caption = "New Poll also sits beside Email Members on the guild page."
+
+[[shots]]
+caption = "Before you send, press Send a test to me to see the email your members get."
