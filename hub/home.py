@@ -309,7 +309,9 @@ def _upcoming_items(member: Member) -> list[UpcomingItem]:
     # 2. Published community/guild events visible to the member — the next in-window occurrence
     # each. Published only, like the Calendar: a proposal, a parked event or a draft (#831) is
     # not on the Calendar yet, so Home never shows it either.
-    events = CommunityEvent.objects.published().upcoming().for_member(member).select_related("guild", "area")
+    events = (
+        CommunityEvent.objects.published().upcoming().for_member(member).with_skips().select_related("guild", "area")
+    )
     for event in events:
         occurrence = _next_occurrence(event, today, horizon, now)
         if occurrence is None:

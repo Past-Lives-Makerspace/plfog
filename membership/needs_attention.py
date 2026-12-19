@@ -106,7 +106,7 @@ def check_all() -> CheckResult:
         NeedsAttentionCheckError: When any guild could not be checked.
     """
     result = CheckResult()
-    guilds = list(Guild.objects.filter(is_active=True).prefetch_related("events").order_by("name"))
+    guilds = list(Guild.objects.filter(is_active=True).prefetch_related("events__skips").order_by("name"))
     result.guilds = len(guilds)
     sources = NextMeetingSources.load(guilds)
     open_rows = {(row.guild_id, row.rule): row for row in GuildNeedsAttention.objects.open()}
@@ -160,7 +160,7 @@ def clear_fixed(guild: Guild) -> int:
     rows = list(GuildNeedsAttention.objects.open().filter(guild=guild))
     if not rows:
         return 0
-    guild = Guild.objects.prefetch_related("events").get(pk=guild.pk)
+    guild = Guild.objects.prefetch_related("events__skips").get(pk=guild.pk)
     sources = NextMeetingSources.load([guild])
     cleared = 0
     for row in rows:

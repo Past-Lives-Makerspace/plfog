@@ -145,7 +145,7 @@ def _portal_council_meetings(now: datetime) -> Iterator[NextCouncilMeeting]:
     """Each published Guild Lead Meeting event at its next date still to come; one that has ended yields nothing."""
     # From yesterday, so a meeting running past midnight is still on until its end passes.
     frm = timezone.localdate(now) - timedelta(days=1)
-    for event in _lead_meetings().upcoming().select_related("area"):
+    for event in _lead_meetings().upcoming().with_skips().select_related("area"):
         duration = event.ends_at - event.starts_at
         for start in event.occurrences_in(frm, frm + _SERIES_HORIZON):
             if start + duration >= now:
@@ -169,7 +169,7 @@ def council_meetings_on(frm: date, to: date) -> list[NextCouncilMeeting]:
 
     meetings = [
         _portal_meeting(event, start)
-        for event in _lead_meetings().candidates_for_window(frm, to).select_related("area")
+        for event in _lead_meetings().candidates_for_window(frm, to).with_skips().select_related("area")
         for start in event.occurrences_in(frm, to)
     ]
     # The date lookup reads local time, and an all day entry stored at UTC midnight draws on the day it names, so

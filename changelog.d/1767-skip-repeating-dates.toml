@@ -1,0 +1,16 @@
+bump = "minor"
+audience = ["guild-staff", "admins"]
+date = "2026-12-18"
+title = "Skip a date of a repeating event without ending it"
+feature = "guild.events"
+guidance = "shots"
+requests = [80]
+changes = [
+  "Editing a repeating event shows a Skipped Dates card with its next dates. Press Skip on a date that can't happen, such as a holiday.",
+  "Skip a Stretch skips every date from a first date to a last one, so a closed month is one step.",
+  "A skipped date comes off the Calendar, the event page, Google Calendar and Discord, and no reminder goes out for it. Restore brings it back.",
+  "Nobody is told when you skip or restore a date.",
+]
+
+[[shots]]
+caption = "On a repeating event, press Skip beside a date that can't happen, or Restore to bring a skipped one back."
