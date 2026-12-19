@@ -1379,25 +1379,31 @@ class PastPoll:
 
 
 def past_polls_page(
-    member: Member, now: datetime, number: str | None, per_page: int
+    member: Member, now: datetime, number: str | None, per_page: int, *, guilds: models.QuerySet[Guild]
 ) -> tuple[Page[Any], list[PastPoll]]:
     """Page ``number`` of Past Polls: closed old polls and closed polls to Everyone or a guild, latest close first.
 
-    One union query orders and counts both kinds by ``closes_at``; then the page's own rows load,
-    so a page costs the same however many polls there are.
+    A guild's poll of either kind shows only when its guild is in ``guilds``, the guilds the viewer
+    may see (``membership.permissions.sidebar_guilds``: active ones, plus a hidden one for its lead,
+    staff and admins), read as a subquery; site wide polls always show. One union query orders and
+    counts both kinds by ``closes_at``; then the page's own rows load, so a page costs the same
+    however many polls there are.
 
     Returns:
         The page (for the pager) and its entries in order.
     """
     from django.core.paginator import Paginator
 
+    seen = guilds.order_by().values("pk")
     kinds = (
         Poll.objects.closed_at(now)
+        .filter(Q(guild__isnull=True) | Q(guild__in=seen))
         .order_by()
         .annotate(kind=Value("poll"))
         .values_list("kind", "pk", "closes_at")
         .union(
             EmailPoll.objects.on_past_polls(now)
+            .filter(Q(draft__guild__isnull=True) | Q(draft__guild__in=seen))
             .order_by()
             .annotate(kind=Value("email"))
             .values_list("kind", "pk", "closes_at")

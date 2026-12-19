@@ -27,7 +27,12 @@ from polls.models import (
     RunLength,
     past_polls_page,
 )
-from tests.membership.factories import GuildFactory, GuildMembershipFactory, MembershipPlanFactory
+from tests.membership.factories import (
+    GuildFactory,
+    GuildMembershipFactory,
+    GuildStaffMembershipFactory,
+    MembershipPlanFactory,
+)
 from tests.polls.factories import poll_with, sent_email_poll
 
 pytestmark = pytest.mark.django_db
@@ -331,7 +336,7 @@ def describe_past_polls():
         )
         oldest = _site_poll("Zorblax oldest", days_ago=30)
 
-        page, entries = past_polls_page(member, timezone.now(), None, 10)
+        page, entries = past_polls_page(member, timezone.now(), None, 10, guilds=Guild.objects.all())
 
         assert [entry.row.poll if entry.row else entry.card.poll for entry in entries] == [newest, old, oldest]
         assert page.paginator.count == 3
@@ -345,10 +350,92 @@ def describe_past_polls():
         for days in range(8, 20):
             _site_poll(f"Zorblax page {days}", days_ago=days)
 
-        page, entries = past_polls_page(member, timezone.now(), "2", 10)
+        page, entries = past_polls_page(member, timezone.now(), "2", 10, guilds=Guild.objects.all())
 
         assert page.number == 2
         assert len(entries) == 2
+
+
+def describe_a_hidden_guilds_polls():
+    """A hidden guild (is_active off) is private to admins and its lead and staff (can_view_guild), so are its polls."""
+
+    def _hidden_guild_with_closed_polls() -> Guild:
+        guild = GuildFactory(name="Zorblax Hidden Guild", is_active=False)
+        _guild_poll(guild, "Zorblax hidden email poll", days_ago=10)
+        poll_with(
+            "A",
+            "B",
+            question="Zorblax hidden old poll?",
+            guild=guild,
+            opens_at=timezone.now() - timedelta(days=20),
+            closes_at=timezone.now() - timedelta(days=13),
+        )
+        _site_poll("Zorblax everyone past", days_ago=10)
+        return guild
+
+    def it_keeps_them_off_past_polls_for_a_member(client: Client):
+        _hidden_guild_with_closed_polls()
+        _login(client, "zorblaxhiddenmember")
+
+        html = client.get(reverse("polls:index")).content.decode()
+
+        assert "Zorblax everyone past" in html
+        assert "Zorblax hidden email poll" not in html
+        assert "Zorblax hidden old poll?" not in html
+        assert "Zorblax Hidden Guild" not in html
+
+    def it_shows_them_on_past_polls_to_the_guilds_staff(client: Client):
+        guild = _hidden_guild_with_closed_polls()
+        staff = _login(client, "zorblaxhiddenstaff")
+        GuildStaffMembershipFactory(guild=guild, member=staff)
+
+        html = client.get(reverse("polls:index")).content.decode()
+
+        assert "Zorblax hidden email poll" in html
+        assert "Zorblax hidden old poll?" in html
+
+    def it_shows_them_on_past_polls_to_an_admin(client: Client):
+        _hidden_guild_with_closed_polls()
+        _login(client, "zorblaxhiddenadmin", role=Member.FogRole.ADMIN)
+
+        html = client.get(reverse("polls:index")).content.decode()
+
+        assert "Zorblax hidden email poll" in html
+        assert "Zorblax hidden old poll?" in html
+
+    def it_keeps_the_page_to_a_fixed_number_of_queries(client: Client):
+        _hidden_guild_with_closed_polls()
+        member = _login(client, "zorblaxhiddencount")
+        request = type("Request", (), {"user": member.user, "view_as": None})()
+        from membership.permissions import sidebar_guilds
+
+        with CaptureQueriesContext(connection) as few:
+            past_polls_page(member, timezone.now(), None, 10, guilds=sidebar_guilds(request))
+        for days in range(30, 36):
+            _site_poll(f"Zorblax more {days}", days_ago=days)
+        with CaptureQueriesContext(connection) as more:
+            past_polls_page(member, timezone.now(), None, 10, guilds=sidebar_guilds(request))
+
+        assert len(more) == len(few)
+
+    def it_keeps_them_off_the_guild_page_for_a_member(client: Client):
+        guild = GuildFactory(name="Zorblax Hidden Open", is_active=False)
+        _guild_poll(guild, "Zorblax hidden open poll")
+        _login(client, "zorblaxhiddenvisitor")
+
+        response = client.get(reverse("hub_guild_detail", args=[guild.slug]))
+
+        assert response.status_code == 404
+        assert "Zorblax hidden open poll" not in response.content.decode()
+
+    def it_never_puts_a_guild_poll_on_home(client: Client):
+        guild = GuildFactory(name="Zorblax Hidden Home", is_active=False)
+        _guild_poll(guild, "Zorblax hidden home poll")
+        _login(client, "zorblaxhiddenhome")
+
+        html = client.get(f"{reverse('hub_home')}?tab=mine").content.decode()
+
+        assert "Zorblax hidden home poll" not in html
 
 
 def describe_sending_lands_on_the_poll():

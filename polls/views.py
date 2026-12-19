@@ -33,7 +33,7 @@ from hub.toast import trigger_toast
 from hub.view_as import fog_admin_required
 from hub.views import _get_hub_context, _get_member
 from membership.models import Guild
-from membership.permissions import can_edit_guild
+from membership.permissions import can_edit_guild, sidebar_guilds
 from polls.forms import EmailPollAnswerForm, WriteInForm
 from polls.models import (
     BAD_LINK,
@@ -71,11 +71,16 @@ def _back(request: HttpRequest) -> str:
 
 @login_required
 def polls_index(request: HttpRequest) -> HttpResponse:
-    """Past Polls: every closed poll, old and emailed (to Everyone or a guild), latest close first (#1764 AC4)."""
+    """Past Polls: every closed poll, old and emailed (to Everyone or a guild), latest close first (#1764 AC4).
+
+    A hidden guild's polls show only to those who may open that guild (``sidebar_guilds``).
+    """
     member = _get_member(request)
     if not can_vote(member):
         raise PermissionDenied("Polls are for members.")
-    page, entries = past_polls_page(cast("Member", member), timezone.now(), request.GET.get("page"), PER_PAGE)
+    page, entries = past_polls_page(
+        cast("Member", member), timezone.now(), request.GET.get("page"), PER_PAGE, guilds=sidebar_guilds(request)
+    )
     return render(request, "polls/index.html", {**_get_hub_context(request), "page": page, "entries": entries})
 
 
