@@ -316,9 +316,9 @@ def gallery_mat(field: object) -> str:
         return found
     try:
         with field.open("rb") as handle:  # type: ignore[attr-defined]
-            photo = Image.open(io.BytesIO(handle.read()))
-            photo.draft("RGB", (400, 400))
-            photo = ImageOps.exif_transpose(photo).convert("RGB")
+            opened = Image.open(io.BytesIO(handle.read()))
+            opened.draft("RGB", (400, 400))
+            photo: Image.Image = ImageOps.exif_transpose(opened).convert("RGB")
     except (OSError, ValueError, UnidentifiedImageError):
         return ""
     width, height = photo.size
