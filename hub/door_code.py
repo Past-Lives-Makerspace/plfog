@@ -1,8 +1,9 @@
 """The Door Code on the member portal home page (#813): a box in the header on wide screens, a card under the quick links on narrower ones.
 
-``DoorCodeView.for_request`` decides what one viewer gets: the code for an active member, the
-code plus the Change control and the changer's name for an admin, and nothing for anyone else.
-Both gates read ``request.view_as``, so an admin previewing as Guest sees what a guest sees.
+``DoorCodeView.for_request`` decides what one viewer gets: the code for an active member or a
+signed in INVITED member (#1776), the code plus the Change control and the changer's name for an
+admin, and nothing for anyone else. Both gates read ``request.view_as``, so an admin previewing as
+Guest sees what a guest sees.
 ``DoorCodeForm`` is the admin's one field; ``hub.door_code_views`` saves it.
 """
 
@@ -16,7 +17,7 @@ from django import forms
 from django.db import transaction
 
 from core.models import SiteConfiguration
-from membership.models import AnnouncementDraft
+from membership.models import AnnouncementDraft, Member
 from membership.names import user_name_or_email
 
 if TYPE_CHECKING:
@@ -45,16 +46,22 @@ class DoorCodeView:
     def for_request(cls, request: HttpRequest) -> DoorCodeView | None:
         """The door code for this viewer, or None when they may not see the code.
 
-        Only a viewer holding the member role sees it, and ``compute_actual_roles`` gives
-        that role to an ACTIVE member (or a superuser) alone: an unlinked account, a guest,
-        an invited, former or suspended member never does. An admin previewing a role below
-        admin loses the Change control; previewing Guest loses the door code.
+        A viewer holding the member role sees it, and ``compute_actual_roles`` gives that role
+        to an ACTIVE member (or a superuser) alone. A signed in INVITED member sees it too
+        (#1776), without Change, though they hold no member role: their Pending paperwork
+        should not keep them at the door. An unlinked account, a guest, a former or suspended
+        member never sees it. An admin previewing a role below admin loses the Change control;
+        previewing Guest loses the door code, since an admin's actual roles hold admin and so
+        never pass the invited check.
         """
         view_as = request.view_as  # type: ignore[attr-defined]  # ViewAsMiddleware sets it
-        if not view_as.is_member:
+        if view_as.is_member:
+            can_change = bool(view_as.is_admin)
+        elif not view_as.actual_is_admin and _is_invited(request):
+            can_change = False
+        else:
             return None
         config = SiteConfiguration.load()
-        can_change = bool(view_as.is_admin)
         changed_by = ""
         if can_change and config.door_code_changed_by_id is not None:
             changed_by = user_name_or_email(config.door_code_changed_by)  # type: ignore[arg-type]  # id checked
@@ -69,6 +76,12 @@ class DoorCodeView:
     def is_shown(self) -> bool:
         """Members see the door code only once a code is set; admins always, to set one."""
         return bool(self.code) or self.can_change
+
+
+def _is_invited(request: HttpRequest) -> bool:
+    """True when the signed in viewer's own linked Member is INVITED (a missing Member reads as False)."""
+    member: Member | None = getattr(request.user, "member", None)
+    return member is not None and member.status == Member.Status.INVITED
 
 
 class DoorCodeForm(forms.Form):
