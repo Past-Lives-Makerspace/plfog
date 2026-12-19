@@ -847,6 +847,23 @@ STRUCTURAL_EMAILS: list[GalleryEmail] = [
         context_builder="council_notes_posted_context",
     ),
     GalleryEmail(
+        key="guild_mailing_list_unsubscribed",
+        name="Someone unsubscribed from a guild's mailing list",
+        section="Guilds & Orientations",
+        renderer=Renderer.SHELL_TEMPLATE,
+        trigger_note=(
+            "Sent once per opt out to the guild's lead and staff when someone on the guild's mailing list with "
+            "no account presses Unsubscribe on a guild email (#1763). See Your Mailing List opens the list in "
+            "Guild Settings, where the address is tagged Unsubscribed."
+        ),
+        edit_pointer=_tpl("membership/emails", "guild_mailing_list_unsubscribed"),
+        audience="The guild's lead and staff.",
+        event_keys=frozenset({"guild.mailing_list_unsubscribed"}),
+        text_template="membership/emails/guild_mailing_list_unsubscribed.txt",
+        html_template="membership/emails/guild_mailing_list_unsubscribed.html",
+        context_builder="guild_mailing_list_unsubscribed_context",
+    ),
+    GalleryEmail(
         key="council_meeting_reminder",
         name="Council Meeting reminder",
         section="Guilds & Orientations",

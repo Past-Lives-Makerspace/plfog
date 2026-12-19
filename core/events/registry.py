@@ -605,6 +605,7 @@ PERMISSION_GRANTED = "permission.granted"  # an admin turned on a permission for
 POLLS_EMAIL_POLL_LIVE = "polls.email_poll_live"  # a poll from Email Members went live, with your link (#1142)
 POLLS_EMAIL_POLL_REMINDER = "polls.email_poll_reminder"  # a poll you have not answered closes soon (#1142)
 COUNCIL_NOTES_POSTED = "council.notes_posted"  # an officer posted Council Meeting notes on Home (#1359)
+GUILD_MAILING_LIST_UNSUBSCRIBED = "guild.mailing_list_unsubscribed"  # a guest left a guild mailing list (#1763)
 COUNCIL_MEETING_REMINDER = "council.meeting_reminder"  # a Council Reminders email before a meeting (#1737)
 SELL_PIECE_SOLD = "sell.piece_sold"  # a Shopper bought a piece you sell: the price and your estimated share (#1484)
 SELL_PIECE_SOLD_ADMIN = "sell.piece_sold_admin"  # Billing Administrators: a piece sold (#1484)
@@ -2106,6 +2107,19 @@ _NEW_EVENTS: list[EventType] = [
         category="Announcements",
         recipient=Recipients.SINGLE_USER,
         channels=(_EMAIL_ON,),
+        activity_kind=None,
+    ),
+    # guild.mailing_list_unsubscribed (#1763): a guest pressed Unsubscribe on a guild email's footer line. The
+    # guild's lead and staff get a bell notice and an email, each switchable, once per opt out from
+    # membership.guild_mailing_list with the membership/emails/guild_mailing_list_unsubscribed.{txt,html} body, so
+    # nobody adds the address back by accident (the list refuses it anyway). No Discord.
+    EventType(
+        key=GUILD_MAILING_LIST_UNSUBSCRIBED,
+        label="Someone unsubscribed from your guild's mailing list",
+        description="A person outside the guild left your guild's mailing list from the link in its emails.",
+        category="Guilds",
+        recipient=Recipients.GUILD_LEADERSHIP,
+        channels=(_IN_APP_ON, _EMAIL_ON),
         activity_kind=None,
     ),
     # council.notes_posted (#1359): a guild officer or an admin posted the Council Meeting's notes on Home's Guild

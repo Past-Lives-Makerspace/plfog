@@ -1630,6 +1630,18 @@ def council_notes_posted_context(data: SampleData) -> dict[str, Any]:
     return {"subject": council_notes.subject(note), "template_context": council_notes.email_context(note)}
 
 
+def guild_mailing_list_unsubscribed_context(data: SampleData) -> dict[str, Any]:
+    """Mirrors ``membership.guild_mailing_list.notify_unsubscribed``: a booster left the guild's mailing list."""
+    from membership import guild_mailing_list
+    from membership.models import GuildMailingListOptOut
+
+    opt_out = GuildMailingListOptOut(guild=data.guild, email="booster@example.com")
+    return {
+        "subject": guild_mailing_list.subject(opt_out),
+        "template_context": guild_mailing_list.email_context(opt_out),
+    }
+
+
 def council_meeting_reminder_context(data: SampleData) -> dict[str, Any]:
     """Mirrors ``membership.council_reminders._send_email``: the Monday email before a Thursday Council Meeting."""
     from datetime import datetime, time

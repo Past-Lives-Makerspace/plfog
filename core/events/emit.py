@@ -39,6 +39,7 @@ if TYPE_CHECKING:
     from django.db.models import Model
 
     from core.email import Attachment
+    from core.email_prefs import GuildListLink
 
 
 def emit(
@@ -56,6 +57,7 @@ def emit(
     attachments: dict[Channel, list[Attachment]] | None = None,
     email_to: str | list[str] | None = None,
     extra_emails: list[str] | None = None,
+    extra_emails_guild_list: GuildListLink | None = None,
     email_only_user_ids: set[int] | None = None,
     recipient_user_ids: set[int] | None = None,
     suppress_broadcast: bool = False,
@@ -110,6 +112,9 @@ def emit(
             the lower-cased ``user.email`` key inside emit (the ledger can't catch it — the
             member loop claims ``user:{pk}`` while the explicit loop claims ``email:{addr}``).
             Default ``None`` → no behavior change for any existing caller.
+        extra_emails_guild_list: The guild whose mailing list the ``extra_emails`` are on (#1763).
+            Each of those addresses (never an ``email_to`` one, never a member) gets its own
+            unsubscribe line and ``List-Unsubscribe`` headers (:func:`core.email_prefs.finalize_guild_list_link`).
         email_only_user_ids: A per-announcement EMAIL **subset** — the resolved-member ``pk``
             values allowed to receive the email this time. When ``None`` (every existing caller) the
             EMAIL channel fans out to every resolved user as before. When a set, the EMAIL
@@ -260,6 +265,8 @@ def emit(
         delivered,
         skipped_duplicates,
         released,
+        guild_list=extra_emails_guild_list,
+        guild_list_addresses={(addr or "").strip().lower() for addr in additive_emails},
     )
 
     broadcast_channels = _broadcast_fan_out(
@@ -493,6 +500,9 @@ def _explicit_email_fan_out(
     delivered: list[tuple[int, Channel]],
     skipped_duplicates: list[tuple[int, Channel]],
     released: list[tuple[int, Channel]],
+    *,
+    guild_list: GuildListLink | None = None,
+    guild_list_addresses: set[str] | None = None,
 ) -> None:
     """Send the EMAIL channel to explicit ``email_to`` addresses (Phase 4).
 
@@ -500,7 +510,8 @@ def _explicit_email_fan_out(
     the choke-point, deduped on the :class:`core.models.EventDelivery` ledger using an
     ``email:<addr>`` target ref so re-runs don't double-send. Preferences are not
     consulted (a dedicated email never did). Best-effort: the choke-point swallows the
-    SMTP failure (``best_effort=True`` inside the adapter call below).
+    SMTP failure (``best_effort=True`` inside the adapter call below). An address in
+    ``guild_list_addresses`` is a guild mailing list guest: its send carries ``guild_list`` (#1763).
     """
     if not explicit_emails:
         return
@@ -530,6 +541,7 @@ def _explicit_email_fan_out(
                     attachments=attachments,
                     category=category,
                     stop_link=message.stop_link,
+                    guild_list=guild_list if address.lower() in (guild_list_addresses or set()) else None,
                 )
             except BaseException:  # see _per_recipient_fan_out — shutdown must not strand a slot
                 _release_explicit_email(event_key, address, period)
