@@ -11,7 +11,7 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from billing.models import BillingSettings
-from membership.models import AdminCapability, Member
+from membership.models import Member
 from sell.models import Piece, PieceArtist
 from tests.membership.factories import MemberFactory
 from tests.sell.conftest import signed_in
@@ -222,9 +222,34 @@ def describe_the_hosts():
             assert response.status_code == 200
             assert "/shop/" not in response.content.decode()
 
-    def it_puts_no_shop_link_in_the_public_top_menu():
+
+def describe_the_top_menu():
+    # #1752: Sell Your Work is open to every member, so the shop is in the classes site's top menu.
+    def it_links_the_shop_in_the_top_menu_and_the_phone_drawer():
         html = _get("/classes/").content.decode()
-        assert 'href="/shop/' not in html
+        assert '<a href="/shop/" class="cp-topbar__link" data-topbar-shop>Shop</a>' in html
+        assert '<a href="/shop/" class="cp-topbar__drawer-link" data-drawer-shop>Shop</a>' in html
+
+    def it_marks_shop_current_on_both_shop_pages():
+        wren = _artist("Wren Pellam")
+        _piece(wren, "Current Mug")
+        for path in ("/shop/", _shop(wren)):
+            html = _get(path).content.decode()
+            assert 'cp-topbar__link cp-topbar__link--current" aria-current="page" data-topbar-shop>Shop' in html
+            assert 'cp-topbar__drawer-link cp-topbar__drawer-link--current" data-drawer-shop>Shop' in html
+            assert 'aria-current="page">Classes' not in html
+
+    def it_leaves_shop_unmarked_on_a_piece_page():
+        piece = _piece(_artist("Wren Pellam"), "Plain Mug")
+        html = _get(f"/p/{piece.uuid}/").content.decode()
+        assert '<a href="/shop/" class="cp-topbar__link" data-topbar-shop>Shop</a>' in html
+        assert "cp-topbar__link--current" not in html
+
+    def it_hides_the_link_while_piece_sales_is_off():
+        BillingSettings.objects.filter(pk=1).update(piece_sales_enabled=False)
+        html = _get("/classes/").content.decode()
+        assert "data-topbar-shop" not in html
+        assert "data-drawer-shop" not in html
 
 
 def describe_the_artist_address():
@@ -312,10 +337,10 @@ def describe_a_deleted_artist():
         assert "Old Mug" not in _get("/shop/").content.decode()
         assert Member.objects.with_open_shop().get(pk=wren.pk).has_open_shop is False
 
-    def it_leaves_a_shop_alone_when_sell_your_work_is_only_turned_off():
+    def it_leaves_a_shop_alone_when_the_artist_stops_being_active():
         wren = _artist("Wren Pellam")
         _piece(wren, "Still Shelved Mug")
-        wren.admin_capabilities.filter(capability=AdminCapability.Capability.SELL_YOUR_WORK).delete()
+        Member.objects.filter(pk=wren.pk).update(status=Member.Status.FORMER)
         assert _get(_shop(wren)).status_code == 200
         assert "Still Shelved Mug" in _get("/shop/").content.decode()
         assert Member.objects.with_open_shop().get(pk=wren.pk).has_open_shop is True

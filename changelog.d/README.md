@@ -183,7 +183,8 @@ is its own PR: it ships the members fragment and takes the key off this list.
 
 | Feature key | In beta since |
 |---|---|
-| `sell.your-work` | 2026-12-09 (#1557) |
+
+No feature is in a closed beta now; add a row when one starts.
 
 ## Refining a fragment
 

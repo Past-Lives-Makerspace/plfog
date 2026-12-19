@@ -14,7 +14,7 @@ from django.urls import reverse
 from playwright.sync_api import expect
 
 from billing.models import BillingSettings
-from membership.models import AdminCapability, Member
+from membership.models import Member
 from tests.membership.factories import MembershipPlanFactory
 
 STOPS = ("Your Pieces", "Add Photos", "Title and Description", "Set Your Price", "Made It Together", "Post, Then Print")
@@ -27,7 +27,6 @@ def _seller(email: str) -> Member:
     member.status = Member.Status.ACTIVE
     member.full_legal_name = "Juniper Ashgrove"
     member.save()
-    member.admin_capabilities.create(capability=AdminCapability.Capability.SELL_YOUR_WORK)
     return member
 
 

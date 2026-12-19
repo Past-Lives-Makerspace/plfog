@@ -107,18 +107,15 @@ def _admin_audience(member: Member) -> bool:
 
 def _piece_seller(member: Member) -> bool:
     # The member-level twin of hub.view_as.has_piece_sales_access (#1579): while the Piece sales
-    # switch is on, an admin by the actual role (an active fog admin or a superuser), or an
-    # active member holding Sell Your Work. A tour audience has no request, so the role is read
-    # from the member, as hub.view_as.actual_roles reads it.
+    # switch is on, an active member (#1752), or a superuser whatever their status. A tour audience
+    # has no request, so the role is read from the member, as hub.view_as.actual_roles reads it.
     from billing.models import BillingSettings
-    from membership.models import AdminCapability, Member
+    from membership.models import Member
 
-    active = member.status == Member.Status.ACTIVE
-    if (active and member.is_fog_admin) or (member.user is not None and member.user.is_superuser):
-        return BillingSettings.piece_sales_on()
-    if not active or not BillingSettings.piece_sales_on():
+    superuser = member.user is not None and member.user.is_superuser
+    if member.status != Member.Status.ACTIVE and not superuser:
         return False
-    return member.has_admin_capability(AdminCapability.Capability.SELL_YOUR_WORK)
+    return BillingSettings.piece_sales_on()
 
 
 def _first_staffed_guild_pk(member: Member) -> dict[str, Any]:
@@ -667,7 +664,7 @@ TOURS: dict[str, Tour] = {
             ),
         ),
     ),
-    # Sell Your Work (#1579): started from the grant email's Take the Walkthrough button or What's
+    # Sell Your Work (#1579): started from the Take the Walkthrough button on Sell Your Work or What's
     # New, never offered on its own. Every stop is on the list or New Piece, so a seller with no
     # pieces yet sees all of it; Print Label and a sale need a piece, so the last stop names them.
     "sell-your-work": Tour(

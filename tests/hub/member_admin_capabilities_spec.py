@@ -90,7 +90,7 @@ def describe_capabilities_form():
         form = MemberCapabilitiesForm({"cap_webmaster": "on"})
         assert form.is_valid()
         assert form.selected() == ["webmaster"]
-        assert list(form.fields)[-7] == "cap_webmaster"
+        assert list(form.fields)[-6] == "cap_webmaster"
         assert form.fields["cap_webmaster"].label == "Webmaster"
         assert form.fields["cap_webmaster"].help_text == (
             "Gets an alert when an automation fails, such as the reminder emails, saying what broke and when. "
@@ -119,7 +119,7 @@ def describe_capabilities_form():
         form = MemberCapabilitiesForm({"cap_tour_guide": "on", "cap_full_tour_guide": "on"})
         assert form.is_valid()
         assert form.selected() == ["tour_guide", "full_tour_guide"]
-        assert list(form.fields)[-6:-4] == ["cap_tour_guide", "cap_full_tour_guide"]
+        assert list(form.fields)[-5:-3] == ["cap_tour_guide", "cap_full_tour_guide"]
         assert form.fields["cap_tour_guide"].label == "Limited Tour Guide"
         assert form.fields["cap_full_tour_guide"].label == "Full Tour Guide"
         assert (
@@ -127,12 +127,12 @@ def describe_capabilities_form():
             == (AdminCapability.DESCRIPTIONS[AdminCapability.Capability.FULL_TOUR_GUIDE])
         )
 
-    def it_offers_social_media_manager_then_social_archive_viewer_before_sell_your_work():
+    def it_offers_social_media_manager_then_social_archive_viewer_before_council_secretary():
         # #1457: the Social Media tab's two permissions, labelled and explained from AdminCapability.
         form = MemberCapabilitiesForm({"cap_social_media_manager": "on", "cap_social_archive_viewer": "on"})
         assert form.is_valid()
         assert form.selected() == ["social_media_manager", "social_archive_viewer"]
-        assert list(form.fields)[-4:-2] == ["cap_social_media_manager", "cap_social_archive_viewer"]
+        assert list(form.fields)[-3:-1] == ["cap_social_media_manager", "cap_social_archive_viewer"]
         assert form.fields["cap_social_media_manager"].label == "Social Media Manager"
         assert form.fields["cap_social_archive_viewer"].label == "Social Archive Viewer"
         for name, capability in (
@@ -147,18 +147,6 @@ def describe_capabilities_form():
         initial = MemberCapabilitiesForm.initial_for(member)
         assert initial["cap_social_archive_viewer"] is True
         assert initial["cap_social_media_manager"] is False
-
-    def it_offers_sell_your_work_before_council_secretary_explained_from_admin_capability():
-        # #1557: Sell Your Work is turned on one member at a time.
-        form = MemberCapabilitiesForm({"cap_sell_your_work": "on"})
-        assert form.is_valid()
-        assert form.selected() == ["sell_your_work"]
-        assert list(form.fields)[-2] == "cap_sell_your_work"
-        assert form.fields["cap_sell_your_work"].label == "Sell Your Work"
-        assert (
-            form.fields["cap_sell_your_work"].help_text
-            == AdminCapability.DESCRIPTIONS[AdminCapability.Capability.SELL_YOUR_WORK]
-        )
 
     def it_offers_council_secretary_last_explained_from_admin_capability():
         # #1737: the Council Secretary keeps the Council Reminders.
@@ -177,11 +165,6 @@ def describe_capabilities_form():
         member.admin_capabilities.create(capability=AdminCapability.Capability.COUNCIL_SECRETARY)
         assert MemberCapabilitiesForm.initial_for(member)["cap_council_secretary"] is True
 
-    def it_initializes_the_sell_your_work_toggle_from_an_existing_grant():
-        member = _member_user("sellinit").member
-        member.admin_capabilities.create(capability=AdminCapability.Capability.SELL_YOUR_WORK)
-        assert MemberCapabilitiesForm.initial_for(member)["cap_sell_your_work"] is True
-
     def it_initializes_the_tour_guide_toggle_from_an_existing_grant():
         member = _member_user("guideinit").member
         member.admin_capabilities.create(capability=AdminCapability.Capability.TOUR_GUIDE)
@@ -196,24 +179,6 @@ def describe_capabilities_form():
 
 
 def describe_admin_member_edit_permissions():
-    def it_shows_the_sell_your_work_toggle_on_the_permissions_tab(client: Client):
-        _member_user("sellboss", fog_role=Member.FogRole.ADMIN)
-        target = _member_user("selltarget").member
-        client.login(username="sellboss", password="pass")
-        html = client.get(reverse("hub_admin_member_edit", args=[target.pk])).content.decode()
-        assert 'name="cap_sell_your_work"' in html
-        assert AdminCapability.DESCRIPTIONS[AdminCapability.Capability.SELL_YOUR_WORK] in html
-
-    def it_grants_and_revokes_sell_your_work(client: Client):
-        _member_user("sellgranter", fog_role=Member.FogRole.ADMIN)
-        target = _member_user("sellgrantee").member
-        client.login(username="sellgranter", password="pass")
-        url = reverse("hub_admin_member_edit", args=[target.pk])
-        client.post(url, _cap_post(cap_sell_your_work=True))
-        assert target.has_admin_capability(AdminCapability.Capability.SELL_YOUR_WORK)
-        client.post(url, _cap_post())
-        assert not target.has_admin_capability(AdminCapability.Capability.SELL_YOUR_WORK)
-
     def it_grants_the_checked_capabilities(client: Client):
         _member_user("boss", fog_role=Member.FogRole.ADMIN)
         target = _member_user("target").member
