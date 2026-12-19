@@ -649,7 +649,40 @@ a.pl-calendar-list__title--link:hover {
     font-size: 0.8125rem;
     color: var(--hub-text-muted);
     line-height: 1.5;
+    overflow-wrap: anywhere;
 }
+
+/* A long description's fold (#1759): about three lines, fading out so the cut reads as "more below". */
+.pl-calendar-list__desc--clamp {
+    max-height: 4.5em;
+    overflow: hidden;
+    -webkit-mask-image: linear-gradient(to bottom, #000 55%, transparent);
+    mask-image: linear-gradient(to bottom, #000 55%, transparent);
+}
+
+.pl-calendar-list__desc--open,
+.pl-calendar-list__desc--fits {
+    max-height: none;
+    -webkit-mask-image: none;
+    mask-image: none;
+}
+
+.pl-calendar-list__more {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 0;
+    background: none;
+    border: 0;
+    color: var(--hub-blue, #3d8bd4);
+    font: inherit;
+    font-size: 0.8125rem;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.pl-calendar-list__more:hover,
+.pl-calendar-list__more:focus-visible { text-decoration: underline; }
 
 .pl-calendar-list__location {
     margin-top: 0.375rem;

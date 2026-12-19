@@ -42,8 +42,19 @@ Params:
         {% if event.community_event %}
         <div class="pl-calendar-list__audience"><span class="hub-badge">{{ event.community_event.badge_label }}</span></div>
         {% endif %}
-        {% if event.description %}
-        <div class="pl-calendar-list__desc">{{ event.description|truncatechars:120 }}</div>
+        {% if event.description|length > 120 %}
+        {# A long description (#1759) shows whole inside a fold, like a guild announcement card: the ResizeObserver drops the fade and the toggle when it fits after all. #}
+        <div x-data="{ open: false, overflows: true }" x-id="['event-desc']">
+            <div class="pl-calendar-list__desc pl-calendar-list__desc--clamp" :id="$id('event-desc')"
+                 :class="{ 'pl-calendar-list__desc--open': open, 'pl-calendar-list__desc--fits': !overflows }"
+                 x-init="new ResizeObserver(() => { if (!open && $el.clientHeight) overflows = $el.scrollHeight > $el.clientHeight + 1 }).observe($el)"
+                 data-event-desc>{{ event.description }}</div>
+            <button type="button" class="pl-calendar-list__more" x-show="overflows || open" @click="open = !open"
+                    aria-expanded="false" :aria-expanded="open ? 'true' : 'false'" :aria-controls="$id('event-desc')"
+                    x-text="open ? 'Show Less' : 'Read More'" data-event-desc-more data-guidance-target="calendar.read-more">Read More</button>
+        </div>
+        {% elif event.description %}
+        <div class="pl-calendar-list__desc" data-event-desc>{{ event.description }}</div>
         {% endif %}
         {% if event.location %}
         <div class="pl-calendar-list__location">
