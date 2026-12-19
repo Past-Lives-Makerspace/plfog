@@ -1,0 +1,7 @@
+{% autoescape off %}{{ headline }}
+
+{{ email }} unsubscribed from the {{ guild_name }} mailing list. They won't get your guild's emails any more, and the list won't take the address back.
+
+See your mailing list: {{ list_url }}
+
+{% include "membership/emails/_footer.txt" %}{% endautoescape %}

@@ -122,6 +122,7 @@ from membership.models import (
     Equipment,
     FundingSnapshot,
     Guild,
+    GuildMailingListOptOut,
     GuildMembership,
     GuildStaffMembership,
     HelpCategory,
@@ -1543,9 +1544,7 @@ def _guild_edit_context(
         "mailing_list_formset": (
             mailing_list_formset
             if mailing_list_formset is not None
-            else GuildMailingListFormSet(
-                instance=guild, prefix="mailing_list", queryset=guild.mailing_list_emails.select_related("user__member")
-            )
+            else GuildMailingListFormSet(instance=guild, prefix="mailing_list", queryset=guild.mailing_list_rows())
         ),
         "staff_rows": guild.staff_layout(),
         # Its own ids: the page's main form already has an id_name (the guild's name).
@@ -6070,11 +6069,12 @@ def hub_compose_add_addresses(request: HttpRequest) -> HttpResponse:
     Takes ``add_addresses`` (commas, spaces or new lines between them) and the posted ``audience``,
     which must be a guild or class the request may address (403 otherwise). Each valid address
     comes back as a checked ``recipients`` row to append to the added area: a member's address as
-    that member, any other as email only (:func:`hub.forms.classify_announcement_additions`).
+    that member, any other as email only (:func:`hub.forms.classify_announcement_additions`). On a
+    guild audience, an address that unsubscribed from that guild's list is refused (#1763).
     Anything refused comes back as one error toast. Nothing is saved here; a guild's list is
     written when the announcement is sent.
     """
-    from hub.forms import classify_announcement_additions, split_site_additions
+    from hub.forms import classify_announcement_additions, split_audience, split_site_additions
 
     raw = request.POST.get("audience") or ""
     if not _can_enter_compose(request, _get_member(request), raw):
@@ -6085,6 +6085,16 @@ def hub_compose_add_addresses(request: HttpRequest) -> HttpResponse:
     if not raw.startswith(("guild:", "class:")):
         return HttpResponse("Forbidden", status=403)
     rows, refused = classify_announcement_additions(split_site_additions(request.POST.get("add_addresses") or ""))
+    _audience, guild, _offering = split_audience(raw)
+    if guild is not None:
+        # An address that unsubscribed from this guild's list (#1763) is refused, never emailed again.
+        unsubscribed = GuildMailingListOptOut.objects.addresses_for(guild)
+        refused += [
+            f"{value.removeprefix('custom:')} unsubscribed from this mailing list and can't be added back."
+            for value, _label, email_only in rows
+            if email_only and value.removeprefix("custom:") in unsubscribed
+        ]
+        rows = [row for row in rows if not (row[2] and row[0].removeprefix("custom:") in unsubscribed)]
     if not rows and not refused:
         refused = ["Type an email address to add."]
     response = render(request, "hub/partials/_compose_added_rows.html", {"rows": rows})
@@ -7807,7 +7817,7 @@ def guild_mailing_list_save(request: HttpRequest, pk: int) -> HttpResponse:
         request.POST,
         instance=guild,
         prefix="mailing_list",
-        queryset=guild.mailing_list_emails.select_related("user__member"),
+        queryset=guild.mailing_list_rows(),
     )
     if formset.is_valid():
         formset.save()
