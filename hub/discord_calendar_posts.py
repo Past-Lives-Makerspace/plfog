@@ -413,6 +413,7 @@ def announce_new_events() -> int:
     community_rows = (
         CommunityEvent.objects.published()
         .upcoming()
+        .with_skips()
         .filter(channel_announced_at__isnull=True)
         .exclude(event_type=CommunityEvent.EventType.STUDIO_HOURS)
         # Published without announcing: its card waits for Announce now on Manage Events.

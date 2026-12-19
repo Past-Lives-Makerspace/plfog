@@ -120,6 +120,7 @@ def _sending_events(now: datetime, *, days_before: int) -> QuerySet[CommunityEve
         .exclude(announcement_held=True)
         .filter(one_off | series)
         .select_related("guild")
+        .with_skips()
     )
 
 

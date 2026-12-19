@@ -282,6 +282,19 @@ class FlyerWhen(NamedTuple):
     cadence: str
 
 
+@dataclass(frozen=True)
+class SkipCardDate:
+    """One row of the composer's Skipped dates card (#1760): a date of the series and whether it is skipped."""
+
+    start: datetime_type
+    skipped: bool
+
+    @property
+    def on(self) -> date_type:
+        """The local date this row names, the value its Skip or Restore button posts."""
+        return timezone.localdate(self.start)
+
+
 # ---------------------------------------------------------------------------
 # MembershipPlan
 # ---------------------------------------------------------------------------
@@ -10882,6 +10895,10 @@ class CommunityEventQuerySet(models.QuerySet):
         computed by :meth:`CommunityEvent.occurrences_in` at render time)."""
         return self.filter(Q(ends_at__gte=timezone.now()) | ~Q(recurrence=CommunityEvent.Recurrence.NONE))
 
+    def with_skips(self) -> CommunityEventQuerySet:
+        """Prefetch each row's skipped dates, so a loop over :meth:`CommunityEvent.occurrences_in` pays one query (#1760)."""
+        return self.prefetch_related("skips")
+
     def candidates_for_window(self, frm: date_type, to: date_type) -> CommunityEventQuerySet:
         """Rows that *might* contribute an occurrence to ``[frm, to]``.
 
@@ -11013,6 +11030,22 @@ class CommunityEventQuerySet(models.QuerySet):
             discord_sync_state=CommunityEvent.SyncState.SYNCED,
             discord_pushed_occurrence__isnull=False,
             discord_pushed_occurrence__lt=now,
+        )
+
+    def discord_fallback_singles(self) -> CommunityEventQuerySet:
+        """SYNCED recurring rows that live on Discord as their single next date: a Discord id and
+        a ``discord_pushed_occurrence``.
+
+        The cron re-pushes one whose series Discord can hold as a rule again, such as a series
+        whose skipped dates have all passed (#1760), so it goes back to a native series without
+        waiting for its single date to pass.
+        """
+        return (
+            self.published()
+            .exclude(event_type=CommunityEvent.EventType.STUDIO_HOURS)
+            .exclude(recurrence=CommunityEvent.Recurrence.NONE)
+            .exclude(discord_event_id="")
+            .filter(discord_sync_state=CommunityEvent.SyncState.SYNCED, discord_pushed_occurrence__isnull=False)
         )
 
     def discord_native_series(self) -> CommunityEventQuerySet:
@@ -11628,6 +11661,131 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
     def occurrences_in(self, frm: date_type, to: date_type) -> list[datetime_type]:
         """Start datetimes of every occurrence whose start-date is within ``[frm, to]``.
 
+        The series' dates (:meth:`_series_starts`) less every date skipped on the composer's
+        Skipped dates card (#1760). This is the one place a skipped date leaves: the Calendar,
+        the event page, reminders, Discord, signage and every other reader ask here, so none
+        filters on its own.
+        """
+        starts = self._series_starts(frm, to)
+        skipped = self.skipped_dates
+        if not skipped:
+            return starts
+        return [start for start in starts if timezone.localdate(start) not in skipped]
+
+    @cached_property
+    def skipped_dates(self) -> frozenset[date_type]:
+        """The local dates of this series that are skipped (#1760); empty for a one-off or an unsaved row.
+
+        Read from the ``skips`` prefetch when the queryset made one (``with_skips()``), else one
+        query, remembered on the instance so a loop over this event's dates pays it once.
+        :meth:`skip_dates` and :meth:`restore_date` forget it.
+        """
+        if self.pk is None or self.recurrence == self.Recurrence.NONE:
+            return frozenset()
+        return frozenset(skip.date for skip in self.skips.all())
+
+    def _forget_skips(self) -> None:
+        """Drop the remembered skipped dates and any ``skips`` prefetch, after a skip or a restore."""
+        self.__dict__.pop("skipped_dates", None)
+        getattr(self, "_prefetched_objects_cache", {}).pop("skips", None)
+
+    def _start_on(self, on: date_type) -> datetime_type:
+        """The series' local start time on the date ``on``, the way :meth:`_series_starts` builds each date."""
+        return timezone.localtime(self.starts_at).replace(year=on.year, month=on.month, day=on.day)
+
+    #: How many dates the Skipped dates card lists ahead.
+    SKIP_CARD_DATES = 12
+
+    def skip_card_dates(self) -> list[SkipCardDate]:
+        """The Skipped dates card's rows (#1760), soonest first.
+
+        The next :attr:`SKIP_CARD_DATES` dates of the series from today (or from its first date,
+        when that is later), each marked skipped or not, then every later skipped date still to
+        come, so a date skipped far ahead by a stretch can always be restored from the card.
+        """
+        today = timezone.localdate()
+        frm = max(today, timezone.localdate(self.starts_at))
+        if self.recurrence == self.Recurrence.WEEKLY:
+            reach = timedelta(weeks=self.SKIP_CARD_DATES)
+        else:
+            reach = timedelta(days=31 * self._MONTH_INTERVALS[self.recurrence] * self.SKIP_CARD_DATES)
+        skipped = self.skipped_dates
+        rows = [
+            SkipCardDate(start=start, skipped=timezone.localdate(start) in skipped)
+            for start in self._series_starts(frm, frm + reach)[: self.SKIP_CARD_DATES]
+        ]
+        listed = {row.on for row in rows}
+        rows += [
+            SkipCardDate(start=self._start_on(on), skipped=True) for on in skipped if on >= today and on not in listed
+        ]
+        return sorted(rows, key=lambda row: row.start)
+
+    def skip_dates(self, first: date_type, last: date_type, *, by: User | None) -> list[date_type]:
+        """Skip every date of the series from ``first`` to ``last``, both included, then re-push it (#1760).
+
+        A single date is ``first == last``. A date already skipped stays as it was; a day the
+        series does not fall on skips nothing. Every surface drops the dates through
+        :meth:`occurrences_in`; nobody is told (no announcement, email, bell or Discord post).
+
+        Args:
+            first: The first local date to skip.
+            last: The last local date to skip.
+            by: Who skipped them, kept on each row.
+
+        Returns:
+            The dates newly skipped, soonest first.
+
+        Raises:
+            ValueError: When the event does not repeat.
+        """
+        if self.recurrence == self.Recurrence.NONE:
+            raise ValueError("Only a repeating event has dates to skip.")
+        already = self.skipped_dates
+        new = [
+            on for on in (timezone.localdate(start) for start in self._series_starts(first, last)) if on not in already
+        ]
+        CommunityEventSkip.objects.bulk_create(
+            [CommunityEventSkip(event=self, date=on, skipped_by=by) for on in new], ignore_conflicts=True
+        )
+        self._forget_skips()
+        self._push_skipped_dates(actor=by)
+        return new
+
+    def restore_date(self, on: date_type, *, by: User | None) -> bool:
+        """Bring a skipped date back on every surface, then re-push the event (#1760). Silent, like a skip.
+
+        Returns:
+            True when ``on`` was skipped and is restored; False when it was not skipped.
+        """
+        deleted, _ = self.skips.filter(date=on).delete()
+        self._forget_skips()
+        if deleted:
+            self._push_skipped_dates(actor=by)
+        return bool(deleted)
+
+    def _push_skipped_dates(self, *, actor: User | None) -> None:
+        """Re-push a live event after its skipped dates changed: Google takes the ``EXDATE`` list and
+        Discord swaps between its native series and the single next date (see
+        :func:`core.integrations.discord_events.pushes_as_native_series`). What the composer's Save
+        does for a live event; an event not yet live has nothing out there to change."""
+        if not self.is_published:
+            return
+        self.push_to_google(actor=actor)
+        self.push_to_discord(actor=actor)
+
+    def exdate_lines(self) -> list[str]:
+        """One iCal ``EXDATE`` line per skipped date, at the series' local start time with its zone named.
+
+        The same form as ``DTSTART`` (:func:`membership.ical.ical_local_time`), so a subscribed
+        calendar and Google both match it to the date the ``RRULE`` would have made (#1760).
+        """
+        from membership.ical import ical_local_time
+
+        return [ical_local_time("EXDATE", self._start_on(on)) for on in sorted(self.skipped_dates)]
+
+    def _series_starts(self, frm: date_type, to: date_type) -> list[datetime_type]:
+        """Start datetimes of every date the series falls on within ``[frm, to]``, skipped or not.
+
         ``NONE`` yields ``[starts_at]`` when in window; ``MONTHLY`` walks months from the
         anchor, projecting the same nth weekday via :func:`_nth_weekday`, preserving the
         original time-of-day (and therefore the duration). Each occurrence's end is
@@ -11717,7 +11875,8 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
         Shared by the per-event :meth:`ics_document` and the combined
         ``hub.views.calendar_export_ics`` loop so the two never drift. A recurring
         series emits ONE ``RRULE`` (subscribers expand it themselves — no per-occurrence
-        VEVENTs), beginning at ``start``; ``DESCRIPTION``/``LOCATION`` are RFC-5545 escaped.
+        VEVENTs), beginning at ``start``, and an ``EXDATE`` per skipped date (#1760);
+        ``DESCRIPTION``/``LOCATION`` are RFC-5545 escaped.
         Times are local with the zone named, so the document needs the
         :func:`~membership.ical.ical_timezone_lines` block beside it.
         """
@@ -11733,6 +11892,7 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
         rrule = self.ical_rrule()
         if rrule:
             lines.append(f"RRULE:{rrule}")
+            lines += self.exdate_lines()
         description = self.description_text
         if description:
             lines.append(f"DESCRIPTION:{ical_escape(description[:250])}")
@@ -13462,6 +13622,39 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
             )
         except DiscordChannelError:
             logger.warning("strip_discord_announcement_buttons failed for event %s", self.pk, exc_info=True)
+
+
+class CommunityEventSkip(models.Model):
+    """One date a repeating :class:`CommunityEvent` leaves out, without ending the series (#1760).
+
+    Written by :meth:`CommunityEvent.skip_dates` and removed by
+    :meth:`CommunityEvent.restore_date`; read through :attr:`CommunityEvent.skipped_dates`,
+    which :meth:`CommunityEvent.occurrences_in` filters on, so every surface drops the date.
+    """
+
+    event = models.ForeignKey(
+        CommunityEvent,
+        on_delete=models.CASCADE,
+        related_name="skips",
+        help_text="The repeating event this date belongs to.",
+    )
+    date = models.DateField(help_text="The local date of the series that does not happen.")
+    skipped_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        help_text="Who skipped this date, from the event composer.",
+    )
+    created_at = models.DateTimeField(auto_now_add=True, help_text="When the date was skipped.")
+
+    class Meta:
+        ordering = ["date"]
+        constraints = [models.UniqueConstraint(fields=["event", "date"], name="uq_eventskip_event_date")]
+
+    def __str__(self) -> str:
+        return f"{self.event.title} skips {self.date.isoformat()}"
 
 
 #: The most people one RSVP may bring, the guest form's and the member select's top choice.

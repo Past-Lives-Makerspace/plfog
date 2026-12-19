@@ -471,7 +471,7 @@ def describe_guild_location_statuses():
         def it_does_not_grow_with_locations_or_activity():
             SiteConfiguration.load()
             small = GuildFactory()
-            LocationFactory(guild=small)
+            _event(LocationFactory(guild=small), start=NOW - timedelta(days=7, minutes=10), recurrence="weekly")
             big = GuildFactory()
             locations = [LocationFactory(guild=big) for _ in range(3)]
             locations[0].shares_space_with.add(locations[1], LocationFactory())
@@ -481,6 +481,6 @@ def describe_guild_location_statuses():
                 _event(location, start=NOW - timedelta(minutes=10))
                 _event(location, start=NOW - timedelta(days=7, minutes=10), recurrence="weekly")
                 _reservation(location, start=NOW + timedelta(minutes=10))
-            # Locations, their links, the site row, then one query per source.
-            assert _queries_for(small) == 7
-            assert _queries_for(big) == 7
+            # Locations, their links, the site row, then one query per source, and the events' skipped dates.
+            assert _queries_for(small) == 8
+            assert _queries_for(big) == 8

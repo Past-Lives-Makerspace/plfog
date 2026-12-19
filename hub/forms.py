@@ -4728,6 +4728,87 @@ class EventDateForm(forms.Form):
         return event.occurrence_start(on)
 
 
+#: The id of the hidden form the Skip a Stretch inputs belong to: they sit inside the composer's own
+#: ``<form>``, which a form may not nest, so they point at it with the ``form`` attribute.
+SKIP_STRETCH_FORM_ID = "event-skip-stretch"
+
+
+def _skip_date_widget() -> forms.DateInput:
+    """A date picker for the Skip a Stretch pair: the whole field opens it, and ``.pl-slot-date`` inverts its icon on the dark theme."""
+    return forms.DateInput(
+        attrs={
+            "type": "date",
+            "class": "pl-slot-date",
+            "form": SKIP_STRETCH_FORM_ID,
+            "onclick": "try { this.showPicker() } catch (e) {}",
+        }
+    )
+
+
+class EventSkipDatesForm(forms.Form):
+    """A post from the composer's Skipped Dates card (#1760): Skip or Restore one date, or Skip a stretch.
+
+    One date posts ``first`` alone; a stretch posts ``first`` and ``last``. The work is the
+    event's own (:meth:`CommunityEvent.skip_dates`, :meth:`CommunityEvent.restore_date`), and
+    :meth:`save` returns the line the composer shows afterwards.
+    """
+
+    class Action(TextChoices):
+        SKIP = "skip", "Skip"
+        RESTORE = "restore", "Restore"
+
+    #: The longest stretch one action skips; a mistyped year would otherwise skip a decade of dates.
+    MAX_STRETCH = timedelta(days=366)
+
+    action = forms.ChoiceField(choices=Action.choices)
+    first = forms.DateField(label="First date", input_formats=["%Y-%m-%d"], widget=_skip_date_widget())
+    last = forms.DateField(label="Last date", required=False, input_formats=["%Y-%m-%d"], widget=_skip_date_widget())
+
+    def __init__(self, *args: Any, event: CommunityEvent, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.event = event
+
+    def clean(self) -> dict[str, Any]:
+        super().clean()
+        cleaned = self.cleaned_data
+        if self.errors:
+            return cleaned
+        if self.event.recurrence == CommunityEvent.Recurrence.NONE:
+            raise forms.ValidationError("Only a repeating event has dates to skip.")
+        first: date_type = cleaned["first"]
+        last: date_type = cleaned["last"] or first
+        if cleaned["action"] == self.Action.SKIP:
+            if first < timezone.localdate():
+                raise forms.ValidationError("Pick dates from today on.")
+            if last < first:
+                raise forms.ValidationError("The last date comes before the first.")
+            if last - first > self.MAX_STRETCH:
+                raise forms.ValidationError("Skip up to a year of dates at a time.")
+        cleaned["last"] = last
+        return cleaned
+
+    @property
+    def refusal(self) -> str:
+        """The first reason the post was refused, for the composer's error line."""
+        return str(next(iter(self.errors.values()))[0])
+
+    def save(self, *, by: User) -> str:
+        """Skip or restore the dates and say what happened, for the composer's success line."""
+        first: date_type = self.cleaned_data["first"]
+        last: date_type = self.cleaned_data["last"]
+        named = first.strftime("%a, %b %-d, %Y")
+        if self.cleaned_data["action"] == self.Action.RESTORE:
+            if self.event.restore_date(first, by=by):
+                return f"Restored {named}."
+            return f"{named} was not skipped."
+        skipped = self.event.skip_dates(first, last, by=by)
+        if first == last:
+            return f"Skipped {named}." if skipped else f"{named} is not a date of this event, or is skipped already."
+        if not skipped:
+            return "No dates of this event to skip in that stretch."
+        return f"Skipped {len(skipped)} date{'' if len(skipped) == 1 else 's'}."
+
+
 #: The party size select on the event page and the Guest list: 1 to MAX_RSVP_PARTY_SIZE.
 PARTY_SIZE_CHOICES = [(n, str(n)) for n in range(1, MAX_RSVP_PARTY_SIZE + 1)]
 
