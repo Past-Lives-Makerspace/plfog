@@ -8,7 +8,7 @@
 {% block content %}
 {# Every published announcement of one guild, newest first, expired ones too, ten a page (#952). #}
 <div class="pl-guild-announcements">
-    <h1 class="hub-page-title pl-guild-announcements__title">{{ guild.name }} Announcements</h1>
+    <h1 class="hub-page-title">{{ guild.name }} Announcements</h1>
     <p class="hub-text-muted pl-guild-announcements__lead">Everything this guild has announced, newest first.</p>
     {% if page.object_list %}
     <div class="pl-guild-announcements__list" data-announcement-list>
