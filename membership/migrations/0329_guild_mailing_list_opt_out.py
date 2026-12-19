@@ -6,7 +6,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("membership", "0327_council_reminders"),
+        ("membership", "0328_sell_your_work_for_everyone"),
     ]
 
     operations = [
