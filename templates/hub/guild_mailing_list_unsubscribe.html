@@ -1,0 +1,27 @@
+{% extends "classes/base_public.html" %}
+{# The no login unsubscribe page a guild email to a mailing list guest links to (#1763): a button first, so opening the link changes nothing; the POST saves it. #}
+{% block title %}{% if unsubscribed %}Unsubscribed{% else %}Unsubscribe{% endif %}{% endblock %}
+{% block portal_content %}
+<div class="view">
+  <div class="cp-container">
+    <div class="detail-card"{% if unsubscribed %} data-guild-list-unsubscribed{% else %} data-guild-list-unsubscribe-confirm{% endif %}>
+      <div class="detail-head">
+        <div>
+          <div class="dc-cat">{% if unsubscribed %}Unsubscribed{% else %}Unsubscribe{% endif %}</div>
+          <div class="dc-title">{% if unsubscribed %}You're off the list{% else %}The {{ guild_name }} mailing list{% endif %}</div>
+        </div>
+      </div>
+      <div class="detail-body">
+        {% if unsubscribed %}
+        <p>You're unsubscribed from the {{ guild_name }} mailing list.</p>
+        {% else %}
+        <p>You get these emails because a {{ guild_name }} lead added your address to their mailing list.</p>
+        <form method="post">
+          <button type="submit" class="btn-reg" data-guild-list-unsubscribe-button>Unsubscribe</button>
+        </form>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

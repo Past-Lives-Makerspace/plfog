@@ -17,7 +17,7 @@
 [data-theme="light"] .pl-guild-reservables .hub-pill--ok { color: #1f7a52; }
 [data-theme="light"] .pl-guild-reservables .hub-pill--neutral { color: #5b6675; }
 
-/* A member saved on the mailing list from an announcement (#729): their name and a small tag. */
+/* A member saved on the mailing list from an announcement (#729), or a guest who unsubscribed (#1763): the name or address and a small tag. */
 .pl-mailing-list-member {
     margin: 0 0 0.75rem;
     color: var(--hub-text);

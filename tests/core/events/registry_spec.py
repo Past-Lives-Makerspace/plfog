@@ -127,6 +127,7 @@ _BRAND_NEW_KEYS = {
     "guild.invited",
     "membership.discord_reconnect",
     "council.notes_posted",
+    "guild.mailing_list_unsubscribed",
     "council.meeting_reminder",
     "sell.piece_sold",
     "sell.piece_sold_admin",

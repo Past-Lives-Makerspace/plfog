@@ -1,0 +1,10 @@
+bump = "minor"
+audience = ["guild-leads"]
+date = "2026-12-18"
+title = "People on your guild's mailing list can unsubscribe, and you're told when they do"
+requests = [77]
+changes = [
+  "Every guild email to someone on your mailing list who has no account now ends with an Unsubscribe link just for them.",
+  "Someone who unsubscribes stays on your list in Guild Settings, tagged Unsubscribed, and never gets your guild's emails again. Adding them back by hand, by import or in an email is refused.",
+  "Your guild's lead and staff get a notification and an email when someone unsubscribes.",
+]
