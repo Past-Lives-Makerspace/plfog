@@ -26,6 +26,7 @@ from polls.models import (
     BadPollLinkError,
     EmailPoll,
     EmailPollPage,
+    MAILING_LIST_GUEST,
     EmailPollRecipient,
     EmailPollResponse,
     QuestionKind,
@@ -314,7 +315,7 @@ def describe_results():
         poll.answer(member=member, answers=_answers(poll, note="Zorblax member note"), now=timezone.now())
         poll.answer(email=LIST_ADDRESS, answers=_answers(poll, "Tuesday", "Zorblax list note"), now=timezone.now())
 
-        results = poll.results()
+        results = poll.results(show_addresses=True)
 
         assert [row.name for row in results.rows] == [member.display_name, LIST_ADDRESS]
         notes = results.questions[1]
@@ -324,12 +325,87 @@ def describe_results():
         ]
         assert results.response_count == 2
 
+    def it_reads_mailing_list_guest_for_an_address_without_show_addresses():
+        guild = _guild_with_list()
+        poll = _poll(guild)
+        poll.answer(email=LIST_ADDRESS, answers=_answers(poll, note="Zorblax list note"), now=timezone.now())
+
+        results = poll.results()
+
+        assert [row.name for row in results.rows] == [MAILING_LIST_GUEST]
+        assert [reply.name for reply in results.questions[1].written] == [MAILING_LIST_GUEST]
+
     def it_puts_the_addresses_on_the_results_emails_checklist():
         poll = _poll(_guild_with_list())
 
         draft = poll.create_results_draft()
 
         assert draft.recipient_selection["custom"] == [LIST_ADDRESS]
+
+
+def describe_who_sees_an_address_in_results():
+    """Felix (#1764): only the poll's senders and admins see a mailing list address; a member who answered reads "Mailing list guest"."""
+
+    def _answered_poll(*, public: bool = False) -> tuple[EmailPoll, Member, Member]:
+        guild = _guild_with_list()
+        author = _member()
+        voter = _member(guild)
+        poll = _poll(guild, author=author.user)
+        if public:
+            EmailPoll.objects.filter(pk=poll.pk).update(public_results=True)
+            poll.refresh_from_db()
+        when, notes = poll.questions.order_by("position")
+        write_in = when.options.get(is_write_in=True)
+        poll.answer(
+            email=LIST_ADDRESS,
+            answers={when.pk: [write_in.pk], notes.pk: "Zorblax list note"},
+            write_ins={when.pk: "Zorblax Sunday"},
+            now=timezone.now(),
+        )
+        return poll, author, voter
+
+    def _page(member: Member, poll: EmailPoll) -> str:
+        client = Client()
+        client.force_login(member.user)
+        return client.get(poll.answer_path).content.decode()
+
+    def it_shows_the_sender_the_address_everywhere():
+        poll, author, _voter = _answered_poll()
+
+        html = _page(author, poll)
+
+        assert html.count(LIST_ADDRESS) >= 3  # the write-in, the written answer and the Responses row
+        assert MAILING_LIST_GUEST not in html
+
+    def it_shows_an_admin_the_address():
+        poll, _author, _voter = _answered_poll()
+        admin = _member()
+        Member.objects.filter(pk=admin.pk).update(fog_role=Member.FogRole.ADMIN)
+        admin.refresh_from_db()
+
+        html = _page(admin, poll)
+
+        assert LIST_ADDRESS in html
+        assert MAILING_LIST_GUEST not in html
+
+    def it_shows_a_member_who_answered_mailing_list_guest_instead():
+        poll, _author, voter = _answered_poll()
+        poll.answer(member=voter, answers=_answers(poll), now=timezone.now())
+
+        html = _page(voter, poll)
+
+        assert LIST_ADDRESS not in html
+        assert html.count(MAILING_LIST_GUEST) >= 3
+        assert "Zorblax Sunday" in html and "Zorblax list note" in html
+
+    def it_shows_a_totals_viewer_neither():
+        poll, _author, voter = _answered_poll(public=True)
+
+        html = _page(voter, poll)
+
+        assert LIST_ADDRESS not in html
+        assert MAILING_LIST_GUEST not in html
+        assert "Zorblax list note" not in html
 
 
 def describe_the_composer():
@@ -350,7 +426,7 @@ def describe_the_migration():
     def it_drops_address_rows_when_undone_so_member_can_be_required_again():
         from importlib import import_module
 
-        migration = import_module("polls.migrations.0007_email_poll_addresses")
+        migration = import_module("polls.migrations.0008_drop_address_rows_on_undo")
         guild = _guild_with_list()
         member = _member(guild)
         poll = _poll(guild)
@@ -361,3 +437,31 @@ def describe_the_migration():
 
         assert list(EmailPollRecipient.objects.values_list("member_id", flat=True)) == [member.pk]
         assert list(EmailPollResponse.objects.values_list("member_id", flat=True)) == [member.pk]
+
+
+@pytest.mark.postgres_only
+@pytest.mark.django_db(transaction=True)
+def describe_undoing_the_migration_on_postgres():
+    """The real backward migration with an address that answered: PostgreSQL defers foreign key
+    checks, so the deletes must commit before ``member`` turns NOT NULL again (0008, then 0007)."""
+
+    def it_goes_back_to_0006_and_forward_again_with_an_address_answer():
+        from django.db.migrations.executor import MigrationExecutor
+
+        guild = _guild_with_list()
+        member = _member(guild)
+        poll = _poll(guild)
+        poll.answer(email=LIST_ADDRESS, answers=_answers(poll, note="Zorblax list note"), now=timezone.now())
+        poll.answer(member=member, answers=_answers(poll), now=timezone.now())
+
+        try:
+            MigrationExecutor(connection).migrate([("polls", "0006_email_poll_public_results")])
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT member_id FROM polls_emailpollresponse")
+                assert [row[0] for row in cursor.fetchall()] == [member.pk]
+        finally:
+            executor = MigrationExecutor(connection)
+            executor.migrate(executor.loader.graph.leaf_nodes("polls"))
+
+        assert EmailPollResponse.objects.get().member_id == member.pk
+        assert not EmailPollRecipient.objects.filter(member__isnull=True).exists()

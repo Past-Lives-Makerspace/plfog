@@ -2,14 +2,6 @@
 
 import django.db.models.deletion
 from django.db import migrations, models
-from django.db.backends.base.schema import BaseDatabaseSchemaEditor
-from django.db.migrations.state import StateApps
-
-
-def drop_address_rows(apps: StateApps, schema_editor: BaseDatabaseSchemaEditor) -> None:
-    """Undoing #1764 part 2: a mailing list address's answers and receipts go, so ``member`` can be required again."""
-    apps.get_model("polls", "EmailPollResponse").objects.filter(member__isnull=True).delete()
-    apps.get_model("polls", "EmailPollRecipient").objects.filter(member__isnull=True).delete()
 
 
 class Migration(migrations.Migration):
@@ -73,8 +65,6 @@ class Migration(migrations.Migration):
                 to="membership.member",
             ),
         ),
-        # Nothing to do going forward; backward it runs before member turns NOT NULL again.
-        migrations.RunPython(migrations.RunPython.noop, drop_address_rows),
         migrations.AddConstraint(
             model_name="emailpollrecipient",
             constraint=models.UniqueConstraint(

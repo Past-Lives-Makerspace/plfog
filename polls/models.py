@@ -512,6 +512,9 @@ _ANNOUNCEMENT_EVENT = "site_announcement"
 #: What a submission with every question left blank reads: a response always holds an answer.
 NO_ANSWERS = "Answer at least one question."
 BAD_LINK = "This link is not valid."
+#: What a member who answered reads in place of a mailing list address in Full results (#1764):
+#: only the poll's senders and admins see the address itself.
+MAILING_LIST_GUEST = "Mailing list guest"
 #: The token in a test email's Answer the Poll link (#1764 AC7): it names no poll and answers nothing.
 TEST_LINK_TOKEN = "test"
 
@@ -1151,7 +1154,7 @@ class EmailPoll(models.Model):
         """
         if member is None:
             return ResultsLevel.NONE
-        if is_sender or member.is_fog_admin or (member.user_id is not None and member.user_id == self.draft.author_id):
+        if self.sees_addresses(member, is_sender=is_sender):
             return ResultsLevel.FULL
         if self.public_results:
             return ResultsLevel.TOTALS
@@ -1159,13 +1162,27 @@ class EmailPoll(models.Model):
             answered = self.responses.filter(member=member).exists()
         return ResultsLevel.FULL if answered else ResultsLevel.NONE
 
+    def sees_addresses(self, member: Member, *, is_sender: bool = False) -> bool:
+        """Whether ``member`` is a sender (``is_sender``, or the draft's author) or an admin (#1764).
+
+        They see everything, a mailing list address by itself included; any other Full viewer reads
+        :data:`MAILING_LIST_GUEST` in its place.
+        """
+        return (
+            is_sender or member.is_fog_admin or (member.user_id is not None and member.user_id == self.draft.author_id)
+        )
+
     def may_see_results(self, member: Member | None, *, is_sender: bool = False) -> bool:
         """Whether ``member`` sees any results at all (:meth:`results_level` is not None)."""
         return self.results_level(member, is_sender=is_sender) != ResultsLevel.NONE
 
-    def results(self, *, full: bool = True) -> EmailPollResults:
-        """The results: everything in four queries, or with ``full`` off the pick totals alone, which never reads a name."""
-        return EmailPollResults.load(self, full=full)
+    def results(self, *, full: bool = True, show_addresses: bool = False) -> EmailPollResults:
+        """The results: everything in four queries, or with ``full`` off the pick totals alone, which never reads a name.
+
+        A mailing list address shows by itself only with ``show_addresses`` (:meth:`sees_addresses`);
+        otherwise it reads :data:`MAILING_LIST_GUEST`.
+        """
+        return EmailPollResults.load(self, full=full, show_addresses=show_addresses)
 
     def results_email_html(self) -> SafeString:
         """The results email's block under the sender's message (#1142 AC15): each pick question's bars.
@@ -1479,7 +1496,11 @@ class EmailPollPage:
             outsider=outsider,
             can_answer=not outsider and poll.answer_refusal(member, now) == "",
             has_answered=poll.responses.filter(member=member).exists(),
-            results=None if level == ResultsLevel.NONE else poll.results(full=level == ResultsLevel.FULL),
+            results=None
+            if level == ResultsLevel.NONE
+            else poll.results(
+                full=level == ResultsLevel.FULL, show_addresses=poll.sees_addresses(member, is_sender=is_sender)
+            ),
         )
 
     @classmethod
@@ -1797,8 +1818,13 @@ class EmailPollResponse(models.Model):
 
     @property
     def name(self) -> str:
-        """Who answered, as results show it: the member's name, or the mailing list address (#1764 AC11)."""
+        """Who answered: the member's name, or the mailing list address (#1764 AC11)."""
         return self.member.display_name if self.member is not None else self.email
+
+    def shown_name(self, show_addresses: bool) -> str:
+        """Who answered as one results viewer reads it: a mailing list address only for a sender or an admin
+        (``show_addresses``), else :data:`MAILING_LIST_GUEST`; a member's name always."""
+        return self.name if self.member is not None or show_addresses else MAILING_LIST_GUEST
 
     def __str__(self) -> str:
         who = f"Member {self.member_id}" if self.member_id else self.email
@@ -1916,11 +1942,13 @@ class EmailPollResults:
     full: bool = True
 
     @classmethod
-    def load(cls, poll: EmailPoll, *, full: bool = True) -> EmailPollResults:
+    def load(cls, poll: EmailPoll, *, full: bool = True, show_addresses: bool = False) -> EmailPollResults:
         """Build the results in four queries: questions, options, responses, answers.
 
         A percent is the share of everyone who answered the poll, so Pick any shares can add past 100.
         With ``full`` off (#1142 AC14) it is :meth:`totals`: no name, written answer or row is read.
+        A mailing list address's answer (#1764) names its address only with ``show_addresses`` (a
+        sender or an admin); otherwise :data:`MAILING_LIST_GUEST`.
         """
         if not full:
             return cls.totals(poll)
@@ -1945,7 +1973,7 @@ class EmailPollResults:
                         percent=round(100 * votes[option.pk] / total) if total else 0,
                         is_write_in=option.is_write_in,
                         written=tuple(
-                            WrittenReply(name=response.name, text=answer.text)
+                            WrittenReply(name=response.shown_name(show_addresses), text=answer.text)
                             for response in responses
                             for answer in given[(response.pk, question.pk)]
                             if answer.option_id == option.pk and answer.text
@@ -1954,7 +1982,7 @@ class EmailPollResults:
                     for option in question.options.all()
                 ),
                 written=tuple(
-                    WrittenReply(name=response.name, text=answer.text)
+                    WrittenReply(name=response.shown_name(show_addresses), text=answer.text)
                     for response in responses
                     for answer in given[(response.pk, question.pk)]
                     if answer.option_id is None
@@ -1964,7 +1992,7 @@ class EmailPollResults:
         )
         rows = tuple(
             ResponseRow(
-                name=response.name,
+                name=response.shown_name(show_addresses),
                 cells=tuple(
                     ", ".join(_cell_text(answer, option_text) for answer in given[(response.pk, question.pk)])
                     for question in questions
