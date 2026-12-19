@@ -2370,7 +2370,7 @@ class AuditLine:
 
     ``stripe_fee_cents`` and ``stripe_net_cents`` stay None while Stripe's figures are not read; never
     read None as zero. ``earlier`` marks a line paid before these dates whose producer share fell due in
-    them: it holds only those shares and counts in Owed now or Paid by hand, never in a row's Amount.
+    them: it holds only those shares and counts in Owed now, Paid by hand or Paid by credit (#1774), never in a row's Amount.
     """
 
     source_kind: str
@@ -2427,9 +2427,13 @@ class AuditLine:
                 payout = _as_of_window_end(payout, window)
             if earlier and not (
                 payout is not None
-                and (payout.owed_in(window.start_dt, window.end_dt) or payout.paid_in(window.start_dt, window.end_dt))
+                and (
+                    payout.owed_in(window.start_dt, window.end_dt)
+                    or payout.paid_in(window.start_dt, window.end_dt)
+                    or payout.credit_in(window.start_dt, window.end_dt)
+                )
             ):
-                continue  # of a line paid earlier, only the shares owed or paid in these dates count here
+                continue  # of a line paid earlier, only the shares owed, paid or paid by credit (#1774) here count
             shares.append(
                 AuditShare(
                     key=key,
@@ -3095,7 +3099,7 @@ def _csv_lines(result: ReconciliationResult, writer: Any) -> Iterator[str]:
 
 
 TOUR_CREDIT_LABEL = "Tour and Referral Credits"
-TOUR_CREDIT_HEADERS = ["Member", "Credits", "Owed", "Paid"]
+TOUR_CREDIT_HEADERS = ["Member", "Credits", "Owed", "Paid", "Paid by credit"]
 
 
 def _tour_credit_card_rows(result: ReconciliationResult, writer: Any) -> Iterator[str]:
@@ -3105,7 +3109,9 @@ def _tour_credit_card_rows(result: ReconciliationResult, writer: Any) -> Iterato
     yield writer.writerow([TOUR_CREDIT_LABEL, "By member; each credit is in one row above"])
     yield writer.writerow(TOUR_CREDIT_HEADERS)
     for row in result.tour_credit_rows:
-        yield writer.writerow([row.label, str(row.count), _cents(row.owed_cents), _cents(row.paid_cents)])
+        yield writer.writerow(
+            [row.label, str(row.count), _cents(row.owed_cents), _cents(row.paid_cents), _cents(row.credit_cents)]
+        )
 
 
 CREDIT_LINE_LABEL = "Paid with credit"

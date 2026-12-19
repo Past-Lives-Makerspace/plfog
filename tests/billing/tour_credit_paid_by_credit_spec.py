@@ -7,6 +7,8 @@ Names are made up.
 
 from __future__ import annotations
 
+import csv
+import io
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from unittest.mock import patch
@@ -22,10 +24,12 @@ from billing.payments_panel import PanelWindow
 from billing.payouts import LinePayout, LineState
 from billing.reconciliation import (
     RecipientKind,
+    AuditStatus,
     ReconciliationResult,
     build_reconciliation,
     mark_row_paid_by_hand,
     result_from_snapshot,
+    stream_reconciliation_csv,
 )
 from classes.factories import ClassOfferingFactory, ClassSessionFactory, RegistrationFactory
 from classes.models import Registration
@@ -228,3 +232,23 @@ def describe_snapshots():
             del row["credit_cents"]
         frozen = result_from_snapshot(_snapshot(results))
         assert [row.credit_cents for row in frozen.tour_credit_rows] == [0]
+
+
+def describe_the_csv_and_audit():
+    def it_exports_a_credit_paid_by_credit_in_its_own_column():
+        earner = _member("Wren Halvorsen")
+        credit = _credit(earner)
+        payouts.mark_paid_by_hand([("tour_credit", credit.pk, earner.pk)], by=None, paid_as=CREDIT)
+        response = stream_reconciliation_csv(build_reconciliation(window=DECEMBER), scoped=False)
+        body = b"".join(response.streaming_content).decode()  # type: ignore[arg-type]
+        rows = list(csv.reader(io.StringIO(body)))
+        header = rows.index(["Member", "Credits", "Owed", "Paid", "Paid by credit"])
+        assert rows[header + 1] == ["Wren Halvorsen", "1", "0.00", "0.00", "50.00"]
+
+    def it_keeps_an_earlier_credit_paid_by_credit_in_the_audit():
+        earner = _member("Wren Halvorsen")
+        credit = _credit(earner, recorded=datetime(2026, 11, 30, 20, tzinfo=UTC))
+        payouts.mark_paid_by_hand([("tour_credit", credit.pk, earner.pk)], by=None, paid_as=CREDIT)
+        audit = build_reconciliation(window=DECEMBER).audit_lines
+        (line,) = [line for line in audit if (line.source_kind, line.source_pk) == ("tour_credit", credit.pk)]
+        assert [(share.cents, share.status) for share in line.shares] == [(5000, AuditStatus.PAID_BY_CREDIT)]
