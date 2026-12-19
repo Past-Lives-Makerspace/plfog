@@ -44,7 +44,7 @@ def _fake_client(**methods: MagicMock) -> MagicMock:
 
 
 def _weekly(**fields: object) -> CommunityEvent:
-    """A weekly 6 PM series that began three weeks ago, so its next dates are all ahead of now."""
+    """A weekly 10 AM series that began three weeks ago, so its next dates are all ahead of now."""
     start = timezone.localtime().replace(hour=10, minute=0, second=0, microsecond=0) - timedelta(days=20)
     return CommunityEventFactory(
         recurrence=CommunityEvent.Recurrence.WEEKLY, starts_at=start, ends_at=start + timedelta(hours=2), **fields

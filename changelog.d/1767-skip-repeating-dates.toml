@@ -4,6 +4,7 @@ date = "2026-12-18"
 title = "Skip a date of a repeating event without ending it"
 feature = "guild.events"
 guidance = "shots"
+target = "guild.skip-dates"
 requests = [80]
 changes = [
   "Editing a repeating event shows a Skipped Dates card with its next dates. Press Skip on a date that can't happen, such as a holiday.",
