@@ -139,6 +139,8 @@
     Safari, which has no session (#1102); a browser is untouched. Head, so its one delegated click
     listener is bound once per document and survives every boosted arrival.{% endcomment %}
     <script defer src="{% static 'js/native-new-tab-links.js' %}"></script>
+    {% comment %}The Back control's click (#1762): history.back() when the entry behind this one is this site in this tab, else the link's own href. Head, so its one delegated listener is bound once per document.{% endcomment %}
+    <script defer src="{% static 'js/back_nav.js' %}"></script>
     {% block extra_head %}{% endblock %}
 </head>
 <body class="{% block body_class %}{% endblock %}" data-pl-authenticated="1" hx-boost="{% if is_framed %}false{% else %}true{% endif %}" hx-ext="head-support" x-data="{ sidebarOpen: window.innerWidth > 768 ? ((localStorage.getItem('hubSidebarOpen') !== null) ? (localStorage.getItem('hubSidebarOpen') === '1') : true) : false }" x-init="$watch('sidebarOpen', v => { if (window.innerWidth > 768) localStorage.setItem('hubSidebarOpen', v ? '1' : '0') })">
@@ -488,6 +490,8 @@
                 {% endfor %}
             </ul>
             {% endif %}
+            {# The one Back control (#1762, FRONTEND.md "Back"): under the hub chrome only, never on a sidebar destination. A page names its own no-history parent in back_url, or opts out by emptying back_link. #}
+            {% if user.is_authenticated and not request.GET.public and not is_guest_surface and not is_framed %}{% back_nav as back %}{% if back.show %}{% block back_link %}<a href="{% block back_url %}{{ back.url }}{% endblock %}" class="pl-back" data-pl-back><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>Back</a>{% endblock back_link %}{% endif %}{% endif %}
             {% block content %}{% endblock %}
         </main>
     </div>

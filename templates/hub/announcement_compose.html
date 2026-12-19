@@ -7,14 +7,10 @@
 <link rel="stylesheet" href="{% static 'css/guild-announcements.css' %}">
 <link rel="stylesheet" href="{% static 'css/polls.css' %}">
 {% endblock %}
+{% block back_url %}{% if can_open_announcements %}{% url 'hub_announcements' %}{% else %}{% url 'hub_home' %}{% endif %}{% endblock %}
 {% block content %}
 {% include "_components/rich_editor_assets.html" %}
 
-{% if can_open_announcements %}
-<p class="pl-compose-back">
-  <a href="{% url 'hub_announcements' %}" class="hub-btn hub-btn--sm hub-btn--ghost" data-compose-back>&larr; Back to Email Members</a>
-</p>
-{% endif %}
 {# The heading and lead follow the Email | Poll choice below (#1764): its radios announce the kind as compose-kind. #}
 <div x-data="{ kind: '{{ compose_kind }}' }" @compose-kind.window="kind = $event.detail" data-compose-heading>
 <div style="display:flex;align-items:center;gap:0.625rem;flex-wrap:wrap;margin-bottom:0.5rem;"><h1 class="hub-page-title"><span x-show="kind !== 'poll'"{% if compose_kind == "poll" %} x-cloak{% endif %}>{{ compose_heading|default:"Email Members" }}</span><span x-show="kind === 'poll'"{% if compose_kind != "poll" %} x-cloak{% endif %} data-compose-poll-heading>New Poll</span></h1>{% if audience_value == "students" %}{% whats_new_button "classes.email-past-students" %}{% endif %}</div>

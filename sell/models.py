@@ -607,6 +607,14 @@ class Sale(models.Model):
         default="",
         help_text="The email the Shopper gave Stripe Checkout, where their receipt is sent. Blank sends none.",
     )
+    refunded_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text=(
+            "When the card's part was refunded in full (#1744), and its piece went back to Draft with the copy "
+            "returned. Blank while any of it stands. Stamped once, so a later refund never restocks twice."
+        ),
+    )
 
     objects = SaleQuerySet.as_manager()
 
@@ -688,17 +696,65 @@ class Sale(models.Model):
         """The PaymentIntent, under the name ``billing.payouts`` reads every share source's by."""
         return self.stripe_payment_intent_id
 
-    def split(self) -> SaleSplit:
+    @property
+    def refunded_cents(self) -> int:
+        """What refunds sent back so far (#1744): the succeeded ``billing.PaymentRefund`` rows. Reads ``refunds``
+        through any prefetch."""
+        from billing.models import PaymentRefund
+
+        return sum(row.amount_cents for row in self.refunds.all() if row.status == PaymentRefund.Status.SUCCEEDED)
+
+    @property
+    def refund_payment_intent_id(self) -> str:
+        """The PaymentIntent a refund goes to (``billing.refunds.RefundableSource``)."""
+        return self.stripe_payment_intent_id
+
+    @property
+    def refundable_cents(self) -> int:
+        """What a refund can still send back: the card's part less what refunds already did. A gift code's part
+        never goes back to a card."""
+        return self.card_cents - self.refunded_cents
+
+    def refund_receipt_context(self) -> dict[str, Any]:
+        """What ``billing.refunds`` reads to name this sale in a refund failure alert. No receipt goes to the
+        Shopper for a sale (#1744: refund emails are out of scope)."""
+        return {
+            "item_title": self.piece.title,
+            "recipient_email": "",
+            "recipient_name": self.buyer_label,
+            "payer_name": self.buyer_label,
+            "member": None,
+            "manage_url": self.piece.public_url,
+            "in_app_url": self.activity_url,
+        }
+
+    def on_fully_refunded(self, reason: str, actor: Any) -> None:
+        """The card's part is all refunded (#1744): the copy goes back on the shelf and the piece back to Draft,
+        so an artist relists it when ready. Runs once: ``refunded_at`` guards a second refund. Called by
+        ``billing.refunds`` inside its transaction."""
+        if self.refunded_at is not None:
+            return
+        self.refunded_at = timezone.now()
+        self.save(update_fields=["refunded_at"])
+        piece = Piece.objects.select_for_update().get(pk=self.piece_id)
+        piece.quantity += 1
+        piece.is_draft = True
+        piece.is_hidden = True
+        piece.save(update_fields=["quantity", "is_draft", "is_hidden", "updated_at"])
+
+    def split(self, refunded_cents: int = 0) -> SaleSplit:
         """This sale's money with the fixed card fee taken first (``sell.sales.card_fee_cents``, :func:`split_net`).
 
         The notice, Sell Your Work, the payout and Reconciliation all read this one split (#1586). Reads
-        ``artist_shares`` (prefetch it for many sales), first listed first.
+        ``artist_shares`` (prefetch it for many sales), first listed first. ``refunded_cents`` (#1744) splits what
+        the sale kept after refunds instead: Stripe keeps its fee, so the net is what was kept less the fee, and a
+        sale refunded in full splits nothing.
         """
         from sell.sales import card_fee_cents
 
         rows = list(self.artist_shares.all())
         fee_cents = card_fee_cents(self.price_cents)
-        net = self.price_cents - fee_cents
+        net = max(self.price_cents - refunded_cents - fee_cents, 0)
         past_lives, parts = split_net(net, self.past_lives_percent, [row.share_percent for row in rows])
         return SaleSplit(
             price_cents=self.price_cents,

@@ -568,17 +568,15 @@ class MemberQuerySet(models.QuerySet):
         )
 
     def piece_sellers(self) -> MemberQuerySet:
-        """Members Sell Your Work lets in while the switch is on (#1557): admins, and active holders of the permission.
+        """Members Sell Your Work lets in while the switch is on (every member since #1752): admins and active members.
 
         The queryset twin of :func:`hub.view_as.has_piece_sales_access`, which the co-artist picker
-        offers from. One row per member: the grant is read through ``Exists``, never a join.
+        offers from. Like every member picker (:meth:`without_hidden`), the ops override keeps the
+        example and review accounts out.
         """
-        holds = Exists(
-            AdminCapability.objects.filter(member=OuterRef("pk"), capability=AdminCapability.Capability.SELL_YOUR_WORK)
-        )
         return self.filter(
-            models.Q(fog_role=Member.FogRole.ADMIN) | (models.Q(status=Member.Status.ACTIVE) & models.Q(holds))
-        )
+            models.Q(fog_role=Member.FogRole.ADMIN) | models.Q(status=Member.Status.ACTIVE)
+        ).without_hidden()
 
     def without_hidden(self) -> MemberQuerySet:
         """Drop members under the ops override (``hide_from_directory``).
@@ -4904,9 +4902,6 @@ class AdminCapability(models.Model):
     the first opens the Social Media tab's Inbox, Content Calendar and Archive and every move on a post,
     the second the Archive alone, read only (``hub.view_as.social_manager_required`` and
     ``social_archive_access_required``). Admins pass both by the actual role.
-    ``SELL_YOUR_WORK`` (#1557) is action-only too: it opens Sell Your Work to an active member while the
-    Piece sales switch is on (``hub.view_as.has_piece_sales_access``), and only holders are offered as
-    co-artists. Admins pass by the actual role.
     ``COUNCIL_SECRETARY`` (#1737) is action-only too: it opens the Council Reminders page
     (``hub.view_as.council_secretary_required``) and routes nothing. Admins pass by the actual role.
     For every capability but ``REFUNDS`` the capability is the master switch: ONLY holders
@@ -4931,7 +4926,6 @@ class AdminCapability(models.Model):
         FULL_TOUR_GUIDE = "full_tour_guide", "Full Tour Guide"
         SOCIAL_MEDIA_MANAGER = "social_media_manager", "Social Media Manager"
         SOCIAL_ARCHIVE_VIEWER = "social_archive_viewer", "Social Archive Viewer"
-        SELL_YOUR_WORK = "sell_your_work", "Sell Your Work"
         COUNCIL_SECRETARY = "council_secretary", "Council Secretary"
 
     #: What each duty actually does, in one plain sentence — the SINGLE source of the
@@ -4986,10 +4980,6 @@ class AdminCapability(models.Model):
         Capability.SOCIAL_ARCHIVE_VIEWER: (
             "Sees the Social Media Archive of everything posted, and downloads its photos and videos. "
             "Cannot change anything."
-        ),
-        Capability.SELL_YOUR_WORK: (
-            "Lists pieces they made on Sell Your Work, to sell from the shelf, while piece sales are on. "
-            "Only members who hold it can be added as co-artists."
         ),
         Capability.COUNCIL_SECRETARY: (
             "Sets when Council Meeting reminders go out on Discord and by email, on the Council Reminders page."
@@ -5117,16 +5107,6 @@ class AdminCapability(models.Model):
             "Instagram link and who posted it. Open one to download its files.",
             (GuidePage("Archive", "social:archive"),),
         ),
-        Capability.SELL_YOUR_WORK: PermissionGuide(
-            Capability.SELL_YOUR_WORK.label,
-            DESCRIPTIONS[Capability.SELL_YOUR_WORK],
-            "Open Sell Your Work in the sidebar, then New Piece. Add photos, a price and how many you have, "
-            "press Save, then print the label from the ... menu and put it beside the piece on the shelf.",
-            (
-                GuidePage("Sell Your Work", "sell:pieces"),
-                GuidePage("Take the Walkthrough", "sell:pieces", "?tour=sell-your-work"),
-            ),
-        ),
         Capability.COUNCIL_SECRETARY: PermissionGuide(
             Capability.COUNCIL_SECRETARY.label,
             DESCRIPTIONS[Capability.COUNCIL_SECRETARY],
@@ -5212,7 +5192,6 @@ class SetupPermission(models.TextChoices):
     FULL_TOUR_GUIDE = "full_tour_guide", "Full Tour Guide"
     SOCIAL_MEDIA_MANAGER = "social_media_manager", "Social Media Manager"
     SOCIAL_ARCHIVE_VIEWER = "social_archive_viewer", "Social Archive Viewer"
-    SELL_YOUR_WORK = "sell_your_work", "Sell Your Work"
     COUNCIL_SECRETARY = "council_secretary", "Council Secretary"
     INSTRUCTOR = "instructor", "Instructor"
     ADMIN_ROLE = "admin_role", "Admin"

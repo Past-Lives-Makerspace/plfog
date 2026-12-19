@@ -17,7 +17,6 @@ import pytest
 from django.urls import reverse
 from playwright.sync_api import expect
 
-from membership.models import AdminCapability
 from tests.e2e.sell_your_work_spec import ARTIST_EMAIL, _piece, _sign_in
 
 PHONE = {"width": 390, "height": 844}
@@ -39,7 +38,6 @@ def describe_print_label_on_a_phone():
 
         BillingSettings.objects.update_or_create(pk=1, defaults={"piece_sales_enabled": True})
         artist = _sign_in(login_via_code, ARTIST_EMAIL, "Marisol Quintrell")
-        artist.admin_capabilities.create(capability=AdminCapability.Capability.SELL_YOUR_WORK)
         piece = _piece(artist, "Ember Glaze Teapot", "28.00", ((150, 82, 48), (60, 30, 22)))
         page.context.add_init_script(COUNT_PRINTS)
 

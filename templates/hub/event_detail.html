@@ -30,6 +30,8 @@ data-hero-position and the script at the end lands it.
 {# The Share button's script, as the class page loads it: it binds once on document behind a flag on window and registers no Alpine component, so the head is the right place (FRONTEND, Scripts under hx-boost). #}
 <script src="{% static 'js/class_share.js' %}" defer></script>
 {% endblock %}
+{# The HQ's way back below stands in for the layout's Back (#1762): this page is public, and a signed out visitor from the HQ still needs it. #}
+{% block back_link %}{% if not hq_back_hub %}{{ block.super }}{% endif %}{% endblock %}
 {% block content %}
 <div class="pl-event-page" data-event-page>
   {% if hq_back_hub %}

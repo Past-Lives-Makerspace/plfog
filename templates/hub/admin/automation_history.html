@@ -1,6 +1,7 @@
 {% extends "hub/base.html" %}
 {% load tab_picker %}
 {% block title %}{{ job.name }} History{% endblock %}
+{% block back_url %}{% url 'hub_admin_automations' %}{% endblock %}
 {% block content %}
 {% comment %}
 One automation's history (#898), built by hub.views.admin_automation_history: every run newest
@@ -9,7 +10,6 @@ a run (an admin's click, or an action whose run was pruned); each list pages wit
 each row with a Cancel that keeps the person on the server.
 {% endcomment %}
 {% include "components/page_header.html" with title=job.name description="Every run of this automation, newest first, with each thing it did and how it went." %}
-<p class="pl-automation-history__back"><a href="{% url 'hub_admin_automations' %}">&larr; Automations</a></p>
 
 {% if open_removals is not None %}
 <div class="hub-card pl-automation-history__card" data-open-removals>

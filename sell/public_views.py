@@ -40,6 +40,9 @@ WRONG_PIECE_TEMPLATE = "sell/public/wrong_piece.html"
 #: Tells the public topbar no tab of its own is open, so Classes is not marked current.
 NAV = {"public_nav": "piece"}
 
+#: The shop pages light the topbar's Shop link (#1752).
+SHOP_NAV = {"public_nav": "shop"}
+
 #: What the Shopper reads when Stripe could not open the payment page.
 CHECKOUT_FAILED = "We couldn't open the payment page just now. Try again in a minute."
 
@@ -292,7 +295,7 @@ def artist_shop(request: HttpRequest, artist_slug: str) -> HttpResponse:
     if artist is None:
         raise Http404
     pieces = Piece.objects.in_shop_of(artist)
-    return render(request, "sell/public/shop.html", {"artist": artist, "pieces": pieces, **NAV})
+    return render(request, "sell/public/shop.html", {"artist": artist, "pieces": pieces, **SHOP_NAV})
 
 
 @require_safe
@@ -300,4 +303,4 @@ def past_lives_shop(request: HttpRequest) -> HttpResponse:
     """``/shop/``: every Listed artist's pieces for sale, each card naming its artists (#1609)."""
     _shops_on()
     pieces = Piece.objects.in_past_lives_shop()
-    return render(request, "sell/public/shop.html", {"artist": None, "pieces": pieces, **NAV})
+    return render(request, "sell/public/shop.html", {"artist": None, "pieces": pieces, **SHOP_NAV})

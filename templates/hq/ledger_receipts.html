@@ -12,6 +12,7 @@ data-hq-receipts). Organisers only, as the ledger.
 <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="{% static 'css/hq.css' %}">
 {% endblock %}
+{% block back_url %}{% url 'hq:ledger' hub.slug %}{% endblock %}
 {% block content %}
 <div class="pl-hq-lg pl-hq-lg--report" data-hq-receipts>
   <header class="pl-hq-lg__header">
@@ -21,7 +22,6 @@ data-hq-receipts). Organisers only, as the ledger.
     </div>
     <div class="pl-hq-lg__actions pl-hq-lg__no-print" x-data>
       <button type="button" class="pl-hq-lg__btn" @click="window.print()" data-hq-rc-print>Print or save as PDF</button>
-      <a href="{% url 'hq:ledger' hub.slug %}" class="pl-hq-lg__back" data-hq-rc-back>&larr; Ledger</a>
     </div>
   </header>
 

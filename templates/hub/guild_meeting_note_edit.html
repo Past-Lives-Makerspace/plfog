@@ -3,11 +3,9 @@
 {# Add or edit one meeting note and its files and links: a guild's (#891, guild_meeting_note_edit) or the Council Meeting's (#1359, hub.council_notes_views). The view passes notes_scope, notes_back_url and notes_back_label. #}
 {% block title %}{% if note.pk %}Edit{% else %}Add{% endif %} meeting notes · {{ notes_scope }}{% endblock %}
 {% block extra_head %}{% if notes_council %}<link rel="stylesheet" href="{% static 'css/officer-home.css' %}">{% endif %}{% endblock %}
+{% block back_url %}{{ notes_back_url }}{% endblock %}
 {% block content %}
 <div x-data="{}">
-  <p style="margin-bottom:0.75rem;">
-    <a href="{{ notes_back_url }}" class="hub-btn hub-btn--sm hub-btn--ghost" data-meeting-note-back>← Back to {{ notes_back_label }}</a>
-  </p>
   <h1 class="hub-page-title">{% if note.pk %}Edit{% else %}Add{% endif %} {% if notes_council %}Council Meeting Notes{% else %}meeting notes{% endif %}</h1>
   {% if notes_council %}<p class="hub-text-muted pl-officer-lock" data-council-lock>{% include "hub/partials/_lock_icon.html" %}Guild officers and admins only. Posting new notes tells every guild officer by bell and email.</p>{% endif %}
 

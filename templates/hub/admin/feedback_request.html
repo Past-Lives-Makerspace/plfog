@@ -4,6 +4,7 @@
 {% block extra_head %}
 <link rel="stylesheet" href="{% static 'css/feedback.css' %}">
 {% endblock %}
+{% block back_url %}{% if is_admin %}{% url 'hub_admin_feedback_inbox' %}{% if inbox_query %}?{{ inbox_query }}{% endif %}{% else %}{{ block.super }}{% endif %}{% endblock %}
 {% block content %}
 {% comment %}
 One feedback request in the admin Feedback inbox (#693), built by
@@ -20,7 +21,6 @@ is_admin is the actual admin role. A request's assignee who is not an admin gets
 (no buttons) and the Conversation only.
 {% endcomment %}
 <div class="pl-feedback-admin">
-{% if is_admin %}<p class="pl-feedback-admin__back"><a href="{% url 'hub_admin_feedback_inbox' %}{% if inbox_query %}?{{ inbox_query }}{% endif %}" class="hub-btn hub-btn--sm hub-btn--ghost">&larr; Back to inbox</a></p>{% endif %}
 <h1 class="hub-page-title"><span class="pl-feedback-number" data-feedback-number>#{{ feedback_request.pk }}</span> {{ feedback_request.subject }}</h1>
 <p class="pl-feedback-admin__meta">
   <span class="hub-pill hub-pill--{{ feedback_request.status_tone }}" data-feedback-status="{{ feedback_request.status }}">{{ feedback_request.status_label }}</span>

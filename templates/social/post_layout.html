@@ -5,6 +5,7 @@
 <link rel="stylesheet" href="{% static 'css/social.css' %}">
 {% endblock %}
 
+{% block back_url %}{% url 'social:post' submission.pk %}{% endblock %}
 {% block content %}
 {% comment %}
 Edit Layout (social.team_views.layout, Morlock 2026-12-05): the class's best square photo. Pick one of
@@ -18,7 +19,6 @@ image and starts the square over, centred and as large as fits.
 {% endcomment %}
 <div class="hub-card">
     {% include "social/partials/_top.html" with description="Choose the photo and drag the square. The post, its catalog page and its flier all use it." %}
-    <p class="pl-social-back"><a href="{% url 'social:post' submission.pk %}">&#8249; Back to the post</a></p>
 
     {% include "social/_layout_form.html" %}
 </div>
