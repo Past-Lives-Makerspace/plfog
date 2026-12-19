@@ -24,7 +24,7 @@ from polls.models import (
     PollVote,
     WrittenAnswer,
 )
-from tests.membership.factories import GuildFactory, MemberFactory, MembershipPlanFactory
+from tests.membership.factories import MemberFactory, MembershipPlanFactory
 from tests.polls.factories import PollFactory, poll_with
 
 pytestmark = pytest.mark.django_db
@@ -47,22 +47,6 @@ def _open(*, allows_write_in: bool = True, votes: tuple[int, ...] = ()) -> Poll:
 
 def _named(name: str = SECRET_NAME) -> Member:
     return MemberFactory(full_legal_name=name, preferred_name="")
-
-
-def describe_posting_with_the_toggle():
-    def it_is_off_by_default():
-        user = User.objects.create_user(username="zorblaxwritein")
-
-        poll = Poll.post(question="Zorblax?", choices=["A", "B"], days=7, by=user, now=NOW)
-
-        assert poll.allows_write_in is False
-
-    def it_stores_the_toggle_when_on():
-        user = User.objects.create_user(username="zorblaxwriteon")
-
-        poll = Poll.post(question="Zorblax?", choices=["A", "B"], days=7, by=user, now=NOW, allows_write_in=True)
-
-        assert poll.allows_write_in is True
 
 
 def describe_voting_with_a_written_answer():
@@ -365,62 +349,3 @@ def describe_everyone_who_sees_results():
             assert "Quiet idea" in html
             assert ANONYMOUS in html
             assert "Zorblax Secret" not in html
-
-
-def describe_the_create_forms():
-    def it_offers_the_toggle_off_on_admin_tools_polls(client: Client):
-        User.objects.create_superuser(username="zorblaxtoggle", password="pass", email="zt@example.com")
-        client.login(username="zorblaxtoggle", password="pass")
-
-        html = client.get(reverse("polls:admin")).content.decode()
-
-        rail = html.split('class="pl-poll-compose__rail"', 1)[1]
-        assert "Let members write their own answer" in rail
-        assert "It counts as their one vote." in rail
-        assert 'name="allows_write_in" x-model="writeIn"' in rail
-        assert 'name="allows_write_in" x-model="writeIn" id="id_allows_write_in" checked' not in rail
-        assert "writeIn: false" in html
-
-    def it_previews_the_write_in_box_live_in_the_poll_column(client: Client):
-        User.objects.create_superuser(username="zorblaxpreview", password="pass", email="zp@example.com")
-        client.login(username="zorblaxpreview", password="pass")
-
-        html = client.get(reverse("polls:admin")).content.decode()
-        column = html.split('class="pl-poll-compose__poll"', 1)[1].split("</section>", 1)[0]
-
-        assert (
-            '<div class="pl-poll-compose__writein" x-show="writeIn" x-cloak data-compose-writein>'
-            "Members can also write their own answer here</div>"
-        ) in column
-
-    def it_keeps_the_switch_on_after_a_refusal(client: Client):
-        User.objects.create_superuser(username="zorblaxkeepon", password="pass", email="zk@example.com")
-        client.login(username="zorblaxkeepon", password="pass")
-        data = {"question": "Zorblax?", "choice": ["A"], "days": "7", "allows_write_in": "on"}
-
-        html = client.post(reverse("polls:admin_new"), data).content.decode()
-
-        assert "writeIn: true" in html
-        assert 'id="id_allows_write_in" checked' in html
-
-    def it_posts_a_site_wide_poll_with_the_toggle_on(client: Client):
-        User.objects.create_superuser(username="zorblaxtoggleon", password="pass", email="zo@example.com")
-        client.login(username="zorblaxtoggleon", password="pass")
-        data = {"question": "Zorblax?", "choice": ["A", "B"], "days": "7", "allows_write_in": "on"}
-
-        client.post(reverse("polls:admin_new"), data)
-
-        assert Poll.objects.get().allows_write_in is True
-
-    def it_posts_a_guild_poll_with_the_toggle_on(client: Client):
-        MembershipPlanFactory()
-        user = User.objects.create_user(username="zorblaxtogglelead", password="pass")
-        guild = GuildFactory(guild_lead=user.member)
-        client.force_login(user)
-        data = {"question": "Zorblax?", "choice": ["A", "B"], "days": "7", "allows_write_in": "on"}
-
-        page = client.get(reverse("hub_guild_detail", args=[guild.slug])).content.decode()
-        client.post(reverse("polls:guild_new", args=[guild.slug]), data)
-
-        assert "Let members write their own answer" in page
-        assert Poll.objects.get().allows_write_in is True

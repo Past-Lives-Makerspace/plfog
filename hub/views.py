@@ -986,18 +986,12 @@ def guild_detail(request: HttpRequest, slug: str) -> HttpResponse:
         acting_admin=bool(getattr(getattr(request, "view_as", None), "is_admin", False)),
     )
 
-    # The Polls tab (#925 part 2): shown when the guild has a poll or the viewer may post one
-    # (can_edit_guild). Three queries with polls, one without.
-    from polls.forms import NewPollForm
-    from polls.models import ANSWER_MAX_LENGTH, MAX_CHOICES, GuildPolls
+    # The Polls tab (#925 part 2, #1764): shown when the guild has a poll of either kind or the viewer
+    # may send one (can_edit_guild), who also sees each email poll's "N of M answered".
+    from polls.models import GuildPolls
 
-    guild_polls = GuildPolls.load(guild, member, dj_timezone.now())
+    guild_polls = GuildPolls.load(guild, member, dj_timezone.now(), is_sender=can_edit_this_guild)
     show_polls_tab = bool(guild_polls) or can_edit_this_guild
-    poll_form_context = (
-        {"poll_form": NewPollForm(), "max_choices": MAX_CHOICES, "answer_max_length": ANSWER_MAX_LENGTH}
-        if show_polls_tab and can_edit_this_guild
-        else {}
-    )
 
     guild_ct = ContentType.objects.get_for_model(Guild)
 
@@ -1069,7 +1063,6 @@ def guild_detail(request: HttpRequest, slug: str) -> HttpResponse:
             "meeting_notes": meeting_notes,
             "guild_polls": guild_polls,
             "show_polls_tab": show_polls_tab,
-            **poll_form_context,
             # Off in Guild Settings (#892): no section and no status query.
             "location_statuses": guild_location_statuses(guild) if guild.show_location_status else [],
         },
@@ -6138,6 +6131,32 @@ def hub_compose_test(request: HttpRequest) -> HttpResponse:
 
 @login_required
 @require_POST
+def hub_compose_poll_test(request: HttpRequest) -> HttpResponse:
+    """HTMX: email the sender the poll's go-live email as it will look (#1764 AC7); nothing is saved or answered.
+
+    Built from the posted Poll side, unsaved (:meth:`polls.models.PollDraft.send_test`); a poll that
+    would not save says why in the toast instead.
+    """
+    member = _get_member(request)
+    if not _can_enter_compose(request, member, request.POST.get("audience")):
+        return _compose_refused(request)
+    response = HttpResponse(status=204)
+    to = (cast(User, request.user).email or "").strip()
+    if not to:
+        trigger_toast(response, "Your account has no email address to send a test to.", "error")
+        return response
+    poll_form, questions, data = _validated_poll(request, None)
+    if data is None:
+        trigger_toast(response, _poll_first_error(poll_form, questions), "error")
+        return response
+    first_name = member.greeting_name.split(" ")[0] if member is not None else ""
+    data.send_test(to=to, first_name=first_name, now=dj_timezone.now())
+    trigger_toast(response, f"Test sent to {to}. Its link answers nothing.")
+    return response
+
+
+@login_required
+@require_POST
 def hub_compose_push_test(request: HttpRequest) -> HttpResponse:
     """HTMX: fire the draft's own push notification at the author's devices (never the spine).
 
@@ -7247,6 +7266,7 @@ def _send_poll_draft(request: HttpRequest, draft: AnnouncementDraft) -> HttpResp
     :meth:`AnnouncementDraft.queue_send` (site) or :meth:`AnnouncementDraft.send_in_request` refuses a
     row already sent or sending before anything opens. A site poll opens at Send, so members can
     answer while the queue emails them; ``open`` keeps the first window when the job reaches it.
+    Either way the sender lands on the poll's own page with its results (#1764 AC5).
     """
     from django.core.exceptions import ValidationError
     from django.utils import timezone
@@ -7265,13 +7285,13 @@ def _send_poll_draft(request: HttpRequest, draft: AnnouncementDraft) -> HttpResp
         if draft.send_email:
             note += " Its email reaches them within 15 minutes."
         messages.success(request, note)
-        return redirect(_announcements_sent_url())
+        return redirect(draft.poll.answer_path)
     try:
         emailed, total = draft.send_in_request()
     except refusals as exc:
         return _compose_send_refused(request, draft, exc)
     messages.success(request, f"Your poll is open for {total} recipient(s). {emailed} emailed.")
-    return redirect(_announcements_sent_url())
+    return redirect(draft.poll.answer_path)
 
 
 @login_required

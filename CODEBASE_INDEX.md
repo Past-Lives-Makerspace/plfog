@@ -69,7 +69,7 @@ Those thirteen plus `plfog/` are the whole of `INSTALLED_APPS` for this project.
 - `core/new_members.py` — Site Activity's New Members tab (#1115): each member the Airtable pull added lately with their welcome email (read by `awaiting_welcome_email`'s own conditions) and first sign in, and a lookup that searches the portal (`MemberQuerySet.matching_name_or_email`) and Airtable live
 
 ### polls
-- `Poll` / `PollChoice` / `PollVote` — a question, its 2 to 6 answers and one anonymous vote per member; `Poll.guild` (blank is site wide); `Poll.post` refuses while one is open in that scope, `PollCard` is one poll as one member sees it, `GuildPolls` a guild's Polls tab; written answers (`allows_write_in`, `PollVote.write_in`, named or Anonymous) where the poll takes them
+- `Poll` / `PollChoice` / `PollVote` — a question, its 2 to 6 answers and one anonymous vote per member; `Poll.guild` (blank is site wide); none posted since #1764 (every New Poll is an email poll) in that scope, `PollCard` is one poll as one member sees it, `GuildPolls` a guild's Polls tab; written answers (`allows_write_in`, `PollVote.write_in`, named or Anonymous) where the poll takes them
 ### hq
 - `EventHub` / `HubCard` / `HubGoal` — the Holiday Bizarre HQ: the one open hub, its door cards (kind, words, hidden) and its goal chips; `hq.services.goal_rows` counts the live kinds; `hq.access.can_run_hq` is who may open it (admins and ACTIVE guild officers)
 ### classes (book CMS; public pages on the classes host)

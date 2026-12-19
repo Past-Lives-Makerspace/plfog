@@ -42,7 +42,8 @@
 }
 
 /* Email Your Members (#1142): the card's frame, title and lead, out of inline styles. */
-.pl-guild-email-card { padding: 1.5rem; }
+/* First on the Email Members tab (#1764): the mailing list card follows it. */
+.pl-guild-email-card { padding: 1.5rem; margin-bottom: 1.5rem; }
 .pl-guild-email-card__title { margin: 0 0 0.5rem; }
 .pl-guild-email-card__lead { font-size: 0.875rem; margin: 0; }
 

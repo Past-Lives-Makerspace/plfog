@@ -4,8 +4,8 @@ While a poll is open, Home shows a Poll card; a tap on an answer swaps the card 
 in place over htmx (the URL does not change), with the member's answer marked, and a reload
 shows the same. Hide folds the card to one line and the
 member's choice holds across visits; an answered poll starts folded. With no poll open there is no
-Poll card and no Past Polls link. A guild's lead posts a poll from the guild's Polls tab through the
-real form (answers added in place), and a member votes there in place. Where a poll takes them, a
+Poll card and no Past Polls link. A guild's lead's New Poll opens the Email Members composer on
+Poll locked to the guild (#1764), and a member votes in an old poll in place on the tab. Where a poll takes them, a
 member writes their own answer on Home and it shows, anonymous, under the counts. Run with ``pytest -m e2e`` on PostgreSQL.
 """
 
@@ -19,7 +19,7 @@ from django.utils import timezone
 from playwright.sync_api import expect
 
 from membership.models import Member
-from polls.models import Poll, PollVote
+from polls.models import PollVote
 from tests.membership.factories import GuildFactory, MembershipPlanFactory
 from tests.polls.factories import poll_with
 
@@ -100,29 +100,26 @@ def describe_with_no_poll_open():
 
 
 def describe_a_guilds_polls_tab():
-    def it_lets_the_lead_post_a_poll_from_the_tab(page, live_server, login_via_code):
+    def it_opens_the_lead_a_new_poll_locked_to_the_guild(page, live_server, login_via_code):
         lead = _sign_in(login_via_code, "poll-lead-e2e@example.com")
         guild = GuildFactory(name="Zorblax E2E Guild", guild_lead=lead)
         page.goto(f"{live_server.url}{reverse('hub_guild_detail', args=[guild.slug])}?tab=polls")
 
-        page.locator("[data-guild-poll-toggle]").click()
-        form = page.locator("[data-guild-polls-tab] [data-new-poll-form]")
-        form.locator('textarea[name="question"]').fill("Zorblax which finish?")
-        answers = form.locator('input[name="choice"]')
-        answers.nth(0).fill("Oil")
-        answers.nth(1).fill("Wax")
-        form.locator("[data-add-choice]").click()
-        form.locator('input[name="choice"]').nth(2).fill("Shellac")
-        form.locator("[data-poll-lengths]").get_by_text("2 weeks").click()
-        expect(form.locator("[data-compose-closes]")).to_contain_text("Closes ")
-        form.locator("[data-post-poll]").click()
+        page.locator("[data-guild-new-poll]").click()
 
-        open_poll = page.locator("[data-guild-open-poll]")
-        expect(open_poll).to_contain_text("Zorblax which finish?")
-        poll = Poll.objects.get()
-        assert poll.guild == guild
-        assert [choice.text for choice in poll.choices.all()] == ["Oil", "Wax", "Shellac"]
-        assert poll.closes_at - poll.opens_at == timedelta(days=14)
+        expect(page).to_have_url(
+            f"{live_server.url}{reverse('hub_compose')}?audience=guild:{guild.pk}&lock=1&kind=poll"
+        )
+        heading = page.get_by_role("heading", level=1)
+        expect(heading).to_have_accessible_name("New Poll")
+        expect(page.locator(".pl-compose-locked")).to_contain_text("Zorblax E2E Guild")
+        expect(page.locator('[data-compose-kind="poll"]')).to_be_checked()
+        expect(page.locator("[data-compose-poll-lead]")).to_be_visible()
+
+        # The heading follows the Email | Poll choice (#1764), and Email mode reads as it always has.
+        page.locator(".pl-compose-kind__option", has_text="Email").click()
+        expect(heading).to_have_accessible_name("Email the members of Zorblax E2E Guild")
+        expect(page.locator("[data-compose-poll-lead]")).to_be_hidden()
 
     def it_lets_a_member_vote_in_place_on_the_tab(page, live_server, login_via_code):
         _sign_in(login_via_code, "poll-guild-voter-e2e@example.com")
