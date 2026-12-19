@@ -5,6 +5,7 @@
 <link rel="stylesheet" href="{% static 'css/social.css' %}">
 {% endblock %}
 
+{% block back_url %}{% url 'social:submit' %}#my-submissions{% endblock %}
 {% block content %}
 {% comment %}
 A member's edit of their own submission (#1457 part 3, social.views.edit_mine): caption, handles, and the
@@ -17,8 +18,6 @@ Context: form (social.forms.MemberEditForm), submission, files ([{id, name, url,
 {% endcomment %}
 <div class="hub-card">
     {% include "social/partials/_top.html" with title="Edit My Submission" description="Change your caption, the handles to tag and the order of your photos and videos." %}
-
-    <p class="pl-social-back"><a href="{% url 'social:submit' %}#my-submissions">&#8249; My Submissions</a></p>
 
     {% if submission.status == "scheduled" %}
     <p class="pl-social-panel pl-social-panel__lead" data-social-edit-scheduled>This post is on the Content Calendar for {{ submission.scheduled_for|date:"l, F j" }}. Your changes go to the social media team, and the calendar keeps the current version until they approve them.</p>

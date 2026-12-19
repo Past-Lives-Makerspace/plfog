@@ -54,6 +54,7 @@ HEAD_ORDER = (
     "js/app-store-badges.js",
     "js/native-downloads.js",
     "js/native-new-tab-links.js",
+    "js/back_nav.js",
 )
 
 

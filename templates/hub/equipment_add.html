@@ -5,10 +5,8 @@
 <link rel="stylesheet" href="{% static 'css/equipment-manage.css' %}">
 {% endblock %}
 
+{% block back_url %}{% url 'hub_equipment_index' %}{% endblock %}
 {% block content %}
-<div style="margin-bottom:1rem;">
-  <a href="{% url 'hub_equipment_index' %}" class="hub-btn hub-btn--sm hub-btn--ghost">← Back to Reservations</a>
-</div>
 {% include "components/page_header.html" with title="Add Equipment" description="Add a shared tool, room, or space to the Reservations page." %}
 
 <div class="hub-card pl-equip-form-card">

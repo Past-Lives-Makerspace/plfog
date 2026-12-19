@@ -4,6 +4,7 @@
 {% block extra_head %}
 <link rel="stylesheet" href="{% static 'css/cubbies.css' %}">
 {% endblock %}
+{% block back_url %}{% url 'hub_cubby_edit' cubby.pk %}{% endblock %}
 {% block content %}
 {% comment %}
 Link Existing Subscription (#1533, mockups/1533-link-subscription.html views list, list-linked, list-error,
@@ -15,7 +16,6 @@ page again with the modal open. Context: cubby, guild, rows (LinkRow list, None 
 answer), total, filters, show, query, link_form, link_row.
 {% endcomment %}
 {% include "hub/cubbies/_icons.html" %}
-<a href="{% url 'hub_cubby_edit' cubby.pk %}" class="pl-cubby-back" data-cubby-back><svg class="pl-cubby-ico" aria-hidden="true"><use href="#i-chev-left"/></svg>Cubby {{ cubby.label }}</a>
 <div class="pl-cubby-manage-head">
   <div>
     <h1 class="hub-page-title">Link a Subscription to {{ cubby.label }}</h1>

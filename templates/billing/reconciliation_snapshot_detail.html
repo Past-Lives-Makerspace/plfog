@@ -4,11 +4,11 @@
 
 {% block title %}Reconciliation Snapshot — Past Lives{% endblock %}
 
+{% block back_url %}/billing/admin/dashboard/?tab=reconciliation{% endblock %}
 {% block content %}
 
 <div class="pl-dashboard">
   <div>
-    <a href="/billing/admin/dashboard/?tab=reconciliation" class="pl-text-muted">&larr; Back to reconciliation</a>
     <h1 class="pl-card__title" style="margin-top:0.75rem">{{ snapshot.title|default:"Reconciliation" }}</h1>
     <p class="pl-text-muted">{{ snapshot.period_start|date:"M j" }} – {{ snapshot.period_end|date:"M j, Y" }}</p>
     {# #986: the month's audit report, printed from what this snapshot froze. #}

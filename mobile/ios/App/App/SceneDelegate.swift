@@ -14,6 +14,16 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
         SceneDelegateProxy.shared.scene(scene, willConnectTo: session, options: connectionOptions)
 
+        // A swipe from the left edge goes back a page (#1762), as Safari's does. WKWebView ships with
+        // it off and Capacitor has no setting for it, so turn it on once the bridge has its web view.
+        var swipeToken: NSObjectProtocol?
+        swipeToken = NotificationCenter.default.addObserver(forName: .capacitorViewDidAppear, object: nil, queue: .main) { [weak self] _ in
+            if let swipeToken {
+                NotificationCenter.default.removeObserver(swipeToken)
+            }
+            (self?.window?.rootViewController as? CAPBridgeViewController)?.webView?.allowsBackForwardNavigationGestures = true
+        }
+
         // A Universal Link that launched the app. The bridge has not loaded its first page yet, so
         // wait for its first viewDidAppear, the same moment Capacitor's proxy replays these.
         let links = connectionOptions.userActivities.compactMap(Self.universalLink)

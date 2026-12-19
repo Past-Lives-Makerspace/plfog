@@ -1,0 +1,9 @@
+bump = "minor"
+date = "2026-12-18"
+title = "A Back button on every page"
+changes = [
+  "Every page below a menu item now has a Back button at the top that returns you to the page you were just on, even in the installed app, which has no browser Back.",
+  "Opened a page from an email or a notification? Back takes you up to the menu item it belongs to.",
+  "In the iPhone app, swiping from the left edge goes back a page too, from the next app update.",
+]
+requests = [79]
