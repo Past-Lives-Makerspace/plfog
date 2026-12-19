@@ -259,27 +259,56 @@ def email_poll_link(request: HttpRequest, token: str) -> HttpResponse:
     try:
         poll, member = EmailPoll.read_answer_token(token, timezone.now())
     except BadPollLinkError as error:
-        message = str(error)
-        status = 400 if message == BAD_LINK else 200
-        return render(
-            request,
-            "polls/ask_bad_link.html",
-            {**_get_hub_context(request), "message": message, "is_closed": message != BAD_LINK, "sign_in_url": sign_in},
-            status=status,
-        )
+        return _bad_link(request, str(error))
     return _email_poll_page(request, poll, member, here=request.path)
 
 
+def email_poll_address_link(request: HttpRequest, token: str) -> HttpResponse:
+    """A guild mailing list address's emailed link (#1764 AC10): answers as that address, no account, no sign in.
+
+    The token names the poll and the address, never an account, so nobody is signed in and no
+    session is used. It works while the poll is open; a tampered token or a closed poll lands on
+    the same friendly page as a member's link. GET only shows the page.
+    """
+    try:
+        poll, email = EmailPoll.read_address_token(token, timezone.now())
+    except BadPollLinkError as error:
+        return _bad_link(request, str(error))
+    return _email_poll_page(request, poll, None, here=request.path, email=email)
+
+
+def _bad_link(request: HttpRequest, message: str) -> HttpResponse:
+    """The friendly page for a bad or closed poll link: 400 for a bad one, 200 for a closed poll."""
+    sign_in = f"{reverse('account_login')}?next={reverse('polls:mine')}"
+    return render(
+        request,
+        "polls/ask_bad_link.html",
+        {**_get_hub_context(request), "message": message, "is_closed": message != BAD_LINK, "sign_in_url": sign_in},
+        status=400 if message == BAD_LINK else 200,
+    )
+
+
 def _email_poll_page(
-    request: HttpRequest, poll: EmailPoll, member: Member, *, here: str, is_sender: bool = False
+    request: HttpRequest,
+    poll: EmailPoll,
+    member: Member | None,
+    *,
+    here: str,
+    is_sender: bool = False,
+    email: str = "",
 ) -> HttpResponse:
-    """Show the poll for ``member``, or save their answers on a POST and come back to ``here``.
+    """Show the poll for ``member``, or for the mailing list address ``email`` when ``member`` is None
+    (#1764), or save their answers on a POST and come back to ``here``.
 
     ``is_sender`` (the plain link only) shows a sender the results without their answering; the
-    emailed link names a member, not a sender.
+    emailed links name a member or an address, not a sender.
     """
     now = timezone.now()
-    page = EmailPollPage.load(poll, member, now, is_sender=is_sender)
+    page = (
+        EmailPollPage.load(poll, member, now, is_sender=is_sender)
+        if member is not None
+        else EmailPollPage.for_address(poll, email, now)
+    )
     questions = list(poll.questions.prefetch_related("options"))
     form = None
     if page.can_answer:
@@ -287,7 +316,7 @@ def _email_poll_page(
             form = EmailPollAnswerForm(request.POST, questions=questions)
             if form.is_valid():
                 try:
-                    poll.answer(member=member, answers=form.answers, now=now, write_ins=form.write_ins)
+                    poll.answer(member=member, email=email, answers=form.answers, now=now, write_ins=form.write_ins)
                 except AnswerRefusedError as error:
                     form.add_error(None, str(error))
                 else:
@@ -296,7 +325,7 @@ def _email_poll_page(
                     )
                     return redirect(here)
         else:
-            form = EmailPollAnswerForm(questions=questions, saved=poll.answers_of(member))
+            form = EmailPollAnswerForm(questions=questions, saved=poll.answers_of(member, email=email))
     return render(
         request,
         "polls/ask.html",

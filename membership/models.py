@@ -9321,8 +9321,8 @@ class AnnouncementDraft(models.Model):
         """The accounts a poll to this audience is sent to (#1142): who the same email reaches, members only.
 
         Each audience reads the same set its email send passes, selection and added people
-        included. Email-only addresses (guests, mailing list addresses, instructors with no
-        account) are left out, because a poll is answered as a member.
+        included. Email-only addresses (guests, instructors with no account) are left out; a
+        guild's mailing list addresses get it as addresses instead (:meth:`poll_recipient_emails`, #1764).
         """
         from core.events import resolvers
         from core.events.registry import Recipients
@@ -9348,6 +9348,20 @@ class AnnouncementDraft(models.Model):
             Recipients.ALL_ACTIVE_MEMBERS, {"include_never_logged_in": self.include_never_logged_in}
         )
         return {user.pk for user, _reason in everyone}
+
+    def poll_recipient_emails(self) -> set[str]:
+        """The mailing list addresses a poll to this audience is sent to (#1764 AC10), lower-cased.
+
+        Only a guild's: its mailing list less anyone who unsubscribed (#1766), narrowed to the saved
+        checklist when there is one, as its email send reads them. Every other audience reaches members only.
+        :meth:`polls.models.EmailPoll.record_addresses` leaves out any a member recipient already uses.
+        """
+        if self.audience != self.Audience.GUILD or self.guild is None:
+            return set()
+        # The list as it stands, less anyone who unsubscribed (#1766); a saved checklist only narrows it.
+        listed = {address.strip().lower() for address in self.guild.mailing_list_emails_deduped(set())}
+        selected = self._selected_custom_emails()
+        return listed if selected is None else listed & {address.strip().lower() for address in selected}
 
     @property
     def poll_signature(self) -> "list[tuple[str, str, tuple[str, ...]]]":

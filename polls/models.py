@@ -498,6 +498,8 @@ MAX_OPTIONS = 4
 INTRO_MAX_LENGTH = 500
 OPEN_ANSWER_MAX_LENGTH = 2000
 _ANSWER_TOKEN_SALT = "polls.email-poll-answer"
+#: A mailing list address's own link (#1764 AC10) signs with its own salt, so it can never pass as a member's.
+_ADDRESS_TOKEN_SALT = "polls.email-poll-address"
 #: What a member outside the audience reads on the plain link of an audience only poll.
 DIFFERENT_GROUP = "This poll was sent to a different group."
 POLL_CLOSED = "This poll has closed."
@@ -510,6 +512,9 @@ _ANNOUNCEMENT_EVENT = "site_announcement"
 #: What a submission with every question left blank reads: a response always holds an answer.
 NO_ANSWERS = "Answer at least one question."
 BAD_LINK = "This link is not valid."
+#: What a member who answered reads in place of a mailing list address in Full results (#1764):
+#: only the poll's senders and admins see the address itself.
+MAILING_LIST_GUEST = "Mailing list guest"
 #: The token in a test email's Answer the Poll link (#1764 AC7): it names no poll and answers nothing.
 TEST_LINK_TOKEN = "test"
 
@@ -969,6 +974,9 @@ class EmailPoll(models.Model):
         with transaction.atomic():
             self.save(update_fields=["opens_at", "closes_at", "remind_at"])
             self.record_recipients(self.draft.poll_recipient_ids())
+            if self.draft.send_email:
+                # An address can only take part by email, so with the email off none is sent the poll.
+                self.record_addresses(self.draft.poll_recipient_emails())
 
     def record_recipients(self, user_ids: set[int]) -> None:
         """Note who this poll was sent to: the member of each account in ``user_ids``.
@@ -981,6 +989,24 @@ class EmailPoll(models.Model):
         member_pks = Member.objects.filter(user_id__in=list(user_ids)).values_list("pk", flat=True)
         EmailPollRecipient.objects.bulk_create(
             (EmailPollRecipient(poll=self, member_id=pk) for pk in member_pks), ignore_conflicts=True
+        )
+
+    def record_addresses(self, addresses: set[str]) -> None:
+        """Note the guild mailing list addresses this poll was sent to (#1764 AC10), lower-cased.
+
+        An address that a member recipient's account already uses is left out, so nobody gets the
+        poll twice. Recording an address twice changes nothing.
+        """
+        reached = {
+            address.strip().lower()
+            for address in self.recipients.filter(member__user__isnull=False).values_list(
+                "member__user__email", flat=True
+            )
+            if address
+        }
+        fresh = sorted({address.strip().lower() for address in addresses if address.strip()} - reached)
+        EmailPollRecipient.objects.bulk_create(
+            (EmailPollRecipient(poll=self, email=address) for address in fresh), ignore_conflicts=True
         )
 
     def is_recipient(self, member: Member) -> bool:
@@ -997,6 +1023,46 @@ class EmailPoll(models.Model):
         if self.audience_only and not self.is_recipient(member):
             return DIFFERENT_GROUP
         return ""
+
+    def address_refusal(self, email: str, now: datetime) -> str:
+        """Why the mailing list address ``email`` may not answer at ``now`` (#1764 AC10), or ``""``.
+
+        Closed (or never sent) polls refuse it, and so does an address the poll was not sent to.
+        """
+        if not self.is_open(now):
+            return POLL_CLOSED
+        if not self.recipients.filter(member__isnull=True, email=email).exists():
+            return DIFFERENT_GROUP
+        return ""
+
+    def make_address_token(self, email: str) -> str:
+        """The token in a mailing list address's email link (#1764 AC10): it names the poll and the address, nothing else."""
+        return signing.dumps({"poll": self.pk, "email": email}, salt=_ADDRESS_TOKEN_SALT)
+
+    @staticmethod
+    def read_address_token(token: str, now: datetime) -> tuple[EmailPoll, str]:
+        """The poll and mailing list address an address's emailed link names, while the poll is open.
+
+        It names an address and never an account, so it signs nobody in.
+
+        Raises:
+            BadPollLinkError: The token is tampered or unreadable (a member's token included, as it
+                has its own salt), names an address the poll was not sent to, or its poll has closed.
+        """
+        try:
+            data = signing.loads(token, salt=_ADDRESS_TOKEN_SALT)
+        except signing.BadSignature as error:
+            raise BadPollLinkError(BAD_LINK) from error
+        recipient = (
+            EmailPollRecipient.objects.select_related("poll__draft")
+            .filter(poll_id=data["poll"], member__isnull=True, email=data["email"])
+            .first()
+        )
+        if recipient is None:
+            raise BadPollLinkError(BAD_LINK)
+        if not recipient.poll.is_open(now):
+            raise BadPollLinkError(POLL_CLOSED)
+        return recipient.poll, recipient.email
 
     def make_answer_token(self, member: Member) -> str:
         """The personal token in ``member``'s email link: it names them and this poll."""
@@ -1023,17 +1089,20 @@ class EmailPoll(models.Model):
             raise BadPollLinkError(BAD_LINK)
         if not recipient.poll.is_open(now):
             raise BadPollLinkError(POLL_CLOSED)
-        return recipient.poll, recipient.member
+        # The filter names a member, so this row is never a mailing list address's (#1764).
+        return recipient.poll, cast("Member", recipient.member)
 
     def answer(
         self,
         *,
-        member: Member,
+        member: Member | None = None,
+        email: str = "",
         answers: dict[int, Given],
         now: datetime,
         write_ins: dict[int, str] | None = None,
     ) -> EmailPollResponse:
-        """Save ``member``'s answers, replacing any they gave before: the one way an answer is written.
+        """Save ``member``'s answers, or a mailing list address's (``email``, #1764 AC10), replacing any
+        given before: the one way an answer is written.
 
         ``answers`` maps a question's pk to the text written (open-ended) or the option picked: an
         option pk as an int or a string of digits (as a form posts it), or a list of them. Every
@@ -1046,7 +1115,9 @@ class EmailPoll(models.Model):
                 options, an answer has the wrong shape, a written answer is too long, or nothing at
                 all was answered (``NO_ANSWERS``).
         """
-        refusal = self.answer_refusal(member, now)
+        if (member is None) == (not email):
+            raise ValueError("Answer as a member or as an address, exactly one.")
+        refusal = self.answer_refusal(member, now) if member is not None else self.address_refusal(email, now)
         if refusal:
             raise AnswerRefusedError(refusal)
         rows = [
@@ -1058,7 +1129,7 @@ class EmailPoll(models.Model):
             # Only an all open-ended poll gets here; an empty response would count as answered.
             raise AnswerRefusedError(NO_ANSWERS)
         with transaction.atomic():
-            response, created = EmailPollResponse.objects.get_or_create(poll=self, member=member)
+            response, created = EmailPollResponse.objects.get_or_create(poll=self, member=member, email=email)
             response = EmailPollResponse.objects.select_for_update().get(pk=response.pk)
             if not created:
                 response.save(update_fields=["updated_at"])
@@ -1083,7 +1154,7 @@ class EmailPoll(models.Model):
         """
         if member is None:
             return ResultsLevel.NONE
-        if is_sender or member.is_fog_admin or (member.user_id is not None and member.user_id == self.draft.author_id):
+        if self.sees_addresses(member, is_sender=is_sender):
             return ResultsLevel.FULL
         if self.public_results:
             return ResultsLevel.TOTALS
@@ -1091,13 +1162,27 @@ class EmailPoll(models.Model):
             answered = self.responses.filter(member=member).exists()
         return ResultsLevel.FULL if answered else ResultsLevel.NONE
 
+    def sees_addresses(self, member: Member, *, is_sender: bool = False) -> bool:
+        """Whether ``member`` is a sender (``is_sender``, or the draft's author) or an admin (#1764).
+
+        They see everything, a mailing list address by itself included; any other Full viewer reads
+        :data:`MAILING_LIST_GUEST` in its place.
+        """
+        return (
+            is_sender or member.is_fog_admin or (member.user_id is not None and member.user_id == self.draft.author_id)
+        )
+
     def may_see_results(self, member: Member | None, *, is_sender: bool = False) -> bool:
         """Whether ``member`` sees any results at all (:meth:`results_level` is not None)."""
         return self.results_level(member, is_sender=is_sender) != ResultsLevel.NONE
 
-    def results(self, *, full: bool = True) -> EmailPollResults:
-        """The results: everything in four queries, or with ``full`` off the pick totals alone, which never reads a name."""
-        return EmailPollResults.load(self, full=full)
+    def results(self, *, full: bool = True, show_addresses: bool = False) -> EmailPollResults:
+        """The results: everything in four queries, or with ``full`` off the pick totals alone, which never reads a name.
+
+        A mailing list address shows by itself only with ``show_addresses`` (:meth:`sees_addresses`);
+        otherwise it reads :data:`MAILING_LIST_GUEST`.
+        """
+        return EmailPollResults.load(self, full=full, show_addresses=show_addresses)
 
     def results_email_html(self) -> SafeString:
         """The results email's block under the sender's message (#1142 AC15): each pick question's bars.
@@ -1136,13 +1221,14 @@ class EmailPoll(models.Model):
 
         Its body is blank for the sender to write; the bars come from :meth:`results_email_html` under
         it. A guild or class draft's checklist starts as exactly the people the poll was sent to,
-        with no mailing list address; any other audience sends to them directly
+        the guild's mailing list addresses among them (#1764 AC11); any other audience sends to them directly
         (``AnnouncementDraft.results_recipient_ids``). Nothing is sent.
         """
         from membership.models import AnnouncementDraft
 
         source = self.draft
         users = sorted(self.recipients.filter(member__user__isnull=False).values_list("member__user_id", flat=True))
+        addresses = sorted(self.recipients.filter(member__isnull=True).values_list("email", flat=True))
         return AnnouncementDraft.objects.create(
             kind=AnnouncementDraft.Kind.EMAIL,
             author=source.author,
@@ -1151,17 +1237,19 @@ class EmailPoll(models.Model):
             audience=source.audience,
             guild=source.guild,
             class_offering=source.class_offering,
-            recipient_selection={"users": users, "custom": []},
+            recipient_selection={"users": users, "custom": addresses},
             include_waitlist=source.include_waitlist,
             results_of_poll=self,
         )
 
-    def answers_of(self, member: Member) -> SavedAnswers:
-        """``member``'s saved answers: by question pk, the text written or the option pks picked,
-        and the text typed for any write-in they picked. Empty if none. One query."""
+    def answers_of(self, member: Member | None, *, email: str = "") -> SavedAnswers:
+        """``member``'s saved answers, or with ``member`` None the mailing list address ``email``'s: by
+        question pk, the text written or the option pks picked, and the text typed for any write-in
+        they picked. Empty if none. One query."""
         saved: dict[int, str | list[int]] = {}
         write_ins: dict[int, str] = {}
-        for answer in EmailPollAnswer.objects.filter(response__poll=self, response__member=member).order_by("pk"):
+        given = EmailPollAnswer.objects.filter(response__poll=self, response__member=member, response__email=email)
+        for answer in given.order_by("pk"):
             if answer.option_id is None:
                 saved[answer.question_id] = answer.text
                 continue
@@ -1179,6 +1267,14 @@ class EmailPoll(models.Model):
 
         return reverse("polls:email_poll", args=[self.pk])
 
+    def address_link(self, email: str) -> str:
+        """The mailing list address ``email``'s own link (#1764 AC10), absolute for an email: it answers as that address."""
+        from django.urls import reverse
+
+        from core.urls_util import member_absolute_url
+
+        return member_absolute_url(reverse("polls:email_poll_address_link", args=[self.make_address_token(email)]))
+
     def answer_link(self, member: Member) -> str:
         """``member``'s personal link, absolute for an email: it answers as them without signing in."""
         from django.urls import reverse
@@ -1195,7 +1291,9 @@ class EmailPoll(models.Model):
         Email when it goes live is off. Skips anyone who turned off the makerspace announcement
         email on Settings; the event's own Email switch applies inside ``emit`` as well. Every
         email shares the period ``email_poll:<pk>:live`` and the ledger keys on each person, so a
-        retried send (the site queue) emails only those the first run did not reach.
+        retried send (the site queue) emails only those the first run did not reach. A mailing list
+        address (#1764 AC10) gets its own email with its own address link, deduped on the ledger by
+        address.
 
         Returns:
             How many people were emailed.
@@ -1207,21 +1305,56 @@ class EmailPoll(models.Model):
             raise ValueError("Open the poll before emailing it.")
         if not self.draft.send_email:
             return 0
-        return self._email_each(self.recipients.all(), EMAIL_POLL_LIVE, self.email_subject, "live")
+        members = self._email_each(
+            self.recipients.filter(member__isnull=False), EMAIL_POLL_LIVE, self.email_subject, "live"
+        )
+        # An address that unsubscribed since the poll opened (#1766) is not emailed.
+        from membership.models import GuildMailingListOptOut
+
+        left = (
+            GuildMailingListOptOut.objects.addresses_for(cast("Guild", self.draft.guild)) if self.draft.guild else set()
+        )
+        addresses = self._email_addresses(
+            self.recipients.filter(member__isnull=True).exclude(email__in=sorted(left)),
+            EMAIL_POLL_LIVE,
+            self.email_subject,
+            "live",
+        )
+        return members + addresses
 
     def remind(self) -> int:
         """Email the one reminder to everyone recorded at :meth:`open` who has not answered (#1142 part 4).
 
         Sent whatever "Email when it goes live" says: the reminder is its own switch. Follows the
         announcement email switch like :meth:`deliver`, under the period
-        ``email_poll:<pk>:reminder``, so a retried run reminds nobody twice.
+        ``email_poll:<pk>:reminder``, so a retried run reminds nobody twice. A mailing list address
+        (#1764 AC10) is reminded only while it is still on the guild's mailing list and has not
+        unsubscribed from it (#1766).
 
         Returns:
             How many people were emailed.
         """
-        answered = EmailPollResponse.objects.filter(poll=self).values("member_id")
-        waiting = self.recipients.exclude(member_id__in=answered)
-        return self._email_each(waiting, EMAIL_POLL_REMINDER, f"Poll closing soon: {self.draft.title}", "reminder")
+        from membership.models import GuildMailingListEmail, GuildMailingListOptOut
+
+        subject = f"Poll closing soon: {self.draft.title}"
+        responses = EmailPollResponse.objects.filter(poll=self)
+        # Only the member rows: a NULL in a NOT IN list would leave every member out.
+        answered = responses.filter(member__isnull=False).values("member_id")
+        waiting = self.recipients.filter(member__isnull=False).exclude(member_id__in=answered)
+        listed = {
+            address.strip().lower()
+            for address in GuildMailingListEmail.objects.filter(guild=self.draft.guild, user__isnull=True).values_list(
+                "email", flat=True
+            )
+        }
+        # An address that unsubscribed keeps its list row (#1766), so it is taken out here.
+        listed -= GuildMailingListOptOut.objects.addresses_for(cast("Guild", self.draft.guild))
+        unanswered = self.recipients.filter(member__isnull=True, email__in=sorted(listed)).exclude(
+            email__in=responses.filter(member__isnull=True).values("email")
+        )
+        return self._email_each(waiting, EMAIL_POLL_REMINDER, subject, "reminder") + self._email_addresses(
+            unanswered, EMAIL_POLL_REMINDER, subject, "reminder"
+        )
 
     def _email_each(self, recipients: models.QuerySet[EmailPollRecipient], event: str, subject: str, name: str) -> int:
         """Emit ``event`` once per recipient with an account, each with their own link, as ``polls/emails/email_poll_<name>``.
@@ -1237,11 +1370,12 @@ class EmailPoll(models.Model):
         from core.events.senders import emit_with_email_shell
 
         rows = list(recipients.select_related("member__user").filter(member__user__isnull=False))
-        muted = _announcement_email_off({cast(int, row.member.user_id) for row in rows})
+        # Every row here is a member's: the filter above drops the mailing list addresses (#1764).
+        muted = _announcement_email_off({cast(int, cast("Member", row.member).user_id) for row in rows})
         question_count = self.questions.count()
         emailed = 0
         for row in rows:
-            member = row.member
+            member = cast("Member", row.member)
             if member.user_id in muted:
                 continue
             result = emit_with_email_shell(
@@ -1259,6 +1393,68 @@ class EmailPoll(models.Model):
             )
             emailed += sum(1 for _user_pk, channel in result.delivered if channel is Channel.EMAIL)
         return emailed
+
+    def _email_addresses(
+        self, recipients: models.QuerySet[EmailPollRecipient], event: str, subject: str, name: str
+    ) -> int:
+        """Emit ``event`` once per mailing list address in ``recipients`` (#1764 AC10), each with its own address link.
+
+        Email only, to that address and to no account (``recipient_user_ids`` empty), under the
+        period ``email_poll:<pk>:<name>``; the ledger keys on the address, so a retried run emails
+        nobody twice. It goes as a guild mailing list guest's email (#1766): its footer's unsubscribe
+        line and ``List-Unsubscribe`` headers leave this guild's list, like the guild's announcements.
+
+        Returns:
+            How many addresses were emailed.
+        """
+        from core.email_prefs import GuildListLink
+        from core.events.emit import emit
+        from core.events.registry import Channel
+        from core.events.senders import email_shell_message
+
+        rows = list(recipients)
+        if not rows:
+            return 0
+        guild = cast("Guild", self.draft.guild)
+        link = GuildListLink(guild_pk=guild.pk, guild_name=guild.name)
+        question_count = self.questions.count()
+        emailed = 0
+        for row in rows:
+            message = email_shell_message(
+                event_key=event,
+                subject=subject,
+                text_template=f"polls/emails/email_poll_{name}.txt",
+                html_template=f"polls/emails/email_poll_{name}.html",
+                template_context=self._address_email_context(row.email, question_count),
+                url=self.answer_path,
+            )
+            result = emit(
+                event,
+                actor=self.draft.author,
+                # No account: the single_user resolver resolves nobody, so the address is the only delivery.
+                context={"user": None},
+                url=self.answer_path,
+                messages={Channel.EMAIL: message},
+                extra_emails=[row.email],
+                extra_emails_guild_list=link,
+                period=f"email_poll:{self.pk}:{name}",
+                recipient_user_ids=set(),
+                log_activity=False,
+            )
+            emailed += sum(1 for _user_pk, channel in result.delivered if channel is Channel.EMAIL)
+        return emailed
+
+    def _address_email_context(self, email: str, question_count: int) -> dict[str, Any]:
+        """What the poll emails read for a mailing list address: its own link, and no Polls page (it has no account)."""
+        return {
+            "first_name": "there",
+            "title": self.draft.title,
+            "intro": self.intro,
+            "question_count": question_count,
+            "closes_label": self.closes_label,
+            "answer_url": self.address_link(email),
+            "polls_url": "",
+        }
 
     @property
     def email_subject(self) -> str:
@@ -1321,7 +1517,27 @@ class EmailPollPage:
             outsider=outsider,
             can_answer=not outsider and poll.answer_refusal(member, now) == "",
             has_answered=poll.responses.filter(member=member).exists(),
-            results=None if level == ResultsLevel.NONE else poll.results(full=level == ResultsLevel.FULL),
+            results=None
+            if level == ResultsLevel.NONE
+            else poll.results(
+                full=level == ResultsLevel.FULL, show_addresses=poll.sees_addresses(member, is_sender=is_sender)
+            ),
+        )
+
+    @classmethod
+    def for_address(cls, poll: EmailPoll, email: str, now: datetime) -> EmailPollPage:
+        """The page for the mailing list address ``email`` (#1764 AC10), reached only by its own link.
+
+        It answers and updates until the poll closes. It sees the pick totals only while the poll's
+        results are public, and never a member's name, written answer or the Responses table.
+        """
+        return cls(
+            poll=poll,
+            is_open=poll.is_open(now),
+            outsider=False,
+            can_answer=poll.address_refusal(email, now) == "",
+            has_answered=poll.responses.filter(member__isnull=True, email=email).exists(),
+            results=poll.results(full=False) if poll.public_results else None,
         )
 
 
@@ -1549,26 +1765,44 @@ class EmailPollOption(models.Model):
 
 
 class EmailPollRecipient(models.Model):
-    """One member an email poll was sent to, recorded at send."""
+    """One member, or one guild mailing list address (#1764), an email poll was sent to, recorded at send."""
 
     poll = models.ForeignKey(EmailPoll, on_delete=models.CASCADE, related_name="recipients", help_text="The poll sent.")
     member = models.ForeignKey(
         "membership.Member",
         on_delete=models.CASCADE,
+        null=True,
+        blank=True,
         related_name="email_poll_receipts",
-        help_text="Who it was sent to.",
+        help_text="Who it was sent to. Blank for a mailing list address, which is in email instead.",
+    )
+    email = models.EmailField(
+        max_length=254,
+        blank=True,
+        default="",
+        db_default="",
+        help_text="The guild mailing list address it was sent to, lower-cased (#1764). Blank for a member.",
     )
     sent_at = models.DateTimeField(auto_now_add=True, help_text="When it was recorded as sent to them.")
 
     class Meta:
-        constraints = [models.UniqueConstraint(fields=["poll", "member"], name="emailpollrecipient_once")]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["poll", "member"], condition=Q(member__isnull=False), name="emailpollrcpt_member_once"
+            ),
+            models.UniqueConstraint(fields=["poll", "email"], condition=~Q(email=""), name="emailpollrcpt_email_once"),
+            models.CheckConstraint(
+                condition=(Q(member__isnull=False) & Q(email="")) | (Q(member__isnull=True) & ~Q(email="")),
+                name="emailpollrcpt_member_xor_email",
+            ),
+        ]
 
     def __str__(self) -> str:
-        return f"Poll {self.poll_id} sent to member {self.member_id}"
+        return f"Poll {self.poll_id} sent to {f'member {self.member_id}' if self.member_id else self.email}"
 
 
 class EmailPollResponse(models.Model):
-    """One member's answers to one email poll; Update Answers rewrites them in place."""
+    """One member's, or one mailing list address's (#1764), answers to one email poll; Update Answers rewrites them in place."""
 
     poll = models.ForeignKey(
         EmailPoll, on_delete=models.CASCADE, related_name="responses", help_text="The poll answered."
@@ -1576,17 +1810,46 @@ class EmailPollResponse(models.Model):
     member = models.ForeignKey(
         "membership.Member",
         on_delete=models.CASCADE,
+        null=True,
+        blank=True,
         related_name="email_poll_responses",
-        help_text="Who answered.",
+        help_text="Who answered. Blank for a mailing list address, which is in email instead.",
+    )
+    email = models.EmailField(
+        max_length=254,
+        blank=True,
+        default="",
+        db_default="",
+        help_text="The mailing list address that answered, lower-cased (#1764). Blank for a member.",
     )
     created_at = models.DateTimeField(auto_now_add=True, help_text="When they first answered.")
     updated_at = models.DateTimeField(auto_now=True, help_text="When they last sent or updated their answers.")
 
     class Meta:
-        constraints = [models.UniqueConstraint(fields=["poll", "member"], name="emailpollresponse_once")]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["poll", "member"], condition=Q(member__isnull=False), name="emailpollresp_member_once"
+            ),
+            models.UniqueConstraint(fields=["poll", "email"], condition=~Q(email=""), name="emailpollresp_email_once"),
+            models.CheckConstraint(
+                condition=(Q(member__isnull=False) & Q(email="")) | (Q(member__isnull=True) & ~Q(email="")),
+                name="emailpollresp_member_xor_email",
+            ),
+        ]
+
+    @property
+    def name(self) -> str:
+        """Who answered: the member's name, or the mailing list address (#1764 AC11)."""
+        return self.member.display_name if self.member is not None else self.email
+
+    def shown_name(self, show_addresses: bool) -> str:
+        """Who answered as one results viewer reads it: a mailing list address only for a sender or an admin
+        (``show_addresses``), else :data:`MAILING_LIST_GUEST`; a member's name always."""
+        return self.name if self.member is not None or show_addresses else MAILING_LIST_GUEST
 
     def __str__(self) -> str:
-        return f"Member {self.member_id} answered poll {self.poll_id}"
+        who = f"Member {self.member_id}" if self.member_id else self.email
+        return f"{who} answered poll {self.poll_id}"
 
 
 class EmailPollAnswer(models.Model):
@@ -1700,11 +1963,13 @@ class EmailPollResults:
     full: bool = True
 
     @classmethod
-    def load(cls, poll: EmailPoll, *, full: bool = True) -> EmailPollResults:
+    def load(cls, poll: EmailPoll, *, full: bool = True, show_addresses: bool = False) -> EmailPollResults:
         """Build the results in four queries: questions, options, responses, answers.
 
         A percent is the share of everyone who answered the poll, so Pick any shares can add past 100.
         With ``full`` off (#1142 AC14) it is :meth:`totals`: no name, written answer or row is read.
+        A mailing list address's answer (#1764) names its address only with ``show_addresses`` (a
+        sender or an admin); otherwise :data:`MAILING_LIST_GUEST`.
         """
         if not full:
             return cls.totals(poll)
@@ -1729,7 +1994,7 @@ class EmailPollResults:
                         percent=round(100 * votes[option.pk] / total) if total else 0,
                         is_write_in=option.is_write_in,
                         written=tuple(
-                            WrittenReply(name=response.member.display_name, text=answer.text)
+                            WrittenReply(name=response.shown_name(show_addresses), text=answer.text)
                             for response in responses
                             for answer in given[(response.pk, question.pk)]
                             if answer.option_id == option.pk and answer.text
@@ -1738,7 +2003,7 @@ class EmailPollResults:
                     for option in question.options.all()
                 ),
                 written=tuple(
-                    WrittenReply(name=response.member.display_name, text=answer.text)
+                    WrittenReply(name=response.shown_name(show_addresses), text=answer.text)
                     for response in responses
                     for answer in given[(response.pk, question.pk)]
                     if answer.option_id is None
@@ -1748,7 +2013,7 @@ class EmailPollResults:
         )
         rows = tuple(
             ResponseRow(
-                name=response.member.display_name,
+                name=response.shown_name(show_addresses),
                 cells=tuple(
                     ", ".join(_cell_text(answer, option_text) for answer in given[(response.pk, question.pk)])
                     for question in questions
