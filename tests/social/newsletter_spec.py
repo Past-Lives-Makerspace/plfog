@@ -346,7 +346,7 @@ def describe_the_details():
 
     def it_gives_a_class_saved_without_a_photo_none():
         class Broken:
-            def slides(self) -> Any:
+            def photo(self) -> Any:
                 raise ValueError("The 'image' attribute has no file associated with it.")
 
         assert newsletter._photo(Broken()) is None

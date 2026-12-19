@@ -18,7 +18,7 @@ from social.class_posts import (
     Run,
     caption,
     listed_text,
-    note_dates,
+    cover_dates,
     note_text,
     person,
     plain_text,
@@ -47,14 +47,14 @@ def describe_wording():
         assert when_line([Run((D(2026, 12, 16),), "6 to 7:30 PM")]) == "Wed Dec 16 · 6 to 7:30 PM"
         runs = [Run((D(2026, 12, 12),), "10 AM to 1 PM"), Run((D(2026, 12, 19),), "10 AM to 1 PM")]
         assert when_line(runs) == "Dec 12 or 19 · 10 AM to 1 PM"
-        assert note_dates(runs) == ("Choose one", ["Sat Dec 12 · 10 AM to 1 PM", "Sat Dec 19 · 10 AM to 1 PM"])
+        assert cover_dates(runs) == "Dec 12 or 19"
 
     def it_words_a_two_day_class_and_a_weekly_series():
         days = [Run((D(2026, 12, 5), D(2026, 12, 6)), ""), Run((D(2026, 12, 19), D(2026, 12, 20)), "")]
         assert when_line(days) == "2-day class · Dec 5 to 6 or 19 to 20"
         series = [Run((D(2026, 12, 13), D(2026, 12, 20)), "3 to 5 PM")]
         assert when_line(series) == "2-week series · starts Sun Dec 13 · 3 to 5 PM"
-        assert note_dates(series) == ("Two-week series", ["Sundays Dec 13 & 20 · 3 to 5 PM"])
+        assert cover_dates(series) == "Dec 13 & 20"
 
     def it_keeps_the_no_experience_line_when_it_trims_a_long_description():
         text = " ".join(f"Sentence {i} about the class goes here." for i in range(30)) + " No experience needed."
@@ -114,7 +114,7 @@ def describe_filing():
     def _future_month() -> datetime.date:
         return (timezone.localdate().replace(day=1) + datetime.timedelta(days=70)).replace(day=10)
 
-    def it_files_a_two_slide_post_in_the_inbox_and_updates_it_in_place(bucket):
+    def it_files_a_one_picture_post_in_the_inbox_and_updates_it_in_place(bucket):
         day = _future_month()
         offering = _published(day)
         assert class_posts.file_class_post(offering.class_record_id, day.year, day.month) == "filed"
@@ -128,8 +128,8 @@ def describe_filing():
         # It waits for review with its planned day and boost ready for Schedule.
         assert post.suggested_day is not None and post.suggested_day >= timezone.localdate()
         assert post.boost_budget_cents and post.boost_starts_on == post.suggested_day
-        assert [a.original_name for a in post.assets.order_by("position")] == ["make-a-cup.png", "make-a-cup-2.png"]
-        assert len(bucket.sizes) == 2 and "Taught by" in post.caption and "$60" in post.caption
+        assert [a.original_name for a in post.assets.order_by("position")] == ["make-a-cup.png"]
+        assert len(bucket.sizes) == 1 and "Taught by" in post.caption and "$60" in post.caption
         ClassOffering.objects.filter(pk=offering.pk).update(price_cents=6500)
         assert class_posts.file_class_post(offering.class_record_id, day.year, day.month) == "updated"
         post.refresh_from_db()
@@ -283,15 +283,6 @@ def describe_wording_of_other_shapes():
         assert when_line(two) == "3-session class · Dec 3 to 8 or 10 to 15"
         three = [*two, Run((D(2026, 12, 17), D(2026, 12, 19), D(2026, 12, 22)), "")]
         assert when_line(three) == "3-session class · offered 3 times in December"
-
-    def it_spells_out_every_day_on_the_back_for_day_and_session_classes():
-        days = [Run((D(2026, 12, 5), D(2026, 12, 6)), "10 AM to 1 PM")]
-        assert note_dates(days) == ("Two-day class", ["Sat Dec 5 & Sun Dec 6 · 10 AM to 1 PM"])
-        sessions = [Run((D(2026, 12, 3), D(2026, 12, 5)), ""), Run((D(2026, 12, 10), D(2026, 12, 12)), "")]
-        assert note_dates(sessions) == (
-            "Two-session class · choose one",
-            ["Thu Dec 3 & Sat Dec 5", "Thu Dec 10 & Sat Dec 12"],
-        )
 
     def it_keeps_the_no_experience_line_from_wherever_it_sits():
         text = "No experience needed. " + " ".join(f"Sentence {i} about the class goes here." for i in range(30))
@@ -527,13 +518,12 @@ def describe_post_title():
         offering = _published(day)
         ClassOffering.objects.filter(pk=offering.pk).update(title=f"Glimmer Forge {day.month}-{day.day}")
         post = class_posts.class_post(offering.class_record, day.year, day.month)
-        assert post is not None and post.title == "Glimmer Forge" and post.slides().title == "Glimmer Forge"
+        assert post is not None and post.title == "Glimmer Forge" and bool(post.cover_lines()[0])
         class_posts.file_class_post(offering.class_record_id, day.year, day.month)
         filed = Submission.objects.get()
         assert filed.caption.startswith("Glimmer Forge\n") and f"{day.month}-{day.day}" not in filed.caption
         assert [a.original_name for a in filed.assets.order_by("position")] == [
             "glimmer-forge.png",
-            "glimmer-forge-2.png",
         ]
 
 
@@ -770,11 +760,14 @@ def describe_house_style():
             ],
         ],
     )
-    def it_writes_no_dash_in_a_dates_line_a_back_or_a_caption(runs: list[Run]):
+    def it_writes_no_dash_in_a_dates_line_a_cover_or_a_caption(runs: list[Run]):
         day = runs[0].days[0]
         timed = [Run(run.days, time_range(_at(day, 10), _at(day, 12))) for run in runs]
-        label, lines = note_dates(timed)
-        words = [when_line(timed), label, *lines, caption("Make Two Mugs", "Throw.", when_line(timed), "Erin", "$95")]
+        words = [
+            when_line(timed),
+            cover_dates(timed),
+            caption("Make Two Mugs", "Throw.", when_line(timed), "Erin", "$95"),
+        ]
         assert not [w for w in words if "\u2013" in w or "\u2014" in w]
 
     def it_writes_a_time_range_with_to():

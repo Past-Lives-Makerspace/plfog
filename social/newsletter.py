@@ -49,7 +49,7 @@ def _utm(url: str, month: datetime.date) -> str:
 def _photo(post: object) -> Image.Image | None:
     """The class's best square, or None for a class saved without a photo (it shows without one)."""
     try:
-        photo: Image.Image = post.slides().photo  # type: ignore[attr-defined]
+        photo: Image.Image = post.photo()  # type: ignore[attr-defined]
         return photo
     except (ValueError, FileNotFoundError, OSError):
         return None
