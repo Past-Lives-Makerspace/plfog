@@ -715,6 +715,23 @@ class Sale(models.Model):
         never goes back to a card."""
         return self.card_cents - self.refunded_cents
 
+    @property
+    def refund_state(self) -> str:
+        """``"none" | "partial" | "full" | "failed"``: the Payments tab's badge vocabulary (#1771), as every
+        refundable source has it. ``"full"`` is the card's part all sent back, as ``refunded_at`` records it.
+        ``"failed"``: the latest refund attempt failed and nothing has since covered it. Reads ``refunds``
+        through any prefetch."""
+        from billing.models import PaymentRefund
+
+        refunds = list(self.refunds.all())  # newest first per PaymentRefund.Meta.ordering
+        if refunds and refunds[0].status == PaymentRefund.Status.FAILED and self.refundable_cents > 0:
+            return "failed"
+        if self.refunded_cents == 0:
+            return "none"
+        if self.refundable_cents == 0:
+            return "full"
+        return "partial"
+
     def refund_receipt_context(self) -> dict[str, Any]:
         """What ``billing.refunds`` reads to name this sale in a refund failure alert. No receipt goes to the
         Shopper for a sale (#1744: refund emails are out of scope)."""

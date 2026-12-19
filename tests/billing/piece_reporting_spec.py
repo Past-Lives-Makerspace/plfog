@@ -17,7 +17,7 @@ from django.contrib.auth.models import User
 from django.test import Client
 from django.utils import timezone
 
-from billing.models import BillingSettings, Payout, PayoutAccount, StripeFeeRecord
+from billing.models import BillingSettings, PaymentRefund, Payout, PayoutAccount, StripeFeeRecord
 from billing.notifications import _invite_timing, send_payouts_invite
 from billing.payments_panel import PanelWindow, build_payments_ledger
 from billing.payouts import LineState
@@ -282,3 +282,80 @@ def describe_the_set_up_payouts_invite():
             sale_id = None
 
         assert _invite_timing(_NoSale())["earned_when"] == "you teach"  # type: ignore[arg-type]
+
+
+def _sale_refund(sale: Sale, cents: int, status: str, refund_id: str) -> PaymentRefund:
+    """A Stripe dashboard refund of ``cents`` on ``sale``, as the refund webhook records it (#1744)."""
+    return PaymentRefund.objects.create(
+        sale=sale,
+        stripe_refund_id=refund_id,
+        amount_cents=cents,
+        status=status,
+        source=PaymentRefund.Source.STRIPE_DASHBOARD,
+        settled_at=_now() if status == PaymentRefund.Status.SUCCEEDED else None,
+    )
+
+
+def _piece_row(**filters: str):
+    [row] = build_payments_ledger(window=_window(), **filters).rows
+    return row
+
+
+def describe_a_refunded_sale_on_payments():
+    def it_reads_refunded_when_the_card_part_is_all_sent_back(client: Client):
+        sale = _sale([(_artist("Orsolya Bramblecote"), 100)])
+        _sale_refund(sale, 2800, PaymentRefund.Status.SUCCEEDED, "re_bramble")
+        row = _piece_row()
+        assert (row.status, row.status_label, row.can_refund) == ("refunded", "Refunded", False)
+        assert [refund.amount_cents for refund in row.succeeded_refunds] == [2800]
+        _admin(client)
+        content = client.get(f"{_PAYMENTS}&source=piece").content.decode()
+        assert '<span class="pl-badge pl-badge--muted">Refunded</span>' in content
+        assert "− $28.00 refunded" in content
+        assert ">Refund<" not in content
+
+    def it_reads_partially_refunded_when_some_of_it_stands():
+        sale = _sale([(_artist("Peregrine Hollowell"), 100)])
+        _sale_refund(sale, 1000, PaymentRefund.Status.SUCCEEDED, "re_hollow")
+        assert _piece_row().status == "partial"
+
+    def it_reads_refund_pending_and_refund_failed_like_other_payments():
+        sale = _sale([(_artist("Rosalind Thornbury"), 100)])
+        failed = _sale_refund(sale, 2800, PaymentRefund.Status.FAILED, "re_thorn_failed")
+        assert _piece_row().status == "refund_failed"
+        PaymentRefund.objects.filter(pk=failed.pk).update(status=PaymentRefund.Status.PENDING)
+        row = _piece_row()
+        assert (row.status, row.pending_age) == ("refund_pending", "0 m")
+
+    def it_reads_paid_when_a_gift_code_paid_it_all_and_nothing_went_back():
+        sale = _sale([(_artist("Sabine Quillfeather"), 100)])
+        Sale.objects.filter(pk=sale.pk).update(credit_cents=sale.price_cents)
+        assert _piece_row().status == "paid"
+
+    def it_counts_the_refund_in_the_header_and_the_refunded_filter():
+        sale = _sale([(_artist("Tamsin Wrenfield"), 100)])
+        _sale_refund(sale, 2800, PaymentRefund.Status.SUCCEEDED, "re_wren")
+        ledger = build_payments_ledger(window=_window(), status="refunded")
+        assert [(row.source_kind, row.source_pk) for row in ledger.rows] == [("piece", sale.pk)]
+        assert (ledger.collected_cents, ledger.refunded_cents, ledger.net_cents) == (2800, 2800, 0)
+        assert build_payments_ledger(window=_window(), status="paid").rows == ()
+
+    def it_puts_the_refund_in_the_csv(client: Client):
+        sale = _sale([(_artist("Ulrika Fernsby"), 100)])
+        _sale_refund(sale, 2800, PaymentRefund.Status.SUCCEEDED, "re_ferns")
+        _admin(client)
+        response = client.get("/billing/admin/payments/export/csv/?source=piece")
+        body = b"".join(response.streaming_content).decode()
+        assert (
+            "Piece sale,Shopper,Thistledown Teapot,28.00,Refunded,Succeeded,28.00,1,Issued in Stripe dashboard" in body
+        )
+
+    def it_reads_every_sale_s_refunds_in_one_query(django_assert_num_queries):
+        for index, name in enumerate(("Vesper Ashdown", "Wynne Coldharbour", "Xenia Larkspur")):
+            sale = _sale([(_artist(name), 100)], pi=f"pi_many_{index}")
+            _sale_refund(sale, 2800, PaymentRefund.Status.SUCCEEDED, f"re_many_{index}")
+        from billing.payments_panel import _piece_rows
+
+        with django_assert_num_queries(2):
+            rows = _piece_rows(_window(), scope=PaymentsScope(everything=True))
+        assert [row.status for row in rows] == ["refunded"] * 3

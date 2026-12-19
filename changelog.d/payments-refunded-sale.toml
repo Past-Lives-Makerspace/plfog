@@ -1,0 +1,8 @@
+bump = "patch"
+date = "2026-12-19"
+audience = ["admins"]
+guidance = "none"
+title = "A refunded piece sale reads Refunded on the Payments tab"
+changes = [
+  "A piece sale refunded in the Stripe dashboard now reads Refunded on the Payments tab, or Partially refunded when only some went back, with the refund under its price. It counts in the Refunded total, the Refunded filter and the CSV, like a refunded class or reservation.",
+]
