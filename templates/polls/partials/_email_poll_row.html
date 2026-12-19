@@ -1,0 +1,18 @@
+{% comment %}
+One email poll in a list (#1764): row is polls.models.EmailPollRow. tag is its element, "li" inside a
+.pl-ask-list (a guild's Polls tab) or "div" among Past Polls' cards; show_guild adds the guild's name pill
+and the question count (Past Polls). "N of M answered" shows only for whoever may send it (row.shows_counts).
+{% endcomment %}
+{% with poll=row.poll %}
+<{{ tag|default:"li" }} class="hub-card pl-ask-list__row" data-email-poll-row="{{ poll.pk }}">
+  <div class="pl-ask-list__text">
+    <a href="{{ poll.answer_path }}" class="pl-ask-list__title">{{ poll.draft.title }}</a>
+    <p class="pl-ask-list__meta">{% if show_guild and poll.draft.guild %}<span class="pl-poll-card__guild" data-email-poll-guild>{{ poll.draft.guild.name }}</span>{% endif %}{% if row.is_open %}<span class="pl-ask__state pl-ask__state--open">Open</span> Closes {{ poll.closes_label }}{% else %}<span class="pl-ask__state">Closed</span> Closed {{ poll.closes_label }}{% endif %}{% if show_guild %} · {{ poll.question_count }} question{{ poll.question_count|pluralize }}{% endif %}{% if row.shows_counts %} · <span class="pl-ask-list__count" data-email-poll-count>{{ poll.answered_count }} of {{ poll.sent_count }} answered</span>{% endif %}</p>
+  </div>
+  {% if row.action == "answer" %}
+  <a href="{{ poll.answer_path }}" class="pl-btn pl-btn--primary pl-btn--sm pl-ask-list__action" data-email-poll-action="answer">Answer</a>
+  {% elif row.action == "results" %}
+  <a href="{{ poll.answer_path }}" class="pl-btn pl-btn--secondary pl-btn--sm pl-ask-list__action" data-email-poll-action="results">View Results</a>
+  {% endif %}
+</{{ tag|default:"li" }}>
+{% endwith %}

@@ -1,4 +1,4 @@
-"""Guild polls (#925 part 2, AC 6 to 9): the Polls tab, who posts and closes, one open per guild, voting."""
+"""Guild polls (#925 part 2, AC 6 to 9; #1764 AC1 and AC6): the Polls tab, New Poll, who closes an old poll, voting."""
 
 from __future__ import annotations
 
@@ -14,14 +14,14 @@ from django.urls import reverse
 from django.utils import timezone
 
 from membership.models import Guild, Member
-from polls.models import GuildPolls, Poll, PollAlreadyOpenError, PollCard, PollVote
+from polls.models import GuildPolls, Poll, PollCard, PollVote
 from tests.membership.factories import (
     GuildFactory,
     GuildStaffMembershipFactory,
     MemberFactory,
     MembershipPlanFactory,
 )
-from tests.polls.factories import PollVoteFactory, poll_with
+from tests.polls.factories import PollVoteFactory, poll_with, posted_poll
 
 pytestmark = pytest.mark.django_db
 
@@ -35,7 +35,7 @@ def _user() -> User:
 
 
 def _post(guild: Guild | None, now: datetime = NOW, question: str = "Zorblax guild?") -> Poll:
-    return Poll.post(question=question, choices=["Laser", "Lathe"], days=7, by=_user(), now=now, guild=guild)
+    return posted_poll(now=now, question=question, guild=guild, by=_user())
 
 
 def _closed(question: str, guild: Guild | None = None) -> Poll:
@@ -67,20 +67,7 @@ def _page(client: Client, guild: Guild, **extra: str) -> str:
     return client.get(reverse("hub_guild_detail", args=[guild.slug]), **extra).content.decode()
 
 
-def _form() -> dict:
-    return {"question": "Zorblax which wood?", "choice": ["Maple", "Walnut"], "days": "7"}
-
-
-def describe_one_open_poll_per_scope():
-    def it_refuses_a_second_open_poll_in_the_same_guild():
-        guild = GuildFactory()
-        first = _post(guild)
-
-        with pytest.raises(PollAlreadyOpenError, match="Zorblax guild"):
-            _post(guild, now=NOW + timedelta(hours=1), question="Zorblax again?")
-
-        assert list(Poll.objects.for_guild(guild)) == [first]
-
+def describe_scopes():
     def it_lets_each_guild_and_the_site_have_their_own_open_poll():
         wood, metal = GuildFactory(name="Zorblax Wood"), GuildFactory(name="Zorblax Metal")
 
@@ -127,7 +114,7 @@ def describe_GuildPolls():
         assert [card.poll for card in tab.past] == [newer, older]
         assert bool(tab) is True
 
-    def it_is_empty_for_a_guild_with_no_polls_in_one_query():
+    def it_is_empty_for_a_guild_with_no_polls_in_two_queries():
         guild = GuildFactory()
         member = MemberFactory()
 
@@ -137,9 +124,9 @@ def describe_GuildPolls():
         assert bool(tab) is False
         assert tab.open is None
         assert tab.past == []
-        assert len(queries) == 1
+        assert len(queries) == 2
 
-    def it_reads_a_guild_with_polls_in_three_queries():
+    def it_reads_a_guild_with_polls_in_four_queries():
         guild = GuildFactory()
         for days in (10, 20, 30):
             poll_with(
@@ -155,11 +142,11 @@ def describe_GuildPolls():
         with CaptureQueriesContext(connection) as queries:
             GuildPolls.load(guild, member, NOW)
 
-        assert len(queries) == 3
+        assert len(queries) == 4
 
 
 def describe_the_polls_tab():
-    def it_shows_a_lead_the_tab_the_form_and_the_empty_state(client: Client):
+    def it_shows_a_lead_the_tab_new_poll_and_the_empty_state(client: Client):
         lead = _login(client, "zorblaxlead")
         guild = GuildFactory(guild_lead=lead)
 
@@ -167,7 +154,8 @@ def describe_the_polls_tab():
 
         assert 'data-guild-tab="polls"' in html
         assert "data-guild-poll-post" in html
-        assert f'action="{reverse("polls:guild_new", args=[guild.slug])}"' in html
+        assert f'href="{reverse("hub_compose")}?audience=guild:{guild.pk}&amp;lock=1&amp;kind=poll"' in html
+        assert "pl-poll-compose" not in html
         assert "data-guild-polls-empty" in html
         assert "if (t === 'polls') section = 'polls';" in html
 
@@ -218,7 +206,6 @@ def describe_the_polls_tab():
 
         assert "data-close-poll" in html
         assert reverse("polls:guild_close", args=[guild.slug, poll.pk]) in html
-        assert "data-new-poll-blocked" in html
 
     def it_never_shows_another_guilds_poll(client: Client):
         _login(client, "zorblaxother")
@@ -228,83 +215,57 @@ def describe_the_polls_tab():
         assert "Zorblax elsewhere?" not in _page(client, guild)
 
 
-def describe_who_posts():
-    def it_lets_the_lead_post_and_opens_the_tab_again(client: Client):
+def describe_new_poll():
+    """#1764 AC1: one New Poll on the tab and one beside Email Members, each the composer on Poll locked to the guild."""
+
+    def _links(guild: Guild) -> tuple[str, str]:
+        url = f"{reverse('hub_compose')}?audience=guild:{guild.pk}&amp;lock=1&amp;kind=poll"
+        return (
+            f'href="{url}" class="pl-btn pl-btn--primary pl-btn--sm" data-guild-new-poll',
+            f'href="{url}" class="hub-btn hub-btn--sm hub-btn--secondary" data-guild-announce-new-poll',
+        )
+
+    def it_gives_the_lead_both(client: Client):
         lead = _login(client, "zorblaxposter")
         guild = GuildFactory(guild_lead=lead)
 
-        response = client.post(reverse("polls:guild_new", args=[guild.slug]), _form())
+        html = _page(client, guild)
 
-        assert response.status_code == 302
-        assert response.url == f"{reverse('hub_guild_detail', args=[guild.slug])}?tab=polls"
-        poll = Poll.objects.get()
-        assert poll.guild == guild
-        assert [choice.text for choice in poll.choices.all()] == ["Maple", "Walnut"]
+        for link in _links(guild):
+            assert html.count(link) == 1
 
-    def it_lets_the_guilds_staff_post(client: Client):
+    def it_gives_the_guilds_staff_both(client: Client):
         staff = _login(client, "zorblaxstaff")
         guild = GuildFactory()
         GuildStaffMembershipFactory(guild=guild, member=staff)
 
-        client.post(reverse("polls:guild_new", args=[guild.slug]), _form())
+        html = _page(client, guild)
 
-        assert Poll.objects.for_guild(guild).count() == 1
+        assert all(link in html for link in _links(guild))
 
-    def it_lets_an_admin_post_in_any_guild(client: Client):
+    def it_gives_an_admin_both_in_any_guild(client: Client):
         _login(client, "zorblaxadmin", role=Member.FogRole.ADMIN)
         guild = GuildFactory()
 
-        client.post(reverse("polls:guild_new", args=[guild.slug]), _form())
+        html = _page(client, guild)
 
-        assert Poll.objects.for_guild(guild).count() == 1
+        assert all(link in html for link in _links(guild))
 
-    def it_refuses_a_plain_member(client: Client):
+    def it_gives_a_plain_member_neither(client: Client):
         _login(client, "zorblaxnobody")
         guild = GuildFactory()
+        poll_with("Laser", "Lathe", guild=guild)
 
-        response = client.post(reverse("polls:guild_new", args=[guild.slug]), _form())
+        html = _page(client, guild)
 
-        assert response.status_code == 403
-        assert not Poll.objects.exists()
+        assert "data-guild-new-poll" not in html
+        assert "data-guild-announce-new-poll" not in html
 
-    def it_refuses_another_guilds_lead(client: Client):
-        lead = _login(client, "zorblaxotherlead")
-        GuildFactory(name="Zorblax Mine", guild_lead=lead)
-        guild = GuildFactory(name="Zorblax Theirs")
+    def it_has_no_one_question_post_url_left():
+        from django.urls import NoReverseMatch
 
-        assert client.post(reverse("polls:guild_new", args=[guild.slug]), _form()).status_code == 403
-
-    def it_sends_a_signed_out_visitor_to_sign_in(client: Client):
-        response = client.post(reverse("polls:guild_new", args=[GuildFactory().slug]), _form())
-
-        assert response.status_code == 302
-        assert "/accounts/login/" in response.url
-
-    def it_refuses_while_the_guild_has_a_poll_open_with_a_message(client: Client):
-        lead = _login(client, "zorblaxtwice")
-        guild = GuildFactory(guild_lead=lead)
-        current = poll_with("Laser", "Lathe", guild=guild)
-
-        response = client.post(reverse("polls:guild_new", args=[guild.slug]), _form(), follow=True)
-
-        assert "This guild already has a poll open. Close it first, then post this one." in response.content.decode()
-        assert list(Poll.objects.for_guild(guild)) == [current]
-
-    def it_refuses_a_bad_form_with_its_reason(client: Client):
-        lead = _login(client, "zorblaxbadform")
-        guild = GuildFactory(guild_lead=lead)
-
-        response = client.post(
-            reverse("polls:guild_new", args=[guild.slug]), {**_form(), "choice": ["Maple"]}, follow=True
-        )
-
-        assert "A poll needs at least 2 answers." in response.content.decode()
-        assert not Poll.objects.exists()
-
-    def it_answers_404_for_an_unknown_guild(client: Client):
-        _login(client, "zorblax404", role=Member.FogRole.ADMIN)
-
-        assert client.post(reverse("polls:guild_new", args=["no-such-guild"]), _form()).status_code == 404
+        with pytest.raises(NoReverseMatch):
+            reverse("polls:guild_new", args=["any"])
 
 
 def describe_who_closes():
@@ -412,6 +373,6 @@ def describe_home_and_admin_stay_site_wide():
 
         html = client.get(reverse("polls:admin")).content.decode()
 
-        assert "data-open-poll-empty" in html
+        assert 'id="open-poll"' not in html
         assert "Zorblax open guild?" not in html
         assert "Zorblax past guild?" not in html

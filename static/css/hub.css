@@ -4027,6 +4027,9 @@ html:not(.dark) .admin-table-wrap tbody tr:nth-child(even) {
 .pl-guild-section { padding: 1.25rem 0; border-top: 1px solid var(--hub-border); }
 .pl-guild-section:first-child { border-top: none; padding-top: 0; }
 .pl-guild-section__h2 { font-family: Lato, sans-serif; font-weight: 700; font-size: 1.375rem; margin: 0 0 0.75rem; }
+/* The Announcements head's Email Members and New Poll (#1764), side by side and wrapping on a phone. */
+.pl-guild-section__actions { display: inline-flex; gap: 0.5rem; flex-wrap: wrap; }
+.pl-guild-section__icon { margin-right: 0.35rem; vertical-align: -2px; }
 /* Wiki how-it-works guides — a table of contents plus anchored article sections. */
 .pl-wiki-toc { border: 1px solid var(--hub-border); border-radius: 8px; background: var(--hub-surface); padding: 1rem 1.25rem; margin-bottom: 1.5rem; }
 .pl-wiki-toc .hub-detail-label { margin: 0 0 0.5rem; }

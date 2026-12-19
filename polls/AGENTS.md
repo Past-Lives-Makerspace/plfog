@@ -1,6 +1,6 @@
 # polls app
 
-Two kinds of poll. **Polls**: one question, site wide on Home or a guild's on its guild page's Polls tab; never in the Spotlight. **Email polls**: up to ten questions sent from Email Members.
+Two kinds of poll. **Polls**: one question, site wide on Home or a guild's on its guild page's Polls tab; never in the Spotlight. None are posted since #1764; the rows stay for their votes and any still open. **Email polls**: up to ten questions sent from Email Members; every New Poll (a guild page, Admin Tools > Polls, Home) opens that composer on Poll.
 
 ## Polls (`polls/models.py`)
 
@@ -10,12 +10,12 @@ Two kinds of poll. **Polls**: one question, site wide on Home or a guild's on it
 | `PollChoice` | poll, text, position; unique per poll and position. |
 | `PollVote` | poll, choice (nullable), write_in, anonymous, member. One per member and poll (`pollvote_one_per_member`); exactly one of choice and write_in (`pollvote_choice_xor_write_in`). `save` refuses a choice from another poll. |
 
-- `Poll.post(...)` validates (question 1 to 200 characters, 2 to 6 answers of at most 120, 1 to 60 days), locks the `SiteConfiguration` row (site wide) or the guild's row, and raises `PollAlreadyOpenError` while a poll is open in that scope. **One open poll site wide and one per guild**; scopes never count against each other. No "close it and post" path: Close now first.
+- Nothing creates a `Poll` since #1764 (`Poll.post`, `NewPollForm` and both composers are gone); specs build one with `tests.polls.factories.posted_poll`.
 - `vote(member, now, choice_pk=None, write_in="", anonymous=True)` is **the only way a vote is cast**: exactly one of a pick and a written answer (only where `allows_write_in`, at most 120 characters). Raises the `VoteRefusedError` family (`NotAVoterError`, `PollClosedError`, `InvalidAnswerError`, `AlreadyVotedError`); the constraint race becomes `AlreadyVotedError`.
 - `results()` is the tally, percents over every vote including written ones.
 - `can_vote(member)` is `hub.spotlight.sees_spotlight`: not a guest or former member.
 - **Anonymity**: `WrittenAnswer.from_vote` is the only place an author is named, and only for a non-anonymous vote, so an anonymous author never reaches a template or response. Picked answers are counts only. `polls.forms.WriteInForm` (rendered by `polls_tags.write_in_form`) carries a hidden `shown` marker; a post without it counts as anonymous.
-- `PollCard` is one poll as one member sees it; `PollCard.open_for(member, now)` is Home's card (site wide only). `GuildPolls.load(guild, member, now)` is a guild's Polls tab (`open`, `past`; falsy when none).
+- `PollCard` is one poll as one member sees it; `PollCard.open_for(member, now)` is Home's card (site wide only). `GuildPolls.load(guild, member, now, is_sender=)` is a guild's Polls tab: the old `open` and `past` cards and the guild's email polls as `email_open` (closing soonest first) and `email_past` (falsy when none).
 
 ## Email polls
 
@@ -38,24 +38,25 @@ An `membership.AnnouncementDraft` with `kind` Poll holds title, audience, sender
 - **Reminder**: `send_email_poll_reminders` (every 15 minutes, switchable on Automations) runs `send_due_poll_reminders(now)`: claims each poll in `reminders_due` on `reminder_sent_at`, then `remind()` sends `polls.email_poll_reminder` to recipients with no response (period `email_poll:<pk>:reminder`) regardless of `send_email`. A failed send gives the claim back and fails the run.
 - **Results draft**: `draft_email_poll_results` (every 15 minutes) runs `draft_due_poll_results`, claiming each closed poll once on `results_drafted_at` and calling `create_results_draft()`: an Email draft "Results: <title>" whose checklist is exactly the recorded recipients, with `AnnouncementDraft.results_of_poll` back (`annodraft_one_results_draft`). It sends to `results_recipient_ids`. The chart (`results_email_html()`, `polls/emails/_results_chart.html`, totals only) never goes through the body sanitizer.
 - Home's Needs Attention reads `EmailPollQuerySet.awaiting_answer(member, now)`.
+- **Lists** (#1764): `EmailPollRow.for_poll(poll, member, now, is_sender=)` is one poll in a list, its one button a `RowAction` (Answer while the member may and has not, else View Results when `results_level` allows, else nothing) and "N of M answered" for a sender. It reads the `with_viewer(member)` annotations (`answered`, `received`, `question_count`; plus `with_counts()` for a sender), so a list costs one query. `EmailPollRow.home_for` is Home's Poll block (the open poll to Everyone closing soonest; an old open poll wins). `past_polls_page` pages a union of closed old polls and `on_past_polls` (closed polls to Everyone or a guild) by `closes_at`, then loads that page's rows only.
+- **Test send** (#1764 AC7): `PollDraft.send_test(to=, first_name=, now=)` renders the go-live email from the unsaved composer to the sender; its link carries `TEST_LINK_TOKEN`, which `email_poll_link` answers with a This Was a Test page. Send poll lands on `answer_path` (`hub.views._send_poll_draft`).
 
 ## Views (`polls/urls.py`, at `/polls/`, members host only via `MEMBER_ONLY_PATH_PREFIXES`)
 
 | URL name | What |
 |---|---|
-| `polls:index` | Past Polls, site wide and guild, ten a page; 403 for an account that cannot vote. |
+| `polls:index` | Past Polls: old polls and closed email polls to Everyone or a guild (`past_polls_page`), ten a page; 403 for an account that cannot vote. |
 | `polls:vote` | POST. HTMX answers the card (`polls/partials/_poll_card.html`, `variant` "", "home" or "guild"); a plain post redirects to `next` (ours only), else Home. |
-| `polls:admin`, `polls:admin_poll`, `polls:admin_close` | Admin Tools > Polls (`@fog_admin_required`), site wide polls only. |
-| `polls:admin_new` | `NewPollForm` (`polls/partials/_poll_form.html`). Invalid posts re-render at 200, because a boosted 4xx becomes a fresh GET. |
-| `polls:guild_new`, `polls:guild_close` | `membership.permissions.can_edit_guild` (lead, staff, admins) or 403; another guild's poll is 404. Refusals come back on the guild's Polls tab. |
+| `polls:admin`, `polls:admin_poll`, `polls:admin_close` | Admin Tools > Polls (`@fog_admin_required`): New Poll (the composer on Poll to Everyone), an old site wide poll still open with Close now, and the past old ones. |
+| `polls:guild_close` | `membership.permissions.can_edit_guild` (lead, staff, admins) or 403; another guild's poll is 404. |
 | `polls:email_poll` | Signed in page (`polls/ask.html`): a draft is 404; an outsider sees only "This poll was sent to a different group."; a refused post re-renders at 200. |
-| `polls:email_poll_link` | The emailed link: answers as the token's member with no sign in and no session; GET writes nothing. Bad token 400, closed poll 200, both on `polls/ask_bad_link.html`. |
+| `polls:email_poll_link` | The emailed link: answers as the token's member with no sign in and no session; GET writes nothing. Bad token 400, closed poll 200, the test token 200, all on `polls/ask_bad_link.html`. |
 | `polls:mine` | Every email poll sent to the member. |
 
 ## Where polls show
 
-- Home (`hub.home.build_home_context`, `home_poll`): only while a site wide poll is open; nothing otherwise.
-- A guild's page (`hub.views.guild_detail`, `show_polls_tab`): `?tab=polls` when the guild has a poll or the viewer may post one.
+- Home (`hub.home.build_home_context`, `home_poll`, `home_email_poll`): only while a poll to everyone is open, plus an admin's New Poll (a slim block when none is open); nothing for a member otherwise.
+- A guild's page (`hub.views.guild_detail`, `show_polls_tab`): `?tab=polls` when the guild has a poll of either kind or the viewer may send one; New Poll on the tab and beside the Announcements section's Email Members.
 - **Never the Spotlight** (`tests/hub/spotlight_member_spec.py`, `tests/hub/home_poll_spec.py`).
 
 Specs in `tests/polls/`. Templates in `templates/polls/`; styles `static/css/polls.css`.

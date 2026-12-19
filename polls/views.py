@@ -2,10 +2,12 @@
 
 The vote action answers an HTMX post with the poll's card (results, the member's answer
 marked) so it swaps in place on Home or a guild's Polls tab; a plain post redirects back to
-``next``. Guests (#691) and former members cannot vote or open Past Polls. The admin views post
-a site wide poll, close the open one and list past site wide polls with their totals. The guild
-views post and close a guild's poll, for whoever ``membership.permissions.can_edit_guild``
-allows. Nothing here shows who voted for what, and nothing notifies anyone.
+``next``. Guests (#691) and former members cannot vote or open Past Polls. Since #1764 nothing
+here posts a one-question poll: Admin Tools > Polls and a guild's New Poll open the Email Members
+composer on Poll. The admin views close an old poll still open and list the past site wide ones
+with their totals; the guild view closes one of a guild's, for whoever
+``membership.permissions.can_edit_guild`` allows. Nothing here shows who voted for what, and
+nothing notifies anyone.
 
 Email polls (#1142): the answer page by its plain link (signed in) or by a member's personal
 email link (no sign in; the token names who answers), and the Polls page of every one sent to
@@ -14,12 +16,11 @@ the member. Results show only to those ``EmailPoll.may_see_results`` allows.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
-from django.core.paginator import Paginator
 from django.http import HttpRequest, HttpResponse, HttpResponseBadRequest, HttpResponseRedirect
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -32,27 +33,24 @@ from hub.toast import trigger_toast
 from hub.view_as import fog_admin_required
 from hub.views import _get_hub_context, _get_member
 from membership.models import Guild
-from membership.permissions import can_edit_guild
-from polls.forms import EmailPollAnswerForm, NewPollForm, WriteInForm
+from membership.permissions import can_edit_guild, sidebar_guilds
+from polls.forms import EmailPollAnswerForm, WriteInForm
 from polls.models import (
-    ANSWER_MAX_LENGTH,
     BAD_LINK,
-    MAX_CHOICES,
     AnswerRefusedError,
     BadPollLinkError,
     EmailPoll,
     EmailPollPage,
     Poll,
-    PollAlreadyOpenError,
     PollCard,
+    TEST_LINK_TOKEN,
     PollChoice,
     VoteRefusedError,
     can_vote,
+    past_polls_page,
 )
 
 if TYPE_CHECKING:
-    from django.contrib.auth.models import User
-
     from membership.models import Member
 
 #: Polls per page on Past Polls.
@@ -73,14 +71,17 @@ def _back(request: HttpRequest) -> str:
 
 @login_required
 def polls_index(request: HttpRequest) -> HttpResponse:
-    """Past Polls: every closed poll, newest first, each with its counts and the member's own answer."""
+    """Past Polls: every closed poll, old and emailed (to Everyone or a guild), latest close first (#1764 AC4).
+
+    A hidden guild's polls show only to those who may open that guild (``sidebar_guilds``).
+    """
     member = _get_member(request)
     if not can_vote(member):
         raise PermissionDenied("Polls are for members.")
-    now = timezone.now()
-    page = Paginator(Poll.objects.closed_at(now).select_related("guild"), PER_PAGE).get_page(request.GET.get("page"))
-    cards = PollCard.for_polls(list(page.object_list), member, now)
-    return render(request, "polls/index.html", {**_get_hub_context(request), "page": page, "cards": cards})
+    page, entries = past_polls_page(
+        cast("Member", member), timezone.now(), request.GET.get("page"), PER_PAGE, guilds=sidebar_guilds(request)
+    )
+    return render(request, "polls/index.html", {**_get_hub_context(request), "page": page, "entries": entries})
 
 
 @login_required
@@ -136,12 +137,8 @@ def poll_vote(request: HttpRequest, pk: int) -> HttpResponse:
     return response
 
 
-def _render_admin(request: HttpRequest, *, form: NewPollForm | None = None) -> HttpResponse:
-    """Admin Tools > Polls: the open site wide poll, the New Poll form and the past site wide polls.
-
-    An invalid or refused post renders here at 200 with its errors: a boosted 4xx becomes a
-    fresh GET (``hub_boot.js``) and would drop what was typed.
-    """
+def _render_admin(request: HttpRequest) -> HttpResponse:
+    """Admin Tools > Polls: New Poll (the composer on Poll, to Everyone, #1764 AC2), an old poll still open and the past old ones."""
     now = timezone.now()
     open_poll = Poll.objects.site_wide().open_poll(now)
     table = prepare_table(
@@ -157,9 +154,6 @@ def _render_admin(request: HttpRequest, *, form: NewPollForm | None = None) -> H
         "open_poll": open_poll,
         "open_results": open_poll.results() if open_poll is not None else [],
         "open_written": open_poll.written_answers() if open_poll is not None else [],
-        "poll_form": form or NewPollForm(),
-        "max_choices": MAX_CHOICES,
-        "answer_max_length": ANSWER_MAX_LENGTH,
         "page": table["page"],
         "sort": table["sort"],
         "sort_dir": table["sort_dir"],
@@ -172,23 +166,6 @@ def _render_admin(request: HttpRequest, *, form: NewPollForm | None = None) -> H
 def polls_admin(request: HttpRequest) -> HttpResponse:
     """Admin Tools > Polls (admin only)."""
     return _render_admin(request)
-
-
-@fog_admin_required
-@require_POST
-def polls_admin_new(request: HttpRequest) -> HttpResponse:
-    """Open a new poll now; refused with a message while one is open."""
-    form = NewPollForm(request.POST)
-    if not form.is_valid():
-        return _render_admin(request, form=form)
-    user: User = request.user  # type: ignore[assignment]  # @fog_admin_required guarantees a User
-    try:
-        form.post(by=user, now=timezone.now())
-    except PollAlreadyOpenError:
-        form.add_error(None, "A poll is already open. Close it first, then post this one.")
-        return _render_admin(request, form=form)
-    messages.success(request, "Poll posted. It is open now.")
-    return redirect("polls:admin")
 
 
 @fog_admin_required
@@ -221,31 +198,6 @@ def polls_admin_poll(request: HttpRequest, pk: int) -> HttpResponse:
 def _guild_tab(guild: Guild) -> str:
     """The guild page opened on its Polls tab."""
     return f"{reverse('hub_guild_detail', args=[guild.slug])}?tab=polls"
-
-
-@login_required
-@require_POST
-def guild_poll_new(request: HttpRequest, slug: str) -> HttpResponse:
-    """Open a guild poll now (#925 AC 7, 8): this guild's leads, staff and admins only.
-
-    A refusal (a field is wrong, or the guild already has a poll open) comes back on the Polls
-    tab as an error message; the browser's own checks on the form catch the common mistakes first.
-    """
-    guild = get_object_or_404(Guild, slug=slug)
-    if not can_edit_guild(request, guild):
-        raise PermissionDenied("Only this guild's leads and admins post its polls.")
-    form = NewPollForm(request.POST)
-    if not form.is_valid():
-        messages.error(request, " ".join(str(error) for errors in form.errors.values() for error in errors))
-        return redirect(_guild_tab(guild))
-    user: User = request.user  # type: ignore[assignment]  # @login_required guarantees a User
-    try:
-        form.post(by=user, now=timezone.now(), guild=guild)
-    except PollAlreadyOpenError:
-        messages.error(request, "This guild already has a poll open. Close it first, then post this one.")
-        return redirect(_guild_tab(guild))
-    messages.success(request, "Poll posted. It is open now.")
-    return redirect(_guild_tab(guild))
 
 
 @login_required
@@ -296,8 +248,14 @@ def email_poll_link(request: HttpRequest, token: str) -> HttpResponse:
 
     It works while the poll is open. A tampered or unknown token, or one whose poll has closed,
     lands on a friendly page with a Sign in link, never an error page. GET only shows the page,
-    so a mail client opening the link answers nothing.
+    so a mail client opening the link answers nothing. A test email's link (``TEST_LINK_TOKEN``)
+    lands on the same page saying it was a test.
     """
+    sign_in = f"{reverse('account_login')}?next={reverse('polls:mine')}"
+    if token == TEST_LINK_TOKEN:
+        # A test email's link (#1764 AC7): it names no poll, so it answers nothing.
+        context = {**_get_hub_context(request), "is_test": True, "sign_in_url": sign_in}
+        return render(request, "polls/ask_bad_link.html", context)
     try:
         poll, member = EmailPoll.read_answer_token(token, timezone.now())
     except BadPollLinkError as error:

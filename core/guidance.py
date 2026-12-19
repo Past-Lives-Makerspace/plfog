@@ -839,16 +839,18 @@ _GUIDANCE_LIST = (
         "polls",
         (
             "Open your guild's page and press the Polls tab. It shows once the guild has a poll.",
-            "Tap an answer to vote once. The results show right away.",
-            "Guild leads, staff and admins post and close the guild's polls from the tab, one open poll at a time.",
+            "Press Answer on an open poll. Once you have answered, View Results shows the answers so far.",
+            "Guild leads, staff and admins press New Poll on the tab, or beside Email Members on the guild page. "
+            "It opens the poll composer for your guild, and the tab shows how many have answered.",
         ),
         keywords=(
             "vote",
             "survey",
             "guild poll",
+            "new poll",
             "results",
         ),
-        summary="Vote in your guild's polls.",
+        summary="Answer your guild's polls, and send one if you lead it.",
     ),
     Guidance(
         key="guild.email-polls",
