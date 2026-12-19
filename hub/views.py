@@ -122,6 +122,7 @@ from membership.models import (
     Equipment,
     FundingSnapshot,
     Guild,
+    GuildMailingListOptOut,
     GuildMembership,
     GuildStaffMembership,
     HelpCategory,
@@ -986,18 +987,12 @@ def guild_detail(request: HttpRequest, slug: str) -> HttpResponse:
         acting_admin=bool(getattr(getattr(request, "view_as", None), "is_admin", False)),
     )
 
-    # The Polls tab (#925 part 2): shown when the guild has a poll or the viewer may post one
-    # (can_edit_guild). Three queries with polls, one without.
-    from polls.forms import NewPollForm
-    from polls.models import ANSWER_MAX_LENGTH, MAX_CHOICES, GuildPolls
+    # The Polls tab (#925 part 2, #1764): shown when the guild has a poll of either kind or the viewer
+    # may send one (can_edit_guild), who also sees each email poll's "N of M answered".
+    from polls.models import GuildPolls
 
-    guild_polls = GuildPolls.load(guild, member, dj_timezone.now())
+    guild_polls = GuildPolls.load(guild, member, dj_timezone.now(), is_sender=can_edit_this_guild)
     show_polls_tab = bool(guild_polls) or can_edit_this_guild
-    poll_form_context = (
-        {"poll_form": NewPollForm(), "max_choices": MAX_CHOICES, "answer_max_length": ANSWER_MAX_LENGTH}
-        if show_polls_tab and can_edit_this_guild
-        else {}
-    )
 
     guild_ct = ContentType.objects.get_for_model(Guild)
 
@@ -1069,7 +1064,6 @@ def guild_detail(request: HttpRequest, slug: str) -> HttpResponse:
             "meeting_notes": meeting_notes,
             "guild_polls": guild_polls,
             "show_polls_tab": show_polls_tab,
-            **poll_form_context,
             # Off in Guild Settings (#892): no section and no status query.
             "location_statuses": guild_location_statuses(guild) if guild.show_location_status else [],
         },
@@ -1543,9 +1537,7 @@ def _guild_edit_context(
         "mailing_list_formset": (
             mailing_list_formset
             if mailing_list_formset is not None
-            else GuildMailingListFormSet(
-                instance=guild, prefix="mailing_list", queryset=guild.mailing_list_emails.select_related("user__member")
-            )
+            else GuildMailingListFormSet(instance=guild, prefix="mailing_list", queryset=guild.mailing_list_rows())
         ),
         "staff_rows": guild.staff_layout(),
         # Its own ids: the page's main form already has an id_name (the guild's name).
@@ -6070,11 +6062,12 @@ def hub_compose_add_addresses(request: HttpRequest) -> HttpResponse:
     Takes ``add_addresses`` (commas, spaces or new lines between them) and the posted ``audience``,
     which must be a guild or class the request may address (403 otherwise). Each valid address
     comes back as a checked ``recipients`` row to append to the added area: a member's address as
-    that member, any other as email only (:func:`hub.forms.classify_announcement_additions`).
+    that member, any other as email only (:func:`hub.forms.classify_announcement_additions`). On a
+    guild audience, an address that unsubscribed from that guild's list is refused (#1763).
     Anything refused comes back as one error toast. Nothing is saved here; a guild's list is
     written when the announcement is sent.
     """
-    from hub.forms import classify_announcement_additions, split_site_additions
+    from hub.forms import classify_announcement_additions, split_audience, split_site_additions
 
     raw = request.POST.get("audience") or ""
     if not _can_enter_compose(request, _get_member(request), raw):
@@ -6085,6 +6078,16 @@ def hub_compose_add_addresses(request: HttpRequest) -> HttpResponse:
     if not raw.startswith(("guild:", "class:")):
         return HttpResponse("Forbidden", status=403)
     rows, refused = classify_announcement_additions(split_site_additions(request.POST.get("add_addresses") or ""))
+    _audience, guild, _offering = split_audience(raw)
+    if guild is not None:
+        # An address that unsubscribed from this guild's list (#1763) is refused, never emailed again.
+        unsubscribed = GuildMailingListOptOut.objects.addresses_for(guild)
+        refused += [
+            f"{value.removeprefix('custom:')} unsubscribed from this mailing list and can't be added back."
+            for value, _label, email_only in rows
+            if email_only and value.removeprefix("custom:") in unsubscribed
+        ]
+        rows = [row for row in rows if not (row[2] and row[0].removeprefix("custom:") in unsubscribed)]
     if not rows and not refused:
         refused = ["Type an email address to add."]
     response = render(request, "hub/partials/_compose_added_rows.html", {"rows": rows})
@@ -6133,6 +6136,32 @@ def hub_compose_test(request: HttpRequest) -> HttpResponse:
         stop_link=message.stop_link,
     )
     trigger_toast(response, toast)
+    return response
+
+
+@login_required
+@require_POST
+def hub_compose_poll_test(request: HttpRequest) -> HttpResponse:
+    """HTMX: email the sender the poll's go-live email as it will look (#1764 AC7); nothing is saved or answered.
+
+    Built from the posted Poll side, unsaved (:meth:`polls.models.PollDraft.send_test`); a poll that
+    would not save says why in the toast instead.
+    """
+    member = _get_member(request)
+    if not _can_enter_compose(request, member, request.POST.get("audience")):
+        return _compose_refused(request)
+    response = HttpResponse(status=204)
+    to = (cast(User, request.user).email or "").strip()
+    if not to:
+        trigger_toast(response, "Your account has no email address to send a test to.", "error")
+        return response
+    poll_form, questions, data = _validated_poll(request, None)
+    if data is None:
+        trigger_toast(response, _poll_first_error(poll_form, questions), "error")
+        return response
+    first_name = member.greeting_name.split(" ")[0] if member is not None else ""
+    data.send_test(to=to, first_name=first_name, now=dj_timezone.now())
+    trigger_toast(response, f"Test sent to {to}. Its link answers nothing.")
     return response
 
 
@@ -7247,6 +7276,7 @@ def _send_poll_draft(request: HttpRequest, draft: AnnouncementDraft) -> HttpResp
     :meth:`AnnouncementDraft.queue_send` (site) or :meth:`AnnouncementDraft.send_in_request` refuses a
     row already sent or sending before anything opens. A site poll opens at Send, so members can
     answer while the queue emails them; ``open`` keeps the first window when the job reaches it.
+    Either way the sender lands on the poll's own page with its results (#1764 AC5).
     """
     from django.core.exceptions import ValidationError
     from django.utils import timezone
@@ -7265,13 +7295,13 @@ def _send_poll_draft(request: HttpRequest, draft: AnnouncementDraft) -> HttpResp
         if draft.send_email:
             note += " Its email reaches them within 15 minutes."
         messages.success(request, note)
-        return redirect(_announcements_sent_url())
+        return redirect(draft.poll.answer_path)
     try:
         emailed, total = draft.send_in_request()
     except refusals as exc:
         return _compose_send_refused(request, draft, exc)
     messages.success(request, f"Your poll is open for {total} recipient(s). {emailed} emailed.")
-    return redirect(_announcements_sent_url())
+    return redirect(draft.poll.answer_path)
 
 
 @login_required
@@ -7807,7 +7837,7 @@ def guild_mailing_list_save(request: HttpRequest, pk: int) -> HttpResponse:
         request.POST,
         instance=guild,
         prefix="mailing_list",
-        queryset=guild.mailing_list_emails.select_related("user__member"),
+        queryset=guild.mailing_list_rows(),
     )
     if formset.is_valid():
         formset.save()

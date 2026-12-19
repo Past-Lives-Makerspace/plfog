@@ -244,6 +244,11 @@ class Earning:
         return self.source.stripe_payment_id.startswith("pi_")
 
     @property
+    def refunded_sale(self) -> bool:
+        """True for a piece sale refunded in full (#1744): it earns nobody anything."""
+        return self.kind == "piece" and self.source.refunded_at is not None and self.share_cents == 0
+
+    @property
     def pre_cms(self) -> bool:
         """True for a class signup the old class site took (#1003): its money is in the old Stripe account,
         so plfog owes nobody a share of it. ``source`` comes from ``_registrations``, which annotates it."""
@@ -378,6 +383,8 @@ def _sales() -> QuerySet[Any]:
         Prefetch("payouts", queryset=Payout.objects.select_related("counted_owed_in")),
         # credits: credit_spend.paid_parts reads how a sale was paid (#1490 part 8).
         "credits",
+        # refunds: a refund lowers what the sale splits (#1744).
+        "refunds",
     )
 
 
@@ -413,11 +420,16 @@ def _earnings(
     cubby_payments: Iterable[Any] = (),
     sales: Iterable[Any] = (),
     tour_credits: Iterable[Any] = (),
+    *,
+    keep_refunded_sales: bool = False,
 ) -> list[Earning]:
     """Earnings with a positive share, built in a fixed number of queries. A class pays each of its instructors
     an even part (#780), so a registration is an earning per instructor; a piece sale is one per artist (#1484),
-    and ``sales`` come from ``_sales``, which carries each one's fee. A tour credit (#1311), from
-    ``_tour_credits``, is its earner's fixed $50."""
+    and ``sales`` come from ``_sales``, which carries each one's fee and refunds. A tour credit (#1311), from
+    ``_tour_credits``, is its earner's fixed $50.
+
+    ``keep_refunded_sales`` keeps a piece sale refunded in full at $0 (#1744), so the artist's own lists show it as
+    Refunded; nothing that records or sends a share passes it."""
     from billing.reconciliation import ShareSource, class_payees
 
     shares = ShareSource()
@@ -485,7 +497,7 @@ def _earnings(
             )
         )
     for sale in sales:
-        split = sale.split()
+        split = sale.split(sale.refunded_cents)
         several = len(split.artists) > 1
         for row, cents in split.artists:
             earnings.append(
@@ -523,6 +535,7 @@ def _earnings(
         for earning in earnings
         if earning.share_cents > 0
         or (earning.payout is not None and earning.payout.status in (Payout.Status.SENT, Payout.Status.TAKEN_BACK))
+        or (keep_refunded_sales and earning.refunded_sale)
     ]
 
 
@@ -1198,6 +1211,8 @@ def _state(earning: Earning, account: PayoutAccount | None, since: datetime | No
         return "taken_back", "Taken back", "fail"
     if payout.status == Payout.Status.OWED_MANUALLY:
         return "owed", "Paid at month end", "muted"
+    if payout.status == Payout.Status.NOTHING_DUE:
+        return "nothing_due", "Nothing due", "muted"
     return "upcoming", "Sending", "warn"
 
 
@@ -1211,7 +1226,8 @@ def _earning_lines(
 
     A share refunds took back shows twice: Sent for what went out, Taken back for the part
     reversed, so a partial take back still shows the part the payee keeps. An old class site
-    signup's share (#1003) is Not owed, recorded or not, and counts in no total.
+    signup's share (#1003) is Not owed, recorded or not, and counts in no total. A piece sale refunded
+    in full before its share was sent (#1744) is Refunded at $0 and counts in no total either.
     """
     if earning.pre_cms:
         return [("not_owed", "Not owed", "muted", earning.share_cents)]
@@ -1221,6 +1237,8 @@ def _earning_lines(
         if payout.reversed_cents:
             lines.append(("taken_back", "Taken back", "fail", -payout.reversed_cents))
         return lines
+    if earning.refunded_sale:
+        return [("refunded", "Refunded", "muted", 0)]
     state, label, badge = _state(earning, account, since)
     return [(state, label, badge, earning.share_cents)]
 
@@ -1243,6 +1261,7 @@ def payee_earnings(member: Member, now: datetime | None = None) -> EarningsList:
         _cubby_payments().filter(payee=member, paid_at__gte=floor),
         _sales().filter(artist_shares__member=member, sold_at__gte=floor),
         _tour_credits().filter(earner=member, created_at__gte=floor),
+        keep_refunded_sales=True,
     )
     account = PayoutAccount.for_member(member)
     since = _payouts_since()
@@ -1297,13 +1316,13 @@ def artist_sales(member: Member) -> defaultdict[int, list[ArtistSale]]:
     sale reads an empty list.
 
     The share is the sale's exact split (#1586) and its payout status the Payouts tab's own
-    (``_earning_lines``): Sends <day>, Sending, Sent <day>, or Paid at month end. A fixed number of
-    queries for any number of sales.
+    (``_earning_lines``): Sends <day>, Sending, Sent <day>, Paid at month end, or Refunded at $0 (#1744). A fixed
+    number of queries for any number of sales.
     """
     account = PayoutAccount.for_member(member)
     since = _payouts_since()
     rows: list[ArtistSale] = []
-    for earning in _earnings((), (), (), (), _sales().filter(artist_shares__member=member)):
+    for earning in _earnings((), (), (), (), _sales().filter(artist_shares__member=member), keep_refunded_sales=True):
         if earning.payee.pk != member.pk:
             continue  # a co-artist's part of the same sale
         _state, label, badge, cents = _earning_lines(earning, earning.payout, account, since)[0]
@@ -1792,8 +1811,8 @@ def registration_ids_with_sent_share(offering: Any) -> frozenset[int]:
 def settle_refund_share(refund: Any) -> None:
     """On a refund's success: take the sent share back if the admin chose to, else record Past Lives covering it.
 
-    A refund nobody was asked about (a Stripe dashboard refund, the automatic orientation or
-    reservation refund) records Not asked: Past Lives covers it and Reconciliation flags the line. The
+    A refund nobody was asked about (a Stripe dashboard refund, the only kind a piece sale gets, or the
+    automatic orientation or reservation refund) records Not asked: Past Lives covers it and Reconciliation flags the line. The
     reversal runs after the refund's transaction commits, outside its row lock.
     """
     from billing.models import PaymentRefund
@@ -1804,6 +1823,9 @@ def settle_refund_share(refund: Any) -> None:
         rows = Payout.objects.filter(orientation_booking_id=refund.orientation_booking_id)
     elif refund.reservation_id is not None:
         rows = Payout.objects.filter(reservation_id=refund.reservation_id)
+    elif refund.sale_id is not None:
+        # A piece sale (#1744): one row per artist, like a class's instructors.
+        rows = Payout.objects.filter(sale_id=refund.sale_id)
     else:
         return  # a late fee earns no share
     with transaction.atomic():
@@ -1991,10 +2013,11 @@ def kept_share_notes(lines: Iterable[TransactionLine]) -> dict[tuple[str, int], 
 
     from billing.models import PaymentRefund
 
-    lines = [line for line in lines if line.source_kind in ("class", "orientation", "reservation")]
+    lines = [line for line in lines if line.source_kind in ("class", "orientation", "reservation", "piece")]
     class_pks = [line.source_pk for line in lines if line.source_kind == "class"]
     booking_pks = [line.source_pk for line in lines if line.source_kind == "orientation"]
     reservation_pks = [line.source_pk for line in lines if line.source_kind == "reservation"]
+    sale_pks = [line.source_pk for line in lines if line.source_kind == "piece"]
     if not lines:
         return {}
     kept = (
@@ -2004,6 +2027,7 @@ def kept_share_notes(lines: Iterable[TransactionLine]) -> dict[tuple[str, int], 
             Q(registration_id__in=class_pks)
             | Q(orientation_booking_id__in=booking_pks)
             | Q(reservation_id__in=reservation_pks)
+            | Q(sale_id__in=sale_pks)
         )
         .filter(
             Q(share_decision__in=[PaymentRefund.ShareDecision.PL_COVERS, PaymentRefund.ShareDecision.NOT_ASKED])
@@ -2012,11 +2036,12 @@ def kept_share_notes(lines: Iterable[TransactionLine]) -> dict[tuple[str, int], 
     )
     notes: dict[tuple[str, int], str] = {}
     for refund in kept:
-        # One of the three sources, by the query: the kind names which id column holds it.
+        # One of the four sources, by the query: the kind names which id column holds it.
         source_pk = {
             "class": refund.registration_id,
             "orientation": refund.orientation_booking_id,
             "reservation": refund.reservation_id,
+            "piece": refund.sale_id,
         }[refund.source_kind]
         key: tuple[str, int] = (refund.source_kind, cast(int, source_pk))
         taken = [
@@ -2056,10 +2081,9 @@ def flag_refunds_past_a_send(payout: Payout) -> None:
     from billing.models import PaymentRefund
     from billing.reconciliation import ShareSource
 
-    if payout.cubby_payment_id is not None or payout.sale_id is not None or payout.tour_credit_id is not None:
-        # A cubby payment is never refunded through a PaymentRefund (#979), a piece sale is never
-        # refunded at all (#1484: all sales are final), and a tour credit has no payment (#1311), so
-        # there is nothing to flag.
+    if payout.cubby_payment_id is not None or payout.tour_credit_id is not None:
+        # A cubby payment is never refunded through a PaymentRefund (#979), and a tour credit has no
+        # payment (#1311), so there is nothing to flag.
         return
     source = payout.source
     due = ShareSource().for_payout(payout)

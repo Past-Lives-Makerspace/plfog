@@ -6,20 +6,20 @@ line, the running tally and the goals, the board summary (the approval, used, le
 paragraph, Copy board summary, the CSV and the approval form), the budget lines, Log a sponsor or expense, the ledger
 with its filters, the receipts report, Drink sales, Attendance and vendors, the launch checklist, Staff time and Guild
 demos. Only those who run the HQ reach it (hq.access.hq_gate), because this is the event's money. Every figure is read
-from the door it lives on. Over it all, Lee's section bar (← HQ, Vendor tables when the hub has that door, and a jump
-to each section); at the foot, her nonprofit line. #1307 removed the Wine Wall, Volunteer hours and Event flyer sections.
+from the door it lives on. Over it all, Lee's section bar (Vendor tables when the hub has that door, and a jump
+to each section; the way back to the HQ is the layout's Back, #1762); at the foot, her nonprofit line. #1307 removed the Wine Wall, Volunteer hours and Event flyer sections.
 {% endcomment %}
 {% block title %}{{ title }}{% endblock %}
 {% block extra_head %}
 <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="{% static 'css/hq.css' %}">
 {% endblock %}
+{% block back_url %}{% url 'hq:page' hub.slug %}{% endblock %}
 {% block content %}
 <div class="pl-hq-lg" data-hq-ledger>
   <header class="pl-hq-lg__header">
-    {# Lee's section bar: ← HQ, then a jump to each section in her order, scrolling sideways inside itself on a phone. #}
+    {# Lee's section bar: a jump to each section in her order, scrolling sideways inside itself on a phone. #}
     <nav class="pl-hq-lg__jumpbar" aria-label="Ledger sections" data-hq-lg-jumpbar>
-      <a href="{% url 'hq:page' hub.slug %}" class="pl-hq-lg__back" data-hq-lg-back>&larr; HQ</a>
       <div class="pl-hq-lg__jumps">
         {% if door_urls.vendor_tables %}<a href="{{ door_urls.vendor_tables }}" class="pl-hq-lg__jump pl-hq-lg__jump--door" data-hq-lg-jump-door="vendor_tables">Vendor tables <span aria-hidden="true">&#8599;</span></a>{% endif %}
         <a href="#hq-lg-tally" class="pl-hq-lg__jump" data-hq-lg-jump>Tally</a>

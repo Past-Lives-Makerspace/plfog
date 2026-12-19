@@ -15,7 +15,6 @@ once posted the photos are fixed, so Edit shows them read only and changes every
 creator also sets each artist's share; other artists see the shares read only. Edit's header offers Print Label.
 Context: form (sell.forms.PieceForm), piece (None on New Piece).
 {% endcomment %}
-<p class="pl-sell-back"><a href="{% url 'sell:pieces' %}">&#8249; Sell Your Work</a></p>
 {% if piece %}
 {% url 'sell:label' piece.pk as label_url %}
 {% include "components/page_header.html" with title="Edit Piece" action_url=label_url action_label="Print Label" action_class="pl-btn pl-btn--secondary" %}

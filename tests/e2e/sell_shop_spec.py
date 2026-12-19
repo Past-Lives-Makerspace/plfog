@@ -1,4 +1,4 @@
-"""End-to-end: an artist's shop page, the Past Lives shop, the shop setting and the directory's Shop link (#1609).
+"""End-to-end: an artist's shop page, the Past Lives shop, the shop setting, the directory's Shop link (#1609) and the top menu's Shop link (#1752).
 
 A signed out visitor opens ``/shop/<artist>/`` and ``/shop/``, and a card opens the piece's own page. The
 artist picks Unlisted on Sell Your Work: their page still opens and their pieces leave ``/shop/``. Off makes
@@ -16,7 +16,7 @@ from django.urls import reverse
 from playwright.sync_api import Page, expect
 
 from billing.models import BillingSettings
-from membership.models import AdminCapability, Member
+from membership.models import Member
 from tests.e2e.sell_your_work_spec import _piece, _sign_in
 from tests.membership.factories import MemberFactory
 
@@ -60,7 +60,6 @@ def describe_the_shop_pages():
         page.context.add_init_script(DARK)
         artist = _sign_in(login_via_code, ARTIST_EMAIL, "Oriel Vantmoor")
         Member.objects.filter(pk=artist.pk).update(show_in_directory=True)
-        artist.admin_capabilities.create(capability=AdminCapability.Capability.SELL_YOUR_WORK)
         teapot = _piece(artist, "Ember Glaze Teapot", "29.15", ((150, 82, 48), (60, 30, 22)))
         _piece(artist, "Tidepool Bowl", "41.50", ((40, 110, 130), (18, 44, 60)))
         _piece(artist, "Ash Fired Cup", "18.40", ((180, 170, 150), (90, 80, 70)))
@@ -117,3 +116,25 @@ def describe_the_shop_pages():
         _save_shop(page, live_server, "off")
         expect(page.locator("[data-sell-shop-share]")).to_have_count(0)
         assert visitor.goto(f"{live_server.url}{shop_path}").status == 404
+
+
+def describe_the_top_menu():
+    # #1752: Shop joins the classes site's top menu. With Gift Certificates on too, the full menu needs
+    # about 1250px, so below that the burger opens a drawer with Shop in it and nothing scrolls sideways.
+    def it_shows_shop_in_the_menu_or_the_drawer_and_never_scrolls_sideways(live_server, page, settings):
+        settings.BOOK_BASE_URL = live_server.url
+        settings.PUBLIC_HOSTS = []
+        BillingSettings.objects.update_or_create(
+            pk=1, defaults={"piece_sales_enabled": True, "gift_certificates_enabled": True}
+        )
+        for width, in_menu in ((1280, True), (1024, False), (390, False)):
+            visitor = _signed_out(page, {"width": width, "height": 800})
+            visitor.goto(f"{live_server.url}{reverse('classes:public_list')}")
+            if in_menu:
+                expect(visitor.locator("[data-topbar-shop]")).to_be_visible()
+            else:
+                expect(visitor.locator("[data-topbar-shop]")).to_be_hidden()
+                visitor.get_by_role("button", name="Toggle menu").click()
+                expect(visitor.locator("[data-drawer-shop]")).to_be_visible()
+            assert visitor.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth"), width
+            visitor.context.close()

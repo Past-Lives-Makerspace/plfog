@@ -10,10 +10,8 @@
 <link rel="stylesheet" href="{% static 'css/guild-announcements.css' %}">
 {% endblock %}
 
+{% block back_url %}{% url 'hub_equipment_index' %}{% endblock %}
 {% block content %}
-<div style="margin-bottom:1rem;">
-  <a href="{% url 'hub_equipment_index' %}" class="hub-btn hub-btn--sm hub-btn--ghost">← Back to Equipment</a>
-</div>
 
 {# ── Hero — photo (when set), name, guild chip, kind badge, Manage for managers. ── #}
 <div class="hub-card pl-equip-hero">

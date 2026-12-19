@@ -171,9 +171,6 @@
 
 /* --- The sent view ---------------------------------------------------------- */
 
-.pl-announcements-back {
-    margin: 0 0 1rem;
-}
 .pl-announcement-heading {
     display: flex;
     flex-wrap: wrap;

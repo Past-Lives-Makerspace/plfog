@@ -1816,11 +1816,6 @@ class MemberCapabilitiesForm(forms.Form):
         label=AdminCapability.Capability.SOCIAL_ARCHIVE_VIEWER.label,
         help_text=AdminCapability.DESCRIPTIONS[AdminCapability.Capability.SOCIAL_ARCHIVE_VIEWER],
     )
-    cap_sell_your_work = forms.BooleanField(
-        required=False,
-        label=AdminCapability.Capability.SELL_YOUR_WORK.label,
-        help_text=AdminCapability.DESCRIPTIONS[AdminCapability.Capability.SELL_YOUR_WORK],
-    )
     cap_council_secretary = forms.BooleanField(
         required=False,
         label=AdminCapability.Capability.COUNCIL_SECRETARY.label,
@@ -1844,7 +1839,6 @@ class MemberCapabilitiesForm(forms.Form):
         "cap_full_tour_guide": AdminCapability.Capability.FULL_TOUR_GUIDE,
         "cap_social_media_manager": AdminCapability.Capability.SOCIAL_MEDIA_MANAGER,
         "cap_social_archive_viewer": AdminCapability.Capability.SOCIAL_ARCHIVE_VIEWER,
-        "cap_sell_your_work": AdminCapability.Capability.SELL_YOUR_WORK,
         "cap_council_secretary": AdminCapability.Capability.COUNCIL_SECRETARY,
     }
 
@@ -2627,6 +2621,7 @@ class GuildMailingListEmailForm(forms.ModelForm):
 
     A saved member's row is listed by name; its address is theirs, so it is not edited here (the
     field is disabled and keeps the saved value). Deleting the row removes them from the list.
+    An address that unsubscribed (#1763) is shown tagged and read only, and can't be typed back in.
     """
 
     class Meta:
@@ -2636,8 +2631,22 @@ class GuildMailingListEmailForm(forms.ModelForm):
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-        if self.instance.user_id is not None:
+        if self.instance.user_id is not None or (self.instance.pk is not None and self.instance.is_unsubscribed):
             self.fields["email"].disabled = True
+
+    def clean_email(self) -> str:
+        """Refuse an address that unsubscribed from this guild's list (#1763), unless the row already holds it."""
+        from membership.models import GuildMailingListOptOut
+
+        email: str = self.cleaned_data["email"]
+        address = (email or "").strip().lower()
+        unchanged = self.instance.pk is not None and (self.instance.email or "").strip().lower() == address
+        if (
+            not unchanged
+            and GuildMailingListOptOut.objects.filter(guild_id=self.instance.guild_id, email=address).exists()
+        ):
+            raise forms.ValidationError(f"{address} unsubscribed from this mailing list and can't be added back.")
+        return email
 
 
 GuildMailingListFormSet = forms.inlineformset_factory(

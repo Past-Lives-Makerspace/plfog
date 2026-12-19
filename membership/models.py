@@ -581,17 +581,15 @@ class MemberQuerySet(models.QuerySet):
         )
 
     def piece_sellers(self) -> MemberQuerySet:
-        """Members Sell Your Work lets in while the switch is on (#1557): admins, and active holders of the permission.
+        """Members Sell Your Work lets in while the switch is on (every member since #1752): admins and active members.
 
         The queryset twin of :func:`hub.view_as.has_piece_sales_access`, which the co-artist picker
-        offers from. One row per member: the grant is read through ``Exists``, never a join.
+        offers from. Like every member picker (:meth:`without_hidden`), the ops override keeps the
+        example and review accounts out.
         """
-        holds = Exists(
-            AdminCapability.objects.filter(member=OuterRef("pk"), capability=AdminCapability.Capability.SELL_YOUR_WORK)
-        )
         return self.filter(
-            models.Q(fog_role=Member.FogRole.ADMIN) | (models.Q(status=Member.Status.ACTIVE) & models.Q(holds))
-        )
+            models.Q(fog_role=Member.FogRole.ADMIN) | models.Q(status=Member.Status.ACTIVE)
+        ).without_hidden()
 
     def without_hidden(self) -> MemberQuerySet:
         """Drop members under the ops override (``hide_from_directory``).
@@ -4405,11 +4403,13 @@ class Guild(HeroCropMixin, models.Model):
                 :meth:`GuildAnnouncement.notify_members`).
 
         Returns:
-            The sorted, de-duplicated custom addresses that are not also members.
+            The sorted, de-duplicated custom addresses that are not also members and have not
+            unsubscribed (:class:`GuildMailingListOptOut`).
         """
         custom = {(row.email or "").strip().lower() for row in self.mailing_list_emails.filter(user__isnull=True)}
         custom.discard("")
-        return sorted(custom - member_emails)
+        # An address that unsubscribed (#1763) is never offered or sent again by this guild.
+        return sorted(custom - member_emails - GuildMailingListOptOut.objects.addresses_for(self))
 
     def mailing_list_users(self) -> list["User"]:
         """The member accounts saved on this guild's mailing list (#729), reached as members.
@@ -4430,6 +4430,15 @@ class Guild(HeroCropMixin, models.Model):
             .order_by("pk")
         )
 
+    def mailing_list_rows(self) -> models.QuerySet[GuildMailingListEmail]:
+        """The rows Guild Settings lists, each marked with whether its address unsubscribed (#1763).
+
+        The mark is an ``Exists`` annotation, ``opted_out``, that :attr:`GuildMailingListEmail.is_unsubscribed`
+        reads, so the whole list costs one query rather than one per row.
+        """
+        unsubscribed = GuildMailingListOptOut.objects.filter(guild=self, email=Lower(OuterRef("email")))
+        return self.mailing_list_emails.select_related("user__member").annotate(opted_out=Exists(unsubscribed))
+
     def announcement_member_ids(self) -> set[int]:
         """Every account a whole guild announcement reaches as a member: the roster plus the saved list."""
         roster = {user.pk for user, _reason in self.announcement_recipients()}
@@ -4447,7 +4456,8 @@ class Guild(HeroCropMixin, models.Model):
         linked: a former member or guest is never tied to a lead's plain row, which would stop it
         being emailed. Turned off accounts are skipped too, and so is a member with no address:
         they still get this send, but a row with no address could never be saved again in Guild
-        Settings. Addresses that are a roster member's own are skipped.
+        Settings. Addresses that are a roster member's own are skipped, and so is an address that
+        unsubscribed from this guild's list (#1763): it is never saved back.
 
         The guild row is locked for the whole save, so two sends adding the same person at once
         wait for each other instead of failing on the list's unique rules.
@@ -4509,9 +4519,10 @@ class Guild(HeroCropMixin, models.Model):
                     continue
                 linked.add(user.pk)
                 saved += 1
+            unsubscribed = GuildMailingListOptOut.objects.addresses_for(self)
             for raw in emails:
                 address = (raw or "").strip().lower()
-                if not address or address in roster_emails or address in rows:
+                if not address or address in roster_emails or address in rows or address in unsubscribed:
                     continue
                 rows[address] = GuildMailingListEmail.objects.create(guild=self, email=address, sort_order=next_order)
                 next_order += 1
@@ -4917,9 +4928,6 @@ class AdminCapability(models.Model):
     the first opens the Social Media tab's Inbox, Content Calendar and Archive and every move on a post,
     the second the Archive alone, read only (``hub.view_as.social_manager_required`` and
     ``social_archive_access_required``). Admins pass both by the actual role.
-    ``SELL_YOUR_WORK`` (#1557) is action-only too: it opens Sell Your Work to an active member while the
-    Piece sales switch is on (``hub.view_as.has_piece_sales_access``), and only holders are offered as
-    co-artists. Admins pass by the actual role.
     ``COUNCIL_SECRETARY`` (#1737) is action-only too: it opens the Council Reminders page
     (``hub.view_as.council_secretary_required``) and routes nothing. Admins pass by the actual role.
     For every capability but ``REFUNDS`` the capability is the master switch: ONLY holders
@@ -4944,7 +4952,6 @@ class AdminCapability(models.Model):
         FULL_TOUR_GUIDE = "full_tour_guide", "Full Tour Guide"
         SOCIAL_MEDIA_MANAGER = "social_media_manager", "Social Media Manager"
         SOCIAL_ARCHIVE_VIEWER = "social_archive_viewer", "Social Archive Viewer"
-        SELL_YOUR_WORK = "sell_your_work", "Sell Your Work"
         COUNCIL_SECRETARY = "council_secretary", "Council Secretary"
 
     #: What each duty actually does, in one plain sentence — the SINGLE source of the
@@ -4999,10 +5006,6 @@ class AdminCapability(models.Model):
         Capability.SOCIAL_ARCHIVE_VIEWER: (
             "Sees the Social Media Archive of everything posted, and downloads its photos and videos. "
             "Cannot change anything."
-        ),
-        Capability.SELL_YOUR_WORK: (
-            "Lists pieces they made on Sell Your Work, to sell from the shelf, while piece sales are on. "
-            "Only members who hold it can be added as co-artists."
         ),
         Capability.COUNCIL_SECRETARY: (
             "Sets when Council Meeting reminders go out on Discord and by email, on the Council Reminders page."
@@ -5130,16 +5133,6 @@ class AdminCapability(models.Model):
             "Instagram link and who posted it. Open one to download its files.",
             (GuidePage("Archive", "social:archive"),),
         ),
-        Capability.SELL_YOUR_WORK: PermissionGuide(
-            Capability.SELL_YOUR_WORK.label,
-            DESCRIPTIONS[Capability.SELL_YOUR_WORK],
-            "Open Sell Your Work in the sidebar, then New Piece. Add photos, a price and how many you have, "
-            "press Save, then print the label from the ... menu and put it beside the piece on the shelf.",
-            (
-                GuidePage("Sell Your Work", "sell:pieces"),
-                GuidePage("Take the Walkthrough", "sell:pieces", "?tour=sell-your-work"),
-            ),
-        ),
         Capability.COUNCIL_SECRETARY: PermissionGuide(
             Capability.COUNCIL_SECRETARY.label,
             DESCRIPTIONS[Capability.COUNCIL_SECRETARY],
@@ -5225,7 +5218,6 @@ class SetupPermission(models.TextChoices):
     FULL_TOUR_GUIDE = "full_tour_guide", "Full Tour Guide"
     SOCIAL_MEDIA_MANAGER = "social_media_manager", "Social Media Manager"
     SOCIAL_ARCHIVE_VIEWER = "social_archive_viewer", "Social Archive Viewer"
-    SELL_YOUR_WORK = "sell_your_work", "Sell Your Work"
     COUNCIL_SECRETARY = "council_secretary", "Council Secretary"
     INSTRUCTOR = "instructor", "Instructor"
     ADMIN_ROLE = "admin_role", "Admin"
@@ -5621,6 +5613,28 @@ class GuildLink(models.Model):
         return f"{self.label} ({self.guild.name})"
 
 
+def _import_skip_reason(token: str, address: str, members: set[str], unsubscribed: set[str], listed: set[str]) -> str:
+    """Why a mailing list import skips ``token``, as a :class:`MailingListImportResult` key, or ``""`` to add it.
+
+    Checked in this order: not an address, a member's address, an address that unsubscribed from the
+    guild's list (#1763), an address already on it.
+    """
+    from django.core.exceptions import ValidationError
+    from django.core.validators import validate_email
+
+    try:
+        validate_email(token)
+    except ValidationError:
+        return "invalid"
+    if address in members:
+        return "members"
+    if address in unsubscribed:
+        return "unsubscribed"
+    if address in listed:
+        return "existing"
+    return ""
+
+
 @dataclass(frozen=True)
 class MailingListImportResult:
     """The outcome of a :meth:`GuildMailingListEmail.import_from_text` run.
@@ -5633,6 +5647,7 @@ class MailingListImportResult:
     skipped_existing: int
     skipped_members: int
     skipped_invalid: int
+    skipped_unsubscribed: int = 0
 
     @property
     def created_any(self) -> bool:
@@ -5642,15 +5657,17 @@ class MailingListImportResult:
     @property
     def summary(self) -> str:
         """A member-friendly one-line summary of the import outcome."""
-        skips: list[str] = []
-        if self.skipped_existing:
-            skips.append(f"{self.skipped_existing} already on your list")
-        if self.skipped_members == 1:
-            skips.append("1 that is a member")
-        elif self.skipped_members:
-            skips.append(f"{self.skipped_members} that are members")
-        if self.skipped_invalid:
-            skips.append(f"{self.skipped_invalid} invalid")
+        members = "1 that is a member" if self.skipped_members == 1 else f"{self.skipped_members} that are members"
+        skips = [
+            text
+            for count, text in (
+                (self.skipped_existing, f"{self.skipped_existing} already on your list"),
+                (self.skipped_members, members),
+                (self.skipped_invalid, f"{self.skipped_invalid} invalid"),
+                (self.skipped_unsubscribed, f"{self.skipped_unsubscribed} that unsubscribed"),
+            )
+            if count
+        ]
         skip_clause = ""
         if skips:
             if len(skips) == 1:
@@ -5720,6 +5737,19 @@ class GuildMailingListEmail(models.Model):
         return f"{self.email} ({self.guild.name})"
 
     @property
+    def is_unsubscribed(self) -> bool:
+        """Whether this row's address unsubscribed from the guild's list (#1763).
+
+        A row from :meth:`Guild.mailing_list_rows` carries the answer as its ``opted_out`` annotation;
+        a row read any other way asks the database here.
+        """
+        if "opted_out" in self.__dict__:
+            return bool(self.__dict__["opted_out"])
+        return GuildMailingListOptOut.objects.filter(
+            guild_id=self.guild_id, email=(self.email or "").strip().lower()
+        ).exists()
+
+    @property
     def member_label(self) -> str:
         """The saved member's ``"<name> · <email>"`` label, or ``""`` for a plain address row."""
         from membership.names import user_label
@@ -5734,8 +5764,9 @@ class GuildMailingListEmail(models.Model):
         from a non-email second field is read as ``email, label``, otherwise every
         comma-separated token is treated as its own address. Each candidate email is
         validated and lower-cased, and a row is created — skipping tokens that fail
-        validation, addresses already on the guild's custom list, and any that match a
-        member's email (case-insensitive, the same collision key delivery uses).
+        validation, addresses already on the guild's custom list, any that match a
+        member's email (case-insensitive, the same collision key delivery uses), and any that
+        unsubscribed from this guild's list (#1763).
 
         Args:
             guild: The guild to import the addresses onto.
@@ -5759,8 +5790,10 @@ class GuildMailingListEmail(models.Model):
             (email or "").strip().lower() for email in guild.mailing_list_emails.values_list("email", flat=True)
         }
         next_order = (guild.mailing_list_emails.aggregate(top=models.Max("sort_order"))["top"] or 0) + 1
+        unsubscribed = GuildMailingListOptOut.objects.addresses_for(guild)
 
-        imported = skipped_existing = skipped_members = skipped_invalid = 0
+        imported = 0
+        skipped: Counter[str] = Counter()
         for raw_line in raw_text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
             fields = [field.strip() for field in raw_line.split(",") if field.strip()]
             if not fields:
@@ -5770,26 +5803,82 @@ class GuildMailingListEmail(models.Model):
             else:
                 candidates = [(field, "") for field in fields]
             for token, label in candidates:
-                if not _is_email(token):
-                    skipped_invalid += 1
-                    continue
                 address = token.lower()
-                if address in member_emails:
-                    skipped_members += 1
-                    continue
-                if address in existing:
-                    skipped_existing += 1
-                    continue
-                cls.objects.create(guild=guild, email=address, label=label, sort_order=next_order)
-                existing.add(address)
-                next_order += 1
-                imported += 1
+                reason = _import_skip_reason(token, address, member_emails, unsubscribed, existing)
+                if reason:
+                    skipped[reason] += 1
+                else:
+                    cls.objects.create(guild=guild, email=address, label=label, sort_order=next_order)
+                    existing.add(address)
+                    next_order += 1
+                    imported += 1
         return MailingListImportResult(
             imported=imported,
-            skipped_existing=skipped_existing,
-            skipped_members=skipped_members,
-            skipped_invalid=skipped_invalid,
+            skipped_existing=skipped["existing"],
+            skipped_members=skipped["members"],
+            skipped_invalid=skipped["invalid"],
+            skipped_unsubscribed=skipped["unsubscribed"],
         )
+
+
+class GuildMailingListOptOutManager(models.Manager["GuildMailingListOptOut"]):
+    """Who unsubscribed from which guild's mailing list (#1763)."""
+
+    def record(self, *, guild: Guild, email: str) -> tuple[GuildMailingListOptOut, bool]:
+        """Remember that ``email`` wants no more of ``guild``'s emails; tell its staff once, on commit.
+
+        Idempotent: a second press of the same link finds the row it made and tells nobody again.
+
+        Args:
+            guild: The guild whose mailing list the address leaves.
+            email: The address the email went to.
+
+        Returns:
+            The opt out row and whether this call made it.
+        """
+        from core.tasks import enqueue_on_commit
+        from membership.guild_mailing_list import notify_unsubscribed
+
+        with transaction.atomic():
+            row, created = self.get_or_create(guild=guild, email=email.strip().lower())
+            if created:
+                enqueue_on_commit(notify_unsubscribed, row.pk)
+        return row, created
+
+    def addresses_for(self, guild: Guild) -> set[str]:
+        """Every lowercased address that unsubscribed from ``guild``'s mailing list, in one query."""
+        return set(self.filter(guild=guild).values_list("email", flat=True))
+
+
+class GuildMailingListOptOut(models.Model):
+    """One address that unsubscribed from one guild's mailing list (#1763).
+
+    Written by the no login page the unsubscribe line of a guild email to a guest links to
+    (``hub_guild_mailing_list_unsubscribe``). That guild never emails the address again: the send,
+    the composer and the list all read :meth:`Guild.mailing_list_emails_deduped`, which leaves it out,
+    and adding it back by the form, an import or an announcement is refused. Another guild's emails
+    still reach it.
+    """
+
+    guild = models.ForeignKey(
+        Guild,
+        on_delete=models.CASCADE,
+        related_name="mailing_list_opt_outs",
+        help_text="The guild whose mailing list this address left.",
+    )
+    email = models.EmailField(max_length=254, help_text="The address that unsubscribed, lowercased.")
+    created_at = models.DateTimeField(auto_now_add=True, help_text="When the address unsubscribed.")
+
+    objects = GuildMailingListOptOutManager()
+
+    class Meta:
+        ordering = ["-created_at"]
+        constraints = [
+            models.UniqueConstraint(fields=["guild", "email"], name="uq_guildlistoptout_guild_email"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.email} unsubscribed from {self.guild.name}"
 
 
 class OrgInfoPage(HeroCropMixin, models.Model):
@@ -7153,6 +7242,7 @@ class GuildAnnouncement(models.Model):
         """
         from django.urls import reverse
 
+        from core.email_prefs import GuildListLink
         from core.events.emit import emit
         from membership.orientations import _absolute_url
 
@@ -7202,6 +7292,8 @@ class GuildAnnouncement(models.Model):
             suppress_guild_broadcast=(webhook == ""),
             discord_mention=discord_mention,
             extra_emails=extra_emails,
+            # Each mailing list guest gets an unsubscribe line for this guild in its footer (#1763).
+            extra_emails_guild_list=GuildListLink(guild_pk=self.guild.pk, guild_name=self.guild.name),
             recipient_user_ids=recipient_user_ids,
             override_preferences=override_preferences,
         )

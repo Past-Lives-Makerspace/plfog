@@ -1512,11 +1512,23 @@ class PaymentRefundQuerySet(models.QuerySet["PaymentRefund"]):
         return self.filter(status=PaymentRefund.Status.SUCCEEDED)
 
     def for_source(self, source: Any) -> PaymentRefundQuerySet:
-        """Refunds belonging to one refundable source row (a Registration, an OrientationBooking, a LateCancellationFee
-        or an EquipmentReservation)."""
+        """Refunds belonging to one refundable source row (a Registration, an OrientationBooking, a LateCancellationFee,
+        an EquipmentReservation or a piece's Sale)."""
         from billing.refunds import source_field_name
 
         return self.filter(**{source_field_name(source): source})
+
+
+#: The refundable sources a ``PaymentRefund`` row points at, one FK each.
+_REFUND_SOURCES = ("registration", "orientation_booking", "late_fee", "reservation", "sale")
+
+
+def _one_refund_source() -> Q:
+    """Exactly one of the ``_REFUND_SOURCES`` FKs is set, the rest null."""
+    condition = Q()
+    for chosen in _REFUND_SOURCES:
+        condition |= Q(**{f"{name}__isnull": name != chosen for name in _REFUND_SOURCES})
+    return condition
 
 
 class PaymentRefund(models.Model):
@@ -1529,7 +1541,7 @@ class PaymentRefund(models.Model):
     its own actor, reason, attempt count, and failure state; (d) two source
     apps must share one ledger without either owning the other.
 
-    Exactly one of ``registration`` / ``orientation_booking`` / ``late_fee`` / ``reservation``
+    Exactly one of ``registration`` / ``orientation_booking`` / ``late_fee`` / ``reservation`` / ``sale``
     is set (DB-enforced).
     """
 
@@ -1581,6 +1593,14 @@ class PaymentRefund(models.Model):
         on_delete=models.PROTECT,
         related_name="refunds",
         help_text="Set for equipment reservation payment refunds (#749). Exactly one source FK is set per row.",
+    )
+    sale = models.ForeignKey(
+        "sell.Sale",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="refunds",
+        help_text="Set for piece sale refunds (#1744). Exactly one source FK is set per row.",
     )
     stripe_refund_id = models.CharField(
         max_length=255,
@@ -1686,35 +1706,11 @@ class PaymentRefund(models.Model):
             models.Index(fields=["orientation_booking", "status"], name="idx_refund_booking_status"),
             models.Index(fields=["late_fee", "status"], name="idx_refund_late_fee_status"),
             models.Index(fields=["reservation", "status"], name="idx_refund_reservation_status"),
+            models.Index(fields=["sale", "status"], name="idx_refund_sale_status"),
         ]
         constraints = [
             models.CheckConstraint(
-                condition=(
-                    Q(
-                        registration__isnull=False,
-                        orientation_booking__isnull=True,
-                        late_fee__isnull=True,
-                        reservation__isnull=True,
-                    )
-                    | Q(
-                        registration__isnull=True,
-                        orientation_booking__isnull=False,
-                        late_fee__isnull=True,
-                        reservation__isnull=True,
-                    )
-                    | Q(
-                        registration__isnull=True,
-                        orientation_booking__isnull=True,
-                        late_fee__isnull=False,
-                        reservation__isnull=True,
-                    )
-                    | Q(
-                        registration__isnull=True,
-                        orientation_booking__isnull=True,
-                        late_fee__isnull=True,
-                        reservation__isnull=False,
-                    )
-                ),
+                condition=_one_refund_source(),
                 name="ck_refund_one_source",
             ),
             models.UniqueConstraint(
@@ -1734,25 +1730,30 @@ class PaymentRefund(models.Model):
 
     @property
     def source_object(self) -> Any:
-        """Whichever source row this refund belongs to (Registration, OrientationBooking, LateCancellationFee
-        or EquipmentReservation)."""
+        """Whichever source row this refund belongs to (Registration, OrientationBooking, LateCancellationFee,
+        EquipmentReservation or a piece's Sale)."""
         if self.registration_id is not None:
             return self.registration
         if self.orientation_booking_id is not None:
             return self.orientation_booking
         if self.reservation_id is not None:
             return self.reservation
+        if self.sale_id is not None:
+            return self.sale
         return self.late_fee
 
     @property
     def source_kind(self) -> str:
-        """``"class"``, ``"orientation"``, ``"reservation"`` or ``"late_fee"``: the ledger's source vocabulary."""
+        """``"class"``, ``"orientation"``, ``"reservation"``, ``"piece"`` or ``"late_fee"``: the ledger's source
+        vocabulary."""
         if self.registration_id is not None:
             return "class"
         if self.orientation_booking_id is not None:
             return "orientation"
         if self.reservation_id is not None:
             return "reservation"
+        if self.sale_id is not None:
+            return "piece"
         return "late_fee"
 
 

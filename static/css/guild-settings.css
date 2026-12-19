@@ -17,7 +17,7 @@
 [data-theme="light"] .pl-guild-reservables .hub-pill--ok { color: #1f7a52; }
 [data-theme="light"] .pl-guild-reservables .hub-pill--neutral { color: #5b6675; }
 
-/* A member saved on the mailing list from an announcement (#729): their name and a small tag. */
+/* A member saved on the mailing list from an announcement (#729), or a guest who unsubscribed (#1763): the name or address and a small tag. */
 .pl-mailing-list-member {
     margin: 0 0 0.75rem;
     color: var(--hub-text);
@@ -42,7 +42,8 @@
 }
 
 /* Email Your Members (#1142): the card's frame, title and lead, out of inline styles. */
-.pl-guild-email-card { padding: 1.5rem; }
+/* First on the Email Members tab (#1764): the mailing list card follows it. */
+.pl-guild-email-card { padding: 1.5rem; margin-bottom: 1.5rem; }
 .pl-guild-email-card__title { margin: 0 0 0.5rem; }
 .pl-guild-email-card__lead { font-size: 0.875rem; margin: 0; }
 

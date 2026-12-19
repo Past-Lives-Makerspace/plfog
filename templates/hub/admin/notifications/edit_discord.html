@@ -7,9 +7,9 @@
 <link rel="stylesheet" href="{% static 'css/notifications-edit-discord.css' %}">
 {% endblock %}
 
+{% block back_url %}{% url 'hub_admin_notifications' %}#{{ event.key }}{% endblock %}
 {% block content %}
 <div class="hub-card">
-  <a href="{% url 'hub_admin_notifications' %}#{{ event.key }}" class="hub-btn hub-btn--sm hub-btn--ghost" hx-boost="false" style="margin-bottom:0.75rem;">← Back to all notifications</a>
   <h1 class="hub-page-title" style="margin:0 0 0.25rem;">Discord routing — {{ event.label }}</h1>
   <p class="ntf-meta"><strong>{{ event.key }}</strong></p>
 

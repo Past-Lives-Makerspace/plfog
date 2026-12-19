@@ -25,7 +25,7 @@ from billing.models import Credit
 from hub.guild_membership import build_my_guilds_rows
 from membership.models import AdminCapability, CalendarEvent, CommunityEvent, DiscordReconnectNudge, GuildAnnouncement
 from membership.orientations import home_orientation_requests
-from polls.models import EmailPoll, PollCard
+from polls.models import EmailPoll, EmailPollRow, PollCard
 from tours.models import TourBooking
 from tours.setup import has_tour_hours
 
@@ -159,7 +159,8 @@ def build_home_context(member: Member) -> dict[str, Any]:
     (active guild announcements from joined guilds), ``my_guilds`` (joined, lead/staff
     flagged), ``guild_edit_rows`` (the Edit Your Guilds switches, #1318), ``my_cubbies`` (the cubbies they rent, #978), and the ``onboarding`` "Get started" checklist with its ``show_onboarding``
     gate (built ONCE here, not re-derived per property in the template), and ``home_poll``,
-    the open poll's card (#925), None while no poll is open. ``needs_attention_polls`` (#1142) are
+    the open poll's card (#925), None while no poll is open, and ``home_email_poll`` (#1764) the open
+    email poll to Everyone, closing soonest, in one more query. ``needs_attention_polls`` (#1142) are
     the open polls from Email Members sent to the member that they have not answered, in one query, and
     ``tour_requests`` (#1213) the member's own tour requests still waiting on them as guide, in one more;
     ``discord_reconnect`` (#1239) is whether they have an open Reconnect Discord nudge, in one more.
@@ -181,6 +182,7 @@ def build_home_context(member: Member) -> dict[str, Any]:
         "teaching": _teaching(member),
         "overdue_reviews": _overdue_reviews(member),
         "home_poll": PollCard.open_for(member, timezone.now()),
+        "home_email_poll": EmailPollRow.home_for(member, timezone.now()),
         "needs_attention_polls": list(EmailPoll.objects.awaiting_answer(member, timezone.now())),
         "tour_requests": list(TourBooking.objects.awaiting_guide(member, timezone.now())),
         "discord_reconnect": DiscordReconnectNudge.objects.open_for(member).exists(),

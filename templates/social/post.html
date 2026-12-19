@@ -5,6 +5,8 @@
 <link rel="stylesheet" href="{% static 'css/social.css' %}">
 {% endblock %}
 
+{# The shared Back's no-history parent (#1762): where this post sits, the Archive, the Content Calendar on its month, or the Inbox. #}
+{% block back_url %}{% if submission.status == "posted" %}{% url 'social:archive' %}{% elif submission.status == "scheduled" or not can_manage %}{% url 'social:calendar' %}?month={{ submission.scheduled_for|date:'Y-m' }}{% else %}{% url 'social:inbox' %}{% endif %}{% endblock %}
 {% block content %}
 {% comment %}
 One post (#1457 part 3, social.team_views.post), built for the person sharing it to Instagram by hand:

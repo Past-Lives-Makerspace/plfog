@@ -1,13 +1,11 @@
 {% extends "hub/base.html" %}
 {% load static %}
 {% block title %}Propose an event — Past Lives Makerspace{% endblock %}
+{% block back_url %}{{ cancel_url }}{% endblock %}
 {% block content %}
 {# Quill and the rich editor init, once, above the description field (core.widgets.RichBodyEditorWidget). #}
 {% include "_components/rich_editor_assets.html" %}
 <div x-data="{}">
-  <p style="margin-bottom:0.75rem;">
-    <a href="{{ cancel_url }}" class="hub-btn hub-btn--sm hub-btn--ghost">← Back to the Calendar</a>
-  </p>
   <h1 class="hub-page-title">Propose an event</h1>
 
   {# Editing a proposal happens in the Calendar's composer (hub_event_edit), reached from the Edit button below. #}

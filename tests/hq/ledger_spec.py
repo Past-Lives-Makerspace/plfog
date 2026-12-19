@@ -173,7 +173,7 @@ def describe_the_door():
         assert f'<h1 class="pl-hq-lg__title">{LEDGER_TITLE}</h1>' in body
         assert LEDGER_INTRO.replace("'", "&#x27;") in body
         assert f"data-hq-lg-subline>{hub.title}</p>" in body
-        assert f'href="{hub.get_absolute_url()}" class="pl-hq-lg__back"' in body
+        assert f'<a href="{hub.get_absolute_url()}" class="pl-back" data-pl-back>' in body
 
     def it_leaves_the_comments_where_d6b_and_d6c_go(hub, lee_client):
         """The template comments never render; the sections are in Lee's order."""
@@ -223,11 +223,10 @@ def _jumps(body: str) -> list[tuple[str, str]]:
 
 
 def describe_the_section_bar():
-    def it_jumps_to_every_section_in_lees_order_after_the_hq_link(hub, lee_client):
+    def it_jumps_to_every_section_in_lees_order(hub, lee_client):
         body = lee_client.get(_page(hub)).content.decode()
 
         assert _jumps(body) == [
-            (hub.get_absolute_url(), "&larr; HQ"),
             ("#hq-lg-tally", "Tally"),
             ("#hq-lg-goals", "Goals"),
             ("#hq-lg-board", "$900 budget"),
@@ -239,13 +238,15 @@ def describe_the_section_bar():
             ("#hq-lg-staff", "Staff time"),
             ("#hq-lg-guilds", "Guild demos"),
         ]
+        # The way back to the HQ is the layout's Back (#1762), not a link in the bar.
+        assert f'<a href="{hub.get_absolute_url()}" class="pl-back" data-pl-back>' in body
         header = body.split('<header class="pl-hq-lg__header">')[1].split("</header>")[0]
         assert '<nav class="pl-hq-lg__jumpbar" aria-label="Ledger sections" data-hq-lg-jumpbar>' in header
 
     def it_lands_every_jump_on_a_section_the_page_has(hub, lee_client):
         body = lee_client.get(_page(hub)).content.decode()
 
-        for href, _ in _jumps(body)[1:]:
+        for href, _ in _jumps(body):
             assert body.count(f'id="{href[1:]}"') == 1, href
         assert '<section class="pl-hq-lg__section" id="hq-lg-lines" aria-labelledby="hq-lg-lines-title"' in body
 
@@ -262,7 +263,7 @@ def describe_the_section_bar():
         HubCardFactory(hub=hub, kind=HubCard.Kind.VENDOR_TABLES, is_hidden=True)
         body = lee_client.get(_page(hub)).content.decode()
 
-        assert _jumps(body)[1] == (vendors_url, "Vendor tables")
+        assert _jumps(body)[0] == (vendors_url, "Vendor tables")
         assert "data-hq-lg-jump-door" in body
         assert 'data-hq-lg-jump-door="sponsorship"' not in body
 

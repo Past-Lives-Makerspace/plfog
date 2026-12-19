@@ -34,7 +34,6 @@
 .pl-feedback-inbox__replied { margin-left: 0.5rem; }
 
 /* One request's admin page */
-.pl-feedback-admin__back { margin: 0 0 1rem; }
 .pl-feedback-admin__meta {
     display: flex;
     flex-wrap: wrap;

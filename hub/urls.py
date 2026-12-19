@@ -6,6 +6,7 @@ from billing import gift_certificate_views
 from . import (
     admin_home_views,
     council_notes_views,
+    guild_mailing_list_views,
     council_reminders_views,
     announcement_admin_views,
     cubby_rental_views,
@@ -475,6 +476,7 @@ urlpatterns = [
     path("announcements/compose/site-add/", views.hub_compose_site_add, name="hub_compose_site_add"),
     path("announcements/compose/add/", views.hub_compose_add_addresses, name="hub_compose_add_addresses"),
     path("announcements/compose/test/", views.hub_compose_test, name="hub_compose_test"),
+    path("announcements/compose/poll-test/", views.hub_compose_poll_test, name="hub_compose_poll_test"),
     path("announcements/compose/push-test/", views.hub_compose_push_test, name="hub_compose_push_test"),
     path("announcements/compose/save/", views.hub_compose_save_draft, name="hub_compose_save_draft"),
     path("announcements/compose/send/", views.hub_compose_send, name="hub_compose_send"),
@@ -527,6 +529,12 @@ urlpatterns = [
         "guilds/<int:pk>/mailing-list/import/",
         views.guild_mailing_list_import,
         name="hub_guild_mailing_list_import",
+    ),
+    # No login unsubscribe link at the foot of a guild email to a mailing list guest (#1763).
+    path(
+        "guild-emails/unsubscribe/<str:token>/",
+        guild_mailing_list_views.guild_mailing_list_unsubscribe,
+        name="hub_guild_mailing_list_unsubscribe",
     ),
     # Spaces page — the map (tab 1) and the full space listings (tab 2).
     path("spaces/", views.spaces, name="hub_spaces"),

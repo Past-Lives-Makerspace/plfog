@@ -1,0 +1,7 @@
+bump = "patch"
+audience = "internal"
+date = "2026-12-18"
+title = "The website's open classes feed gives each class's end time"
+changes = [
+  "Each dated class in the open classes feed the pastlives.space homepage reads now carries the end of its first session, so a card can show its full time.",
+]

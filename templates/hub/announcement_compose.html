@@ -1,26 +1,28 @@
 {% extends "hub/base.html" %}
 {% load static %}
 {% load tab_picker guidance %}
-{% block title %}Email Members{% endblock %}
+{% block title %}{% if compose_kind == "poll" %}New Poll{% else %}Email Members{% endif %}{% endblock %}
 {% block extra_head %}
 <link rel="stylesheet" href="{% static 'css/announcement-compose.css' %}">
 <link rel="stylesheet" href="{% static 'css/guild-announcements.css' %}">
 <link rel="stylesheet" href="{% static 'css/polls.css' %}">
 {% endblock %}
+{% block back_url %}{% if can_open_announcements %}{% url 'hub_announcements' %}{% else %}{% url 'hub_home' %}{% endif %}{% endblock %}
 {% block content %}
 {% include "_components/rich_editor_assets.html" %}
 
-{% if can_open_announcements %}
-<p class="pl-compose-back">
-  <a href="{% url 'hub_announcements' %}" class="hub-btn hub-btn--sm hub-btn--ghost" data-compose-back>&larr; Back to Email Members</a>
-</p>
-{% endif %}
-<div style="display:flex;align-items:center;gap:0.625rem;flex-wrap:wrap;margin-bottom:0.5rem;"><h1 class="hub-page-title">{{ compose_heading|default:"Email Members" }}</h1>{% if audience_value == "students" %}{% whats_new_button "classes.email-past-students" %}{% endif %}</div>
+{# The heading and lead follow the Email | Poll choice below (#1764): its radios announce the kind as compose-kind. #}
+<div x-data="{ kind: '{{ compose_kind }}' }" @compose-kind.window="kind = $event.detail" data-compose-heading>
+<div style="display:flex;align-items:center;gap:0.625rem;flex-wrap:wrap;margin-bottom:0.5rem;"><h1 class="hub-page-title"><span x-show="kind !== 'poll'"{% if compose_kind == "poll" %} x-cloak{% endif %}>{{ compose_heading|default:"Email Members" }}</span><span x-show="kind === 'poll'"{% if compose_kind != "poll" %} x-cloak{% endif %} data-compose-poll-heading>New Poll</span></h1>{% if audience_value == "students" %}{% whats_new_button "classes.email-past-students" %}{% endif %}</div>
+<div x-show="kind !== 'poll'"{% if compose_kind == "poll" %} x-cloak{% endif %}>
 {% if compose_lead %}
 <p class="pl-wizard-lead">{{ compose_lead }}</p>
 {% else %}
 <p class="pl-wizard-lead">Write your message and pick who gets it, then preview each channel before it goes out. Everyone in your recipient list gets it in their notification bell, unless a guild announcement goes to the guild page only.</p>
 {% endif %}
+</div>
+<p class="pl-wizard-lead" x-show="kind === 'poll'"{% if compose_kind != "poll" %} x-cloak{% endif %} data-compose-poll-lead>Write your questions and choose who gets the poll. Everyone it goes to can answer here in the portal or from their email, and the answers come back to you.</p>
+</div>
 {% if draft.author or draft.funding_snapshot or draft.send_given_up %}
 {# A resumed draft says who saved it last (drafts are shared), or that the snapshot job made it. #}
 <p class="pl-compose-draft-meta" data-compose-draft-meta>
@@ -129,8 +131,8 @@
 
   {# Email or Poll (#1142): a two way choice, not a tab row, so both words show on a phone too; the hidden kind input in the form posts it. #}
   <div class="pl-compose-kind" role="radiogroup" aria-label="What to send" data-compose-kind-choice data-guidance-target="admin.email-members-poll">
-    <label class="pl-compose-kind__option"><input type="radio" name="compose_kind_choice" value="email" x-model="kind" @change="phase = 1" data-compose-kind="email"{% if compose_kind == "email" %} checked{% endif %}><span>Email</span></label>
-    <label class="pl-compose-kind__option"><input type="radio" name="compose_kind_choice" value="poll" x-model="kind" @change="phase = 1" data-compose-kind="poll"{% if compose_kind == "poll" %} checked{% endif %}><span>Poll</span></label>
+    <label class="pl-compose-kind__option"><input type="radio" name="compose_kind_choice" value="email" x-model="kind" @change="phase = 1; $dispatch('compose-kind', $event.target.value)" data-compose-kind="email"{% if compose_kind == "email" %} checked{% endif %}><span>Email</span></label>
+    <label class="pl-compose-kind__option"><input type="radio" name="compose_kind_choice" value="poll" x-model="kind" @change="phase = 1; $dispatch('compose-kind', $event.target.value)" data-compose-kind="poll"{% if compose_kind == "poll" %} checked{% endif %}><span>Poll</span></label>
   </div>
 
   <div x-show="kind === 'email'"{% if compose_kind == "poll" %} x-cloak{% endif %}>

@@ -156,7 +156,7 @@ def describe_the_door():
         assert "Vendor Tables</h1>" in body
         assert f"data-hq-vt-subline>{hub.title} · {hub.date_line}</p>" in body
         assert "Managed by" not in body
-        assert f'href="{hub.get_absolute_url()}" class="pl-hq-vt__back" data-hq-vt-back>&larr; HQ</a>' in body
+        assert f'href="{hub.get_absolute_url()}" class="pl-back" data-pl-back>' in body
         assert "data-hq-vt-helper>Waiting on the vendor team</span>" in body
 
     def it_leaves_out_the_date_it_does_not_have(card, admin_client):

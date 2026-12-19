@@ -3,8 +3,8 @@
 {# Every Council Meeting note, newest meeting first (#1359): the Guild Officers tab's "All council notes (N)" page, for guild officers and admins only (hub.council_notes_views). #}
 {% block title %}Council Meeting Notes{% endblock %}
 {% block extra_head %}<link rel="stylesheet" href="{% static 'css/officer-home.css' %}">{% endblock %}
+{% block back_url %}{% url 'hub_home' %}?tab=officers{% endblock %}
 {% block content %}
-<p class="pl-officer-back"><a href="{% url 'hub_home' %}?tab=officers" class="hub-btn hub-btn--sm hub-btn--ghost" data-council-notes-back>← Back to Guild Officers</a></p>
 {% include "components/page_header.html" with title="Council Meeting Notes" description="Notes from every Council Meeting, the meeting of guild leads and staff." %}
 <section class="hub-card pl-officer-home__card pl-officer-notes-page" data-council-notes-page>
     <div class="pl-officer-notes-page__head">

@@ -40,6 +40,8 @@ def _entry(run: ClassOffering, request: HttpRequest) -> dict[str, Any]:
     """One carousel card: the class as its soonest open run shows it."""
     flexible = run.is_flexible
     image = run.hero_image_url
+    # The prefetched sessions, so the first one costs no query; a series gives its first session's end.
+    first = None if flexible else min(run.sessions.all(), key=lambda session: session.starts_at)
     return {
         "title": strip_date_suffix(run.title),
         "url": run.public_url,
@@ -49,6 +51,8 @@ def _entry(run: ClassOffering, request: HttpRequest) -> dict[str, Any]:
         "image_position": run.hero_object_position,
         # A book-any-time class has no first date, whatever session rows it still carries.
         "starts_at": None if flexible else timezone.localtime(run.first_session_at).isoformat(),
+        # So a card reads "6:30 to 8:30 PM", and a time moved on the same date reaches the website (WEBSITE QC, 2026-12-18).
+        "ends_at": None if first is None else timezone.localtime(first.ends_at).isoformat(),
         "sessions": 1 if flexible else len(run.sessions.all()),
         "flexible": flexible,
         "category": run.category.name,

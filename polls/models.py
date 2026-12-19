@@ -4,8 +4,8 @@ A poll is site wide (``guild`` blank, posted by an admin, shown on Home) or a gu
 that guild's leads, staff or an admin, shown on the guild's Polls tab). A poll is open
 exactly while ``opens_at <= now < closes_at``, so it closes on its own and nothing has to run for
 that; Close now moves ``closes_at`` to now. Only one poll is open at a time in each scope (site
-wide, or one guild), which :meth:`Poll.post` keeps true (a time range cannot be a unique index):
-posting while one is open there is refused. A member votes once per poll, held by a database
+wide, or one guild). No new ones are posted since #1764: every New Poll makes an email poll, and these
+stay for the votes already cast and any poll still open. A member votes once per poll, held by a database
 constraint: by picking an answer, or (#925 part 3, where the poll allows it) by writing their own.
 A picked answer is a count and never shown by name; a written one is listed under the counts with
 the member's name or "Anonymous", as they chose. Nothing here notifies anyone.
@@ -18,31 +18,25 @@ from __future__ import annotations
 
 import logging
 from collections import Counter, defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, cast
 
 from django.conf import settings
 from django.core import signing
 from django.db import IntegrityError, models, transaction
-from django.db.models import Count, Exists, OuterRef, Q, Subquery
+from django.db.models import Count, Exists, OuterRef, Q, Subquery, Value
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 from django.utils.html import escape
 from django.utils.safestring import SafeString, mark_safe
 
 if TYPE_CHECKING:
-    from django.contrib.auth.models import User
+    from django.core.paginator import Page
 
     from membership.models import AnnouncementDraft, Guild, Member
 
 logger = logging.getLogger(__name__)
-
-MIN_CHOICES = 2
-MAX_CHOICES = 6
-MIN_DAYS = 1
-MAX_DAYS = 60
-DEFAULT_DAYS = 7
 
 
 class RunLength(models.IntegerChoices):
@@ -65,10 +59,6 @@ QUESTION_MAX_LENGTH = 200
 ANSWER_MAX_LENGTH = 120
 #: What results show in place of the name of a member who posted a written answer anonymously.
 ANONYMOUS = "Anonymous"
-
-
-class PollAlreadyOpenError(Exception):
-    """A poll is open, so another cannot be posted until it closes."""
 
 
 class VoteRefusedError(Exception):
@@ -195,68 +185,6 @@ class Poll(models.Model):
 
     def __str__(self) -> str:
         return self.question
-
-    @classmethod
-    def post(
-        cls,
-        *,
-        question: str,
-        choices: list[str],
-        days: int,
-        by: User,
-        now: datetime,
-        guild: Guild | None = None,
-        allows_write_in: bool = False,
-    ) -> Poll:
-        """Open a new poll now, site wide or for ``guild``, unless one is already open there.
-
-        ``allows_write_in`` lets members write their own answer instead of picking one.
-
-        A guild's polls never count against the site wide one, nor against another guild's.
-        Posts are serialized on the site settings row (site wide) or the guild's row, so two
-        people posting at once cannot both open one.
-
-        Raises:
-            PollAlreadyOpenError: A poll is open in that scope at ``now``; its question is the message.
-            ValueError: The question is blank or too long, the answers are not 2 to 6 or one is
-                too long, or days is not 1 to 60.
-        """
-        from core.models import SiteConfiguration
-        from membership.models import Guild
-
-        answers = [choice.strip() for choice in choices]
-        if not question.strip():
-            raise ValueError("A poll needs a question.")
-        if len(question.strip()) > QUESTION_MAX_LENGTH:
-            raise ValueError(f"A question is at most {QUESTION_MAX_LENGTH} characters.")
-        if not MIN_CHOICES <= len(answers) <= MAX_CHOICES or not all(answers):
-            raise ValueError(f"A poll needs {MIN_CHOICES} to {MAX_CHOICES} answers, none blank.")
-        if any(len(answer) > ANSWER_MAX_LENGTH for answer in answers):
-            raise ValueError(f"An answer is at most {ANSWER_MAX_LENGTH} characters.")
-        if not MIN_DAYS <= days <= MAX_DAYS:
-            raise ValueError(f"A poll runs {MIN_DAYS} to {MAX_DAYS} days.")
-        with transaction.atomic():
-            if guild is None:
-                SiteConfiguration.objects.select_for_update().get_or_create(pk=1)
-                scope = cls.objects.site_wide()
-            else:
-                Guild.objects.select_for_update().get(pk=guild.pk)
-                scope = cls.objects.for_guild(guild)
-            current = scope.open_poll(now)
-            if current is not None:
-                raise PollAlreadyOpenError(current.question)
-            poll = cls.objects.create(
-                question=question.strip(),
-                opens_at=now,
-                closes_at=now + timedelta(days=days),
-                created_by=by,
-                guild=guild,
-                allows_write_in=allows_write_in,
-            )
-            PollChoice.objects.bulk_create(
-                PollChoice(poll=poll, text=text, position=index) for index, text in enumerate(answers)
-            )
-        return poll
 
     @property
     def closes_label(self) -> str:
@@ -525,22 +453,39 @@ class PollCard:
 
 @dataclass(frozen=True)
 class GuildPolls:
-    """A guild's Polls tab (#925 part 2): its open poll on top, its closed ones below, newest first."""
+    """A guild's Polls tab (#925 part 2, #1764): its email polls, open then past, and its old one-question polls.
+
+    No old poll is posted since #1764; one still open keeps its vote card, the rest show read-only.
+    """
 
     open: PollCard | None
     past: list[PollCard]
+    email_open: list[EmailPollRow] = field(default_factory=list)
+    email_past: list[EmailPollRow] = field(default_factory=list)
 
     def __bool__(self) -> bool:
         """Whether the guild has any poll at all."""
-        return self.open is not None or bool(self.past)
+        return self.open is not None or bool(self.past) or bool(self.email_open) or bool(self.email_past)
 
     @classmethod
-    def load(cls, guild: Guild, member: Member | None, now: datetime) -> GuildPolls:
-        """The tab for ``member``: one query for the polls, two for their cards (none with no polls)."""
+    def load(cls, guild: Guild, member: Member | None, now: datetime, *, is_sender: bool = False) -> GuildPolls:
+        """The tab for ``member``; ``is_sender`` (lead, staff, admins) adds "N of M answered" to each email poll.
+
+        Two queries for the polls of both kinds, and two more for the old ones' cards when it has any.
+        """
         polls = list(Poll.objects.for_guild(guild))
         cards = PollCard.for_polls(polls, member, now) if polls else []
         open_cards = [card for card in cards if card.is_open]
-        return cls(open=open_cards[0] if open_cards else None, past=[card for card in cards if not card.is_open])
+        emailed = EmailPoll.objects.for_guild(guild).with_viewer(member)
+        if is_sender:
+            emailed = emailed.with_counts()
+        rows = [EmailPollRow.for_poll(poll, member, now, is_sender=is_sender) for poll in emailed]
+        return cls(
+            open=open_cards[0] if open_cards else None,
+            past=[card for card in cards if not card.is_open],
+            email_open=sorted((row for row in rows if row.is_open), key=lambda row: (row.poll.closes_at, row.poll.pk)),
+            email_past=[row for row in rows if not row.is_open],
+        )
 
 
 # Email polls (#1142): a poll of up to ten questions sent from Email Members to any audience it
@@ -565,6 +510,8 @@ _ANNOUNCEMENT_EVENT = "site_announcement"
 #: What a submission with every question left blank reads: a response always holds an answer.
 NO_ANSWERS = "Answer at least one question."
 BAD_LINK = "This link is not valid."
+#: The token in a test email's Answer the Poll link (#1764 AC7): it names no poll and answers nothing.
+TEST_LINK_TOKEN = "test"
 
 
 #: One question's answer as :meth:`EmailPoll.answer` takes it: written text, or the option picked
@@ -649,6 +596,43 @@ class PollDraft:
             question_signature(spec.text, spec.kind, _signed_options(spec.filled_options, spec.write_in_label))
             for spec in self.questions
         ]
+
+    def send_test(self, *, to: str, first_name: str, now: datetime) -> None:
+        """Email ``to`` this poll's go-live email as it will look (#1764 AC7), without saving anything.
+
+        The same templates and subject as :meth:`EmailPoll.deliver`; its Answer the Poll link
+        carries :data:`TEST_LINK_TOKEN`, which opens a page saying it was a test and answers nothing.
+        """
+        from django.urls import reverse
+
+        from core.email import send
+        from core.events.senders import email_shell_message
+        from core.urls_util import member_absolute_url
+
+        title = self.title.strip()
+        message = email_shell_message(
+            event_key=EMAIL_POLL_LIVE,
+            subject=f"Poll: {title}",
+            text_template="polls/emails/email_poll_live.txt",
+            html_template="polls/emails/email_poll_live.html",
+            template_context={
+                "first_name": first_name,
+                "title": title,
+                "intro": self.intro.strip(),
+                "question_count": len(self.questions),
+                "closes_label": closes_label(now + timedelta(days=self.run_days)),
+                "answer_url": member_absolute_url(reverse("polls:email_poll_link", args=[TEST_LINK_TOKEN])),
+                "polls_url": member_absolute_url(reverse("polls:mine")),
+            },
+        )
+        send(
+            to=to,
+            subject=message.title,
+            trigger_kind="email_poll.test",
+            text_body=message.body,
+            html_body=message.html_body,
+            best_effort=True,
+        )
 
     def apply_to(self, draft: AnnouncementDraft) -> None:
         """Make ``draft`` this poll's row, unsaved: kind Poll, its title, and every email only channel off."""
@@ -741,6 +725,42 @@ class EmailPollQuerySet(models.QuerySet["EmailPoll"]):
             .annotate(answered=Exists(answered))
             .order_by("-opens_at", "-pk")
         )
+
+    def for_guild(self, guild: Guild) -> EmailPollQuerySet:
+        """Sent polls whose audience is ``guild`` (#1764): its Polls tab."""
+        from membership.models import AnnouncementDraft
+
+        return self.sent().filter(draft__audience=AnnouncementDraft.Audience.GUILD, draft__guild=guild)
+
+    def site_wide(self) -> EmailPollQuerySet:
+        """Sent polls to Everyone (#1764): Home's Poll block."""
+        from membership.models import AnnouncementDraft
+
+        return self.sent().filter(draft__audience=AnnouncementDraft.Audience.SITE)
+
+    def on_past_polls(self, now: datetime) -> EmailPollQuerySet:
+        """Polls to Everyone or to a guild closed by ``now`` (#1764): Past Polls lists them beside the old ones."""
+        from membership.models import AnnouncementDraft
+
+        audiences = [AnnouncementDraft.Audience.SITE, AnnouncementDraft.Audience.GUILD]
+        return self.sent().filter(closes_at__lte=now, draft__audience__in=audiences)
+
+    def with_viewer(self, member: Member | None) -> EmailPollQuerySet:
+        """Annotate ``answered`` and ``received`` for ``member`` (both false with none), and ``question_count``.
+
+        What :class:`EmailPollRow` reads, so a list of rows costs this one query.
+        """
+        if member is None:
+            flags: dict[str, Value | Exists] = {"answered": Value(False), "received": Value(False)}
+        else:
+            flags = {
+                "answered": Exists(EmailPollResponse.objects.filter(poll=OuterRef("pk"), member=member)),
+                "received": Exists(EmailPollRecipient.objects.filter(poll=OuterRef("pk"), member=member)),
+            }
+        questions = (
+            EmailPollQuestion.objects.filter(poll=OuterRef("pk")).values("poll").annotate(n=Count("pk")).values("n")
+        )
+        return self.select_related("draft").annotate(**flags, question_count=Coalesce(Subquery(questions), 0))
 
     def awaiting_answer(self, member: Member, now: datetime) -> EmailPollQuerySet:
         """Home's Needs Attention (#1142 part 4): open polls sent to ``member`` they have not answered, closing soonest first."""
@@ -1048,7 +1068,9 @@ class EmailPoll(models.Model):
             EmailPollAnswer.objects.bulk_create(rows)
         return response
 
-    def results_level(self, member: Member | None, *, is_sender: bool = False) -> ResultsLevel:
+    def results_level(
+        self, member: Member | None, *, is_sender: bool = False, answered: bool | None = None
+    ) -> ResultsLevel:
         """How much of the results ``member`` sees (#1142 AC14).
 
         Full (names, written answers, write-in text, the Responses table) for a sender and an
@@ -1056,6 +1078,8 @@ class EmailPoll(models.Model):
         any other member while :attr:`public_results` is on. None otherwise. A sender is the draft's
         author, or anyone the caller found may open the poll's row on Email Members (``is_sender``:
         ``hub.views._announcement_rows``, which needs the request), such as a guild's co-lead.
+        ``answered`` is whether they answered when the caller already knows (a list's annotation);
+        ``None`` asks the database.
         """
         if member is None:
             return ResultsLevel.NONE
@@ -1063,7 +1087,9 @@ class EmailPoll(models.Model):
             return ResultsLevel.FULL
         if self.public_results:
             return ResultsLevel.TOTALS
-        return ResultsLevel.FULL if self.responses.filter(member=member).exists() else ResultsLevel.NONE
+        if answered is None:
+            answered = self.responses.filter(member=member).exists()
+        return ResultsLevel.FULL if answered else ResultsLevel.NONE
 
     def may_see_results(self, member: Member | None, *, is_sender: bool = False) -> bool:
         """Whether ``member`` sees any results at all (:meth:`results_level` is not None)."""
@@ -1297,6 +1323,106 @@ class EmailPollPage:
             has_answered=poll.responses.filter(member=member).exists(),
             results=None if level == ResultsLevel.NONE else poll.results(full=level == ResultsLevel.FULL),
         )
+
+
+class RowAction(models.TextChoices):
+    """The one button an email poll's row offers a member (#1764 AC3)."""
+
+    ANSWER = "answer", "Answer"
+    RESULTS = "results", "View Results"
+    NONE = "none", "Nothing"
+
+
+@dataclass(frozen=True)
+class EmailPollRow:
+    """One email poll in a list (a guild's Polls tab, Home's Poll block, Past Polls) as one member sees it (#1764).
+
+    ``poll`` carries the :meth:`EmailPollQuerySet.with_viewer` annotations, so a list costs one query.
+    ``shows_counts`` is "N of M answered", for whoever may send the poll; ``poll`` then also
+    carries :meth:`EmailPollQuerySet.with_counts`.
+    """
+
+    poll: EmailPoll
+    is_open: bool
+    action: RowAction
+    shows_counts: bool = False
+
+    @classmethod
+    def for_poll(
+        cls, poll: EmailPoll, member: Member | None, now: datetime, *, is_sender: bool = False
+    ) -> EmailPollRow:
+        """``poll``'s row for ``member``: Answer while they may and have not, else View Results when they may see them."""
+        is_open = poll.is_open(now)
+        answered = bool(poll.answered)  # type: ignore[attr-defined]  # with_viewer annotation
+        received = bool(poll.received)  # type: ignore[attr-defined]  # with_viewer annotation
+        if member is not None and is_open and not answered and (received or not poll.audience_only):
+            action = RowAction.ANSWER
+        elif poll.results_level(member, is_sender=is_sender, answered=answered) != ResultsLevel.NONE:
+            action = RowAction.RESULTS
+        else:
+            action = RowAction.NONE
+        return cls(poll=poll, is_open=is_open, action=action, shows_counts=is_sender)
+
+    @classmethod
+    def home_for(cls, member: Member, now: datetime) -> EmailPollRow | None:
+        """Home's Poll block: the open poll to Everyone closing soonest, or None (one query)."""
+        poll = EmailPoll.objects.site_wide().open_at(now).with_viewer(member).order_by("closes_at", "pk").first()
+        return None if poll is None else cls.for_poll(poll, member, now)
+
+
+@dataclass(frozen=True)
+class PastPoll:
+    """One entry on Past Polls (#1764 AC4): an old poll's card or an email poll's row, never both."""
+
+    card: PollCard | None = None
+    row: EmailPollRow | None = None
+
+
+def past_polls_page(
+    member: Member, now: datetime, number: str | None, per_page: int, *, guilds: models.QuerySet[Guild]
+) -> tuple[Page[Any], list[PastPoll]]:
+    """Page ``number`` of Past Polls: closed old polls and closed polls to Everyone or a guild, latest close first.
+
+    A guild's poll of either kind shows only when its guild is in ``guilds``, the guilds the viewer
+    may see (``membership.permissions.sidebar_guilds``: active ones, plus a hidden one for its lead,
+    staff and admins), read as a subquery; site wide polls always show. One union query orders and
+    counts both kinds by ``closes_at``; then the page's own rows load, so a page costs the same
+    however many polls there are.
+
+    Returns:
+        The page (for the pager) and its entries in order.
+    """
+    from django.core.paginator import Paginator
+
+    seen = guilds.order_by().values("pk")
+    kinds = (
+        Poll.objects.closed_at(now)
+        .filter(Q(guild__isnull=True) | Q(guild__in=seen))
+        .order_by()
+        .annotate(kind=Value("poll"))
+        .values_list("kind", "pk", "closes_at")
+        .union(
+            EmailPoll.objects.on_past_polls(now)
+            .filter(Q(draft__guild__isnull=True) | Q(draft__guild__in=seen))
+            .order_by()
+            .annotate(kind=Value("email"))
+            .values_list("kind", "pk", "closes_at")
+        )
+        .order_by("-closes_at", "-pk")
+    )
+    page = Paginator(kinds, per_page).get_page(number)
+    keys = [(kind, pk) for kind, pk, _closes in page.object_list]
+    old = {
+        poll.pk: poll
+        for poll in Poll.objects.filter(pk__in=[pk for kind, pk in keys if kind == "poll"]).select_related("guild")
+    }
+    cards = {card.poll.pk: card for card in PollCard.for_polls(list(old.values()), member, now)} if old else {}
+    emailed = EmailPoll.objects.filter(pk__in=[pk for kind, pk in keys if kind == "email"])
+    rows = {
+        poll.pk: EmailPollRow.for_poll(poll, member, now)
+        for poll in emailed.with_viewer(member).select_related("draft__guild")
+    }
+    return page, [PastPoll(card=cards[pk]) if kind == "poll" else PastPoll(row=rows[pk]) for kind, pk in keys]
 
 
 def _option_rows(spec: QuestionSpec) -> list[tuple[str, bool]]:

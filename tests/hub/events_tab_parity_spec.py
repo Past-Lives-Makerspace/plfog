@@ -252,3 +252,49 @@ def describe_sync_flag():
         )
         resp = client.get(reverse("hub_community_calendar_events"))
         assert b"pl-sync-flag" not in resp.content
+
+
+def describe_event_card_description():
+    """A description over 120 characters shows whole inside a Read More fold (#1759)."""
+
+    def _render(event: CalendarEvent) -> str:
+        return render_to_string(
+            "hub/partials/calendar_event_item.html",
+            {"event": event, "source_colors": {"general": "#888888"}},
+        )
+
+    def it_shows_a_long_feed_description_whole_with_a_read_more_toggle():
+        long_text = "Bring your own gloves and safety glasses. " * 5 + "The end of the details."
+        event = _feed_event("Open Studio")
+        event.description = long_text
+        event.save(update_fields=["description"])
+
+        html = _render(event)
+
+        assert "The end of the details." in html
+        assert "…" not in html
+        assert "pl-calendar-list__desc--clamp" in html
+        assert "data-event-desc-more" in html
+        assert 'aria-expanded="false"' in html
+
+    def it_leaves_a_short_description_unfolded_without_a_toggle():
+        event = _feed_event("Quick Meetup")
+        event.description = "x" * 120
+        event.save(update_fields=["description"])
+
+        html = _render(event)
+
+        assert "x" * 120 in html
+        assert "pl-calendar-list__desc--clamp" not in html
+        assert "data-event-desc-more" not in html
+
+    def it_escapes_html_in_a_long_description():
+        event = _feed_event("Feed Event")
+        event.description = "<b>Bold</b><script>alert(1)</script> " + "details " * 30
+        event.save(update_fields=["description"])
+
+        html = _render(event)
+
+        assert "<script>alert(1)</script>" not in html
+        assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html
+        assert "&lt;b&gt;Bold&lt;/b&gt;" in html

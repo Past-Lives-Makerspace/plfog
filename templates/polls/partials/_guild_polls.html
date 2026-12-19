@@ -1,22 +1,25 @@
 {% comment %}
-A guild's Polls tab (#925 part 2). polls is polls.models.GuildPolls (open card, past cards);
-can_post is can_edit_guild for this viewer (leads, staff and admins), the only people
-who see New Poll and Close Now. The New Poll composer starts closed behind its button, under the Ask the Guild bar. Any member
-who can vote does so in place, as on Home. Past Polls (every closed poll, site wide and guild)
-is linked at the foot.
+A guild's Polls tab (#925 part 2, #1764). polls is polls.models.GuildPolls; can_post is can_edit_guild for
+this viewer (leads, staff and admins), the only people who see New Poll, "N of M answered" and Close Now.
+New Poll opens the Email Members composer on Poll, locked to this guild (AC1). The guild's email polls
+list open first, then past (AC3); an old one-question poll still open keeps its vote card, and past
+old ones show read-only under the past email polls (AC6). Past Polls (every closed poll) is linked at the foot.
 {% endcomment %}
 <div class="pl-guild-polls" data-guild-polls-tab>
   {% if can_post %}
-  <div class="pl-guild-polls__ask" data-guild-poll-post x-data="{ open: false }">
-    <div class="hub-card pl-guild-polls__bar">
-      <h2 class="pl-polls-admin__title">Ask the Guild</h2>
-      <button type="button" class="pl-btn pl-btn--secondary pl-btn--sm" @click="open = !open" :aria-expanded="open" x-text="open ? 'Cancel' : 'New Poll'" data-guild-poll-toggle>New Poll</button>
-    </div>
-    <div x-show="open" x-cloak class="pl-guild-polls__form">
-      {% url 'polls:guild_new' guild.slug as form_action %}
-      {% include "polls/partials/_poll_form.html" with form_action=form_action blocked=polls.open %}
-    </div>
+  <div class="hub-card pl-guild-polls__bar" data-guild-poll-post>
+    <h2 class="pl-polls-admin__title">Ask the Guild</h2>
+    <a href="{% url 'hub_compose' %}?audience=guild:{{ guild.pk }}&amp;lock=1&amp;kind=poll" class="pl-btn pl-btn--primary pl-btn--sm" data-guild-new-poll data-guidance-target="guild.polls-new">New Poll</a>
   </div>
+  {% endif %}
+
+  {% if polls.email_open %}
+  <section class="pl-guild-polls__section" data-guild-email-polls-open>
+    <h2 class="pl-guild-polls__heading">Open</h2>
+    <ul class="pl-ask-list">
+      {% for row in polls.email_open %}{% include "polls/partials/_email_poll_row.html" with row=row %}{% endfor %}
+    </ul>
+  </section>
   {% endif %}
 
   {% if polls.open %}
@@ -32,15 +35,20 @@ is linked at the foot.
   </section>
   {% endif %}
 
-  {% if polls.past %}
+  {% if polls.email_past or polls.past %}
   <section class="pl-guild-polls__past" data-guild-past-polls>
     <h2 class="pl-guild-polls__heading">Past Polls</h2>
     <div class="pl-poll-list">
+      {% if polls.email_past %}
+      <ul class="pl-ask-list" data-guild-email-polls-past>
+        {% for row in polls.email_past %}{% include "polls/partials/_email_poll_row.html" with row=row %}{% endfor %}
+      </ul>
+      {% endif %}
       {% for card in polls.past %}{% include "polls/partials/_poll_card.html" with card=card variant="" hide_guild=True %}{% endfor %}
     </div>
   </section>
-  {% elif not polls.open %}
-  <div class="hub-card"><p class="hub-text-muted" data-guild-polls-empty>No polls yet. Use New Poll to ask this guild a question.</p></div>
+  {% elif not polls.open and not polls.email_open %}
+  <div class="hub-card"><p class="hub-text-muted" data-guild-polls-empty>No polls yet.{% if can_post %} Use New Poll to ask this guild a question.{% endif %}</p></div>
   {% endif %}
 
   <a href="{% url 'polls:index' %}" class="pl-home-block__more pl-guild-polls__all" data-guild-past-polls-link>See Every Past Poll →</a>

@@ -4,6 +4,7 @@
 {% block extra_head %}
 <link rel="stylesheet" href="{% static 'css/cubbies.css' %}">
 {% endblock %}
+{% block back_url %}{% url 'hub_admin_tools' %}?guild={{ guild.pk }}{% endblock %}
 {% block content %}
 {% comment %}
 The staff Cubbies manager (#977), from mockups/guild-cubbies.html (manage-empty, manage-layout, cubby-edit,
@@ -11,7 +12,6 @@ manage-pricing, manage-rentals). One page per tab: Layout (hub_guild_cubbies; wi
 page), Rentals (hub_guild_cubbies_rentals, #979) and Pricing (hub_guild_cubbies_pricing).
 {% endcomment %}
 {% include "hub/cubbies/_icons.html" %}
-<a href="{% url 'hub_admin_tools' %}?guild={{ guild.pk }}" class="pl-cubby-back" data-cubby-back><svg class="pl-cubby-ico" aria-hidden="true"><use href="#i-chev-left"/></svg>{{ tools_page_title|default:"Guild Tools" }}</a>
 <div class="pl-cubby-manage-head">
   <div>
     <h1 class="hub-page-title">Cubbies</h1>

@@ -1,11 +1,9 @@
 {% extends "hub/base.html" %}
 {% block title %}Add an Orientation{% endblock %}
 
+{% block back_url %}{% url 'hub_orientations' %}{% endblock %}
 {% block content %}
 {% include "_components/rich_editor_assets.html" %}
-<div style="margin-bottom:1rem;">
-  <a href="{% url 'hub_orientations' %}" class="hub-btn hub-btn--sm hub-btn--ghost">← Back to Orientations</a>
-</div>
 {% include "components/page_header.html" with title="Add an Orientation" description="Pick the guild that runs it, then describe it. You set its hours on the guild's Orientations page after you save." %}
 
 {# The Add an Orientation form (#680): hub.forms.NewOrientationTypeForm, the Guild first; Save is the last control. #}

@@ -100,7 +100,6 @@
 
 /* Past Announcements page */
 .pl-guild-announcements { max-width: 760px; }
-.pl-guild-announcements__title { margin-top: 1.5rem; }
 .pl-guild-announcements__lead { margin-top: 0.5rem; max-width: 65ch; }
 
 .pl-guild-announcements__list {

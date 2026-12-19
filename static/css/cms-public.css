@@ -84,6 +84,7 @@ body.classes-portal {
   padding: 8px 14px;
   border-radius: 4px;
   text-decoration: none;
+  white-space: nowrap;
   transition: color .15s, background .15s;
   position: relative;
 }
@@ -327,7 +328,9 @@ body.classes-portal {
   background: rgba(255,255,255,0.08);
   margin: 2px 0;
 }
-@media (max-width: 880px) {
+/* The full menu needs about 1250px once Gift Certificates and Shop are both on (#1752); below
+   that the links squeeze and the page scrolls sideways, so the burger takes over. */
+@media (max-width: 1260px) {
   .cp-topbar__nav,
   .cp-topbar__right { display: none; }
   .cp-topbar__burger { display: inline-flex; margin-left: auto; }

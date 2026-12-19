@@ -4,6 +4,7 @@
 {% block extra_head %}
 <link rel="stylesheet" href="{% static 'css/orientation-booking.css' %}">
 {% endblock %}
+{% block back_url %}{{ booking.orientation_type.orientation_anchor_path }}{% endblock %}
 {% block content %}
 {% comment %}
 The member's page for one of their orientation bookings (hub.views.orientation_booking): where it
@@ -12,7 +13,6 @@ message to the member links here, and a booking the cards no longer show (declin
 keeps its conversation here. Cancelling and answering a new time stay on the owner page.
 {% endcomment %}
 <div class="pl-orient-booking">
-  <p class="pl-orient-booking__back"><a href="{{ booking.orientation_type.orientation_anchor_path }}" class="hub-btn hub-btn--sm hub-btn--ghost">&larr; Back to {{ booking.orientation_type.owner_name }}</a></p>
   <h1 class="hub-page-title pl-orient-booking__heading">Your Orientation</h1>
 
   <div class="hub-card pl-orient-booking__card" data-orientation-booking="{{ booking.pk }}">
