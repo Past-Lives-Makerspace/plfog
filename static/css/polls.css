@@ -328,6 +328,20 @@
     max-width: none;
 }
 
+/* An old poll in a list (Past Polls, a guild tab's past ones) draws as the email poll rows beside it do: their padding, border and corners,
+   so every edge and every first letter lines up down the column (#1764). */
+.pl-poll-list > .pl-poll-card {
+    padding: 2rem;
+    border-color: var(--hub-card-border);
+    border-radius: 10px;
+}
+
+@media (max-width: 768px) {
+    .pl-poll-list > .pl-poll-card {
+        padding: 1.25rem;
+    }
+}
+
 /* "N of M answered" in an email poll row's meta line, for whoever may send it (#1764 AC3). */
 .pl-ask-list__count {
     white-space: nowrap;
