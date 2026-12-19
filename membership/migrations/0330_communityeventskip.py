@@ -7,7 +7,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("membership", "0327_council_reminders"),
+        ("membership", "0329_guild_mailing_list_opt_out"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 
