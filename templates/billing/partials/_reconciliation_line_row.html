@@ -41,6 +41,12 @@
                       hx-post="{% url 'billing_reconciliation_undo_paid' line.source_kind line.source_pk %}"
                       hx-vals='{"payee": "{{ part.payee_pk }}"}'
                       hx-swap="none">{% if line.is_split %}Undo {{ part.label }} paid{% else %}Undo paid{% endif %}</button>
+              {% elif part.payout.paid_by_credit %}
+              {# #1774: a tour or referral credit taken as membership credit; Undo puts it back in Owed now. #}
+              <button type="button" class="pl-btn pl-btn--secondary pl-btn--sm" data-recon-undo-credit
+                      hx-post="{% url 'billing_reconciliation_undo_paid' line.source_kind line.source_pk %}"
+                      hx-vals='{"payee": "{{ part.payee_pk }}"}'
+                      hx-swap="none">Undo paid by credit</button>
               {% endif %}
               {% endfor %}
               {% if line.source_kind == "piece" or line.source_kind == "tour_credit" %}

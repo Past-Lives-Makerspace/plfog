@@ -152,7 +152,16 @@ def describe_audit_status():
         assert AuditStatus.NOT_DUE.tone == "warn"
         assert AuditStatus.FAILED.tone == "fail"
         assert AuditStatus.SENT.tone == "muted"
-        assert [status.tone for status in AuditStatus] == ["ok", "warn", "warn", "fail", "muted", "muted", "muted"]
+        assert [status.tone for status in AuditStatus] == [
+            "ok",
+            "warn",
+            "warn",
+            "fail",
+            "muted",
+            "muted",
+            "muted",
+            "muted",
+        ]
 
 
 def describe_audit_lines():
@@ -794,6 +803,19 @@ def describe_as_of_window_end():
         )
         read = _as_of_window_end(payout, SEPTEMBER)
         assert (read.state, read.paid_by_hand_at) == (LineState.DUE_LATER, None)
+
+    def it_reads_a_credit_paid_by_credit_after_the_window_as_owed_in_it():
+        from billing.payouts import LinePayout
+        from billing.reconciliation import _as_of_window_end
+
+        payout = LinePayout(
+            state=LineState.PAID_BY_CREDIT,
+            due_at=datetime(2026, 9, 7, tzinfo=UTC),
+            owed_at=datetime(2026, 9, 7, tzinfo=UTC),
+            paid_by_hand_at=datetime(2026, 10, 9, tzinfo=UTC),
+        )
+        read = _as_of_window_end(payout, SEPTEMBER)
+        assert (read.state, read.paid_by_hand_at) == (LineState.OWED, None)
 
 
 def describe_piece_sale_fee_from_a_pending_record():

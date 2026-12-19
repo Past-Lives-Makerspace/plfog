@@ -9,6 +9,7 @@
           <th class="text-right">Credits</th>
           <th class="text-right">Owed</th>
           <th class="text-right">Paid</th>
+          <th class="text-right">Paid by credit</th>
           {% if not reconciliation_scoped and not reconciliation.is_snapshot %}<th><span class="sr-only">Actions</span></th>{% endif %}
         </tr>
       </thead>
@@ -19,15 +20,20 @@
           <td class="text-right">{{ row.count }}</td>
           <td class="text-right" data-tour-credit-owed>{% if row.owed_cents %}<span class="pl-status-badge pl-status-badge--warn">{{ row.owed_cents|cents_as_dollars }}</span>{% else %}{{ row.owed_cents|cents_as_dollars }}{% endif %}</td>
           <td class="text-right" data-tour-credit-paid>{{ row.paid_cents|cents_as_dollars }}</td>
+          <td class="text-right" data-tour-credit-credit>{{ row.credit_cents|cents_as_dollars }}</td>
           {% if not reconciliation_scoped and not reconciliation.is_snapshot %}
           <td class="text-right">
             {% if row.owed_cents %}
-            {% with pk_str=row.member_pk|stringformat:"s" %}{% with mark_id="mark-credits-paid-"|add:pk_str %}
+            {% with pk_str=row.member_pk|stringformat:"s" %}{% with mark_id="mark-credits-paid-"|add:pk_str credit_id="mark-credits-credit-"|add:pk_str %}
             {% include "components/row_actions.html" with menu_include="billing/partials/_reconciliation_tour_credit_menu.html" menu_label="Actions for "|add:row.label %}
             {% url 'billing_reconciliation_mark_row_paid' "tour_credit" row.member_pk as mark_url %}
             {# JS mode, as Mark all paid: a teleported hx-post form is not wired by htmx after the table refresh swaps it in. #}
             {% with mark_js="htmx.ajax('POST', '"|add:mark_url|add:"', {swap: 'none', values: Object.assign("|add:reconciliation_window_vals|add:", {lines: '"|add:row.owed_keys_param|add:"'})})" %}
             {% include "components/confirm_modal.html" with confirm_id=mark_id confirm_title="Mark credits paid by hand?" confirm_body_include="billing/partials/_reconciliation_tour_credit_confirm.html" confirm_js=mark_js confirm_button_text="Mark paid" confirm_button_style="primary" %}
+            {% endwith %}
+            {# #1774: the same post with paid_as credit: closed as membership credit, kept out of cash Paid. #}
+            {% with credit_js="htmx.ajax('POST', '"|add:mark_url|add:"', {swap: 'none', values: Object.assign("|add:reconciliation_window_vals|add:", {lines: '"|add:row.owed_keys_param|add:"', paid_as: 'credit'})})" %}
+            {% include "components/confirm_modal.html" with confirm_id=credit_id confirm_title="Mark credits paid by credit?" confirm_body_include="billing/partials/_reconciliation_tour_credit_credit_confirm.html" confirm_js=credit_js confirm_button_text="Paid by credit" confirm_button_style="primary" %}
             {% endwith %}{% endwith %}{% endwith %}
             {% endif %}
           </td>
