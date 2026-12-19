@@ -931,6 +931,23 @@ _GUIDANCE_LIST = (
             "Anyone else who presses Teach a Class on the guild page sees your message instead of the class form.",
         ),
     ),
+    # Skipped dates of a repeating event (#1760), on the event composer the Events tab opens.
+    Guidance(
+        key="guild.events",
+        audiences=("guild-staff",),
+        title="Guild Events",
+        keywords=("events", "meeting", "repeating", "skip a date", "holiday", "cancel a date"),
+        summary="Add and edit your guild's events, and skip dates of a repeating one.",
+        url_name="hub_guild_edit",
+        url_kwargs=_staffed_guild_pk,
+        query={"tab": "events"},
+        steps=(
+            "Guild leads and staff: open your guild's settings, press the Events tab and edit a repeating event.",
+            "The Skipped Dates card lists its next dates. Press Skip beside one that can't happen, such as a holiday.",
+            "Skip a Stretch takes a first and a last date and skips every date between them.",
+            "A skipped date reads Skipped. Press Restore to bring it back. Skip and Restore save right away and tell nobody.",
+        ),
+    ),
     Guidance(
         key="wiki.home",
         audiences=("members",),

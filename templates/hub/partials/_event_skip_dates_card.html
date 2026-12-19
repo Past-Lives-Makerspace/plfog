@@ -4,30 +4,26 @@ series, each with Skip, or a Skipped pill and Restore, then Skip a Stretch. It s
 composer's own <form>, which a form may not nest, so every control here points with the form
 attribute at its own small form in hub/partials/_event_skip_dates_forms.html, outside it; each
 saves at once, without the rest of the page. Spacing reuses .pl-event-page-card (the card),
-.pl-section-list (the dates), .pl-oneoff and .pl-hours-row__line (the stretch).
+the .pl-invite-list rows (the dates), .pl-oneoff and .pl-hours-row__line (the stretch).
 
 Parameters (hub.views._skip_dates_context):
   skip_dates_rows — the event's skip_card_dates()
   skip_stretch_form — an unbound EventSkipDatesForm
   skip_stretch_form_id — the id of the stretch's hidden form
 {% endcomment %}
-<div class="hub-card pl-event-page-card" id="event-skipped-dates" data-event-skipped-dates>
+<div class="hub-card pl-event-page-card" id="event-skipped-dates" data-event-skipped-dates data-guidance-target="guild.skip-dates">
   <h2 class="hub-detail-label pl-event-page-card__title">Skipped Dates</h2>
-  <p class="pl-hours-row__hint">Skip a date that can't happen, such as a holiday. It comes off the Calendar, Google Calendar and Discord, and no reminder goes out for it. Skip and Restore save right away.</p>
-  <div class="pl-section-list" data-skip-dates-list>
-    <div class="pl-section-list__title">Next Dates</div>
+  <p class="pl-form-note hub-text-muted">Skip a date that can't happen, such as a holiday. It comes off the Calendar, Google Calendar and Discord, and no reminder goes out for it. Skip and Restore save right away.</p>
+  <div class="pl-invite-list" data-skip-dates-list>
     {% for row in skip_dates_rows %}
-    <div class="pl-section-list__row" data-skip-date="{{ row.on|date:'Y-m-d' }}">
-      <span class="pl-section-list__text">
-        <span class="pl-section-list__label">{{ row.start|date:"l, F j, Y" }}</span>
-        <span class="pl-section-list__hint">{{ row.start|time:"g:i A" }}</span>
-      </span>
-      {% if row.skipped %}
-      <span class="hub-pill hub-pill--neutral" data-skipped-pill>Skipped</span>
-      <button type="submit" form="event-skip-date-{{ forloop.counter }}" class="pl-btn pl-btn--secondary pl-btn--sm">Restore</button>
-      {% else %}
-      <button type="submit" form="event-skip-date-{{ forloop.counter }}" class="pl-btn pl-btn--secondary pl-btn--sm">Skip</button>
-      {% endif %}
+    <div class="pl-invite-row" data-skip-date="{{ row.on|date:'Y-m-d' }}">
+      <div class="pl-invite-row__main">
+        <span class="pl-invite-row__email">{{ row.start|date:"D, M j, Y" }}</span>
+        <span class="pl-invite-row__meta">{{ row.start|time:"g:i A" }}{% if row.skipped %} <span class="hub-pill hub-pill--neutral" data-skipped-pill>Skipped</span>{% endif %}</span>
+      </div>
+      <div class="pl-invite-row__actions">
+        <button type="submit" form="event-skip-date-{{ forloop.counter }}" class="pl-btn pl-btn--secondary pl-btn--sm">{% if row.skipped %}Restore{% else %}Skip{% endif %}</button>
+      </div>
     </div>
     {% endfor %}
   </div>
