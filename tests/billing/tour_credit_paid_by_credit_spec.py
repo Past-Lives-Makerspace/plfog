@@ -1,6 +1,6 @@
 """#1774: a tour or referral credit can be marked Paid by credit.
 
-The earner took the $50 as credit on their membership, so the credit closes like Mark Paid but no money left Past
+The earner took the $50 as credit on their membership, so the credit closes like Paid by hand but no money left Past
 Lives: it counts on the Tour and Referral Credits card apart from cash paid, and in no cash Paid by hand total.
 Names are made up.
 """
@@ -167,7 +167,9 @@ def describe_the_page():
         earner = _member("Wren Halvorsen")
         _credit(earner)
         content = client.get(_TABLE, _QUERY).content.decode()
-        assert content.index("data-tour-credit-mark-paid") < content.index("data-tour-credit-mark-credit")
+        assert content.index("data-tour-credit-mark-paid>Paid by hand<") < content.index(
+            "data-tour-credit-mark-credit>Paid by credit<"
+        )
         assert f"mark-credits-credit-{earner.pk}" in content
         assert "data-tour-credit-credit-confirm" in content
         assert "paid_as: &#x27;credit&#x27;" in content or "paid_as: 'credit'" in content
