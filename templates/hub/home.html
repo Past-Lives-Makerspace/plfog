@@ -330,18 +330,33 @@
 </div>
 {% include "components/modal.html" with modal_id="home-guilds-edit" modal_title="Edit Your Guilds" modal_body_include="hub/partials/_home_guilds_edit.html" %}
 
-{# --- Poll (#925), last above Get the app (#936): only while a poll is open; with none, no card, heading or empty state. Hide folds it to one line, kept per poll in this browser (#936); a poll the member has answered starts folded. --- #}
-{% if home_poll %}
-<section class="hub-card pl-home-block pl-poll-home" data-block="poll" data-poll-home="{{ home_poll.poll.pk }}"{% if home_poll.has_voted %} data-poll-answered{% endif %}>
+{# --- Poll (#925), last above Get the app (#936): only while a poll is open; with none, no card, heading or empty state, except an admin's slim New Poll block (#1764). An old one-question poll shows its card; else the open email poll to Everyone shows as one row (#1764 AC4). Hide folds it to one line, kept per poll in this browser (#936); a poll the member has answered starts folded. --- #}
+{% if home_poll or home_email_poll %}
+<section class="hub-card pl-home-block pl-poll-home" data-block="poll" data-poll-home="{% if home_poll %}{{ home_poll.poll.pk }}{% else %}email-{{ home_email_poll.poll.pk }}{% endif %}"{% if home_poll and home_poll.has_voted or not home_poll and home_email_poll.poll.answered %} data-poll-answered{% endif %}>
     <div class="pl-poll-home__head">
         <h2 class="pl-home-heading pl-poll-home__heading">Poll</h2>
-        <p class="pl-poll-home__summary" data-poll-summary><span class="pl-poll-home__question">{{ home_poll.poll.question }}</span><span class="pl-poll-home__voted" data-poll-summary-voted>Voted</span></p>
+        <p class="pl-poll-home__summary" data-poll-summary><span class="pl-poll-home__question">{% if home_poll %}{{ home_poll.poll.question }}{% else %}{{ home_email_poll.poll.draft.title }}{% endif %}</span><span class="pl-poll-home__voted" data-poll-summary-voted>{% if home_poll %}Voted{% else %}Answered{% endif %}</span></p>
+        {% if request.view_as.is_admin %}<a href="{% url 'hub_compose' %}?audience=site&amp;kind=poll" class="pl-btn pl-btn--secondary pl-btn--sm pl-poll-home__new" data-home-new-poll>New Poll</a>{% endif %}
         <button type="button" class="pl-btn pl-btn--ghost pl-btn--sm pl-poll-home__toggle" aria-expanded="true" aria-controls="home-poll-body" onclick="window.plHomePoll.toggle(this.closest('[data-poll-home]'))" data-poll-toggle><span data-poll-toggle-label>Hide</span><svg aria-hidden="true" viewBox="0 0 16 16" width="14" height="14"><path d="M3.5 10 8 5.5 12.5 10" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
     </div>
     <div class="pl-poll-home__body" id="home-poll-body" data-poll-body>
         {# A plain vote lands back on My Home, where this card is, not an admin's Admin tab (#1360). #}
+        {% if home_poll %}
         {% url 'hub_home' as home_url %}
         {% include "polls/partials/_poll_card.html" with card=home_poll variant="home" next_url=home_url|add:"?tab=mine" %}
+        {% else %}
+        {% with poll=home_email_poll.poll %}
+        <ul class="pl-teaching">
+            <li class="pl-teaching__row" data-home-email-poll="{{ poll.pk }}">
+                <span class="pl-teaching__body">
+                    <span class="pl-teaching__title">{{ poll.draft.title }}</span>
+                    <span class="pl-teaching__note hub-text-muted">{{ poll.question_count }} question{{ poll.question_count|pluralize }} · Closes {{ poll.closes_label }}</span>
+                </span>
+                {% if home_email_poll.action == "answer" %}<a href="{{ poll.answer_path }}" class="pl-btn pl-btn--primary pl-btn--sm" data-home-email-poll-action="answer">Answer</a>{% elif home_email_poll.action == "results" %}<a href="{{ poll.answer_path }}" class="pl-btn pl-btn--secondary pl-btn--sm" data-home-email-poll-action="results">View Results</a>{% endif %}
+            </li>
+        </ul>
+        {% endwith %}
+        {% endif %}
         <a href="{% url 'polls:index' %}" class="pl-home-block__more pl-poll-home__more" data-poll-past-link>See Past Polls →</a>
     </div>
 </section>
@@ -373,6 +388,15 @@
     set(block, stored === null ? block.hasAttribute("data-poll-answered") : stored === "1");
   })();
 </script>
+{% elif request.view_as.is_admin %}
+{# An admin with no poll open (#1764): the Poll heading and New Poll, which opens the composer on Poll to Everyone. Members see nothing here. #}
+<section class="hub-card pl-home-block pl-poll-home" data-block="poll" data-home-poll-empty>
+    <div class="pl-poll-home__head">
+        <h2 class="pl-home-heading pl-poll-home__heading">Poll</h2>
+        <a href="{% url 'hub_compose' %}?audience=site&amp;kind=poll" class="pl-btn pl-btn--secondary pl-btn--sm pl-poll-home__new" data-home-new-poll>New Poll</a>
+    </div>
+    <p class="hub-text-muted pl-poll-home__empty">No poll is open. A poll to everyone shows here while it runs.</p>
+</section>
 {% endif %}
 
 {% else %}

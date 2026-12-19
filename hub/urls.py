@@ -475,6 +475,7 @@ urlpatterns = [
     path("announcements/compose/site-add/", views.hub_compose_site_add, name="hub_compose_site_add"),
     path("announcements/compose/add/", views.hub_compose_add_addresses, name="hub_compose_add_addresses"),
     path("announcements/compose/test/", views.hub_compose_test, name="hub_compose_test"),
+    path("announcements/compose/poll-test/", views.hub_compose_poll_test, name="hub_compose_poll_test"),
     path("announcements/compose/push-test/", views.hub_compose_push_test, name="hub_compose_push_test"),
     path("announcements/compose/save/", views.hub_compose_save_draft, name="hub_compose_save_draft"),
     path("announcements/compose/send/", views.hub_compose_send, name="hub_compose_send"),

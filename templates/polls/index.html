@@ -5,11 +5,11 @@
 <link rel="stylesheet" href="{% static 'css/polls.css' %}">
 {% endblock %}
 {% block content %}
-{# Every closed poll, newest first, ten a page (#925 AC 10), each with its counts and the member's own answer. #}
-{% include "components/page_header.html" with title="Past Polls" description="Every poll the makerspace has asked, newest first. Votes are anonymous." %}
-{% if cards %}
+{# Every closed poll, latest close first, ten a page (#925 AC 10, #1764 AC4): an old poll's card with its counts, or an email poll's row (polls.models.PastPoll). #}
+{% include "components/page_header.html" with title="Past Polls" description="Every poll the makerspace and its guilds have asked, newest first." %}
+{% if entries %}
 <div class="pl-poll-list" data-poll-list>
-  {% for card in cards %}{% include "polls/partials/_poll_card.html" with card=card %}{% endfor %}
+  {% for entry in entries %}{% if entry.row %}{% include "polls/partials/_email_poll_row.html" with row=entry.row tag="div" show_guild=True %}{% else %}{% include "polls/partials/_poll_card.html" with card=entry.card %}{% endif %}{% endfor %}
 </div>
 {% if page.has_other_pages %}
 <nav class="pl-poll-list__pages" aria-label="Poll pages" data-poll-pages>

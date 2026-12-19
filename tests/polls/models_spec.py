@@ -1,4 +1,4 @@
-"""Polls (#708, #925): the open window, Close now, posting, one open poll, one vote each, the tally."""
+"""Polls (#708, #925): the open window, Close now, one vote each, the tally. No new ones are posted since #1764."""
 
 from __future__ import annotations
 
@@ -6,12 +6,11 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
-from django.contrib.auth.models import User
 from django.db import IntegrityError, transaction
 
-from polls.models import ChoiceResult, Poll, PollAlreadyOpenError, PollVote
+from polls.models import ChoiceResult, Poll, PollVote
 from tests.membership.factories import MemberFactory
-from tests.polls.factories import PollChoiceFactory, PollFactory, PollVoteFactory, poll_with
+from tests.polls.factories import PollChoiceFactory, PollFactory, PollVoteFactory, poll_with, posted_poll
 
 pytestmark = pytest.mark.django_db
 
@@ -19,15 +18,8 @@ PORTLAND = ZoneInfo("America/Los_Angeles")
 NOW = datetime(2026, 10, 8, 9, 0, tzinfo=PORTLAND)
 
 
-def _admin() -> User:
-    user, _created = User.objects.get_or_create(username="polladmin", defaults={"email": "polladmin@example.com"})
-    return user
-
-
 def _post(now: datetime = NOW, **overrides: object) -> Poll:
-    fields: dict = {"question": "Zorblax next?", "choices": ["Laser", "Lathe"], "days": 7}
-    fields.update(overrides)
-    return Poll.post(by=_admin(), now=now, **fields)
+    return posted_poll(now=now, **overrides)  # type: ignore[arg-type]
 
 
 def describe_the_open_window():
@@ -87,73 +79,6 @@ def describe_close():
 
         poll.refresh_from_db()
         assert poll.closes_at == ended
-
-
-def describe_post():
-    def it_opens_now_and_closes_after_the_days():
-        poll = _post(days=3)
-
-        assert poll.opens_at == NOW
-        assert poll.closes_at == NOW + timedelta(days=3)
-        assert [choice.text for choice in poll.choices.all()] == ["Laser", "Lathe"]
-        assert poll.created_by == User.objects.get()
-
-    def it_trims_the_question_and_answers():
-        poll = _post(question="  Zorblax?  ", choices=["  Laser ", "Lathe  "])
-
-        assert poll.question == "Zorblax?"
-        assert [choice.text for choice in poll.choices.all()] == ["Laser", "Lathe"]
-
-    def it_refuses_while_a_poll_is_open_and_names_it():
-        first = _post()
-
-        with pytest.raises(PollAlreadyOpenError, match="Zorblax next"):
-            _post(now=NOW + timedelta(hours=1), question="Zorblax again?")
-
-        assert list(Poll.objects.open_at(NOW + timedelta(hours=1))) == [first]
-        assert Poll.objects.count() == 1
-
-    def it_posts_once_the_open_one_is_closed_now():
-        first = _post()
-        later = NOW + timedelta(hours=1)
-        first.close(later)
-
-        second = _post(now=later, question="Zorblax again?")
-
-        assert list(Poll.objects.open_at(later)) == [second]
-
-    def it_posts_freely_once_the_last_one_expired():
-        _post(days=1)
-        later = NOW + timedelta(days=2)
-
-        assert _post(now=later, question="Zorblax again?").is_open(later)
-
-    @pytest.mark.parametrize(
-        ("overrides", "message"),
-        [
-            ({"question": "   "}, "question"),
-            ({"choices": ["Only one"]}, "2 to 6"),
-            ({"choices": [f"Answer {n}" for n in range(7)]}, "2 to 6"),
-            ({"choices": ["Laser", "  "]}, "none blank"),
-            ({"days": 0}, "1 to 60"),
-            ({"days": 61}, "1 to 60"),
-            ({"question": "Z" * 201}, "at most 200 characters"),
-            ({"choices": ["Laser", "L" * 121]}, "at most 120 characters"),
-        ],
-    )
-    def it_refuses_a_poll_out_of_bounds(overrides: dict, message: str):
-        with pytest.raises(ValueError, match=message):
-            _post(**overrides)
-
-        assert not Poll.objects.exists()
-
-
-def describe_post_lengths():
-    def it_accepts_answers_and_a_question_at_their_limits():
-        poll = _post(question="Z" * 200, choices=["L" * 120, "Lathe"])
-
-        assert len(poll.question) == 200
-        assert len(poll.choices.first().text) == 120
 
 
 def describe_votes():
