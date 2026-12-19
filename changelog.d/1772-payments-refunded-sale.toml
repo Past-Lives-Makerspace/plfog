@@ -1,6 +1,7 @@
 bump = "patch"
 date = "2026-12-19"
 audience = ["admins"]
+feature = "billing.payments"
 guidance = "none"
 title = "A refunded piece sale reads Refunded on the Payments tab"
 changes = [
