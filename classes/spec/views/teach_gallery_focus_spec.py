@@ -225,8 +225,9 @@ def describe_the_class_page_gallery():
         assert "object-fit: contain" in style and "object-fit: cover" not in style
         frame = html[html.index(".cls-gallery__main {") :]
         assert "aspect-ratio: 1 / 1" in frame[: frame.index("}")]
-        # A soft copy of the photo fills any gap beside a photo that isn't square.
-        assert html.count('class="cls-gallery__backdrop"') == 1
+        # Any gap beside a photo that isn't square is a flat mat in the photo's own edge colour: no blurred copy.
+        assert "cls-gallery__backdrop" not in html and "blur(" not in html
+        assert re.search(r'class="cls-gallery__slide"[^>]*style="background: [^"]*"', html, re.S)
         thumbs = html[html.index(".cls-gallery__thumb img {") :]
         assert "object-fit: cover" in thumbs[: thumbs.index("}")]
 

@@ -287,3 +287,52 @@ def store_content_addressed(content: bytes, *, prefix: str, ext: str = "jpg") ->
     # A concurrent writer winning the race would make the backend append a
     # suffix, so trust whatever key storage actually used.
     return default_storage.save(name, ContentFile(content))
+
+
+#: How far in from each edge the gallery mat samples the photo's colour, as a share of the photo's shorter side.
+_MAT_BAND = 0.02
+#: A photo within this much of square needs no mat in the gallery's square frame.
+_MAT_SQUARE_SLACK = 0.03
+
+
+def gallery_mat(field: object) -> str:
+    """The CSS background behind a photo shown whole in the class page gallery's square frame, or ``""``.
+
+    The gaps beside a photo that isn't square take a flat mat in the photo's own edge colour: a wide photo's
+    gaps above and below continue its top and bottom edges, a tall photo's gaps to the sides its left and right
+    edges. Flat, never a blurred or dimmed copy, which read as a box around the photo (QC 2026-12-19 on #1770;
+    Morlock 2026-12-12 on a foggy edge: the untouched photo on a flat mat was "better"). Read in Python because
+    the photo bucket sends no CORS headers, so the browser can't sample the pixels; each file is read once and
+    remembered in the cache. A photo that can't be read gets no mat.
+    """
+    from django.core.cache import cache
+
+    name = getattr(field, "name", "") or ""
+    if not name:
+        return ""
+    key = "gallery-mat:v1:" + hashlib.sha1(name.encode()).hexdigest()
+    found = cache.get(key)
+    if found is not None:
+        return found
+    try:
+        with field.open("rb") as handle:  # type: ignore[attr-defined]
+            photo = Image.open(io.BytesIO(handle.read()))
+            photo.draft("RGB", (400, 400))
+            photo = ImageOps.exif_transpose(photo).convert("RGB")
+    except (OSError, ValueError, UnidentifiedImageError):
+        return ""
+    width, height = photo.size
+    band = max(1, round(min(width, height) * _MAT_BAND))
+
+    def colour(box: tuple[int, int, int, int]) -> str:
+        r, g, b = photo.crop(box).resize((1, 1), Image.Resampling.BOX).getpixel((0, 0))  # type: ignore[misc]
+        return f"#{r:02x}{g:02x}{b:02x}"
+
+    if abs(width / height - 1) <= _MAT_SQUARE_SLACK:
+        mat = ""
+    elif width > height:
+        mat = f"linear-gradient(to bottom, {colour((0, 0, width, band))} 50%, {colour((0, height - band, width, height))} 50%)"
+    else:
+        mat = f"linear-gradient(to right, {colour((0, 0, band, height))} 50%, {colour((width - band, 0, width, height))} 50%)"
+    cache.set(key, mat, None)
+    return mat

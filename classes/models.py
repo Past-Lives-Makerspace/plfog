@@ -50,7 +50,7 @@ from PIL import UnidentifiedImageError
 
 from core.files import delete_orphan_on_replace
 from core.html_sanitize import is_editor_html, rich_body_to_text, rich_html_to_text
-from core.images import cut_hero_crop, normalize_field_if_uploaded
+from core.images import cut_hero_crop, gallery_mat, normalize_field_if_uploaded
 from core.integrations import eventbrite_choices
 from core.integrations.eventbrite_choices import EventbriteCategory, EventbriteSubcategory
 from core.models import HERO_CROP_FIELDS, ActivityLine, HeroCropMixin
@@ -4778,7 +4778,12 @@ class ClassOffering(HeroCropMixin, models.Model):
         Make cover button moves a photo to the front of ``sort_order``.
         """
         return [
-            {"url": gi.image.url, "alt": gi.alt_text or self.title, "position": gi.object_position}
+            {
+                "url": gi.image.url,
+                "alt": gi.alt_text or self.title,
+                "position": gi.object_position,
+                "mat": gallery_mat(gi.image),
+            }
             for gi in self.gallery_images.all()
         ]
 

@@ -11,6 +11,7 @@ from PIL import Image
 
 from membership.models import EventImage
 from tests.membership.factories import CommunityEventFactory, EventImageFactory
+from core.images import gallery_mat
 
 pytestmark = pytest.mark.django_db
 
@@ -110,8 +111,8 @@ def describe_gallery_display_images():
         named = EventImageFactory(event=event, sort_order=0, alt_text="Loom", focus_x=20, focus_y=80)
         unnamed = EventImageFactory(event=event, sort_order=1)
         assert event.gallery_display_images == [
-            {"url": named.image.url, "alt": "Loom", "position": "20% 80%"},
-            {"url": unnamed.image.url, "alt": "Zine Night", "position": "50% 50%"},
+            {"url": named.image.url, "alt": "Loom", "position": "20% 80%", "mat": gallery_mat(named.image)},
+            {"url": unnamed.image.url, "alt": "Zine Night", "position": "50% 50%", "mat": gallery_mat(unnamed.image)},
         ]
 
     def it_is_empty_without_a_gallery():
