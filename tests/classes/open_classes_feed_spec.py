@@ -117,6 +117,8 @@ def describe_open_classes_feed():
                 "image_alt": "",
                 "image_position": run.hero_object_position,
                 "starts_at": timezone.localtime(start).isoformat(),
+                # A series gives its first session's end, so a card can read "10:00 to 12:00".
+                "ends_at": timezone.localtime(start + timedelta(hours=2)).isoformat(),
                 "sessions": 3,
                 "flexible": False,
                 "category": run.category.name,
@@ -137,7 +139,21 @@ def describe_open_classes_feed():
 
             entry = client.get(FEED).json()["classes"][0]
 
-            assert (entry["starts_at"], entry["sessions"], entry["flexible"]) == (None, 1, True)
+            assert (entry["starts_at"], entry["ends_at"], entry["sessions"], entry["flexible"]) == (None, None, 1, True)
+
+        def it_gives_the_end_of_the_run_it_dates_the_class_by(client):
+            # A card for a single session class reads "6:30 to 8:30 PM", and a time moved on the
+            # same date reaches the website without a new snapshot (WEBSITE QC, 2026-12-18).
+            run = _published("Make a Sushi Set", None)
+            start = daytime(timezone.now() + timedelta(days=6)).replace(hour=18, minute=30)
+            ClassSessionFactory(class_offering=run, starts_at=start, ends_at=start + timedelta(hours=2))
+
+            entry = client.get(FEED).json()["classes"][0]
+
+            assert (entry["starts_at"], entry["ends_at"]) == (
+                timezone.localtime(start).isoformat(),
+                timezone.localtime(start + timedelta(hours=2)).isoformat(),
+            )
 
         def it_gives_an_empty_image_when_the_class_has_no_photo(client):
             _published("No Photo Class", 5, image="")
