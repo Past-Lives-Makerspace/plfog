@@ -1388,6 +1388,8 @@ class EmailPoll(models.Model):
             "closes_label": self.closes_label,
             "answer_url": self.address_link(email),
             "polls_url": "",
+            # No account to claim and no preferences page: the footer says why the address got it.
+            "footer_reason": f"You're getting this email because you're on the {self.draft.guild} mailing list.",
         }
 
     @property

@@ -171,6 +171,10 @@ def describe_the_email():
         assert "Hi there," in sent.body
         assert "All your polls" not in sent.body
         assert "See all your polls" not in sent.alternatives[0][0]
+        reason = f"You're getting this email because you're on the {guild} mailing list."
+        assert reason in sent.body
+        assert "Manage your email preferences" not in sent.body
+        assert "because you have a Past Lives Makerspace account" not in sent.alternatives[0][0]
 
     def it_never_emails_an_address_twice():
         poll = _poll(_guild_with_list())
