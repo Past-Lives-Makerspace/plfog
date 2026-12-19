@@ -1,7 +1,7 @@
 """A class's Instagram post, built from its own class records (Morlock, 2026-12-05).
 
 The silver step between the class records (bronze: what instructors entered and the portal published)
-and the post on the Content Calendar (gold: two rendered slides, a caption, a date and a boost). One post
+and the post on the Content Calendar (gold: one rendered picture, a caption, a date and a boost). One post
 per class per month, covering every run of it that starts that month, as December's hand-made posts did.
 
 The wording rules are the approved ones from plm/programs/class-catalog (when.py, about.py, caption.py),
@@ -26,7 +26,6 @@ from typing import TYPE_CHECKING, Any, cast
 
 from social import schedule
 from social.render.newsletter import MEASURE as NEWSLETTER_PHOTO_PX
-from social.render.slides import ClassSlides, taught_by
 
 if TYPE_CHECKING:
     from classes.models import ClassOffering, ClassRecord
@@ -124,27 +123,34 @@ def when_line(runs: list[Run]) -> str:
     return " · ".join(part for part in (kind, dates, time) if part)
 
 
-def note_dates(runs: list[Run]) -> tuple[str, list[str]]:
-    """The back's dates: (label, one line per run), every day spelled out with its weekday."""
-    abbr = runs[0].days[0].strftime("%b")
+def cover_dates(runs: list[Run]) -> str:
+    """The cover's dates, short: "Wed Dec 16", "Dec 12 or 19", "Jan 9 & 23", "starts Wed Jan 6".
 
-    def line(dates: str, time: str) -> str:
-        return f"{dates} · {time}" if time else dates
+    The cover carries only the class name, its dates and who teaches it (qc-standards §3.12); times, price and
+    every day of a long series are in the caption.
+    """
 
-    n = len(runs[0].days)
-    choose = " · choose one" if len(runs) > 1 else ""
-    if n == 1:
-        lines = [line(f"{run.days[0]:%a} {abbr} {run.days[0].day}", run.time) for run in runs]
-        return ("Choose one" if len(runs) > 1 else ""), lines
-    word = WORDS.get(n, str(n))
-    if _gaps(runs) == {7}:
-        lines = [
-            line(f"{PLURAL[run.days[0].strftime('%a')]} {abbr} {_amp([str(d.day) for d in run.days])}", run.time)
-            for run in runs
-        ]
-        return f"{word}-week series{choose}", lines
-    kind = f"{word}-day class" if _gaps(runs) == {1} else f"{word}-session class"
-    return kind + choose, [line(_amp([f"{d:%a} {abbr} {d.day}" for d in run.days]), run.time) for run in runs]
+    def day(d: datetime.date, month: bool = True) -> str:
+        return f"{d:%b} {d.day}" if month else str(d.day)
+
+    def joined(days: list[datetime.date], word: str) -> str:
+        parts = [day(d, i == 0 or d.month != days[i - 1].month) for i, d in enumerate(days)]
+        return parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + f" {word} " + parts[-1]
+
+    firsts = [run.days[0] for run in runs]
+    if len(runs) == 1:
+        days = list(runs[0].days)
+        if len(days) == 1:
+            return f"{days[0]:%a} {day(days[0])}"
+        return joined(days, "&") if len(days) <= 3 else f"starts {days[0]:%a} {day(days[0])}"
+    if len(runs[0].days) == 1:
+        return joined(firsts, "or")
+    return "starts " + joined(firsts, "or")
+
+
+def taught_by(who: str) -> str:
+    """The caption's instructor line: "Taught by <name>"."""
+    return f"Taught by {who}"
 
 
 # -- Words ---------------------------------------------------------------------------------------------
@@ -341,23 +347,29 @@ class ClassPost:
                 shown = shown.crop((x, y, x + side, y + side))
         return _bounded(shown)
 
-    def slides(self) -> ClassSlides:
-        photo = self.photo()
-        label, lines = note_dates(self.runs)
-        return ClassSlides(
-            title=self.title,
-            photo=photo,
-            focus=self.focus,
-            when=when_line(self.runs),
-            who=self.who,
-            price=self.cost,
-            about=note_text(self.about),
-            date_label=label,
-            date_lines=lines,
-        )
+    def cover_lines(self) -> list[str]:
+        """The two small lines under the class name on its cover: its dates and who teaches it (§3.12, §3.13)."""
+        return [cover_dates(self.runs), f"with {self.who}" if self.who else ""]
+
+    def cover(self) -> tuple[Image.Image, str]:
+        """The post's picture (:func:`social.render.lean.post`) and ``""``, or the bare photo and why the words
+        could not go on it. The class's best square exactly when one is set and still fits, else the whole photo
+        around the banner's focal point."""
+        from social.render import lean
+
+        with self.photo_field.open("rb") as handle:  # type: ignore[attr-defined]
+            photo = Image.open(io.BytesIO(handle.read()))
+            photo.load()
+        shown: Image.Image = ImageOps.exif_transpose(photo)
+        fx, fy = self.focus
+        centre = (fx / 100 * shown.width, fy / 100 * shown.height)
+        square = self.square
+        if square is not None and (square[0] + square[2] > shown.width or square[1] + square[2] > shown.height):
+            square = None
+        return lean.post(shown, centre, square, self.title, self.cover_lines())
 
     def caption(self) -> str:
-        # The caption names each instructor with their @handle (Morlock, 2026-12-17); the slides keep ``who``.
+        # The caption names each instructor with their @handle (Morlock, 2026-12-17); the cover keeps ``who``.
         credit = credit_line(self.lead) if self.lead is not None else self.who
         return caption(self.title, self.about, when_line(self.runs), credit, self.cost)
 
@@ -713,13 +725,16 @@ def instructor_handles(offering: ClassOffering | None) -> list[str]:
 def _draw(record: ClassRecord, period: Period, existing: Submission | None) -> str:
     """Render ``period``'s post and file it new, or write it over ``existing``."""
     from social.models import FileSpec, Submission
-    from social.render.slides import back, front
 
     post = _build(record, list(period.rows), period.post_on)
-    slides = post.slides()
-    images = [_png(front(slides)), _png(back(slides))]
+    # One picture: the class photo, full bleed, with its name, dates and teacher on it (qc-standards §3.12).
+    # There is no framed print to fall back to (Morlock, 2026-12-19: "I no longer want the thing to
+    # automatically frame stuff"). A photo the words can't read on is filed bare, with the reason, and
+    # Schedule waits until someone picks another photo or crop.
+    image, render_error = post.cover()
+    images = [_png(image)]
     slug = re.sub(r"[^a-z0-9]+", "-", post.title.lower()).strip("-") or "class"
-    names = [f"{slug}.png", f"{slug}-2.png"]
+    names = [f"{slug}.png"]
     lead = post.lead
 
     if existing is None:
@@ -746,6 +761,7 @@ def _draw(record: ClassRecord, period: Period, existing: Submission | None) -> s
                     post.last_starts_on,
                 )
                 submission.plan_registration_closes_at = post.registration_closes_at
+                submission.render_error = render_error
                 submission.save()
         except IntegrityError:
             # Another refresh filed this key a moment ago (the unique class and key): it stands.
@@ -760,7 +776,7 @@ def _draw(record: ClassRecord, period: Period, existing: Submission | None) -> s
     submission = existing
     try:
         with transaction.atomic():
-            refusal = _redraw_in_place(submission, record, period, post, names, images)
+            refusal = _redraw_in_place(submission, record, period, post, names, images, render_error)
     except IntegrityError:
         # A post filed before keys whose key another live post of its class already holds (#1570 review).
         return "another post holds this key"
@@ -773,7 +789,13 @@ def _draw(record: ClassRecord, period: Period, existing: Submission | None) -> s
 
 
 def _redraw_in_place(
-    submission: Submission, record: ClassRecord, period: Period, post: ClassPost, names: list[str], images: list[bytes]
+    submission: Submission,
+    record: ClassRecord,
+    period: Period,
+    post: ClassPost,
+    names: list[str],
+    images: list[bytes],
+    render_error: str = "",
 ) -> str:
     """Under the row lock, save the fields a redraw owns, then write the redrawn files; a refusal or ``""``.
 
@@ -795,6 +817,7 @@ def _redraw_in_place(
     submission.plan_post_on = period.post_on
     submission.plan_first_starts_on, submission.plan_last_starts_on = post.first_starts_on, post.last_starts_on
     submission.plan_registration_closes_at = post.registration_closes_at
+    submission.render_error = render_error
     # Only what the redraw owns: a full save would write the status it read back over a post published since.
     submission.save(
         update_fields=[
@@ -807,6 +830,7 @@ def _redraw_in_place(
             "plan_first_starts_on",
             "plan_last_starts_on",
             "plan_registration_closes_at",
+            "render_error",
         ]
     )
     _write_assets(submission, names, images)
@@ -1008,13 +1032,13 @@ def file_catalog(year: int, month: int, member: object | None = None) -> str:
 
     items = []
     for post, guild, _lead in entries:
-        slides = post.slides()
+        photo = post.photo()
         items.append(
             CatalogClass(
                 title=post.title,
                 guild=guild,
                 first_date=f"{post.first_starts_on:%b} {post.first_starts_on.day}",
-                photo=slides.photo,
+                photo=photo,
                 focus=post.focus,
                 when=when_line(post.runs),
                 who=post.who,
