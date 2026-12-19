@@ -1308,8 +1308,17 @@ class EmailPoll(models.Model):
         members = self._email_each(
             self.recipients.filter(member__isnull=False), EMAIL_POLL_LIVE, self.email_subject, "live"
         )
+        # An address that unsubscribed since the poll opened (#1766) is not emailed.
+        from membership.models import GuildMailingListOptOut
+
+        left = (
+            GuildMailingListOptOut.objects.addresses_for(cast("Guild", self.draft.guild)) if self.draft.guild else set()
+        )
         addresses = self._email_addresses(
-            self.recipients.filter(member__isnull=True), EMAIL_POLL_LIVE, self.email_subject, "live"
+            self.recipients.filter(member__isnull=True).exclude(email__in=sorted(left)),
+            EMAIL_POLL_LIVE,
+            self.email_subject,
+            "live",
         )
         return members + addresses
 
@@ -1319,12 +1328,13 @@ class EmailPoll(models.Model):
         Sent whatever "Email when it goes live" says: the reminder is its own switch. Follows the
         announcement email switch like :meth:`deliver`, under the period
         ``email_poll:<pk>:reminder``, so a retried run reminds nobody twice. A mailing list address
-        (#1764 AC10) is reminded only while it is still on the guild's mailing list.
+        (#1764 AC10) is reminded only while it is still on the guild's mailing list and has not
+        unsubscribed from it (#1766).
 
         Returns:
             How many people were emailed.
         """
-        from membership.models import GuildMailingListEmail
+        from membership.models import GuildMailingListEmail, GuildMailingListOptOut
 
         subject = f"Poll closing soon: {self.draft.title}"
         responses = EmailPollResponse.objects.filter(poll=self)
@@ -1337,6 +1347,8 @@ class EmailPoll(models.Model):
                 "email", flat=True
             )
         }
+        # An address that unsubscribed keeps its list row (#1766), so it is taken out here.
+        listed -= GuildMailingListOptOut.objects.addresses_for(cast("Guild", self.draft.guild))
         unanswered = self.recipients.filter(member__isnull=True, email__in=sorted(listed)).exclude(
             email__in=responses.filter(member__isnull=True).values("email")
         )
@@ -1389,31 +1401,42 @@ class EmailPoll(models.Model):
 
         Email only, to that address and to no account (``recipient_user_ids`` empty), under the
         period ``email_poll:<pk>:<name>``; the ledger keys on the address, so a retried run emails
-        nobody twice.
+        nobody twice. It goes as a guild mailing list guest's email (#1766): its footer's unsubscribe
+        line and ``List-Unsubscribe`` headers leave this guild's list, like the guild's announcements.
 
         Returns:
             How many addresses were emailed.
         """
+        from core.email_prefs import GuildListLink
+        from core.events.emit import emit
         from core.events.registry import Channel
-        from core.events.senders import emit_with_email_shell
+        from core.events.senders import email_shell_message
 
         rows = list(recipients)
         if not rows:
             return 0
+        guild = cast("Guild", self.draft.guild)
+        link = GuildListLink(guild_pk=guild.pk, guild_name=guild.name)
         question_count = self.questions.count()
         emailed = 0
         for row in rows:
-            result = emit_with_email_shell(
-                event,
-                actor=self.draft.author,
-                # No account: the single_user resolver resolves nobody, and email_to is the only delivery.
-                context={"user": None},
+            message = email_shell_message(
+                event_key=event,
                 subject=subject,
                 text_template=f"polls/emails/email_poll_{name}.txt",
                 html_template=f"polls/emails/email_poll_{name}.html",
                 template_context=self._address_email_context(row.email, question_count),
                 url=self.answer_path,
-                email_to=row.email,
+            )
+            result = emit(
+                event,
+                actor=self.draft.author,
+                # No account: the single_user resolver resolves nobody, so the address is the only delivery.
+                context={"user": None},
+                url=self.answer_path,
+                messages={Channel.EMAIL: message},
+                extra_emails=[row.email],
+                extra_emails_guild_list=link,
                 period=f"email_poll:{self.pk}:{name}",
                 recipient_user_ids=set(),
                 log_activity=False,
@@ -1431,8 +1454,6 @@ class EmailPoll(models.Model):
             "closes_label": self.closes_label,
             "answer_url": self.address_link(email),
             "polls_url": "",
-            # No account to claim and no preferences page: the footer says why the address got it.
-            "footer_reason": f"You're getting this email because you're on the {self.draft.guild} mailing list.",
         }
 
     @property

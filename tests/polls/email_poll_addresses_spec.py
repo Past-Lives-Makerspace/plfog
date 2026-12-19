@@ -17,7 +17,7 @@ from django.urls import reverse
 from django.utils import timezone
 from factory.django import mute_signals
 
-from membership.models import AnnouncementDraft, Guild, Member
+from membership.models import AnnouncementDraft, Guild, GuildMailingListOptOut, Member
 from polls.models import (
     BAD_LINK,
     DIFFERENT_GROUP,
@@ -116,6 +116,14 @@ def describe_who_it_is_sent_to():
 
         assert list(poll.recipients.filter(member__isnull=True).values_list("email", flat=True)) == [LIST_ADDRESS]
 
+    def it_leaves_out_an_address_that_unsubscribed_even_on_the_saved_checklist():
+        guild = _guild_with_list(LIST_ADDRESS, "left-zorblax@example.com")
+        GuildMailingListOptOut.objects.create(guild=guild, email="left-zorblax@example.com")
+
+        poll = _poll(guild, recipient_selection={"users": [], "custom": [LIST_ADDRESS, "left-zorblax@example.com"]})
+
+        assert list(poll.recipients.filter(member__isnull=True).values_list("email", flat=True)) == [LIST_ADDRESS]
+
     def it_sends_no_address_the_poll_with_its_email_off():
         poll = _poll(_guild_with_list(), send_email=False)
 
@@ -174,10 +182,22 @@ def describe_the_email():
         assert "Hi there," in sent.body
         assert "All your polls" not in sent.body
         assert "See all your polls" not in sent.alternatives[0][0]
-        reason = f"You're getting this email because you're on the {guild} mailing list."
-        assert reason in sent.body
+        # A guild mailing list guest's email (#1766): its own unsubscribe line and headers, no account footer.
+        url = re.search(r"Unsubscribe: (\S+)", sent.body).group(1)
+        assert f"You're on the {guild.name} mailing list. Unsubscribe: {url}" in sent.body
+        assert f"You're on the {guild.name} mailing list." in sent.alternatives[0][0]
+        assert sent.extra_headers["List-Unsubscribe"] == f"<{url}>"
         assert "Manage your email preferences" not in sent.body
         assert "because you have a Past Lives Makerspace account" not in sent.alternatives[0][0]
+
+    def it_skips_an_address_that_unsubscribed_after_the_poll_opened():
+        guild = _guild_with_list()
+        poll = _poll(guild)
+        GuildMailingListOptOut.objects.create(guild=guild, email=LIST_ADDRESS)
+        mail.outbox.clear()
+
+        assert poll.deliver() == 0
+        assert [message for message in mail.outbox if message.to == [LIST_ADDRESS]] == []
 
     def it_never_emails_an_address_twice():
         poll = _poll(_guild_with_list())
@@ -291,6 +311,15 @@ def describe_the_reminder():
 
         assert poll.remind() == 1
         assert [message.to for message in mail.outbox] == [[LIST_ADDRESS]]
+
+    def it_skips_an_address_that_unsubscribed_though_its_list_row_stays():
+        guild = _guild_with_list()
+        poll = _poll(guild)
+        GuildMailingListOptOut.objects.create(guild=guild, email=LIST_ADDRESS)
+        mail.outbox.clear()
+
+        assert poll.remind() == 0
+        assert mail.outbox == []
 
     def it_still_reminds_members_once_an_address_has_answered():
         guild = _guild_with_list()

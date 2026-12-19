@@ -9339,13 +9339,16 @@ class AnnouncementDraft(models.Model):
     def poll_recipient_emails(self) -> set[str]:
         """The mailing list addresses a poll to this audience is sent to (#1764 AC10), lower-cased.
 
-        Only a guild's: its saved checklist of addresses, else its whole mailing list, as its email
-        send reads them (:meth:`_email_only_audience`). Every other audience reaches members only.
+        Only a guild's: its mailing list less anyone who unsubscribed (#1766), narrowed to the saved
+        checklist when there is one, as its email send reads them. Every other audience reaches members only.
         :meth:`polls.models.EmailPoll.record_addresses` leaves out any a member recipient already uses.
         """
         if self.audience != self.Audience.GUILD or self.guild is None:
             return set()
-        return {address.strip().lower() for address in self._email_only_audience() if address.strip()}
+        # The list as it stands, less anyone who unsubscribed (#1766); a saved checklist only narrows it.
+        listed = {address.strip().lower() for address in self.guild.mailing_list_emails_deduped(set())}
+        selected = self._selected_custom_emails()
+        return listed if selected is None else listed & {address.strip().lower() for address in selected}
 
     @property
     def poll_signature(self) -> "list[tuple[str, str, tuple[str, ...]]]":
