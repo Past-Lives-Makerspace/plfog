@@ -1,0 +1,22 @@
+bump = "minor"
+audience = ["admins"]
+date = "2026-12-19"
+title = "Send members one short Monthly Update"
+changes = [
+  "Email Members has a Monthly Update card in place of Release Update. It opens a draft of last month's new features and fixes, one line each.",
+  "Reword any line, turn Keep off to leave it out, and put up to three features in The Big Three.",
+  "Preview it or send a test as a member, an instructor or guild staff would get it. Each member gets only the lines for their roles.",
+  "On the 1st, every admin gets a reminder that the Monthly Update is ready to send.",
+]
+feature = "admin.email-members"
+guidance = "shots"
+target = "announcements.monthly-update"
+
+[[shots]]
+caption = "On Email Members, press Open Monthly Update."
+
+[[shots]]
+caption = "Reword each line, pick its Section, and turn Keep off for anything to leave out."
+
+[[shots]]
+caption = "Pick a role under Show It As and press Preview Email to see what they get."

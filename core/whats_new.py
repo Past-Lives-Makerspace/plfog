@@ -263,6 +263,58 @@ def window_entries() -> list[Entry]:
     return [entry for entry in all_entries() if entry.date >= start]
 
 
+def _flag_annotations() -> dict[str, Any]:
+    """A member's leadership rows as eight correlated EXISTS, keyed by flag, for a ``Member`` queryset."""
+    from django.db.models import Exists, OuterRef
+
+    from membership.models import AdminCapability, EquipmentStaffMembership, Guild, GuildStaffMembership
+
+    staff = GuildStaffMembership.objects.filter(member=OuterRef("pk"))
+    role = GuildStaffMembership.Role
+    return {
+        "leads": Exists(Guild.objects.filter(guild_lead=OuterRef("pk"))),
+        "staffs": Exists(staff),
+        "co_leads": Exists(staff.filter(role=role.CO_LEAD)),
+        "treasurer": Exists(staff.filter(role=role.TREASURER)),
+        "orienter": Exists(staff.filter(role=role.ORIENTER)),
+        "reviews": Exists(staff.filter(can_review_classes=True)),
+        "equipment": Exists(EquipmentStaffMembership.objects.filter(member=OuterRef("pk"))),
+        "capability": Exists(AdminCapability.objects.filter(member=OuterRef("pk"))),
+    }
+
+
+#: The tabs the Monthly Update email sorts its lines by (#1778): For Admins is never one of them.
+EMAIL_TABS = TABS[:3]
+
+
+def email_tabs(user_ids: Iterable[int]) -> dict[int, frozenset[str]]:
+    """The tabs below For Admins that each user's own roles roll up to, keyed by user id, in ONE query.
+
+    The rule :attr:`WhatsNew.audiences` reads for a viewer, from the same rows: For Members always,
+    For Instructors for an instructor, For Guild Staff for a member who leads or staffs a guild.
+    Being an admin adds nothing here, unlike in the modal: admin lines never go in the Monthly
+    Update, and an admin gets the lines of the roles they hold (Felix, 2026-12-19). A user with
+    no member row is left out; the caller treats them as members only.
+    """
+    from membership.models import Member
+
+    annotations = _flag_annotations()
+    rows = (
+        Member.objects.filter(user_id__in=list(user_ids))
+        .annotate(leads=annotations["leads"], staffs=annotations["staffs"])
+        .values("user_id", "instructor_slug", "leads", "staffs")
+    )
+    tabs: dict[int, frozenset[str]] = {}
+    for row in rows:
+        held = {"members"}
+        if row["instructor_slug"]:
+            held.add("instructors")
+        if row["leads"] or row["staffs"]:
+            held.add("guild-staff")
+        tabs[row["user_id"]] = frozenset(held)
+    return tabs
+
+
 def can_open(entry: Entry, audiences: frozenset[str]) -> bool:
     """Whether a viewer with ``audiences`` is in the entry's audiences: Open it shows, and the entry counts as unseen."""
     return bool(entry.audiences & audiences)
@@ -392,26 +444,11 @@ class WhatsNew:
     @staticmethod
     def _flags(member: Member) -> Mapping[str, object]:
         """The member's leadership rows as eight booleans, in ONE query of correlated EXISTS."""
-        from django.db.models import Exists, OuterRef
+        from membership.models import Member
 
-        from membership.models import AdminCapability, EquipmentStaffMembership, Guild, GuildStaffMembership, Member
-
-        staff = GuildStaffMembership.objects.filter(member=OuterRef("pk"))
-        role = GuildStaffMembership.Role
+        annotations = _flag_annotations()
         flags: Mapping[str, object] = (
-            Member.objects.filter(pk=member.pk)
-            .annotate(
-                leads=Exists(Guild.objects.filter(guild_lead=OuterRef("pk"))),
-                staffs=Exists(staff),
-                co_leads=Exists(staff.filter(role=role.CO_LEAD)),
-                treasurer=Exists(staff.filter(role=role.TREASURER)),
-                orienter=Exists(staff.filter(role=role.ORIENTER)),
-                reviews=Exists(staff.filter(can_review_classes=True)),
-                equipment=Exists(EquipmentStaffMembership.objects.filter(member=OuterRef("pk"))),
-                capability=Exists(AdminCapability.objects.filter(member=OuterRef("pk"))),
-            )
-            .values("leads", "staffs", "co_leads", "treasurer", "orienter", "reviews", "equipment", "capability")
-            .get()
+            Member.objects.filter(pk=member.pk).annotate(**annotations).values(*annotations).get()
         )
         return flags
 

@@ -7,6 +7,7 @@ from . import (
     admin_home_views,
     council_notes_views,
     guild_mailing_list_views,
+    monthly_update_views,
     council_reminders_views,
     announcement_admin_views,
     cubby_rental_views,
@@ -460,7 +461,8 @@ urlpatterns = [
     # shared by everyone who may address each audience. The path keeps its old name, so every link
     # in an email or notification already sent still lands.
     path("announcements/", views.announcements_overview, name="hub_announcements"),
-    path("announcements/release/", views.email_members_release, name="hub_email_members_release"),
+    # The Monthly Update page (#1778): the path and name kept from the Release Update page (#922).
+    path("announcements/release/", monthly_update_views.monthly_update, name="hub_email_members_release"),
     path("mailing-lists/", views.manage_mailing_lists, name="hub_mailing_lists"),
     path("announcements/sent/<int:pk>/", views.announcement_sent, name="hub_announcement_sent"),
     path("announcements/sent/<int:pk>/progress/", views.announcement_progress, name="hub_announcement_progress"),
@@ -536,6 +538,8 @@ urlpatterns = [
         guild_mailing_list_views.guild_mailing_list_unsubscribe,
         name="hub_guild_mailing_list_unsubscribe",
     ),
+    # No login unsubscribe link at the foot of the Monthly Update and the mail client's one click header (#1778).
+    path("email/stop/<str:token>/", monthly_update_views.email_stop, name="hub_email_stop"),
     # Spaces page — the map (tab 1) and the full space listings (tab 2).
     path("spaces/", views.spaces, name="hub_spaces"),
     # Interactive space map — public-read map + admin placement editor + request review.

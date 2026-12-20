@@ -1,0 +1,25 @@
+{% comment %}
+One text section of the Monthly Update (#1778): a heading with a colour bar to its left, then rows with a dot of the
+same colour. Params: title, color, marker (the data attribute specs find it by), and either lines (core.monthly_update.Line,
+each with its own link) or parts (plain lines, for Coming Soon).
+{% endcomment %}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin: 22px 0 8px;">
+<tr>
+    <td width="5" bgcolor="{{ color }}" style="width: 5px; background-color: {{ color }}; border-radius: 3px; font-size: 0; line-height: 0;">&nbsp;</td>
+    <td style="padding-left: 10px; font-size: 18px; font-weight: 800; color: #092E4C;">{{ title }}</td>
+</tr>
+</table>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin: 0 0 6px;" {{ marker }}>
+{% for line in lines %}
+<tr>
+    <td width="20" valign="top" style="width: 20px; padding: 9px 0 0 2px;"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td width="8" height="8" bgcolor="{{ color }}" style="width: 8px; height: 8px; border-radius: 4px; background-color: {{ color }}; font-size: 0; line-height: 0;">&nbsp;</td></tr></table></td>
+    <td style="padding: 3px 0 9px; font-size: 15px; line-height: 1.55; color: #33424f; border-bottom: 1px solid #eef0f3;">{{ line.text }}{% if line.link_url %} <a href="{{ line.link_url }}" style="color: #0d4876; font-weight: 700; text-decoration: underline; white-space: nowrap;">{{ line.link_label }}</a>{% endif %}</td>
+</tr>
+{% endfor %}
+{% for part in parts %}
+<tr>
+    <td width="20" valign="top" style="width: 20px; padding: 9px 0 0 2px;"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td width="8" height="8" bgcolor="{{ color }}" style="width: 8px; height: 8px; border-radius: 4px; background-color: {{ color }}; font-size: 0; line-height: 0;">&nbsp;</td></tr></table></td>
+    <td style="padding: 3px 0 9px; font-size: 15px; line-height: 1.55; color: #33424f;">{{ part }}</td>
+</tr>
+{% endfor %}
+</table>

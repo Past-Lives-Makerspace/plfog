@@ -676,6 +676,17 @@ SCHEDULED_JOBS: list[ScheduledJob] = [
         ),
     ),
     ScheduledJob(
+        key="remind_monthly_update",
+        name="Monthly Update reminder",
+        description=(
+            "On the 1st, tells every admin in the bell and by email that last month's Monthly Update for "
+            "members is drafted and ready to send."
+        ),
+        command="remind_monthly_update",
+        schedule_label="Monthly (1st, ~6 AM PT)",
+        cadence=Cadence.MONTHLY,
+    ),
+    ScheduledJob(
         key="send_kiln_use_report",
         name="Kiln use report",
         description=(

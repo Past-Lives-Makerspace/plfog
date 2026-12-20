@@ -9,7 +9,7 @@ from functools import cached_property
 import json
 import logging
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from collections import Counter
 from collections.abc import Collection, Iterable, Sequence
 from typing import TYPE_CHECKING, Any, ClassVar, NamedTuple, Self, cast
@@ -56,6 +56,20 @@ from core.validators import (
     validate_wiki_upload,
 )
 from core.features import DEFAULT_SOON_MESSAGE
+from core.monthly_update import (
+    BIG_THREE,
+    MAX_LINE_CHARS,
+    PREVIEW_ROLES,
+    Kind,
+    Line,
+    MonthlyUpdate,
+    Placement,
+    default_subject,
+    draft_lines,
+    feedback_text,
+    month_label,
+    roundtable_url,
+)
 from core.events.scheduling import next_tick
 from core.models import (
     CalendarFeed,
@@ -7503,103 +7517,138 @@ EmailPollQuestionFormSet = forms.formset_factory(
 )
 
 
-class ReleaseAnnouncementForm(forms.Form):
-    """Compose the sectioned release-update email (the Release Update page, #922).
+class MonthlyUpdateForm(forms.Form):
+    """Compose the Monthly Update (#1778) on the Monthly Update page.
 
-    Subject / preheader / intro are freeform; the feature **cards** are derived from the
-    current release line's changelog — not created or deleted here — so each card gets a
-    fixed pair of dynamically-named fields (``include_<i>`` toggle + ``screenshot_<i>``
-    select), built in ``__init__`` from :func:`core.release_email.build_release_cards`.
-    The screenshot select offers only slugs whose asset actually exists, so the admin
-    can never pick an image that would render text-only. Validation ("include at least
-    one feature") lives in :meth:`clean`.
+    The lines are last month's changelog entries (:func:`core.monthly_update.draft_lines`), not made
+    or deleted here. Each line gets fields named by its entry's slug: a ``keep_`` toggle, its
+    ``text_`` and a ``place_`` choice of Also New, Fixed or The Big Three, starting where the
+    changelog's feature or fix suggests (the guess is wrong after an internal minor release). A kept
+    line must say something in at most :data:`~core.monthly_update.MAX_LINE_CHARS` characters,
+    The Big Three holds at most :data:`~core.monthly_update.BIG_THREE`, and at least one line is
+    kept (:meth:`clean`). :meth:`update` hands back the composed :class:`~core.monthly_update.MonthlyUpdate`.
     """
 
-    subject = forms.CharField(max_length=300, label="Subject")
+    subject = forms.CharField(max_length=300, label="Subject", help_text="The email's subject line.")
     preheader = forms.CharField(
         max_length=200,
         required=False,
         label="Inbox preview line",
-        help_text="The gray preview line next to the subject in the inbox. ~90 characters.",
+        help_text="The gray preview line next to the subject in the inbox. About 90 characters.",
     )
-    intro = forms.CharField(
-        widget=RichTextEditorWidget(attrs={"rows": 4}),
+    coming_soon = forms.CharField(
+        widget=forms.Textarea(attrs={"rows": 3}),
         required=False,
-        label="Intro",
-        help_text="A short line above the features. Optional.",
+        label="Coming Soon",
+        help_text="Optional. One line each. Left empty, the email leaves this section out.",
+    )
+    feedback = forms.CharField(
+        widget=forms.Textarea(attrs={"rows": 4}),
+        label="Tell Us What You Think",
+        help_text=(
+            "The next Member Portal Roundtable and where to send feedback. [Words](link) shows the words "
+            "as a link. A blank line starts a new paragraph."
+        ),
+    )
+    preview_role = forms.ChoiceField(
+        choices=list(PREVIEW_ROLES.items()),
+        initial="members",
+        label="Show It As",
+        help_text="Preview and Send test show the email as someone with this role gets it.",
     )
 
-    def __init__(self, *args: Any, version: str | None = None, **kwargs: Any) -> None:
+    def __init__(self, *args: Any, lines: list[Line] | None = None, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-        from core.release_email import build_release_cards, feature_shot_choices
-        from plfog.version import VERSION
-
-        self.version = version or VERSION
-        self.cards = build_release_cards()
-        # Captured *before* any per-card override mutates screenshot_url: True when the
-        # changelog named a shot for this card but it hasn't been captured yet — drives
-        # the composer's "hasn't been captured" note.
-        self._card_default_uncaptured = [bool(c.slug) and not c.screenshot_url for c in self.cards]
-        choices = feature_shot_choices()
-        for index, card in enumerate(self.cards):
-            self.fields[f"include_{index}"] = forms.BooleanField(
+        self.lines = draft_lines() if lines is None else lines
+        for line in self.lines:
+            self.fields[f"keep_{line.slug}"] = forms.BooleanField(
+                required=False, initial=True, label="Keep", help_text="Off leaves this line out of the email."
+            )
+            self.fields[f"text_{line.slug}"] = forms.CharField(
                 required=False,
-                initial=True,
-                label="Include",
-                widget=forms.CheckboxInput(
-                    attrs={
-                        "data-include-toggle": "1",
-                        "@change": "includedCount += $event.target.checked ? 1 : -1",
-                    }
-                ),
+                initial=line.text,
+                label="Line",
+                help_text=f"At most {MAX_LINE_CHARS} characters, in plain words.",
             )
-            # Default to the entry's own shot only when it's actually captured; otherwise
-            # the card defaults to "No screenshot" rather than expecting a missing image.
-            initial_slug = card.slug if card.screenshot_url else ""
-            self.fields[f"screenshot_{index}"] = forms.ChoiceField(
-                choices=choices, required=False, initial=initial_slug, label="Screenshot"
+            # The guess from the changelog (feature or fix) is only where the line starts.
+            self.fields[f"place_{line.slug}"] = forms.ChoiceField(
+                choices=[(Placement.ALSO, Placement.ALSO.label), (Placement.FIXED, Placement.FIXED.label)]
+                + [(Placement.BIG, Placement.BIG.label)],
+                initial=line.placement,
+                label="Section",
+                help_text=f"Move it to Also New or Fixed. Up to {BIG_THREE} lines go in The Big Three.",
             )
+            if line.picture_url:
+                self.fields[f"picture_{line.slug}"] = forms.BooleanField(
+                    required=False,
+                    initial=True,
+                    label="Show picture",
+                    help_text="Its walkthrough's first screenshot, shown when the line is in The Big Three.",
+                )
 
-    def card_rows(self) -> list[dict[str, Any]]:
-        """``{card, include, screenshot, index, default_uncaptured}`` per feature, for the template list."""
+    @classmethod
+    def fresh(cls) -> MonthlyUpdateForm:
+        """A new draft: last month's lines, the default subject and Tell Us What You Think prefilled."""
+        return cls(initial={"subject": default_subject(), "feedback": feedback_text(), "preview_role": "members"})
+
+    def line_rows(self) -> list[dict[str, Any]]:
+        """``{line, keep, text, place, picture}`` per line, features first; ``picture`` is None with no shot."""
+        ordered = [line for line in self.lines if line.kind == Kind.FEATURE] + [
+            line for line in self.lines if line.kind == Kind.FIX
+        ]
         return [
             {
-                "card": card,
-                "include": self[f"include_{i}"],
-                "screenshot": self[f"screenshot_{i}"],
-                "index": i,
-                "default_uncaptured": self._card_default_uncaptured[i],
+                "line": line,
+                "keep": self[f"keep_{line.slug}"],
+                "text": self[f"text_{line.slug}"],
+                "place": self[f"place_{line.slug}"],
+                "picture": self[f"picture_{line.slug}"] if line.picture_url else None,
             }
-            for i, card in enumerate(self.cards)
+            for line in ordered
         ]
-
-    @property
-    def included_count(self) -> int:
-        """How many cards are currently toggled on (initial for an unbound form; else submitted)."""
-        return sum(1 for i in range(len(self.cards)) if self[f"include_{i}"].value())
-
-    def clean_intro(self) -> str:
-        return clean_rich_html(self.cleaned_data.get("intro") or "")
 
     def clean(self) -> dict[str, Any]:
         cleaned = cast(dict[str, Any], super().clean())
-        if not any(cleaned.get(f"include_{i}") for i in range(len(self.cards))):
-            raise forms.ValidationError("Include at least one feature to send.")
+        kept = [line for line in self.lines if cleaned[f"keep_{line.slug}"]]
+        if not kept:
+            raise forms.ValidationError("Keep at least one line to send.")
+        for line in kept:
+            name = f"text_{line.slug}"
+            text = cleaned[name].strip()
+            cleaned[name] = text
+            if not text:
+                self.add_error(name, "Write this line, or turn Keep off.")
+            elif len(text) > MAX_LINE_CHARS:
+                self.add_error(name, f"“{text[:60]}…” is {len(text)} characters. Keep it to {MAX_LINE_CHARS}.")
+        big = [line for line in kept if cleaned.get(f"place_{line.slug}") == Placement.BIG]
+        if len(big) > BIG_THREE:
+            names = ", ".join(f"“{cleaned[f'text_{line.slug}'][:40]}”" for line in big)
+            raise forms.ValidationError(
+                f"The Big Three holds {BIG_THREE} lines, and {len(big)} are in it: {names}. Move one back to Also New."
+            )
         return cleaned
 
-    def cleaned_cards(self) -> list[Any]:
-        """The assembled cards with the admin's include/screenshot overrides applied.
-
-        Mutates each :class:`~core.release_email.Card` in place: ``included`` from the
-        toggle and ``screenshot_url`` re-resolved from the chosen slug (the title link
-        stays tied to the changelog entry's own feature page).
-        """
-        from core.release_email import resolve_feature_shot_url
-
-        for index, card in enumerate(self.cards):
-            card.included = bool(self.cleaned_data[f"include_{index}"])
-            card.screenshot_url = resolve_feature_shot_url(self.cleaned_data[f"screenshot_{index}"])
-        return self.cards
+    def update(self) -> MonthlyUpdate:
+        """The email as composed: the kept lines with their words and sections. Call after :meth:`is_valid`."""
+        lines = tuple(
+            replace(
+                line,
+                text=self.cleaned_data[f"text_{line.slug}"],
+                placement=self.cleaned_data[f"place_{line.slug}"],
+                show_picture=bool(line.picture_url) and self.cleaned_data[f"picture_{line.slug}"],
+            )
+            for line in self.lines
+            if self.cleaned_data[f"keep_{line.slug}"]
+        )
+        return MonthlyUpdate(
+            subject=self.cleaned_data["subject"],
+            preheader=self.cleaned_data["preheader"],
+            month=month_label(),
+            lines=lines,
+            coming_soon=self.cleaned_data["coming_soon"],
+            feedback=self.cleaned_data["feedback"],
+            roundtable_url=roundtable_url(),
+        )
 
 
 class VotingSettingsForm(forms.ModelForm):

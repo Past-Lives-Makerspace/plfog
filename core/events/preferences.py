@@ -90,3 +90,26 @@ def turn_on_instructor_emails(user: User, *, actor: User | None = None) -> int:
     return NotificationPreference.objects.filter(
         user=user, event_key__in=INSTRUCTOR_EMAIL_KEYS, channel=Channel.EMAIL.value, enabled=False
     ).update(enabled=True, changed_at=timezone.now(), changed_by=actor)
+
+
+def turn_off_email(user: User, event_key: str) -> None:
+    """Switch off ``event_key``'s email for ``user``: the stop link at the foot of that email (#1778).
+
+    Saves the row as the member's own choice, the way the settings page does, so the switch reads
+    off there and every later send skips them. Turning it off again changes nothing but the stamp.
+
+    Raises:
+        KeyError: ``event_key`` is not a registered event.
+        ValueError: The event has no switchable email, so there is nothing to turn off.
+    """
+    from django.utils import timezone
+
+    spec = get_event(event_key).channel(Channel.EMAIL)
+    if spec is None or spec.is_forced:
+        raise ValueError(f"{event_key!r} has no email a member can turn off")
+    NotificationPreference.objects.update_or_create(
+        user=user,
+        event_key=event_key,
+        channel=Channel.EMAIL.value,
+        defaults={"enabled": False, "changed_at": timezone.now(), "changed_by": user},
+    )

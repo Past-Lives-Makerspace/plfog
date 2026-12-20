@@ -1,70 +1,74 @@
 {% comment %}
-Release-update email composer + upgraded preview, on the Release Update page
-(hub/email_members_release.html, #922; it was Site Settings' Announcements tab). Reached via
-"Draft from latest release" on the Email Members page. Uses the themed
-form_field/toggle components so every control is dark/light safe. Rule 12: the preview panes
-and the mobile toggle-group get their display from `pl-` classes, never inline on an x-show
-element; the one allowed inline nudge is the bound `:style="width:…"` on the iframe.
+The Monthly Update composer and preview (#1778), on the Monthly Update page (hub/email_members_release.html, the
+Release Update page of #922). One row per line from last month's changelog: its words, who gets it, a Section
+choice for a feature (Also New or The Big Three) and a Keep switch. Uses the themed form_field/toggle components so
+every control is dark/light safe. Rule 12: the preview panes get their display from `pl-` classes, never inline on
+an x-show element; the one allowed inline nudge is the bound `:style="width:…"` on the iframe.
 {% endcomment %}
-<form method="post" class="pl-release-form"
-      x-data="{ includedCount: {{ release_form.included_count }} }"
-      style="display:flex;flex-direction:column;gap:1.25rem;">
+<form method="post" class="pl-release-form">
   {% csrf_token %}
-  <input type="hidden" name="mode" value="release">
 
   {% if release_form.non_field_errors %}
-  <div class="pl-release-form__error">{{ release_form.non_field_errors }}</div>
+  <div class="pl-release-form__error" data-monthly-error>{{ release_form.non_field_errors }}</div>
   {% endif %}
 
   {% include "components/form_field.html" with field=release_form.subject %}
   {% include "components/form_field.html" with field=release_form.preheader %}
-  {% include "components/form_field.html" with field=release_form.intro %}
 
+  {% if release_form.lines %}
   <div class="pl-release-cards">
-    <h3 class="pl-release-cards__title">Features in This Update</h3>
-    <p class="pl-release-cards__hint">These cards come from this release's changelog. Turn any off, or swap its screenshot.</p>
-    {% for row in release_form.card_rows %}
-    <div class="pl-release-card">
+    <h3 class="pl-release-cards__title">Last Month's Lines</h3>
+    <p class="pl-release-cards__hint">Each line comes from last month's changelog. Reword it, turn Keep off to leave it out, and put up to three features in The Big Three. A member gets only the lines for their roles.</p>
+    {% for row in release_form.line_rows %}
+    <div class="pl-release-card" data-monthly-line="{{ row.line.slug }}">
       <div class="pl-release-card__meta">
-        <strong class="pl-release-card__name">{{ row.card.title }}</strong>
-        <ul class="pl-release-card__bullets">
-          {% for bullet in row.card.bullets %}<li>{{ bullet }}</li>{% endfor %}
-        </ul>
-        {% if row.default_uncaptured %}
-        <p class="pl-release-card__note">Screenshot for &ldquo;{{ row.card.title }}&rdquo; hasn't been captured yet. Run the capture or pick another.</p>
-        {% endif %}
+        {% include "components/form_field.html" with field=row.text %}
+        <p class="pl-release-card__who">{{ row.line.who }}{% if row.line.link_label %} · links to {{ row.line.link_label }}{% endif %}</p>
       </div>
       <div class="pl-release-card__controls">
-        {% include "components/form_field.html" with field=row.screenshot %}
-        {% include "components/toggle.html" with field=row.include toggle_label="Include" %}
+        {% if row.place %}{% include "components/form_field.html" with field=row.place %}{% endif %}
+        {% if row.picture %}{% include "components/toggle.html" with field=row.picture toggle_label="Show picture" %}{% endif %}
+        {% include "components/toggle.html" with field=row.keep toggle_label="Keep" %}
       </div>
     </div>
     {% endfor %}
   </div>
+  {% else %}
+  <p class="pl-release-cards__hint" data-monthly-empty>Nothing in the changelog last month is for members, instructors or guild staff.</p>
+  {% endif %}
 
-  <p class="pl-release-form__warn" x-show="includedCount === 0" x-cloak>Include at least one feature to send.</p>
+  {% include "components/form_field.html" with field=release_form.coming_soon %}
+  {% include "components/form_field.html" with field=release_form.feedback %}
+  {% include "components/form_field.html" with field=release_form.preview_role %}
 
   <div class="pl-release-actions">
-    <button type="submit" name="action" value="announce_preview" class="hub-btn hub-btn--ghost">Preview email</button>
-    <button type="submit" name="action" value="announce_test" class="hub-btn hub-btn--ghost" :disabled="includedCount === 0">Send test to me</button>
-    {% if release_preview %}
-    <button type="submit" name="action" value="announce_send" class="hub-btn hub-btn--primary" :disabled="includedCount === 0"
-            onclick="return confirm('Send this release update to {{ release_preview.count }} member{{ release_preview.count|pluralize }}? This cannot be undone.')">
-      Send to {{ release_preview.count }} member{{ release_preview.count|pluralize }}
+    <button type="submit" name="action" value="announce_preview" class="hub-btn hub-btn--ghost">Preview Email</button>
+    <button type="submit" name="action" value="announce_test" class="hub-btn hub-btn--ghost">Send Test to Me</button>
+    {% if monthly_sent %}
+    <p class="pl-release-form__warn" data-monthly-sent>{{ monthly_sent.sentence }}</p>
+    {% if release_preview.missing %}
+    <button type="submit" name="action" value="announce_send" class="hub-btn hub-btn--primary" data-monthly-send-rest
+            onclick="return confirm('Send the Monthly Update to the {{ release_preview.missing }} who didn\'t get it?')">
+      Send to the {{ release_preview.missing }} Who Didn't Get It
+    </button>
+    {% endif %}
+    {% elif release_preview %}
+    <button type="submit" name="action" value="announce_send" class="hub-btn hub-btn--primary"
+            onclick="return confirm('Send the Monthly Update to {{ release_preview.count }} member{{ release_preview.count|pluralize }}? This cannot be undone.')">
+      Send to {{ release_preview.count }} Member{{ release_preview.count|pluralize }}
     </button>
     {% endif %}
   </div>
 </form>
 
 {% if release_preview %}
-<div class="pl-email-preview" x-data="{ view: 'html', device: 'desktop' }"
-     style="border-top:1px solid var(--hub-border);padding-top:1.25rem;">
+<div class="pl-email-preview pl-monthly-preview" x-data="{ view: 'html', device: 'desktop' }">
   <h3 class="pl-email-preview__title">Email Preview</h3>
   <p class="pl-email-preview__lead">
-    Exactly what lands in their inbox. Reaches <strong>{{ release_preview.count }}</strong> activated member{{ release_preview.count|pluralize }} (Discord off, because it posts on deploy).
+    As a <strong>{{ release_preview.role|lower }}</strong> gets it. It reaches <strong>{{ release_preview.count }}</strong> activated member{{ release_preview.count|pluralize }}, each with only the lines for their roles; a member whose roles match no line gets nothing.
   </p>
 
-  {# Inbox row — sender · subject · preheader; both are otherwise invisible in the HTML body. #}
+  {# Inbox row: sender, subject, preheader; the subject and preheader are otherwise invisible in the HTML body. #}
   <div class="pl-email-preview__inbox">
     <span class="pl-email-preview__from">Past Lives</span>
     <span class="pl-email-preview__subject">{{ release_preview.subject }}</span>
@@ -74,7 +78,7 @@ element; the one allowed inline nudge is the bound `:style="width:…"` on the i
   <div class="pl-email-preview__toolbar">
     <div class="pl-seg">
       <button type="button" class="pl-seg__btn" :class="{ 'pl-seg__btn--active': view === 'html' }" @click="view = 'html'">HTML</button>
-      <button type="button" class="pl-seg__btn" :class="{ 'pl-seg__btn--active': view === 'text' }" @click="view = 'text'">Plain text</button>
+      <button type="button" class="pl-seg__btn" :class="{ 'pl-seg__btn--active': view === 'text' }" @click="view = 'text'">Plain Text</button>
     </div>
     <div class="pl-seg" x-show="view === 'html'">
       <button type="button" class="pl-seg__btn" :class="{ 'pl-seg__btn--active': device === 'desktop' }" @click="device = 'desktop'">Desktop</button>

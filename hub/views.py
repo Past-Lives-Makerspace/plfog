@@ -94,7 +94,6 @@ from hub.forms import (
     PasswordSignInForm,
     OrgInfoPageForm,
     ProfileSettingsForm,
-    ReleaseAnnouncementForm,
     FeatureSwitchFormSet,
     ScheduledJobStateFormSet,
     SiteSettingsForm,
@@ -11309,132 +11308,9 @@ def _legacy_instructor_sync_status() -> tuple[list[dict[str, object]], int]:
     return rows, unmatched
 
 
-def _activated_member_count() -> int:
-    """How many *activated* members a sitewide announcement reaches right now.
-
-    Exactly the ALL_ACTIVE_MEMBERS resolver audience (active members who have signed in
-    and carry a usable email), so the preview's count matches who actually gets it.
-    """
-    from core.events import resolvers
-    from core.events.registry import Recipients
-
-    return len(resolvers.resolve(Recipients.ALL_ACTIVE_MEMBERS, {}))
-
-
-def _release_announcement_initial() -> dict[str, str]:
-    """Prefilled subject / preheader / intro for a fresh Release-mode draft."""
-    from core.release_email import current_release_entries
-
-    entries = current_release_entries()
-    latest_title = str(entries[0]["title"]) if entries else "What's new"
-    return {
-        "subject": f"Heads-Up: New Member Portal Features — {latest_title}",
-        "preheader": latest_title,
-        "intro": "<p>We've just shipped an update — here's what's new.</p>",
-    }
-
-
-def _send_release_announcement(request: HttpRequest, subject: str, html: str, text: str, summary: str) -> int:
-    """Fire the release-update ``site_announcement`` to activated members; return the count.
-
-    A per-channel EMAIL override on the spine, Discord suppressed (the GitHub Action
-    auto-posts on merge), and a **timestamp-unique** period (NOT version-keyed) so an admin
-    who caught a bad card can send a corrected version and have it actually deliver.
-    """
-    from core.events.channels import Channel, Message
-    from core.events.emit import emit
-
-    site_url = request.build_absolute_uri("/")
-    email = Message(title=subject, body=text, url=site_url, html_body=html, trigger_kind="site_announcement")
-    result = emit(
-        "site_announcement",
-        actor=request.user if request.user.is_authenticated else None,
-        context={
-            "member_name": "there",
-            "announcement_title": subject,
-            "announcement_body": summary,
-            "site_url": site_url,
-        },
-        url=site_url,
-        period=f"site:{dj_timezone.now():%Y%m%d%H%M%S%f}",
-        messages={Channel.EMAIL: email},
-        suppress_broadcast=True,
-    )
-    return result.recipient_count
-
-
-def _handle_release_announcement_action(
-    request: HttpRequest, action: str
-) -> tuple[HttpResponse | None, ReleaseAnnouncementForm, dict[str, object] | None]:
-    """Process a Release Update POST. Returns ``(redirect_or_none, form, preview)``.
-
-    ``announce_send`` (valid) redirects; ``announce_preview`` / ``announce_test`` (valid)
-    re-render with the assembled preview (test additionally sends a copy to the admin and
-    flashes a success message — a direct send, never the spine). An invalid form re-renders
-    with errors.
-    """
-    from core.html_sanitize import render_rich_email_text
-    from core.release_email import render_release_email, send_release_test
-
-    form = ReleaseAnnouncementForm(request.POST)
-    if not form.is_valid():
-        return None, form, None
-
-    admin_user = cast(User, request.user)  # @fog_admin_required guarantees an authed admin
-    subject = form.cleaned_data["subject"]
-    preheader = form.cleaned_data["preheader"]
-    intro = form.cleaned_data["intro"]
-    cards = form.cleaned_cards()
-    html, text = render_release_email(form.version, subject=subject, preheader=preheader, intro=intro, cards=cards)
-
-    if action == "announce_send":
-        summary = render_rich_email_text(intro).strip() or "See what's new at Past Lives."
-        count = _send_release_announcement(request, subject, html, text, summary)
-        messages.success(request, f"Release update sent to {count} member(s).")
-        return redirect("hub_announcements"), form, None
-
-    if action == "announce_test":
-        send_release_test(admin_user, html, text, subject)
-        messages.success(request, f"Test sent to {admin_user.email} — check your inbox.")
-
-    preview: dict[str, object] = {
-        "html": html,
-        "text": text,
-        "count": _activated_member_count(),
-        "subject": subject,
-        "preheader": preheader,
-    }
-    return None, form, preview
-
-
-# The Release Update page's submit buttons (``action``), also how Site Settings knows a stale
-# release form posted to it (#922).
+# The Monthly Update page's submit buttons (``action``, hub/monthly_update_views.py), also how Site
+# Settings knows a stale release form posted to it (#922, #1778).
 _RELEASE_ACTIONS = frozenset({"announce_preview", "announce_send", "announce_test"})
-
-
-@fog_admin_required
-def email_members_release(request: HttpRequest) -> HttpResponse:
-    """The Release Update page (#922): the sectioned "what's new" email, linked from Email Members.
-
-    It was Site Settings' Announcements tab in Release mode; ``?tab=announcements&draft=release``
-    there redirects here. A GET opens a draft prefilled from the unswept changelog; a POST with a
-    :data:`_RELEASE_ACTIONS` button previews, sends a test to the admin, or sends it to every
-    activated member (:func:`_handle_release_announcement_action`), and anything else is a fresh
-    draft again.
-    """
-    action = request.POST.get("action") if request.method == "POST" else None
-    preview: dict[str, object] | None = None
-    if action in _RELEASE_ACTIONS:
-        response, form, preview = _handle_release_announcement_action(request, cast(str, action))
-        if response is not None:
-            return response
-    else:
-        form = ReleaseAnnouncementForm(initial=_release_announcement_initial())
-    return render(
-        request,
-        "hub/email_members_release.html",
-        {**_get_hub_context(request), "release_form": form, "release_preview": preview},
-    )
 
 
 def _discord_editor_querysets() -> tuple[Any, Any]:

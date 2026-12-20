@@ -1139,6 +1139,60 @@ def charge_failed_admin_context(data: SampleData) -> dict[str, Any]:
 # --- Announcements & Release ----------------------------------------------------
 
 
+def monthly_update_context(data: SampleData) -> dict[str, Any]:
+    """Mirrors ``core.monthly_update.MonthlyUpdate.render`` for an instructor: one line in each section."""
+    from core.email_prefs import StopLink
+    from core.events.registry import MONTHLY_UPDATE
+    from core.monthly_update import Kind, Line, MonthlyUpdate, Placement, preview_tabs
+
+    def line(slug: str, kind: str, text: str, placement: str, label: str = "") -> Line:
+        url = f"https://{SITE_DOMAIN}/whats-new/?tab=members" if label else ""
+        return Line(
+            slug=slug,
+            kind=kind,
+            text=text,
+            tabs=frozenset({"members"}),
+            link_label=label,
+            link_url=url,
+            placement=placement,
+        )
+
+    update = MonthlyUpdate(
+        subject="What's new in the Member Portal: November",
+        preheader="Polls for every guild, and a calendar that shows everything.",
+        month="November 2026",
+        lines=(
+            line("polls", Kind.FEATURE, "Guild leads can now send a poll to their guild.", Placement.BIG, "See how"),
+            line("calendar", Kind.FEATURE, "Members can now filter the Calendar by guild.", Placement.BIG, "Open it"),
+            line("donate", Kind.FEATURE, "The donate link now lives in the sidebar.", Placement.ALSO, "Open it"),
+            line("signups", Kind.FIX, "Signups paid on the old class page show again.", Placement.FIXED),
+        ),
+        coming_soon="Booking a tool from your phone.",
+        feedback=(
+            f"Come to the next Member Portal Roundtable on [Wednesday, February 10 at 6:30 PM](https://{SITE_DOMAIN}/events/1/)."
+            f"\n\nAnyone can send us feedback any time from [Feedback](https://{SITE_DOMAIN}/feedback/) at the bottom left of the portal."
+        ),
+    )
+    tabs = preview_tabs("instructors")
+    return {
+        "subject": update.subject,
+        "template_context": update.context(update.lines_for(tabs), StopLink.for_event(MONTHLY_UPDATE)),
+    }
+
+
+def monthly_update_ready_context(data: SampleData) -> dict[str, Any]:
+    """Mirrors ``core.monthly_update.remind_admins`` for a month with 24 lines drafted."""
+    subject = "The November Monthly Update is ready to send"
+    return {
+        "subject": subject,
+        "template_context": {
+            "subject": subject,
+            "body": "24 changes from November are drafted. Trim it, send a test to yourself, then send it.",
+            "page_url": f"https://{SITE_DOMAIN}/announcements/release/",
+        },
+    }
+
+
 def release_context(data: SampleData) -> dict[str, Any]:
     """Kwargs for ``core.release_email.render_release_email`` (sample cards)."""
     from core.release_email import Card

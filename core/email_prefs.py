@@ -105,23 +105,53 @@ _STOP_SALT = "past-students-stop"
 
 @dataclass(frozen=True)
 class StopLink:
-    """Which instructor a past students email's stop link stops, and where its token goes.
+    """What an email's stop link stops, and where each recipient's token goes.
 
-    Built once per message by :meth:`for_instructor`; the message carries it to every send.
+    Either one instructor's past students emails (#1042, :meth:`for_instructor`) or one event's
+    email row on the settings page (#1778, :meth:`for_event`): exactly one of ``instructor_pk``
+    and ``event_key`` is set. Built once per message; the message carries it to every send.
     """
 
-    instructor_pk: int
     placeholder: str
+    instructor_pk: int | None = None
+    event_key: str = ""
 
     @classmethod
     def for_instructor(cls, instructor_pk: int) -> StopLink:
         """A stop link for ``instructor_pk`` with a fresh placeholder no author can guess."""
-        return cls(instructor_pk=instructor_pk, placeholder=f"__PL_STOP_{secrets.token_hex(16)}__")
+        return cls(instructor_pk=instructor_pk, placeholder=_fresh_placeholder())
+
+    @classmethod
+    def for_event(cls, event_key: str) -> StopLink:
+        """A stop link that turns off ``event_key``'s email for the recipient, with a fresh placeholder.
+
+        Raises:
+            KeyError: ``event_key`` is not a registered event.
+        """
+        from core.events.registry import get_event
+
+        get_event(event_key)
+        return cls(event_key=event_key, placeholder=_fresh_placeholder())
 
     @property
     def url(self) -> str:
         """The stop page URL with the placeholder where each recipient's token goes."""
-        return stop_url(self.placeholder)
+        return self.url_for(self.placeholder)
+
+    def token(self, email: str) -> str:
+        """The signed token for one recipient address."""
+        if self.instructor_pk is not None:
+            return make_stop_token(self.instructor_pk, email)
+        return make_event_stop_token(self.event_key, email)
+
+    def url_for(self, token: str) -> str:
+        """The stop page URL for ``token``: the past students page, or the event email one."""
+        return stop_url(token) if self.instructor_pk is not None else event_stop_url(token)
+
+
+def _fresh_placeholder() -> str:
+    """A placeholder random per message, so nothing an author types can be signed."""
+    return f"__PL_STOP_{secrets.token_hex(16)}__"
 
 
 def make_stop_token(instructor_pk: int, email: str) -> str:
@@ -157,7 +187,7 @@ def stop_url(token: str) -> str:
 def finalize_stop_link(
     text_body: str, html_body: str | None, recipients: list[str], stop_link: StopLink | None
 ) -> tuple[str, str | None, str]:
-    """Fill ``stop_link``'s placeholder with a token of its instructor and the one recipient's address.
+    """Fill ``stop_link``'s placeholder with a token of what it stops and the one recipient's address.
 
     Returns the bodies and the stop URL for the ``List-Unsubscribe`` header, ``""`` with no stop
     link. Without a ``stop_link`` the bodies are returned untouched, whatever they contain. A send
@@ -165,14 +195,47 @@ def finalize_stop_link(
     """
     if stop_link is None:
         return text_body, html_body, ""
-    if len(recipients) != 1:
-        token = ""
-    else:
-        token = make_stop_token(stop_link.instructor_pk, recipients[0])
+    token = stop_link.token(recipients[0]) if len(recipients) == 1 else ""
     text_body = text_body.replace(stop_link.placeholder, token)
     if html_body is not None:
         html_body = html_body.replace(stop_link.placeholder, token)
-    return text_body, html_body, stop_url(token) if token else ""
+    return text_body, html_body, stop_link.url_for(token) if token else ""
+
+
+# The event email stop link (#1778): the Monthly Update ends with a link that turns off its own row
+# on the settings page for the address it went to, with no sign in, and the same link rides the one
+# click ``List-Unsubscribe`` headers. The token signs the event key and the address together.
+_EVENT_STOP_SALT = "event-email-stop"
+
+
+def make_event_stop_token(event_key: str, email: str) -> str:
+    """A signed token naming one event key and one address (lowercased) for the event stop page."""
+    return signing.dumps([event_key, email.strip().lower()], salt=_EVENT_STOP_SALT)
+
+
+def read_event_stop_token(token: str) -> tuple[str, str] | None:
+    """The ``(event key, address)`` an event stop token names, or ``None`` when this site did not sign it.
+
+    No ``max_age``, as with the other stop tokens: all it can do is turn off one event's email for
+    the account that owns the address.
+    """
+    try:
+        payload = signing.loads(token, salt=_EVENT_STOP_SALT)
+    except signing.BadSignature:
+        return None
+    if not (isinstance(payload, list) and len(payload) == 2):
+        return None
+    event_key, email = payload
+    if not isinstance(event_key, str) or not event_key or not isinstance(email, str) or not email:
+        return None
+    return event_key, email
+
+
+def event_stop_url(token: str) -> str:
+    """The absolute event stop page URL for ``token``, on the members site."""
+    from django.urls import reverse
+
+    return settings.MEMBER_BASE_URL.rstrip("/") + reverse("hub_email_stop", args=[token])
 
 
 # The guild mailing list unsubscribe link (#1763): a guild email to a guest (an address on the guild's

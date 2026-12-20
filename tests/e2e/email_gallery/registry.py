@@ -1434,19 +1434,46 @@ STRUCTURAL_EMAILS: list[GalleryEmail] = [
     ),
     # --- Announcements & Release (special renderers) ---------------------------
     GalleryEmail(
+        key="monthly_update",
+        name="Monthly Member Portal update",
+        section="Announcements & Release",
+        renderer=Renderer.SHELL_TEMPLATE,
+        trigger_note=(
+            "Sent when an admin presses Send on the Monthly Update page (Email Members). Each "
+            "activated member gets only the lines for their roles: member lines for everyone, "
+            "plus instructor and guild staff lines for those who hold them. A member whose roles "
+            "match no kept line gets nothing. Shown here as an instructor gets it."
+        ),
+        edit_pointer=_tpl("membership/emails", "monthly_update"),
+        audience="Every activated member whose roles match a kept line.",
+        event_keys=frozenset({"member_portal.monthly_update"}),
+        text_template="membership/emails/monthly_update.txt",
+        html_template="membership/emails/monthly_update.html",
+        context_builder="monthly_update_context",
+    ),
+    GalleryEmail(
+        key="monthly_update_ready",
+        name="Monthly Update ready to send",
+        section="Announcements & Release",
+        renderer=Renderer.SHELL_TEMPLATE,
+        trigger_note="Sent on the 1st of the month to every admin, with a bell notice: last month's Monthly Update is drafted.",
+        edit_pointer=_tpl("membership/emails", "monthly_update_ready"),
+        audience="All FOG admins.",
+        event_keys=frozenset({"member_portal.monthly_update_ready"}),
+        text_template="membership/emails/monthly_update_ready.txt",
+        html_template="membership/emails/monthly_update_ready.html",
+        context_builder="monthly_update_ready_context",
+    ),
+    GalleryEmail(
         key="release_update",
         name="Release update (What's new)",
         section="Announcements & Release",
         renderer=Renderer.RELEASE,
         trigger_note=(
-            "Sent when an admin composes and sends a release update from Site Settings → "
-            "Announcements (Draft from latest release). Goes to every activated member "
-            "(members who have signed in at least once)."
+            "Sent only by the send_release_email_test command, to the address it names. The "
+            "Email Members page sends the Monthly Update in its place (#1778)."
         ),
-        edit_pointer=(
-            "Composed in Site Settings → Announcements; renderer core/release_email.py + "
-            "templates/membership/emails/_release_shell.html"
-        ),
+        edit_pointer=("Renderer core/release_email.py + templates/membership/emails/_release_shell.html"),
         audience="Every activated member (has signed in at least once).",
         event_keys=frozenset({"site_announcement"}),
         context_builder="release_context",
@@ -1805,6 +1832,7 @@ _REGISTERED_INLINE_KINDS: dict[str, str] = {
 _INLINE_EMAIL_ALLOWLIST: dict[str, str] = {
     "classes.welcome_email_test": "identical body to the welcome card with a [Test] subject prefix",
     "release_email.test": "test-send of the release email to one admin — same copy as the release_update card",
+    "monthly_update.test": "Send test on the Monthly Update page, to the admin alone; same copy as the monthly_update card",
     "announcement.test": "test-send of the announcement composer — same copy as the announcement card",
     "hub.beta_feedback": "member-authored free-text feedback forwarded to staff — no app copy to approve",
 }

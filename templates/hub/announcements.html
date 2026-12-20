@@ -19,7 +19,7 @@ My Past Students and each class's roster, each opening the composer on that audi
 Context: tab, can_open, mailing_lists ([(Guild, url)]), mailing_lists_count (guild and student lists), student_lists
 (StudentMailingLists or None, on the Mailing Lists tab), rows ([(AnnouncementDraft, people reached or None, emails sent or None,
 AnnouncementProgress or None)]; the last three only on the Sent tab), page, base_params,
-drafts_count, scheduled_count, sent_count, polls_count, can_send_release (the admin only Release Update card, #922). The Polls tab (?tab=polls, #1142)
+drafts_count, scheduled_count, sent_count, polls_count, can_send_release (the admin only Monthly Update card, #922, #1778). The Polls tab (?tab=polls, #1142)
 reads poll_rows ([(EmailPoll with sent_count and answered_count, is_open)]).
 {% endcomment %}
 {% url 'hub_compose' as compose_url %}
@@ -251,9 +251,9 @@ reads poll_rows ([(EmailPoll with sent_count and answered_count, is_open)]).
 {% endif %}
 {% if can_send_release and tab != 'mailing-lists' %}
 <section class="hub-card pl-release-entry" data-release-entry>
-  <h2 class="hub-detail-label pl-release-entry__title">Release Update</h2>
-  <p class="pl-release-entry__text">The sectioned what's new email, with feature cards and screenshots from this release's changelog. It goes to every activated member, and Discord is left off because it posts on deploy.</p>
-  <p class="pl-release-entry__action"><a href="{% url 'hub_email_members_release' %}" class="hub-btn hub-btn--sm" data-draft-release>Draft from latest release</a></p>
+  <h2 class="hub-detail-label pl-release-entry__title">Monthly Update</h2>
+  <p class="pl-release-entry__text">One short email about last month's changes in the Member Portal: the big three, what else is new and fixed, and where to tell us what you think. Each member gets only the lines for their roles.</p>
+  <p class="pl-release-entry__action"><a href="{% url 'hub_email_members_release' %}" class="hub-btn hub-btn--sm" data-draft-release data-guidance-target="announcements.monthly-update">Open Monthly Update</a></p>
 </section>
 {% endif %}
 {# The Who It Reached modal; hub_announcement_recipients loads its body. #}

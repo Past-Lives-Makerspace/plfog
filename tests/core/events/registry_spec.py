@@ -75,6 +75,8 @@ _BRAND_NEW_KEYS = {
     "class_rescheduled",
     "class_rescheduled_lead_notice",
     "wiki.guild_digest_monthly",
+    "member_portal.monthly_update",
+    "member_portal.monthly_update_ready",
     "class_registration_admin_notice",
     "classes.duplicate_payment_alert",
     "classes.orphaned_payment_alert",
@@ -242,6 +244,8 @@ def describe_event_registry():
                 "sell.gift_code_short",
                 # A Council Meeting reminder is an email the guild officers can turn off, no bell (#1737).
                 "council.meeting_reminder",
+                # The Monthly Update is an email with its own row, no bell (#1778).
+                "member_portal.monthly_update",
             }
             for event in registry.EVENTS:
                 if event.key in no_bell:

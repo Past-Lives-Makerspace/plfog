@@ -1,0 +1,23 @@
+{% autoescape off %}Here's what's new with the Member Portal this month!
+{{ month }}
+{% if big_three %}
+THE BIG THREE
+{% for item in big_three %}
+{{ item.number }}. {{ item.line.text }}{% if item.line.link_url %}
+{{ item.line.link_label }}: {{ item.line.link_url }}{% endif %}
+{% endfor %}{% endif %}{% if also_new %}
+ALSO NEW
+{% for line in also_new %}- {{ line.text }}{% if line.link_url %} {{ line.link_label }}: {{ line.link_url }}{% endif %}
+{% endfor %}{% endif %}{% if fixed %}
+FIXED
+{% for line in fixed %}- {{ line.text }}{% if line.link_url %} {{ line.link_label }}: {{ line.link_url }}{% endif %}
+{% endfor %}{% endif %}{% if coming_soon %}
+COMING SOON
+{% for part in coming_soon %}{{ part }}
+{% endfor %}{% endif %}
+TELL US WHAT YOU THINK
+{% for part in feedback_text %}{{ part }}
+
+{% endfor %}Open the Member Portal: {{ portal_url }}
+
+{% include "membership/emails/_footer.txt" %}{% endautoescape %}

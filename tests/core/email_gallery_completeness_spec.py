@@ -69,6 +69,8 @@ EXPECTED_PAIRS = {
     "orientation_change_not_made",
     "guild_welcome",
     "wiki_guild_digest",
+    "monthly_update",
+    "monthly_update_ready",
     "wiki_page_archived",
     "wiki_proposal_declined",
     # kiln (#1228)
@@ -124,7 +126,7 @@ def describe_email_gallery_completeness():
     def it_discovers_the_expected_pairs():
         """Pins the discovery rule so it never silently sweeps in (or drops) templates."""
         assert discover_template_pairs() == EXPECTED_PAIRS
-        assert len(EXPECTED_PAIRS) == 72
+        assert len(EXPECTED_PAIRS) == 74
 
     def it_excludes_shells_and_partials():
         discovered = discover_template_pairs()
@@ -152,6 +154,7 @@ def describe_email_gallery_completeness():
             "classes.eventbrite_rules_failed",
             "classes.welcome_email_test",
             "release_email.test",
+            "monthly_update.test",
             "announcement.test",
             "hub.beta_feedback",
             "wiki.page_archived",

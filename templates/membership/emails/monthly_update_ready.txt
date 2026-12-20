@@ -1,0 +1,9 @@
+{% autoescape off %}{{ subject }}
+
+{{ body }}
+
+Open the Monthly Update: {{ page_url }}
+
+Members get it only after an admin presses Send.
+
+{% include "membership/emails/_footer.txt" %}{% endautoescape %}
