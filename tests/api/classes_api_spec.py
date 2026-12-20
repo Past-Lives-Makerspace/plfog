@@ -105,7 +105,11 @@ INSTRUCTOR_KEYS = {"name", "slug", "url", "photo", "bio", "classes"}
 
 
 def _published(title: str, days: float | None, **kwargs: Any) -> ClassOffering:
-    """A published public class with one session ``days`` out (at 10 AM), or none when ``days`` is None."""
+    """A published public class with one session ``days`` out (at 10 AM), or none when ``days`` is None.
+
+    Registration closes 48 hours before the first session by default, so ``days`` of 3 or more is open
+    at any time of day and 1 is always closed; 2 is open only before 10 AM.
+    """
     run = ClassOfferingFactory(title=title, status=ClassOffering.Status.PUBLISHED, **kwargs)
     if days is not None:
         start = daytime(timezone.now() + timedelta(days=days))
@@ -197,8 +201,9 @@ def describe_open_classes_list():
         assert _titles(client) == ["Demo Class"]
 
     def it_has_no_cap_and_pages_past_50(client: Client):
+        # From 3 days out: 10 AM two days out is under the default 48 hour cutoff after 10 AM, and closed.
         for n in range(52):
-            _published(f"Class Number {n:02d}", 2 + n, image="", gallery=0)
+            _published(f"Class Number {n:02d}", 3 + n, image="", gallery=0)
 
         first = client.get(LIST).json()
         second = client.get(first["next"]).json()
