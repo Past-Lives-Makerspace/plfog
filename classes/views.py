@@ -103,6 +103,7 @@ from classes.table import prepare_table, table_search
 from classes.forms import (
     CategoryForm,
     ClassCancelForm,
+    ClassGuildMoveForm,
     ClassOfferingForm,
     ClassReviewDecisionForm,
     ClassSaleForm,
@@ -2387,7 +2388,8 @@ def _guild_lead_review_queue(member: Member) -> list[dict]:
     ``GUILD_LEAD`` approval so the panel can link straight to the tokenized
     review page — guild leads have no admin access, so the token is their door.
     Only the guild's lead and Class Reviewers get rows (#816,
-    :meth:`ClassOfferingQuerySet.awaiting_guild_lead`).
+    :meth:`ClassOfferingQuerySet.awaiting_guild_lead`). A class with no guild links its
+    Admin gate and is marked ``guildless``, shown as "No guild yet" (#1804).
     """
     offerings = (
         ClassOffering.objects.awaiting_guild_lead(member)
@@ -2395,12 +2397,11 @@ def _guild_lead_review_queue(member: Member) -> list[dict]:
         .prefetch_related("approvals")
         .order_by("created_at")
     )
-    queue: list[dict] = []
-    for offering in offerings:
-        gl_row = offering.open_guild_lead_approval
-        if gl_row is not None:
-            queue.append({"offering": offering, "token": gl_row.token})
-    return queue
+    # The queryset only yields classes holding the open gate their row links to.
+    return [
+        {"offering": offering, "token": offering.review_queue_gate.token, "guildless": offering.is_guildless}
+        for offering in offerings
+    ]
 
 
 # The My Classes headers (templates/classes/teach/classes_list.html); any other ``sort`` falls
@@ -5618,6 +5619,44 @@ def _record_review_decision(
     return messages.SUCCESS, "Your decision has been recorded. Thanks for reviewing."
 
 
+@login_required
+@require_POST
+def class_review_move(request: HttpRequest, pk: int) -> HttpResponse:
+    """Move a pending class to another guild from its review page (#1804).
+
+    Who may move it where is :meth:`ClassOffering.guild_move_options`, checked again here and
+    in :meth:`ClassOffering.move_to_guild`; anyone else gets a 404. An admin lands back on the
+    page they moved it from (the admin review page once that link's gate is gone); a guild
+    reviewer lands on the review page of the gate the move opened for their guild.
+    """
+    offering = get_object_or_404(ClassOffering.objects.select_related("category__guild"), pk=pk)
+    options = offering.guild_move_options(request.user)
+    if options is None:
+        raise Http404("This class is not this viewer's to move.")
+    form = ClassGuildMoveForm(request.POST, offering=offering, options=options)
+    token = request.POST.get("token", "")
+    back = (
+        reverse("classes:class_review", kwargs={"token": token})
+        if token and ClassApproval.objects.filter(token=token, class_offering=offering).exists()
+        else reverse("classes:admin_class_review", kwargs={"pk": offering.pk})
+    )
+    if not form.is_valid():
+        messages.error(request, "Pick a guild from the list.")
+        return redirect(back)
+    guild = form.chosen_guild()
+    try:
+        gate = offering.move_to_guild(guild, user=cast("User", request.user))
+    except ValidationError as exc:
+        messages.error(request, exc.messages[0])
+        return redirect(back)
+    messages.success(request, f"Moved to {guild.name if guild is not None else 'No guild'}.")
+    if not options.allows_no_guild:
+        return redirect(gate.review_path)
+    if token and not ClassApproval.objects.filter(token=token).exists():
+        return redirect("classes:admin_class_review", pk=offering.pk)
+    return redirect(back)
+
+
 def _class_review_view(
     request: HttpRequest,
     *,
@@ -5644,10 +5683,17 @@ def _class_review_view(
     settings_obj = ClassSettings.load()
     upcoming_sessions = list(offering.sessions.filter(starts_at__gte=timezone.now()).order_by("starts_at"))
 
-    form = ClassReviewDecisionForm(request.POST or None)
+    # A guildless class's Admin gate reaches every guild's reviewers (#1804): each sees only
+    # the decisions they may record. A guild reviewer moves the class into their guild instead.
+    decisions = approval.guildless_decisions_for(request.user) if approval is not None and is_reviewable else None
+    form = ClassReviewDecisionForm(request.POST or None, decisions=decisions)
+    move_options = offering.guild_move_options(request.user)
+    move_form = ClassGuildMoveForm(offering=offering, options=move_options) if move_options is not None else None
     # A signed-in person who is not this guild's lead or a Class Reviewer cannot decide a
     # guild-lead gate (#816); the page shows them why instead of the form.
-    may_decide = approval is None or approval.may_be_decided_by(request.user)
+    may_decide = (approval is None or approval.may_be_decided_by(request.user)) and (
+        decisions is None or bool(decisions)
+    )
     if (
         request.method == "POST"
         and is_reviewable
@@ -5675,6 +5721,8 @@ def _class_review_view(
             "role": role,
             "is_reviewable": is_reviewable,
             "may_decide": may_decide,
+            "guildless": offering.is_guildless,
+            "move_form": move_form,
             "upcoming_sessions": upcoming_sessions,
             "is_tokenized": token is not None,
             "active_tab": "classes",

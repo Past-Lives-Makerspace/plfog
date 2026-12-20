@@ -182,6 +182,7 @@ urlpatterns = [
     path("admin/<int:pk>/review/", views.admin_class_review, name="admin_class_review"),
     # Tokenized review page — emailed reviewers act without a hub login.
     path("review/<str:token>/", views.class_review, name="class_review"),
+    path("admin/<int:pk>/review/move/", views.class_review_move, name="class_review_move"),
     path("review/<str:token>/preview/", views.class_review_preview, name="class_review_preview"),
     path("review/<str:token>/messages/", views.class_review_message, name="class_review_message"),
     path("admin/<int:pk>/archive/", views.admin_class_archive, name="admin_class_archive"),
