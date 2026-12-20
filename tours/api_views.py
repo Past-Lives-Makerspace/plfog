@@ -8,12 +8,14 @@ from __future__ import annotations
 
 from typing import ClassVar
 
+from drf_spectacular.utils import extend_schema_view
 from rest_framework import serializers, status, viewsets
 from rest_framework.exceptions import ValidationError
 from rest_framework.request import Request
 from rest_framework.response import Response
 
 from api.permissions import IsFogAdmin
+from api.schema import ADMIN_TOKEN, operation
 from billing.models import TourCredit
 from billing.tour_credits import TourCreditRefusedError, credit_tour_by_admin
 from membership.models import Member
@@ -46,6 +48,14 @@ class TourCreditSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
+@extend_schema_view(
+    create=operation(
+        "Record a tour guide's credit for a member who joined from their tour.",
+        ADMIN_TOKEN,
+        "`tour` is the attended tour booking's id and `member` the member who joined. A rule that refuses it is a 400.",
+        responses={201: TourCreditSerializer},
+    ),
+)
 class TourCreditViewSet(viewsets.GenericViewSet):
     """``POST /api/v1/tour-credits/`` with ``{"tour": <booking pk>, "member": <member pk>}``: 201 and the credit."""
 

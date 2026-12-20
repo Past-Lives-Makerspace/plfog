@@ -313,6 +313,8 @@ INSTALLED_APPS = [
     # REST API
     "rest_framework",
     "rest_framework.authtoken",
+    # The OpenAPI schema and docs page at /api/v1/schema/ and /api/v1/docs/ (#1791).
+    "drf_spectacular",
     # OpenID Connect provider — this app is the identity for the Knowledge Base (see
     # OAUTH2_PROVIDER below). Installing it adds the tables; it grants nothing until a client
     # application row exists, and the KB is the only one there is.
@@ -334,6 +336,37 @@ REST_FRAMEWORK = {
     ],
     "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
     "PAGE_SIZE": 50,
+    "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
+}
+
+#: The guide to building a frontend on the API, linked from the docs page (#1791).
+API_GUIDE_URL = "https://github.com/Past-Lives-Makerspace/plfog/blob/main/docs/api/README.md"
+
+# The schema at /api/v1/schema/ and its page at /api/v1/docs/ are public and describe shapes
+# only: no row is read to build them. The page loads Swagger UI from the jsDelivr CDN, the
+# library's default; the site sends no Content-Security-Policy, so nothing blocks it (#1791).
+SPECTACULAR_SETTINGS = {
+    "TITLE": "Past Lives Member Portal API",
+    "DESCRIPTION": (
+        "The REST API of the Past Lives Makerspace member portal. Every operation names its auth: "
+        "none, any member's token, or an admin token. Send a token as `Authorization: Token <key>`. "
+        "Lists are paged 50 at a time with `?page=`.\n\n"
+        f"Building a frontend? Start with the [API guide]({API_GUIDE_URL})."
+    ),
+    "VERSION": "v1",
+    "EXTERNAL_DOCS": {"description": "API guide", "url": API_GUIDE_URL},
+    "SERVE_PERMISSIONS": ["rest_framework.permissions.AllowAny"],
+    "SERVE_INCLUDE_SCHEMA": False,
+    "COMPONENT_SPLIT_REQUEST": True,
+    # Several models call a choice set ``Status``; each gets its own name in the schema.
+    "ENUM_NAME_OVERRIDES": {
+        "MemberStatusEnum": "membership.models.Member.Status",
+        "WikiPageStatusEnum": "membership.models.WikiPage.Status",
+        "EventSyncStateEnum": "membership.models.CommunityEvent.SyncState",
+        "FeedbackStatusEnum": "core.models.FeedbackRequest.Status",
+        "WikiPageKindEnum": "membership.models.WikiPage.Kind",
+        "WikiPageWritableKindEnum": "membership.api_views.WIKI_WRITABLE_KINDS",
+    },
 }
 
 MIDDLEWARE = [

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from django.urls import path
+from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 from rest_framework.routers import DefaultRouter
 
 from core.api_views import FeedbackRequestViewSet, SpotlightViewSet
@@ -24,4 +26,9 @@ router.register("spotlight", SpotlightViewSet, basename="spotlight")
 router.register("wiki", WikiPageViewSet, basename="wiki")
 router.register("tour-credits", TourCreditViewSet, basename="tour-credit")
 
-urlpatterns = router.urls
+urlpatterns = [
+    # Public, before any token: the OpenAPI schema and the page that renders it (#1791).
+    path("schema/", SpectacularAPIView.as_view(), name="api-schema"),
+    path("docs/", SpectacularSwaggerView.as_view(url_name="api-schema"), name="api-docs"),
+    *router.urls,
+]
