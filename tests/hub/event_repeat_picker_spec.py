@@ -14,7 +14,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from core.models import SiteConfiguration
-from hub.forms import CommunityEventForm
+from hub.forms import CommunityEventForm, _RepeatFieldsMixin
 from membership.models import CommunityEvent, Guild
 from tests.hub.community_event_scheduling_spec import _user_with_role
 from tests.membership.factories import CommunityEventFactory, GuildFactory
@@ -277,6 +277,10 @@ def describe_the_picker_partial():
         )
         assert re.findall(rb'name="repeat_days" value="(\d)" checked', content) == [b"6"]
 
+    def it_moves_a_monthly_pick_to_the_one_the_new_start_offers(client: Client):
+        # Monthly on the nth was picked for an earlier start; the 30th offers only the last.
+        assert _selected(_get(client, starts_at=START, repeat="monthly")) == "monthly_last"
+
     def it_says_what_is_refused_while_typing(client: Client):
         content = _get(client, starts_at=START, repeat="custom", repeat_unit="WEEKLY", repeat_interval="1")
         assert b"Pick at least one day of the week." in content
@@ -312,6 +316,13 @@ def describe_the_send_toggles_follow_the_picker():
 
 
 def describe_the_form():
+    def it_leaves_the_start_and_the_stored_rule_to_each_form():
+        mixin = _RepeatFieldsMixin()
+        with pytest.raises(NotImplementedError):
+            mixin._repeat_local_start()
+        with pytest.raises(NotImplementedError):
+            mixin._repeat_stored_rule()
+
     def it_refuses_on_the_repeat_field():
         form = CommunityEventForm(data=_custom())
         assert not form.is_valid()
