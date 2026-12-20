@@ -114,6 +114,28 @@ def describe_sync_interested_rsvps():
         respx.get(url__startswith=_USERS_URL).mock(return_value=httpx.Response(404, json={"message": "Unknown"}))
         assert sync_interested_rsvps() == 0  # logged and skipped, never raises
 
+    @respx.mock
+    def it_waits_out_a_rate_limit_instead_of_skipping_the_event(settings):
+        # Every hourly sweep on 12-19 skipped the same six events with Discord 429s: the sweep is a batch,
+        # but it never opted into the client's bounded wait-and-retry, so their Interested marks never synced.
+        _enable_sync(settings)
+        event = _pushed_event()
+        MemberFactory(discord_user_id="111")
+        route = respx.get(url__startswith=_USERS_URL).mock(
+            side_effect=[
+                httpx.Response(429, json={"retry_after": 1.5}, headers={"Retry-After": "1.5"}),
+                httpx.Response(200, json=[{"user": {"id": "111"}}]),
+            ]
+        )
+        with (
+            patch("core.integrations.discord_events.time.sleep") as fake_sleep,
+            patch.object(CommunityEvent, "refresh_discord_announcement"),
+        ):
+            assert sync_interested_rsvps() == 1
+        fake_sleep.assert_called_once_with(1.5)
+        assert route.call_count == 2
+        assert event.rsvps.count() == 1
+
     def it_is_a_noop_when_the_client_is_disabled(settings):
         settings.DISCORD_BOT_TOKEN = ""
         _pushed_event()

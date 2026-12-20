@@ -45,7 +45,11 @@ def sync_interested_rsvps() -> int:
     changed_count = 0
     for event in events:
         try:
-            interested = set(client.list_interested_user_ids(client.server_id, event.discord_event_id))
+            # A batch sweep, so it waits out Discord's rate limit like the other batch paths; skipping on the
+            # first 429 left the same six events' Interested marks unsynced every hour (12-19).
+            interested = set(
+                client.list_interested_user_ids(client.server_id, event.discord_event_id, retry_on_rate_limit=True)
+            )
         except DiscordEventsError:
             logger.warning("Interested sync skipped event %s: Discord call failed.", event.pk, exc_info=True)
             continue
