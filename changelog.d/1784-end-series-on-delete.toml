@@ -1,0 +1,9 @@
+bump = "patch"
+audience = ["guild-leads", "admins"]
+date = "2026-12-19"
+title = "Deleting a repeating event keeps the dates that already happened"
+changes = [
+  "Deleting a repeating event that has already started now ends it today: its past dates stay on the calendar and in Google Calendar with their RSVPs, and nothing from today on happens.",
+  "The delete confirmation says so before you click. A series that has not started yet, a one-off event or a series that already ended is still removed completely.",
+]
+guidance = "none"
