@@ -1255,6 +1255,69 @@ def describe_edit_page_delete_button():
         html = client.get(reverse("hub_event_edit", args=[event.pk])).content.decode()
         assert "This removes the whole series." in html
 
+    def it_says_past_dates_stay_for_a_series_that_already_started(client: Client):
+        _user_with_role("dele6", fog_role=Member.FogRole.ADMIN)
+        event = _started_series(community=True)
+        client.login(username="dele6", password="pass")
+        html = client.get(reverse("hub_event_edit", args=[event.pk])).content.decode()
+        assert "its past dates stay on the calendar and in Google Calendar with their RSVPs" in html
+        assert "Every date from today on is removed" in html
+        assert "This removes the whole series." not in html
+
+
+def _started_series(**fields: object) -> CommunityEvent:
+    """A live weekly series whose first date was two weeks ago (#1781)."""
+    starts = timezone.now() - timedelta(days=14)
+    return CommunityEventFactory(
+        recurrence=CommunityEvent.Recurrence.WEEKLY,
+        starts_at=starts,
+        ends_at=starts + timedelta(hours=2),
+        moderation_state=CommunityEvent.ModerationState.PUBLISHED,
+        **fields,
+    )
+
+
+@pytest.mark.django_db
+def describe_deleting_a_series_that_already_started():
+    def it_ends_it_from_manage_events_and_keeps_the_row(client: Client):
+        from django.contrib.messages import get_messages
+
+        _user_with_role("end1", fog_role=Member.FogRole.ADMIN)
+        event = _started_series(community=True)
+        client.login(username="end1", password="pass")
+        with patch.object(CommunityEvent, "push_to_google"), patch.object(CommunityEvent, "push_to_discord"):
+            resp = client.post(reverse("hub_event_delete", args=[event.pk]))
+        assert resp.status_code == 302
+        event.refresh_from_db()
+        assert event.series_ends_on == timezone.localdate() - timedelta(days=1)
+        assert [m.message for m in get_messages(resp.wsgi_request)] == [
+            "Series ended. Its past dates stay on the calendar."
+        ]
+
+    def it_ends_it_from_the_guild_events_tab_and_keeps_the_row(client: Client):
+        user = _user_with_role("end2")
+        guild = GuildFactory(guild_lead=user.member)
+        event = _started_series(guild=guild)
+        client.login(username="end2", password="pass")
+        with patch.object(CommunityEvent, "push_to_google"), patch.object(CommunityEvent, "push_to_discord"):
+            resp = client.post(reverse("hub_guild_event_delete", args=[guild.pk, event.pk]))
+        assert resp.status_code == 302
+        event.refresh_from_db()
+        assert event.series_ends_on == timezone.localdate() - timedelta(days=1)
+
+    def it_removes_an_ended_series_for_good(client: Client):
+        _user_with_role("end3", fog_role=Member.FogRole.ADMIN)
+        event = _started_series(community=True, series_ends_on=timezone.localdate() - timedelta(days=1))
+        client.login(username="end3", password="pass")
+        client.post(reverse("hub_event_delete", args=[event.pk]))
+        assert not CommunityEvent.objects.filter(pk=event.pk).exists()
+
+    def it_marks_an_ended_series_page_as_already_taken_place(client: Client):
+        _user_with_role("end4", fog_role=Member.FogRole.ADMIN)
+        event = _started_series(community=True, series_ends_on=timezone.localdate() - timedelta(days=1))
+        client.login(username="end4", password="pass")
+        assert b"data-event-past" in client.get(reverse("hub_event_detail", args=[event.pk])).content
+
 
 @pytest.mark.django_db
 def describe_calendar_subscribe_links():

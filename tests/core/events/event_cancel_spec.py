@@ -102,6 +102,17 @@ def describe_the_confirm_card():
         event = _published(recurrence=CommunityEvent.Recurrence.WEEKLY)
         assert "removes the whole repeating series" in _confirm_card(admin, event.pk)["data"]["content"]
 
+    def it_says_past_dates_stay_for_a_series_that_already_started(linked_member):
+        admin = linked_member(fog_role=Member.FogRole.ADMIN)
+        started = timezone.now() - timedelta(days=14)
+        event = _published(
+            recurrence=CommunityEvent.Recurrence.WEEKLY, starts_at=started, ends_at=started + timedelta(hours=1)
+        )
+        content = _confirm_card(admin, event.pk)["data"]["content"]
+        assert "past dates stay on the Calendar and Google Calendar with their RSVPs" in content
+        assert "Every date from today on is removed" in content
+        assert "removes the whole repeating series" not in content
+
 
 def describe_keeping():
     def it_changes_nothing(linked_member):
@@ -132,6 +143,27 @@ def describe_confirming():
         payload = json.loads(followup.calls.last.request.content)
         assert "cancelled and removed" in payload["content"]
         assert payload["components"] == []  # the confirm buttons are stripped
+
+    @respx.mock
+    def it_ends_a_series_that_already_started_and_keeps_its_row(settings, linked_member):
+        _discord_settings(settings)
+        followup = _mock_discord()
+        admin = linked_member(fog_role=Member.FogRole.ADMIN)
+        started = timezone.now() - timedelta(days=14)
+        event = _published(
+            recurrence=CommunityEvent.Recurrence.WEEKLY, starts_at=started, ends_at=started + timedelta(hours=1)
+        )
+
+        with (
+            patch.object(CommunityEvent, "push_to_google") as google,
+            patch.object(CommunityEvent, "push_to_discord") as discord,
+        ):
+            _click(admin, "confirm", event.pk)
+
+        assert google.called and discord.called
+        event.refresh_from_db()
+        assert event.series_ends_on == timezone.localdate() - timedelta(days=1)
+        assert "Series ended" in json.loads(followup.calls.last.request.content)["content"]
 
     @respx.mock
     def it_reports_a_failed_unwind_without_a_stacktrace(settings, linked_member):
