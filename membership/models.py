@@ -10996,10 +10996,14 @@ class CommunityEventQuerySet(models.QuerySet):
     """Window + scope queries for FOG-authored community events."""
 
     def upcoming(self) -> CommunityEventQuerySet:
-        """Events still worth showing: a non-recurring event that hasn't ended, or
-        ANY monthly series (it keeps recurring — its concrete future occurrences are
-        computed by :meth:`CommunityEvent.occurrences_in` at render time)."""
-        return self.filter(Q(ends_at__gte=timezone.now()) | ~Q(rrule=""))
+        """Events still worth showing: a non-recurring event that hasn't ended, or a series
+        that has not ended (its concrete future occurrences are computed by
+        :meth:`CommunityEvent.occurrences_in` at render time). A series ended by Delete
+        (:attr:`CommunityEvent.series_ends_on` before today) lists with the past instead (#1781)."""
+        return self.filter(
+            Q(ends_at__gte=timezone.now())
+            | (~Q(rrule="") & (Q(series_ends_on__isnull=True) | Q(series_ends_on__gte=timezone.localdate())))
+        )
 
     def with_skips(self) -> CommunityEventQuerySet:
         """Prefetch each row's skipped dates, so a loop over :meth:`CommunityEvent.occurrences_in` pays one query (#1760)."""
@@ -11074,12 +11078,15 @@ class CommunityEventQuerySet(models.QuerySet):
         return self.filter(announcement_owed_since__lte=now - CommunityEvent.ANNOUNCEMENT_FINISH_GRACE)
 
     def past(self) -> CommunityEventQuerySet:
-        """Published one-offs that have ended (the Manage Events Past chip).
+        """Published one-offs that have ended, and series whose end date has passed (the Manage
+        Events Past chip).
 
-        The complement of ``published().upcoming()``: a repeating series keeps recurring, so
-        it is never past, and a draft, proposal or declined row never happened at all.
+        The complement of ``published().upcoming()``: a series with no end date keeps
+        recurring, so it is never past, and a draft, proposal or declined row never happened at all.
         """
-        return self.published().filter(rrule="", ends_at__lt=timezone.now())
+        return self.published().filter(
+            Q(rrule="", ends_at__lt=timezone.now()) | Q(series_ends_on__lt=timezone.localdate())
+        )
 
     def due_to_publish(self, now: datetime_type) -> CommunityEventQuerySet:
         """SCHEDULED events whose publish_at has arrived (the deferred-publish set).
@@ -11103,7 +11110,7 @@ class CommunityEventQuerySet(models.QuerySet):
         bugs/2026-12-11-a-retry-set-with-no-way-out.md.
         """
         cutoff = (now or timezone.now()) - RETRY_AFTER_EVENT_ENDS
-        return self.exclude(rrule="", ends_at__lt=cutoff)
+        return self.exclude(rrule="", ends_at__lt=cutoff).exclude(series_ends_on__lt=timezone.localdate(cutoff))
 
     def needs_push(self, now: datetime_type | None = None) -> CommunityEventQuerySet:
         """Published rows whose Google sync is pending or failed (the retry set), until they are long over."""
@@ -11385,6 +11392,14 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
             "How the event repeats, as an RFC 5545 rule without the RRULE: prefix "
             "(e.g. FREQ=MONTHLY;BYDAY=-1WE for the last Wednesday); blank when it does not repeat. "
             "Built from Repeats and the start on every save until the composer's repeat picker writes it."
+        ),
+    )
+    series_ends_on = models.DateField(
+        null=True,
+        blank=True,
+        help_text=(
+            "The last local date a repeating event happens on; blank means it repeats forever. "
+            "Set by Delete on a series that has already started, so its past dates and RSVPs stay (#1781)."
         ),
     )
     created_by = models.ForeignKey(
@@ -11913,8 +11928,10 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
     def _series_starts(self, frm: date_type, to: date_type) -> list[datetime_type]:
         """Start datetimes of every date the series falls on within ``[frm, to]``, skipped or not.
 
-        A one-off yields ``[starts_at]`` when in window. A series expands its ``rrule`` on the
-        local wall clock from the start (:func:`membership.repeats.expand`), so every date keeps
+        Never past :attr:`series_ends_on` (#1781), so :meth:`occurrences_in` and every reader stop
+        there without a filter of their own. A one-off yields ``[starts_at]`` when in window. A
+        series expands its ``rrule`` on the local wall clock from the start
+        (:func:`membership.repeats.expand`), so every date keeps
         the start's time of day across a clock change, and the duration with it: each
         occurrence ends at ``occurrence start + (ends_at - starts_at)`` (computed by the caller).
         """
@@ -11923,15 +11940,22 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
         local_start = timezone.localtime(self.starts_at)
         if not self.is_recurring:
             return [self.starts_at] if frm <= local_start.date() <= to else []
+        if self.series_ends_on is not None:
+            to = min(to, self.series_ends_on)
         return expand(self.rrule, local_start, frm, to)
 
     def ical_rrule(self) -> str:
         """The iCal ``RRULE`` body (no ``RRULE:`` prefix) for this event, or ``""`` for none: the stored rule.
 
         Subscribed calendars and Google expand it themselves, so the export emits one VEVENT
-        per series instead of a row per occurrence.
+        per series instead of a row per occurrence. A series with an end date (#1781) closes
+        with ``UNTIL``, the end of that local day in UTC, the form RFC 5545 requires beside a
+        ``DTSTART`` that names its zone.
         """
-        return self.rrule
+        if not self.rrule or self.series_ends_on is None:
+            return self.rrule
+        last_moment = timezone.make_aware(datetime_type.combine(self.series_ends_on, time_type.max))
+        return f"{self.rrule};UNTIL={last_moment.astimezone(UTC):%Y%m%dT%H%M%SZ}"
 
     def ics_vevent_lines(self, start: datetime_type) -> list[str]:
         """The iCal ``VEVENT`` lines (``BEGIN:VEVENT`` … ``END:VEVENT``) for this event from ``start``.
@@ -12005,8 +12029,62 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
 
     @property
     def has_ended(self) -> bool:
-        """True for a one-off whose end has passed; a repeating series is never over."""
-        return not self.is_recurring and self.ends_at < timezone.now()
+        """True for a one-off whose end has passed, or a series whose end date has passed (#1781).
+
+        A series with no end date is never over.
+        """
+        if not self.is_recurring:
+            return self.ends_at < timezone.now()
+        return self.series_ends_on is not None and self.series_ends_on < timezone.localdate()
+
+    @property
+    def delete_ends_series(self) -> bool:
+        """Whether Delete ends this event rather than removing it (#1781).
+
+        True for a repeating event with no end date one of whose dates, not skipped, has begun:
+        a date already happened, so Delete keeps it and ends the series. A one-off, a series not
+        yet started (every date so far skipped counts as not started) and a series already ended
+        are removed for good.
+        """
+        if not self.is_recurring or self.series_ends_on is not None:
+            return False
+        now = timezone.now()
+        if self.starts_at > now:
+            return False
+        so_far = self.occurrences_in(timezone.localdate(self.starts_at), timezone.localdate(now))
+        return any(start <= now for start in so_far)
+
+    def delete_ends_on(self) -> date_type:
+        """The end date Delete gives a started series: today when today's date has already begun,
+        so the date that happened stays, otherwise yesterday (#1781)."""
+        now = timezone.now()
+        today = timezone.localdate(now)
+        if any(start <= now for start in self.occurrences_in(today, today)):
+            return today
+        return today - timedelta(days=1)
+
+    def delete_or_end(self) -> bool:
+        """What Delete does, from every path (the guild Events tab, Manage Events, Discord's cancel).
+
+        A started series (:attr:`delete_ends_series`) ends on :meth:`delete_ends_on`: the row, the
+        dates that began and their RSVPs stay, Google is re-pushed with the end date and Discord's
+        copy is removed (:func:`core.integrations.discord_events.push_community_event` never keeps
+        an ended series). Anything else leaves Google and Discord, then the row goes.
+
+        Returns:
+            True when the series was ended and kept; False when the event was removed.
+        """
+        if self.delete_ends_series:
+            self.series_ends_on = self.delete_ends_on()
+            self.save(update_fields=["series_ends_on", "updated_at"])
+            if self.is_published:  # a draft or proposal has nothing out there to change
+                self.push_to_google()
+                self.push_to_discord()
+            return True
+        self.remove_from_google()  # needs the stored ids, so before the row goes
+        self.remove_from_discord()
+        self.delete()
+        return False
 
     @property
     def status_label(self) -> str:

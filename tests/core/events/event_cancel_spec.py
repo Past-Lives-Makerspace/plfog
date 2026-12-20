@@ -8,7 +8,7 @@ and every already-handled / authority-lost / malformed reply.
 from __future__ import annotations
 
 import json
-from datetime import timedelta
+from datetime import date, datetime, timedelta
 from unittest.mock import patch
 
 import httpx
@@ -102,6 +102,17 @@ def describe_the_confirm_card():
         event = _published(recurrence=CommunityEvent.Recurrence.WEEKLY)
         assert "removes the whole repeating series" in _confirm_card(admin, event.pk)["data"]["content"]
 
+    def it_says_past_dates_stay_for_a_series_that_already_started(linked_member):
+        admin = linked_member(fog_role=Member.FogRole.ADMIN)
+        started = timezone.make_aware(datetime(2026, 12, 5, 18, 0))  # a Saturday 6 PM series
+        event = _published(
+            recurrence=CommunityEvent.Recurrence.WEEKLY, starts_at=started, ends_at=started + timedelta(hours=1)
+        )
+        content = _confirm_card(admin, event.pk)["data"]["content"]
+        assert "the dates that have begun stay on the Calendar and Google Calendar with their RSVPs" in content
+        assert "Every date still to come is removed" in content
+        assert "removes the whole repeating series" not in content
+
 
 def describe_keeping():
     def it_changes_nothing(linked_member):
@@ -132,6 +143,28 @@ def describe_confirming():
         payload = json.loads(followup.calls.last.request.content)
         assert "cancelled and removed" in payload["content"]
         assert payload["components"] == []  # the confirm buttons are stripped
+
+    @respx.mock
+    def it_ends_a_series_that_already_started_and_keeps_its_row(settings, linked_member):
+        _discord_settings(settings)
+        followup = _mock_discord()
+        admin = linked_member(fog_role=Member.FogRole.ADMIN)
+        started = timezone.make_aware(datetime(2026, 12, 5, 18, 0))  # a Saturday 6 PM series
+        event = _published(
+            recurrence=CommunityEvent.Recurrence.WEEKLY, starts_at=started, ends_at=started + timedelta(hours=1)
+        )
+
+        with (
+            patch("django.utils.timezone.now", return_value=timezone.make_aware(datetime(2026, 12, 19, 9, 0))),
+            patch.object(CommunityEvent, "push_to_google") as google,
+            patch.object(CommunityEvent, "push_to_discord") as discord,
+        ):
+            _click(admin, "confirm", event.pk)
+
+        assert google.called and discord.called
+        event.refresh_from_db()
+        assert event.series_ends_on == date(2026, 12, 18)  # frozen on Saturday the 19th, before 6 PM
+        assert "Series ended" in json.loads(followup.calls.last.request.content)["content"]
 
     @respx.mock
     def it_reports_a_failed_unwind_without_a_stacktrace(settings, linked_member):

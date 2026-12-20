@@ -155,15 +155,18 @@ def recent_media(limit: int = 10) -> list[dict[str, Any]]:
 
 #: What the Content Calendar copies of a post made outside the portal (#1605): its own fields, and each
 #: carousel piece's type and file.
-POSTED_FIELDS = "id,caption,permalink,timestamp,media_type,media_url,children{media_type,media_url}"
+POSTED_FIELDS = (
+    "id,caption,permalink,timestamp,media_type,media_url,thumbnail_url,children{media_type,media_url,thumbnail_url}"
+)
 
 
 def posted_media(limit: int = 25) -> list[dict[str, Any]]:
     """The account's newest posts with what it takes to copy each onto the Content Calendar, newest first.
 
     Each has ``id``, ``caption`` (absent when blank), ``permalink``, ``timestamp`` (ISO 8601, UTC),
-    ``media_type`` (``IMAGE``, ``VIDEO``, ``CAROUSEL_ALBUM``), ``media_url`` and, for a carousel,
-    ``children.data``: each piece's ``media_type`` and ``media_url``.
+    ``media_type`` (``IMAGE``, ``VIDEO``, ``CAROUSEL_ALBUM``), ``media_url``, a video's ``thumbnail_url`` and, for
+    a carousel, ``children.data``: each piece's ``media_type``, ``media_url`` and ``thumbnail_url``. Instagram
+    leaves ``media_url`` off a video with licensed music, so its cover (``thumbnail_url``) may be all there is.
     """
     body = _call("GET", f"{_ig_user_id()}/media", params={"fields": POSTED_FIELDS, "limit": str(limit)})
     return list(body["data"])

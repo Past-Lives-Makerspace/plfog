@@ -23,7 +23,7 @@ from tests.membership.factories import CommunityEventFactory
 pytestmark = pytest.mark.django_db
 
 Recurrence = CommunityEvent.Recurrence
-MIGRATION = importlib.import_module("membership.migrations.0331_communityevent_rrule")
+MIGRATION = importlib.import_module("membership.migrations.0332_communityevent_rrule")
 
 
 def _at(y: int, m: int, d: int, hour: int = 18, minute: int = 0) -> datetime:

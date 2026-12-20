@@ -49,7 +49,7 @@ def clear_rules(apps, schema_editor) -> None:
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("membership", "0330_communityeventskip"),
+        ("membership", "0331_communityevent_series_ends_on"),
     ]
 
     operations = [

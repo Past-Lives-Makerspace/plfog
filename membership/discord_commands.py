@@ -309,6 +309,10 @@ _CANCEL_GONE = "That event was already handled. Nothing more to do."
 _CANCEL_NO_AUTH = "You can no longer cancel that event from here. Ask a lead or admin to remove it."
 _CANCEL_KEPT = "Kept. Nothing changed."
 _CANCEL_DELETED = "Event cancelled and removed from the calendar, Google Calendar, and Discord."
+_CANCEL_ENDED = (
+    "Series ended. The dates that have begun stay on the calendar and in Google Calendar; "
+    "every date still to come is removed, and it is off Discord."
+)
 _CANCEL_FAILED = (
     "Something went wrong on our side and the event was not fully removed. Please check the calendar or try again."
 )
@@ -372,12 +376,20 @@ def _manage_card(event: CommunityEvent, member: Member) -> dict:
 
 def _cancel_confirm_card(event: CommunityEvent) -> dict:
     """The in-place confirm card; states plainly what confirming does."""
-    content = (
-        f"Cancel **{truncate(event.title, 100)}** ({format_local(event.starts_at)})? It will be removed from the "
-        "Calendar, Google Calendar, and Discord. Members will not be notified automatically."
-    )
-    if event.is_recurring:
-        content += " This removes the whole repeating series."
+    if event.delete_ends_series:
+        content = (
+            f"Cancel **{truncate(event.title, 100)}** ({format_local(event.starts_at)})? This series has "
+            "already started, so the dates that have begun stay on the Calendar and Google Calendar with their "
+            "RSVPs. Every date still to come is removed, and it comes off Discord. Members will not be notified "
+            "automatically."
+        )
+    else:
+        content = (
+            f"Cancel **{truncate(event.title, 100)}** ({format_local(event.starts_at)})? It will be removed from the "
+            "Calendar, Google Calendar, and Discord. Members will not be notified automatically."
+        )
+        if event.is_recurring:
+            content += " This removes the whole repeating series."
     row = {
         "type": 1,
         "components": [
@@ -389,20 +401,18 @@ def _cancel_confirm_card(event: CommunityEvent) -> dict:
 
 
 def _confirm_cancel(interaction: Interaction, event: CommunityEvent) -> dict:
-    """Delete the event behind a type-6 deferred ack, then PATCH the confirm card.
+    """Delete or end the event behind a type-6 deferred ack, then PATCH the confirm card.
 
     Unwinding Google and Discord over REST is slow, so the click is acked type-6 and the
-    confirm card PATCHed afterward (buttons stripped via ``components=[]``). The remove calls
-    are best-effort by design (mirroring the hub's ``event_delete``): each logs its own
-    failure and the row still goes away.
+    confirm card PATCHed afterward (buttons stripped via ``components=[]``). What happens is
+    :meth:`~membership.models.CommunityEvent.delete_or_end`, the hub's Delete too: a started
+    series ends and keeps its past dates (#1781); anything else is removed, best-effort on
+    Google and Discord, and the row still goes away.
     """
     ack_component_deferred(interaction["id"], interaction["token"])
     try:
-        event.remove_from_google()
-        event.remove_from_discord()
         event.strip_discord_announcement_buttons()
-        event.delete()
-        content = _CANCEL_DELETED
+        content = _CANCEL_ENDED if event.delete_or_end() else _CANCEL_DELETED
     except Exception:
         logger.exception("cancel: delete fan-out failed for event %s", event.pk)
         content = _CANCEL_FAILED
