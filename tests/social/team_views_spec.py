@@ -23,7 +23,7 @@ from django.utils import timezone
 from membership.models import AdminCapability, Member
 from social import uploads
 from social.forms import MemberEditForm
-from social.models import Submission, SubmissionChange
+from social.models import SocialSettings, Submission, SubmissionChange
 from social.views import CHANGE_SENT_MESSAGE, POSTED_MESSAGE, SAVED_MESSAGE
 from tests.membership.factories import MemberFactory
 from tests.social.conftest import signed_in
@@ -822,6 +822,14 @@ def describe_auto_posting():
     def _on(settings) -> None:
         settings.META_SYSTEM_USER_TOKEN = "tok-Brindlecove"
         settings.META_IG_USER_ID = "17841400000000002"
+        SocialSettings.objects.update_or_create(pk=1, defaults={"auto_publish": True})
+
+    def it_says_to_post_from_business_suite_while_auto_posting_is_switched_off(r2, settings):
+        _on(settings)
+        SocialSettings.objects.filter(pk=1).update(auto_publish=False)
+        content = signed_in(_plain()).get(CALENDAR).content.decode()
+        assert 'data-social-autopost="off"' in content and 'data-social-autopost="on"' not in content
+        assert "Post each one from Meta Business Suite" in content
 
     def it_says_auto_posting_is_off_while_the_meta_keys_are_blank(r2, settings):
         settings.META_SYSTEM_USER_TOKEN = ""

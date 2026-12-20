@@ -173,7 +173,7 @@ def content_calendar(request: HttpRequest) -> HttpResponse:
             "this_month": Month.parse(None, today),
             "can_manage": has_social_manager_access(request),
             "budget": _budget(month.first) if has_social_manager_access(request) else None,
-            "autopost_on": meta.is_configured(),
+            "autopost_on": meta.is_configured() and SocialSettings.publishing_is_on(),
         },
     )
 
