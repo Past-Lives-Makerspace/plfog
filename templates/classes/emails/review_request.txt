@@ -1,17 +1,21 @@
-{% load classes_tags %}{{ role_label|upper }} REVIEW REQUESTED
+{% load classes_tags %}{% if guildless %}NO GUILD YET: REVIEW REQUESTED{% else %}{{ role_label|upper }} REVIEW REQUESTED{% endif %}
 
 {{ offering.title }}
 by {{ offering.staff_instructor_names }}{% if offering.category %} · {{ offering.category.name }}{% endif %}
 Price {{ offering.price_cents }} cents · Capacity {{ offering.capacity }}{% if offering.minimum_signups_at_stake %} · Needs {{ offering.minimum_signups }} to run{% endif %}
 
-An instructor submitted this class for review, and you've been asked
+{% if guildless %}This class has no guild yet. Approving it adds it to your guild and
+publishes it. Your guild then supports the instructor and receives
+{{ guild_percent|floatformat:"-2" }}% of the class's sales. You can also ask for changes
+without taking it in. Sign in to approve.
+{% else %}An instructor submitted this class for review, and you've been asked
 to approve the date. Approving it publishes the class. Open the review
 page to see details.
-
+{% endif %}
 {% review_pipeline_text offering %}
 Open the review page:
 {{ review_url }}
 
-You're receiving this email because you're a {{ role_label }} at
+You're receiving this email because {% if guildless %}you lead a guild or review its classes{% else %}you're a {{ role_label }}{% endif %} at
 Past Lives Makerspace.
 {% include "membership/emails/_footer.txt" %}

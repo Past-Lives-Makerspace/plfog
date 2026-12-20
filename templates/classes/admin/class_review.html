@@ -11,7 +11,7 @@
       <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.14em;color:var(--color-tuscan-yellow);">
         {% if approval %}{{ approval.get_role_display }}{% elif role == 'admin' %}Admin{% else %}Class{% endif %} review
       </div>
-      <h1 style="margin:6px 0 4px;font-size:1.75rem;">{{ offering.title }}</h1>
+      <h1 style="margin:6px 0 4px;font-size:1.75rem;">{{ offering.title }}{% if guildless %} <span class="pl-status-badge pl-status-badge--warn" data-no-guild-yet>No guild yet</span>{% endif %}</h1>
       <div style="color:var(--hub-text-muted);font-size:0.95rem;">
         by {{ offering.staff_instructor_names }}{% if offering.category %} · {{ offering.category.name }}{% endif %}
       </div>
@@ -68,7 +68,12 @@
   </dl>
 
   {# Already-decided summary, a not-awaiting-review notice, OR the decision form #}
-  {% if approval.decision %}
+  {% if approval.decision and approval.closed_by_another_approval %}
+    <div class="pl-review-notice" data-review-decided-by-another>
+      <div class="pl-review-notice__title">Another reviewer already decided this class.</div>
+      <div class="pl-review-notice__body">It is currently {{ offering.get_status_display|lower }}{% if offering.category.guild %}, in the {{ offering.category.guild.name }} Guild{% endif %}.</div>
+    </div>
+  {% elif approval.decision %}
     <div style="padding:14px 16px;background:rgba(123,200,143,0.10);border:1px solid var(--color-success);border-radius:8px;margin-bottom:1.25rem;">
       <div style="font-weight:700;color:var(--hub-text);margin-bottom:4px;">
         You already decided this {{ approval.get_decision_display|lower }}.
@@ -87,6 +92,12 @@
       <div style="color:var(--hub-text-muted);font-size:0.9rem;">
         It is currently {{ offering.get_status_display|lower }}. Decisions can only be recorded while a class is pending review.
       </div>
+    </div>
+  {% elif not may_decide and guildless %}
+    {# A signed in person who reviews no guild and is no admin (#1804): no form, a plain reason. #}
+    <div class="pl-review-notice" data-review-not-yours>
+      <div class="pl-review-notice__title">This class has no guild yet.</div>
+      <div class="pl-review-notice__body">Only guild leads, Class Reviewers and admins can review it.</div>
     </div>
   {% elif not may_decide %}
     {# A signed in person who is not this guild's lead or a Class Reviewer (#816): no form, a plain reason. #}
@@ -117,6 +128,15 @@
           {% for error in form.decision.errors %}<li class="pl-field-error">{{ error }}</li>{% endfor %}
         </ul>
       {% endif %}
+      {% if guildless %}
+        {# A class with no guild (#1804): approving takes it into the reviewer's guild. #}
+        <div class="pl-review-notice" data-guildless-copy>
+          <div class="pl-review-notice__title">This class has no guild yet.</div>
+          <div class="pl-review-notice__body">
+            {% if guildless.guilds %}Approving adds it to your guild{% if guildless.may_keep_general %}, unless you keep it General{% endif %}. Your guild then supports the instructor and receives {{ guild_percent|floatformat:"-2" }}% of the class's sales. Asking for changes leaves it without a guild.{% elif user.is_authenticated %}Approving publishes it without a guild.{% else %}<a href="{% url 'account_login' %}?next={{ request.path|urlencode }}">Sign in</a> to approve it into your guild or decline it. From this link you can ask for changes or send the instructor a message.{% endif %}
+          </div>
+        </div>
+      {% endif %}
       <p class="pl-review-reassure">Approving publishes the class right away. Most classes go through a round or two of notes before they go live. Asking for changes is normal, and the instructor can resubmit as many times as they need.</p>
       <fieldset style="border:none;padding:0;margin:0 0 1rem;">
         <legend style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.1em;color:var(--hub-text-muted);margin-bottom:8px;">Your Response</legend>
@@ -130,6 +150,23 @@
           {% endfor %}
         </div>
       </fieldset>
+      {% if form.guild_options|length > 1 %}
+        <fieldset style="border:none;padding:0;margin:0 0 1rem;" data-guild-picker>
+          <legend style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.1em;color:var(--hub-text-muted);margin-bottom:8px;">{{ form.guild.label }}</legend>
+          {% if form.guild.errors %}
+            <ul class="pl-field-errors" style="margin-bottom:0.5rem;">{% for error in form.guild.errors %}<li class="pl-field-error">{{ error }}</li>{% endfor %}</ul>
+          {% endif %}
+          <div style="display:flex;flex-direction:column;gap:8px;">
+            {% for radio in form.guild %}
+              <label style="display:flex;align-items:center;gap:10px;padding:12px 14px;border:1px solid var(--hub-card-border);border-radius:8px;cursor:pointer;">
+                {{ radio.tag }}
+                <span style="font-size:15px;font-weight:600;">{{ radio.choice_label }}</span>
+              </label>
+            {% endfor %}
+          </div>
+          <p style="font-size:0.85rem;color:var(--hub-text-muted);margin:6px 0 0;">{{ form.guild.help_text }}</p>
+        </fieldset>
+      {% endif %}
       {% include "components/form_field.html" with field=form.notes %}
       <div style="display:flex;gap:0.75rem;flex-wrap:wrap;">
         <button class="hub-btn hub-btn--primary" type="submit">Submit</button>

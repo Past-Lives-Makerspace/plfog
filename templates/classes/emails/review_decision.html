@@ -5,6 +5,7 @@
 <p style="margin: 0 0 16px; font-size: 18px; font-weight: 700; color: #33424f;">{% if public_url %}<a href="{{ public_url }}" style="color: #0d4876; text-decoration: none;">{{ offering.title }}</a>{% else %}{{ offering.title }}{% endif %}</p>
 {% if fully_approved %}
 <p style="margin: 0 0 16px; font-size: 14px; color: #33424f; line-height: 1.6;">Your class is approved and is now live on the website's public Classes page.</p>
+{% if joined_guild %}<p style="margin: 0 0 16px; font-size: 14px; color: #33424f; line-height: 1.6;" data-joined-guild>Your class is now part of the {{ joined_guild.name }} Guild, which supports you as its instructor.</p>{% endif %}
 {% if approval.notes %}
 <p style="margin: 0 0 6px; font-size: 14px; font-weight: 700; color: #092E4C;">Reviewer notes</p>
 <div style="margin: 0 0 8px; padding: 12px 14px; background: rgba(47,111,176,0.08); border-left: 3px solid #2f6fb0; border-radius: 0 6px 6px 0; color: #33424f; font-size: 14px; line-height: 1.55; white-space: pre-wrap;">{{ approval.notes }}</div>

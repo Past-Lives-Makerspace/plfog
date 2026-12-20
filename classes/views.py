@@ -58,6 +58,7 @@ if TYPE_CHECKING:
     from billing.models import GiftCertificate
     from classes.forms import PaymentRefundForm, RegistrationMoveForm
     from core.integrations.eventbrite import ListingCheck
+    from classes.models import GuildlessReview
     from membership.models import Member
 
 from hub.toast import trigger_toast
@@ -2386,7 +2387,8 @@ def _guild_lead_review_queue(member: Member) -> list[dict]:
     ``GUILD_LEAD`` approval so the panel can link straight to the tokenized
     review page — guild leads have no admin access, so the token is their door.
     Only the guild's lead and Class Reviewers get rows (#816,
-    :meth:`ClassOfferingQuerySet.awaiting_guild_lead`).
+    :meth:`ClassOfferingQuerySet.awaiting_guild_lead`). A class with no guild links its
+    Admin gate and is marked ``guildless``, shown as "No guild yet" (#1804).
     """
     offerings = (
         ClassOffering.objects.awaiting_guild_lead(member)
@@ -2394,12 +2396,11 @@ def _guild_lead_review_queue(member: Member) -> list[dict]:
         .prefetch_related("approvals")
         .order_by("created_at")
     )
-    queue: list[dict] = []
-    for offering in offerings:
-        gl_row = offering.open_guild_lead_approval
-        if gl_row is not None:
-            queue.append({"offering": offering, "token": gl_row.token})
-    return queue
+    # The queryset only yields classes holding the open gate their row links to.
+    return [
+        {"offering": offering, "token": offering.review_queue_gate.token, "guildless": offering.is_guildless}
+        for offering in offerings
+    ]
 
 
 # The My Classes headers (templates/classes/teach/classes_list.html); any other ``sort`` falls
@@ -5622,20 +5623,29 @@ def _record_review_decision(
     role: str,
     approval: ClassApproval | None,
     form: ClassReviewDecisionForm,
+    guildless: GuildlessReview | None,
 ) -> tuple[int, str] | None:
     """Record the review form's decision; the message to redirect with, or None to show the form's error.
 
     A decision that lost the race to another reviewer records nothing and sends no email
-    (:meth:`ClassOffering.record_review_decision`).
+    (:meth:`ClassOffering.record_review_decision`). An approval that names a guild takes a
+    guildless class into it (:meth:`ClassOffering.take_into_guild`, #1804).
     """
+    joined_guild = None
     try:
-        decided = offering.record_review_decision(
-            form.cleaned_data["decision"],
-            role=role,
-            approval=approval,
-            user=request.user if request.user.is_authenticated else None,
-            notes=form.cleaned_data["notes"],
-        )
+        if guildless is not None and form.cleaned_data["guild"]:
+            joined_guild = {str(guild.pk): guild for guild in guildless.guilds}[form.cleaned_data["guild"]]
+            decided = offering.take_into_guild(
+                joined_guild, user=cast("User", request.user), notes=form.cleaned_data["notes"]
+            )
+        else:
+            decided = offering.record_review_decision(
+                form.cleaned_data["decision"],
+                role=role,
+                approval=approval,
+                user=request.user if request.user.is_authenticated else None,
+                notes=form.cleaned_data["notes"],
+            )
     except ValidationError as exc:
         # An unready class, or a lead gate that no longer speaks for this class: a form error.
         form.add_error(None, exc.messages[0])
@@ -5644,7 +5654,7 @@ def _record_review_decision(
         return messages.INFO, "Another reviewer already decided this class."
     decided.refresh_from_db()
     offering.refresh_from_db()
-    send_class_review_decision(offering, decided)
+    send_class_review_decision(offering, decided, joined_guild=joined_guild)
     return messages.SUCCESS, "Your decision has been recorded. Thanks for reviewing."
 
 
@@ -5674,10 +5684,17 @@ def _class_review_view(
     settings_obj = ClassSettings.load()
     upcoming_sessions = list(offering.sessions.filter(starts_at__gte=timezone.now()).order_by("starts_at"))
 
-    form = ClassReviewDecisionForm(request.POST or None)
+    from billing.models import BillingSettings
+
+    # A guildless class's Admin gate reaches every guild's reviewers (#1804): each sees only
+    # the decisions they may record, and a reviewer approving picks the guild that takes it.
+    guildless = approval.guildless_review_for(request.user) if approval is not None and is_reviewable else None
+    form = ClassReviewDecisionForm(request.POST or None, guildless=guildless)
     # A signed-in person who is not this guild's lead or a Class Reviewer cannot decide a
     # guild-lead gate (#816); the page shows them why instead of the form.
-    may_decide = approval is None or approval.may_be_decided_by(request.user)
+    may_decide = (approval is None or approval.may_be_decided_by(request.user)) and (
+        guildless is None or bool(guildless.decisions)
+    )
     if (
         request.method == "POST"
         and is_reviewable
@@ -5685,7 +5702,9 @@ def _class_review_view(
         and may_decide
         and form.is_valid()
     ):
-        outcome = _record_review_decision(request, offering, role=role, approval=approval, form=form)
+        outcome = _record_review_decision(
+            request, offering, role=role, approval=approval, form=form, guildless=guildless
+        )
         if outcome is not None:
             message_level, message = outcome
             messages.add_message(request, message_level, message)
@@ -5705,6 +5724,8 @@ def _class_review_view(
             "role": role,
             "is_reviewable": is_reviewable,
             "may_decide": may_decide,
+            "guildless": guildless,
+            "guild_percent": BillingSettings.load().class_guild_percent if guildless is not None else None,
             "upcoming_sessions": upcoming_sessions,
             "is_tokenized": token is not None,
             "active_tab": "classes",

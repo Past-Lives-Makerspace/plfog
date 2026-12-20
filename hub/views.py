@@ -1233,9 +1233,13 @@ def _guild_attention_context(request: HttpRequest, guild: Guild) -> dict[str, An
 
     def _rows(queryset: QuerySet[ClassOffering]) -> list[ClassOffering]:
         # category__guild so the can_edit_class below reads a cached guild instead of
-        # fetching one; approvals so the token and date reads stay off the DB too.
+        # fetching one; approvals so the token and date reads stay off the DB too. A class
+        # with no guild is listed on the page of every guild that could take it in (#1804).
+        here = Q(category__guild=guild)
+        if ClassOffering.guilds_reviewed_by(viewer).filter(pk=guild.pk).exists():
+            here |= Q(category__guild__isnull=True)
         return list(
-            queryset.filter(category__guild=guild)
+            queryset.filter(here)
             .select_related("category__guild")
             .prefetch_related("approvals", "instructor_rows")
             .order_by("created_at")
@@ -1250,14 +1254,23 @@ def _guild_attention_context(request: HttpRequest, guild: Guild) -> dict[str, An
     # the same lead-or-staff test that made the section visible and gives every row the same
     # answer, while calling it per row re-runs ``Guild.is_staffed_by`` once per row. The
     # instructor leg can only widen that answer for a row, never narrow it.
-    sample = next(iter(pending), None)
+    # A guildless row is not this guild's class, so this guild's gate says nothing about it: it
+    # links to its review page only.
+    sample = next((offering for offering in pending if not offering.is_guildless), None)
     can_open = sample is not None and _can_edit_offering(request, sample)
     review: list[dict[str, Any]] = []
     for offering in pending:
-        gate = offering.open_guild_lead_approval
+        gate = offering.review_queue_gate
         if gate is not None:
+            guildless = offering.is_guildless
             review.append(
-                {"offering": offering, "token": gate.token, "submitted_at": gate.created_at, "can_open": can_open}
+                {
+                    "offering": offering,
+                    "token": gate.token,
+                    "submitted_at": gate.created_at,
+                    "can_open": can_open and not guildless,
+                    "guildless": guildless,
+                }
             )
     return {
         "guild_attention_visible": True,

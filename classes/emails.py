@@ -427,6 +427,8 @@ def _emit_review_request(
     instructor_name: str,
     period: str = "",
     digest_note: str = "",
+    recipient_user_ids: set[int] | None = None,
+    guildless: bool = False,
 ) -> "EmitResult":
     """Emit the stage-one ``class_review_requested`` event: digest line + in-app row.
 
@@ -445,6 +447,10 @@ def _emit_review_request(
     reviewer who teaches the class included (#883), and the CMS Administrators
     (capability holders) for a lead-less one. Each person's own switches decide (#524), and
     the email goes to their notification address; a reviewer with no login gets nothing.
+
+    ``recipient_user_ids`` replaces that audience, and ``guildless`` swaps in the copy that
+    asks a guild's reviewer to take a class with no guild (#1804,
+    :func:`send_admin_review_request`).
     """
     from core.events.channels import Message
     from core.events.senders import emit_with_email_shell
@@ -457,13 +463,23 @@ def _emit_review_request(
         "approval": row,
         "review_url": review_url,
         "role_label": role_label,
+        "guildless": guildless,
     }
     subject = f"Review request: {offering.title}"
-    in_app_body = (
-        f"{instructor_name} in the {guild_name} Guild requests approval for their upcoming class dates."
-        if guild is not None
-        else f"{instructor_name} requests approval for their upcoming class dates."
-    )
+    if guildless:
+        from billing.models import BillingSettings
+
+        # The digest line is what reaches the reviewer's inbox (#894), so it says it all (#1804).
+        percent = BillingSettings.load().class_guild_percent
+        template_context["guild_percent"] = percent
+        in_app_body = (
+            f"{instructor_name} requests approval for a class with no guild yet. Approving it adds it to "
+            f"your guild, which then supports the instructor and receives {percent.normalize():f}% of its sales."
+        )
+    elif guild is not None:
+        in_app_body = f"{instructor_name} in the {guild_name} Guild requests approval for their upcoming class dates."
+    else:
+        in_app_body = f"{instructor_name} requests approval for their upcoming class dates."
     return emit_with_email_shell(
         "class_review_requested",
         target=offering,
@@ -477,6 +493,7 @@ def _emit_review_request(
         url=review_path,
         period=period or f"approval:{row.pk}:request",
         digest_message=Message(title=subject, body=digest_note or in_app_body, url=review_url),
+        recipient_user_ids=recipient_user_ids,
     )
 
 
@@ -606,19 +623,44 @@ def send_admin_review_request(offering: "ClassOffering", approval: "ClassApprova
     The review email + in-app row ride the ``class_review_requested`` resolver — with a
     ``None`` guild it composes to the CMS Administrators (holders only) instead of
     blasting a static admin address list. The instructor still gets the explainer.
+
+    A class with no guild is also every guild's to take (#1804): the lead and Class Reviewers
+    of every guild (:meth:`ClassOffering.guildless_reviewer_user_ids`) get the request with
+    copy saying approving adds it to their guild. A CMS Administrator who also reviews a
+    guild gets that one only, so nobody gets two.
     """
+    from core.events.resolvers import class_approvers
+
     instructor_name = offering.staff_instructor_names or "An instructor"
-    _emit_review_request(
-        offering,
-        approval,
-        role_label="Admin",
-        guild=None,
-        instructor_name=instructor_name,
-    )
+    if not offering.is_guildless:
+        _emit_review_request(offering, approval, role_label="Admin", guild=None, instructor_name=instructor_name)
+    else:
+        reviewer_ids = offering.guildless_reviewer_user_ids()
+        approver_ids = {user.pk for user, _reason in class_approvers({"guild": None})}
+        _emit_review_request(
+            offering,
+            approval,
+            role_label="Admin",
+            guild=None,
+            instructor_name=instructor_name,
+            recipient_user_ids=approver_ids - reviewer_ids,
+        )
+        _emit_review_request(
+            offering,
+            approval,
+            role_label="Guild Lead or Class Reviewer",
+            guild=None,
+            instructor_name=instructor_name,
+            period=f"approval:{approval.pk}:guildless_request",
+            recipient_user_ids=reviewer_ids,
+            guildless=True,
+        )
     _emit_instructor_review_explainer(offering, approval)
 
 
-def send_class_review_decision(offering: "ClassOffering", row: "ClassApproval") -> None:
+def send_class_review_decision(
+    offering: "ClassOffering", row: "ClassApproval", *, joined_guild: "Guild | None" = None
+) -> None:
     """Emit the instructor's review-decision notice when any reviewer decides.
 
     One event per call carries the rich, outcome-specific decision email (preserved
@@ -633,6 +675,9 @@ def send_class_review_decision(offering: "ClassOffering", row: "ClassApproval") 
         approval publishes (#1183) (email + ``instructor_class_approved`` bell).
       * "Changes requested" with reviewer notes verbatim (email + ``instructor_changes_requested`` bell).
       * "Declined" with reviewer notes (email only — no bell row before).
+
+    ``joined_guild`` is the guild that took a guildless class in with this approval, which
+    the email names (#1804).
     """
     from classes.models import ClassApproval
     from core.events.senders import emit_with_email_shell
@@ -683,6 +728,7 @@ def send_class_review_decision(offering: "ClassOffering", row: "ClassApproval") 
         "edit_url": edit_url,
         "public_url": public_url,
         "fully_approved": fully_approved,
+        "joined_guild": joined_guild,
     }
     emit_with_email_shell(
         event_key,

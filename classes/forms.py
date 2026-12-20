@@ -101,7 +101,7 @@ if TYPE_CHECKING:
     from django.utils.safestring import SafeString
 
     from billing.models import GiftCertificate
-    from classes.models import RegistrationQuerySet
+    from classes.models import GuildlessReview, RegistrationQuerySet
     from membership.models import Member
 
 
@@ -2065,6 +2065,38 @@ class ClassReviewDecisionForm(forms.Form):
         help_text="Optional when you approve. Required when you ask for changes or decline, "
         "so the instructor knows what to work on.",
     )
+    guild = forms.ChoiceField(
+        choices=[],
+        widget=forms.RadioSelect,
+        required=False,
+        label="Which guild takes this class",
+        help_text="Approving files the class under this guild.",
+    )
+
+    KEEP_GENERAL = "general"
+
+    def __init__(self, *args: Any, guildless: GuildlessReview | None = None, **kwargs: Any) -> None:
+        """Narrow the form for a guildless class's review (#1804).
+
+        Args:
+            guildless: What the viewer may do on a guildless class
+                (:meth:`ClassApproval.guildless_review_for`): only their decisions are offered,
+                and approving takes the class into one of their guilds, or keeps it General for
+                an admin who reviews a guild too. Someone with one guild and no General choice is
+                not asked; ``None`` leaves the form as it always was.
+        """
+        super().__init__(*args, **kwargs)
+        self.guild_options: list[tuple[str, str]] = []
+        if guildless is not None:
+            decision_field = cast(forms.ChoiceField, self.fields["decision"])
+            decision_field.choices = [c for c in decision_field.choices if c[0] in guildless.decisions]
+            self.guild_options = [(str(guild.pk), guild.name) for guild in guildless.guilds]
+            if self.guild_options and guildless.may_keep_general:
+                self.guild_options.append((self.KEEP_GENERAL, "Keep it General"))
+        if len(self.guild_options) > 1:
+            cast(forms.ChoiceField, self.fields["guild"]).choices = self.guild_options
+        else:
+            del self.fields["guild"]
 
     def clean(self) -> dict:
         data = super().clean() or {}
@@ -2072,6 +2104,13 @@ class ClassReviewDecisionForm(forms.Form):
         notes = (data.get("notes") or "").strip()
         if decision in ("changes_requested", "denied") and not notes:
             self.add_error("notes", "Please leave a note so the instructor knows what to change.")
+        # The guild that takes the class in, or "" for an approval that leaves it where it is.
+        guild = ""
+        if decision == "approved" and self.guild_options:
+            guild = data.get("guild", "") if len(self.guild_options) > 1 else self.guild_options[0][0]
+            if not guild:
+                self.add_error("guild", "Pick which guild takes this class.")
+        data["guild"] = "" if guild == self.KEEP_GENERAL else guild
         return data
 
 

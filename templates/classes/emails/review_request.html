@@ -1,13 +1,17 @@
 {% extends "membership/emails/_base.html" %}
 {% load classes_tags %}
 {% block content %}
-<p style="margin: 0 0 8px; font-size: 12px; font-weight: 700; color: #0d4876; text-transform: uppercase; letter-spacing: 0.08em;">{{ role_label }} review requested</p>
+<p style="margin: 0 0 8px; font-size: 12px; font-weight: 700; color: #0d4876; text-transform: uppercase; letter-spacing: 0.08em;">{% if guildless %}No guild yet: review requested{% else %}{{ role_label }} review requested{% endif %}</p>
 <p style="margin: 0 0 4px; font-size: 18px; font-weight: 700; color: #33424f;"><a href="{{ review_url }}" style="color: #0d4876; text-decoration: none;">{{ offering.title }}</a></p>
 <p style="margin: 0 0 16px; font-size: 14px; color: #55697a;">by {{ offering.staff_instructor_names }}{% if offering.category %} · {{ offering.category.name }}{% endif %}</p>
+{% if guildless %}
+<p style="margin: 0 0 16px; font-size: 14px; color: #33424f; line-height: 1.6;" data-guildless-copy>This class has no guild yet. Approving it adds it to your guild and publishes it. Your guild then supports the instructor and receives {{ guild_percent|floatformat:"-2" }}% of the class's sales. You can also ask for changes without taking it in. Sign in to approve.</p>
+{% else %}
 <p style="margin: 0 0 16px; font-size: 14px; color: #33424f; line-height: 1.6;">An instructor submitted a class for review, and you've been asked to approve the date. Approving it publishes the class. Open the review page to see details.</p>
+{% endif %}
 {% review_pipeline offering %}
 {% include "membership/emails/_button.html" with href=review_url label="Open review page" %}
 <p style="margin: 16px 0 0; font-size: 12px; color: #55697a; line-height: 1.6;">Or paste this URL into your browser:<br><span style="color: #33424f; word-break: break-all;">{{ review_url }}</span></p>
 <p style="margin: 16px 0 0; font-size: 13px; color: #55697a; line-height: 1.6;">Price {{ offering.price_cents|cents_as_price }} · Capacity {{ offering.capacity }}{% if offering.minimum_signups_at_stake %} · Needs {{ offering.minimum_signups }} to run{% endif %}</p>
-<p style="margin: 24px 0 0; padding-top: 16px; border-top: 1px solid rgba(13, 72, 118, 0.12); font-size: 12px; color: #55697a; line-height: 1.6;">You're receiving this email because you're a {{ role_label }} at Past Lives Makerspace.</p>
+<p style="margin: 24px 0 0; padding-top: 16px; border-top: 1px solid rgba(13, 72, 118, 0.12); font-size: 12px; color: #55697a; line-height: 1.6;">You're receiving this email because {% if guildless %}you lead a guild or review its classes{% else %}you're a {{ role_label }}{% endif %} at Past Lives Makerspace.</p>
 {% endblock %}

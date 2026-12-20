@@ -71,7 +71,7 @@ an empty list, and "all clear" would be a lie about a guild that does have work 
         {# Editing needs the class screen's own gate; without it the title, Edit and View are all dead links. #}
         <span class="pl-attention-row__main">{{ item.offering.title }}</span>
         {% endif %}
-        <span class="pl-attention-row__sub">{% if item.offering.staff_instructor_names %}{{ item.offering.staff_instructor_names }} · {% endif %}submitted {{ item.submitted_at|date:"M j" }}</span>
+        <span class="pl-attention-row__sub">{% if item.guildless %}<span class="pl-status-badge pl-status-badge--warn" data-no-guild-yet>No guild yet</span> {% endif %}{% if item.offering.staff_instructor_names %}{{ item.offering.staff_instructor_names }} · {% endif %}submitted {{ item.submitted_at|date:"M j" }}</span>
         <span class="pl-attention-row__actions">
           {% if item.can_open %}<a class="hub-btn hub-btn--sm hub-btn--ghost" href="{% url 'classes:teach_class_edit' pk=item.offering.pk %}">Edit</a>{% endif %}
           {# The tokenized review page is signed and needs no teaching access, so it stays for everyone. #}
