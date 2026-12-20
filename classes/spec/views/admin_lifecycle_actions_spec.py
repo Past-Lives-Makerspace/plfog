@@ -561,9 +561,11 @@ def describe_readiness_guard_on_approve():
         offering.refresh_from_db()
         assert offering.status == Status.PENDING
 
-    def it_tokenized_review_page_shows_the_readiness_message_as_a_form_error(client, db):
+    def it_tokenized_review_page_shows_the_readiness_message_as_a_form_error(admin_user, client, db):
         offering = ClassOfferingFactory(status=Status.PENDING, description="Short")
         row = ClassApproval.objects.create(class_offering=offering, role=ClassApproval.Role.ADMIN)
+        # A class with no guild takes Approve only from someone signed in (#1804).
+        client.force_login(admin_user)
         resp = client.post(
             reverse("classes:class_review", kwargs={"token": row.token}),
             {"decision": ClassApproval.Decision.APPROVED, "notes": ""},

@@ -11,7 +11,7 @@
       <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.14em;color:var(--color-tuscan-yellow);">
         {% if approval %}{{ approval.get_role_display }}{% elif role == 'admin' %}Admin{% else %}Class{% endif %} review
       </div>
-      <h1 style="margin:6px 0 4px;font-size:1.75rem;">{{ offering.title }}</h1>
+      <h1 style="margin:6px 0 4px;font-size:1.75rem;">{{ offering.title }}{% if guildless %} <span class="pl-status-badge pl-status-badge--warn" data-no-guild-yet>No guild yet</span>{% endif %}</h1>
       <div style="color:var(--hub-text-muted);font-size:0.95rem;">
         by {{ offering.staff_instructor_names }}{% if offering.category %} · {{ offering.category.name }}{% endif %}
       </div>
@@ -67,8 +67,23 @@
     {% endif %}
   </dl>
 
+  {% if move_form %}
+    {# The class's guild (#1804): admins move any pending class; a guild reviewer moves a class with no guild into theirs. #}
+    <form method="post" action="{% url 'classes:class_review_move' pk=offering.pk %}" class="pl-review-move" data-guild-move data-guidance-target="classes.take-into-guild" style="display:flex;align-items:flex-end;gap:0.75rem;flex-wrap:wrap;margin:0 0 1.5rem;">
+      {% csrf_token %}
+      {% if is_tokenized %}<input type="hidden" name="token" value="{{ approval.token }}">{% endif %}
+      <div style="flex:1 1 16rem;min-width:0;">{% include "components/form_field.html" with field=move_form.guild %}</div>
+      <button class="hub-btn" type="submit" style="margin-bottom:1rem;">Move</button>
+    </form>
+  {% endif %}
+
   {# Already-decided summary, a not-awaiting-review notice, OR the decision form #}
-  {% if approval.decision %}
+  {% if approval.decision and approval.closed_by_another_approval %}
+    <div class="pl-review-notice" data-review-decided-by-another>
+      <div class="pl-review-notice__title">Another reviewer already decided this class.</div>
+      <div class="pl-review-notice__body">It is currently {{ offering.get_status_display|lower }}{% if offering.category.guild %}, in {{ offering.category.guild.name }}{% endif %}.</div>
+    </div>
+  {% elif approval.decision %}
     <div style="padding:14px 16px;background:rgba(123,200,143,0.10);border:1px solid var(--color-success);border-radius:8px;margin-bottom:1.25rem;">
       <div style="font-weight:700;color:var(--hub-text);margin-bottom:4px;">
         You already decided this {{ approval.get_decision_display|lower }}.
@@ -87,6 +102,12 @@
       <div style="color:var(--hub-text-muted);font-size:0.9rem;">
         It is currently {{ offering.get_status_display|lower }}. Decisions can only be recorded while a class is pending review.
       </div>
+    </div>
+  {% elif not may_decide and guildless %}
+    {# A signed in person who reviews no guild and is no admin (#1804): no form, a plain reason. #}
+    <div class="pl-review-notice" data-review-not-yours>
+      <div class="pl-review-notice__title">This class has no guild yet.</div>
+      <div class="pl-review-notice__body">Only guild leads, Class Reviewers and admins can review it.</div>
     </div>
   {% elif not may_decide %}
     {# A signed in person who is not this guild's lead or a Class Reviewer (#816): no form, a plain reason. #}

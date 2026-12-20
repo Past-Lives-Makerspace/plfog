@@ -44,9 +44,11 @@ def describe_class_review():
         response = client.get(reverse("classes:class_review", kwargs={"token": row.token}))
         assert response.status_code == 200
 
-    def it_records_approved_decision_on_post(client, db):
+    def it_records_approved_decision_on_post(admin_user, client, db):
         offering = ClassOfferingFactory(ready=True, status=ClassOffering.Status.DRAFT)
         (row,) = offering.submit_for_review()
+        # A class with no guild takes Approve and Decline only from someone signed in (#1804).
+        client.force_login(admin_user)
         response = client.post(
             reverse("classes:class_review", kwargs={"token": row.token}),
             {"decision": ClassApproval.Decision.APPROVED, "notes": ""},
@@ -57,9 +59,11 @@ def describe_class_review():
         offering.refresh_from_db()
         assert offering.status == ClassOffering.Status.PUBLISHED
 
-    def it_records_denial_on_post(client, db):
+    def it_records_denial_on_post(admin_user, client, db):
         offering = ClassOfferingFactory(ready=True, status=ClassOffering.Status.DRAFT)
         (row,) = offering.submit_for_review()
+        # A class with no guild takes Approve and Decline only from someone signed in (#1804).
+        client.force_login(admin_user)
         response = client.post(
             reverse("classes:class_review", kwargs={"token": row.token}),
             {"decision": ClassApproval.Decision.DENIED, "notes": "Not suitable."},
@@ -70,9 +74,11 @@ def describe_class_review():
         offering.refresh_from_db()
         assert offering.status == ClassOffering.Status.DRAFT
 
-    def it_shows_the_notes_error_once_when_declining_without_notes(client, db):
+    def it_shows_the_notes_error_once_when_declining_without_notes(admin_user, client, db):
         offering = ClassOfferingFactory(ready=True, status=ClassOffering.Status.DRAFT)
         (row,) = offering.submit_for_review()
+        # A class with no guild takes Approve and Decline only from someone signed in (#1804).
+        client.force_login(admin_user)
         response = client.post(
             reverse("classes:class_review", kwargs={"token": row.token}),
             {"decision": ClassApproval.Decision.DENIED, "notes": ""},
@@ -84,9 +90,11 @@ def describe_class_review():
         row.refresh_from_db()
         assert row.decision == ""
 
-    def it_ignores_post_when_decision_already_recorded(client, db):
+    def it_ignores_post_when_decision_already_recorded(admin_user, client, db):
         offering = ClassOfferingFactory(ready=True, status=ClassOffering.Status.DRAFT)
         (row,) = offering.submit_for_review()
+        # A class with no guild takes Approve and Decline only from someone signed in (#1804).
+        client.force_login(admin_user)
         # Record first decision
         client.post(
             reverse("classes:class_review", kwargs={"token": row.token}),

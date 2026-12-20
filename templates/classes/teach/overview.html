@@ -41,9 +41,9 @@ guild still must not be offered it.{% endcomment %}
       <p style="color:var(--hub-text-muted);margin:0 0 0.5rem;font-size:.9rem;">Classes in your guild waiting on your review.</p>
       {% for item in guild_lead_pending %}
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--hub-border);">
-          <span>{{ item.offering.title }}<span style="color:var(--hub-text-muted);"> · {{ item.offering.category.name }}</span></span>
+          <span>{{ item.offering.title }}{% if item.guildless %} <span class="pl-status-badge pl-status-badge--warn" data-no-guild-yet>No guild yet</span>{% else %}<span style="color:var(--hub-text-muted);"> · {{ item.offering.category.name }}</span>{% endif %}</span>
           <span style="display:flex;gap:6px;">
-            <a class="hub-btn hub-btn--sm hub-btn--ghost" href="{% url 'classes:teach_class_edit' pk=item.offering.pk %}">Edit</a>
+            {% if not item.guildless %}<a class="hub-btn hub-btn--sm hub-btn--ghost" href="{% url 'classes:teach_class_edit' pk=item.offering.pk %}">Edit</a>{% endif %}
             <a class="hub-btn hub-btn--sm" href="{% url 'classes:class_review' token=item.token %}">Review</a>
           </span>
         </div>

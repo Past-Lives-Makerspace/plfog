@@ -1,0 +1,19 @@
+bump = "minor"
+audience = ["guild-leads", "class-reviewers", "instructors", "admins"]
+date = "2026-12-20"
+feature = "classes.review"
+guidance = "shots"
+target = "classes.take-into-guild"
+title = "Guild leads can take in a class with no guild"
+changes = [
+  "When an instructor submits a class with no guild, every guild lead and Class Reviewer is asked to review it, marked No guild yet.",
+  "Pick your guild in the Guild dropdown on its review page and press Move. Your guild then reviews it, supports the instructor and gets the guild share of its sales.",
+  "You can also ask for changes or send the instructor a message without moving it. Sign in to move it.",
+  "Admins can move any class waiting for review to another guild or to No guild, and still approve any class.",
+]
+
+[[shots]]
+caption = "A class with no guild is marked No guild yet. Pick your guild in the Guild dropdown and press Move."
+
+[[shots]]
+caption = "After the move the class waits on your guild's review page, where you approve it."
