@@ -19,7 +19,7 @@ from django.urls import reverse
 from billing.models import BillingSettings
 from classes.factories import CategoryFactory, ClassOfferingFactory, InstructorFactory, UserFactory
 from classes.forms import ClassReviewDecisionForm
-from classes.models import ClassApproval, ClassMessage, ClassOffering, GuildlessReview
+from classes.models import Category, ClassApproval, ClassMessage, ClassOffering, GuildlessReview
 from core.models import Notification
 from membership.models import AdminCapability, Guild, GuildStaffMembership, Member
 from tests.membership.factories import GuildFactory, GuildStaffMembershipFactory
@@ -74,7 +74,7 @@ class _Space:
         self.offering.submit_for_review()
         self.gate = self.offering.approvals.get(role=ClassApproval.Role.ADMIN)
 
-    def category_of(self, guild: Guild):
+    def category_of(self, guild: Guild) -> Category:
         return guild.categories.get()
 
 

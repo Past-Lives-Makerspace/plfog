@@ -1,6 +1,9 @@
 bump = "minor"
 audience = ["guild-leads", "class-reviewers", "instructors", "admins"]
 date = "2026-12-20"
+feature = "classes.review"
+guidance = "shots"
+target = "classes.take-into-guild"
 title = "Guild leads can take in a class with no guild"
 changes = [
   "When an instructor submits a class with no guild, every guild lead and Class Reviewer is asked to review it, marked No guild yet.",
@@ -8,3 +11,9 @@ changes = [
   "You can also ask for changes or send the instructor a message without taking it in. Sign in to approve.",
   "Admins still review these classes too, and can keep a class General.",
 ]
+
+[[shots]]
+caption = "A class with no guild says so on its review page: approving adds it to your guild."
+
+[[shots]]
+caption = "If you review for more than one guild, pick which guild takes the class, then press Submit."

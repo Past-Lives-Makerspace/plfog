@@ -130,7 +130,7 @@
       {% endif %}
       {% if guildless %}
         {# A class with no guild (#1804): approving takes it into the reviewer's guild. #}
-        <div class="pl-review-notice" data-guildless-copy>
+        <div class="pl-review-notice" data-guildless-copy data-guidance-target="classes.take-into-guild">
           <div class="pl-review-notice__title">This class has no guild yet.</div>
           <div class="pl-review-notice__body">
             {% if guildless.guilds %}Approving adds it to your guild{% if guildless.may_keep_general %}, unless you keep it General{% endif %}. Your guild then supports the instructor and receives {{ guild_percent|floatformat:"-2" }}% of the class's sales. Asking for changes leaves it without a guild.{% elif user.is_authenticated %}Approving publishes it without a guild.{% else %}<a href="{% url 'account_login' %}?next={{ request.path|urlencode }}">Sign in</a> to approve it into your guild or decline it. From this link you can ask for changes or send the instructor a message.{% endif %}
