@@ -6,7 +6,7 @@ The class catalog, registrations and reviews. The app map is `CODEBASE_INDEX.md`
 
 - `models.py`: `Category`, `ClassRecord` (one class across its runs), `ClassOffering` (one run), `ClassSession` (one date), `Registration`, `RegistrationGift`, `Waiver`, `DiscountCode`, `ClassApproval`, `FoldedClass`, `ClassSettings` and their satellites.
 - `views.py` (`classes/urls.py`, namespace `classes`; also `classes/account/` and `classes/legacy_urls.py`): public list and detail, register and pay, `my_registration`, and the `teach_*` class screens.
-- `feed.py` (`/classes/feed/open.json`, the homepage carousel) and the public classes API at `/api/v1/classes/` (#1756): `public_api.py` builds the answers from `registration_open().listed()` and `catalog_key`, `serializers.py` holds their shapes, `api_views.py` serves them with no auth and the feed's CORS origins and cache. Routed in `plfog/api_urls.py`.
+- `feed.py` (the homepage carousel feed, route `open_classes_feed`) and the public classes API at `/api/v1/classes/` (#1756): `public_api.py` builds the answers from `registration_open().listed()` and `catalog_key`, `serializers.py` holds their shapes, `api_views.py` serves them with no auth and the feed's CORS origins and cache. Routed in `plfog/api_urls.py`.
 - `access.py`: who may open a class screen. `class_access` unions admin, `CLASS_APPROVER` reviewer, the class's instructor and its guild lead or staff (`membership.permissions.can_edit_class`); `class_screen_required` guards the views.
 - `emails.py`, `tasks.py`, `signals.py`, `webhook_handlers.py` (Stripe, idempotent), `folding.py`, `grouping.py`, `lifecycle.py`, `composer.py`, `eventbrite_orders.py`.
 - Commands in `classes/management/commands/`, run as jobs from `core/scheduled_jobs.py`.
