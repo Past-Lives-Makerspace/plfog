@@ -1,4 +1,4 @@
-"""Email Members (#920) and its Release Update card (#922): the Admin Tools cards, the Mailing Lists tab."""
+"""Email Members (#920) and its Monthly Update card (#922, #1778): the Admin Tools cards, the Mailing Lists tab."""
 
 from __future__ import annotations
 
@@ -156,8 +156,8 @@ def describe_the_mailing_lists_tab():
         assert '<div class="hub-card" id="mailing-list"' in html
 
 
-def describe_the_release_update_card():
-    def it_shows_admins_the_draft_from_latest_release_link(client: Client):
+def describe_the_monthly_update_card():
+    def it_shows_admins_the_open_monthly_update_link(client: Client):
         _login_admin(client)
         html = client.get(reverse("hub_announcements")).content.decode()
         assert f'href="{reverse("hub_email_members_release")}" class="hub-btn hub-btn--sm" data-draft-release' in html
@@ -177,13 +177,13 @@ def describe_the_release_update_card():
         assert response.status_code == 200
         assert "data-draft-release" not in response.content.decode()
 
-    def it_titles_the_release_page_with_the_page_header(client: Client):
+    def it_titles_the_monthly_update_page_with_the_page_header(client: Client):
         _login_admin(client, "rel_header")
         html = client.get(reverse("hub_email_members_release")).content.decode()
         assert '<h1 class="hub-page-title"' in html
-        assert "Release Update</h1>" in html
+        assert "Monthly Update</h1>" in html
 
-    def it_refuses_the_release_page_to_a_guild_lead(client: Client):
+    def it_refuses_the_monthly_update_page_to_a_guild_lead(client: Client):
         user = _login_user(client, "rel_lead2")
         GuildFactory(guild_lead=user.member)  # type: ignore[attr-defined]
         assert client.get(reverse("hub_email_members_release")).status_code == 403

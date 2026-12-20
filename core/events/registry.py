@@ -500,6 +500,10 @@ CLASS_CANCELLED_ADMIN_NOTICE = "class_cancelled_admin_notice"
 CLASS_RESCHEDULED = "class_rescheduled"
 CLASS_RESCHEDULED_LEAD_NOTICE = "class_rescheduled_lead_notice"
 WIKI_GUILD_DIGEST_MONTHLY = "wiki.guild_digest_monthly"
+# The Monthly Update (#1778): the email an admin sends members about last month's portal changes,
+# and the reminder on the 1st that it is ready to send.
+MONTHLY_UPDATE = "member_portal.monthly_update"
+MONTHLY_UPDATE_READY = "member_portal.monthly_update_ready"
 EVENT_SUBMITTED = "event.submitted"
 EVENT_APPROVED = "event.approved"
 EVENT_CHANGES_REQUESTED = "event.changes_requested"
@@ -1454,6 +1458,32 @@ _NEW_EVENTS: list[EventType] = [
         ),
         category="Guilds",
         recipient=Recipients.GUILD_LEADERSHIP,
+        channels=(_IN_APP_ON, _EMAIL_ON),
+        activity_kind=None,
+    ),
+    # member_portal.monthly_update (#1778): last month's new features and fixes, sent by an admin
+    # from the Monthly Update page. Email only, on by default, with its own row so turning it off
+    # stops this email and no other; the footer's stop link and the one click List-Unsubscribe
+    # header turn off this row with no sign in. Each member gets only the lines for their roles,
+    # so the sender emits once per group of roles with ``recipient_user_ids``; the resolver is
+    # the audience the page counts and the settings page files the row under.
+    EventType(
+        key=MONTHLY_UPDATE,
+        label="Monthly Member Portal update",
+        description="Once a month: what's new and fixed in the Member Portal, and where to tell us what you think.",
+        category="Announcements",
+        recipient=Recipients.ALL_ACTIVE_MEMBERS,
+        channels=(_EMAIL_ON,),
+        activity_kind=None,
+    ),
+    # member_portal.monthly_update_ready (#1778): on the 1st, every admin hears that last month's
+    # Monthly Update is drafted and waiting for someone to trim it and press Send.
+    EventType(
+        key=MONTHLY_UPDATE_READY,
+        label="Monthly Update ready to send",
+        description="On the 1st: last month's Monthly Update for members is drafted and ready to review and send.",
+        category="Announcements",
+        recipient=Recipients.FOG_ADMINS,
         channels=(_IN_APP_ON, _EMAIL_ON),
         activity_kind=None,
     ),

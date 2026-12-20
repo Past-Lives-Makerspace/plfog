@@ -10996,3 +10996,20 @@ p.pl-qr-discount__note[data-qr-discount-empty] {
     font-size: 0.8rem;
     opacity: 0.7;
 }
+
+/* The Monthly Update composer (#1778): the form's column, each line's audience, the preview's divider. */
+.pl-release-form {
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+}
+.pl-release-card__who {
+    margin: 0.5rem 0 0;
+    font-size: 0.8125rem;
+    color: var(--hub-text-muted);
+}
+.pl-monthly-preview {
+    margin-top: 1.5rem;
+    border-top: 1px solid var(--hub-border);
+    padding-top: 1.25rem;
+}

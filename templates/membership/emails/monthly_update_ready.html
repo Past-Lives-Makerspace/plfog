@@ -1,0 +1,6 @@
+{% extends "membership/emails/notification_shell.html" %}{% comment %}member_portal.monthly_update_ready (#1778): on the 1st, every admin hears that last month's Monthly Update is drafted on the Monthly Update page. Sent once a month by core.monthly_update.remind_admins.{% endcomment %}{% block content %}
+<h1 style="margin: 0 0 14px; font-size: 24px; line-height: 1.25; color: #092E4C;">{{ subject }}</h1>
+<p style="margin: 0 0 20px; color: #33424f;">{{ body }}</p>
+<p style="margin: 0 0 24px; text-align: center;"><a href="{{ page_url }}" style="display: inline-block; padding: 13px 26px; border-radius: 8px; background: #EEB44B; color: #092E4C; font-weight: 700; text-decoration: none;">Open the Monthly Update</a></p>
+<p style="margin: 0; font-size: 14px; color: #5B6B77;">Members get it only after an admin presses Send.</p>
+{% endblock %}

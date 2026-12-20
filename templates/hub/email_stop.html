@@ -1,0 +1,27 @@
+{% extends "classes/base_public.html" %}
+{# The no login stop page an email's unsubscribe link opens (#1778): a button first, so opening the link changes nothing; the POST turns the email off. #}
+{% block title %}{% if stopped %}Unsubscribed{% else %}Unsubscribe{% endif %}{% endblock %}
+{% block portal_content %}
+<div class="view">
+  <div class="cp-container">
+    <div class="detail-card"{% if stopped %} data-email-stopped{% else %} data-email-stop-confirm{% endif %}>
+      <div class="detail-head">
+        <div>
+          <div class="dc-cat">{% if stopped %}Unsubscribed{% else %}Unsubscribe{% endif %}</div>
+          <div class="dc-title">{{ label }}</div>
+        </div>
+      </div>
+      <div class="detail-body">
+        {% if stopped %}
+        <p>You won't get the {{ label }} email anymore. You can turn it back on any time in Settings, under Notifications.</p>
+        {% else %}
+        <p>Stop getting the {{ label }} email? Your other emails stay as they are.</p>
+        <form method="post">
+          <button type="submit" class="btn-reg" data-email-stop-button>Unsubscribe</button>
+        </form>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

@@ -6,4 +6,5 @@ Get the Past Lives app on Google Play. iOS coming soon.{% elif ios_url %}
 Get the Past Lives app on the App Store.{% endif %}{% if play_url %}
 Get it on Google Play: {{ play_url }}{% endif %}{% if ios_url %}
 Download on the App Store: {{ ios_url }}{% endif %}
-Manage your email preferences or unsubscribe: {% member_base_url %}/settings/?tab=notifications&t=__PL_PREFS_TOKEN__
+Manage your email preferences or unsubscribe: {% member_base_url %}/settings/?tab=notifications&t=__PL_PREFS_TOKEN__{% if footer_stop_url %}
+{{ footer_stop_label }}: {{ footer_stop_url }}{% endif %}
