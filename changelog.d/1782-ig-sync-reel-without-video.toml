@@ -1,0 +1,9 @@
+bump = "patch"
+audience = ["admins"]
+feature = "social.team"
+date = "2026-12-19"
+title = "A Reel with licensed music reaches the Content Calendar"
+changes = [
+  "Instagram does not hand over the video of a Reel that uses licensed music, so copying one onto the Content Calendar failed every 15 minutes and posted \"Couldn't copy\" to Discord.",
+  "Such a Reel is now filed with its cover picture, and its card still links to the Reel on Instagram.",
+]
