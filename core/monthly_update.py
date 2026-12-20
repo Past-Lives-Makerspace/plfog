@@ -398,6 +398,34 @@ class MonthlyUpdate:
         """How many members get this email: those whose roles match at least one kept line."""
         return sum(len(ids) for tabs, ids in self.groups().items() if self.lines_for(tabs))
 
+    def missing_count(self, period: str) -> int:
+        """How many members this email is for who the ledger has not reached for ``period``.
+
+        Members whose roles match a kept line and whose row is on, less everyone the ledger already
+        has: after a send that stopped part way (a provider quota, an outage), the ones still owed.
+        Three queries whatever the audience: the members, the switched-off rows and the ledger.
+        """
+        from core.events.channels import Channel
+        from core.models import EventDelivery, NotificationPreference
+
+        reached = set(
+            EventDelivery.objects.filter(
+                event_key=MONTHLY_UPDATE, period=period, channel=Channel.EMAIL.value, status=EventDelivery.Status.SENT
+            ).values_list("target_ref", flat=True)
+        )
+        off = set(
+            NotificationPreference.objects.filter(
+                event_key=MONTHLY_UPDATE, channel=Channel.EMAIL.value, enabled=False
+            ).values_list("user_id", flat=True)
+        )
+        return sum(
+            1
+            for tabs, ids in self.groups().items()
+            if self.lines_for(tabs)
+            for user_id in ids
+            if user_id not in off and f"user:{user_id}" not in reached
+        )
+
     def send(self, period: str) -> int:
         """Email every group its own lines, one emit per group; returns how many members it reached.
 

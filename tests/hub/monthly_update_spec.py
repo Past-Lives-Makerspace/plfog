@@ -303,6 +303,39 @@ def describe_the_page():
                 "&#x27;", "'"
             )
 
+        def it_offers_to_send_the_rest_after_a_send_that_stopped_part_way(
+            client, people, changelog, django_capture_on_commit_callbacks
+        ):
+            _login(client)
+            with django_capture_on_commit_callbacks(execute=True):
+                client.post(reverse(PAGE), data=_data("announce_send"))
+            EventDelivery.objects.filter(event_key=MONTHLY_UPDATE, target_ref=f"user:{people['teacher'].pk}").delete()
+            mail.outbox.clear()
+            preview = client.post(reverse(PAGE), data=_data("announce_preview"))
+            html = preview.content.decode().replace("&#x27;", "'")
+            assert preview.context["release_preview"]["missing"] == 1
+            assert "data-monthly-sent" in html and "Send to the 1 Who Didn't Get It" in html
+            with django_capture_on_commit_callbacks(execute=True):
+                response = client.post(reverse(PAGE), data=_data("announce_send"))
+            assert [message.to for message in mail.outbox] == [["teacher@example.com"]]
+            follow = client.get(response["Location"]).content.decode().replace("&#x27;", "'")
+            assert "Sending the Monthly Update to the 1 who didn't get it." in follow
+            again = client.post(reverse(PAGE), data=_data("announce_preview")).content.decode()
+            assert "data-monthly-send-rest" not in again
+
+        def it_does_not_count_a_member_who_turned_it_off_as_owed(
+            client, people, changelog, django_capture_on_commit_callbacks
+        ):
+            NotificationPreference.objects.create(
+                user=people["member"], event_key=MONTHLY_UPDATE, channel=Channel.EMAIL.value, enabled=False
+            )
+            _login(client)
+            with django_capture_on_commit_callbacks(execute=True):
+                client.post(reverse(PAGE), data=_data("announce_send"))
+            preview = client.post(reverse(PAGE), data=_data("announce_preview"))
+            assert preview.context["release_preview"]["missing"] == 0
+            assert "data-monthly-send-rest" not in preview.content.decode()
+
         def it_still_sends_the_next_month(client, people, changelog, django_capture_on_commit_callbacks):
             _login(client)
             with django_capture_on_commit_callbacks(execute=True):

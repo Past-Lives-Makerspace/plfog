@@ -4,7 +4,9 @@ The page opens a draft of last month's lines (:class:`hub.forms.MonthlyUpdateFor
 of :data:`hub.views._RELEASE_ACTIONS` previews the email as one role gets it, sends that copy to the
 admin as a test, or queues the send to every activated member whose roles match a kept line; anything
 else opens a fresh draft. One send per month: once last month's update is in the delivery ledger, the
-page says when it went out in place of Send, and a Send posted anyway queues nothing. The send is a task (:func:`core.monthly_update.send_monthly_update`), so a
+page says when it went out in place of Send. When that send stopped short of someone it was for, the
+preview offers to send to the ones who didn't get it, on the same month's period; otherwise a Send
+posted anyway queues nothing. The send is a task (:func:`core.monthly_update.send_monthly_update`), so a
 fan out to every member never runs inside the request.
 
 The stop page is where the email's footer link and the one click ``List-Unsubscribe`` header go. The
@@ -46,13 +48,19 @@ def _act(request: HttpRequest, form: MonthlyUpdateForm, action: str) -> HttpResp
     update = form.update()
     if action == "announce_send":
         sent = sent_record()
-        if sent is not None:
-            # Already out for this month: a second send would deliver nothing, so it is not queued.
+        missing = update.missing_count(send_period()) if sent is not None else 0
+        if sent is not None and not missing:
+            # Everyone already has this month's update: a second send would deliver nothing, so it is not queued.
             messages.info(request, sent.sentence)
             return redirect("hub_announcements")
-        count = update.audience_count()
+        # A first send, or the rest of one that stopped part way: the same month's period, so the
+        # ledger skips everyone who already got it.
         enqueue_on_commit(send_monthly_update, update.as_json(), send_period())
-        messages.success(request, f"Sending the Monthly Update to {count} member{'' if count == 1 else 's'}.")
+        if sent is None:
+            count = update.audience_count()
+            messages.success(request, f"Sending the Monthly Update to {count} member{'' if count == 1 else 's'}.")
+        else:
+            messages.success(request, f"Sending the Monthly Update to the {missing} who didn't get it.")
         return redirect("hub_announcements")
     role = form.cleaned_data["preview_role"]
     stop_link = StopLink.for_event(MONTHLY_UPDATE)
@@ -80,6 +88,8 @@ def _act(request: HttpRequest, form: MonthlyUpdateForm, action: str) -> HttpResp
         "subject": update.subject,
         "preheader": update.preheader,
         "role": PREVIEW_ROLES[role],
+        # Once the month went out: how many it is still owed to (0 hides the button).
+        "missing": update.missing_count(send_period()) if sent_record() is not None else None,
     }
 
 

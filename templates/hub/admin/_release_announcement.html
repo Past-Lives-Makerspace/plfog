@@ -46,6 +46,12 @@ an x-show element; the one allowed inline nudge is the bound `:style="width:…"
     <button type="submit" name="action" value="announce_test" class="hub-btn hub-btn--ghost">Send Test to Me</button>
     {% if monthly_sent %}
     <p class="pl-release-form__warn" data-monthly-sent>{{ monthly_sent.sentence }}</p>
+    {% if release_preview.missing %}
+    <button type="submit" name="action" value="announce_send" class="hub-btn hub-btn--primary" data-monthly-send-rest
+            onclick="return confirm('Send the Monthly Update to the {{ release_preview.missing }} who didn\'t get it?')">
+      Send to the {{ release_preview.missing }} Who Didn't Get It
+    </button>
+    {% endif %}
     {% elif release_preview %}
     <button type="submit" name="action" value="announce_send" class="hub-btn hub-btn--primary"
             onclick="return confirm('Send the Monthly Update to {{ release_preview.count }} member{{ release_preview.count|pluralize }}? This cannot be undone.')">
