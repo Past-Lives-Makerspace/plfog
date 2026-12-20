@@ -71,7 +71,7 @@
   {% if approval.decision and approval.closed_by_another_approval %}
     <div class="pl-review-notice" data-review-decided-by-another>
       <div class="pl-review-notice__title">Another reviewer already decided this class.</div>
-      <div class="pl-review-notice__body">It is currently {{ offering.get_status_display|lower }}{% if offering.category.guild %}, in the {{ offering.category.guild.name }} Guild{% endif %}.</div>
+      <div class="pl-review-notice__body">It is currently {{ offering.get_status_display|lower }}{% if offering.category.guild %}, in {{ offering.category.guild.name }}{% endif %}.</div>
     </div>
   {% elif approval.decision %}
     <div style="padding:14px 16px;background:rgba(123,200,143,0.10);border:1px solid var(--color-success);border-radius:8px;margin-bottom:1.25rem;">

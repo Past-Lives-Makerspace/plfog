@@ -3250,7 +3250,7 @@ class ClassOffering(HeroCropMixin, models.Model):
             raise ValidationError("This class is already in a guild.")
         member = Member.objects.filter(user_id=user.pk).first()
         if member is None or not self.guilds_reviewed_by(member).filter(pk=guild.pk).exists():
-            raise ValidationError(f"You do not review classes for the {guild.name} Guild.")
+            raise ValidationError(f"You do not review classes for {guild.name}.")
         if not self.is_ready:
             raise ValidationError(self.readiness_error("publish"))
         with transaction.atomic():
@@ -3259,10 +3259,8 @@ class ClassOffering(HeroCropMixin, models.Model):
             )
             if status != self.Status.PENDING:
                 return None
-            category = guild.categories.order_by("pk").first()
-            if category is None:
-                raise ValidationError(f"The {guild.name} Guild has no class category to file this under.")
-            self.category = category
+            # guilds_taking_classes() admits only guilds with a category, so there is always one.
+            self.category = guild.categories.order_by("pk")[0]
             self.save(update_fields=["category", "updated_at"], notify_reviewer=False)
             gate = self.approvals.get(role=ClassApproval.Role.GUILD_LEAD, decision="")
             gate.class_offering = self

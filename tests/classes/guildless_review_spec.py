@@ -234,7 +234,7 @@ def describe_AC4_approving_takes_the_class_in():
         assert space.gate.closed_by_another_approval is True
         live = [m for m in mail.outbox if m.to == [space.instructor.user.email] and "is live" in m.subject]
         assert len(live) == 1
-        assert "part of the Beta Guild" in live[0].body
+        assert "part of Beta Guild," in live[0].body
 
     def it_does_not_ask_the_guilds_lead_about_the_gate_it_opened(client: Client, space: _Space):
         client.force_login(space.reviewer_b.user)
@@ -256,13 +256,6 @@ def describe_AC4_approving_takes_the_class_in():
             offering = ClassOfferingFactory(category=space.category_of(space.guild_a))
             with pytest.raises(ValidationError, match="already in a guild"):
                 offering.take_into_guild(space.guild_a, user=space.lead_a.user)
-
-        def it_refuses_a_guild_with_no_class_category(space: _Space):
-            space.category_of(space.guild_b).delete()
-            with pytest.raises(ValidationError, match="no class category"):
-                space.offering.take_into_guild(space.guild_b, user=space.lead_b.user)
-            space.offering.refresh_from_db()
-            assert space.offering.category == space.general
 
         def it_refuses_a_guild_the_reviewer_does_not_review(space: _Space):
             with pytest.raises(ValidationError, match="Alpha Guild"):

@@ -5,7 +5,7 @@
 {% review_pipeline_text offering %}
 {% if fully_approved %}Your class is approved and is now live on the website's public Classes page.
 {% if joined_guild %}
-Your class is now part of the {{ joined_guild.name }} Guild, which supports you as its instructor.
+Your class is now part of {{ joined_guild.name }}, which supports you as its instructor.
 {% endif %}
 {% if approval.notes %}Reviewer notes:
 {{ approval.notes }}
