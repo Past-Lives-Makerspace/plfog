@@ -31,8 +31,8 @@ A call with no token, or a token that is not allowed, answers `401` or `403` wit
 `{"title": ["This field is required."]}`.
 
 A token is a password: anyone who reads it acts as its account. Keep it out of any page the
-public can load. Call token operations from a server or a script; a public page uses the operations
-whose auth is `none` (the public classes read, #1756).
+public can load. Call token operations from a server or a script. A public page will use the
+operations whose auth is `none`: coming in #1756, the public classes read.
 
 ## Tokens
 
@@ -68,8 +68,8 @@ The person finishes there, and the portal sends their confirmation as it always 
 
 ## A worked example
 
-This Node script (Node 18 or later, which has `fetch` built in) reads every guild with a
-member's token, page by page, and renders them as an HTML list in `guilds.html`. The token and
+This Node script (Node 18 or later, which has `fetch` built in) reads every guild with
+your admin token, page by page, and renders them as an HTML list in `guilds.html`. The token and
 data shown are made up.
 
 ```js
@@ -100,8 +100,8 @@ console.log(`Wrote ${guilds.length} guilds to guilds.html`);
 ```
 
 Token operations are not readable from a browser page on another site: the API sends no
-cross origin headers for them. A browser frontend reads the public operations (#1756), and
-anything with a token runs on a server or in a script like this one.
+cross origin headers for them. Coming in #1756: public operations a browser frontend can
+read with no token. Anything with a token runs on a server or in a script like this one.
 
 An answer might look like this, with some fields left out here:
 

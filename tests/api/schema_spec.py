@@ -6,6 +6,7 @@ registers, and give every operation a summary and its auth.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -86,6 +87,25 @@ def describe_docs_route():
         body = response.content.decode()
         assert "swagger-ui" in body
         assert SCHEMA_URL in body
+
+    def it_serves_swagger_ui_from_our_own_static_files_never_a_cdn():
+        body = APIClient().get(DOCS_URL).content.decode()
+
+        assert "cdn.jsdelivr.net" not in body
+        assert f"{settings.STATIC_URL}drf_spectacular_sidecar/swagger-ui-dist/swagger-ui-bundle.js" in body
+
+    def it_lets_try_it_out_send_reads_only():
+        script = APIClient().get(DOCS_URL, {"script": ""}).content.decode()
+        swagger_settings = script.split("const swaggerSettings = ", 1)[1].split(";\n", 1)[0]
+
+        assert json.loads(swagger_settings)["supportedSubmitMethods"] == ["get"]
+
+    @pytest.mark.parametrize("url", [DOCS_URL, SCHEMA_URL])
+    @pytest.mark.parametrize("method", ["options", "post"])
+    def it_refuses_any_method_but_a_read_with_405(url: str, method: str):
+        response = getattr(APIClient(), method)(url)
+
+        assert response.status_code == 405
 
 
 def describe_operations():

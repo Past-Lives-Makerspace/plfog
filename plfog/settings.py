@@ -315,6 +315,8 @@ INSTALLED_APPS = [
     "rest_framework.authtoken",
     # The OpenAPI schema and docs page at /api/v1/schema/ and /api/v1/docs/ (#1791).
     "drf_spectacular",
+    # Swagger UI's files, served from our own static path instead of a CDN (#1791).
+    "drf_spectacular_sidecar",
     # OpenID Connect provider — this app is the identity for the Knowledge Base (see
     # OAUTH2_PROVIDER below). Installing it adds the tables; it grants nothing until a client
     # application row exists, and the KB is the only one there is.
@@ -343,8 +345,9 @@ REST_FRAMEWORK = {
 API_GUIDE_URL = "https://github.com/Past-Lives-Makerspace/plfog/blob/main/docs/api/README.md"
 
 # The schema at /api/v1/schema/ and its page at /api/v1/docs/ are public and describe shapes
-# only: no row is read to build them. The page loads Swagger UI from the jsDelivr CDN, the
-# library's default; the site sends no Content-Security-Policy, so nothing blocks it (#1791).
+# only: no row is read to build them. Swagger UI comes from drf-spectacular-sidecar, pinned and
+# served from our own static files, so no third party script runs on the portal's origin, and its
+# Try it out sends GET only, so the public page cannot fire a write (#1791).
 SPECTACULAR_SETTINGS = {
     "TITLE": "Past Lives Member Portal API",
     "DESCRIPTION": (
@@ -358,6 +361,10 @@ SPECTACULAR_SETTINGS = {
     "SERVE_PERMISSIONS": ["rest_framework.permissions.AllowAny"],
     "SERVE_INCLUDE_SCHEMA": False,
     "COMPONENT_SPLIT_REQUEST": True,
+    "SWAGGER_UI_DIST": "SIDECAR",
+    "SWAGGER_UI_FAVICON_HREF": "SIDECAR",
+    "REDOC_DIST": "SIDECAR",
+    "SWAGGER_UI_SETTINGS": {"supportedSubmitMethods": ["get"]},
     # Several models call a choice set ``Status``; each gets its own name in the schema.
     "ENUM_NAME_OVERRIDES": {
         "MemberStatusEnum": "membership.models.Member.Status",
@@ -365,7 +372,7 @@ SPECTACULAR_SETTINGS = {
         "EventSyncStateEnum": "membership.models.CommunityEvent.SyncState",
         "FeedbackStatusEnum": "core.models.FeedbackRequest.Status",
         "WikiPageKindEnum": "membership.models.WikiPage.Kind",
-        "WikiPageWritableKindEnum": "membership.api_views.WIKI_WRITABLE_KINDS",
+        "WikiPageWritableKindEnum": "hub.forms.WIKI_WRITABLE_KIND_CHOICES",
     },
 }
 

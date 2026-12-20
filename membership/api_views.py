@@ -16,7 +16,7 @@ from rest_framework.response import Response
 from api.permissions import IsFogAdmin, IsFogAdminOrReadOnly, MayPublishWithoutAnnouncing
 from api.schema import ADMIN_TOKEN, MEMBER_TOKEN, operation
 from core.api_views import _cleaned
-from hub.forms import WikiPageApiEditForm, WikiPageCreateForm
+from hub.forms import WIKI_WRITABLE_KIND_CHOICES, WikiPageApiEditForm, WikiPageCreateForm
 from membership.models import (
     CommunityEvent,
     Guild,
@@ -46,9 +46,6 @@ if TYPE_CHECKING:
 # role — it must not be set through set-role, whose "instructor" branch also reset
 # fog_role/status and so would silently demote an admin or reactivate a former member.
 _VALID_ROLES = set(Member.FogRole.values) | {"guest"}
-
-#: The kinds an API create may file a page under: a File or document page is made by Upload A File.
-WIKI_WRITABLE_KINDS = [kind for kind in WikiPage.Kind.values if kind != WikiPage.Kind.DOCUMENT]
 
 
 @extend_schema_view(
@@ -83,7 +80,7 @@ class MemberViewSet(viewsets.ModelViewSet):
     @operation(
         "Set a member's role.",
         ADMIN_TOKEN,
-        "`guest` makes the member a guest; any other role is the member's admin role.",
+        "`admin` or `member` sets the member's role; `guest` makes them a guest.",
         request=inline_serializer("MemberSetRole", {"role": serializers.ChoiceField(sorted(_VALID_ROLES))}),
         responses=MemberSerializer,
     )
@@ -243,6 +240,8 @@ class MembershipPlanViewSet(viewsets.ModelViewSet):
 
 #: What a token whose account has no member hears on a wiki write: a page needs an author.
 NO_AUTHOR = "This token's account has no member to author the page."
+#: The schema's note on a wiki create or edit, the writes saved as a member: :data:`NO_AUTHOR`'s rule.
+NEEDS_MEMBER = "The token's account must have a member profile, or it is a 403."
 
 #: Fields a page is filed under once and an edit never moves, as in the editor's Edit form.
 FIXED_ON_EDIT = ("kind", "guild")
@@ -271,13 +270,13 @@ def _author(request: Request) -> Member:
     create=operation(
         "Create a Member Wiki page.",
         ADMIN_TOKEN,
-        "Saved as the token's member. `body` is HTML, cleaned as the editor cleans it; "
+        f"Saved as the token's member. {NEEDS_MEMBER} `body` is HTML, cleaned as the editor cleans it; "
         "a blank `guild` makes the page space wide.",
         request=inline_serializer(
             "WikiPageCreate",
             {
                 "title": serializers.CharField(max_length=200),
-                "kind": serializers.ChoiceField(WIKI_WRITABLE_KINDS),
+                "kind": serializers.ChoiceField(WIKI_WRITABLE_KIND_CHOICES),
                 "guild": serializers.IntegerField(required=False, allow_null=True),
                 "body": serializers.CharField(required=False, allow_blank=True),
             },
@@ -288,7 +287,7 @@ def _author(request: Request) -> Member:
         "Change a Member Wiki page's title or body.",
         ADMIN_TOKEN,
         "Writes a revision, saved as the token's member, with `note` as its history line. "
-        "Sending `kind` or `guild` is a 400.",
+        f"{NEEDS_MEMBER} Sending `kind` or `guild` is a 400.",
         request=inline_serializer(
             "WikiPageEdit",
             {
