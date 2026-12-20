@@ -3259,7 +3259,10 @@ class ClassOffering(HeroCropMixin, models.Model):
             )
             if status != self.Status.PENDING:
                 return None
-            self.category = guild.categories.order_by("pk").first()
+            category = guild.categories.order_by("pk").first()
+            if category is None:
+                raise ValidationError(f"The {guild.name} Guild has no class category to file this under.")
+            self.category = category
             self.save(update_fields=["category", "updated_at"], notify_reviewer=False)
             gate = self.approvals.get(role=ClassApproval.Role.GUILD_LEAD, decision="")
             gate.class_offering = self
@@ -5774,7 +5777,7 @@ class GuildlessReview(NamedTuple):
     class into; ``may_keep_general`` whether they may approve it as it is, with no guild.
     """
 
-    decisions: list[str]
+    decisions: Sequence[str]
     guilds: list["Guild"]
     may_keep_general: bool
 
