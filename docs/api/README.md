@@ -264,8 +264,9 @@ guards, so a change reaches the people already signed up:
   the dates change, everyone holding a seat is emailed the new dates and the guild lead (the class
   administrators when the guild has none) is told,
   as the page does, and the people signed up before the change may cancel for a full refund.
-- A second date added to a live single class becomes its own run of the class, with its own
-  seats; the class keeps its first date.
+- A second date added to a live single class nobody holds a seat in yet becomes its own run of
+  the class, with its own seats; the class keeps its first date. Once someone holds a seat, the
+  date is added to the class itself.
 - Switching it to `flexible` removes its dates, as the composer does.
 - Once its registration has closed, `minimum_signups` is locked: sending a different value is a
   `400`. A change that would close registration now while the class is under its minimum is

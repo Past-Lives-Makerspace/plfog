@@ -15,6 +15,9 @@ from rest_framework import serializers
 
 from classes.models import ClassFaq, ClassOffering, ClassSession, RegistrationQuestion, is_locked_class_faq
 
+#: The largest id a row can have (a Postgres integer), so a bigger number is a 400, not an overflow.
+MAX_ID = 2**31 - 1
+
 
 class ClassPhotoSerializer(serializers.Serializer):
     url = serializers.URLField(help_text="Absolute address of the photo.")
@@ -272,7 +275,9 @@ class ManagedClassWriteSerializer(serializers.Serializer):
         child=serializers.CharField(), required=False, help_text="More Class Type slugs it is listed under."
     )
     instructors = serializers.ListField(
-        child=serializers.IntegerField(), required=False, help_text="Member ids, first one paid."
+        child=serializers.IntegerField(min_value=1, max_value=MAX_ID),
+        required=False,
+        help_text="Member ids, first one paid.",
     )
     area = serializers.IntegerField(required=False, allow_null=True, help_text="A location id, or null.")
     description = serializers.CharField(
@@ -316,7 +321,9 @@ class ManagedFaqWriteSerializer(serializers.Serializer):
 
 
 class ManagedReorderSerializer(serializers.Serializer):
-    ids = serializers.ListField(child=serializers.IntegerField(), help_text="Every row's id once, in order.")
+    ids = serializers.ListField(
+        child=serializers.IntegerField(min_value=1, max_value=MAX_ID), help_text="Every row's id once, in order."
+    )
 
 
 class ManagedQuestionWriteSerializer(serializers.Serializer):

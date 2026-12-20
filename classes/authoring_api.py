@@ -60,11 +60,12 @@ def _refuse(errors: dict[str, list[str]]) -> None:
         raise ValidationError(errors)
 
 
-def typed(body: Any, shape: type[serializers.Serializer]) -> dict[str, Any]:
+def typed(body: Any, shape: type[serializers.Serializer], *, partial: bool = True) -> dict[str, Any]:
     """``body``'s fields with their JSON types checked by ``shape``, else a 400 naming each bad one.
 
     A key ``shape`` does not have is refused too. Only the keys sent come back, typed: lists as
     lists, dates as dates. What a value may be beyond its type is the forms' rule, checked after.
+    ``partial=False`` makes the shape's required fields required.
     """
     if not isinstance(body, Mapping):
         raise ValidationError({NON_FIELD: [NOT_AN_OBJECT]})
@@ -74,7 +75,7 @@ def typed(body: Any, shape: type[serializers.Serializer]) -> dict[str, Any]:
         # Checked before the serializer, which would read "95.00" as 95 cents.
         if not isinstance(price, int) or isinstance(price, bool):
             raise ValidationError({"price_cents": [WHOLE_CENTS]})
-    checked = shape(data=body, partial=True)
+    checked = shape(data=body, partial=partial)
     checked.is_valid(raise_exception=True)
     return dict(checked.validated_data)
 
@@ -327,7 +328,7 @@ def renumber(rows: QuerySet[Any], body: Any) -> None:
     Raises:
         ValidationError: When ``ids`` is not every row's id exactly once.
     """
-    ids: list[int] = typed(body, ManagedReorderSerializer)["ids"]
+    ids: list[int] = typed(body, ManagedReorderSerializer, partial=False)["ids"]
     current = list(rows.values_list("pk", flat=True))
     if sorted(ids) != sorted(current):
         raise ValidationError({"ids": [REORDER_MISMATCH.format(ids=", ".join(map(str, current)) or "none")]})

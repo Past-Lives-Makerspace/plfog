@@ -390,6 +390,7 @@ def describe_creating_a_class():
             {"instructors": None},
             {"instructors": "12"},
             {"instructors": ["x"]},
+            {"instructors": [10**30]},
             {"also_listed_under": "woodworking"},
             {"flexible_starts_on": 5},
             {"title": {"a": 1}},
@@ -773,7 +774,13 @@ def describe_faq():
 
         assert response.json() == {"ids": [REORDER_MISMATCH.format(ids=f"{a.pk}, {b.pk}")]}
 
-    @pytest.mark.parametrize("ids", ["1,2", None, [None]])
+    def it_needs_the_ids(admin_client: APIClient, draft: ClassOffering):
+        response = admin_client.post(f"{_one(draft.pk)}faqs/reorder/", {}, format="json")
+
+        assert response.status_code == 400
+        assert set(response.json()) == {"ids"}
+
+    @pytest.mark.parametrize("ids", ["1,2", None, [None], [10**30]])
     def it_refuses_ids_that_are_not_a_list_of_numbers(admin_client: APIClient, draft: ClassOffering, ids: Any):
         response = admin_client.post(f"{_one(draft.pk)}faqs/reorder/", {"ids": ids}, format="json")
 
