@@ -36,8 +36,17 @@ operations whose auth is `none`: the classes read under [Reading classes](#readi
 
 ## Tokens
 
-Coming in #1792: an admin will make, see and revoke their own token on **Settings > API** in
-the portal. This section will say how once it ships.
+An admin makes their own token on **Settings > API** in the portal (admins only; the tab does not
+show to anyone else, or to an admin previewing as a member):
+
+1. Open **Settings** and pick the **API** tab.
+2. Press **Create Token**. The full key shows once, with a **Copy** button. Copy it then: once you
+   leave the page, the tab shows only the token's last five characters and the date it was made.
+3. Use it in the `Authorization` header as shown under [Auth](#auth).
+
+The token's "..." menu has **Replace Token** (a new key; the old one stops working at once) and
+**Revoke Token** (deletes it; any app using it gets `401` from then on). Each person has one token
+at a time. A key that may have leaked is revoked or replaced there, not kept.
 
 ## Paging
 

@@ -1,0 +1,66 @@
+/* Settings > API (#1792): an admin's own API token, from mockups/1792-settings-api.html. The key
+   box and Copy are the personal discount code card's (instructor-codes.css .pl-personal-code),
+   reused. Tokens only; loaded by hub/user_settings.html. */
+
+.pl-api-card__title {
+    font-size: 1rem;
+    font-weight: 600;
+    margin: 0 0 0.25rem;
+}
+
+.pl-api-card__lead {
+    font-size: 0.875rem;
+    margin: 0 0 1rem;
+}
+
+.pl-api-token {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.75rem 1rem;
+    border: 1px solid var(--hub-border);
+    border-radius: 8px;
+    margin-bottom: 1rem;
+}
+
+.pl-api-token__main {
+    flex: 1;
+    min-width: 0;
+}
+
+.pl-api-token__key {
+    font-family: ui-monospace, monospace;
+    font-size: 0.9375rem;
+}
+
+.pl-api-token__meta {
+    font-size: 0.8125rem;
+    margin-top: 0.15rem;
+}
+
+.pl-api-warn {
+    font-size: 0.875rem;
+    margin: 0.75rem 0 1rem;
+    color: var(--hub-link);
+}
+
+.pl-api-card .pl-personal-code {
+    margin: 0;
+}
+
+/* The key wraps rather than scrolls, so all 40 characters show on a phone; a tap selects it all. */
+.pl-api-key {
+    display: block;
+    font-family: ui-monospace, monospace;
+    width: auto;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    user-select: all;
+}
+
+.pl-api-links {
+    margin-top: 1rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+}

@@ -1,7 +1,9 @@
 {% extends "hub/base.html" %}
 {% load static tab_picker %}
 {% block title %}User Settings{% endblock %}
-{% block extra_head %}<link rel="stylesheet" href="{% static 'css/permission-setup.css' %}">{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'css/permission-setup.css' %}">{% if api_tab %}
+<link rel="stylesheet" href="{% static 'css/instructor-codes.css' %}">
+<link rel="stylesheet" href="{% static 'css/api-token.css' %}">{% endif %}{% endblock %}
 
 {% block content %}
 {% include "components/page_header.html" with title="User Settings" new_key="account" %}
@@ -43,6 +45,14 @@
                 :class="{ 'vote-tab--active': tab === 'payouts' }"
                 class="vote-tab">
             Payouts
+        </button>
+        {% endif %}
+        {% if api_tab %}
+        <button type="button"
+                @click="go('api')"
+                :class="{ 'vote-tab--active': tab === 'api' }"
+                class="vote-tab">
+            API
         </button>
         {% endif %}
     </div>
@@ -638,6 +648,13 @@
     {% if payouts_tab %}
     <div x-show="tab === 'payouts'" x-cloak>
         {% include "hub/_payouts_settings.html" %}
+    </div>
+    {% endif %}
+
+    {# -------- API tab (#1792): admins only, not while previewing as a member or guest -------- #}
+    {% if api_tab %}
+    <div x-show="tab === 'api'" x-cloak data-api-tab>
+        {% include "hub/partials/_api_token_settings.html" %}
     </div>
     {% endif %}
 

@@ -43,7 +43,9 @@ if SENTRY_DSN:
         # its own: the nested copy rides along untouched unless the scrubber recurses.
         # "door_code" (#813): the building door code is a POST field of the Change save and a
         # local on Home, and the default denylist does not know the name.
-        event_scrubber=EventScrubber(denylist=[*DEFAULT_DENYLIST, "door_code"], recursive=True),
+        # "api_token_key" (#1792): a fresh API key on Settings > API, held only under that name in
+        # hub.api_token, user_settings and the template context (hub.api_token.KEY_NAME).
+        event_scrubber=EventScrubber(denylist=[*DEFAULT_DENYLIST, "door_code", "api_token_key"], recursive=True),
     )
 
 # Healthchecks ping URL for a cron run (core/healthchecks.py). Set on each Render cron service

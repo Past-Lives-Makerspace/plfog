@@ -160,6 +160,7 @@ TAB_NAMES = {
     "account": "Account",
     "admin": "Admin",
     "announcements": "Email Members",
+    "api": "API",
     "bookings": "Bookings",
     "brand": "Brand",
     "calendar": "Calendar",
@@ -1982,6 +1983,22 @@ _GUIDANCE_LIST = (
         steps=(
             "Open Settings from your profile menu and press Account.",
             "Under Tutorials, press Reset Tutorials. Every Get Set Up card and Get Started you hid shows again.",
+        ),
+    ),
+    # Settings > API (#1792): an admin's own token for the Member Portal API.
+    Guidance(
+        key="account.api-token",
+        audiences=("admins",),
+        title="API Token",
+        keywords=("api", "token", "key", "developer", "frontend", "website", "integration"),
+        summary="Make, replace or revoke your own token for the Member Portal API.",
+        url_name="hub_user_settings",
+        query={"tab": "api"},
+        target="account.api-token",
+        steps=(
+            "Open Settings from your profile menu and press API.",
+            "Press Create Token and copy the key. It shows once; after that you see only its last five characters.",
+            "To stop a token working, open the ... menu on it and pick Replace Token or Revoke Token.",
         ),
     ),
     Guidance(

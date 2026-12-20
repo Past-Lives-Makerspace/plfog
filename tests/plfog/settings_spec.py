@@ -127,6 +127,40 @@ def describe_sentry_dsn():
                 assert frame_vars["door_code"].value == "[Filtered]"
                 assert frame_vars["ctx"]["door_code"].value == "[Filtered]"
 
+        def it_scrubs_a_fresh_api_token_key_from_locals_and_template_context(monkeypatch):
+            # #1792: Settings > API holds a fresh key only as "api_token_key", in locals and the context.
+            from hub.api_token import KEY_NAME
+
+            with patch("sentry_sdk.init") as mock_init:
+                _reload_settings(
+                    monkeypatch,
+                    {
+                        "SENTRY_DSN": "https://examplePublicKey@o0.ingest.sentry.io/0",
+                        "DJANGO_DEBUG": "True",
+                    },
+                )
+                scrubber = mock_init.call_args[1]["event_scrubber"]
+                assert KEY_NAME == "api_token_key"
+                assert KEY_NAME in scrubber.denylist
+                secret = "f" * 40
+                event = {
+                    "exception": {
+                        "values": [
+                            {
+                                "stacktrace": {
+                                    "frames": [
+                                        {"vars": {"api_token_key": secret, "context": {"api_token_key": secret}}}
+                                    ]
+                                }
+                            }
+                        ]
+                    },
+                }
+                scrubber.scrub_event(event)
+                frame_vars = event["exception"]["values"][0]["stacktrace"]["frames"][0]["vars"]
+                assert frame_vars["api_token_key"].value == "[Filtered]"
+                assert frame_vars["context"]["api_token_key"].value == "[Filtered]"
+
     def describe_when_sentry_dsn_is_unset():
         def it_does_not_call_sentry_init(monkeypatch):
             with patch("sentry_sdk.init") as mock_init:
