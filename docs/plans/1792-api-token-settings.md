@@ -25,7 +25,7 @@ A non-admin never sees the tab, and a crafted POST from one is refused.
 
 ### Acceptance criteria
 - [ ] On Settings, an admin sees an API tab; a member, instructor or guild lead does not, and `?tab=api` shows them their default tab.
-- [ ] Create token shows the full key once; reloading the tab shows only that a token exists, its created date and its last four characters.
+- [ ] Create token shows the full key once; reloading the tab shows only that a token exists, its created date and its last five characters.
 - [ ] Revoke deletes the token; a request with the old key then gets 401.
 - [ ] Replace issues a new key and the old key gets 401.
 - [ ] A non-admin's POST to create, revoke or replace gets 403 or 404 and makes no token.

@@ -22,6 +22,10 @@ Parameters (pass via {% include ... with %}):
                          OUTSIDE its trigger's form — can still reach a named handler.
   confirm_next         — optional (plain-POST mode), a hidden ``next`` field: the page the view
                          lands back on (the Orientations Bookings tab's menu, #626).
+  confirm_busy_label   — optional (plain-POST mode, opt-in), marks the form for
+                         components/busy_submit.html (which the page must include): the first real
+                         submit disables Confirm and shows this label, so a double tap posts once
+                         (Settings > API, #1792). Unset, the form renders exactly as before.
 
   HTMX mode (optional — when confirm_hx_post is set, the confirm submits via HTMX
   instead of a full-page POST, so the view can return a toast + swap):
@@ -146,14 +150,14 @@ Parameters (pass via {% include ... with %}):
                     </button>
                 </form>
                 {% else %}
-                <form method="post" action="{{ confirm_action_url }}"{% if confirm_no_boost %} hx-boost="false"{% endif %} style="flex:1;">
+                <form method="post" action="{{ confirm_action_url }}"{% if confirm_no_boost %} hx-boost="false"{% endif %}{% if confirm_busy_label %} data-pl-busy-submit data-pl-busy-label="{{ confirm_busy_label }}"{% endif %} style="flex:1;">
                     {% csrf_token %}
                     {% if confirm_field_name %}<input type="hidden" name="{{ confirm_field_name }}" value="{{ confirm_field_value }}">{% endif %}
                     {% if confirm_next %}<input type="hidden" name="next" value="{{ confirm_next }}">{% endif %}
                     {% if confirm_note_name %}<input type="hidden" name="{{ confirm_note_name }}" :value="note">{% endif %}
                     {% if confirm_typed_value %}<input type="hidden" name="{{ confirm_typed_field_name|default:'confirm' }}" :value="typed">{% endif %}
                     {% if confirm_amount_name %}<input type="hidden" name="{{ confirm_amount_name }}" :value="amount">{% endif %}
-                    <button type="submit" class="pl-btn pl-btn--{{ confirm_button_style|default:'danger' }}" style="width:100%;"
+                    <button type="submit" class="pl-btn pl-btn--{{ confirm_button_style|default:'danger' }}" style="width:100%;"{% if confirm_busy_label %} data-pl-busy{% endif %}
                             {% if confirm_typed_value and confirm_note_required %}:disabled="typed !== '{{ confirm_typed_value }}' || note.trim() === ''"{% elif confirm_typed_value %}:disabled="typed !== '{{ confirm_typed_value }}'"{% elif confirm_note_required %}:disabled="note.trim() === ''"{% endif %}>
                         {{ confirm_button_text|default:"Confirm" }}
                     </button>

@@ -246,6 +246,7 @@ For destructive actions (delete, void, deactivate).
 - `confirm_action_url` — form POST target
 - `confirm_button_text` — button label (default: "Confirm")
 - `confirm_button_style` — `danger` (default) or `primary`
+- `confirm_busy_label` — opt-in, plain-POST only: marks the form for `components/busy_submit.html` (include it on the page), so the first submit disables Confirm and shows this label ("Revoking...").
 
 **Typed-confirmation (opt-in, plain-POST only):** for an especially destructive action, require the user to type an exact word before the Confirm button enables.
 - `confirm_typed_value` — when set, a text input appears and Confirm stays disabled until the typed text matches this value exactly.

@@ -7,9 +7,11 @@ a key into the test output.
 from __future__ import annotations
 
 import logging
+from unittest.mock import patch
 
 import pytest
 from django.contrib.auth.models import User
+from django.db import IntegrityError
 from django.test import Client
 from django.urls import reverse
 from django.utils import dateformat, timezone
@@ -123,7 +125,7 @@ def describe_the_empty_tab():
     def it_offers_create_and_the_two_links(client: Client):
         _admin(client)
         response = client.get(_API_TAB)
-        assert response.context["api_token"] is None
+        assert response.context["api_token_created"] is None
         assert _shows(response, "You don't have a token yet.")
         assert _shows(response, 'value="api_token_create"')
         assert _shows(response, "Create Token")
@@ -148,7 +150,7 @@ def describe_create():
         reload = client.get(_API_TAB)
         key_shown_again = _shows(reload, token.key)
         assert not key_shown_again, "the key never shows a second time"
-        assert reload.context["api_token_new_key"] == ""
+        assert reload.context["api_token_key"] == ""
         assert _shows(reload, f"Token ending in {token.key[-5:]}")
         assert _shows(reload, f"Created {dateformat.format(timezone.localtime(token.created), 'M j, Y')}")
         assert _shows(reload, "Replace Token")
@@ -284,3 +286,105 @@ def describe_the_page_still_works_for_others():
         response = client.post(_SETTINGS, {"form_id": "unknown"})
         assert response.status_code == 200
         assert not Token.objects.exists()
+
+
+def _non_active_admin(username: str, status: str) -> User:
+    user = _user(username, role=Member.FogRole.ADMIN)
+    Member.objects.filter(user=user).update(status=status)
+    return user
+
+
+#: Statuses the lockout middleware sends to /accounts/locked/ before any view runs.
+_LOCKED_OUT = [Member.Status.FORMER, Member.Status.SUSPENDED, Member.Status.GUEST]
+
+
+def describe_an_admin_who_is_not_active():
+    def it_covers_every_status_but_active():
+        assert {Member.Status.INVITED, *_LOCKED_OUT} == set(Member.Status) - {Member.Status.ACTIVE}
+
+    def it_gives_an_invited_admin_no_tab(client: Client):
+        client.force_login(_non_active_admin("invitee", Member.Status.INVITED))
+        response = client.get(_API_TAB)
+        assert response.context["api_tab"] is False
+        assert response.context["active_tab"] == "guilds"
+        assert not _shows(response, "data-api-tab")
+
+    @pytest.mark.parametrize("form_id", _ALL_FORMS)
+    def it_refuses_every_post_from_an_invited_admin(client: Client, form_id):
+        client.force_login(_non_active_admin("invitee", Member.Status.INVITED))
+        assert _post(client, form_id).status_code == 403
+        assert not Token.objects.exists()
+        assert not SiteActivity.objects.filter(kind__in=_TOKEN_KINDS).exists()
+
+    @pytest.mark.parametrize("status", _LOCKED_OUT)
+    @pytest.mark.parametrize("form_id", _ALL_FORMS)
+    def it_never_reaches_the_page_for_a_locked_out_admin(client: Client, status, form_id):
+        client.force_login(_non_active_admin("dormant", status))
+        page = client.get(_API_TAB)
+        assert page.status_code == 302
+        assert page["Location"].startswith("/accounts/locked/")
+        response = _post(client, form_id)
+        assert response.status_code == 302
+        assert response["Location"].startswith("/accounts/locked/")
+        assert not Token.objects.exists()
+        assert not SiteActivity.objects.filter(kind__in=_TOKEN_KINDS).exists()
+
+    def it_still_admits_a_superuser_with_no_member(client: Client):
+        user = User.objects.create_superuser(username="root2", email="root2@example.com", password="pw12345!")
+        Member.objects.filter(user=user).delete()
+        client.force_login(user)
+        assert client.get(_API_TAB).context["api_tab"] is True
+        assert _post(client, "api_token_create").status_code == 200
+        assert Token.objects.filter(user=user).exists()
+
+
+def describe_a_concurrent_create():
+    @pytest.mark.parametrize("form_id", ["api_token_create", "api_token_replace"])
+    def it_redirects_to_the_tab_when_the_insert_loses_the_race(client: Client, form_id):
+        user = _admin(client)
+        with patch.object(Token.objects, "create", side_effect=IntegrityError("duplicate key")):
+            response = _post(client, form_id)
+        assert response.status_code == 302
+        assert response["Location"] == _API_TAB
+        assert not Token.objects.filter(user=user).exists()
+        assert not SiteActivity.objects.filter(kind__in=_TOKEN_KINDS).exists()
+
+
+def describe_double_submit_guard():
+    def it_marks_create_and_both_confirms_busy(client: Client):
+        _admin(client)
+        empty = client.get(_API_TAB).content.decode()
+        assert 'data-pl-busy-submit data-pl-busy-label="Creating..."' in empty
+        assert "window.plBusySubmitBound" in empty
+        _post(client, "api_token_create")
+        active = client.get(_API_TAB).content.decode()
+        assert 'data-pl-busy-label="Replacing..."' in active
+        assert 'data-pl-busy-label="Revoking..."' in active
+
+
+def _context_items(response) -> list[tuple[str, object]]:
+    """Every name and value in every template context the response rendered with."""
+    return [item for context in response.context for item in context.flatten().items()]
+
+
+def describe_the_key_stays_out_of_error_reports():
+    def it_holds_no_token_instance_or_full_key_in_a_later_context(client: Client):
+        user = _admin(client)
+        _post(client, "api_token_create")
+        key = Token.objects.get(user=user).key
+        values = [value for _name, value in _context_items(client.get(_API_TAB))]
+        holds_token = any(isinstance(value, Token) for value in values)
+        holds_key = any(isinstance(value, str) and key in value for value in values)
+        assert not holds_token
+        assert not holds_key, "a later Settings render carries the live key"
+
+    def it_names_the_fresh_key_only_under_a_denylisted_name(client: Client):
+        from hub.api_token import KEY_NAME
+
+        user = _admin(client)
+        response = _post(client, "api_token_create")
+        key = Token.objects.get(user=user).key
+        items = _context_items(response)
+        names = {name for name, value in items if isinstance(value, str) and value == key}
+        assert names == {KEY_NAME}
+        assert not any(isinstance(value, Token) for _name, value in items)

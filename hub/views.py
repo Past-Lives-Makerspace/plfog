@@ -4114,7 +4114,7 @@ def user_settings(request: HttpRequest) -> HttpResponse:
 
     # The API tab's create, revoke and replace (#1792). A create or replace renders the key in this
     # one response, so it is never stored to show later.
-    new_api_key, api_response = api_token.handle_post(request)
+    api_token_key, api_response = api_token.handle_post(request)
     if api_response is not None:
         return api_response
     api_tab = api_token.api_tab_allowed(request)
@@ -4206,7 +4206,7 @@ def user_settings(request: HttpRequest) -> HttpResponse:
         "hub/user_settings.html",
         {
             **ctx,
-            **api_token.tab_context(request, allowed=api_tab, new_key=new_api_key),
+            **api_token.tab_context(request, allowed=api_tab, api_token_key=api_token_key),
             **page_setups(
                 request,
                 AdminCapability.Capability.DISCOUNT_APPROVER,
@@ -4239,7 +4239,7 @@ def user_settings(request: HttpRequest) -> HttpResponse:
             ),
         },
     )
-    return api_token.keep_key_out_of_caches(response, new_key=new_api_key)
+    return api_token.keep_key_out_of_caches(response, api_token_key=api_token_key)
 
 
 def _note_unlinked_account(request: HttpRequest, member: Member | None) -> None:
