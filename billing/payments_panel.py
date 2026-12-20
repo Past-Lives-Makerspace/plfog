@@ -167,7 +167,7 @@ def _age_label(since: datetime) -> str:
 def _refund_status(state: str, refunds: tuple[PaymentRefund, ...]) -> tuple[str, str]:
     """The row's status key and pending age from a source's ``refund_state`` and its ledger rows.
 
-    One derivation for every refundable source (class, orientation, late fee), so the
+    One derivation for every refundable source (class, orientation, late fee, piece sale), so the
     badges never drift between them.
     """
     from billing.models import PaymentRefund as PaymentRefundModel
@@ -482,27 +482,39 @@ def _cubby_rows(window: PanelWindow, *, scope: PaymentsScope) -> list[PaymentRow
 def _piece_rows(window: PanelWindow, *, scope: PaymentsScope) -> list[PaymentRow]:
     """Piece sales (#1484) in the window, dated by when the card was charged; admins and Billing Administrators only.
 
-    A sale exists only for money taken, so every row is Paid. All sales are final: no refund action,
-    and none is ever recorded. The Shopper gave Stripe their email, never the portal, so the payer
-    is "Shopper". The item links to the piece's public page.
+    Refunds are made in the Stripe dashboard and recorded against the sale (#1744), so the badge and the
+    refund lines come from the ledger like any refundable source (#1771). No refund action: all sales are
+    final in the portal. The Shopper gave Stripe their email, never the portal, so the payer is "Shopper".
+    The item links to the piece's public page.
     """
     from sell.models import Sale
 
-    sales = scope.restrict("piece", Sale.objects.all()).filter(sold_at__gte=window.start_dt, sold_at__lt=window.end_dt)
-    return [
-        PaymentRow(
-            source_kind="piece",
-            source_pk=sale.pk,
-            payer_name="Shopper",
-            payer_url=None,
-            item=sale.piece.title,
-            amount_cents=sale.price_cents,
-            status="paid",
-            date=sale.sold_at,
-            item_url=sale.piece.public_url,
+    sales = (
+        scope.restrict("piece", Sale.objects.all())
+        .filter(sold_at__gte=window.start_dt, sold_at__lt=window.end_dt)
+        .select_related("piece")
+        .prefetch_related("refunds")
+    )
+    rows: list[PaymentRow] = []
+    for sale in sales:
+        refunds = tuple(sale.refunds.all())
+        status, pending_age = _refund_status(sale.refund_state, refunds)
+        rows.append(
+            PaymentRow(
+                source_kind="piece",
+                source_pk=sale.pk,
+                payer_name="Shopper",
+                payer_url=None,
+                item=sale.piece.title,
+                amount_cents=sale.price_cents,
+                status=status,
+                date=sale.sold_at,
+                refund_rows=refunds,
+                pending_age=pending_age,
+                item_url=sale.piece.public_url,
+            )
         )
-        for sale in sales.select_related("piece")
-    ]
+    return rows
 
 
 def build_payments_ledger(
