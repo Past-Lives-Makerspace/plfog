@@ -1,65 +1,88 @@
 {% comment %}
 The Monthly Update (#1778): last month's Member Portal changes, one short email, as one member's roles get it.
-Rendered by core.monthly_update.MonthlyUpdate.render; the same light shell as the release email (_release_shell.html):
-brand hero band, white body, the shared footer with this email's own unsubscribe link. Inline styles throughout,
-since email clients strip <style> blocks. An empty section is left out.
-Context: subject, preheader, month, big_three, also_new, fixed (core.monthly_update.Line lists), coming_soon (lines),
-feedback (paragraphs with their links drawn) and feedback_text (the same, plain), portal_url, footer_stop_url, footer_stop_label.
+Rendered by core.monthly_update.MonthlyUpdate.render. Table layout, inline styles only (mail clients strip <style>),
+600px at most, and every colour pair at least 4.5:1. A picture is an extra: the words and buttons carry everything,
+so the email reads the same with images blocked. An empty section is left out.
+Context: subject, preheader, month, big_three ({line, number, color}), also_new, fixed (core.monthly_update.Line lists),
+coming_soon (lines), feedback (paragraphs with their links drawn), feedback_text (the same, plain), portal_url,
+roundtable_url ("" with none upcoming), feedback_url, footer_stop_url, footer_stop_label.
 {% endcomment %}<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="color-scheme" content="light dark">
-<meta name="supported-color-schemes" content="light dark">
+<meta name="color-scheme" content="light">
+<meta name="supported-color-schemes" content="light">
 <title>{{ subject }}</title>
 </head>
 <body style="margin: 0; padding: 0; background-color: #eef0f3; font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;">
 <div style="display: none; max-height: 0; overflow: hidden; mso-hide: all;">{{ preheader }}</div>
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color: #eef0f3; padding: 24px 12px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#eef0f3" style="background-color: #eef0f3;">
 <tr>
-<td align="center">
-    <table role="presentation" width="600" cellpadding="0" cellspacing="0" style="max-width: 600px; width: 100%;">
+<td align="center" style="padding: 24px 12px;">
+    <table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="max-width: 600px; width: 100%;">
     <tr>
-        <td style="text-align: center; padding-bottom: 16px;">
+        <td align="center" style="padding-bottom: 16px;">
             <a href="{{ portal_url }}" style="font-size: 20px; font-weight: 700; color: #092E4C; letter-spacing: 0.02em; text-decoration: none;">Past Lives Makerspace</a>
         </td>
     </tr>
-    {% include "membership/emails/_hero.html" with minor_label=month release_date="" hero_title="Here's what's new with the Member Portal this month!" %}
+    {# The hero: navy into blue, solid navy where a client drops gradients; the month in a gold pill, a thin gold rule under the title. #}
     <tr>
-        <td style="background-color: #FFFFFF; padding: 28px 24px 8px;" data-monthly-update>
+        <td align="center" bgcolor="#092E4C" style="background-color: #092E4C; background-image: linear-gradient(135deg, #092E4C 0%, #0d4876 100%); border-radius: 12px 12px 0 0; padding: 34px 24px 30px;">
+            <span style="display: inline-block; background-color: #EEB44B; color: #092E4C; font-size: 13px; font-weight: 800; letter-spacing: 0.05em; text-transform: uppercase; padding: 6px 14px; border-radius: 20px;">{{ month }}</span>
+            <h1 style="margin: 18px 0 0; font-size: 28px; line-height: 1.25; font-weight: 800; color: #FFFFFF;">Here's what's new with the Member Portal this month!</h1>
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0" align="center" style="margin: 18px auto 0;"><tr><td width="64" height="3" bgcolor="#EEB44B" style="width: 64px; height: 3px; background-color: #EEB44B; font-size: 0; line-height: 0;">&nbsp;</td></tr></table>
+        </td>
+    </tr>
+    <tr>
+        <td bgcolor="#FFFFFF" style="background-color: #FFFFFF; padding: 28px 24px 12px;" data-monthly-update>
             {% if big_three %}
-            <h2 style="margin: 0 0 12px; font-size: 19px; font-weight: 800; color: #092E4C;">The Big Three</h2>
-            {% for line in big_three %}
-            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin: 0 0 12px;" data-monthly-big>
+            <h2 style="margin: 0 0 16px; font-size: 21px; font-weight: 800; color: #092E4C;">The Big Three</h2>
+            {% for item in big_three %}
+            {# One highlight: a white card with its colour on top, a numbered badge, the sentence, its picture and a gold button. #}
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin: 0 0 18px; border: 1px solid #e2e6ec; border-top: 4px solid {{ item.color }}; border-radius: 10px; background-color: #FFFFFF;" data-monthly-big>
             <tr>
-            <td style="background-color: #F4F7FA; border: 1px solid #e3e7ec; border-left: 4px solid #EEB44B; border-radius: 8px; padding: 14px 16px;">
-                <p style="margin: 0; font-size: 16px; line-height: 1.5; color: #1c2b36;">{{ line.text }}</p>
-                {% if line.link_url %}<p style="margin: 8px 0 0;"><a href="{{ line.link_url }}" style="font-size: 15px; font-weight: 700; color: #0d4876; text-decoration: underline;">{{ line.link_label }}</a></p>{% endif %}
+            <td style="padding: 18px 18px 20px;">
+                <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%">
+                <tr>
+                    <td width="40" valign="top" style="width: 40px; padding-right: 12px;">
+                        <table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td width="32" height="32" align="center" valign="middle" bgcolor="{{ item.color }}" style="width: 32px; height: 32px; border-radius: 16px; background-color: {{ item.color }}; color: #FFFFFF; font-size: 16px; font-weight: 800; line-height: 32px;">{{ item.number }}</td></tr></table>
+                    </td>
+                    <td valign="middle" style="font-size: 18px; line-height: 1.45; font-weight: 600; color: #092E4C;">{{ item.line.text }}</td>
+                </tr>
+                </table>
+                {% if item.line.show_picture and item.line.picture_url %}
+                <img src="{{ item.line.picture_url }}" width="520" alt="{{ item.line.picture_alt }}" style="display: block; width: 100%; max-width: 520px; height: auto; margin: 16px 0 0; border: 1px solid #e2e6ec; border-radius: 8px;" data-monthly-picture>
+                {% endif %}
+                {% if item.line.link_url %}
+                <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin: 16px 0 0;">
+                <tr><td bgcolor="#EEB44B" style="background-color: #EEB44B; border-radius: 6px;"><a href="{{ item.line.link_url }}" style="display: inline-block; padding: 11px 22px; font-size: 15px; font-weight: 800; color: #092E4C; text-decoration: none; border-radius: 6px;">{{ item.line.link_label }}</a></td></tr>
+                </table>
+                {% endif %}
             </td>
             </tr>
             </table>
             {% endfor %}
             {% endif %}
-            {% if also_new %}
-            <h2 style="margin: 20px 0 8px; font-size: 17px; font-weight: 800; color: #092E4C;">Also New</h2>
-            <ul style="margin: 0 0 8px; padding: 0 0 0 20px; color: #33424f; font-size: 15px; line-height: 1.6;" data-monthly-also>
-                {% for line in also_new %}<li style="margin: 0 0 8px;">{{ line.text }}{% if line.link_url %} <a href="{{ line.link_url }}" style="color: #0d4876; font-weight: 700; text-decoration: underline;">{{ line.link_label }}</a>{% endif %}</li>{% endfor %}
-            </ul>
-            {% endif %}
-            {% if fixed %}
-            <h2 style="margin: 20px 0 8px; font-size: 17px; font-weight: 800; color: #092E4C;">Fixed</h2>
-            <ul style="margin: 0 0 8px; padding: 0 0 0 20px; color: #33424f; font-size: 15px; line-height: 1.6;" data-monthly-fixed>
-                {% for line in fixed %}<li style="margin: 0 0 8px;">{{ line.text }}{% if line.link_url %} <a href="{{ line.link_url }}" style="color: #0d4876; font-weight: 700; text-decoration: underline;">{{ line.link_label }}</a>{% endif %}</li>{% endfor %}
-            </ul>
-            {% endif %}
-            {% if coming_soon %}
-            <h2 style="margin: 20px 0 8px; font-size: 17px; font-weight: 800; color: #092E4C;">Coming Soon</h2>
-            <div data-monthly-coming>{% for part in coming_soon %}<p style="margin: 0 0 8px; font-size: 15px; line-height: 1.6; color: #33424f;">{{ part }}</p>{% endfor %}</div>
-            {% endif %}
-            <h2 style="margin: 20px 0 8px; font-size: 17px; font-weight: 800; color: #092E4C;">Tell Us What You Think</h2>
-            <div data-monthly-feedback>{% for part in feedback %}<p style="margin: 0 0 10px; font-size: 15px; line-height: 1.6; color: #33424f;">{{ part }}</p>{% endfor %}</div>
-            {% include "membership/emails/_button.html" with href=portal_url label="Open the Member Portal" %}
+            {% if also_new %}{% include "membership/emails/_monthly_section.html" with title="Also New" color="#1f7a52" lines=also_new marker="data-monthly-also" %}{% endif %}
+            {% if fixed %}{% include "membership/emails/_monthly_section.html" with title="Fixed" color="#2f6fb0" lines=fixed marker="data-monthly-fixed" %}{% endif %}
+            {% if coming_soon %}{% include "membership/emails/_monthly_section.html" with title="Coming Soon" color="#6d3fc0" parts=coming_soon marker="data-monthly-coming" %}{% endif %}
+        </td>
+    </tr>
+    {# Tell Us What You Think: a navy panel, light text, Join the Roundtable (only with one upcoming) and Send feedback, side by side and stacking on a phone. #}
+    <tr>
+        <td bgcolor="#092E4C" style="background-color: #092E4C; border-radius: 0 0 12px 12px; padding: 26px 24px 28px;" data-monthly-feedback>
+            <h2 style="margin: 0 0 12px; font-size: 19px; font-weight: 800; color: #FFFFFF;">Tell Us What You Think</h2>
+            {% for part in feedback %}<p style="margin: 0 0 10px; font-size: 15px; line-height: 1.6; color: #F4EFDD;">{{ part }}</p>{% endfor %}
+            <div style="margin: 16px 0 0; font-size: 0;">
+                {% if roundtable_url %}<table role="presentation" cellpadding="0" cellspacing="0" border="0" align="left" style="display: inline-block; margin: 0 12px 12px 0;"><tr><td bgcolor="#EEB44B" style="background-color: #EEB44B; border-radius: 6px;"><a href="{{ roundtable_url }}" style="display: inline-block; padding: 11px 22px; font-size: 15px; font-weight: 800; color: #092E4C; text-decoration: none; border-radius: 6px;" data-monthly-roundtable>Join the Roundtable</a></td></tr></table>{% endif %}
+                <table role="presentation" cellpadding="0" cellspacing="0" border="0" align="left" style="display: inline-block; margin: 0 0 12px;"><tr><td style="border: 2px solid #F4EFDD; border-radius: 6px;"><a href="{{ feedback_url }}" style="display: inline-block; padding: 9px 20px; font-size: 15px; font-weight: 800; color: #F4EFDD; text-decoration: none; border-radius: 6px;" data-monthly-send-feedback>Send feedback</a></td></tr></table>
+            </div>
+        </td>
+    </tr>
+    <tr>
+        <td align="center" style="padding: 24px 0 0;">
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0" align="center"><tr><td bgcolor="#0d4876" style="background-color: #0d4876; border-radius: 6px;"><a href="{{ portal_url }}" style="display: inline-block; padding: 12px 30px; font-size: 15px; font-weight: 700; color: #FFFFFF; text-decoration: none; border-radius: 6px;">Open the Member Portal</a></td></tr></table>
         </td>
     </tr>
     {% include "membership/emails/_footer.html" %}

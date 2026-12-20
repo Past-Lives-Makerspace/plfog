@@ -153,6 +153,37 @@ def describe_the_page():
             html = client.post(reverse(PAGE), data=data).context["release_preview"]["html"]
             assert "The Big Three" in html and "Members can now do a thing." in html
 
+        def it_shows_a_walkthrough_picture_unless_switched_off(client, people, monkeypatch):
+            inside = month_bounds()[0].isoformat()
+            shot = {**_row("shot", inside, ["members"]), "feature": "guild.cubbies", "guidance": "shots"}
+            shot["shots"] = [{"caption": "Press Cubbies.", "frame": "desktop"}]
+            monkeypatch.setattr("plfog.version.CHANGELOG", [shot, _row("plain", inside, ["members"])])
+            monkeypatch.setattr(monthly_update, "fragment_bumps", lambda: {"shot": "minor", "plain": "minor"})
+            _login(client)
+            page = client.get(reverse(PAGE)).content.decode()
+            assert 'name="picture_shot"' in page and 'name="picture_plain"' not in page
+            data = {"action": "announce_preview", "subject": "S", "feedback": "F", "preview_role": "members"}
+            data |= {
+                "keep_shot": "on",
+                "text_shot": "Members can now rent a cubby.",
+                "place_shot": "big",
+                "picture_shot": "on",
+                "place_plain": "also",
+            }
+            html = client.post(reverse(PAGE), data=data).context["release_preview"]["html"]
+            assert "guidance/shot/step-1.png" in html and 'alt="Press Cubbies."' in html
+            del data["picture_shot"]
+            html = client.post(reverse(PAGE), data=data).context["release_preview"]["html"]
+            assert "guidance/shot/step-1.png" not in html
+
+        def it_puts_join_the_roundtable_in_the_panel(client, people, changelog):
+            event = CommunityEventFactory(
+                community=True, title="Member Portal Roundtable", starts_at=timezone.now() + timedelta(days=5)
+            )
+            _login(client)
+            html = client.post(reverse(PAGE), data=_data("announce_preview")).context["release_preview"]["html"]
+            assert f'{reverse("hub_event_detail", args=[event.pk])}" style' in html and "Join the Roundtable" in html
+
         def it_leaves_out_a_dropped_line(client, people, changelog):
             _login(client)
             data = _data("announce_preview")

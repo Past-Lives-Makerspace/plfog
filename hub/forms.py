@@ -68,6 +68,7 @@ from core.monthly_update import (
     draft_lines,
     feedback_text,
     month_label,
+    roundtable_url,
 )
 from core.events.scheduling import next_tick
 from core.models import (
@@ -7347,6 +7348,13 @@ class MonthlyUpdateForm(forms.Form):
                     label="Section",
                     help_text=f"Up to {BIG_THREE} features go in The Big Three.",
                 )
+            if line.picture_url:
+                self.fields[f"picture_{line.slug}"] = forms.BooleanField(
+                    required=False,
+                    initial=True,
+                    label="Show picture",
+                    help_text="Its walkthrough's first screenshot, shown when the line is in The Big Three.",
+                )
 
     @classmethod
     def fresh(cls) -> MonthlyUpdateForm:
@@ -7354,7 +7362,7 @@ class MonthlyUpdateForm(forms.Form):
         return cls(initial={"subject": default_subject(), "feedback": feedback_text(), "preview_role": "members"})
 
     def line_rows(self) -> list[dict[str, Any]]:
-        """``{line, keep, text, place}`` per line, features first, for the template; ``place`` is None for a fix."""
+        """``{line, keep, text, place, picture}`` per line, features first; ``place`` and ``picture`` are None where absent."""
         ordered = [line for line in self.lines if line.kind == Kind.FEATURE] + [
             line for line in self.lines if line.kind == Kind.FIX
         ]
@@ -7364,6 +7372,7 @@ class MonthlyUpdateForm(forms.Form):
                 "keep": self[f"keep_{line.slug}"],
                 "text": self[f"text_{line.slug}"],
                 "place": self[f"place_{line.slug}"] if line.kind == Kind.FEATURE else None,
+                "picture": self[f"picture_{line.slug}"] if line.picture_url else None,
             }
             for line in ordered
         ]
@@ -7402,6 +7411,7 @@ class MonthlyUpdateForm(forms.Form):
                 line,
                 text=self.cleaned_data[f"text_{line.slug}"],
                 placement=self.cleaned_data[f"place_{line.slug}"] if line.kind == Kind.FEATURE else Placement.FIXED,
+                show_picture=bool(line.picture_url) and self.cleaned_data[f"picture_{line.slug}"],
             )
             for line in self.lines
             if self.cleaned_data[f"keep_{line.slug}"]
@@ -7413,6 +7423,7 @@ class MonthlyUpdateForm(forms.Form):
             lines=lines,
             coming_soon=self.cleaned_data["coming_soon"],
             feedback=self.cleaned_data["feedback"],
+            roundtable_url=roundtable_url(),
         )
 
 

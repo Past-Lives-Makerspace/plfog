@@ -53,6 +53,9 @@ ROUNDTABLE_TITLE = "Member Portal Roundtable"
 #: A blank line, which starts a new paragraph in Tell Us What You Think, whatever line endings the browser sent.
 _BLANK_LINE = re.compile(r"\r?\n[ \t]*\r?\n")
 
+#: The house hues The Big Three's cards and numbers take, in order: clay, blue, green.
+_BIG_COLORS = ("#c4532f", "#2f6fb0", "#1f7a52")
+
 #: The roles Preview and Send test show the email as, by What's New tab.
 PREVIEW_ROLES = {"members": "Member", "instructors": "Instructor", "guild-staff": "Guild Staff"}
 
@@ -81,9 +84,12 @@ class Line:
         kind: A :class:`Kind` value.
         text: What the line says: the entry's title until the admin rewords it.
         tabs: The What's New tabs below For Admins the entry is on: who gets the line.
-        link_label: "See how", "Open it", or ``""`` for a line with no feature.
+        link_label: "See how it works", "Open it", or ``""`` for a line with no feature.
         link_url: Where the link goes, absolute, or ``""``.
         placement: A :class:`Placement` value.
+        picture_url: The entry's first walkthrough shot, absolute, or ``""`` when it has none.
+        picture_alt: That shot's caption, the picture's alt text.
+        show_picture: Whether the line shows its picture in The Big Three.
     """
 
     slug: str
@@ -93,6 +99,9 @@ class Line:
     link_label: str
     link_url: str
     placement: str
+    picture_url: str = ""
+    picture_alt: str = ""
+    show_picture: bool = False
 
     @property
     def kind_label(self) -> str:
@@ -114,6 +123,9 @@ class Line:
             "link_label": self.link_label,
             "link_url": self.link_url,
             "placement": self.placement,
+            "picture_url": self.picture_url,
+            "picture_alt": self.picture_alt,
+            "show_picture": self.show_picture,
         }
 
     @classmethod
@@ -127,12 +139,28 @@ class Line:
             link_label=data["link_label"],
             link_url=data["link_url"],
             placement=data["placement"],
+            picture_url=data["picture_url"],
+            picture_alt=data["picture_alt"],
+            show_picture=data["show_picture"],
         )
 
 
 def _absolute(path: str) -> str:
     """``path`` on the members site."""
     return settings.MEMBER_BASE_URL.rstrip("/") + path
+
+
+def _picture(entry: Entry) -> tuple[str, str]:
+    """The entry's first walkthrough shot as ``(absolute URL, caption)``, or ``("", "")`` when it has none.
+
+    The same file What's New shows (:attr:`core.whats_new.Entry.pictures`): R2's public URL in
+    production, a media path on a dev box, which is made absolute so a mail client can load it.
+    """
+    if entry.guidance not in SHOT_LEVELS or not entry.shots:
+        return "", ""
+    first = entry.pictures[0]
+    url = first.url if first.url.startswith("http") else _absolute(first.url)
+    return url, first.caption
 
 
 def month_bounds(today: dt.date | None = None) -> tuple[dt.date, dt.date]:
@@ -176,7 +204,7 @@ def entry_kinds(changelog: list[dict[str, Any]], bumps: dict[str, str]) -> list[
 def _link(entry: Entry, tab: str) -> tuple[str, str]:
     """The line's link label and absolute URL: its walkthrough, else its feature, else none.
 
-    An entry with shots or a tour links to its walkthrough on What's New ("See how"). Otherwise
+    An entry with shots or a tour links to its walkthrough on What's New ("See how it works"). Otherwise
     "Open it" goes where the feature lives; a feature whose page depends on the member (their own
     guild) cannot be one link for everyone, so it opens the feature's entries on What's New, where
     each member's own Open it button resolves.
@@ -185,7 +213,7 @@ def _link(entry: Entry, tab: str) -> tuple[str, str]:
         return "", ""
     whats_new = _absolute(f"{reverse('hub_whats_new')}?{urlencode({'tab': tab, 'feature': entry.feature})}")
     if entry.guidance in SHOT_LEVELS:
-        return "See how", whats_new
+        return "See how it works", whats_new
     if entry.feature in GUIDANCE and GUIDANCE[entry.feature].url_kwargs is None:
         return "Open it", _absolute(show_url(GUIDANCE[entry.feature].url({}), entry.target))
     return "Open it", whats_new
@@ -214,6 +242,7 @@ def draft_lines(today: dt.date | None = None) -> list[Line]:
             continue
         tab = next(tab for tab in EMAIL_TABS if tab in tabs)
         link_label, link_url = _link(entry, tab)
+        picture_url, picture_alt = _picture(entry)
         lines.append(
             Line(
                 slug=entry.slug,
@@ -223,6 +252,9 @@ def draft_lines(today: dt.date | None = None) -> list[Line]:
                 link_label=link_label,
                 link_url=link_url,
                 placement=Placement.ALSO if kind == Kind.FEATURE else Placement.FIXED,
+                picture_url=picture_url,
+                picture_alt=picture_alt,
+                show_picture=bool(picture_url),
             )
         )
     return lines
@@ -238,6 +270,12 @@ def next_roundtable() -> CommunityEvent | None:
         .order_by("starts_at")
         .first()
     )
+
+
+def roundtable_url() -> str:
+    """The next Member Portal Roundtable's page, absolute, or ``""`` when none is upcoming."""
+    event = next_roundtable()
+    return _absolute(reverse("hub_event_detail", args=[event.pk])) if event is not None else ""
 
 
 def feedback_text() -> str:
@@ -259,7 +297,7 @@ _WORDS_LINK = re.compile(r"\[([^\]\n]+)\]\((https?://[^)\s]+)\)")
 
 
 def _linked(paragraph: str) -> SafeString:
-    """``paragraph`` escaped, with each ``[words](link)`` drawn as the words linked, in the email's link colour."""
+    """``paragraph`` escaped, with each ``[words](link)`` drawn as the words linked, in gold for the navy panel."""
     return mark_safe(  # escaped first; only the anchors added here are markup
         _WORDS_LINK.sub(lambda match: f'<a href="{match[2]}" style="{_LINK_STYLE}">{match[1]}</a>', escape(paragraph))
     )
@@ -270,8 +308,8 @@ def _plain(paragraph: str) -> str:
     return _WORDS_LINK.sub(r"\1 (\2)", paragraph)
 
 
-#: How a link in the email's body is drawn, matching the line links.
-_LINK_STYLE = "color: #0d4876; font-weight: 700; text-decoration: underline;"
+#: How a link in Tell Us What You Think is drawn: gold, readable on the navy panel (7.5:1).
+_LINK_STYLE = "color: #EEB44B; font-weight: 700; text-decoration: underline;"
 
 
 def month_label(today: dt.date | None = None) -> str:
@@ -302,6 +340,7 @@ class MonthlyUpdate:
         lines: The kept lines.
         coming_soon: Coming Soon's text; ``""`` leaves the section out.
         feedback: Tell Us What You Think's text.
+        roundtable_url: The next Member Portal Roundtable's page, for Join the Roundtable, or ``""``.
     """
 
     subject: str
@@ -310,6 +349,7 @@ class MonthlyUpdate:
     lines: tuple[Line, ...]
     coming_soon: str
     feedback: str
+    roundtable_url: str = ""
 
     def lines_for(self, tabs: frozenset[str]) -> list[Line]:
         """The kept lines a member holding ``tabs`` gets."""
@@ -321,13 +361,18 @@ class MonthlyUpdate:
             "subject": self.subject,
             "preheader": self.preheader,
             "month": self.month,
-            "big_three": [line for line in lines if line.placement == Placement.BIG],
+            "big_three": [
+                {"line": line, "number": number, "color": _BIG_COLORS[number - 1]}
+                for number, line in enumerate((line for line in lines if line.placement == Placement.BIG), start=1)
+            ],
             "also_new": [line for line in lines if line.placement == Placement.ALSO],
             "fixed": [line for line in lines if line.placement == Placement.FIXED],
             "coming_soon": [part.strip() for part in self.coming_soon.splitlines() if part.strip()],
             "feedback": [_linked(part.strip()) for part in _BLANK_LINE.split(self.feedback) if part.strip()],
             "feedback_text": [_plain(part.strip()) for part in _BLANK_LINE.split(self.feedback) if part.strip()],
             "portal_url": _absolute(reverse("hub_home")),
+            "roundtable_url": self.roundtable_url,
+            "feedback_url": _absolute(reverse("hub_beta_feedback")),
             "footer_stop_url": stop_link.url,
             "footer_stop_label": "Unsubscribe from monthly Member Portal updates",
         }
@@ -406,6 +451,7 @@ class MonthlyUpdate:
             "lines": [line.as_json() for line in self.lines],
             "coming_soon": self.coming_soon,
             "feedback": self.feedback,
+            "roundtable_url": self.roundtable_url,
         }
 
     @classmethod
@@ -418,6 +464,7 @@ class MonthlyUpdate:
             lines=tuple(Line.from_json(line) for line in data["lines"]),
             coming_soon=data["coming_soon"],
             feedback=data["feedback"],
+            roundtable_url=data["roundtable_url"],
         )
 
 

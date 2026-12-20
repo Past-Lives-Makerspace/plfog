@@ -27,6 +27,7 @@ an x-show element; the one allowed inline nudge is the bound `:style="width:…"
       </div>
       <div class="pl-release-card__controls">
         {% if row.place %}{% include "components/form_field.html" with field=row.place %}{% endif %}
+        {% if row.picture %}{% include "components/toggle.html" with field=row.picture toggle_label="Show picture" %}{% endif %}
         {% include "components/toggle.html" with field=row.keep toggle_label="Keep" %}
       </div>
     </div>

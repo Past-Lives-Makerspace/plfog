@@ -68,7 +68,14 @@ def changelog(monkeypatch, last_month) -> list[dict]:
     inside, after = last_month
     rows = [
         _row("this-month", after, audiences=["members"]),
-        _row("shots", inside, audiences=["members", "admins"], feature="guild.cubbies", guidance="shots"),
+        _row(
+            "shots",
+            inside,
+            audiences=["members", "admins"],
+            feature="guild.cubbies",
+            guidance="shots",
+            shots=[{"caption": "Press Cubbies.", "frame": "desktop"}, {"caption": "Pick one.", "frame": "desktop"}],
+        ),
         _row("open", inside, audiences=["instructors"], feature="home.whats-new", guidance="link"),
         _row("guild-fix", inside, audiences=["guild-leads"], feature="guild.cubbies", guidance="link"),
         _row("admin-only", inside, audiences=["admins"], feature="home.admin", guidance="link"),
@@ -171,7 +178,7 @@ def describe_draft_lines():
     def describe_links():
         def it_sends_an_entry_with_shots_to_its_walkthrough_on_whats_new(changelog):
             line = {line.slug: line for line in draft_lines()}["shots"]
-            assert line.link_label == "See how"
+            assert line.link_label == "See how it works"
             assert line.link_url == f"{BASE}{reverse('hub_whats_new')}?tab=members&feature=guild.cubbies"
 
         def it_opens_a_feature_that_lives_at_one_place_for_everyone(changelog):
@@ -272,7 +279,7 @@ def describe_MonthlyUpdate():
                 feedback="Come <b>on</b> by [Friday at 6 PM](https://x/events/1/).\r\n\r\nSend [Feedback](https://x/feedback/).",
             )
             html, text = update.render(preview_tabs("members"), StopLink.for_event(MONTHLY_UPDATE))
-            style = "color: #0d4876; font-weight: 700; text-decoration: underline;"
+            style = "color: #EEB44B; font-weight: 700; text-decoration: underline;"
             assert f'by <a href="https://x/events/1/" style="{style}">Friday at 6 PM</a>.' in html
             assert f'Send <a href="https://x/feedback/" style="{style}">Feedback</a>.</p>' in html
             assert ">https://x/" not in html and "[Feedback]" not in html
@@ -294,6 +301,46 @@ def describe_MonthlyUpdate():
 
             assert VERSION not in html and "v2." not in html
 
+        def it_numbers_the_big_three_in_clay_blue_and_green():
+            update = _update(*(_line(slug, {"members"}, Placement.BIG) for slug in ("a", "b", "c")))
+            html, text = update.render(preview_tabs("members"), StopLink.for_event(MONTHLY_UPDATE))
+            for color in ("#c4532f", "#2f6fb0", "#1f7a52"):
+                assert f"border-top: 4px solid {color}" in html
+            assert html.index("Line a.") < html.index("Line b.") < html.index("Line c.")
+            assert "1. Line a.\n" in text and "3. Line c.\n" in text
+
+        def it_shows_a_highlights_picture_only_when_switched_on():
+            shown = _line(
+                "a",
+                {"members"},
+                Placement.BIG,
+                picture_url="https://x/step-1.png",
+                picture_alt="Press it.",
+                show_picture=True,
+            )
+            html, _text = _update(shown).render(preview_tabs("members"), StopLink.for_event(MONTHLY_UPDATE))
+            assert 'src="https://x/step-1.png"' in html and 'alt="Press it."' in html
+            hidden = _line("a", {"members"}, Placement.BIG, picture_url="https://x/step-1.png", show_picture=False)
+            html, _text = _update(hidden).render(preview_tabs("members"), StopLink.for_event(MONTHLY_UPDATE))
+            assert "data-monthly-picture" not in html
+
+        def it_keeps_also_new_text_only_even_with_a_picture():
+            line = _line("a", {"members"}, picture_url="https://x/step-1.png", show_picture=True)
+            html, _text = _update(line).render(preview_tabs("members"), StopLink.for_event(MONTHLY_UPDATE))
+            assert "data-monthly-picture" not in html and "data-monthly-also" in html
+
+        def it_offers_join_the_roundtable_only_with_one_upcoming():
+            html, _text = _update(_line("a", {"members"})).render(
+                preview_tabs("members"), StopLink.for_event(MONTHLY_UPDATE)
+            )
+            assert "data-monthly-roundtable" not in html
+            assert f'href="{BASE}{reverse("hub_beta_feedback")}"' in html and "Send feedback</a>" in html
+            update = MonthlyUpdate.from_json(
+                {**_update(_line("a", {"members"})).as_json(), "roundtable_url": "https://x/e/"}
+            )
+            html, _text = update.render(preview_tabs("members"), StopLink.for_event(MONTHLY_UPDATE))
+            assert 'href="https://x/e/"' in html and "Join the Roundtable</a>" in html
+
         def it_is_none_for_a_role_no_line_is_for():
             assert (
                 _update(_line("a", {"guild-staff"})).render(
@@ -303,7 +350,7 @@ def describe_MonthlyUpdate():
             )
 
     def it_round_trips_through_json():
-        update = _update(_line("a", {"members"}), coming_soon="Soon")
+        update = _update(_line("a", {"members"}, picture_url="https://x/p.png", show_picture=True), coming_soon="Soon")
         assert MonthlyUpdate.from_json(update.as_json()) == update
 
     def describe_send():

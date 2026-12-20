@@ -2,9 +2,9 @@
 {{ month }}
 {% if big_three %}
 THE BIG THREE
-{% for line in big_three %}
-{{ line.text }}{% if line.link_url %}
-{{ line.link_label }}: {{ line.link_url }}{% endif %}
+{% for item in big_three %}
+{{ item.number }}. {{ item.line.text }}{% if item.line.link_url %}
+{{ item.line.link_label }}: {{ item.line.link_url }}{% endif %}
 {% endfor %}{% endif %}{% if also_new %}
 ALSO NEW
 {% for line in also_new %}- {{ line.text }}{% if line.link_url %} {{ line.link_label }}: {{ line.link_url }}{% endif %}
