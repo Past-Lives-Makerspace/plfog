@@ -11222,6 +11222,7 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
         EVERY_3_MONTHS = "every_3_months", "Every 3 months"
         EVERY_6_MONTHS = "every_6_months", "Every 6 months"
         YEARLY = "yearly", "Every year"
+        CUSTOM = "custom", "Set by the repeat picker"
 
     class ModerationState(models.TextChoices):
         PUBLISHED = "published", "Published"  # live on the calendar; eligible to push
@@ -11380,7 +11381,8 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
         help_text=(
             "Whether and how often this event repeats. 'Every week' repeats on the same weekday; "
             "the monthly options recur on the same weekday-of-month as the start (e.g. the 2nd "
-            "Saturday); 'Twice a month' adds the same weekday two weeks later."
+            "Saturday); 'Twice a month' adds the same weekday two weeks later. 'Set by the repeat "
+            "picker' means the composer wrote rrule itself, and a save leaves it alone."
         ),
     )
     rrule = models.CharField(
@@ -11391,7 +11393,8 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
         help_text=(
             "How the event repeats, as an RFC 5545 rule without the RRULE: prefix "
             "(e.g. FREQ=MONTHLY;BYDAY=-1WE for the last Wednesday); blank when it does not repeat. "
-            "Built from Repeats and the start on every save until the composer's repeat picker writes it."
+            "Written by the composer's repeat picker (recurrence 'custom'); otherwise built from "
+            "Repeats and the start on every save."
         ),
     )
     series_ends_on = models.DateField(
@@ -11674,8 +11677,8 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
         leaves storage. A save naming ``photo`` writes the box and the copy with it, so a
         cleared photo never leaves a stale copy behind.
 
-        Every save also rebuilds ``rrule`` from Repeats and the start (:meth:`sync_rule`), and
-        a targeted save naming either writes the rule with them.
+        Every save also rebuilds ``rrule`` from Repeats and the start (:meth:`sync_rule`, unless
+        the picker wrote it), and a targeted save naming either writes the rule with them.
         """
         update_fields = kwargs.get("update_fields")
         self.sync_rule()
@@ -11783,11 +11786,14 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
     def sync_rule(self) -> None:
         """Build ``rrule`` from Repeats and the start (:func:`membership.repeats.rule_for_choice`).
 
-        Called by every ``save()`` and by a caller holding an unsaved event, until the
-        composer's repeat picker writes the rule itself (#1780 part 2).
+        Called by every ``save()``. A rule the composer's repeat picker wrote (``recurrence``
+        is ``CUSTOM``, #1780 part 2) is left alone; the other choices remain for the API and
+        the seeders, which still set Repeats.
         """
         from membership.repeats import rule_for_choice
 
+        if self.recurrence == self.Recurrence.CUSTOM:
+            return
         self.rrule = rule_for_choice(self.recurrence, timezone.localtime(self.starts_at)) if self.starts_at else ""
 
     @property

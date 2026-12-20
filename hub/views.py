@@ -8836,6 +8836,18 @@ def event_send_toggles(request: HttpRequest) -> HttpResponse:
 
 
 @login_required
+def event_repeat(request: HttpRequest) -> HttpResponse:
+    """The event editor's Repeats picker, re-drawn for the start and picker being typed (#1780).
+
+    Pure arithmetic on the posted start and picker, like :func:`event_send_toggles`: it reads
+    no event and writes nothing, so signing in is the only gate.
+    """
+    from hub.forms import EventRepeatForm
+
+    return render(request, "hub/partials/_event_repeat_field.html", {"picker": EventRepeatForm(request.GET).picker()})
+
+
+@login_required
 @require_POST
 def event_delete(request: HttpRequest, event_pk: int) -> HttpResponse:
     """Delete an event. POST only, for an admin or a Calendar Administrator; honours ``next``."""

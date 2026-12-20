@@ -23,7 +23,9 @@ CALENDAR_READY = "() => !!(document.querySelector('.pl-calendar-page') || {})._x
 
 def _open(page: Any, live_server: Any, login_via_code: Any, *, width: int) -> Any:
     MembershipPlanFactory()
-    start = timezone.now() + timedelta(days=1)
+    # Noon today: the calendar opens on this week (Monday to Sunday), so "tomorrow" fell off the
+    # page every Sunday.
+    start = timezone.localtime().replace(hour=12, minute=0, second=0, microsecond=0)
     CalendarEvent.objects.create(
         guild=None,
         source="general",

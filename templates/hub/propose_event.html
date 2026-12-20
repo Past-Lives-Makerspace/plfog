@@ -25,6 +25,8 @@
       {% include "components/form_field.html" with field=form.title %}
       {% include "components/form_field.html" with field=form.starts_at %}
       {% include "components/form_field.html" with field=form.ends_at %}
+      {# The repeat picker (#1780); the reminder toggles listen to this stable wrapper, since the picker inside re-draws itself. #}
+      <div id="event-repeat-host" class="pl-repeat-host">{% include "hub/partials/_event_repeat_field.html" with picker=form.repeat_picker %}</div>
       {% include "components/form_field.html" with field=form.area %}
       {% include "components/form_field.html" with field=form.location field_hint="Which table or corner, a street address, or a video link. Optional." %}
       {% include "components/space_open_fields.html" with open_field=form.space_open note_field=form.space_note %}
@@ -43,7 +45,6 @@
         {% include "classes/_components/image_formset.html" with offering=event page_noun="event page" help_key=False %}
       </div>
       {% include "components/form_field.html" with field=form.promo_video_url field_hint="A YouTube, Instagram or Facebook video for the event page. Optional." %}
-      {% include "components/form_field.html" with field=form.recurrence field_hint="A weekly event repeats on the same weekday; a monthly event repeats on the same weekday-of-month as the start (e.g. the 2nd Saturday)." %}
     </div>
 
     {% include "hub/partials/_event_page_card.html" with form=form %}

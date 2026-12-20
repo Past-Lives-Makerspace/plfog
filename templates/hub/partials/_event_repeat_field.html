@@ -1,0 +1,86 @@
+{% comment %}
+The event composer's Repeats picker (#1780 part 2), drawn from picker (hub.forms.RepeatPicker).
+
+A native select of quick picks built from the start (Weekly on Wednesday, Monthly on the last
+Wednesday, Annually on December 30), a kept option for a stored rule the builder cannot say,
+and Custom..., which opens the builder: every N weeks, months or years; weekday chips for
+weekly; "On day N" or "On the [nth] [weekday]" for monthly. Alpine only shows and hides; every
+control is posted with the form and hub.forms._RepeatFieldsMixin builds the rule.
+
+hub_event_repeat re-draws the whole block when the start changes (the quick picks name its
+day), and only the summary (the sentence, the next three dates, the note when the start does
+not fit, or what is refused) when a control in it changes, so focus stays where it is.
+{% endcomment %}
+{% with b=picker.builder %}
+<div class="pl-form-group" id="event-repeat" data-guidance-target="events.repeat"
+     x-data="{ pick: '{{ picker.pick }}', unit: '{{ b.freq }}', interval: {{ b.interval }}, monthly: '{{ b.monthly }}' }"
+     hx-get="{% url 'hub_event_repeat' %}"
+     hx-trigger="change from:#id_starts_at"
+     hx-include="#id_starts_at, #event-repeat"
+     hx-target="this"
+     hx-swap="outerHTML"
+     hx-sync="this:replace">
+  <label for="id_repeat" class="pl-form-label">Repeats</label>
+  <select name="repeat" id="id_repeat" class="pl-repeat__pick" x-model="pick">
+    {% for value, label in picker.options %}<option value="{{ value }}"{% if value == picker.pick %} selected{% endif %}>{{ label }}</option>{% endfor %}
+  </select>
+  {% if picker.current_rule %}<input type="hidden" name="repeat_current" value="{{ picker.current_rule }}">{% endif %}
+  <div class="{% if picker.pick == 'custom' %}pl-repeat{% else %}pl-repeat-summary{% endif %}"
+       :class="{ 'pl-repeat': pick === 'custom', 'pl-repeat-summary': pick !== 'custom' }"
+       x-show="pick !== 'none'"{% if picker.pick == 'none' %} x-cloak{% endif %} data-repeat-panel>
+    <div x-show="pick === 'custom'"{% if picker.pick != 'custom' %} x-cloak{% endif %} data-repeat-builder>
+      <div class="pl-repeat__row">
+        <span class="pl-repeat__label">Repeat every</span>
+        <span class="pl-repeat__ctl">
+          <span class="pl-form-group"><input type="number" name="repeat_interval" id="id_repeat_interval" class="pl-repeat__num" value="{{ b.interval }}" min="1" max="99" x-model.number="interval" aria-label="Interval"></span>
+          <span class="pl-form-group"><select name="repeat_unit" id="id_repeat_unit" class="pl-repeat__unit" x-model="unit" aria-label="Unit">
+            <option value="WEEKLY"{% if b.freq == 'WEEKLY' %} selected{% endif %} x-text="interval == 1 ? 'week' : 'weeks'">week{{ b.interval|pluralize }}</option>
+            <option value="MONTHLY"{% if b.freq == 'MONTHLY' %} selected{% endif %} x-text="interval == 1 ? 'month' : 'months'">month{{ b.interval|pluralize }}</option>
+            <option value="YEARLY"{% if b.freq == 'YEARLY' %} selected{% endif %} x-text="interval == 1 ? 'year' : 'years'">year{{ b.interval|pluralize }}</option>
+          </select></span>
+        </span>
+      </div>
+      <div class="pl-repeat__block" x-show="unit === 'WEEKLY'"{% if b.freq != 'WEEKLY' %} x-cloak{% endif %}>
+        <span class="pl-repeat__label">On</span>
+        <div class="pl-repeat__days" role="group" aria-label="Days of the week">
+          {% for day, letter, name, on in picker.days %}<label class="pl-repeat__day"><input type="checkbox" name="repeat_days" value="{{ day }}"{% if on %} checked{% endif %} aria-label="{{ name }}"><span>{{ letter }}</span></label>{% endfor %}
+        </div>
+      </div>
+      <div class="pl-repeat__block" role="radiogroup" aria-label="Which day of the month" x-show="unit === 'MONTHLY'"{% if b.freq != 'MONTHLY' %} x-cloak{% endif %}>
+        <label class="pl-repeat__choice{% if b.monthly != 'day' %} pl-repeat__choice--off{% endif %}" :class="{ 'pl-repeat__choice--off': monthly !== 'day' }">
+          <input type="radio" name="repeat_monthly" value="day" x-model="monthly"{% if b.monthly == 'day' %} checked{% endif %}>
+          <span class="pl-repeat__label pl-repeat__dim">On day</span>
+          <span class="pl-form-group pl-repeat__dim"><input type="number" name="repeat_month_day" class="pl-repeat__num" value="{{ b.month_day }}" min="1" max="31" :disabled="monthly !== 'day'" aria-label="Day of the month"></span>
+        </label>
+        <label class="pl-repeat__choice{% if b.monthly != 'weekday' %} pl-repeat__choice--off{% endif %}" :class="{ 'pl-repeat__choice--off': monthly !== 'weekday' }">
+          <input type="radio" name="repeat_monthly" value="weekday" x-model="monthly"{% if b.monthly == 'weekday' %} checked{% endif %}>
+          <span class="pl-repeat__label pl-repeat__dim">On the</span>
+          <span class="pl-repeat__ctl">
+            <span class="pl-form-group pl-repeat__dim"><select name="repeat_ordinal" class="pl-repeat__ord" :disabled="monthly !== 'weekday'" aria-label="Which week">{% for n, word in picker.ordinals %}<option value="{{ n }}"{% if n == b.ordinal %} selected{% endif %}>{{ word }}</option>{% endfor %}</select></span>
+            <span class="pl-form-group pl-repeat__dim"><select name="repeat_weekday" class="pl-repeat__wday" :disabled="monthly !== 'weekday'" aria-label="Weekday">{% for day, name in picker.weekdays %}<option value="{{ day }}"{% if day == b.weekday %} selected{% endif %}>{{ name }}</option>{% endfor %}</select></span>
+          </span>
+        </label>
+      </div>
+    </div>
+    <div class="pl-repeat__summary" id="event-repeat-summary" aria-live="polite"
+         hx-get="{% url 'hub_event_repeat' %}"
+         hx-trigger="change from:#event-repeat"
+         hx-include="#id_starts_at, #event-repeat"
+         hx-select="#event-repeat-summary-body"
+         hx-target="this"
+         hx-swap="innerHTML"
+         hx-sync="this:replace">
+      {# Only the body is swapped, so this element and its trigger stay put through quick clicks. #}
+      <div id="event-repeat-summary-body">
+      {% if picker.errors %}
+      <ul class="pl-field-errors" id="id_repeat_error">{% for error in picker.errors %}<li class="pl-field-error">{{ error }}</li>{% endfor %}</ul>
+      {% elif picker.preview.sentence %}
+      <div class="pl-repeat__sentence">{{ picker.preview.sentence }}</div>
+      {% if picker.preview.next_dates %}<div class="pl-repeat__next">Next: {% for on in picker.preview.next_dates %}<strong>{{ on }}</strong>{% if not forloop.last %} · {% endif %}{% endfor %}</div>{% endif %}
+      {% if picker.preview.note %}<div class="pl-repeat__note">{{ picker.preview.note }}</div>{% endif %}
+      {% endif %}
+      </div>
+    </div>
+  </div>
+</div>
+{% endwith %}
