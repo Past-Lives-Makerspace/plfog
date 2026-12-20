@@ -205,7 +205,7 @@ class PublicClassViewSet(PublicClassesViewSet):
     lookup_field = "slug"
     lookup_value_regex = r"[-\w]+"
 
-    def list(self, request: Request) -> Response:
+    def list(self, request: Request, *args: Any, **kwargs: Any) -> Response:
         runs = public_api.open_runs()
         category = request.query_params.get("category", "").strip()
         if category:
@@ -215,7 +215,7 @@ class PublicClassViewSet(PublicClassesViewSet):
         cards = [public_api.class_card(request, group) for group in groups]
         return self.get_paginated_response(ClassCardSerializer(cards, many=True).data)
 
-    def retrieve(self, request: Request, slug: str) -> Response:
+    def retrieve(self, request: Request, slug: str, *args: Any, **kwargs: Any) -> Response:
         record = ClassRecord.objects.filter(slug=slug).first()
         detail = None if record is None else public_api.class_detail(request, record)
         if detail is None:
@@ -235,7 +235,7 @@ class PublicClassViewSet(PublicClassesViewSet):
 class PublicClassCategoryViewSet(PublicClassesViewSet):
     """``/api/v1/classes/categories/``: every Class Type the catalog shows."""
 
-    def list(self, request: Request) -> Response:
+    def list(self, request: Request, *args: Any, **kwargs: Any) -> Response:
         return self._paged(public_api.categories(request), ClassCategorySerializer)
 
 
@@ -251,5 +251,5 @@ class PublicClassCategoryViewSet(PublicClassesViewSet):
 class PublicClassInstructorViewSet(PublicClassesViewSet):
     """``/api/v1/classes/instructors/``: who teaches the open classes."""
 
-    def list(self, request: Request) -> Response:
+    def list(self, request: Request, *args: Any, **kwargs: Any) -> Response:
         return self._paged(public_api.instructors(request), ClassInstructorSerializer)

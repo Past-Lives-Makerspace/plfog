@@ -653,3 +653,37 @@ def describe_a_register_link_from_the_website():
         )
 
         assert client.session["visit_source"]["site"] == "pastlives.space"
+
+
+def describe_the_json_suffix():
+    @pytest.mark.parametrize("index", range(4))
+    def it_answers_like_the_plain_route_with_the_same_headers(client: Client, index: int):
+        url = _every_url()[index]
+        suffixed = f"{url.rstrip('/')}.json"
+
+        plain = client.get(url, HTTP_ORIGIN=ALLOWED)
+        response = client.get(suffixed, HTTP_ORIGIN=ALLOWED)
+
+        assert response.status_code == 200
+        assert response.json() == plain.json()
+        assert response["Access-Control-Allow-Origin"] == ALLOWED
+        assert response["Cache-Control"] == plain["Cache-Control"]
+        assert client.head(suffixed).status_code == 200
+
+    def it_404s_an_unknown_slug(client: Client):
+        response = client.get(f"{LIST}no-such-class.json", HTTP_ORIGIN=ALLOWED)
+
+        assert response.status_code == 404
+        assert response["Access-Control-Allow-Origin"] == ALLOWED
+
+
+def describe_the_reserved_names():
+    @pytest.mark.parametrize(("slug", "keys"), [("categories", CATEGORY_KEYS), ("instructors", INSTRUCTOR_KEYS)])
+    def it_answers_the_list_not_a_class_holding_that_slug(client: Client, slug: str, keys: set[str]):
+        run = _published("Bowl Turning", 3)
+        ClassRecord.objects.filter(pk=run.class_record_id).update(slug=slug)
+
+        rows = _results(client, f"{LIST}{slug}/")
+
+        assert rows
+        assert all(set(row) == keys for row in rows)

@@ -196,6 +196,8 @@ An entry in that list looks like this:
 }
 ```
 
+Two slugs are reserved: `/api/v1/classes/categories/` and `/api/v1/classes/instructors/` always answer those lists, so a class with either name as its slug cannot be read by it.
+
 To draw a class's own page, read `/api/v1/classes/<slug>/` with the entry's `slug` and give each
 of its `runs` a button to its `register_url`. The docs page has an example answer for every
 operation, under **classes**.
