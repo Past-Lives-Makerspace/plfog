@@ -25,7 +25,7 @@ from django.utils import timezone
 from core.models import SiteActivity
 from core.scheduled_jobs import SCHEDULED_JOBS, Cadence
 from social import autopost, meta, uploads
-from social.models import PUBLISH_LEASE, Asset, LostPublishClaim, Submission, SubmissionStatusError
+from social.models import PUBLISH_LEASE, Asset, LostPublishClaim, SocialSettings, Submission, SubmissionStatusError
 from tests.social.factories import AssetFactory, SubmissionFactory, make_post
 
 pytestmark = pytest.mark.django_db
@@ -123,6 +123,7 @@ class FakeMeta:
 @pytest.fixture
 def fake(settings, monkeypatch) -> FakeMeta:
     """Auto posting on, with Meta and the bucket faked."""
+    SocialSettings.objects.update_or_create(pk=1, defaults={"auto_publish": True})
     settings.META_SYSTEM_USER_TOKEN = "tok-Sennowhatch-secret"
     settings.META_IG_USER_ID = "17841400000000000"
     stand_in = FakeMeta()
@@ -690,6 +691,28 @@ def describe_when_unconfigured():
         setattr(settings, blank, "")
         assert _run(_at(DAY, 11)) == [autopost.OFF]
         assert fake.calls == [] and _fresh(post).publish_status == P.NONE
+
+
+def describe_when_switched_off():
+    """Morlock, 2026-12-19: posts go out from Meta Business Suite; the portal is the calendar and the inbox."""
+
+    def it_is_off_until_someone_turns_it_on():
+        assert SocialSettings.current().auto_publish is False
+
+    def it_publishes_nothing_even_with_meta_configured(fake):
+        post = _post()
+        SocialSettings.objects.filter(pk=1).update(auto_publish=False)
+        assert _run(_at(DAY, 11)) == [autopost.SWITCHED_OFF]
+        assert fake.calls == [] and _fresh(post).publish_status == P.NONE
+
+    def it_still_files_posts_made_outside_the_portal(fake, monkeypatch):
+        from social import instagram_sync
+
+        SocialSettings.objects.filter(pk=1).update(auto_publish=False)
+        monkeypatch.setattr(instagram_sync, "run", lambda: ["filed 1"])
+        out = io.StringIO()
+        call_command("publish_scheduled_posts", stdout=out)
+        assert out.getvalue().splitlines() == [f"  {autopost.SWITCHED_OFF}", "  filed 1"]
 
 
 def describe_publish_note():

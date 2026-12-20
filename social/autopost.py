@@ -39,7 +39,7 @@ from django.conf import settings
 from django.utils import timezone
 
 from social import class_posts, instagram_sync, meta, uploads
-from social.models import Asset, LostPublishClaim, Submission
+from social.models import Asset, LostPublishClaim, SocialSettings, Submission
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -64,6 +64,8 @@ POLL_SECONDS = 5.0
 
 OFF = "Auto posting is off: META_SYSTEM_USER_TOKEN or META_IG_USER_ID is blank."
 
+SWITCHED_OFF = "Auto posting is switched off: posts go out from Meta Business Suite (SocialSettings.auto_publish)."
+
 
 class _Clock:
     """The run's waiting budget, with the sleep and the stopwatch the specs replace."""
@@ -85,8 +87,11 @@ class _Clock:
 def run(*, sleep: Callable[[float], None] = time.sleep, monotonic: Callable[[], float] = time.monotonic) -> list[str]:
     """Publish every scheduled post whose time has come; one line per post it looked at.
 
-    Nothing happens while the Meta settings are blank (auto posting off).
+    Nothing happens while the team has it switched off (``SocialSettings.auto_publish``, off by default since
+    Morlock's 2026-12-19 call to post from Meta Business Suite) or the Meta settings are blank.
     """
+    if not SocialSettings.publishing_is_on():
+        return [SWITCHED_OFF]
     if not meta.is_configured():
         return [OFF]
     clock = _Clock(sleep, monotonic)
