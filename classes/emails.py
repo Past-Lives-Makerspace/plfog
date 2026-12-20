@@ -473,8 +473,8 @@ def _emit_review_request(
         percent = BillingSettings.load().class_guild_percent
         template_context["guild_percent"] = percent
         in_app_body = (
-            f"{instructor_name} requests approval for a class with no guild yet. Approving it adds it to "
-            f"your guild, which then supports the instructor and receives {percent.normalize():f}% of its sales."
+            f"{instructor_name} submitted a class with no guild yet. Move it into your guild from its review "
+            f"page, and your guild supports the instructor and earns {percent.normalize():f}% of its sales."
         )
     elif guild is not None:
         in_app_body = f"{instructor_name} in the {guild_name} Guild requests approval for their upcoming class dates."
@@ -658,9 +658,7 @@ def send_admin_review_request(offering: "ClassOffering", approval: "ClassApprova
     _emit_instructor_review_explainer(offering, approval)
 
 
-def send_class_review_decision(
-    offering: "ClassOffering", row: "ClassApproval", *, joined_guild: "Guild | None" = None
-) -> None:
+def send_class_review_decision(offering: "ClassOffering", row: "ClassApproval") -> None:
     """Emit the instructor's review-decision notice when any reviewer decides.
 
     One event per call carries the rich, outcome-specific decision email (preserved
@@ -675,9 +673,6 @@ def send_class_review_decision(
         approval publishes (#1183) (email + ``instructor_class_approved`` bell).
       * "Changes requested" with reviewer notes verbatim (email + ``instructor_changes_requested`` bell).
       * "Declined" with reviewer notes (email only — no bell row before).
-
-    ``joined_guild`` is the guild that took a guildless class in with this approval, which
-    the email names (#1804).
     """
     from classes.models import ClassApproval
     from core.events.senders import emit_with_email_shell
@@ -728,7 +723,6 @@ def send_class_review_decision(
         "edit_url": edit_url,
         "public_url": public_url,
         "fully_approved": fully_approved,
-        "joined_guild": joined_guild,
     }
     emit_with_email_shell(
         event_key,

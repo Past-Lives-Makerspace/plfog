@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from datetime import date
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, cast
@@ -101,8 +101,8 @@ if TYPE_CHECKING:
     from django.utils.safestring import SafeString
 
     from billing.models import GiftCertificate
-    from classes.models import GuildlessReview, RegistrationQuerySet
-    from membership.models import Member
+    from classes.models import GuildMoveOptions, RegistrationQuerySet
+    from membership.models import Guild, Member
 
 
 MIN_PAID_PRICE_CENTS = 100  # Floor for every class ($1.00). There is no free option (#368 item 5).
@@ -2065,38 +2065,14 @@ class ClassReviewDecisionForm(forms.Form):
         help_text="Optional when you approve. Required when you ask for changes or decline, "
         "so the instructor knows what to work on.",
     )
-    guild = forms.ChoiceField(
-        choices=[],
-        widget=forms.RadioSelect,
-        required=False,
-        label="Which guild takes this class",
-        help_text="Approving files the class under this guild.",
-    )
 
-    KEEP_GENERAL = "general"
-
-    def __init__(self, *args: Any, guildless: GuildlessReview | None = None, **kwargs: Any) -> None:
-        """Narrow the form for a guildless class's review (#1804).
-
-        Args:
-            guildless: What the viewer may do on a guildless class
-                (:meth:`ClassApproval.guildless_review_for`): only their decisions are offered,
-                and approving takes the class into one of their guilds, or keeps it General for
-                an admin who reviews a guild too. Someone with one guild and no General choice is
-                not asked; ``None`` leaves the form as it always was.
-        """
+    def __init__(self, *args: Any, decisions: Sequence[str] | None = None, **kwargs: Any) -> None:
+        """Offer only ``decisions`` when given: a guildless class's review narrows them (#1804,
+        :meth:`ClassApproval.guildless_decisions_for`). ``None`` leaves the form as it always was."""
         super().__init__(*args, **kwargs)
-        self.guild_options: list[tuple[str, str]] = []
-        if guildless is not None:
+        if decisions is not None:
             decision_field = cast(forms.ChoiceField, self.fields["decision"])
-            decision_field.choices = [c for c in decision_field.choices if c[0] in guildless.decisions]
-            self.guild_options = [(str(guild.pk), guild.name) for guild in guildless.guilds]
-            if self.guild_options and guildless.may_keep_general:
-                self.guild_options.append((self.KEEP_GENERAL, "Keep it General"))
-        if len(self.guild_options) > 1:
-            cast(forms.ChoiceField, self.fields["guild"]).choices = self.guild_options
-        else:
-            del self.fields["guild"]
+            decision_field.choices = [c for c in decision_field.choices if c[0] in decisions]
 
     def clean(self) -> dict:
         data = super().clean() or {}
@@ -2104,14 +2080,38 @@ class ClassReviewDecisionForm(forms.Form):
         notes = (data.get("notes") or "").strip()
         if decision in ("changes_requested", "denied") and not notes:
             self.add_error("notes", "Please leave a note so the instructor knows what to change.")
-        # The guild that takes the class in, or "" for an approval that leaves it where it is.
-        guild = ""
-        if decision == "approved" and self.guild_options:
-            guild = data.get("guild", "") if len(self.guild_options) > 1 else self.guild_options[0][0]
-            if not guild:
-                self.add_error("guild", "Pick which guild takes this class.")
-        data["guild"] = "" if guild == self.KEEP_GENERAL else guild
         return data
+
+
+class ClassGuildMoveForm(forms.Form):
+    """The review page's Guild dropdown: which guild a pending class belongs to (#1804).
+
+    Its options are :meth:`ClassOffering.guild_move_options` for the viewer, the class's own
+    guild selected; ``NO_GUILD`` is offered to admins and Class Approvers only.
+    """
+
+    NO_GUILD = "none"
+
+    guild = forms.ChoiceField(
+        choices=[],
+        label="Guild",
+        help_text="The guild this class belongs to. Moving it asks that guild's lead to review it.",
+    )
+
+    def __init__(self, *args: Any, offering: ClassOffering, options: GuildMoveOptions, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.guilds_by_value = {str(guild.pk): guild for guild in options.guilds}
+        choices = [(value, guild.name) for value, guild in self.guilds_by_value.items()]
+        if options.allows_no_guild:
+            choices.append((self.NO_GUILD, "No guild"))
+        field = cast(forms.ChoiceField, self.fields["guild"])
+        field.choices = choices
+        field.initial = str(offering.category.guild_id) if offering.category.guild_id else self.NO_GUILD
+
+    def chosen_guild(self) -> Guild | None:
+        """The guild picked, or None for No guild. Call after ``is_valid()``."""
+        value = self.cleaned_data["guild"]
+        return None if value == self.NO_GUILD else self.guilds_by_value[value]
 
 
 class DiscountCodeForm(forms.ModelForm):

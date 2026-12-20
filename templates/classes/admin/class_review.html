@@ -67,6 +67,16 @@
     {% endif %}
   </dl>
 
+  {% if move_form %}
+    {# The class's guild (#1804): admins move any pending class; a guild reviewer moves a class with no guild into theirs. #}
+    <form method="post" action="{% url 'classes:class_review_move' pk=offering.pk %}" class="pl-review-move" data-guild-move data-guidance-target="classes.take-into-guild" style="display:flex;align-items:flex-end;gap:0.75rem;flex-wrap:wrap;margin:0 0 1.5rem;">
+      {% csrf_token %}
+      {% if is_tokenized %}<input type="hidden" name="token" value="{{ approval.token }}">{% endif %}
+      <div style="flex:1 1 16rem;min-width:0;">{% include "components/form_field.html" with field=move_form.guild %}</div>
+      <button class="hub-btn" type="submit" style="margin-bottom:1rem;">Move</button>
+    </form>
+  {% endif %}
+
   {# Already-decided summary, a not-awaiting-review notice, OR the decision form #}
   {% if approval.decision and approval.closed_by_another_approval %}
     <div class="pl-review-notice" data-review-decided-by-another>
@@ -128,15 +138,6 @@
           {% for error in form.decision.errors %}<li class="pl-field-error">{{ error }}</li>{% endfor %}
         </ul>
       {% endif %}
-      {% if guildless %}
-        {# A class with no guild (#1804): approving takes it into the reviewer's guild. #}
-        <div class="pl-review-notice" data-guildless-copy data-guidance-target="classes.take-into-guild">
-          <div class="pl-review-notice__title">This class has no guild yet.</div>
-          <div class="pl-review-notice__body">
-            {% if guildless.guilds %}Approving adds it to your guild{% if guildless.may_keep_general %}, unless you keep it General{% endif %}. Your guild then supports the instructor and receives {{ guild_percent|floatformat:"-2" }}% of the class's sales. Asking for changes leaves it without a guild.{% elif user.is_authenticated %}Approving publishes it without a guild.{% else %}<a href="{% url 'account_login' %}?next={{ request.path|urlencode }}">Sign in</a> to approve it into your guild or decline it. From this link you can ask for changes or send the instructor a message.{% endif %}
-          </div>
-        </div>
-      {% endif %}
       <p class="pl-review-reassure">Approving publishes the class right away. Most classes go through a round or two of notes before they go live. Asking for changes is normal, and the instructor can resubmit as many times as they need.</p>
       <fieldset style="border:none;padding:0;margin:0 0 1rem;">
         <legend style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.1em;color:var(--hub-text-muted);margin-bottom:8px;">Your Response</legend>
@@ -150,23 +151,6 @@
           {% endfor %}
         </div>
       </fieldset>
-      {% if form.guild_options|length > 1 %}
-        <fieldset style="border:none;padding:0;margin:0 0 1rem;" data-guild-picker>
-          <legend style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.1em;color:var(--hub-text-muted);margin-bottom:8px;">{{ form.guild.label }}</legend>
-          {% if form.guild.errors %}
-            <ul class="pl-field-errors" style="margin-bottom:0.5rem;">{% for error in form.guild.errors %}<li class="pl-field-error">{{ error }}</li>{% endfor %}</ul>
-          {% endif %}
-          <div style="display:flex;flex-direction:column;gap:8px;">
-            {% for radio in form.guild %}
-              <label style="display:flex;align-items:center;gap:10px;padding:12px 14px;border:1px solid var(--hub-card-border);border-radius:8px;cursor:pointer;">
-                {{ radio.tag }}
-                <span style="font-size:15px;font-weight:600;">{{ radio.choice_label }}</span>
-              </label>
-            {% endfor %}
-          </div>
-          <p style="font-size:0.85rem;color:var(--hub-text-muted);margin:6px 0 0;">{{ form.guild.help_text }}</p>
-        </fieldset>
-      {% endif %}
       {% include "components/form_field.html" with field=form.notes %}
       <div style="display:flex;gap:0.75rem;flex-wrap:wrap;">
         <button class="hub-btn hub-btn--primary" type="submit">Submit</button>

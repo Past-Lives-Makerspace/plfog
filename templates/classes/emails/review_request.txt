@@ -4,10 +4,9 @@
 by {{ offering.staff_instructor_names }}{% if offering.category %} · {{ offering.category.name }}{% endif %}
 Price {{ offering.price_cents }} cents · Capacity {{ offering.capacity }}{% if offering.minimum_signups_at_stake %} · Needs {{ offering.minimum_signups }} to run{% endif %}
 
-{% if guildless %}This class has no guild yet. Approving it adds it to your guild and
-publishes it. Your guild then supports the instructor and receives
-{{ guild_percent|floatformat:"-2" }}% of the class's sales. You can also ask for changes
-without taking it in. Sign in to approve.
+{% if guildless %}This class has no guild yet. Move it into your guild from its review
+page, and your guild supports the instructor and earns
+{{ guild_percent|floatformat:"-2" }}% of its sales. Sign in to move it.
 {% else %}An instructor submitted this class for review, and you've been asked
 to approve the date. Approving it publishes the class. Open the review
 page to see details.

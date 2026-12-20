@@ -58,7 +58,6 @@ if TYPE_CHECKING:
     from billing.models import GiftCertificate
     from classes.forms import PaymentRefundForm, RegistrationMoveForm
     from core.integrations.eventbrite import ListingCheck
-    from classes.models import GuildlessReview
     from membership.models import Member
 
 from hub.toast import trigger_toast
@@ -103,6 +102,7 @@ from classes.table import prepare_table, table_search
 from classes.forms import (
     CategoryForm,
     ClassCancelForm,
+    ClassGuildMoveForm,
     ClassOfferingForm,
     ClassReviewDecisionForm,
     ClassSaleForm,
@@ -5623,29 +5623,20 @@ def _record_review_decision(
     role: str,
     approval: ClassApproval | None,
     form: ClassReviewDecisionForm,
-    guildless: GuildlessReview | None,
 ) -> tuple[int, str] | None:
     """Record the review form's decision; the message to redirect with, or None to show the form's error.
 
     A decision that lost the race to another reviewer records nothing and sends no email
-    (:meth:`ClassOffering.record_review_decision`). An approval that names a guild takes a
-    guildless class into it (:meth:`ClassOffering.take_into_guild`, #1804).
+    (:meth:`ClassOffering.record_review_decision`).
     """
-    joined_guild = None
     try:
-        if guildless is not None and form.cleaned_data["guild"]:
-            joined_guild = {str(guild.pk): guild for guild in guildless.guilds}[form.cleaned_data["guild"]]
-            decided = offering.take_into_guild(
-                joined_guild, user=cast("User", request.user), notes=form.cleaned_data["notes"]
-            )
-        else:
-            decided = offering.record_review_decision(
-                form.cleaned_data["decision"],
-                role=role,
-                approval=approval,
-                user=request.user if request.user.is_authenticated else None,
-                notes=form.cleaned_data["notes"],
-            )
+        decided = offering.record_review_decision(
+            form.cleaned_data["decision"],
+            role=role,
+            approval=approval,
+            user=request.user if request.user.is_authenticated else None,
+            notes=form.cleaned_data["notes"],
+        )
     except ValidationError as exc:
         # An unready class, or a lead gate that no longer speaks for this class: a form error.
         form.add_error(None, exc.messages[0])
@@ -5654,8 +5645,46 @@ def _record_review_decision(
         return messages.INFO, "Another reviewer already decided this class."
     decided.refresh_from_db()
     offering.refresh_from_db()
-    send_class_review_decision(offering, decided, joined_guild=joined_guild)
+    send_class_review_decision(offering, decided)
     return messages.SUCCESS, "Your decision has been recorded. Thanks for reviewing."
+
+
+@login_required
+@require_POST
+def class_review_move(request: HttpRequest, pk: int) -> HttpResponse:
+    """Move a pending class to another guild from its review page (#1804).
+
+    Who may move it where is :meth:`ClassOffering.guild_move_options`, checked again here and
+    in :meth:`ClassOffering.move_to_guild`; anyone else gets a 404. An admin lands back on the
+    page they moved it from (the admin review page once that link's gate is gone); a guild
+    reviewer lands on the review page of the gate the move opened for their guild.
+    """
+    offering = get_object_or_404(ClassOffering.objects.select_related("category__guild"), pk=pk)
+    options = offering.guild_move_options(request.user)
+    if options is None:
+        raise Http404("This class is not this viewer's to move.")
+    form = ClassGuildMoveForm(request.POST, offering=offering, options=options)
+    token = request.POST.get("token", "")
+    back = (
+        reverse("classes:class_review", kwargs={"token": token})
+        if token and ClassApproval.objects.filter(token=token, class_offering=offering).exists()
+        else reverse("classes:admin_class_review", kwargs={"pk": offering.pk})
+    )
+    if not form.is_valid():
+        messages.error(request, "Pick a guild from the list.")
+        return redirect(back)
+    guild = form.chosen_guild()
+    try:
+        gate = offering.move_to_guild(guild, user=cast("User", request.user))
+    except ValidationError as exc:
+        messages.error(request, exc.messages[0])
+        return redirect(back)
+    messages.success(request, f"Moved to {guild.name if guild is not None else 'No guild'}.")
+    if not options.allows_no_guild:
+        return redirect(gate.review_path)
+    if token and not ClassApproval.objects.filter(token=token).exists():
+        return redirect("classes:admin_class_review", pk=offering.pk)
+    return redirect(back)
 
 
 def _class_review_view(
@@ -5684,16 +5713,16 @@ def _class_review_view(
     settings_obj = ClassSettings.load()
     upcoming_sessions = list(offering.sessions.filter(starts_at__gte=timezone.now()).order_by("starts_at"))
 
-    from billing.models import BillingSettings
-
     # A guildless class's Admin gate reaches every guild's reviewers (#1804): each sees only
-    # the decisions they may record, and a reviewer approving picks the guild that takes it.
-    guildless = approval.guildless_review_for(request.user) if approval is not None and is_reviewable else None
-    form = ClassReviewDecisionForm(request.POST or None, guildless=guildless)
+    # the decisions they may record. A guild reviewer moves the class into their guild instead.
+    decisions = approval.guildless_decisions_for(request.user) if approval is not None and is_reviewable else None
+    form = ClassReviewDecisionForm(request.POST or None, decisions=decisions)
+    move_options = offering.guild_move_options(request.user)
+    move_form = ClassGuildMoveForm(offering=offering, options=move_options) if move_options is not None else None
     # A signed-in person who is not this guild's lead or a Class Reviewer cannot decide a
     # guild-lead gate (#816); the page shows them why instead of the form.
     may_decide = (approval is None or approval.may_be_decided_by(request.user)) and (
-        guildless is None or bool(guildless.decisions)
+        decisions is None or bool(decisions)
     )
     if (
         request.method == "POST"
@@ -5702,9 +5731,7 @@ def _class_review_view(
         and may_decide
         and form.is_valid()
     ):
-        outcome = _record_review_decision(
-            request, offering, role=role, approval=approval, form=form, guildless=guildless
-        )
+        outcome = _record_review_decision(request, offering, role=role, approval=approval, form=form)
         if outcome is not None:
             message_level, message = outcome
             messages.add_message(request, message_level, message)
@@ -5724,8 +5751,8 @@ def _class_review_view(
             "role": role,
             "is_reviewable": is_reviewable,
             "may_decide": may_decide,
-            "guildless": guildless,
-            "guild_percent": BillingSettings.load().class_guild_percent if guildless is not None else None,
+            "guildless": offering.is_guildless,
+            "move_form": move_form,
             "upcoming_sessions": upcoming_sessions,
             "is_tokenized": token is not None,
             "active_tab": "classes",

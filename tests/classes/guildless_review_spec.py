@@ -19,7 +19,7 @@ from django.urls import reverse
 from billing.models import BillingSettings
 from classes.factories import CategoryFactory, ClassOfferingFactory, InstructorFactory, UserFactory
 from classes.forms import ClassReviewDecisionForm
-from classes.models import Category, ClassApproval, ClassMessage, ClassOffering, GuildlessReview
+from classes.models import Category, ClassApproval, ClassMessage, ClassOffering, GuildMoveOptions
 from core.models import Notification
 from membership.models import AdminCapability, Guild, GuildStaffMembership, Member
 from tests.membership.factories import GuildFactory, GuildStaffMembershipFactory
@@ -192,12 +192,23 @@ def describe_AC2_the_review_request():
         assert _bells(space.lead_b) == 1
 
 
+def _move_url(offering: ClassOffering) -> str:
+    return reverse("classes:class_review_move", kwargs={"pk": offering.pk})
+
+
+def _move(client: Client, space: _Space, value: str, *, token: str | None = None):
+    data = {"guild": value}
+    if token is not None:
+        data["token"] = token
+    return client.post(_move_url(space.offering), data)
+
+
 def describe_AC3_the_copy():
     def it_tells_the_reviewer_in_the_email_with_the_live_percent(space: _Space):
         body = _digest(space.lead_b)
         assert "no guild yet" in body
-        assert "adds it to your guild" in body
-        assert "receives 10% of its sales" in body
+        assert "Move it into your guild from its review page" in body
+        assert "earns 10% of its sales" in body
 
     def it_reads_a_changed_percent():
         BillingSettings.objects.update_or_create(pk=1, defaults={"class_guild_percent": Decimal("12.50")})
@@ -207,66 +218,63 @@ def describe_AC3_the_copy():
             ready=True, status=ClassOffering.Status.DRAFT, category=CategoryFactory(name="Open Studio", slug="os")
         )
         offering.submit_for_review()
-        assert "receives 12.5% of its sales" in _digest(lead)
+        assert "earns 12.5% of its sales" in _digest(lead)
 
-    def it_tells_the_reviewer_on_the_review_page(client: Client, space: _Space):
+    def it_marks_the_review_page_no_guild_yet(client: Client, space: _Space):
         client.force_login(space.lead_b.user)
         html = client.get(_review_url(space.gate)).content.decode()
-        assert "data-guildless-copy" in html
         assert "data-no-guild-yet" in html
-        assert "Approving adds it to your guild" in html
-        assert "10% of the class" in html
 
 
-def describe_AC4_approving_takes_the_class_in():
-    def it_refiles_publishes_and_tells_the_instructor_the_guild(client: Client, space: _Space):
+def describe_AC4_moving_it_into_a_guild():
+    def it_shows_a_guild_reviewer_the_dropdown_with_their_guild(client: Client, space: _Space):
         client.force_login(space.reviewer_b.user)
-        response = client.post(_review_url(space.gate), {"decision": APPROVED, "notes": ""})
-        assert response.status_code == 302
+        html = client.get(_review_url(space.gate)).content.decode()
+        assert "data-guild-move" in html
+        assert 'data-guidance-target="classes.take-into-guild"' in html
+        assert "Beta Guild" in html
+        assert "No guild" not in html.split("data-guild-move")[1].split("</form>")[0]
+
+    def it_refiles_it_asks_the_lead_and_lands_on_the_new_review_page(client: Client, space: _Space):
+        client.force_login(space.reviewer_b.user)
+        response = _move(client, space, str(space.guild_b.pk), token=space.gate.token)
+        space.offering.refresh_from_db()
+        assert space.offering.status == ClassOffering.Status.PENDING
+        assert space.offering.category == space.category_of(space.guild_b)
+        gate = space.offering.approvals.get(role=ClassApproval.Role.GUILD_LEAD)
+        assert gate.opened_for_guild == space.guild_b
+        assert response["Location"] == _review_url(gate)
+        assert Notification.objects.filter(user=space.lead_b.user, url=_review_url(gate)).exists()
+        page = client.get(response["Location"]).content.decode()
+        assert "Moved to Beta Guild." in page
+
+    def it_closes_the_admin_gate_every_guild_was_sent(client: Client, space: _Space):
+        client.force_login(space.reviewer_b.user)
+        _move(client, space, str(space.guild_b.pk))
+        assert not ClassApproval.objects.filter(pk=space.gate.pk).exists()
+        assert not Notification.objects.unread().filter(url=_review_url(space.gate)).exists()
+
+    def it_lets_the_guild_approve_it_on_its_own_review_page(client: Client, space: _Space):
+        client.force_login(space.reviewer_b.user)
+        _move(client, space, str(space.guild_b.pk))
+        gate = space.offering.approvals.get(role=ClassApproval.Role.GUILD_LEAD)
+        client.post(_review_url(gate), {"decision": APPROVED, "notes": ""})
         space.offering.refresh_from_db()
         assert space.offering.status == ClassOffering.Status.PUBLISHED
         assert space.offering.category == space.category_of(space.guild_b)
-        decided = space.offering.approvals.get(role=ClassApproval.Role.GUILD_LEAD)
-        assert decided.decision == APPROVED
-        assert decided.decided_by == space.reviewer_b.user
-        assert decided.opened_for_guild == space.guild_b
-        space.gate.refresh_from_db()
-        assert space.gate.closed_by_another_approval is True
-        live = [m for m in mail.outbox if m.to == [space.instructor.user.email] and "is live" in m.subject]
-        assert len(live) == 1
-        assert "part of Beta Guild," in live[0].body
 
-    def it_does_not_ask_the_guilds_lead_about_the_gate_it_opened(client: Client, space: _Space):
-        client.force_login(space.reviewer_b.user)
-        client.post(_review_url(space.gate), {"decision": APPROVED, "notes": ""})
-        gate = space.offering.approvals.get(role=ClassApproval.Role.GUILD_LEAD)
-        assert not Notification.objects.filter(url=_review_url(gate)).exists()
-
-    def it_refuses_an_unready_class_and_leaves_it_guildless(client: Client, space: _Space):
-        ClassOffering.objects.filter(pk=space.offering.pk).update(capacity=0)
+    def it_offers_a_guild_reviewer_only_ask_for_changes(client: Client, space: _Space):
         client.force_login(space.lead_b.user)
-        response = client.post(_review_url(space.gate), {"decision": APPROVED, "notes": ""})
-        assert response.status_code == 200
-        space.offering.refresh_from_db()
-        assert space.offering.status == ClassOffering.Status.PENDING
-        assert space.offering.category == space.general
+        html = client.get(_review_url(space.gate)).content.decode()
+        assert 'value="changes_requested"' in html
+        assert 'value="approved"' not in html
+        assert 'value="denied"' not in html
 
-    def describe_take_into_guild():
-        def it_refuses_a_class_already_in_a_guild(space: _Space):
-            offering = ClassOfferingFactory(category=space.category_of(space.guild_a))
-            with pytest.raises(ValidationError, match="already in a guild"):
-                offering.take_into_guild(space.guild_a, user=space.lead_a.user)
-
-        def it_refuses_a_guild_the_reviewer_does_not_review(space: _Space):
-            with pytest.raises(ValidationError, match="Alpha Guild"):
-                space.offering.take_into_guild(space.guild_a, user=space.lead_b.user)
-
-        def it_refuses_a_login_with_no_member():
-            user = UserFactory(username="bare@example.com")
-            Member.objects.filter(user=user).delete()
-            offering = ClassOfferingFactory(category=CategoryFactory(name="Workshop", slug="workshop"))
-            with pytest.raises(ValidationError):
-                offering.take_into_guild(GuildFactory(name="Epsilon Guild"), user=user)
+    def it_refuses_a_guild_reviewer_approving_it_where_it_is(space: _Space):
+        with pytest.raises(ValidationError, match="Move this class into your guild first"):
+            space.offering.record_review_decision(
+                APPROVED, role="admin", approval=space.gate, user=space.lead_a.user, notes=""
+            )
 
 
 def describe_AC5_a_reviewer_of_several_guilds():
@@ -279,27 +287,23 @@ def describe_AC5_a_reviewer_of_several_guilds():
 
     def it_offers_each_of_their_guilds(client: Client, space: _Space, both: Member):
         client.force_login(both.user)
-        html = client.get(_review_url(space.gate)).content.decode()
-        assert "data-guild-picker" in html
-        assert "Alpha Guild" in html and "Beta Guild" in html
-        assert "Keep it General" not in html
+        form = client.get(_review_url(space.gate)).content.decode().split("data-guild-move")[1].split("</form>")[0]
+        assert "Alpha Guild" in form and "Beta Guild" in form
 
-    def it_asks_which_guild_before_approving(client: Client, space: _Space, both: Member):
+    def it_moves_it_into_the_guild_they_pick(client: Client, space: _Space, both: Member):
         client.force_login(both.user)
-        response = client.post(_review_url(space.gate), {"decision": APPROVED, "notes": ""})
-        assert "Pick which guild takes this class." in response.content.decode()
-        space.offering.refresh_from_db()
-        assert space.offering.status == ClassOffering.Status.PENDING
-
-    def it_files_it_under_the_guild_they_picked(client: Client, space: _Space, both: Member):
-        client.force_login(both.user)
-        client.post(_review_url(space.gate), {"decision": APPROVED, "notes": "", "guild": str(space.guild_b.pk)})
+        _move(client, space, str(space.guild_b.pk))
         space.offering.refresh_from_db()
         assert space.offering.category == space.category_of(space.guild_b)
 
-    def it_shows_no_picker_to_a_reviewer_of_one_guild(client: Client, space: _Space):
+    def it_refuses_a_guild_outside_their_list(client: Client, space: _Space):
+        other = GuildFactory(name="Zeta Guild", guild_lead=_person("lead-z"))
         client.force_login(space.lead_b.user)
-        assert "data-guild-picker" not in client.get(_review_url(space.gate)).content.decode()
+        response = _move(client, space, str(other.pk), token=space.gate.token)
+        assert response["Location"] == _review_url(space.gate)
+        space.offering.refresh_from_db()
+        assert space.offering.category == space.general
+        assert "Pick a guild from the list." in client.get(response["Location"]).content.decode()
 
 
 def describe_AC6_changes_and_messages_leave_it_guildless():
@@ -332,13 +336,13 @@ def describe_AC6_changes_and_messages_leave_it_guildless():
         assert space.offering.message_side(space.lead_a.user) is None
 
 
-def describe_who_may_decide_it():
-    def it_offers_the_signed_out_link_only_changes(client: Client, space: _Space):
+def describe_who_may_decide_or_move_it():
+    def it_offers_the_signed_out_link_only_changes_and_no_dropdown(client: Client, space: _Space):
         html = client.get(_review_url(space.gate)).content.decode()
         assert 'value="changes_requested"' in html
         assert 'value="approved"' not in html
         assert 'value="denied"' not in html
-        assert reverse("account_login") in html
+        assert "data-guild-move" not in html
 
     def it_refuses_an_approval_or_decline_posted_signed_out(client: Client, space: _Space):
         for decision in (APPROVED, DENIED):
@@ -346,17 +350,33 @@ def describe_who_may_decide_it():
         space.gate.refresh_from_db()
         assert space.gate.decision == ""
 
-    def it_never_offers_a_guild_reviewer_decline(client: Client, space: _Space):
+    def it_sends_a_signed_out_move_to_sign_in(client: Client, space: _Space):
+        response = _move(client, space, str(space.guild_b.pk))
+        assert reverse("account_login") in response["Location"]
+
+    def it_never_lets_a_guild_reviewer_decline(client: Client, space: _Space):
         client.force_login(space.lead_b.user)
         client.post(_review_url(space.gate), {"decision": DENIED, "notes": "No."})
         space.gate.refresh_from_db()
         assert space.gate.decision == ""
 
-    def it_shows_someone_who_reviews_no_guild_a_plain_reason(client: Client, space: _Space):
+    def it_shows_someone_who_reviews_no_guild_a_plain_reason_and_no_dropdown(client: Client, space: _Space):
         client.force_login(space.plain.user)
         html = client.get(_review_url(space.gate)).content.decode()
         assert "Only guild leads, Class Reviewers and admins can review it." in html
         assert 'name="decision"' not in html
+        assert "data-guild-move" not in html
+
+    def it_404s_a_move_by_someone_who_may_not(client: Client, space: _Space):
+        client.force_login(space.plain.user)
+        assert _move(client, space, str(space.guild_a.pk)).status_code == 404
+
+    def it_shows_a_guild_reviewer_no_dropdown_on_a_class_already_in_a_guild(client: Client, space: _Space):
+        offering = ClassOfferingFactory(ready=True, status="draft", category=space.category_of(space.guild_a))
+        offering.submit_for_review()
+        client.force_login(space.lead_a.user)
+        html = client.get(_review_url(offering.approvals.get())).content.decode()
+        assert "data-guild-move" not in html
 
     def it_lets_a_class_approver_decline(client: Client, space: _Space):
         client.force_login(space.approver.user)
@@ -364,21 +384,20 @@ def describe_who_may_decide_it():
         space.gate.refresh_from_db()
         assert space.gate.decision == DENIED
 
-    def describe_guildless_review_for():
+    def describe_guildless_decisions_for():
         def it_is_none_for_a_guilded_class_gate(space: _Space):
             offering = ClassOfferingFactory(ready=True, status="draft", category=space.category_of(space.guild_a))
             offering.submit_for_review()
-            assert offering.approvals.get().guildless_review_for(space.lead_a.user) is None
+            assert offering.approvals.get().guildless_decisions_for(space.lead_a.user) is None
 
-        def it_gives_a_superuser_every_decision_and_general(space: _Space):
+        def it_gives_a_superuser_every_decision(space: _Space):
             root = UserFactory(username="root1804@example.com", is_superuser=True, is_staff=True)
-            review = space.gate.guildless_review_for(root)
-            assert review == GuildlessReview(decisions=[APPROVED, CHANGES, DENIED], guilds=[], may_keep_general=True)
+            assert space.gate.guildless_decisions_for(root) == [APPROVED, CHANGES, DENIED]
 
         def it_gives_a_login_with_no_member_nothing(space: _Space):
             user = UserFactory(username="nomember@example.com")
             Member.objects.filter(user=user).delete()
-            assert space.gate.guildless_review_for(user).decisions == []
+            assert space.gate.guildless_decisions_for(user) == []
 
     def describe_refuse_guildless_decision():
         def it_lets_any_decision_through_on_a_guilded_gate(space: _Space):
@@ -398,77 +417,51 @@ def describe_who_may_decide_it():
             with pytest.raises(ValidationError, match="decline"):
                 space.gate.refuse_guildless_decision(DENIED, space.lead_a.user)
 
-        def it_refuses_a_guild_reviewer_approving_without_a_guild(space: _Space):
-            with pytest.raises(ValidationError, match="Pick which guild"):
-                space.offering.record_review_decision(
-                    APPROVED, role="admin", approval=space.gate, user=space.lead_a.user, notes=""
-                )
-
 
 def describe_AC7_one_guild_takes_it():
     def it_leaves_every_other_queue(client: Client, space: _Space):
         client.force_login(space.lead_b.user)
-        client.post(_review_url(space.gate), {"decision": APPROVED, "notes": ""})
+        _move(client, space, str(space.guild_b.pk))
         assert list(ClassOffering.objects.awaiting_guild_lead(space.lead_a)) == []
-        assert list(ClassOffering.objects.awaiting_guild_lead(space.reviewer_b)) == []
+        assert list(ClassOffering.objects.awaiting_guild_lead(space.reviewer_b)) == [space.offering]
 
-    def it_records_nothing_for_a_late_approval_and_says_so(client: Client, space: _Space):
+    def it_refuses_a_second_guilds_late_move_and_says_so(client: Client, space: _Space):
         late = Client()
         late.force_login(space.lead_a.user)
         client.force_login(space.lead_b.user)
-        client.post(_review_url(space.gate), {"decision": APPROVED, "notes": ""})
-        response = late.post(_review_url(space.gate), {"decision": APPROVED, "notes": ""})
-        assert "Another reviewer already decided this class." in response.content.decode()
-        space.offering.refresh_from_db()
-        assert space.offering.category == space.category_of(space.guild_b)
-        assert space.offering.approvals.filter(decided_by=space.lead_a.user).count() == 0
-
-    def it_returns_nothing_when_a_stale_copy_loses_the_race(space: _Space):
-        stale = ClassOffering.objects.get(pk=space.offering.pk)
-        assert space.offering.take_into_guild(space.guild_b, user=space.lead_b.user) is not None
-        assert stale.take_into_guild(space.guild_a, user=space.lead_a.user) is None
+        _move(client, space, str(space.guild_b.pk))
+        with pytest.raises(ValidationError, match="Another reviewer already moved this class into Beta Guild"):
+            space.offering.move_to_guild(space.guild_a, user=space.lead_a.user)
+        assert late.post(_move_url(space.offering), {"guild": str(space.guild_a.pk)}).status_code == 404
         space.offering.refresh_from_db()
         assert space.offering.category == space.category_of(space.guild_b)
 
+    def it_records_nothing_on_the_old_link_once_moved(client: Client, space: _Space):
+        late = Client()
+        late.force_login(space.lead_a.user)
+        client.force_login(space.lead_b.user)
+        _move(client, space, str(space.guild_b.pk))
+        response = late.post(_review_url(space.gate), {"decision": CHANGES, "notes": "Too late."})
+        assert "not awaiting review" in response.content.decode()
+        space.offering.refresh_from_db()
+        assert space.offering.status == ClassOffering.Status.PENDING
 
-def describe_AC8_an_admin_approving():
-    def it_publishes_the_class_guildless_with_no_picker(client: Client, space: _Space):
+    def it_tells_a_lead_whose_gate_an_admin_approval_closed(client: Client, space: _Space):
+        offering = ClassOfferingFactory(ready=True, status="draft", category=space.category_of(space.guild_a))
+        offering.submit_for_review()
+        gate = offering.approvals.get()
+        offering.approve(space.approver.user)
+        client.force_login(space.lead_a.user)
+        assert "Another reviewer already decided this class." in client.get(_review_url(gate)).content.decode()
+
+
+def describe_AC8_admins():
+    def it_publishes_the_class_guildless_when_an_admin_approves(client: Client, space: _Space):
         client.force_login(space.approver.user)
-        html = client.get(_review_url(space.gate)).content.decode()
-        assert "data-guild-picker" not in html
-        assert "Approving publishes it without a guild." in html
         client.post(_review_url(space.gate), {"decision": APPROVED, "notes": ""})
         space.offering.refresh_from_db()
         assert space.offering.status == ClassOffering.Status.PUBLISHED
         assert space.offering.category == space.general
-
-    def describe_an_admin_who_also_leads_a_guild():
-        @pytest.fixture
-        def admin_lead(space: _Space) -> Member:
-            admin = _person("admin-lead")
-            Member.objects.filter(pk=admin.pk).update(fog_role=Member.FogRole.ADMIN)
-            GuildStaffMembershipFactory(guild=space.guild_a, member=admin, role=Role.SECRETARY, can_review_classes=True)
-            return admin
-
-        def it_offers_their_guild_or_keep_it_general(client: Client, space: _Space, admin_lead: Member):
-            client.force_login(admin_lead.user)
-            html = client.get(_review_url(space.gate)).content.decode()
-            assert "data-guild-picker" in html
-            assert "Keep it General" in html
-            assert "unless you keep it General" in html
-
-        def it_keeps_it_general_when_asked(client: Client, space: _Space, admin_lead: Member):
-            client.force_login(admin_lead.user)
-            client.post(_review_url(space.gate), {"decision": APPROVED, "notes": "", "guild": "general"})
-            space.offering.refresh_from_db()
-            assert space.offering.status == ClassOffering.Status.PUBLISHED
-            assert space.offering.category == space.general
-
-        def it_takes_it_in_when_they_pick_their_guild(client: Client, space: _Space, admin_lead: Member):
-            client.force_login(admin_lead.user)
-            client.post(_review_url(space.gate), {"decision": APPROVED, "notes": "", "guild": str(space.guild_a.pk)})
-            space.offering.refresh_from_db()
-            assert space.offering.category == space.category_of(space.guild_a)
 
     def it_approves_from_the_admin_review_page_too(client: Client, space: _Space):
         client.force_login(space.approver.user)
@@ -479,6 +472,103 @@ def describe_AC8_an_admin_approving():
         space.offering.refresh_from_db()
         assert space.offering.status == ClassOffering.Status.PUBLISHED
         assert space.offering.category == space.general
+
+    def it_shows_an_admin_every_guild_and_no_guild_with_the_current_one_selected(client: Client, space: _Space):
+        client.force_login(space.approver.user)
+        html = client.get(_review_url(space.gate)).content.decode()
+        form = html.split("data-guild-move")[1].split("</form>")[0]
+        assert "Alpha Guild" in form and "Beta Guild" in form
+        assert 'value="none" selected' in form
+
+    def it_moves_a_guildless_class_into_a_guild_and_returns_to_the_admin_page(client: Client, space: _Space):
+        client.force_login(space.approver.user)
+        response = _move(client, space, str(space.guild_a.pk), token=space.gate.token)
+        assert response["Location"] == reverse("classes:admin_class_review", kwargs={"pk": space.offering.pk})
+        space.offering.refresh_from_db()
+        assert space.offering.category == space.category_of(space.guild_a)
+        assert not ClassApproval.objects.filter(pk=space.gate.pk).exists()
+
+    def it_moves_a_class_between_guilds(client: Client, space: _Space):
+        offering = ClassOfferingFactory(ready=True, status="draft", category=space.category_of(space.guild_a))
+        offering.submit_for_review()
+        client.force_login(space.approver.user)
+        client.post(_move_url(offering), {"guild": str(space.guild_b.pk)})
+        offering.refresh_from_db()
+        assert offering.category == space.category_of(space.guild_b)
+        assert offering.approvals.get(decision="").opened_for_guild == space.guild_b
+
+    def it_moves_a_class_out_to_general_which_asks_every_guild(client: Client, space: _Space):
+        offering = ClassOfferingFactory(ready=True, status="draft", category=space.category_of(space.guild_a))
+        offering.submit_for_review()
+        client.force_login(space.approver.user)
+        response = client.post(_move_url(offering), {"guild": "none"})
+        offering.refresh_from_db()
+        assert offering.category == space.general
+        gate = offering.approvals.get(decision="")
+        assert gate.role == ClassApproval.Role.ADMIN
+        assert Notification.objects.filter(user=space.lead_b.user, url=_review_url(gate)).exists()
+        assert "Moved to No guild." in client.get(response["Location"]).content.decode()
+
+    def it_keeps_a_guildless_class_where_it_is_on_no_guild(client: Client, space: _Space):
+        client.force_login(space.approver.user)
+        response = _move(client, space, "none", token=space.gate.token)
+        assert response["Location"] == _review_url(space.gate)
+        space.offering.refresh_from_db()
+        assert space.offering.category == space.general
+
+    def it_leaves_a_class_already_in_the_guild_alone(client: Client, space: _Space):
+        offering = ClassOfferingFactory(ready=True, status="draft", category=space.category_of(space.guild_a))
+        offering.submit_for_review()
+        gate = offering.approvals.get()
+        client.force_login(space.approver.user)
+        client.post(_move_url(offering), {"guild": str(space.guild_a.pk)})
+        assert offering.approvals.get(decision="") == gate
+
+    def it_says_why_when_there_is_no_general_class_type(client: Client, space: _Space):
+        offering = ClassOfferingFactory(ready=True, status="draft", category=space.category_of(space.guild_a))
+        offering.submit_for_review()
+        space.general.name = "Renamed"
+        space.general.save(update_fields=["name"])
+        client.force_login(space.approver.user)
+        response = client.post(_move_url(offering), {"guild": "none"})
+        assert "There is no General class type" in client.get(response["Location"]).content.decode()
+        offering.refresh_from_db()
+        assert offering.category == space.category_of(space.guild_a)
+
+
+def describe_move_to_guild():
+    def it_refuses_a_class_no_longer_pending(space: _Space):
+        root = UserFactory(username="root-move@example.com", is_superuser=True, is_staff=True)
+        stale = ClassOffering.objects.get(pk=space.offering.pk)
+        space.gate.decide(CHANGES, notes="Add the dates.")
+        with pytest.raises(ValidationError, match="no longer awaiting review"):
+            stale.move_to_guild(space.guild_a, user=root)
+
+    def it_refuses_someone_who_may_not_move_a_guildless_class(space: _Space):
+        with pytest.raises(ValidationError, match="Only guild leads"):
+            space.offering.move_to_guild(space.guild_a, user=space.plain.user)
+
+    def it_refuses_a_guild_reviewer_taking_it_out_to_no_guild(space: _Space):
+        with pytest.raises(ValidationError, match="Only admins and Class Approvers"):
+            space.offering.move_to_guild(None, user=space.lead_a.user)
+
+    def it_refuses_a_guild_the_reviewer_does_not_review(space: _Space):
+        with pytest.raises(ValidationError, match="into Alpha Guild"):
+            space.offering.move_to_guild(space.guild_a, user=space.lead_b.user)
+
+    def describe_guild_move_options():
+        def it_is_none_signed_out(space: _Space):
+            assert space.offering.guild_move_options(None) is None
+
+        def it_is_none_for_a_login_with_no_member(space: _Space):
+            user = UserFactory(username="nomember-move@example.com")
+            Member.objects.filter(user=user).delete()
+            assert space.offering.guild_move_options(user) is None
+
+        def it_gives_a_superuser_every_guild_and_no_guild(space: _Space):
+            root = UserFactory(username="root-opts@example.com", is_superuser=True, is_staff=True)
+            options = space.offering.guild_move_options(root)
+            assert options == GuildMoveOptions(guilds=[space.guild_a, space.guild_b], allows_no_guild=True)
 
 
 def describe_what_stays_as_it_was():
@@ -513,20 +603,10 @@ def describe_what_stays_as_it_was():
 
 
 def describe_the_decision_form():
-    def it_is_unchanged_without_a_guildless_review():
+    def it_is_unchanged_without_narrowed_decisions():
         form = ClassReviewDecisionForm({"decision": APPROVED, "notes": ""})
         assert form.is_valid()
-        assert form.cleaned_data["guild"] == ""
-        assert "guild" not in form.fields
 
-    def it_fills_in_a_lone_guild(space: _Space):
-        review = GuildlessReview(decisions=[APPROVED, CHANGES], guilds=[space.guild_b], may_keep_general=False)
-        form = ClassReviewDecisionForm({"decision": APPROVED, "notes": ""}, guildless=review)
-        assert form.is_valid()
-        assert form.cleaned_data["guild"] == str(space.guild_b.pk)
-
-    def it_leaves_the_guild_blank_when_asking_for_changes(space: _Space):
-        review = GuildlessReview(decisions=[APPROVED, CHANGES], guilds=[space.guild_b], may_keep_general=False)
-        form = ClassReviewDecisionForm({"decision": CHANGES, "notes": "More photos."}, guildless=review)
-        assert form.is_valid()
-        assert form.cleaned_data["guild"] == ""
+    def it_refuses_a_decision_it_was_not_offered():
+        form = ClassReviewDecisionForm({"decision": APPROVED, "notes": ""}, decisions=[CHANGES])
+        assert not form.is_valid()

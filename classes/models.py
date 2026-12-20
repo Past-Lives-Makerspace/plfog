@@ -2594,9 +2594,6 @@ class ClassOffering(HeroCropMixin, models.Model):
     def save(self, *args, **kwargs) -> None:
         from django.conf import settings
 
-        # A class taken into a guild from its review page (#1804) is refiled and approved in
-        # one step, so the gate the refile opens is decided at once and its lead is not asked.
-        notify_reviewer: bool = kwargs.pop("notify_reviewer", True)
         delete_orphan_on_replace(self, "image")
         creating = self._state.adding
         old = None
@@ -2665,7 +2662,7 @@ class ClassOffering(HeroCropMixin, models.Model):
         # database never moved and mail a lead about a class still filed elsewhere.
         category_written = update_fields is None or bool({"category", "category_id"} & set(update_fields))
         if old is not None and old.category_id != self.category_id and category_written:
-            self._repoint_open_guild_lead_gate(notify=notify_reviewer)
+            self._repoint_open_guild_lead_gate()
         if old is not None:
             self._carry_to_class(old, update_fields)
             self._queue_google_calendar_sync(old, update_fields)
@@ -3088,7 +3085,7 @@ class ClassOffering(HeroCropMixin, models.Model):
         self._notify_reviewer(row)
         return [row]
 
-    def _repoint_open_guild_lead_gate(self, *, notify: bool = True) -> None:
+    def _repoint_open_guild_lead_gate(self) -> None:
         """Re-ask the right guild when a class under review is re-filed under another one.
 
         A gate is an invitation to one guild's lead, and the emailed link is how they
@@ -3123,10 +3120,6 @@ class ClassOffering(HeroCropMixin, models.Model):
         changing save in ``atomic``, so there is nothing to roll back behind it today; a
         caller that starts to should move this to ``transaction.on_commit`` rather than
         leave a live link pointing at a row that never existed.
-
-        Args:
-            notify: False opens the gate without asking its lead, for :meth:`take_into_guild`,
-                which decides that gate in the same transaction (#1804).
         """
         if self.status != self.Status.PENDING:
             return
@@ -3139,9 +3132,7 @@ class ClassOffering(HeroCropMixin, models.Model):
         self.approvals.filter(role=ClassApproval.Role.GUILD_LEAD, decision="").delete()
         if not wanted and self.approvals.filter(role=ClassApproval.Role.ADMIN, decision="").exists():
             return
-        row = self._open_review_gate()
-        if notify:
-            self._notify_reviewer(row)
+        self._notify_reviewer(self._open_review_gate())
 
     def _open_review_gate(self) -> "ClassApproval":
         """Create the single approval row that opens this class's review.
@@ -3227,45 +3218,78 @@ class ClassOffering(HeroCropMixin, models.Model):
                 return None
         return approval
 
-    def take_into_guild(self, guild: "Guild", *, user: "User", notes: str = "") -> "ClassApproval | None":
-        """Approve a guildless class into ``guild`` and publish it (#1804).
+    def guild_move_options(self, user: "AbstractBaseUser | AnonymousUser | None") -> "GuildMoveOptions | None":
+        """Where ``user`` may move this class from its review page, or None when they may not (#1804).
 
-        The reviewer's approval files the class under the guild's category through the normal
-        save, so :meth:`_repoint_open_guild_lead_gate` opens that guild's gate (silently: it is
-        decided here, so its lead is not asked), and the reviewer then approves that gate,
-        which publishes the class and closes its Admin gate like any guild lead's approval.
-        The class is locked first, so of two guilds approving at once only one takes it.
-
-        Returns:
-            The approved guild gate, or None when another reviewer decided the class first and
-            nothing was recorded.
-
-        Raises:
-            ValidationError: The class is already in a guild, ``user`` does not review classes
-                for ``guild``, or the class is not ready to publish.
+        Only a pending class moves. An admin, a superuser or a Class Approver may move any of
+        them into any guild that can take a class (:meth:`guilds_taking_classes`) or out to no
+        guild. A guild lead or Class Reviewer may move a class with no guild into one of the
+        guilds they review (:meth:`guilds_reviewed_by`). Nobody else, and nobody signed out.
         """
+        if self.status != self.Status.PENDING or user is None or not user.is_authenticated:
+            return None
         from membership.models import Member
 
-        if not self.is_guildless:
-            raise ValidationError("This class is already in a guild.")
         member = Member.objects.filter(user_id=user.pk).first()
-        if member is None or not self.guilds_reviewed_by(member).filter(pk=guild.pk).exists():
-            raise ValidationError(f"You do not review classes for {guild.name}.")
-        if not self.is_ready:
-            raise ValidationError(self.readiness_error("publish"))
+        if getattr(user, "is_superuser", False) or (member is not None and ClassApproval._is_class_admin(member)):
+            return GuildMoveOptions(guilds=list(self.guilds_taking_classes().order_by("name")), allows_no_guild=True)
+        if member is None or not self.is_guildless:
+            return None
+        guilds = list(self.guilds_reviewed_by(member))
+        return GuildMoveOptions(guilds=guilds, allows_no_guild=False) if guilds else None
+
+    def move_to_guild(self, guild: "Guild | None", *, user: "User") -> "ClassApproval":
+        """Refile this pending class under ``guild``'s category, or with no guild, from its review page (#1804).
+
+        The move is a normal category save, so :meth:`_repoint_open_guild_lead_gate` opens the
+        new guild's gate and asks its lead, or reopens the Admin gate for a class moved out of
+        its guild. A class with no guild moved into one also loses its open Admin gate: that
+        link went to every guild's reviewers and must not decide a class that now has a guild.
+        Moving a class where it already is changes nothing. The class is locked first, so of
+        two reviewers moving it at once the second is told it already moved.
+
+        Returns:
+            The class's open review gate after the move.
+
+        Raises:
+            ValidationError: The class is no longer pending, another reviewer already moved it,
+                ``user`` may not move it there, or there is no General class type to move it to.
+        """
         with transaction.atomic():
-            status = (
-                ClassOffering.objects.select_for_update().filter(pk=self.pk).values_list("status", flat=True).first()
-            )
-            if status != self.Status.PENDING:
-                return None
-            # guilds_taking_classes() admits only guilds with a category, so there is always one.
-            self.category = guild.categories.order_by("pk")[0]
-            self.save(update_fields=["category", "updated_at"], notify_reviewer=False)
-            gate = self.approvals.get(role=ClassApproval.Role.GUILD_LEAD, decision="")
-            gate.class_offering = self
-            gate.decide(ClassApproval.Decision.APPROVED, user=user, notes=notes)
-        return gate
+            ClassOffering.objects.select_for_update().filter(pk=self.pk).values_list("pk", flat=True).first()
+            self.refresh_from_db(fields=["status", "category"])
+            if self.status != self.Status.PENDING:
+                raise ValidationError("This class is no longer awaiting review.")
+            options = self.guild_move_options(user)
+            if options is None:
+                if not self.is_guildless:
+                    raise ValidationError(f"Another reviewer already moved this class into {self.category.guild}.")
+                raise ValidationError("Only guild leads, Class Reviewers and admins can move this class.")
+            if guild is None:
+                if not options.allows_no_guild:
+                    raise ValidationError("Only admins and Class Approvers can take a class out of its guild.")
+                category = (
+                    self.category
+                    if self.is_guildless
+                    else Category.objects.filter(guild__isnull=True, name="General").first()
+                )
+                if category is None:
+                    raise ValidationError("There is no General class type to move this class to.")
+            else:
+                if guild.pk not in {option.pk for option in options.guilds}:
+                    raise ValidationError(f"You cannot move this class into {guild.name}.")
+                # guilds_taking_classes() admits only guilds with a category, so there is always one.
+                category = guild.categories.order_by("pk")[0]
+            was_guildless = self.is_guildless
+            if category.guild_id != self.category.guild_id:
+                self.category = category
+                self.save(update_fields=["category", "updated_at"])
+            if was_guildless and guild is not None:
+                stale = self.approvals.filter(role=ClassApproval.Role.ADMIN, decision="")
+                ClassApproval.mark_review_bells_read(list(stale.values_list("token", flat=True)))
+                stale.delete()
+        # A pending class always holds an open gate: the move keeps or reopens one.
+        return self.approvals.filter(decision="").latest("created_at")
 
     def publish(self, actor: "User | None", *, by_approval: bool = False) -> None:
         """The single place a class goes live: stamps the row and logs it.
@@ -5768,16 +5792,15 @@ class ClassApprovalQuerySet(models.QuerySet["ClassApproval"]):
         return {url for url, token in token_by_url.items() if token in open_tokens}
 
 
-class GuildlessReview(NamedTuple):
-    """What one person may do on a guildless class's review page (#1804).
+class GuildMoveOptions(NamedTuple):
+    """Where one person may move a pending class from its review page (#1804).
 
-    ``decisions`` are the decisions they may record; ``guilds`` the guilds they may take the
-    class into; ``may_keep_general`` whether they may approve it as it is, with no guild.
+    ``guilds`` are the guilds they may move it into, name ordered; ``allows_no_guild`` whether
+    they may also move it out to no guild (admins and Class Approvers only).
     """
 
-    decisions: Sequence[str]
     guilds: list["Guild"]
-    may_keep_general: bool
+    allows_no_guild: bool
 
 
 class ClassApproval(models.Model):
@@ -6011,54 +6034,41 @@ class ClassApproval(models.Model):
             AdminCapability.Capability.CLASS_APPROVER
         )
 
-    def guildless_review_for(self, user: "AbstractBaseUser | AnonymousUser | None") -> GuildlessReview | None:
-        """What ``user`` may do on this gate when it is a guildless class's Admin gate, else None (#1804).
+    def guildless_decisions_for(self, user: "AbstractBaseUser | AnonymousUser | None") -> list[str] | None:
+        """The decisions ``user`` may record when this is a guildless class's Admin gate, else None (#1804).
 
         The emailed link reaches every guild's reviewers, so the token alone only asks for
         changes (messages are the thread's, unchanged). Signed in, an admin, a superuser or a
-        Class Approver may record any decision, and approve the class into a guild they review
-        or keep it General; a guild lead or Class Reviewer may approve it into one of their
-        guilds or ask for changes, never decline. Anyone else signed in may record nothing.
+        Class Approver may record any decision, and an approval publishes the class with no
+        guild. A guild lead or Class Reviewer may only ask for changes here: to approve, they
+        move the class into their guild and approve it on that guild's review page. Anyone else
+        signed in may record nothing.
         """
         if self.role != self.Role.ADMIN or not self.class_offering.is_guildless:
             return None
-        every = [self.Decision.APPROVED, self.Decision.CHANGES_REQUESTED, self.Decision.DENIED]
         if user is None or not user.is_authenticated:
-            return GuildlessReview(decisions=[self.Decision.CHANGES_REQUESTED], guilds=[], may_keep_general=False)
+            return [self.Decision.CHANGES_REQUESTED]
         from membership.models import Member
 
         member = Member.objects.filter(user_id=user.pk).first()
-        guilds = list(ClassOffering.guilds_reviewed_by(member)) if member is not None else []
         if getattr(user, "is_superuser", False) or (member is not None and self._is_class_admin(member)):
-            return GuildlessReview(decisions=every, guilds=guilds, may_keep_general=True)
-        if guilds:
-            return GuildlessReview(
-                decisions=[self.Decision.APPROVED, self.Decision.CHANGES_REQUESTED],
-                guilds=guilds,
-                may_keep_general=False,
-            )
-        return GuildlessReview(decisions=[], guilds=[], may_keep_general=False)
+            return [self.Decision.APPROVED, self.Decision.CHANGES_REQUESTED, self.Decision.DENIED]
+        if member is not None and ClassOffering.guilds_reviewed_by(member).exists():
+            return [self.Decision.CHANGES_REQUESTED]
+        return []
 
     def refuse_guildless_decision(self, decision: str, user: "User | None") -> None:
-        """Raise ``ValidationError`` when ``user`` may not record ``decision`` here as it is (#1804).
-
-        Only a guildless class's Admin gate is narrowed (:meth:`guildless_review_for`). An
-        approval recorded on that gate keeps the class General, so it needs someone who may keep
-        it General; a guild reviewer's approval goes through :meth:`ClassOffering.take_into_guild`.
-        """
-        review = self.guildless_review_for(user)
-        if review is None:
+        """Raise ``ValidationError`` when ``user`` may not record ``decision`` here (#1804, :meth:`guildless_decisions_for`)."""
+        decisions = self.guildless_decisions_for(user)
+        if decisions is None or decision in decisions:
             return
         if user is None or not user.is_authenticated:
-            if decision not in review.decisions:
-                raise ValidationError("Sign in to approve or decline this class.")
-            return
-        if not review.decisions:
+            raise ValidationError("Sign in to approve or decline this class.")
+        if not decisions:
             raise ValidationError("Only guild leads, Class Reviewers and admins can review a class with no guild.")
-        if decision not in review.decisions:
-            raise ValidationError("Only admins and Class Approvers can decline a class.")
-        if decision == self.Decision.APPROVED and not review.may_keep_general:
-            raise ValidationError("Pick which guild takes this class.")
+        if decision == self.Decision.APPROVED:
+            raise ValidationError("Move this class into your guild first, then approve it on its review page.")
+        raise ValidationError("Only admins and Class Approvers can decline a class.")
 
     def decide(self, decision: str, user: "User | None" = None, notes: str = "") -> bool:
         """Record a reviewer decision and trigger the offering's lifecycle hook.
