@@ -6,7 +6,7 @@ shows whole inside a fold with a Read More toggle. Run with ``pytest -m e2e`` on
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, time, timedelta
 from typing import Any
 
 from django.urls import reverse
@@ -23,7 +23,11 @@ CALENDAR_READY = "() => !!(document.querySelector('.pl-calendar-page') || {})._x
 
 def _open(page: Any, live_server: Any, login_via_code: Any, *, width: int) -> Any:
     MembershipPlanFactory()
-    start = timezone.now() + timedelta(days=1)
+    # The page shows the current Monday to Sunday week, so the event sits on this week's Sunday
+    # evening: tomorrow is next week on a Sunday, and the page never shows it (red every Sunday).
+    today = timezone.localdate()
+    sunday = today + timedelta(days=6 - today.weekday())
+    start = timezone.make_aware(datetime.combine(sunday, time(22, 0)))
     CalendarEvent.objects.create(
         guild=None,
         source="general",
@@ -32,7 +36,7 @@ def _open(page: Any, live_server: Any, login_via_code: Any, *, width: int) -> An
         description=LONG_DESCRIPTION,
         url="",
         start_dt=start,
-        end_dt=start + timedelta(hours=2),
+        end_dt=start + timedelta(hours=1, minutes=59),
         fetched_at=timezone.now(),
     )
     login_via_code("calendar-read-more@example.com")
