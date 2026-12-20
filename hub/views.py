@@ -8437,7 +8437,7 @@ def _event_delete_confirm_message(event: CommunityEvent) -> str:
         )
     else:
         message = "It'll be removed before it's ever announced. This can't be undone."
-    if event.recurrence != CommunityEvent.Recurrence.NONE:
+    if event.is_recurring:
         message += " This removes the whole series."
     return message
 
@@ -8470,7 +8470,7 @@ def _skip_dates_context(event: CommunityEvent, url: str) -> dict[str, Any]:
     """
     from hub.forms import SKIP_STRETCH_FORM_ID, EventSkipDatesForm
 
-    if event.pk is None or event.recurrence == CommunityEvent.Recurrence.NONE:
+    if event.pk is None or not event.is_recurring:
         return {}
     return {
         "skip_dates_url": url,
@@ -9837,14 +9837,13 @@ def _render_event_page(
     """
     from hq.models import EventHub
     from hub.calendar_entries import google_calendar_event_url
-    from membership.models import CommunityEvent
 
     ctx = _get_hub_context(request)
     on_member_surface = getattr(request, "surface", "members") == "members"
     edit_url = _event_edit_url(request, event)
     can_edit = on_member_surface and edit_url is not None
     can_manage = on_member_surface and can_administer_events(request)
-    is_recurring = event.recurrence != CommunityEvent.Recurrence.NONE
+    is_recurring = event.is_recurring
     # A guest account sees the page a signed-out visitor sees: the count, never the member names, and the guest form
     # (with its honeypot and rate limit) rather than the members' one tap RSVP.
     viewer_is_member = request.user.is_authenticated and not _is_guest_account(request)

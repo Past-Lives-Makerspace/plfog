@@ -154,13 +154,17 @@ def describe_CommunityEvent():
             assert list(CommunityEvent.objects.site_wide().filter(event_type="event"))
 
     def describe_recurrence():
-        def it_occurrence_ordinal_returns_2_for_a_2nd_saturday(db):
-            event = CommunityEventFactory(starts_at=_aware(2026, 7, 11, 18), ends_at=_aware(2026, 7, 11, 20))
-            assert event._occurrence_ordinal() == 2
+        def it_stores_a_monthly_rule_on_the_2nd_saturday(db):
+            event = CommunityEventFactory(
+                starts_at=_aware(2026, 7, 11, 18), ends_at=_aware(2026, 7, 11, 20), recurrence="monthly"
+            )
+            assert event.rrule == "FREQ=MONTHLY;BYDAY=2SA"
 
-        def it_occurrence_ordinal_returns_minus_1_for_a_5th_weekday(db):
-            event = CommunityEventFactory(starts_at=_aware(2026, 5, 30, 18), ends_at=_aware(2026, 5, 30, 20))
-            assert event._occurrence_ordinal() == -1
+        def it_stores_the_last_weekday_for_a_5th_week_start(db):
+            event = CommunityEventFactory(
+                starts_at=_aware(2026, 5, 30, 18), ends_at=_aware(2026, 5, 30, 20), recurrence="monthly"
+            )
+            assert event.rrule == "FREQ=MONTHLY;BYDAY=-1SA"
 
         def it_occurrences_in_returns_the_start_for_a_nonrecurring_in_window(db):
             event = CommunityEventFactory(starts_at=_aware(2026, 7, 11, 18), ends_at=_aware(2026, 7, 11, 20))

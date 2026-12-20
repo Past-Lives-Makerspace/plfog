@@ -11002,10 +11002,7 @@ class CommunityEventQuerySet(models.QuerySet):
         (:attr:`CommunityEvent.series_ends_on` before today) lists with the past instead (#1781)."""
         return self.filter(
             Q(ends_at__gte=timezone.now())
-            | (
-                ~Q(recurrence=CommunityEvent.Recurrence.NONE)
-                & (Q(series_ends_on__isnull=True) | Q(series_ends_on__gte=timezone.localdate()))
-            )
+            | (~Q(rrule="") & (Q(series_ends_on__isnull=True) | Q(series_ends_on__gte=timezone.localdate())))
         )
 
     def with_skips(self) -> CommunityEventQuerySet:
@@ -11022,8 +11019,8 @@ class CommunityEventQuerySet(models.QuerySet):
         the window — a plain ``starts_at`` BETWEEN filter would wrongly drop a series.
         """
         return self.filter(
-            (Q(recurrence=CommunityEvent.Recurrence.NONE) & Q(starts_at__date__gte=frm, starts_at__date__lte=to))
-            | (~Q(recurrence=CommunityEvent.Recurrence.NONE) & Q(starts_at__date__lte=to))
+            (Q(rrule="") & Q(starts_at__date__gte=frm, starts_at__date__lte=to))
+            | (~Q(rrule="") & Q(starts_at__date__lte=to))
         )
 
     def studio_hours(self) -> CommunityEventQuerySet:
@@ -11088,8 +11085,7 @@ class CommunityEventQuerySet(models.QuerySet):
         recurring, so it is never past, and a draft, proposal or declined row never happened at all.
         """
         return self.published().filter(
-            Q(recurrence=CommunityEvent.Recurrence.NONE, ends_at__lt=timezone.now())
-            | Q(series_ends_on__lt=timezone.localdate())
+            Q(rrule="", ends_at__lt=timezone.now()) | Q(series_ends_on__lt=timezone.localdate())
         )
 
     def due_to_publish(self, now: datetime_type) -> CommunityEventQuerySet:
@@ -11114,9 +11110,7 @@ class CommunityEventQuerySet(models.QuerySet):
         bugs/2026-12-11-a-retry-set-with-no-way-out.md.
         """
         cutoff = (now or timezone.now()) - RETRY_AFTER_EVENT_ENDS
-        return self.exclude(recurrence=CommunityEvent.Recurrence.NONE, ends_at__lt=cutoff).exclude(
-            series_ends_on__lt=timezone.localdate(cutoff)
-        )
+        return self.exclude(rrule="", ends_at__lt=cutoff).exclude(series_ends_on__lt=timezone.localdate(cutoff))
 
     def needs_push(self, now: datetime_type | None = None) -> CommunityEventQuerySet:
         """Published rows whose Google sync is pending or failed (the retry set), until they are long over."""
@@ -11162,7 +11156,7 @@ class CommunityEventQuerySet(models.QuerySet):
         return (
             self.published()
             .exclude(event_type=CommunityEvent.EventType.STUDIO_HOURS)
-            .exclude(recurrence=CommunityEvent.Recurrence.NONE)
+            .exclude(rrule="")
             .exclude(discord_event_id="")
             .filter(discord_sync_state=CommunityEvent.SyncState.SYNCED, discord_pushed_occurrence__isnull=False)
         )
@@ -11180,7 +11174,7 @@ class CommunityEventQuerySet(models.QuerySet):
         return (
             self.published()
             .exclude(event_type=CommunityEvent.EventType.STUDIO_HOURS)
-            .exclude(recurrence=CommunityEvent.Recurrence.NONE)
+            .exclude(rrule="")
             .exclude(discord_event_id="")
             .filter(discord_sync_state=CommunityEvent.SyncState.SYNCED, discord_pushed_occurrence__isnull=True)
         )
@@ -11268,17 +11262,6 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
     # of them "Public event" would misdescribe what a member is looking at. Drives
     # ``badge_label``, so this list is the only place the exceptions live.
     SELF_NAMING_TYPES: tuple[str, ...] = (EventType.LEAD_MEETING, EventType.STUDIO_HOURS)
-
-    # Months between occurrences for each recurring choice (semi-monthly walks
-    # monthly but emits two dates per month — see ``occurrences_in``).
-    _MONTH_INTERVALS: dict[str, int] = {
-        Recurrence.SEMI_MONTHLY.value: 1,
-        Recurrence.MONTHLY.value: 1,
-        Recurrence.EVERY_2_MONTHS.value: 2,
-        Recurrence.EVERY_3_MONTHS.value: 3,
-        Recurrence.EVERY_6_MONTHS.value: 6,
-        Recurrence.YEARLY.value: 12,
-    }
 
     # (toggle field, days-before) pairs for the opt-in reminder pings. One place to add
     # an offset later; drives ``enabled_reminder_offsets`` and the reminder source.
@@ -11398,6 +11381,17 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
             "Whether and how often this event repeats. 'Every week' repeats on the same weekday; "
             "the monthly options recur on the same weekday-of-month as the start (e.g. the 2nd "
             "Saturday); 'Twice a month' adds the same weekday two weeks later."
+        ),
+    )
+    rrule = models.CharField(
+        max_length=200,
+        blank=True,
+        default="",
+        db_default="",
+        help_text=(
+            "How the event repeats, as an RFC 5545 rule without the RRULE: prefix "
+            "(e.g. FREQ=MONTHLY;BYDAY=-1WE for the last Wednesday); blank when it does not repeat. "
+            "Built from Repeats and the start on every save until the composer's repeat picker writes it."
         ),
     )
     series_ends_on = models.DateField(
@@ -11679,8 +11673,14 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
         cropped copy is cut or dropped (:meth:`_sync_hero_crop_copy`) and a replaced file
         leaves storage. A save naming ``photo`` writes the box and the copy with it, so a
         cleared photo never leaves a stale copy behind.
+
+        Every save also rebuilds ``rrule`` from Repeats and the start (:meth:`sync_rule`), and
+        a targeted save naming either writes the rule with them.
         """
         update_fields = kwargs.get("update_fields")
+        self.sync_rule()
+        if update_fields is not None and {"recurrence", "starts_at"} & set(update_fields):
+            kwargs["update_fields"] = update_fields = [*update_fields, "rrule"]
         if update_fields is not None and "photo" not in update_fields:
             super().save(*args, **kwargs)
             return
@@ -11778,12 +11778,29 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
         self.hero_crop_x = self.hero_crop_y = self.hero_crop_w = self.hero_crop_h = None
         self.save()
 
-    # --- Recurrence (virtual expansion, reusing _nth_weekday) -----------------
+    # --- Recurrence (the stored RRULE, expanded virtually; #1780) -------------
 
-    def _occurrence_ordinal(self) -> int:
-        """Which weekday-of-month the start falls on: 1–4, or -1 for a 5th (treated as 'last')."""
-        n = (timezone.localtime(self.starts_at).day - 1) // 7 + 1
-        return -1 if n == 5 else n
+    def sync_rule(self) -> None:
+        """Build ``rrule`` from Repeats and the start (:func:`membership.repeats.rule_for_choice`).
+
+        Called by every ``save()`` and by a caller holding an unsaved event, until the
+        composer's repeat picker writes the rule itself (#1780 part 2).
+        """
+        from membership.repeats import rule_for_choice
+
+        self.rrule = rule_for_choice(self.recurrence, timezone.localtime(self.starts_at)) if self.starts_at else ""
+
+    @property
+    def is_recurring(self) -> bool:
+        """Whether the event repeats: it has a rule."""
+        return bool(self.rrule)
+
+    @property
+    def repeat_label(self) -> str:
+        """The rule as a plain sentence ('Every month on the last Wednesday'), or ``""`` for a one-off."""
+        from membership.repeats import sentence_for
+
+        return sentence_for(self.rrule)
 
     def occurrences_in(self, frm: date_type, to: date_type) -> list[datetime_type]:
         """Start datetimes of every occurrence whose start-date is within ``[frm, to]``.
@@ -11807,7 +11824,7 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
         query, remembered on the instance so a loop over this event's dates pays it once.
         :meth:`skip_dates` and :meth:`restore_date` forget it.
         """
-        if self.pk is None or self.recurrence == self.Recurrence.NONE:
+        if self.pk is None or not self.is_recurring:
             return frozenset()
         return frozenset(skip.date for skip in self.skips.all())
 
@@ -11830,16 +11847,14 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
         when that is later), each marked skipped or not, then every later skipped date still to
         come, so a date skipped far ahead by a stretch can always be restored from the card.
         """
+        from membership.repeats import next_starts
+
         today = timezone.localdate()
         frm = max(today, timezone.localdate(self.starts_at))
-        if self.recurrence == self.Recurrence.WEEKLY:
-            reach = timedelta(weeks=self.SKIP_CARD_DATES)
-        else:
-            reach = timedelta(days=31 * self._MONTH_INTERVALS[self.recurrence] * self.SKIP_CARD_DATES)
         skipped = self.skipped_dates
         rows = [
             SkipCardDate(start=start, skipped=timezone.localdate(start) in skipped)
-            for start in self._series_starts(frm, frm + reach)[: self.SKIP_CARD_DATES]
+            for start in next_starts(self.rrule, timezone.localtime(self.starts_at), frm, self.SKIP_CARD_DATES)
         ]
         listed = {row.on for row in rows}
         rows += [
@@ -11865,7 +11880,7 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
         Raises:
             ValueError: When the event does not repeat.
         """
-        if self.recurrence == self.Recurrence.NONE:
+        if not self.is_recurring:
             raise ValueError("Only a repeating event has dates to skip.")
         already = self.skipped_dates
         new = [
@@ -11914,100 +11929,33 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
         """Start datetimes of every date the series falls on within ``[frm, to]``, skipped or not.
 
         Never past :attr:`series_ends_on` (#1781), so :meth:`occurrences_in` and every reader stop
-        there without a filter of their own. ``NONE`` yields ``[starts_at]`` when in window; ``MONTHLY`` walks months from the
-        anchor, projecting the same nth weekday via :func:`_nth_weekday`, preserving the
-        original time-of-day (and therefore the duration). Each occurrence's end is
-        ``occurrence start + (ends_at - starts_at)`` (computed by the caller).
+        there without a filter of their own. A one-off yields ``[starts_at]`` when in window. A
+        series expands its ``rrule`` on the local wall clock from the start
+        (:func:`membership.repeats.expand`), so every date keeps
+        the start's time of day across a clock change, and the duration with it: each
+        occurrence ends at ``occurrence start + (ends_at - starts_at)`` (computed by the caller).
         """
+        from membership.repeats import expand
+
         local_start = timezone.localtime(self.starts_at)
-        if self.recurrence == self.Recurrence.NONE:
+        if not self.is_recurring:
             return [self.starts_at] if frm <= local_start.date() <= to else []
         if self.series_ends_on is not None:
             to = min(to, self.series_ends_on)
-
-        if self.recurrence == self.Recurrence.WEEKLY:
-            # Weekly is not month-anchored, so it is expanded before the monthly machinery.
-            # Walk from the first matching weekday on/after ``frm`` (never before the anchor),
-            # advancing 7 days at a time and rebuilding each occurrence in local time so a
-            # DST boundary keeps the wall-clock time (mirrors the monthly ``replace`` below).
-            anchor_date = local_start.date()
-            start_date = max(anchor_date, frm)
-            days_ahead = (local_start.weekday() - start_date.weekday()) % 7
-            cursor = start_date + timedelta(days=days_ahead)
-            weekly_occurrences: list[datetime_type] = []
-            while cursor <= to:
-                weekly_occurrences.append(local_start.replace(year=cursor.year, month=cursor.month, day=cursor.day))
-                cursor = cursor + timedelta(days=7)
-            return weekly_occurrences
-
-        from dateutil.relativedelta import FR, MO, SA, SU, TH, TU, WE, relativedelta
-
-        weekdays = (MO, TU, WE, TH, FR, SA, SU)
-        wd = weekdays[local_start.weekday()]
-        ord_ical = self._occurrence_ordinal()
-        ordinal = 5 if ord_ical == -1 else ord_ical  # _nth_weekday treats ordinal 5 as 'last'
-        anchor_date = local_start.date()
-        interval = self._MONTH_INTERVALS[self.recurrence]
-        is_semi_monthly = self.recurrence == self.Recurrence.SEMI_MONTHLY
-
-        # Align the first iterated month to the interval grid relative to the anchor, so a
-        # far-future window doesn't walk month-by-month from a long-past anchor.
-        months_to_window = (frm.year - anchor_date.year) * 12 + (frm.month - anchor_date.month)
-        steps = max(0, -(-months_to_window // interval))  # ceil division, clamped at 0
-        month_cursor = anchor_date.replace(day=1) + relativedelta(months=steps * interval)
-
-        occurrences: list[datetime_type] = []
-        while month_cursor <= to:
-            occ_date = _nth_weekday(month_cursor, wd, ordinal)
-            candidates = [occ_date]
-            # Twice a month is the nth and nth+2 weekday when both fit in the month, as
-            # ical_rrule says. A second date spilling into the next month was listed only when
-            # the window began in the earlier month, so the same date came and went with it.
-            second = occ_date + relativedelta(weeks=2)
-            if is_semi_monthly and second.month == occ_date.month:
-                candidates.append(second)
-            for occ in candidates:
-                if occ >= anchor_date and frm <= occ <= to:
-                    occurrences.append(local_start.replace(year=occ.year, month=occ.month, day=occ.day))
-            month_cursor = month_cursor + relativedelta(months=interval)
-        return occurrences
+        return expand(self.rrule, local_start, frm, to)
 
     def ical_rrule(self) -> str:
-        """The iCal ``RRULE`` body (no ``RRULE:`` prefix) for this event, or ``""`` for none.
+        """The iCal ``RRULE`` body (no ``RRULE:`` prefix) for this event, or ``""`` for none: the stored rule.
 
-        Subscribed calendars expand this themselves, so the export emits one VEVENT per
-        series instead of a row per occurrence. The monthly family recurs on the same nth
-        weekday (with an ``INTERVAL`` for every-N-months); yearly pins the month too;
-        twice-a-month lists the nth and nth+2 weekday when both fit in a month. A series with
-        an end date (#1781) closes with ``UNTIL``, the end of that local day in UTC, the form
-        RFC 5545 requires beside a ``DTSTART`` that names its zone.
+        Subscribed calendars and Google expand it themselves, so the export emits one VEVENT
+        per series instead of a row per occurrence. A series with an end date (#1781) closes
+        with ``UNTIL``, the end of that local day in UTC, the form RFC 5545 requires beside a
+        ``DTSTART`` that names its zone.
         """
-        if self.recurrence == self.Recurrence.NONE:
-            return ""
-        rule = self._ical_cadence()
-        if self.series_ends_on is None:
-            return rule
+        if not self.rrule or self.series_ends_on is None:
+            return self.rrule
         last_moment = timezone.make_aware(datetime_type.combine(self.series_ends_on, time_type.max))
-        return f"{rule};UNTIL={last_moment.astimezone(UTC):%Y%m%dT%H%M%SZ}"
-
-    def _ical_cadence(self) -> str:
-        """The ``RRULE`` body for this series' cadence alone, before any ``UNTIL``."""
-        local_start = timezone.localtime(self.starts_at)
-        weekday = ("MO", "TU", "WE", "TH", "FR", "SA", "SU")[local_start.weekday()]
-        if self.recurrence == self.Recurrence.WEEKLY:
-            # Weekly is not month-anchored — a plain BYDAY off the local start weekday.
-            # This is what the Google push-out (Part C) emits for studio hours + weekly meetings.
-            return f"FREQ=WEEKLY;BYDAY={weekday}"
-        ordinal = self._occurrence_ordinal()
-        if self.recurrence == self.Recurrence.YEARLY:
-            return f"FREQ=YEARLY;BYMONTH={local_start.month};BYDAY={ordinal}{weekday}"
-        if self.recurrence == self.Recurrence.SEMI_MONTHLY:
-            second = ordinal + 2
-            byday = f"{ordinal}{weekday},{second}{weekday}" if 1 <= ordinal <= 3 else f"{ordinal}{weekday}"
-            return f"FREQ=MONTHLY;BYDAY={byday}"
-        interval = self._MONTH_INTERVALS[self.recurrence]
-        interval_part = "" if interval == 1 else f"INTERVAL={interval};"
-        return f"FREQ=MONTHLY;{interval_part}BYDAY={ordinal}{weekday}"
+        return f"{self.rrule};UNTIL={last_moment.astimezone(UTC):%Y%m%dT%H%M%SZ}"
 
     def ics_vevent_lines(self, start: datetime_type) -> list[str]:
         """The iCal ``VEVENT`` lines (``BEGIN:VEVENT`` … ``END:VEVENT``) for this event from ``start``.
@@ -12085,7 +12033,7 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
 
         A series with no end date is never over.
         """
-        if self.recurrence == self.Recurrence.NONE:
+        if not self.is_recurring:
             return self.ends_at < timezone.now()
         return self.series_ends_on is not None and self.series_ends_on < timezone.localdate()
 
@@ -12098,7 +12046,7 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
         yet started (every date so far skipped counts as not started) and a series already ended
         are removed for good.
         """
-        if self.recurrence == self.Recurrence.NONE or self.series_ends_on is not None:
+        if not self.is_recurring or self.series_ends_on is not None:
             return False
         now = timezone.now()
         if self.starts_at > now:
@@ -12178,12 +12126,12 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
     def when_display(self) -> str:
         """'Sat, Jul 12 · 6:00 PM – 8:00 PM' style, for notification copy and tooltips.
 
-        Appends the recurrence label (e.g. ' · Every week') for a repeating series so the
+        Appends the repeat label (e.g. ' · Every week on Wednesday') for a repeating series so the
         single launch announcement makes the cadence clear.
         """
         when = self.when_display_for(self.starts_at)
-        if self.recurrence != self.Recurrence.NONE:
-            when += f" · {self.get_recurrence_display()}"
+        if self.is_recurring:
+            when += f" · {self.repeat_label}"
         return when
 
     @property
@@ -12241,7 +12189,7 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
         return FlyerWhen(
             date=local_start.strftime("%A, %B %-d"),
             time=f"{local_start.strftime('%-I:%M %p')} to {local_end.strftime('%-I:%M %p')}",
-            cadence=self.get_recurrence_display() if self.recurrence != self.Recurrence.NONE else "",
+            cadence=self.repeat_label,
         )
 
     def enabled_reminder_offsets(self) -> list[int]:
@@ -12303,7 +12251,7 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
         The event page reads it (:meth:`occurrence_start`), so a link from one date opens the
         page, and its Add to calendar, on that date rather than the series' first.
         """
-        if self.recurrence == self.Recurrence.NONE:
+        if not self.is_recurring:
             return ""
         return f"?date={timezone.localdate(start).isoformat()}"
 
@@ -13497,8 +13445,8 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
         ]
         if self.location:
             fields.append({"name": "Location", "value": self.location})
-        if self.recurrence != self.Recurrence.NONE:
-            fields.append({"name": "Repeats", "value": self.get_recurrence_display()})
+        if self.is_recurring:
+            fields.append({"name": "Repeats", "value": self.repeat_label})
         fields.append(self.attendees_field())
         embed: dict[str, Any] = {
             "title": self.title,

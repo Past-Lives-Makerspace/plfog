@@ -1150,7 +1150,9 @@ def describe_the_eyebrow():
 
     def it_carries_the_recurrence_pill_for_a_series(client: Client):
         event = CommunityEventFactory(community=True, recurrence=CommunityEvent.Recurrence.WEEKLY)
-        assert "data-recurrence-pill>Every week<" in _page_url_body(client, event)
+        assert f"data-recurrence-pill>Every week on {timezone.localtime(event.starts_at):%A}<" in _page_url_body(
+            client, event
+        )
         assert "data-recurrence-pill" not in _page_url_body(client, CommunityEventFactory(community=True))
 
 

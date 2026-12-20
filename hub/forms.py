@@ -4538,6 +4538,7 @@ def event_send_hints(
     event = None
     if starts_at is not None:
         event = CommunityEvent(starts_at=starts_at, ends_at=starts_at + timedelta(hours=1), recurrence=repeat)
+        event.sync_rule()
     now = now or timezone.now()
     first_tick = next_tick(publish_at if publish_at is not None and publish_at > now else now)
     after = first_tick + timedelta(seconds=1)  # strictly after the mark: see above
@@ -4782,7 +4783,7 @@ class EventSkipDatesForm(forms.Form):
         cleaned = self.cleaned_data
         if self.errors:
             return cleaned
-        if self.event.recurrence == CommunityEvent.Recurrence.NONE:
+        if not self.event.is_recurring:
             raise forms.ValidationError("Only a repeating event has dates to skip.")
         first: date_type = cleaned["first"]
         last: date_type = cleaned["last"] or first

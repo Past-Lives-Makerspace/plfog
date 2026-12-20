@@ -185,7 +185,7 @@ def describe_discord_announcement_embed():
     def it_adds_repeats_only_for_a_recurring_series():
         recurring = _future_event(recurrence=CommunityEvent.Recurrence.WEEKLY)
         fields = {f["name"]: f["value"] for f in recurring.discord_announcement_embed()["fields"]}
-        assert fields["Repeats"] == "Every week"
+        assert fields["Repeats"] == f"Every week on {timezone.localtime(recurring.starts_at):%A}"
         oneoff = [f["name"] for f in _future_event().discord_announcement_embed()["fields"]]
         assert "Repeats" not in oneoff
 
