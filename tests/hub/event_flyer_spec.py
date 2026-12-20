@@ -191,7 +191,7 @@ def describe_the_sheet():
 
         body = client.get(_flyer(event)).content.decode()
 
-        assert "data-evfl-cadence>Every week</span>" in body
+        assert f"data-evfl-cadence>Every week on {timezone.localtime(event.starts_at):%A}</span>" in body
 
 
 def describe_flyer_when():
@@ -217,7 +217,7 @@ def describe_flyer_when():
         assert upcoming > timezone.now() - timedelta(hours=2)
         assert when.date == upcoming.strftime("%A, %B %-d")
         assert when.time == "6:00 PM to 8:00 PM"
-        assert when.cadence == "Every week"
+        assert when.cadence == f"Every week on {first:%A}"
 
 
 def describe_the_url_helpers():

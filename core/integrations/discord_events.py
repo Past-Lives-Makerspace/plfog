@@ -43,6 +43,7 @@ if TYPE_CHECKING:
     from django.contrib.auth.models import User
 
     from membership.models import CommunityEvent
+    from membership.repeats import RepeatRule
 
 logger = logging.getLogger(__name__)
 
@@ -269,14 +270,42 @@ def _crosses_utc_date_line(event: CommunityEvent) -> bool:
     return False
 
 
+def _native_rule(event: CommunityEvent) -> RepeatRule | None:
+    """The event's stored rule when it is a shape Discord's API is documented to accept, else None.
+
+    Discord's recurrence rule (docs.discord.com, Guild Scheduled Event, "System limitations",
+    read 2026-12-19) takes, besides daily sets FOG never makes: weekly on exactly one weekday
+    with an interval of 1 or 2; monthly on one nth weekday (``by_n_weekday``, n 1 to 5) with
+    an interval of 1; yearly on one month and day of month. Only the first two are mapped:
+    - weekly, one plain weekday, every week or every other week;
+    - monthly, one weekday in week 1 to 4, every month, when the start stays on its local
+      calendar day in UTC all year (see :func:`_crosses_utc_date_line`).
+    The last weekday (``-1``) has no Discord form: ``n=5`` is the 5th weekday, which a month
+    with four lacks, so a last-weekday series is not mapped (before #1780 it went as ``n=5``
+    while FOG and Google kept the last weekday). Everything else (several weekdays, a day of
+    the month, every 2+ months, yearly) takes the single-next-occurrence fallback.
+    """
+    from membership.repeats import RepeatRule
+
+    if not event.is_recurring:
+        return None
+    rule = RepeatRule.parse(event.rrule)
+    if rule.by_month or rule.by_month_day or len(rule.by_day) != 1:
+        return None
+    ordinal = rule.by_day[0][0]
+    if rule.freq == "WEEKLY":
+        return rule if rule.interval in (1, 2) and ordinal is None else None
+    if rule.freq == "MONTHLY" and rule.interval == 1 and ordinal in (1, 2, 3, 4):
+        return None if _crosses_utc_date_line(event) else rule
+    return None
+
+
 def pushes_as_native_series(event: CommunityEvent) -> bool:
     """Whether Discord can hold this event as one recurring Scheduled Event (a rule), as
     opposed to the single-next-occurrence fallback.
 
-    Weekly always can. Monthly can when the start stays on its local calendar day in UTC all
-    year (see :func:`_crosses_utc_date_line`); the other cadences (every-2/3/6-months,
-    twice-a-month, yearly-by-weekday) never can. The cron uses this to catch a series that
-    was pushed as a rule before the map tightened.
+    Only a shape :func:`_native_rule` maps can. The cron uses this to catch a series that was
+    pushed as a rule before the map tightened.
 
     Nor can a series with a skipped date today or later (#1760): Discord's public API has no
     way to except one date from a rule, so the series takes the fallback, whose dates come
@@ -285,14 +314,10 @@ def pushes_as_native_series(event: CommunityEvent) -> bool:
     """
     from django.utils import timezone
 
-    from membership.models import CommunityEvent as CE
-
     today = timezone.localdate()
     if any(on >= today for on in event.skipped_dates):
         return False
-    if event.recurrence == CE.Recurrence.WEEKLY:
-        return True
-    return event.recurrence == CE.Recurrence.MONTHLY and not _crosses_utc_date_line(event)
+    return _native_rule(event) is not None
 
 
 def _recurrence_rule_for(event: CommunityEvent, start: datetime) -> dict[str, Any] | None:
@@ -319,10 +344,8 @@ def _recurrence_rule_for(event: CommunityEvent, start: datetime) -> dict[str, An
     :func:`series_needs_reanchor`).
 
     The **monthly** rule is the one exception to "from the pushed start": its week and weekday
-    come from the anchor's local calendar position, which under the gate below is its UTC
-    position in every month, so a 5th-week anchor (FOG's "last Friday") stays ``n=5`` rather
-    than following whichever week the pushed occurrence happens to land in (a last-Friday
-    series pushed from Aug 28, the 4th Friday, would otherwise tell Discord "4th Friday").
+    come from the stored rule (#1780), which under the gate below is its UTC position in every
+    month, rather than whichever week the pushed occurrence happens to land in.
 
     A monthly series that crosses the date line has no rule at all. Discord counts the nth
     weekday on the UTC calendar, and "the nth Saturday in UTC" is not "the nth Friday in
@@ -336,20 +359,17 @@ def _recurrence_rule_for(event: CommunityEvent, start: datetime) -> dict[str, An
     """
     from datetime import UTC
 
-    from django.utils import timezone
-
-    from membership.models import CommunityEvent as CE
-
     if not pushes_as_native_series(event):
         return None
-    if event.recurrence == CE.Recurrence.WEEKLY:
-        return {"frequency": _FREQUENCY_WEEKLY, "interval": 1, "by_weekday": [start.astimezone(UTC).weekday()]}
-    anchor = timezone.localtime(event.starts_at)
-    return {
-        "frequency": _FREQUENCY_MONTHLY,
-        "interval": 1,
-        "by_n_weekday": [{"n": (anchor.day - 1) // 7 + 1, "day": anchor.weekday()}],
-    }
+    rule = cast("RepeatRule", _native_rule(event))
+    if rule.freq == "WEEKLY":
+        return {
+            "frequency": _FREQUENCY_WEEKLY,
+            "interval": rule.interval,
+            "by_weekday": [start.astimezone(UTC).weekday()],
+        }
+    ordinal, weekday = rule.by_day[0]
+    return {"frequency": _FREQUENCY_MONTHLY, "interval": 1, "by_n_weekday": [{"n": ordinal, "day": weekday}]}
 
 
 def _next_occurrence(event: CommunityEvent) -> datetime | None:
@@ -378,9 +398,7 @@ def _series_start(event: CommunityEvent) -> datetime:
     occurrence carries the UTC offset in force on its own date, which is what keeps the
     series at its local time across a clock change.
     """
-    from membership.models import CommunityEvent as CE
-
-    if event.recurrence == CE.Recurrence.NONE:
+    if not event.is_recurring:
         return event.starts_at
     return _next_occurrence(event) or event.starts_at
 
@@ -586,7 +604,7 @@ def push_community_event(event: CommunityEvent, *, actor: User | None = None) ->
         _mark(event, CE.SyncState.PENDING, DiscordEventsConfig.SYNC_OFF)
         return
 
-    if event.recurrence != CE.Recurrence.NONE and not pushes_as_native_series(event):
+    if event.is_recurring and not pushes_as_native_series(event):
         _push_single_occurrence(client, event)
         return
     if event.discord_event_id and event.discord_pushed_occurrence is not None:

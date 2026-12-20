@@ -112,8 +112,8 @@ def _sending_events(now: datetime, *, days_before: int) -> QuerySet[CommunityEve
     # A coarse cut; reminder_sends makes the exact one. Counted in clock time from a UTC now,
     # with a day to spare for the hour a daylight saving change adds and for the tick window.
     reach = timezone.localtime(now) + timedelta(days=days_before + 1)
-    one_off = Q(recurrence=CommunityEvent.Recurrence.NONE, starts_at__gte=now, starts_at__lte=reach)
-    series = ~Q(recurrence=CommunityEvent.Recurrence.NONE) & Q(starts_at__lte=reach)
+    one_off = Q(rrule="", starts_at__gte=now, starts_at__lte=reach)
+    series = ~Q(rrule="") & Q(starts_at__lte=reach)
     return (
         CommunityEvent.objects.published()
         .exclude(event_type=CommunityEvent.EventType.STUDIO_HOURS)

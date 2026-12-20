@@ -40,7 +40,7 @@ def sync_interested_rsvps() -> int:
     events = (
         CommunityEvent.objects.filter(moderation_state__in=states)
         .exclude(discord_event_id="")
-        .filter(Q(ends_at__gte=timezone.now()) | ~Q(recurrence=CommunityEvent.Recurrence.NONE))
+        .filter(Q(ends_at__gte=timezone.now()) | ~Q(rrule=""))
     )
     changed_count = 0
     for event in events:

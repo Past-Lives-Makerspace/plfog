@@ -153,13 +153,12 @@ def _event_activities(area_ids: set[int], now: datetime) -> list[AreaActivity]:
     """Published events on now; a repeating one is expanded by its own occurrences_in."""
     from membership.models import CommunityEvent
 
-    none = CommunityEvent.Recurrence.NONE
     events = (
         CommunityEvent.objects.published()
         .with_skips()
         .exclude(event_type=CommunityEvent.EventType.STUDIO_HOURS)
         .filter(area_id__in=area_ids)
-        .filter(Q(recurrence=none, starts_at__lte=now, ends_at__gt=now) | (~Q(recurrence=none) & Q(starts_at__lte=now)))
+        .filter(Q(rrule="", starts_at__lte=now, ends_at__gt=now) | (~Q(rrule="") & Q(starts_at__lte=now)))
     )
     # An occurrence that began yesterday evening can still be running now, so the expansion
     # starts a day back; overlap with the window is what decides.
@@ -168,7 +167,7 @@ def _event_activities(area_ids: set[int], now: datetime) -> list[AreaActivity]:
     activities: list[AreaActivity] = []
     for event in events:
         duration = event.ends_at - event.starts_at
-        starts = [event.starts_at] if event.recurrence == none else event.occurrences_in(first_day, last_day)
+        starts = event.occurrences_in(first_day, last_day) if event.is_recurring else [event.starts_at]
         for start in starts:
             end = start + duration
             if start <= now < end:

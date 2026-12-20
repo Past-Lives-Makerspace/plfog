@@ -372,13 +372,11 @@ def _manage_card(event: CommunityEvent, member: Member) -> dict:
 
 def _cancel_confirm_card(event: CommunityEvent) -> dict:
     """The in-place confirm card; states plainly what confirming does."""
-    from membership.models import CommunityEvent
-
     content = (
         f"Cancel **{truncate(event.title, 100)}** ({format_local(event.starts_at)})? It will be removed from the "
         "Calendar, Google Calendar, and Discord. Members will not be notified automatically."
     )
-    if event.recurrence != CommunityEvent.Recurrence.NONE:
+    if event.is_recurring:
         content += " This removes the whole repeating series."
     row = {
         "type": 1,
