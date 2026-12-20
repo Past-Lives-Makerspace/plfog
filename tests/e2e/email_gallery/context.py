@@ -1169,8 +1169,8 @@ def monthly_update_context(data: SampleData) -> dict[str, Any]:
         ),
         coming_soon="Booking a tool from your phone.",
         feedback=(
-            f"Come to the next Member Portal Roundtable on Wednesday, February 10 at 6:30 PM: https://{SITE_DOMAIN}/events/1/"
-            f"\n\nAnyone can send us feedback any time from Feedback at the bottom left of the portal: https://{SITE_DOMAIN}/feedback/"
+            f"Come to the next Member Portal Roundtable on [Wednesday, February 10 at 6:30 PM](https://{SITE_DOMAIN}/events/1/)."
+            f"\n\nAnyone can send us feedback any time from [Feedback](https://{SITE_DOMAIN}/feedback/) at the bottom left of the portal."
         ),
     )
     tabs = preview_tabs("instructors")

@@ -211,7 +211,10 @@ def describe_feedback_text():
     def it_names_only_feedback_with_no_upcoming_roundtable():
         text = feedback_text()
         assert "Roundtable" not in text
-        assert f"{BASE}{reverse('hub_beta_feedback')}" in text
+        assert text == (
+            f"Anyone can send us feedback any time from [Feedback]({BASE}{reverse('hub_beta_feedback')}) "
+            "at the bottom left of the portal."
+        )
 
     def it_names_the_next_published_roundtable_with_its_date_and_link():
         later = CommunityEventFactory(
@@ -231,8 +234,8 @@ def describe_feedback_text():
         )
         text = feedback_text()
         when = timezone.localtime(soon.starts_at)
-        assert text.startswith(f"Come to the next Member Portal Roundtable on {when:%A, %B} {when.day} at ")
-        assert f"{BASE}{reverse('hub_event_detail', args=[soon.pk])}" in text
+        assert text.startswith(f"Come to the next Member Portal Roundtable on [{when:%A, %B} {when.day} at ")
+        assert f"]({BASE}{reverse('hub_event_detail', args=[soon.pk])})." in text
         assert reverse("hub_event_detail", args=[later.pk]) not in text
         assert text.split("\n\n")[1].startswith("Anyone can send us feedback")
 
@@ -263,18 +266,21 @@ def describe_MonthlyUpdate():
             )
             assert "Coming Soon" in html and "Tool booking" in html and "Kiln photos" in text
 
-        def it_splits_tell_us_what_you_think_into_paragraphs_and_links_its_urls():
+        def it_splits_tell_us_what_you_think_into_paragraphs_and_links_its_words():
             update = _update(
-                _line("a", {"members"}), feedback="Come <b>on</b> by: https://x/events/1/\r\n\r\nSend feedback."
+                _line("a", {"members"}),
+                feedback="Come <b>on</b> by [Friday at 6 PM](https://x/events/1/).\r\n\r\nSend [Feedback](https://x/feedback/).",
             )
             html, text = update.render(preview_tabs("members"), StopLink.for_event(MONTHLY_UPDATE))
-            assert (
-                'style="color: #0d4876; font-weight: 700; text-decoration: underline;" href="https://x/events/1/"'
-                in html
-            )
+            style = "color: #0d4876; font-weight: 700; text-decoration: underline;"
+            assert f'by <a href="https://x/events/1/" style="{style}">Friday at 6 PM</a>.' in html
+            assert f'Send <a href="https://x/feedback/" style="{style}">Feedback</a>.</p>' in html
+            assert ">https://x/" not in html and "[Feedback]" not in html
             assert "Come &lt;b&gt;on&lt;/b&gt; by" in html and "<b>on</b>" not in html
-            assert "Send feedback.</p>" in html
-            assert "Come <b>on</b> by: https://x/events/1/\n\nSend feedback." in text
+            assert (
+                "Come <b>on</b> by Friday at 6 PM (https://x/events/1/).\n\nSend Feedback (https://x/feedback/)."
+                in text
+            )
 
         def it_carries_the_month_the_footer_stop_link_and_no_version_numbers(changelog):
             stop_link = StopLink.for_event(MONTHLY_UPDATE)

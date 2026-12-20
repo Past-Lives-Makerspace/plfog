@@ -7315,7 +7315,10 @@ class MonthlyUpdateForm(forms.Form):
     feedback = forms.CharField(
         widget=forms.Textarea(attrs={"rows": 4}),
         label="Tell Us What You Think",
-        help_text="The next Member Portal Roundtable and where to send feedback. A blank line starts a new paragraph.",
+        help_text=(
+            "The next Member Portal Roundtable and where to send feedback. [Words](link) shows the words "
+            "as a link. A blank line starts a new paragraph."
+        ),
     )
     preview_role = forms.ChoiceField(
         choices=list(PREVIEW_ROLES.items()),

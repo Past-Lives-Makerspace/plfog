@@ -29,7 +29,7 @@ from django.tasks import task
 from django.template.loader import render_to_string
 from django.urls import reverse
 from django.utils import dateformat, timezone
-from django.utils.html import urlize
+from django.utils.html import escape
 from django.utils.safestring import SafeString, mark_safe
 
 from core.events.registry import MONTHLY_UPDATE, MONTHLY_UPDATE_READY
@@ -243,22 +243,31 @@ def next_roundtable() -> CommunityEvent | None:
 def feedback_text() -> str:
     """Tell Us What You Think, prefilled: the next Roundtable when there is one, then Feedback."""
     feedback = (
-        "Anyone can send us feedback any time from Feedback at the bottom left of the portal: "
-        f"{_absolute(reverse('hub_beta_feedback'))}"
+        f"Anyone can send us feedback any time from [Feedback]({_absolute(reverse('hub_beta_feedback'))}) "
+        "at the bottom left of the portal."
     )
     event = next_roundtable()
     if event is None:
         return feedback
     when = dateformat.format(timezone.localtime(event.starts_at), r"l, F j \a\t g:i A")
     url = _absolute(reverse("hub_event_detail", args=[event.pk]))
-    return f"Come to the next Member Portal Roundtable on {when}: {url}\n\n{feedback}"
+    return f"Come to the next Member Portal Roundtable on [{when}]({url}).\n\n{feedback}"
+
+
+#: Linked words in Tell Us What You Think, written ``[words](https://...)``: the words show, the link stays out of sight.
+_WORDS_LINK = re.compile(r"\[([^\]\n]+)\]\((https?://[^)\s]+)\)")
 
 
 def _linked(paragraph: str) -> SafeString:
-    """``paragraph`` escaped, with its URLs as links in the email's link colour (``urlize`` alone leaves them default blue)."""
-    return mark_safe(
-        urlize(paragraph, autoescape=True).replace("<a ", f'<a style="{_LINK_STYLE}" ')
-    )  # escaped by urlize
+    """``paragraph`` escaped, with each ``[words](link)`` drawn as the words linked, in the email's link colour."""
+    return mark_safe(  # escaped first; only the anchors added here are markup
+        _WORDS_LINK.sub(lambda match: f'<a href="{match[2]}" style="{_LINK_STYLE}">{match[1]}</a>', escape(paragraph))
+    )
+
+
+def _plain(paragraph: str) -> str:
+    """``paragraph`` for the plain text part: each ``[words](link)`` as ``words (link)``."""
+    return _WORDS_LINK.sub(r"\1 (\2)", paragraph)
 
 
 #: How a link in the email's body is drawn, matching the line links.
@@ -317,7 +326,7 @@ class MonthlyUpdate:
             "fixed": [line for line in lines if line.placement == Placement.FIXED],
             "coming_soon": [part.strip() for part in self.coming_soon.splitlines() if part.strip()],
             "feedback": [_linked(part.strip()) for part in _BLANK_LINE.split(self.feedback) if part.strip()],
-            "feedback_text": [part.strip() for part in _BLANK_LINE.split(self.feedback) if part.strip()],
+            "feedback_text": [_plain(part.strip()) for part in _BLANK_LINE.split(self.feedback) if part.strip()],
             "portal_url": _absolute(reverse("hub_home")),
             "footer_stop_url": stop_link.url,
             "footer_stop_label": "Unsubscribe from monthly Member Portal updates",
