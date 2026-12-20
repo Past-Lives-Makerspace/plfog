@@ -13,8 +13,13 @@ Features:
     on-screen arrows step through, Esc closes. The lightbox is teleported to
     body so the sticky rail's stacking context cannot trap it under the hero.
   - No hover magnifier.
-  - The main frame and each thumbnail crop around the photo's ``position`` (the
-    instructor's Set focus point, or the centre). The lightbox shows the whole photo.
+  - The main frame is a square that shows the whole photo, never a crop (Morlock 2026-12-19: "the tile
+    shows a more complete image than the whole image in the gallery"; "I feel like that should be a square
+    as well"), as wide as the column (no wider than 420px on a laptop). Any gap beside a photo that isn't
+    square is a flat mat in the photo's own edge colour (``mat``, :func:`core.images.gallery_mat`): never a
+    blurred or dimmed copy, which read as a box (QC 2026-12-19).
+    Each thumbnail crops around the photo's ``position`` (the instructor's Set focus point, or the
+    centre). The lightbox shows the whole photo.
 {% endcomment %}
 {% with images=images|default:offering.gallery_display_images %}
 {% if images %}
@@ -23,6 +28,7 @@ Features:
     <div class="cls-gallery__main" @click="openLightbox(activeIndex)">
         {% for img in images %}
             <div class="cls-gallery__slide"
+                 style="background: {{ img.mat|default:'transparent' }}"
                  :class="{ 'is-active': activeIndex === {{ forloop.counter0 }} }"
                  data-slide-index="{{ forloop.counter0 }}"
                  data-slide-src="{{ img.url }}"
@@ -79,9 +85,10 @@ Features:
 .cls-gallery { position: relative; }
 .cls-gallery__main {
     position: relative;
-    width: 100%;
-    aspect-ratio: 16 / 9;
-    max-height: 420px;
+    /* A square, as wide as the column; on a laptop no wider than 420px. */
+    width: min(100%, 420px);
+    margin: 0 auto;
+    aspect-ratio: 1 / 1;
     background: var(--bg4, #133d5f);
     overflow: hidden;
     cursor: pointer;
@@ -98,10 +105,11 @@ Features:
 .cls-gallery__img {
     width: 100%;
     height: 100%;
-    object-fit: cover;
+    object-fit: contain;
     display: block;
     pointer-events: none;
 }
+
 .cls-gallery__thumbs {
     display: flex;
     gap: 6px;
@@ -191,7 +199,6 @@ Features:
 }
 
 @media (max-width: 768px) {
-    .cls-gallery__main { max-height: 280px; }
     .cls-gallery__thumb { width: 52px; height: 40px; }
     .cls-lightbox__nav--prev { left: 8px; }
     .cls-lightbox__nav--next { right: 8px; }

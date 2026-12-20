@@ -56,7 +56,7 @@ from django.utils.safestring import SafeString
 from PIL import Image, UnidentifiedImageError
 
 from core.files import delete_if_unreferenced, delete_orphan_on_replace
-from core.images import cut_hero_crop, image_upload_refusal, normalize_field_if_uploaded, normalize_image
+from core.images import cut_hero_crop, gallery_mat, image_upload_refusal, normalize_field_if_uploaded, normalize_image
 from core.models import (
     HERO_CROP_FIELDS,
     ActivityLine,
@@ -12369,7 +12369,12 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
         no gallery, so the page renders nothing (the hero already leads it).
         """
         return [
-            {"url": image.image.url, "alt": image.alt_text or self.title, "position": image.object_position}
+            {
+                "url": image.image.url,
+                "alt": image.alt_text or self.title,
+                "position": image.object_position,
+                "mat": gallery_mat(image.image),
+            }
             for image in self.gallery_images.all()
         ]
 

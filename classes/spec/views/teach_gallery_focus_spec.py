@@ -213,6 +213,24 @@ def describe_the_class_page_gallery():
         assert mains == ["7% 91%", "50% 50%"]
         assert thumbs == ["7% 91%", "50% 50%"]
 
+    def it_shows_the_whole_photo_in_the_main_frame_never_a_crop(instructor_fixture, client):
+        # Morlock 12-19: "the tile shows a more complete image than the whole image in the gallery" and "I feel
+        # like that should be a square as well". A square photo in a 16:9 cover frame lost its rims and feet; the
+        # main frame is now a square that fits the whole photo.
+        offering = _published(instructor_fixture, gallery=0, slug="whole-page")
+        ClassImageFactory(class_offering=offering, sort_order=0)
+        html = client.get(offering.public_path).content.decode()
+        style = html[html.index(".cls-gallery__img {") :]
+        style = style[: style.index("}")]
+        assert "object-fit: contain" in style and "object-fit: cover" not in style
+        frame = html[html.index(".cls-gallery__main {") :]
+        assert "aspect-ratio: 1 / 1" in frame[: frame.index("}")]
+        # Any gap beside a photo that isn't square is a flat mat in the photo's own edge colour: no blurred copy.
+        assert "cls-gallery__backdrop" not in html and "blur(" not in html
+        assert re.search(r'class="cls-gallery__slide"[^>]*style="background: [^"]*"', html, re.S)
+        thumbs = html[html.index(".cls-gallery__thumb img {") :]
+        assert "object-fit: cover" in thumbs[: thumbs.index("}")]
+
     def it_leads_with_the_cover(instructor_fixture, client):
         offering = _published(instructor_fixture, gallery=0, slug="cover-page")
         later = ClassImageFactory(class_offering=offering, sort_order=5, alt_text="Second shot")

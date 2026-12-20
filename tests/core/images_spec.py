@@ -9,7 +9,7 @@ import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
 from PIL import Image
 
-from core.images import cut_hero_crop, image_upload_refusal, normalize_field_if_uploaded, normalize_image
+from core.images import cut_hero_crop, gallery_mat, image_upload_refusal, normalize_field_if_uploaded, normalize_image
 
 
 def _png_bytes(size: tuple[int, int], mode: str = "RGB", color=(255, 0, 0)) -> bytes:
@@ -288,3 +288,61 @@ def describe_image_upload_refusal():
         refusal = image_upload_refusal(src)
         assert refusal is not None
         assert "not a photo" in refusal
+
+
+def _field(image: Image.Image, name: str):
+    """A stand-in for a stored ImageFieldFile: a name and an open() that hands back the bytes."""
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+
+    class _Stored:
+        def __init__(self) -> None:
+            self.name = name
+
+        def open(self, mode: str = "rb"):
+            return io.BytesIO(buffer.getvalue())
+
+    return _Stored()
+
+
+def describe_gallery_mat():
+    """The flat mat behind a photo in the class page gallery's square frame (QC 2026-12-19 on #1770: a blurred,
+    dimmed copy read as a box; the mat is the photo's own edge colour, flat)."""
+
+    @pytest.fixture(autouse=True)
+    def _fresh_cache():
+        from django.core.cache import cache
+
+        cache.clear()
+
+    def it_continues_a_wide_photos_top_and_bottom_edges_flat():
+        photo = Image.new("RGB", (1600, 900), (200, 200, 195))
+        Image.Image.paste(photo, (20, 120, 40), (0, 880, 1600, 900))  # a darker bottom edge
+        mat = gallery_mat(_field(photo, "wide.png"))
+        assert mat == "linear-gradient(to bottom, #c8c8c3 50%, #147828 50%)"
+
+    def it_continues_a_tall_photos_left_and_right_edges_flat():
+        photo = Image.new("RGB", (500, 900), (10, 60, 90))
+        Image.Image.paste(photo, (240, 240, 240), (490, 0, 500, 900))  # a light right edge
+        assert gallery_mat(_field(photo, "tall.png")) == "linear-gradient(to right, #0a3c5a 50%, #f0f0f0 50%)"
+
+    def it_needs_no_mat_for_a_square_photo():
+        assert gallery_mat(_field(Image.new("RGB", (800, 800), "white"), "square.png")) == ""
+
+    def it_reads_each_file_once_and_remembers_it():
+        reads = []
+        field = _field(Image.new("RGB", (1600, 900), (1, 2, 3)), "remembered.png")
+        opened = field.open
+        field.open = lambda mode="rb": reads.append(1) or opened(mode)
+        assert gallery_mat(field) == gallery_mat(field)
+        assert len(reads) == 1
+
+    def it_leaves_a_photo_it_cannot_read_without_a_mat():
+        class _Missing:
+            name = "gone.png"
+
+            def open(self, mode: str = "rb"):
+                raise FileNotFoundError
+
+        assert gallery_mat(_Missing()) == ""
+        assert gallery_mat(None) == ""
