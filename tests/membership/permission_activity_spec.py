@@ -352,6 +352,13 @@ def describe_the_rows():
             f"{reverse('hub_admin_member_edit', args=[mel.pk])}?tab=permissions>)"
         )
 
+    def it_names_a_permission_retired_since_the_row_was_written(felix: Member, mel: Member):
+        mel.sync_admin_capabilities([Cap.REFUNDS], granted_by=felix.user)
+        [row] = _rows()
+        row.payload = {**row.payload, "grant": "sell_your_work"}  # retired by #1753
+        row.save(update_fields=["payload"])
+        assert _lines() == ["Granted Sell Your Work to Melisande · Felixar"]
+
     def it_leaves_other_member_rows_on_their_kind_label(mel: Member):
         row = SiteActivity.log(Kind.PROFILE_UPDATED, actor=mel.user, target=mel)
         assert row.line.headline == "Updated profile"
