@@ -91,6 +91,21 @@ from membership.markdown import sanitize_page_submission, sanitize_wiki_submissi
 from membership.names import member_label, user_display_name, user_label, user_name_or_email
 from membership.permission_setup import spec_for
 from membership.space_open import SpaceUse
+from membership.repeats import (
+    BUILDER_ORDINALS,
+    FREQUENCY_UNITS,
+    WEEKDAY_NAMES,
+    Builder,
+    Pick,
+    Preview,
+    RepeatRule,
+    first_fitting_start,
+    pick_for_rule,
+    preview,
+    quick_picks,
+    rule_for_pick,
+    sentence_for,
+)
 from membership.models import (
     CouncilReminder,
     ANNOUNCEMENT_IMAGE_EXTENSIONS,
@@ -4121,7 +4136,155 @@ class _HeroCropMixin:
         event.hero_crop_h = crop["h"]
 
 
-class CommunityEventForm(_HeroCropMixin, forms.ModelForm):
+@dataclass(frozen=True)
+class RepeatPicker:
+    """Everything ``hub/partials/_event_repeat_field.html`` draws: the Repeats select's options
+    and value, the Custom builder's state, the summary, and what was refused."""
+
+    pick: str
+    options: list[tuple[str, str]]
+    builder: Builder
+    current_rule: str
+    preview: Preview
+    errors: list[str]
+
+    @property
+    def days(self) -> list[tuple[int, str, str, bool]]:
+        """The weekday chips as ``(value, letter, name, on)``, Monday first."""
+        return [(day, name[0], name, day in self.builder.days) for day, name in enumerate(WEEKDAY_NAMES)]
+
+    @property
+    def weekdays(self) -> list[tuple[int, str]]:
+        """The builder's weekday choices, Monday first."""
+        return list(enumerate(WEEKDAY_NAMES))
+
+    @property
+    def ordinals(self) -> tuple[tuple[int, str], ...]:
+        """The builder's 1st to 4th and last."""
+        return BUILDER_ORDINALS
+
+
+class _RepeatFieldsMixin:
+    """The composer's Repeats picker (#1780 part 2): the quick picks built from the start and
+    the Custom builder, whose posted state becomes one rule (:func:`rule_for_pick`).
+
+    Every field is optional and they are read together, because which builder field matters
+    depends on the unit: a weekly rule's month controls are posted too (they are only hidden)
+    and mean nothing. The partial draws the controls from :meth:`repeat_picker`, never from
+    the fields themselves. ``repeat_current`` carries a stored rule the builder cannot say,
+    for the pages that re-render the picker; the composer keeps its own event's rule instead.
+    """
+
+    fields: dict[str, forms.Field]
+    cleaned_data: dict[str, Any]
+    data: Any
+    is_bound: bool
+
+    def _add_repeat_fields(self) -> None:
+        def weekday_field() -> forms.TypedChoiceField:
+            return forms.TypedChoiceField(
+                required=False, coerce=int, choices=[(str(day), name) for day, name in enumerate(WEEKDAY_NAMES)]
+            )
+
+        self.fields["repeat"] = forms.ChoiceField(required=False, label="Repeats", choices=Pick.choices)
+        self.fields["repeat_interval"] = forms.IntegerField(required=False)
+        self.fields["repeat_unit"] = forms.ChoiceField(
+            required=False, choices=[(freq, unit) for freq, unit in FREQUENCY_UNITS.items()]
+        )
+        self.fields["repeat_days"] = forms.TypedMultipleChoiceField(
+            required=False, coerce=int, choices=[(str(day), name) for day, name in enumerate(WEEKDAY_NAMES)]
+        )
+        self.fields["repeat_monthly"] = forms.ChoiceField(
+            required=False, choices=[("day", "On day"), ("weekday", "On the")]
+        )
+        self.fields["repeat_month_day"] = forms.IntegerField(required=False)
+        self.fields["repeat_ordinal"] = forms.TypedChoiceField(
+            required=False, coerce=int, choices=[(str(n), word) for n, word in BUILDER_ORDINALS]
+        )
+        self.fields["repeat_weekday"] = weekday_field()
+        self.fields["repeat_current"] = forms.CharField(required=False, max_length=200)
+
+    def _repeat_local_start(self) -> datetime | None:
+        """The start the picker builds from, on the local clock: the posted one when bound."""
+        raise NotImplementedError
+
+    def _repeat_stored_rule(self) -> str:
+        """The rule ``Pick.CURRENT`` keeps."""
+        raise NotImplementedError
+
+    def _repeat_posted(self, local_start: datetime | None) -> tuple[str, Builder]:
+        """The Repeats value and builder state: posted when bound, else read off the stored rule."""
+        anchor = local_start.date() if local_start is not None else timezone.localdate()
+        stored = self._repeat_stored_rule()
+        if not self.is_bound:
+            builder = Builder.from_rule(stored, anchor) if stored else None
+            return pick_for_rule(stored, anchor), builder or Builder.for_start(anchor)
+        data = getattr(self, "cleaned_data", {})
+        base = Builder.for_start(anchor)
+
+        def posted(name: str, default: Any) -> Any:
+            value = data.get(name)
+            return default if value in (None, "") else value
+
+        builder = Builder(
+            freq=posted("repeat_unit", base.freq),
+            interval=posted("repeat_interval", base.interval),
+            days=tuple(data.get("repeat_days") or ()),
+            monthly=posted("repeat_monthly", base.monthly),
+            month_day=posted("repeat_month_day", base.month_day),
+            ordinal=posted("repeat_ordinal", base.ordinal),
+            weekday=posted("repeat_weekday", base.weekday),
+        )
+        # A refused pick has left cleaned_data (add_error drops it), so it is read as posted.
+        raw_pick = self.data.get("repeat") if hasattr(self.data, "get") else None
+        pick = data.get("repeat") or (raw_pick if raw_pick in Pick.values else Pick.NONE)
+        # A closed builder was never touched: it opens on the start being typed, not on the
+        # start the page was drawn for.
+        return pick, builder if pick == Pick.CUSTOM else base
+
+    def repeat_rule(self, local_start: datetime) -> tuple[str, str]:
+        """``(rule, problem)`` for the posted picker and ``local_start``; see :func:`rule_for_pick`."""
+        pick, builder = self._repeat_posted(local_start)
+        return rule_for_pick(pick, local_start, builder, current=self._repeat_stored_rule())
+
+    def repeat_picker(self) -> RepeatPicker:
+        """The picker as the partial draws it, with its summary for the start."""
+        local_start = self._repeat_local_start()
+        pick, builder = self._repeat_posted(local_start)
+        stored = self._repeat_stored_rule()
+        options = [
+            (str(value), label) for value, label, _rule in quick_picks(local_start.date() if local_start else None)
+        ]
+        if pick in (Pick.MONTHLY, Pick.MONTHLY_LAST) and pick not in dict(options):
+            pick = Pick.MONTHLY_LAST if pick == Pick.MONTHLY else Pick.MONTHLY
+        current_rule = stored if pick == Pick.CURRENT and stored else ""
+        if current_rule:
+            options.append((Pick.CURRENT, sentence_for(current_rule)))
+        options.append((Pick.CUSTOM, Pick.CUSTOM.label))
+        errors = [str(error) for name in self.fields if name.startswith("repeat") for error in self.errors_for(name)]
+        rule, problem = ("", "")
+        if local_start is not None:
+            rule, problem = self.repeat_rule(local_start)
+        elif pick == Pick.CUSTOM:
+            problem = builder.problem()
+        if problem and problem not in errors:
+            errors.append(problem)
+        return RepeatPicker(
+            pick=pick,
+            options=options,
+            builder=builder,
+            current_rule=current_rule,
+            preview=preview(rule, local_start, timezone.localdate()),
+            errors=errors,
+        )
+
+    def errors_for(self, name: str) -> list[str]:
+        """A field's errors once the form has been checked; none before."""
+        errors = getattr(self, "_errors", None)
+        return list(errors.get(name, [])) if errors else []
+
+
+class CommunityEventForm(_RepeatFieldsMixin, _HeroCropMixin, forms.ModelForm):
     """Add/edit a FOG-native community event.
 
     Both of the form's opening questions are a **permission**, not a universal prompt
@@ -4208,7 +4371,6 @@ class CommunityEventForm(_HeroCropMixin, forms.ModelForm):
             "promo_video_url",
             "rsvp_goal",
             "pitch",
-            "recurrence",
             "google_calendar_target",
             "publish_at",
             "remind_7d",
@@ -4295,6 +4457,7 @@ class CommunityEventForm(_HeroCropMixin, forms.ModelForm):
         self.fields["location"].label = "Address or room details"
         self._setup_audience_field(can_choose_audience=can_choose_audience)
         self._setup_kind_field(can_choose_audience=can_choose_audience, fixed_guild=guild)
+        self._add_repeat_fields()
         if guild is None:
             guild_field = cast(forms.ModelChoiceField, self.fields["guild"])
             guild_field.required = False
@@ -4462,6 +4625,8 @@ class CommunityEventForm(_HeroCropMixin, forms.ModelForm):
         ends = cleaned.get("ends_at")
         if starts and ends and ends <= starts:
             self.add_error("ends_at", "End time must be after the start.")
+        if starts:
+            self._clean_repeat(cleaned, starts)
         event_type = self.resolved_event_type()
         # Set both: ``construct_instance`` drives the field when it is on the form, and the
         # instance carries the answer when it is not (it raises on a cleaned_data key whose
@@ -4497,22 +4662,55 @@ class CommunityEventForm(_HeroCropMixin, forms.ModelForm):
                 self.add_error(None, exc.messages[0])
         return cleaned
 
+    def _repeat_local_start(self) -> datetime | None:
+        if self.is_bound:
+            starts = getattr(self, "cleaned_data", {}).get("starts_at")
+        else:
+            starts = self.instance.starts_at
+        return timezone.localtime(starts) if starts else None
+
+    def _repeat_stored_rule(self) -> str:
+        return str(self.instance.rrule)
+
+    def _clean_repeat(self, cleaned: dict[str, Any], starts: datetime) -> None:
+        """Write the picker's rule on the instance, and begin the series on its first date.
+
+        A rule the picker writes is marked ``CUSTOM`` so the model's save keeps it rather than
+        rebuilding one from the old Repeats choice. A start that is not one of the rule's dates
+        (a Wednesday for "Mondays and Thursdays") moves to the first that is, at the same
+        local time, and the end moves with it, so every calendar reads the same first date;
+        the picker's note said so before the save.
+        """
+        local_start = timezone.localtime(starts)
+        rule, problem = self.repeat_rule(local_start)
+        if problem:
+            self.add_error("repeat", problem)
+            return
+        self.instance.rrule = rule
+        self.instance.recurrence = CommunityEvent.Recurrence.CUSTOM if rule else CommunityEvent.Recurrence.NONE
+        if not rule:
+            return
+        first = first_fitting_start(rule, local_start)
+        if first != local_start:
+            cleaned["starts_at"] = first
+            if cleaned.get("ends_at"):
+                cleaned["ends_at"] += first - local_start
+
     def send_rows(self) -> list[tuple[forms.BoundField, str]]:
         """The reminder and happening-now toggles, each with when it would go out.
 
-        Reads the submitted start after a refused save and the stored one otherwise. A live
-        event's announce time is spent, so it never delays a send.
+        Reads the submitted start and repeat after a refused save and the stored ones otherwise.
+        A live event's announce time is spent, so it never delays a send.
         """
         if self.is_bound:
             data = getattr(self, "cleaned_data", {})
-            starts_at, recurrence, publish_at = data.get("starts_at"), data.get("recurrence"), data.get("publish_at")
+            starts_at, publish_at = data.get("starts_at"), data.get("publish_at")
+            rule = self.repeat_rule(timezone.localtime(starts_at))[0] if starts_at else ""
         else:
             starts_at = self.instance.starts_at
-            recurrence = self.instance.recurrence
+            rule = self.instance.rrule
             publish_at = None if self.announced else self.instance.publish_at
-        hints = event_send_hints(
-            starts_at=starts_at, recurrence=recurrence, publish_at=publish_at, in_review=self.in_review
-        )
+        hints = event_send_hints(starts_at=starts_at, rrule=rule, publish_at=publish_at, in_review=self.in_review)
         return [(self[name], hints[name]) for name, _days in EVENT_SEND_TOGGLES]
 
 
@@ -4529,7 +4727,7 @@ def _send_time_display(at: datetime) -> str:
 def event_send_hints(
     *,
     starts_at: datetime | None,
-    recurrence: str | None,
+    rrule: str,
     publish_at: datetime | None,
     in_review: bool = False,
     now: datetime | None = None,
@@ -4547,11 +4745,10 @@ def event_send_hints(
     never goes (the event is still scheduled when it is checked). A proposal's times hold only
     if it is approved by then, and say so. ``now`` is for specs that pin the clock.
     """
-    repeat = recurrence or CommunityEvent.Recurrence.NONE
-    series = repeat != CommunityEvent.Recurrence.NONE
+    series = bool(rrule)
     event = None
     if starts_at is not None:
-        event = CommunityEvent(starts_at=starts_at, ends_at=starts_at + timedelta(hours=1), recurrence=repeat)
+        event = CommunityEvent(starts_at=starts_at, ends_at=starts_at + timedelta(hours=1), rrule=rrule)
     now = now or timezone.now()
     first_tick = next_tick(publish_at if publish_at is not None and publish_at > now else now)
     after = first_tick + timedelta(seconds=1)  # strictly after the mark: see above
@@ -4580,15 +4777,45 @@ def event_send_hints(
     return hints
 
 
-class EventSendTogglesForm(forms.Form):
+class EventRepeatForm(_RepeatFieldsMixin, forms.Form):
+    """The editor's Repeats picker on its own, re-drawn as the start or the picker changes.
+
+    The start and the picker arrive exactly as the editor's inputs hold them. With no event to
+    read, a stored rule the builder cannot say comes back as ``repeat_current``, and one that
+    does not parse is treated as none.
+    """
+
+    starts_at = forms.DateTimeField(required=False, input_formats=["%Y-%m-%dT%H:%M", "%Y-%m-%dT%H:%M:%S"])
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._add_repeat_fields()
+
+    def _repeat_local_start(self) -> datetime | None:
+        starts = self.cleaned_data.get("starts_at")
+        return timezone.localtime(starts) if starts else None
+
+    def _repeat_stored_rule(self) -> str:
+        rule = str(self.cleaned_data.get("repeat_current") or "")
+        try:
+            RepeatRule.parse(rule)
+        except ValueError:
+            return ""
+        return rule
+
+    def picker(self) -> RepeatPicker:
+        """Check the posted values, then :meth:`repeat_picker`."""
+        self.is_valid()
+        return self.repeat_picker()
+
+
+class EventSendTogglesForm(EventRepeatForm):
     """The editor's timing toggles on their own, re-rendered with fresh times as the start changes.
 
     The start, repeat and announce time arrive exactly as the editor's inputs hold them; the
     toggles are the model's own form fields, so the swapped-in rows match the page's.
     """
 
-    starts_at = forms.DateTimeField(required=False, input_formats=["%Y-%m-%dT%H:%M", "%Y-%m-%dT%H:%M:%S"])
-    recurrence = forms.ChoiceField(required=False, choices=CommunityEvent.Recurrence.choices)
     publish_at = forms.DateTimeField(required=False, input_formats=["%Y-%m-%dT%H:%M", "%Y-%m-%dT%H:%M:%S"])
     in_review = forms.BooleanField(required=False)
 
@@ -4600,9 +4827,10 @@ class EventSendTogglesForm(forms.Form):
         """The toggles with their times; a start or repeat that does not parse just gets no time."""
         self.is_valid()
         data = self.cleaned_data
+        local_start = self._repeat_local_start()
         hints = event_send_hints(
             starts_at=data.get("starts_at"),
-            recurrence=data.get("recurrence"),
+            rrule=self.repeat_rule(local_start)[0] if local_start else "",
             publish_at=data.get("publish_at"),
             in_review=bool(data.get("in_review")),
         )
@@ -4796,7 +5024,7 @@ class EventSkipDatesForm(forms.Form):
         cleaned = self.cleaned_data
         if self.errors:
             return cleaned
-        if self.event.recurrence == CommunityEvent.Recurrence.NONE:
+        if not self.event.is_recurring:
             raise forms.ValidationError("Only a repeating event has dates to skip.")
         first: date_type = cleaned["first"]
         last: date_type = cleaned["last"] or first

@@ -2552,6 +2552,12 @@ class Payout(models.Model):
         NOT_THROUGH_STRIPE = "not_through_stripe", "Not paid through Stripe"
         TRANSFER_FAILED = "transfer_failed", "Stripe kept rejecting the transfer"
 
+    class PaidAs(models.TextChoices):
+        """How a share owed by hand was settled once marked (#1774): cash paid out, or credit on a membership."""
+
+        CASH = "cash", "Paid by hand"
+        CREDIT = "credit", "Paid by credit"
+
     SETTLED_STATUSES = (Status.SENT, Status.TAKEN_BACK)
     """Statuses whose recorded ``due_at`` is final: the transfer happened (#985, ``is_settled``)."""
 
@@ -2705,6 +2711,16 @@ class Payout(models.Model):
         related_name="payouts_marked_paid_by_hand",
         help_text="The admin who marked this share paid by hand (#1249).",
     )
+    paid_as = models.CharField(
+        max_length=10,
+        choices=PaidAs.choices,
+        default=PaidAs.CASH,
+        help_text=(
+            "How the share was settled once ``paid_by_hand_at`` is set (#1774): cash paid by hand, or a tour or "
+            "referral credit taken as credit on a membership, which no money left Past Lives for. Means nothing "
+            "while the share is unmarked."
+        ),
+    )
     created_at = models.DateTimeField(
         auto_now_add=True, help_text="When this row was made: the share fell due, or a snapshot froze it."
     )
@@ -2728,8 +2744,13 @@ class Payout(models.Model):
         """True once the treasurer marked this owed share paid by hand (#1249)."""
         return self.paid_by_hand_at is not None
 
-    def mark_paid_by_hand(self, *, by: Any, at: datetime, due_at: datetime) -> None:
-        """Set this owed share paid by hand by ``by`` at ``at`` (#1249); the caller saves.
+    @property
+    def is_paid_by_credit(self) -> bool:
+        """True once an admin marked this owed tour or referral credit paid by credit (#1774)."""
+        return self.is_paid_by_hand and self.paid_as == self.PaidAs.CREDIT
+
+    def mark_paid_by_hand(self, *, by: Any, at: datetime, due_at: datetime, paid_as: str = PaidAs.CASH) -> None:
+        """Set this owed share paid by hand by ``by`` at ``at`` (#1249), as ``paid_as`` (#1774); the caller saves.
 
         ``billing.payouts.mark_paid_by_hand`` checks the share is in Owed now and saves a batch
         in one query. ``due_at`` is the share's current ``Earning.due_at``: it is recorded so a
@@ -2737,16 +2758,20 @@ class Payout(models.Model):
         is marked.
 
         Raises:
-            ValueError: the row is not owed by hand, or is already marked paid.
+            ValueError: the row is not owed by hand, or is already marked paid, or ``paid_as`` is credit on a share
+                that is not a tour or referral credit.
         """
         if self.status != self.Status.OWED_MANUALLY or self.is_paid_by_hand:
             raise ValueError(f"Payout {self.pk} is not an unpaid share owed by hand.")
+        if paid_as == self.PaidAs.CREDIT and self.tour_credit_id is None:
+            raise ValueError(f"Payout {self.pk} is not a tour or referral credit, so it cannot be paid by credit.")
         self.paid_by_hand_at = at
         self.paid_by_hand_by = by
+        self.paid_as = paid_as
         self.due_at = due_at
 
     def undo_paid_by_hand(self) -> None:
-        """Put a share marked paid by hand back in Owed now (#1249).
+        """Put a share marked paid by hand, or paid by credit (#1774), back in Owed now (#1249).
 
         Raises:
             ValueError: the share is not marked paid by hand.
@@ -2755,7 +2780,8 @@ class Payout(models.Model):
             raise ValueError(f"Payout {self.pk} is not marked paid by hand.")
         self.paid_by_hand_at = None
         self.paid_by_hand_by = None
-        self.save(update_fields=["paid_by_hand_at", "paid_by_hand_by"])
+        self.paid_as = self.PaidAs.CASH
+        self.save(update_fields=["paid_by_hand_at", "paid_by_hand_by", "paid_as"])
 
     class Meta:
         ordering = ["-due_at"]

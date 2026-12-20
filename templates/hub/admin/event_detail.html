@@ -12,7 +12,7 @@ row a draft, and Announce now (an event published without its announcement) send
   <div class="admin-table-wrap" data-event-facts>
     <table>
       <tbody>
-        <tr><th scope="row">When</th><td>{{ when }}{% if event.recurrence != "none" %} · {{ event.get_recurrence_display }}{% endif %}</td></tr>
+        <tr><th scope="row">When</th><td>{{ when }}{% if event.is_recurring %} · {{ event.repeat_label }}{% endif %}</td></tr>
         <tr><th scope="row">Where</th><td>{% if event.area %}{{ event.area.name }}{% if event.location %} · {% endif %}{% endif %}{{ event.location }}{% if event.video_url %}{% if event.area or event.location %} · {% endif %}<a href="{{ event.video_url }}" target="_blank" rel="noopener">Join online ↗</a>{% endif %}{% if not event.area and not event.location and not event.video_url %}<span class="hub-text-muted">Not set</span>{% endif %}</td></tr>
         <tr><th scope="row">Calendar</th><td>{{ event.get_google_calendar_target_display }}</td></tr>
         {% if event.submitted_by %}<tr><th scope="row">Proposed by</th><td>{{ event.submitted_by.get_full_name|default:event.submitted_by.username }}</td></tr>{% endif %}

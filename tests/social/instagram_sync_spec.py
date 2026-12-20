@@ -115,6 +115,34 @@ def describe_run():
         ]
         assert instagram["downloads"] == ["https://cdn.test/one.jpg", "https://cdn.test/two.mp4"]
 
+    def it_files_a_reel_whose_video_instagram_holds_back_with_its_cover_picture(instagram):
+        # Instagram leaves media_url off a Reel with licensed music and sends only its cover (thumbnail_url).
+        # The sync read media_url outright, so one such Reel failed every run and posted "Couldn't copy" to Discord.
+        post = _post(thumbnail_url="https://cdn.test/cover.jpg")
+        del post["media_url"]
+        instagram["posts"] = [post]
+        [line] = _run()
+        filed = Submission.objects.get()
+        assert line == f"Filed {REEL} as post {filed.pk}, posted outside the portal."
+        [asset] = filed.assets.all()
+        assert (asset.kind, asset.content_type, asset.original_name) == ("photo", "image/jpeg", "Kvellornix-1.jpg")
+        assert instagram["downloads"] == ["https://cdn.test/cover.jpg"]
+        assert filed.instagram_url == REEL
+
+    def it_files_a_carousel_video_instagram_holds_back_with_its_cover_picture(instagram):
+        children = [
+            {"media_type": "IMAGE", "media_url": "https://cdn.test/one.jpg"},
+            {"media_type": "VIDEO", "thumbnail_url": "https://cdn.test/two-cover.jpg"},
+        ]
+        instagram["posts"] = [_post(media_type="CAROUSEL_ALBUM", children={"data": children}, media_url="x")]
+        _run()
+        assets = list(Submission.objects.get().assets.order_by("position"))
+        assert [(a.kind, a.original_name) for a in assets] == [
+            ("photo", "Kvellornix-1.jpg"),
+            ("photo", "Kvellornix-2.jpg"),
+        ]
+        assert instagram["downloads"] == ["https://cdn.test/one.jpg", "https://cdn.test/two-cover.jpg"]
+
     def it_files_a_photo_with_no_caption(instagram):
         post = _post(
             media_type="IMAGE", media_url="https://cdn.test/p.jpg", permalink="https://www.instagram.com/p/Wobblestane/"

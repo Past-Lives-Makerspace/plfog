@@ -268,10 +268,10 @@
   <div class="group" data-recon-tour-credits>
     <h2>Tour and Referral Credits</h2>
     <table>
-      <thead><tr><th>Member</th><th class="r">Credits</th><th class="r">Owed</th><th class="r">Paid</th></tr></thead>
+      <thead><tr><th>Member</th><th class="r">Credits</th><th class="r">Owed</th><th class="r">Paid</th><th class="r">Paid by credit</th></tr></thead>
       <tbody>
         {% for row in reconciliation.tour_credit_rows %}
-        <tr><td>{{ row.label }}</td><td class="r">{{ row.count }}</td><td class="r">{{ row.owed_cents|cents_as_dollars }}</td><td class="r">{{ row.paid_cents|cents_as_dollars }}</td></tr>
+        <tr><td>{{ row.label }}</td><td class="r">{{ row.count }}</td><td class="r">{{ row.owed_cents|cents_as_dollars }}</td><td class="r">{{ row.paid_cents|cents_as_dollars }}</td><td class="r">{{ row.credit_cents|cents_as_dollars }}</td></tr>
         {% endfor %}
       </tbody>
     </table>

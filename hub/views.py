@@ -8416,7 +8416,14 @@ def _event_delete_confirm_message(event: CommunityEvent) -> str:
 
     A draft taken down after its announcement went out (#831) was announced; the
     announcement stays where it was posted, so the copy must not promise otherwise.
+    A started series is ended, not removed (#1781), so its copy says what stays.
     """
+    if event.delete_ends_series:
+        return (
+            "This series has already started, so the dates that have begun stay on the calendar "
+            "and in Google Calendar with their RSVPs. Every date still to come is removed, and it "
+            "comes off Discord. This can't be undone."
+        )
     if event.moderation_state == CommunityEvent.ModerationState.PUBLISHED:
         message = (
             "Members will no longer see it on the calendar, and it will be removed from "
@@ -8429,9 +8436,14 @@ def _event_delete_confirm_message(event: CommunityEvent) -> str:
         )
     else:
         message = "It'll be removed before it's ever announced. This can't be undone."
-    if event.recurrence != CommunityEvent.Recurrence.NONE:
+    if event.is_recurring:
         message += " This removes the whole series."
     return message
+
+
+def _event_deleted_message(ended: bool) -> str:
+    """The flash after Delete: an ended series says its past dates stayed (#1781)."""
+    return "Series ended. The dates that have begun stay on the calendar." if ended else "Event deleted."
 
 
 def _event_photo_context() -> dict[str, Any]:
@@ -8457,7 +8469,7 @@ def _skip_dates_context(event: CommunityEvent, url: str) -> dict[str, Any]:
     """
     from hub.forms import SKIP_STRETCH_FORM_ID, EventSkipDatesForm
 
-    if event.pk is None or event.recurrence == CommunityEvent.Recurrence.NONE:
+    if event.pk is None or not event.is_recurring:
         return {}
     return {
         "skip_dates_url": url,
@@ -8621,10 +8633,7 @@ def guild_event_delete(request: HttpRequest, pk: int, event_pk: int) -> HttpResp
     if forbidden is not None:
         return forbidden
     event = get_object_or_404(CommunityEvent, pk=event_pk, guild=guild)
-    event.remove_from_google()  # best-effort; must run before the FOG row is gone
-    event.remove_from_discord()  # best-effort; must run before the FOG row is gone
-    event.delete()
-    messages.success(request, "Event deleted.")
+    messages.success(request, _event_deleted_message(event.delete_or_end()))
     return redirect(f"{reverse('hub_guild_edit', args=[guild.pk])}?tab=events")
 
 
@@ -8826,6 +8835,18 @@ def event_send_toggles(request: HttpRequest) -> HttpResponse:
 
 
 @login_required
+def event_repeat(request: HttpRequest) -> HttpResponse:
+    """The event editor's Repeats picker, re-drawn for the start and picker being typed (#1780).
+
+    Pure arithmetic on the posted start and picker, like :func:`event_send_toggles`: it reads
+    no event and writes nothing, so signing in is the only gate.
+    """
+    from hub.forms import EventRepeatForm
+
+    return render(request, "hub/partials/_event_repeat_field.html", {"picker": EventRepeatForm(request.GET).picker()})
+
+
+@login_required
 @require_POST
 def event_delete(request: HttpRequest, event_pk: int) -> HttpResponse:
     """Delete an event. POST only, for an admin or a Calendar Administrator; honours ``next``."""
@@ -8834,10 +8855,7 @@ def event_delete(request: HttpRequest, event_pk: int) -> HttpResponse:
     if not can_administer_events(request):
         return HttpResponse("Forbidden", status=403)
     event = get_object_or_404(CommunityEvent, pk=event_pk)
-    event.remove_from_google()  # best-effort; must run before the FOG row is gone
-    event.remove_from_discord()  # best-effort; must run before the FOG row is gone
-    event.delete()
-    messages.success(request, "Event deleted.")
+    messages.success(request, _event_deleted_message(event.delete_or_end()))
     return _events_tab_or_next(request)
 
 
@@ -9830,14 +9848,13 @@ def _render_event_page(
     """
     from hq.models import EventHub
     from hub.calendar_entries import google_calendar_event_url
-    from membership.models import CommunityEvent
 
     ctx = _get_hub_context(request)
     on_member_surface = getattr(request, "surface", "members") == "members"
     edit_url = _event_edit_url(request, event)
     can_edit = on_member_surface and edit_url is not None
     can_manage = on_member_surface and can_administer_events(request)
-    is_recurring = event.recurrence != CommunityEvent.Recurrence.NONE
+    is_recurring = event.is_recurring
     # A guest account sees the page a signed-out visitor sees: the count, never the member names, and the guest form
     # (with its honeypot and rate limit) rather than the members' one tap RSVP.
     viewer_is_member = request.user.is_authenticated and not _is_guest_account(request)
@@ -9878,9 +9895,9 @@ def _render_event_page(
             "date_query": date_query,
             "page_query": _event_page_query(request, date_query),
             "hq_back_hub": hq_back_hub,
-            # A non-recurring event that has already ended is still viewable; show an honest
-            # "already taken place" note. A recurring series is ongoing, so never flag it.
-            "show_past_note": not is_recurring and event.ends_at < dj_timezone.now(),
+            # An event that has already ended is still viewable; show an honest "already taken
+            # place" note. A series is ongoing until its end date passes (#1781).
+            "show_past_note": event.has_ended,
             "rsvps": rsvps,
             "member_rsvps": member_rsvps,
             "people_count": people_count,

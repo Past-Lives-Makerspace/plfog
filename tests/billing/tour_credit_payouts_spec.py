@@ -218,6 +218,16 @@ def describe_the_send_run():
         payouts.mark_paid_by_hand([("tour_credit", credit.pk, credit.earner_id)], by=None)
         assert open_request_urls("billing.tour_credit_owed_admin", rows) == set()
 
+    def it_drops_the_digest_line_once_the_credit_is_paid_by_credit():
+        _turn_on()
+        _billing_admin()
+        credit = _credit(_member("Wren Halvorsen"))
+        with _Stripe():
+            payouts.run_payouts(NOW)
+        rows = _digest_rows()
+        payouts.mark_paid_by_hand([("tour_credit", credit.pk, credit.earner_id)], by=None, paid_as=Payout.PaidAs.CREDIT)
+        assert open_request_urls("billing.tour_credit_owed_admin", rows) == set()
+
     def it_fails_loudly_on_a_short_balance_and_retries():
         _turn_on()
         _billing_admin()

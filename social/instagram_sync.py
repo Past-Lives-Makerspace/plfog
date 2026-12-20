@@ -71,10 +71,22 @@ def _ticked_without_link(post: dict[str, Any], day: datetime.date) -> Submission
     return next((sub for sub in candidates if _caption_start(sub.caption) == start), None)
 
 
+def _piece(item: dict[str, Any]) -> tuple[str, str]:
+    """One file as (content type, Instagram's link).
+
+    Instagram leaves ``media_url`` off a video with licensed music and sends only its cover picture, so
+    that video is copied as its cover: the calendar card still links to the post itself. Reading
+    ``media_url`` outright failed the Dec 6 Reel on every run, each one posting "Couldn't copy" to Discord.
+    """
+    if item.get("media_url"):
+        return ("video/mp4" if item["media_type"] == "VIDEO" else "image/jpeg", item["media_url"])
+    return ("image/jpeg", item["thumbnail_url"])
+
+
 def _pieces(post: dict[str, Any]) -> list[tuple[str, str]]:
     """Each file of the post as (content type, Instagram's link), in carousel order."""
     items = post["children"]["data"] if post["media_type"] == "CAROUSEL_ALBUM" else [post]
-    return [("video/mp4" if item["media_type"] == "VIDEO" else "image/jpeg", item["media_url"]) for item in items]
+    return [_piece(item) for item in items]
 
 
 def file_post(post: dict[str, Any]) -> Submission:

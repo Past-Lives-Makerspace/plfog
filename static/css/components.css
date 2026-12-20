@@ -2796,3 +2796,48 @@ input[data-member-picker-input] { max-width: 520px; }
     font-size: 0.9rem;
     color: var(--hub-text-muted);
 }
+
+/* ==========================================================================
+   Repeat picker (#1780): the event composer's Repeats select and its Custom builder
+   (hub/partials/_event_repeat_field.html): inline rows, weekday chips, the "On day / On the"
+   radios and the live summary. Theme tokens only, so both themes follow.
+   ========================================================================== */
+.pl-repeat-host { margin-bottom: 1rem; }
+.pl-repeat__pick { max-width: 420px; }
+.pl-repeat { margin-top: 0.75rem; padding: 1rem 1.125rem; border: 1px solid var(--hub-input-border); border-radius: 10px; background: var(--hub-surface); }
+.pl-repeat__row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.625rem; }
+.pl-repeat__row + .pl-repeat__row, .pl-repeat__block { margin-top: 1rem; }
+.pl-repeat__label { font-size: 0.875rem; color: var(--hub-text); }
+.pl-repeat .pl-form-group { margin: 0; }
+.pl-repeat .pl-repeat__num { width: 5rem; }
+.pl-repeat .pl-repeat__unit { width: 9rem; }
+.pl-repeat .pl-repeat__ord { width: 7rem; }
+.pl-repeat .pl-repeat__wday { width: 10.5rem; }
+.pl-repeat__days { display: flex; flex-wrap: wrap; gap: 0.375rem; margin-top: 0.5rem; }
+.pl-repeat__day { position: relative; }
+.pl-repeat__day input { position: absolute; opacity: 0; pointer-events: none; }
+.pl-repeat__day span { display: inline-flex; align-items: center; justify-content: center; width: 2.5rem; height: 2.5rem; border: 1px solid var(--hub-input-border); border-radius: 999px; font-size: 0.8125rem; font-weight: 600; color: var(--hub-text); cursor: pointer; }
+.pl-repeat__day input:checked + span { border-color: var(--color-tuscan-yellow); background-color: rgba(238, 180, 75, 0.18); color: var(--hub-link); font-weight: 700; }
+.pl-repeat__day input:focus-visible + span { outline: 2px solid var(--color-tuscan-yellow); outline-offset: 2px; }
+.pl-repeat__choice { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.625rem; min-height: 2.5rem; }
+.pl-repeat__choice + .pl-repeat__choice { margin-top: 0.625rem; }
+.pl-repeat__choice input[type="radio"] { width: 1.125rem; height: 1.125rem; margin: 0; accent-color: var(--color-tuscan-yellow); }
+.pl-repeat__choice--off .pl-repeat__dim { opacity: 0.45; }
+.pl-repeat__ctl { display: inline-flex; align-items: center; gap: 0.5rem; }
+.pl-repeat__summary { margin: 1.25rem 0 0; padding-top: 1rem; border-top: 1px solid var(--hub-input-border); }
+.pl-repeat__summary:empty { display: none; }
+.pl-repeat__sentence { font-size: 0.9375rem; font-weight: 600; color: var(--hub-text); }
+.pl-repeat__next { margin-top: 0.375rem; font-size: 0.8125rem; color: var(--hub-text-muted); }
+.pl-repeat__next strong { color: var(--hub-text); font-weight: 600; white-space: nowrap; }
+.pl-repeat__note { margin-top: 0.5rem; font-size: 0.8125rem; color: var(--hub-text-muted); }
+/* A quick pick shows the sentence and next dates too, without the panel. */
+.pl-repeat-summary { margin: 0.75rem 0 0; }
+.pl-repeat-summary .pl-repeat__summary { margin: 0; padding-top: 0; border-top: 0; }
+@media (max-width: 640px) {
+    .pl-repeat { padding: 0.875rem; }
+    .pl-repeat__choice .pl-repeat__ctl { flex-basis: 100%; padding-left: 1.75rem; }
+    .pl-repeat .pl-repeat__ord { width: 5.5rem; }
+    .pl-repeat .pl-repeat__wday { width: 9rem; }
+    .pl-repeat__days { gap: 0.3rem; }
+    .pl-repeat__day span { width: 2.125rem; height: 2.125rem; }
+}

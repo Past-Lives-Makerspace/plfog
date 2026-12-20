@@ -1,0 +1,9 @@
+bump = "patch"
+audience = ["members", "guild-staff", "admins"]
+date = "2026-12-19"
+feature = "calendar.events"
+title = "Repeating events say exactly how they repeat"
+changes = [
+  "A repeating event's label names its day, such as \"Every month on the last Wednesday\" or \"Every week on Thursday\", on the event page, the Calendar and Manage Events.",
+  "A monthly event on the last weekday of the month now shows on Discord on the same dates as the Calendar.",
+]

@@ -230,7 +230,8 @@ def describe_the_results_draft():
             "",
         )
         assert set(draft.recipient_selection["users"]) == {ann.user_id, ben.user_id}
-        assert draft.recipient_selection["custom"] == []
+        # #1764 AC11: the mailing list address the poll was sent to is on the results checklist too.
+        assert draft.recipient_selection["custom"] == ["list-only-zorblax@example.com"]
         assert draft.is_resumable
         with pytest.raises(IntegrityError), transaction.atomic():
             AnnouncementDraftFactory(results_of_poll=poll)
@@ -263,7 +264,7 @@ def describe_the_results_draft():
         assert "  Another time: 1 (50%)" in message.body
         assert html.index("Thanks, Zorblax council.") < html.index("Poll results:")
 
-    def it_sends_to_the_people_the_poll_reached_and_no_list_address():
+    def it_sends_to_the_people_the_poll_reached_list_addresses_included():
         poll, _sender, ann, ben = _closed_guild_poll()
         draft_due_poll_results(timezone.now())
         draft = AnnouncementDraft.objects.get(results_of_poll=poll)
@@ -272,7 +273,9 @@ def describe_the_results_draft():
 
         draft.send_in_request()
 
-        assert sorted(m.to[0] for m in mail.outbox) == sorted([ann.user.email, ben.user.email])
+        assert sorted(m.to[0] for m in mail.outbox) == sorted(
+            [ann.user.email, ben.user.email, "list-only-zorblax@example.com"]
+        )
 
     def it_reaches_the_admins_of_a_guild_leads_poll():
         lead = _member()

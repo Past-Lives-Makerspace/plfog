@@ -246,8 +246,8 @@ def describe_the_csv_and_print():
         held = [row for row in rows if row[:2] == ["Tour and Referral Credits", "Wren Halvorsen"]]
         assert [row[2:4] + row[7:8] for row in held] == [["1", "50.00", "50.00"]]
         start = rows.index(["Tour and Referral Credits", "By member; each credit is in one row above"])
-        assert rows[start + 1] == ["Member", "Credits", "Owed", "Paid"]
-        assert rows[start + 2] == ["Wren Halvorsen", "1", "50.00", "0.00"]
+        assert rows[start + 1] == ["Member", "Credits", "Owed", "Paid", "Paid by credit"]
+        assert rows[start + 2] == ["Wren Halvorsen", "1", "50.00", "0.00", "0.00"]
 
     def it_prints_the_card_and_the_credit_under_its_row(client: Client):
         _admin(client)

@@ -138,6 +138,17 @@ def replaced_member(activity: SiteActivity) -> Member | None:
     return primed.get(replaced_id)
 
 
+def _grant_label(grant: str) -> str:
+    """``grant``'s name, or its stored key as words once it is retired (Sell Your Work, #1753): old
+    activity rows keep the key, so they must still read."""
+    from membership.models import SetupPermission
+
+    try:
+        return SetupPermission(grant).label
+    except ValueError:
+        return grant.replace("_", " ").title()
+
+
 def change_headline(payload: dict[str, Any], member_name: str, replaced_name: str = "") -> str:
     """What a permission row (:func:`log_change`) says happened, naming the member as ``member_name``.
 
@@ -146,7 +157,7 @@ def change_headline(payload: dict[str, Any], member_name: str, replaced_name: st
     "Mel made themselves a Tour Guide". ``replaced_name`` is the lead a new lead replaced, or ""
     when there was none or they are gone. Who did it is the line's actor, never part of this.
     """
-    from membership.models import AdminCapability, SetupPermission
+    from membership.models import AdminCapability
 
     grant = payload["grant"]
     granted = payload["change"] == GRANTED
@@ -165,7 +176,7 @@ def change_headline(payload: dict[str, Any], member_name: str, replaced_name: st
         return f"Approved {member_name} to teach for {payload['guild_name']}"
     if grant == PASSWORD_SIGN_IN:
         return f"Turned {'on' if granted else 'off'} password sign in for {member_name}"
-    label = SetupPermission(grant).label
+    label = _grant_label(grant)
     if grant == AdminCapability.CLASS_REVIEWER:
         label = f"{label} for {payload['guild_name']}"
     if payload.get("self_serve"):

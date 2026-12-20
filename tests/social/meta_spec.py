@@ -174,7 +174,9 @@ def describe_posted_media():
         assert meta.posted_media(limit=7) == [{"id": "m1"}]
         request = route.calls.last.request
         assert (request.url.params["fields"], request.url.params["limit"]) == (meta.POSTED_FIELDS, "7")
-        assert "children{media_type,media_url}" in meta.POSTED_FIELDS
+        # thumbnail_url too: a Reel with licensed music comes back with no media_url, only its cover.
+        assert "children{media_type,media_url,thumbnail_url}" in meta.POSTED_FIELDS
+        assert meta.POSTED_FIELDS.split(",children")[0].endswith("media_url,thumbnail_url")
         assert request.headers["Authorization"] == f"Bearer {TOKEN}" and TOKEN not in str(request.url)
 
 

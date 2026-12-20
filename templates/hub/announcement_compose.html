@@ -50,10 +50,10 @@
        days: {{ poll_form.selected_days }},
        remindOn: {{ poll_form.remind.value|yesno:'true,false' }},
        pollEmailOn: {{ poll_form.send_email.value|yesno:'true,false' }},
-       pollReach: { members: 0, emailOnly: 0 },
+       pollReach: { members: 0, emailOnly: 0, addresses: 0 },
        readPollReach() {
-         // A poll reaches member accounts only (#1142): an address with no account (a mailing list
-         // row, a class guest, an instructor with none, a typed one) is counted apart, never as a recipient.
+         // A poll reaches member accounts (#1142), and a guild's mailing list addresses by email (#1764): any other
+         // address with no account (a class guest, an instructor with none, a typed one) is counted apart, never as a recipient.
          let members = 0, emailOnly = 0;
          if (this.audience === 'site') {
            const never = document.querySelector('input[name=include_never_logged_in]');
@@ -76,7 +76,10 @@
          } else {
            members = this.recipientCount;
          }
-         this.pollReach = { members: members, emailOnly: emailOnly };
+         // A guild's mailing list addresses get the poll by email, each with its own link (#1764); with the email off they cannot.
+         let addresses = 0;
+         if (this.audience.startsWith('guild') && this.pollEmailOn) { addresses = emailOnly; emailOnly = 0; }
+         this.pollReach = { members: members, emailOnly: emailOnly, addresses: addresses };
        },
        closes() { const when = new Date(Date.now() + this.days * 86400000); const zone = { timeZone: 'America/Los_Angeles' }; return 'Closes ' + when.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', ...zone }) + ' at ' + when.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', ...zone }); },
        audience: '{{ audience_value|escapejs }}',
@@ -398,7 +401,7 @@
           <button type="button" @click="sendModalOpen = false" class="pl-modal__close" aria-label="Close">&times;</button>
         </div>
         <div class="pl-modal__body">
-          <p class="pl-compose-confirm" x-show="kind === 'poll'" x-cloak data-compose-poll-confirm>This opens the poll for <strong x-text="pollReach.members" data-compose-poll-members></strong> member(s)<span x-show="pollEmailOn"> and emails each their own link <span x-text="audience === 'site' ? 'within 15 minutes' : 'right now'">right now</span></span><span x-show="!pollEmailOn"> right now</span>. It can't be edited once sent.</p>
+          <p class="pl-compose-confirm" x-show="kind === 'poll'" x-cloak data-compose-poll-confirm>This opens the poll for <strong x-text="pollReach.members" data-compose-poll-members></strong> <span x-text="pollReach.members === 1 ? 'member' : 'members'">members</span><span x-show="pollReach.addresses > 0" data-compose-poll-addresses-line> and <strong x-text="pollReach.addresses" data-compose-poll-addresses></strong> <span x-text="pollReach.addresses === 1 ? 'mailing list address' : 'mailing list addresses'">mailing list addresses</span></span><span x-show="pollEmailOn"> and emails each their own link <span x-text="audience === 'site' ? 'within 15 minutes' : 'right now'">right now</span></span><span x-show="!pollEmailOn"> right now</span>. It can't be edited once sent.</p>
           <p class="pl-compose-confirm" x-show="kind === 'poll' &amp;&amp; pollReach.emailOnly > 0" x-cloak data-compose-poll-email-only><span x-text="pollReach.emailOnly"></span> <span x-text="pollReach.emailOnly === 1 ? 'email-only address is' : 'email-only addresses are'"></span> left out: polls reach members only.</p>
           <p style="margin: 0 0 1.5rem;" x-show="kind === 'email' &amp;&amp; scheduling()" x-cloak data-compose-schedule-confirm>This will send the email on <strong x-text="sendAtLabel()"></strong> to everyone registered for the class then, or only the people you kept ticked. You can edit or delete it on the Scheduled tab until then.</p>
           <p style="margin: 0 0 1.5rem;" x-show="kind === 'email' &amp;&amp; !guildPageOnly() &amp;&amp; !scheduling()">This will send the email to <strong x-text="recipientCount"></strong> recipient(s) <span data-send-timing x-text="audience === 'site' ? 'within 15 minutes' : 'right now'">right now</span>. This can't be undone.</p>

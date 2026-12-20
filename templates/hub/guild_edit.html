@@ -404,7 +404,7 @@ confirm modal carries its own POST form, and template content can't nest a form.
         <div style="flex:1; min-width:220px;">
           <div style="font-weight:600;">{{ event.title }}</div>
           <div class="hub-text-muted" style="font-size:0.8125rem;">
-            {{ event.starts_at|date:"D, M j · g:i A" }}–{{ event.ends_at|date:"g:i A" }}{% if event.location %} · {{ event.location }}{% endif %}{% if event.recurrence != "none" %} · {{ event.get_recurrence_display }}{% endif %}
+            {{ event.starts_at|date:"D, M j · g:i A" }}–{{ event.ends_at|date:"g:i A" }}{% if event.location %} · {{ event.location }}{% endif %}{% if event.is_recurring %} · {{ event.repeat_label }}{% endif %}
           </div>
           {% if event.moderation_state == 'scheduled' %}
           <div style="margin-top:0.35rem;">

@@ -6,5 +6,5 @@
 </table>{% endif %}
 <p style="margin: 0 0 22px; font-size: 14px; color: #5B6B77;">{{ question_count }} question{{ question_count|pluralize }} · Closes {{ closes_label }}</p>
 <p style="margin: 0 0 24px; text-align: center;"><a href="{{ answer_url }}" style="display: inline-block; padding: 13px 26px; border-radius: 8px; background: #EEB44B; color: #092E4C; font-weight: 700; text-decoration: none;">Answer the Poll</a></p>
-<p style="margin: 0; font-size: 14px; color: #5B6B77;">This link is just for you and answers without signing in. <a href="{{ polls_url }}" style="color: #092E4C; font-weight: 700;">See all your polls</a>.</p>
+<p style="margin: 0; font-size: 14px; color: #5B6B77;">This link is just for you and answers without signing in.{% if polls_url %} <a href="{{ polls_url }}" style="color: #092E4C; font-weight: 700;">See all your polls</a>.{% endif %}</p>
 {% endblock %}
