@@ -9226,6 +9226,11 @@ class EquipmentStaffAddForm(forms.Form):
 # would hold every version except the ones anybody wants to restore.
 
 
+#: The kinds a new page may be written as: a File or document page is made by Upload A File, never
+#: written (#1532). The New Page form and the API's create (``membership/api_views.py``) both offer these.
+WIKI_WRITABLE_KIND_CHOICES = [choice for choice in WikiPage.Kind.choices if choice[0] != WikiPage.Kind.DOCUMENT]
+
+
 class WikiPageCreateForm(forms.Form):
     """The New Page form: two required fields, both pre-filled from context.
 
@@ -9247,8 +9252,7 @@ class WikiPageCreateForm(forms.Form):
         help_text="Pick a guild if this only makes sense inside one. Otherwise leave it for everyone.",
     )
     kind = forms.ChoiceField(
-        # A File or document page is made by Upload A File, never written here (#1532).
-        choices=[choice for choice in WikiPage.Kind.choices if choice[0] != WikiPage.Kind.DOCUMENT],
+        choices=WIKI_WRITABLE_KIND_CHOICES,
         label="What kind of page is this?",
         help_text="You can change your mind later.",
     )

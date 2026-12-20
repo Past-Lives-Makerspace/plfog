@@ -6,14 +6,15 @@ from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 from django.forms import BaseForm
 from django.utils import timezone
-
-from rest_framework import status, viewsets
+from drf_spectacular.utils import OpenApiParameter, extend_schema_view, inline_serializer
+from rest_framework import serializers, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
 from rest_framework.request import Request
 from rest_framework.response import Response
 
 from api.permissions import IsFogAdmin
+from api.schema import ADMIN_TOKEN, operation
 from core.forms import FeedbackApiCommentForm, FeedbackApiUpdateForm
 from core.models import (
     Announcement,
@@ -39,6 +40,34 @@ def _cleaned(form: BaseForm) -> dict[str, Any]:
     return form.cleaned_data
 
 
+@extend_schema_view(
+    list=operation(
+        "List feedback requests, newest first.",
+        ADMIN_TOKEN,
+        parameters=[
+            OpenApiParameter(
+                "status",
+                enum=[OPEN_FILTER, *FeedbackRequest.Status.values],
+                description="`open` for the inbox's Open view, or one status.",
+            )
+        ],
+    ),
+    retrieve=operation("Read one feedback request with its thread.", ADMIN_TOKEN, "Does not mark it seen."),
+    partial_update=operation(
+        "Change a feedback request's status, comment, GitHub link or assignee.",
+        ADMIN_TOKEN,
+        "Saved as the inbox page saves it, with its notifications. `assignee` is a user id, or null to unassign.",
+        request=inline_serializer(
+            "FeedbackUpdate",
+            {
+                "status": serializers.ChoiceField(FeedbackRequest.Status.choices, required=False),
+                "comment": serializers.CharField(required=False, allow_blank=True),
+                "github_issue_url": serializers.URLField(required=False, allow_blank=True),
+                "assignee": serializers.IntegerField(required=False, allow_null=True),
+            },
+        ),
+    ),
+)
 class FeedbackRequestViewSet(viewsets.ReadOnlyModelViewSet):
     """``/api/v1/feedback/``: read and answer feedback requests, for fog admins only.
 
@@ -98,6 +127,13 @@ class FeedbackRequestViewSet(viewsets.ReadOnlyModelViewSet):
             feedback_request.assign(assignee=data["assignee"], actor=actor)
         return Response(self._fresh(feedback_request))
 
+    @operation(
+        "Comment on a feedback request's thread.",
+        ADMIN_TOKEN,
+        "Posted as the token's account; the sender is always told.",
+        request=inline_serializer("FeedbackNewComment", {"body": serializers.CharField()}),
+        responses={201: FeedbackRequestSerializer},
+    )
     @action(detail=True, methods=["post"])
     def comment(self, request: Request, pk: str | None = None) -> Response:
         """Post a text comment on the request's thread as the caller; the sender is always told."""
@@ -107,6 +143,37 @@ class FeedbackRequestViewSet(viewsets.ReadOnlyModelViewSet):
         return Response(self._fresh(feedback_request), status=status.HTTP_201_CREATED)
 
 
+#: What a Spotlight create or change sends (:class:`hub.spotlight_forms.SpotlightApiForm`).
+_SPOTLIGHT_WRITE = inline_serializer(
+    "SpotlightWrite",
+    {
+        "body": serializers.CharField(),
+        "is_active": serializers.BooleanField(required=False),
+        "show_from": serializers.DateTimeField(required=False, allow_null=True),
+        "show_until": serializers.DateTimeField(required=False, allow_null=True),
+        "position": serializers.IntegerField(required=False),
+    },
+)
+
+
+@extend_schema_view(
+    list=operation("List Spotlight messages in the admin's order, each with its status now.", ADMIN_TOKEN),
+    retrieve=operation("Read one Spotlight message.", ADMIN_TOKEN),
+    create=operation(
+        "Add a Spotlight message.",
+        ADMIN_TOKEN,
+        "`body` keeps bold, italic and links, up to 160 visible characters.",
+        request=_SPOTLIGHT_WRITE,
+        responses={201: SpotlightSerializer},
+    ),
+    partial_update=operation(
+        "Change a Spotlight message.",
+        ADMIN_TOKEN,
+        "Fields left out keep their saved value.",
+        request=_SPOTLIGHT_WRITE,
+    ),
+    destroy=operation("Delete a Spotlight message.", ADMIN_TOKEN),
+)
 class SpotlightViewSet(viewsets.ModelViewSet):
     """``/api/v1/spotlight/``: list, add, edit and delete Spotlight messages, for fog admins only (#1509).
 
