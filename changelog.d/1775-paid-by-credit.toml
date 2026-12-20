@@ -1,0 +1,18 @@
+bump = "minor"
+date = "2026-12-19"
+title = "Tour and referral credits can be marked Paid by credit"
+audience = ["admins", "treasurers"]
+feature = "admin.reconciliation"
+guidance = "shots"
+target = "reconciliation.tour-credits"
+changes = [
+  "On the Reconciliation tab, a Tour and Referral Credits row's menu now has Paid by credit beside Paid by hand, for a guide who takes their credit on their membership.",
+  "A credit paid by credit leaves Owed, stops appearing in the morning email, and shows in its own Paid by credit column, never in the cash Paid by hand totals.",
+  "Undo on the credit's line puts it back in Owed.",
+]
+
+[[shots]]
+caption = "On the Reconciliation tab, open a Tour and Referral Credits row's menu and pick Paid by credit."
+
+[[shots]]
+caption = "The credit leaves Owed and shows under Paid by credit."

@@ -1385,7 +1385,11 @@ def reconciliation_mark_paid(request: HttpRequest, source_kind: str, source_pk: 
 @fog_admin_required
 @require_POST
 def reconciliation_mark_row_paid(request: HttpRequest, recipient_kind: str, member_pk: int) -> HttpResponse:
-    """Mark every share a producer row counts in Owed now for the posted dates paid by hand (#1249)."""
+    """Mark every share a producer row counts in Owed now for the posted dates paid by hand (#1249).
+
+    A posted ``paid_as`` of ``credit`` marks a Tour and Referral Credits row paid by credit instead (#1774); any other
+    row kind asking for credit is a 404.
+    """
     from billing.payments_panel import parse_window
     from billing.payouts import ShareNotOwedError
     from billing.reconciliation import RecipientKind, mark_row_paid_by_hand, parse_line_keys
@@ -1396,15 +1400,23 @@ def reconciliation_mark_row_paid(request: HttpRequest, recipient_kind: str, memb
         raise Http404 from None
     if not kind.is_producer:
         raise Http404
+    try:
+        paid_as = Payout.PaidAs(request.POST.get("paid_as", Payout.PaidAs.CASH))
+    except ValueError:
+        return HttpResponse("Malformed paid_as.", status=400)
+    if paid_as == Payout.PaidAs.CREDIT and kind != RecipientKind.TOUR_CREDIT:
+        raise Http404
     window = parse_window(request.POST.get("start", ""), request.POST.get("end", ""))
     try:
         confirmed = parse_line_keys(request.POST.get("lines", ""))
     except ValueError:
         return HttpResponse("Malformed lines.", status=400)
     try:
-        count = mark_row_paid_by_hand(window, (kind.value, member_pk), confirmed, by=request.user)
+        count = mark_row_paid_by_hand(window, (kind.value, member_pk), confirmed, by=request.user, paid_as=paid_as)
     except ShareNotOwedError as exc:
         return _reconciliation_refresh(str(exc), "error")
+    if paid_as == Payout.PaidAs.CREDIT:
+        return _reconciliation_refresh(f"Marked {count} credit{'' if count == 1 else 's'} paid by credit.", "success")
     return _reconciliation_refresh(f"Marked {count} share{'' if count == 1 else 's'} paid by hand.", "success")
 
 
@@ -1427,7 +1439,7 @@ def reconciliation_undo_paid(request: HttpRequest, source_kind: str, source_pk: 
     except ShareNotOwedError as exc:
         return _reconciliation_refresh(str(exc), "error")
     except ValueError:
-        return _reconciliation_refresh("This share is not marked paid by hand.", "error")
+        return _reconciliation_refresh("This share is not marked paid by hand or paid by credit.", "error")
     return _reconciliation_refresh("Back in Owed now.", "success")
 
 

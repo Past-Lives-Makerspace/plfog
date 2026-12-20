@@ -1,2 +1,3 @@
-{# #1311: a Tour and Referral Credits row's "..." menu, inside components/row_actions.html. Reads mark_id from _reconciliation_tour_credits.html. #}
-<button type="button" class="pl-row-menu__item" role="menuitem" @click="closeAndRefocus(); $dispatch('open-confirm', '{{ mark_id }}')" data-tour-credit-mark-paid>Mark Paid</button>
+{# #1311: a Tour and Referral Credits row's "..." menu, inside components/row_actions.html. Reads mark_id and credit_id (#1774) from _reconciliation_tour_credits.html. #}
+<button type="button" class="pl-row-menu__item" role="menuitem" @click="closeAndRefocus(); $dispatch('open-confirm', '{{ mark_id }}')" data-tour-credit-mark-paid>Paid by hand</button>
+<button type="button" class="pl-row-menu__item" role="menuitem" @click="closeAndRefocus(); $dispatch('open-confirm', '{{ credit_id }}')" data-tour-credit-mark-credit>Paid by credit</button>

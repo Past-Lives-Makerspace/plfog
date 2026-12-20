@@ -1370,6 +1370,7 @@ class LineState(models.TextChoices):
     RETRYING = "retrying", "Transfer failed, Stripe retrying, do not pay by hand"
     OWED = "by_hand", "Owed now"
     PAID_BY_HAND = "paid_by_hand", "Paid by hand"
+    PAID_BY_CREDIT = "paid_by_credit", "Paid by credit"
     NOT_DUE = "not_due", "Not yet due"
     STRIPE_NOT_DUE = "stripe_not_due", "Not yet due, Stripe sends it"
     DUE_LATER = "due_later", "Owed after these dates"
@@ -1397,6 +1398,8 @@ class LinePayout:
     - OWED: paid by hand, and ``due_at`` has passed.
     - PAID_BY_HAND: an OWED share the treasurer marked paid by hand (#1249, ``paid_by_hand_at``).
       It counts in Paid by hand, in the window whose Owed now it left (``paid_in``).
+    - PAID_BY_CREDIT: an OWED tour or referral credit an admin marked paid by credit (#1774): taken as
+      credit on a membership, so no money left Past Lives. It is closed, and counts in no money column.
     - NOT_DUE: paid by hand, and ``due_at`` is still ahead, or None for a class with no sessions.
     - PRE_CMS: a share of an old class site signup (#1003). That money is in the old Stripe
       account, so it counts in no column, is never sent and is never marked paid by hand.
@@ -1442,6 +1445,16 @@ class LinePayout:
         """True when the treasurer marked the share paid by hand (#1249)."""
         return self.state == LineState.PAID_BY_HAND
 
+    @property
+    def paid_by_credit(self) -> bool:
+        """True when an admin marked the tour or referral credit paid by credit (#1774)."""
+        return self.state == LineState.PAID_BY_CREDIT
+
+    def credit_in(self, start: datetime, end: datetime) -> bool:
+        """True when this credit was marked paid by credit and counts in the Paid by credit of ``[start, end)`` (#1774):
+        the window whose Owed now counted it before it was marked, as ``paid_in``."""
+        return self.state == LineState.PAID_BY_CREDIT and self.owed_at is not None and start <= self.owed_at < end
+
     def for_window(self, start: datetime, end: datetime) -> LinePayout:
         """This state as a Reconciliation window ``[start, end)`` shows it: Owed now only if ``owed_at`` is inside."""
         if self.state == LineState.OWED and not self.owed_in(start, end):
@@ -1476,6 +1489,8 @@ class LinePayout:
             return f"Owed now, fell due {day(self.due_at)}"
         if self.state == LineState.PAID_BY_HAND and self.paid_by_hand_at is not None:
             return f"Paid by hand {day(self.paid_by_hand_at)}"
+        if self.state == LineState.PAID_BY_CREDIT and self.paid_by_hand_at is not None:
+            return f"Paid by credit {day(self.paid_by_hand_at)}"
         if self.state == LineState.DUE_LATER and self.owed_at is not None:
             return f"Owed from {day(self.owed_at)}, after these dates"
         if self.state == LineState.NOT_DUE:
@@ -1504,6 +1519,7 @@ _LINE_TONES = {
     LineState.RETRYING: "fail",
     LineState.OWED: "ok",
     LineState.PAID_BY_HAND: "muted",
+    LineState.PAID_BY_CREDIT: "muted",
     LineState.NOT_DUE: "warn",
     LineState.STRIPE_NOT_DUE: "warn",
     LineState.DUE_LATER: "warn",
@@ -1605,6 +1621,8 @@ def _line_state(earning: Earning, account: PayoutAccount | None, since: datetime
         return LineState.SENDING if due else LineState.STRIPE_NOT_DUE
     if payout is None and goes_through_stripe(earning, account, since):
         return LineState.SENDING if due else LineState.STRIPE_NOT_DUE
+    if payout is not None and payout.is_paid_by_credit:
+        return LineState.PAID_BY_CREDIT
     if payout is not None and payout.is_paid_by_hand:
         return LineState.PAID_BY_HAND
     return LineState.OWED if due else LineState.NOT_DUE
@@ -1624,9 +1642,11 @@ class ShareNotOwedError(ValueError):
     """A share asked to be marked paid by hand is not in Owed now (not yet due, Stripe's, or already paid)."""
 
 
-def mark_paid_by_hand(keys: Iterable[ShareKey], *, by: Any, now: datetime | None = None) -> int:
+def mark_paid_by_hand(
+    keys: Iterable[ShareKey], *, by: Any, now: datetime | None = None, paid_as: str = Payout.PaidAs.CASH
+) -> int:
     """Mark the producer shares ``keys`` (``(source_kind, source_pk, payee_pk)``, #780) paid by hand, all or none
-    (#1249).
+    (#1249), as ``paid_as``: cash, or credit on a membership for tour and referral credits only (#1774).
 
     Each share is read again at ``now`` and must be in Owed now (``LineState.OWED``): a share
     Not yet due, going through Stripe, Stripe retrying or already paid is refused, and then
@@ -1640,9 +1660,12 @@ def mark_paid_by_hand(keys: Iterable[ShareKey], *, by: Any, now: datetime | None
     Raises:
         ShareNotOwedError: a share in ``keys`` is not in Owed now; nothing changed.
         KeyError: a ``source_kind`` is not a producer line kind.
+        ValueError: ``paid_as`` is credit and a share in ``keys`` is not a tour or referral credit.
     """
     now = timezone.now() if now is None else now
     wanted = set(keys)
+    if paid_as == Payout.PaidAs.CREDIT and any(kind != "tour_credit" for kind, _pk, _payee_pk in wanted):
+        raise ValueError("Only a tour or referral credit can be paid by credit.")
     pks: dict[str, list[int]] = {kind: [] for kind in _SOURCE_FIELDS}
     for kind, pk, _payee_pk in wanted:
         pks[kind].append(pk)
@@ -1672,9 +1695,9 @@ def mark_paid_by_hand(keys: Iterable[ShareKey], *, by: Any, now: datetime | None
             # first, and a row Stripe found nothing left to send on is not owed by hand.
             if payout.status != Payout.Status.OWED_MANUALLY or payout.is_paid_by_hand:
                 raise ShareNotOwedError("Only a share in Owed now can be marked paid by hand.")
-            payout.mark_paid_by_hand(by=by, at=now, due_at=recorded[payout.pk].due_at)
-        Payout.objects.bulk_update(locked, ["paid_by_hand_at", "paid_by_hand_by", "due_at"])
-        new_rows, siblings = _rows_to_make(earnings, owed, accounts, since, by=by, now=now)
+            payout.mark_paid_by_hand(by=by, at=now, due_at=recorded[payout.pk].due_at, paid_as=paid_as)
+        Payout.objects.bulk_update(locked, ["paid_by_hand_at", "paid_by_hand_by", "paid_as", "due_at"])
+        new_rows, siblings = _rows_to_make(earnings, owed, accounts, since, by=by, now=now, paid_as=paid_as)
         try:
             Payout.objects.bulk_create(new_rows)
         except IntegrityError:
@@ -1693,6 +1716,7 @@ def _rows_to_make(
     *,
     by: Any,
     now: datetime,
+    paid_as: str,
 ) -> tuple[list[Payout], list[Payout]]:
     """The unsaved rows marking ``owed`` paid by hand makes, and which of them are siblings (#780).
 
@@ -1717,7 +1741,7 @@ def _rows_to_make(
                     status=Payout.Status.OWED_MANUALLY,
                     owed_reason=_owed_reason(earning),
                 )
-                payout.mark_paid_by_hand(by=by, at=now, due_at=earning.due_at)
+                payout.mark_paid_by_hand(by=by, at=now, due_at=earning.due_at, paid_as=paid_as)
             else:
                 payout = Payout(**source, **_row_fields(earning, accounts.get(earning.payee.pk), since))
                 siblings.append(payout)
@@ -1726,7 +1750,7 @@ def _rows_to_make(
 
 
 def undo_paid_by_hand(source_kind: str, source_pk: int, payee_pk: int) -> None:
-    """Put one share marked paid by hand back in Owed now (#1249), under its row lock: ``payee_pk``'s share of the
+    """Put one share marked paid by hand, or paid by credit (#1774), back in Owed now (#1249), under its row lock: ``payee_pk``'s share of the
     line, since a class's instructors each have one (#780).
 
     Raises:

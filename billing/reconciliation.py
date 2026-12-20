@@ -312,6 +312,7 @@ class TourCreditRow:
     count: int = 0
     owed_cents: int = 0
     paid_cents: int = 0
+    credit_cents: int = 0
     owed_keys: list[AdjustmentKey] = field(default_factory=list)
 
     @property
@@ -323,7 +324,8 @@ class TourCreditRow:
 def tour_credit_rows(lines: Iterable[TransactionLine], window: PanelWindow) -> list[TourCreditRow]:
     """A row per member owed a tour or referral credit in ``lines`` (#1311), members with something owed first.
 
-    Owed is what counts in ``window``'s Owed now; Paid is what Stripe sent or the treasurer marked paid by hand.
+    Owed is what counts in ``window``'s Owed now; Paid is what Stripe sent or the treasurer marked paid by hand;
+    Paid by credit is what an admin marked taken as membership credit (#1774), which is not cash, so it is kept apart.
     Each line has one share, whichever row holds it.
     """
     from billing.payouts import LineState
@@ -342,6 +344,8 @@ def tour_credit_rows(lines: Iterable[TransactionLine], window: PanelWindow) -> l
             row.owed_keys.append((line.source_kind, line.source_pk))
         elif state.state in (LineState.SENT, LineState.TAKEN_BACK) or state.paid_in(window.start_dt, window.end_dt):
             row.paid_cents += cents
+        elif state.credit_in(window.start_dt, window.end_dt):
+            row.credit_cents += cents
     return sorted(rows.values(), key=lambda row: (row.owed_cents == 0, row.label))
 
 
@@ -551,6 +555,7 @@ class ReconciliationResult:
                     "count": row.count,
                     "owed_cents": row.owed_cents,
                     "paid_cents": row.paid_cents,
+                    "credit_cents": row.credit_cents,
                 }
                 for row in self.tour_credit_rows
             ],
@@ -1765,8 +1770,12 @@ def _owed_for(line: TransactionLine, window: PanelWindow) -> bool:
 
 
 def _paid_for(line: TransactionLine, window: PanelWindow) -> bool:
-    """True when a producer share of ``line`` counts in ``window``'s Paid by hand (``LinePayout.paid_in``, #1249)."""
-    return any(state.paid_in(window.start_dt, window.end_dt) for state in line.payouts.values())
+    """True when a producer share of ``line`` counts in ``window``'s Paid by hand (``LinePayout.paid_in``, #1249) or
+    Paid by credit (``LinePayout.credit_in``, #1774)."""
+    return any(
+        state.paid_in(window.start_dt, window.end_dt) or state.credit_in(window.start_dt, window.end_dt)
+        for state in line.payouts.values()
+    )
 
 
 def owed_shares(result: ReconciliationResult) -> list[tuple[TransactionLine, RecipientKey]]:
@@ -1794,9 +1803,11 @@ def parse_line_keys(raw: str) -> set[AdjustmentKey]:
 
 
 def mark_row_paid_by_hand(
-    window: PanelWindow, recipient: RecipientKey, confirmed: set[AdjustmentKey], *, by: Any
+    window: PanelWindow, recipient: RecipientKey, confirmed: set[AdjustmentKey], *, by: Any, paid_as: str | None = None
 ) -> int:
-    """Mark paid by hand every share the producer row ``recipient`` counts in ``window``'s Owed now (#1249).
+    """Mark paid by hand every share the producer row ``recipient`` counts in ``window``'s Owed now (#1249), as
+    ``paid_as`` (``Payout.PaidAs``, cash when None): the Tour and Referral Credits card can mark them paid by credit
+    (#1774).
 
     The lines are read again now and must be exactly ``confirmed``, the ones the confirm named
     with its total: a share that fell due, or was marked, since the page loaded refuses the whole
@@ -1804,8 +1815,14 @@ def mark_row_paid_by_hand(
 
     Raises:
         billing.payouts.ShareNotOwedError: the row counts nothing in Owed now, or not what was confirmed.
+        ValueError: ``paid_as`` is credit and the row is not a Tour and Referral Credits row.
     """
+    from billing.models import Payout
     from billing.payouts import ShareNotOwedError, mark_paid_by_hand
+
+    paid_as = Payout.PaidAs.CASH if paid_as is None else paid_as
+    if paid_as == Payout.PaidAs.CREDIT and recipient[0] != RecipientKind.TOUR_CREDIT.value:
+        raise ValueError("Only a Tour and Referral Credits row can be paid by credit.")
 
     keys = {
         (line.source_kind, line.source_pk)
@@ -1817,7 +1834,7 @@ def mark_row_paid_by_hand(
     if keys != confirmed:
         raise ShareNotOwedError("Owed now changed since the page loaded, so nothing was marked. Check the new total.")
     payee_pk = cast(int, recipient[1])
-    return mark_paid_by_hand({(kind, pk, payee_pk) for kind, pk in keys}, by=by)
+    return mark_paid_by_hand({(kind, pk, payee_pk) for kind, pk in keys}, by=by, paid_as=paid_as)
 
 
 def _on_row(line: TransactionLine, key: RecipientKey, recipient: RecipientKey) -> bool:
@@ -2233,6 +2250,8 @@ def result_from_snapshot(snapshot: ReconciliationSnapshot) -> ReconciliationResu
                 count=int(row["count"]),
                 owed_cents=int(row["owed_cents"]),
                 paid_cents=int(row["paid_cents"]),
+                # Taken before #1774: nothing could be paid by credit yet.
+                credit_cents=int(row["credit_cents"]) if "credit_cents" in row else 0,
             )
             for row in data.get("tour_credit_rows", [])
         ],
@@ -2273,6 +2292,7 @@ class AuditStatus(models.TextChoices):
     FAILED = "failed", "Transfer failed, Stripe retrying"
     SENT = "sent", "Sent through Stripe"
     PAID_BY_HAND = "paid_by_hand", "Paid by hand"
+    PAID_BY_CREDIT = "paid_by_credit", "Paid by credit"
     NOT_OWED = "not_owed", "Not owed"
 
     @property
@@ -2291,6 +2311,7 @@ _AUDIT_STATUS: dict[str, AuditStatus] = {
     "retrying": AuditStatus.FAILED,
     "by_hand": AuditStatus.OWED_NOW,
     "paid_by_hand": AuditStatus.PAID_BY_HAND,
+    "paid_by_credit": AuditStatus.PAID_BY_CREDIT,
     "not_due": AuditStatus.NOT_DUE,
     "stripe_not_due": AuditStatus.NOT_DUE,
     "due_later": AuditStatus.DUE_LATER,
@@ -2305,6 +2326,7 @@ _STATUS_TONES: dict[AuditStatus, str] = {
     AuditStatus.FAILED: "fail",
     AuditStatus.SENT: "muted",
     AuditStatus.PAID_BY_HAND: "muted",
+    AuditStatus.PAID_BY_CREDIT: "muted",
     AuditStatus.NOT_OWED: "muted",
 }
 
@@ -2312,14 +2334,14 @@ _STATUS_TONES: dict[AuditStatus, str] = {
 def _as_of_window_end(payout: LinePayout, window: PanelWindow) -> LinePayout:
     """``payout`` as it stood when ``window`` ended (#986), for reading today's lines under a snapshot's frozen figures.
 
-    A share marked paid by hand after ``window`` ended reads as it stood then: Not yet due while ``due_at`` was still
+    A share marked paid by hand (or paid by credit, #1774) after ``window`` ended reads as it stood then: Not yet due while ``due_at`` was still
     ahead, Owed now if it was owed in ``window``, else owed in other dates. So settling a share after its month was
     frozen never reads as drift. Any other share is unchanged.
     """
     from billing.payouts import LineState
 
     if (
-        payout.state != LineState.PAID_BY_HAND
+        payout.state not in (LineState.PAID_BY_HAND, LineState.PAID_BY_CREDIT)
         or payout.paid_by_hand_at is None
         or payout.paid_by_hand_at < window.end_dt
     ):
@@ -2348,7 +2370,7 @@ class AuditLine:
 
     ``stripe_fee_cents`` and ``stripe_net_cents`` stay None while Stripe's figures are not read; never
     read None as zero. ``earlier`` marks a line paid before these dates whose producer share fell due in
-    them: it holds only those shares and counts in Owed now or Paid by hand, never in a row's Amount.
+    them: it holds only those shares and counts in Owed now, Paid by hand or Paid by credit (#1774), never in a row's Amount.
     """
 
     source_kind: str
@@ -2405,9 +2427,13 @@ class AuditLine:
                 payout = _as_of_window_end(payout, window)
             if earlier and not (
                 payout is not None
-                and (payout.owed_in(window.start_dt, window.end_dt) or payout.paid_in(window.start_dt, window.end_dt))
+                and (
+                    payout.owed_in(window.start_dt, window.end_dt)
+                    or payout.paid_in(window.start_dt, window.end_dt)
+                    or payout.credit_in(window.start_dt, window.end_dt)
+                )
             ):
-                continue  # of a line paid earlier, only the shares owed or paid in these dates count here
+                continue  # of a line paid earlier, only the shares owed, paid or paid by credit (#1774) here count
             shares.append(
                 AuditShare(
                     key=key,
@@ -3073,7 +3099,7 @@ def _csv_lines(result: ReconciliationResult, writer: Any) -> Iterator[str]:
 
 
 TOUR_CREDIT_LABEL = "Tour and Referral Credits"
-TOUR_CREDIT_HEADERS = ["Member", "Credits", "Owed", "Paid"]
+TOUR_CREDIT_HEADERS = ["Member", "Credits", "Owed", "Paid", "Paid by credit"]
 
 
 def _tour_credit_card_rows(result: ReconciliationResult, writer: Any) -> Iterator[str]:
@@ -3083,7 +3109,9 @@ def _tour_credit_card_rows(result: ReconciliationResult, writer: Any) -> Iterato
     yield writer.writerow([TOUR_CREDIT_LABEL, "By member; each credit is in one row above"])
     yield writer.writerow(TOUR_CREDIT_HEADERS)
     for row in result.tour_credit_rows:
-        yield writer.writerow([row.label, str(row.count), _cents(row.owed_cents), _cents(row.paid_cents)])
+        yield writer.writerow(
+            [row.label, str(row.count), _cents(row.owed_cents), _cents(row.paid_cents), _cents(row.credit_cents)]
+        )
 
 
 CREDIT_LINE_LABEL = "Paid with credit"
