@@ -90,7 +90,7 @@ def any_time_for(year: int, month: int) -> list[render.AnyTimeClass]:
     month_start = datetime.date(year, month, 1)
     entries, _skipped = flexible_entries(year, month)
     return [
-        render.AnyTimeClass(title=e.title, who=e.who, price=e.cost, link=_utm(e.offering.public_url, month_start))  # type: ignore[attr-defined]
+        render.AnyTimeClass(title=e.title, who=e.who, price=e.cost, link=_utm(e.offering.public_url, month_start))
         for e in entries
     ]
 

@@ -225,6 +225,27 @@ def describe_building():
             [f"Blacksmithing 101 - Pick Your {past} Time", f"Art Framing 1 on 1 intensive-{past}"]
         )
 
+    def it_never_lists_a_seeded_demo_class_under_book_any_time():
+        # PastLivesReviewBot on #1612: the query skipped the demo gate (STANDARDS.md, Demo).
+        month = _month()
+        _flexible("Mushroom Magic")
+        _flexible("Demo Forging", slug="demo-forging")
+
+        any_time, _ = class_posts_flexible(month)
+
+        assert [c.title for c in any_time] == ["Mushroom Magic"]
+
+    def it_keeps_a_title_that_uses_may_or_march_as_an_ordinary_word():
+        # PastLivesReviewBot nit on #1612: "may" and "march" are words before they are months.
+        from social.class_posts import names_past_month
+
+        june = datetime.date(2027, 6, 1)
+        assert not names_past_month("Wheel Throwing: you may keep your pot", june)
+        assert not names_past_month("Kids Can March to Their Own Drum", june)
+        assert names_past_month("Pick Your May Time", june)
+        assert names_past_month("Open Studio - May 12", june)
+        assert names_past_month("Art Framing intensive-March", june)
+
     def it_reads_every_book_any_time_class_in_the_same_number_of_queries_however_many_there_are():
         # PastLivesReviewBot on #1612: each class's instructors and page link cost a query apiece.
         from django.db import connection
