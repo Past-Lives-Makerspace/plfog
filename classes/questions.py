@@ -8,7 +8,7 @@ onboarding "a few more questions" step so the two never drift.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from django import forms
 
@@ -16,7 +16,7 @@ from classes.models import RegistrationAnswer, RegistrationQuestion
 
 if TYPE_CHECKING:
     from django.contrib.auth.base_user import AbstractBaseUser
-    from django.contrib.auth.models import AnonymousUser
+    from django.contrib.auth.models import AnonymousUser, User
     from django.db.models import QuerySet
 
 
@@ -114,7 +114,7 @@ def prefill_answers(
     if user is not None and user.is_authenticated:
         from core.models import UserProfile
 
-        profile = UserProfile.objects.filter(user=user).first()
+        profile = UserProfile.objects.filter(user=cast("User", user)).first()
         if profile is not None:
             for key, value in profile.custom_question_answers.items():
                 question_id = int(key)

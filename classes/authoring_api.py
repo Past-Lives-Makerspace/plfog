@@ -1,0 +1,369 @@
+"""Authoring classes through the API (#1793): what ``/api/v1/classes/manage/`` writes, for admins only.
+
+Every write is an admin composer save. The JSON body is laid over what the composer would post for
+the class as it is saved (:func:`composer_post`: an unbound :class:`ClassOfferingForm`'s values, the
+class's dates and its FAQ rows), bound to the composer's own form and formsets, then checked and
+saved by :mod:`classes.composer_saves`. So the API refuses what the composer refuses, with the
+composer's messages, and a save has the composer's side effects: instructors, search text, a
+flexible class shedding its dates, a live class's later dates split into runs and new dates
+announced, the Google Calendar sync queued by ``ClassOffering.save`` and ``ClassSession.save``.
+
+A change to a date or an FAQ row is one composer save too: the class's other fields post as saved,
+and its dates and FAQ post as saved with that one row added, changed or deleted. Registration
+questions are site wide, saved through :class:`RegistrationQuestionForm` as the admin page saves them.
+
+Nothing here submits, approves or publishes a class, and a new class is never put on Eventbrite:
+both follow publish (#1794).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from decimal import Decimal
+from typing import TYPE_CHECKING, Any
+
+from django import forms
+from django.core.exceptions import NON_FIELD_ERRORS
+from django.db.models import Max
+from rest_framework.exceptions import ValidationError
+
+from classes.composer_saves import accepts_class_edit, accepts_new_class, save_class_edit, save_new_class
+from classes.forms import ClassOfferingForm, ClassSessionFormSet, RegistrationQuestionForm, build_class_faq_formset
+from classes.models import Category, ClassFaq, ClassOffering, RegistrationQuestion, is_locked_class_faq
+
+if TYPE_CHECKING:
+    from django.contrib.auth.models import User
+    from django.db.models import QuerySet
+    from django.forms import BaseForm
+
+#: The class fields a create or edit takes, by their names in the read shape.
+CLASS_FIELDS = (
+    "title",
+    "subtitle",
+    "category",
+    "also_listed_under",
+    "instructors",
+    "area",
+    "description",
+    "prerequisites",
+    "materials_included",
+    "materials_to_bring",
+    "safety_requirements",
+    "age_minimum",
+    "age_guardian_note",
+    "price_cents",
+    "capacity",
+    "minimum_signups",
+    "scheduling_model",
+    "scheduling_type",
+    "flexible_note",
+    "flexible_booking_text",
+    "flexible_starts_on",
+    "flexible_ends_on",
+    "registration_cutoff_hours",
+    "space_open",
+    "space_note",
+    "is_private",
+    "private_for_name",
+    "video_url",
+    "search_title",
+    "search_description",
+)
+SESSION_FIELDS = ("starts_at", "ends_at")
+FAQ_FIELDS = ("question", "answer")
+QUESTION_FIELDS = ("prompt", "question_type", "choices", "is_required", "is_active", "sort_order", "mailchimp_tag")
+
+NOT_WRITABLE = "This field cannot be set here."
+NOT_AN_OBJECT = "Send a JSON object."
+WHOLE_CENTS = "Send the price as a whole number of cents."
+REORDER_MISMATCH = "Send every id once, in the order you want: {ids}."
+NON_FIELD = "non_field_errors"
+
+
+def _refuse(errors: dict[str, list[str]]) -> None:
+    if errors:
+        raise ValidationError(errors)
+
+
+def _checked(body: Any, allowed: tuple[str, ...]) -> Mapping[str, Any]:
+    """``body`` as an object holding only ``allowed`` keys, else a 400 naming each other key."""
+    if not isinstance(body, Mapping):
+        raise ValidationError({NON_FIELD: [NOT_AN_OBJECT]})
+    _refuse({key: [NOT_WRITABLE] for key in body if key not in allowed})
+    return body
+
+
+def _errors(form: BaseForm, *formsets: Any) -> dict[str, list[str]]:
+    """Every refusal of a composer save by field, the form's and each formset row's, as DRF answers them."""
+    errors: dict[str, list[str]] = {}
+
+    def add(field: str, messages: list[str]) -> None:
+        errors.setdefault(NON_FIELD if field == NON_FIELD_ERRORS else field, []).extend(messages)
+
+    for field, messages in form.errors.items():
+        add(field, [str(message) for message in messages])
+    for formset in formsets:
+        for row in formset.errors:
+            for field, messages in row.items():
+                add(field, [str(message) for message in messages])
+        add(NON_FIELD_ERRORS, [str(message) for message in formset.non_form_errors()])
+    return {field: messages for field, messages in errors.items() if messages}
+
+
+def composer_post(form: BaseForm) -> dict[str, Any]:
+    """What the composer posts for ``form`` left untouched: every field at the value the page shows.
+
+    File fields are left out, so a saved photo stays as it is. A field the page posts back with
+    its shown value (``show_hidden_initial``) carries that too, so it reads as unchanged.
+    """
+    data: dict[str, Any] = {}
+    for name, field in form.fields.items():
+        if isinstance(field, forms.FileField):
+            continue
+        value = form[name].value()
+        data[name] = value
+        if field.show_hidden_initial:
+            data[form[name].html_initial_name] = value
+    return data
+
+
+#: The Class Type fields, which the API names by slug where the composer posts a pk.
+SLUG_FIELDS = ("category", "also_listed_under")
+
+
+def _as_slugs(data: dict[str, Any]) -> None:
+    """Turn the composer's posted Class Type pks in ``data`` into the slugs the API names them by."""
+    slugs = dict(Category.objects.values_list("pk", "slug"))
+    data["category"] = slugs.get(data["category"])
+    data["also_listed_under"] = [slugs[pk] for pk in data["also_listed_under"] or ()]  # None on a new class
+
+
+def _class_changes(body: Mapping[str, Any]) -> dict[str, Any]:
+    """The body as the composer posts it: dollars for cents, the cutoff as its switch and hours."""
+    changes: dict[str, Any] = {}
+    for name, value in body.items():
+        if name == "price_cents":
+            if not isinstance(value, int) or isinstance(value, bool):
+                raise ValidationError({name: [WHOLE_CENTS]})
+            changes[name] = Decimal(value) / 100
+        elif name == "registration_cutoff_hours":
+            changes["registration_cutoff_enabled"] = value is not None
+            changes[name] = value
+        else:
+            changes[name] = value
+    return changes
+
+
+def class_form(offering: ClassOffering | None, body: Mapping[str, Any]) -> ClassOfferingForm:
+    """The admin composer's form for ``offering`` (None for a new class), posted with ``body``'s changes.
+
+    ``category`` and ``also_listed_under`` are matched by slug. A field the form has locked
+    (disabled: a live class's minimum once registration has closed) is refused when ``body`` asks
+    to change it, with the note the composer shows under it.
+    """
+    data = composer_post(ClassOfferingForm(instance=offering))
+    if offering is None and "eventbrite_enabled" in data:
+        # The composer starts a new class ticked onto Eventbrite, which is a person agreeing to its
+        # rules. A class made here is not listed; that follows publish (#1794).
+        data["eventbrite_enabled"] = False
+    _as_slugs(data)
+    data.update(_class_changes(body))
+    form = ClassOfferingForm(data, instance=offering)
+    for name in SLUG_FIELDS:
+        # Matched by slug, so a pk or an unknown slug is no choice and the form refuses it.
+        form.fields[name].to_field_name = "slug"  # type: ignore[attr-defined]
+    _refuse(
+        {
+            name: [str(form.fields[name].help_text)]
+            for name, value in body.items()
+            if form.fields[name].disabled and value != form[name].initial
+        }
+    )
+    return form
+
+
+def _formset_data(prefix: str, rows: list[dict[str, Any]], saved: int) -> dict[str, Any]:
+    """A formset's POST for ``rows``, the first ``saved`` of them saved rows carrying their ``id``."""
+    data: dict[str, Any] = {
+        f"{prefix}-TOTAL_FORMS": len(rows),
+        f"{prefix}-INITIAL_FORMS": saved,
+        f"{prefix}-MIN_NUM_FORMS": 0,
+        f"{prefix}-MAX_NUM_FORMS": 1000,
+    }
+    for index, row in enumerate(rows):
+        for key, value in row.items():
+            data[f"{prefix}-{index}-{key}"] = value
+    return data
+
+
+def _wanted(formset: Any) -> Any:
+    """``formset`` with every new row checked even when blank: a row sent here is a row asked for."""
+    for form in formset.forms[formset.initial_form_count() :]:
+        form.empty_permitted = False
+    return formset
+
+
+def session_rows(offering: ClassOffering) -> list[dict[str, Any]]:
+    """The class's dates as the composer posts them back."""
+    return [
+        {"id": session.pk, "starts_at": session.starts_at, "ends_at": session.ends_at}
+        for session in offering.sessions.all()
+    ]
+
+
+def own_faqs(offering: ClassOffering) -> QuerySet[ClassFaq]:
+    """The class's own FAQ rows in order, never one asking a locked question: the rows the editor holds."""
+    locked = [faq.pk for faq in offering.faqs.all() if is_locked_class_faq(faq.question)]
+    return offering.faqs.exclude(pk__in=locked)
+
+
+def faq_rows(offering: ClassOffering) -> list[dict[str, Any]]:
+    """The class's own FAQ rows as the composer posts them back."""
+    return [{"id": faq.pk, "question": faq.question, "answer": faq.answer} for faq in own_faqs(offering)]
+
+
+def create_class(user: User, body: Any) -> ClassOffering:
+    """Save a new draft class from ``body`` as the admin composer's Save Draft does, with no dates.
+
+    Raises:
+        ValidationError: Whatever the composer refuses, by field, with its messages.
+    """
+    form = class_form(None, _checked(body, CLASS_FIELDS))
+    sessions = ClassSessionFormSet(_formset_data("sessions", [], 0), prefix="sessions")
+    if not accepts_new_class(form, sessions, user):
+        raise ValidationError(_errors(form, sessions))
+    return save_new_class(form, sessions)
+
+
+def save_class(
+    offering: ClassOffering,
+    user: User,
+    *,
+    body: Any = None,
+    sessions: list[dict[str, Any]] | None = None,
+    faqs: list[dict[str, Any]] | None = None,
+) -> list[ClassFaq]:
+    """One admin composer save of ``offering``: ``body``'s field changes, and its dates and FAQ as given.
+
+    Args:
+        offering: The saved class.
+        user: Who is saving.
+        body: Class field changes; the rest post as saved.
+        sessions: Every date as the composer would post them (:func:`session_rows`, then the one
+            change): saved rows first, then any new one. None posts the dates as saved.
+        faqs: Every own FAQ row the same way (:func:`faq_rows`). None posts them as saved.
+
+    Returns:
+        The FAQ rows this save created.
+
+    Raises:
+        ValidationError: Whatever the composer refuses, by field, with its messages.
+    """
+    dates_before = offering.date_lines
+    form = class_form(offering, {} if body is None else _checked(body, CLASS_FIELDS))
+    saved_sessions = offering.sessions.count()
+    session_formset = _wanted(
+        ClassSessionFormSet(
+            _formset_data("sessions", session_rows(offering) if sessions is None else sessions, saved_sessions),
+            instance=offering,
+            prefix="sessions",
+        )
+    )
+    saved_faqs = own_faqs(offering).count()
+    faq_formset = _wanted(
+        build_class_faq_formset(
+            _formset_data("faq", faq_rows(offering) if faqs is None else faqs, saved_faqs), offering
+        )
+    )
+    if not accepts_class_edit(form, session_formset, faq_formset, user):
+        raise ValidationError(_errors(form, session_formset, faq_formset))
+    save_class_edit(form, session_formset, faq_formset, actor=user, dates_before=dates_before)
+    return list(faq_formset.new_objects)
+
+
+def _row(rows: list[dict[str, Any]], pk: int) -> dict[str, Any]:
+    """The posted row saved as ``pk``; the caller has already found it on this class."""
+    return next(row for row in rows if row["id"] == pk)
+
+
+def add_session(offering: ClassOffering, user: User, body: Any) -> None:
+    """Add one date, as the composer's scheduler adds a row and saves."""
+    rows = [*session_rows(offering), dict(_checked(body, SESSION_FIELDS))]
+    save_class(offering, user, sessions=rows)
+
+
+def edit_session(offering: ClassOffering, user: User, session_pk: int, body: Any) -> None:
+    """Move one date: the fields sent change, the rest stay."""
+    rows = session_rows(offering)
+    _row(rows, session_pk).update(_checked(body, SESSION_FIELDS))
+    save_class(offering, user, sessions=rows)
+
+
+def delete_session(offering: ClassOffering, user: User, session_pk: int) -> None:
+    """Remove one date, as the scheduler's remove and save."""
+    rows = session_rows(offering)
+    _row(rows, session_pk)["DELETE"] = True
+    save_class(offering, user, sessions=rows)
+
+
+def add_faq(offering: ClassOffering, user: User, body: Any) -> None:
+    """Add one FAQ row at the end of the class's list."""
+    rows = [*faq_rows(offering), dict(_checked(body, FAQ_FIELDS))]
+    last = offering.faqs.aggregate(last=Max("sort_order"))["last"]
+    for faq in save_class(offering, user, faqs=rows):
+        faq.sort_order = 0 if last is None else last + 1
+        faq.save(update_fields=["sort_order"])
+
+
+def edit_faq(offering: ClassOffering, user: User, faq_pk: int, body: Any) -> None:
+    """Change one FAQ row's question or answer."""
+    rows = faq_rows(offering)
+    _row(rows, faq_pk).update(_checked(body, FAQ_FIELDS))
+    save_class(offering, user, faqs=rows)
+
+
+def delete_faq(offering: ClassOffering, user: User, faq_pk: int) -> None:
+    """Remove one FAQ row. A class left with none shows the standard questions again."""
+    rows = faq_rows(offering)
+    _row(rows, faq_pk)["DELETE"] = True
+    save_class(offering, user, faqs=rows)
+
+
+def renumber(rows: QuerySet[Any], body: Any) -> None:
+    """Put ``rows`` in the order of the body's ``ids`` by numbering their ``sort_order`` from 0.
+
+    Raises:
+        ValidationError: When ``ids`` is not every row's id exactly once.
+    """
+    ids = _checked(body, ("ids",)).get("ids")
+    current = list(rows.values_list("pk", flat=True))
+    if not isinstance(ids, list) or sorted(map(str, ids)) != sorted(map(str, current)):
+        raise ValidationError({"ids": [REORDER_MISMATCH.format(ids=", ".join(map(str, current)) or "none")]})
+    for index, pk in enumerate(ids):
+        rows.filter(pk=pk).update(sort_order=index)
+
+
+def question_form(question: RegistrationQuestion | None, body: Any) -> RegistrationQuestionForm:
+    """The admin page's question form, posted with ``body``'s changes over the question as saved."""
+    changes = dict(_checked(body, QUESTION_FIELDS))
+    data = composer_post(RegistrationQuestionForm(instance=question))
+    if "choices" in changes:
+        choices = changes.pop("choices")
+        data["choices_text"] = "\n".join(map(str, choices)) if isinstance(choices, list) else choices
+    data.update(changes)
+    return RegistrationQuestionForm(data, instance=question)
+
+
+def save_question(question: RegistrationQuestion | None, body: Any) -> RegistrationQuestion:
+    """Create or change a registration question as the admin page does.
+
+    Raises:
+        ValidationError: Whatever the page refuses, by field, with its messages.
+    """
+    form = question_form(question, body)
+    if not form.is_valid():
+        errors = _errors(form)
+        if "choices_text" in errors:
+            errors["choices"] = errors.pop("choices_text")
+        raise ValidationError(errors)
+    return form.save()

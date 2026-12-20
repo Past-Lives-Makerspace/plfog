@@ -1,12 +1,19 @@
-"""The shapes of the public classes API (#1756), for ``/api/v1/classes/``.
+"""The shapes of the classes API: the public read (#1756) and the admins' authoring (#1793).
 
-Each serializer reads a dict built in :mod:`classes.public_api`; the fields here are the whole
-answer, so the schema on the docs page and a spec's exact key set agree with what is sent.
+Each public serializer reads a dict built in :mod:`classes.public_api`; the fields there are the
+whole answer, so the schema on the docs page and a spec's exact key set agree with what is sent.
+The ``Managed*`` serializers read the models for ``/api/v1/classes/manage/`` and only read: every
+write goes through the composer's forms (:mod:`classes.authoring_api`).
 """
 
 from __future__ import annotations
 
+from typing import Any
+
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
+
+from classes.models import ClassFaq, ClassOffering, ClassSession, RegistrationQuestion, is_locked_class_faq
 
 
 class ClassPhotoSerializer(serializers.Serializer):
@@ -130,3 +137,122 @@ class ClassInstructorSerializer(serializers.Serializer):
     photo = serializers.URLField(allow_null=True)
     bio = serializers.CharField(help_text="Teaching bio. May be blank.")
     classes = ClassInstructorClassSerializer(many=True, help_text="Their classes open for sign up, soonest first.")
+
+
+# --- Authoring (#1793): ``/api/v1/classes/manage/``, admins only -----------------------------
+
+
+class ManagedSessionSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ClassSession
+        fields = ["id", "starts_at", "ends_at"]
+
+
+class ManagedFaqSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ClassFaq
+        fields = ["id", "question", "answer"]
+
+
+class ManagedClassSerializer(serializers.ModelSerializer):
+    """A class as its composer holds it, in every status: what a create or edit takes, plus its rows.
+
+    Every writable field reads back as it was written: ``category`` and ``also_listed_under`` as
+    Class Type slugs, ``instructors`` as member ids in order, ``area`` as a location id.
+    """
+
+    category = serializers.SlugRelatedField(slug_field="slug", read_only=True)
+    also_listed_under = serializers.SlugRelatedField(slug_field="slug", many=True, read_only=True)
+    instructors = serializers.SerializerMethodField(help_text="Member ids, in the order the class lists them.")
+    area = serializers.PrimaryKeyRelatedField(read_only=True, help_text="Location id, or null.")
+    search_title = serializers.SerializerMethodField(
+        help_text="The class's search title; blank uses the generated one."
+    )
+    search_description = serializers.SerializerMethodField(
+        help_text="The class's search description; blank uses the generated one."
+    )
+    sessions = ManagedSessionSerializer(many=True, read_only=True, help_text="Every date, soonest first.")
+    faqs = serializers.SerializerMethodField(
+        help_text="The class's own FAQ rows in order. Empty shows the standard questions on the class page."
+    )
+
+    class Meta:
+        model = ClassOffering
+        fields = [
+            "id",
+            "status",
+            "slug",
+            "title",
+            "subtitle",
+            "category",
+            "also_listed_under",
+            "instructors",
+            "area",
+            "description",
+            "prerequisites",
+            "materials_included",
+            "materials_to_bring",
+            "safety_requirements",
+            "age_minimum",
+            "age_guardian_note",
+            "price_cents",
+            "capacity",
+            "minimum_signups",
+            "scheduling_model",
+            "scheduling_type",
+            "flexible_note",
+            "flexible_booking_text",
+            "flexible_starts_on",
+            "flexible_ends_on",
+            "registration_cutoff_hours",
+            "space_open",
+            "space_note",
+            "is_private",
+            "private_for_name",
+            "video_url",
+            "search_title",
+            "search_description",
+            "sessions",
+            "faqs",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = fields
+
+    @extend_schema_field(serializers.ListField(child=serializers.IntegerField()))
+    def get_instructors(self, offering: ClassOffering) -> list[int]:
+        return [member.pk for member in offering.instructor_list]
+
+    def get_search_title(self, offering: ClassOffering) -> str:
+        return offering.class_record.search_title if offering.class_record_id else ""
+
+    def get_search_description(self, offering: ClassOffering) -> str:
+        return offering.class_record.search_description if offering.class_record_id else ""
+
+    @extend_schema_field(ManagedFaqSerializer(many=True))
+    def get_faqs(self, offering: ClassOffering) -> list[dict[str, Any]]:
+        own = [faq for faq in offering.faqs.all() if not is_locked_class_faq(faq.question)]
+        return list(ManagedFaqSerializer(own, many=True).data)
+
+
+class ManagedQuestionSerializer(serializers.ModelSerializer):
+    """A registration question, asked of every registrant on every class."""
+
+    choices = serializers.ListField(
+        source="choices_json", child=serializers.CharField(), help_text="A Single choice question's options."
+    )
+
+    class Meta:
+        model = RegistrationQuestion
+        fields = [
+            "id",
+            "prompt",
+            "question_type",
+            "choices",
+            "is_required",
+            "is_active",
+            "sort_order",
+            "mailchimp_tag",
+            "created_at",
+        ]
+        read_only_fields = fields

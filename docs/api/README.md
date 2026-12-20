@@ -205,8 +205,102 @@ An entry in that list looks like this:
 }
 ```
 
-Two slugs are reserved: `/api/v1/classes/categories/` and `/api/v1/classes/instructors/` always answer those lists, so a class with either name as its slug cannot be read by it.
+Three slugs are reserved: `/api/v1/classes/categories/` and `/api/v1/classes/instructors/` always answer those lists, and `/api/v1/classes/manage/` is the admins' authoring list (below), so a class with any of those names as its slug cannot be read by it.
 
 To draw a class's own page, read `/api/v1/classes/<slug>/` with the entry's `slug` and give each
 of its `runs` a button to its `register_url`. The docs page has an example answer for every
 operation, under **classes**.
+
+## Authoring a class
+
+An admin token writes classes under `/api/v1/classes/manage/`: the classes in every status, their
+dates, their FAQ, and the registration questions every sign-up asks. Get the token from
+**Settings > API** (see [Tokens](#tokens)) and call these from a server or a script, never a
+public page: they answer only an admin token (`401` with none, `403` for any other), and send no
+cross origin headers. Bodies are JSON.
+
+| Operation | What it does |
+|-----------|--------------|
+| `GET /api/v1/classes/manage/` | Every class in every status, newest first. `?status=draft` (or `pending`, `published`, `cancelled`, `archived`) and `?category=<slug>` narrow it. |
+| `POST /api/v1/classes/manage/` | Creates a draft class. |
+| `GET` or `PATCH /api/v1/classes/manage/<id>/` | Reads or changes one class. Fields you leave out keep their saved value. |
+| `POST /api/v1/classes/manage/<id>/sessions/` | Adds a date: `starts_at` and `ends_at`. |
+| `PATCH` or `DELETE /api/v1/classes/manage/<id>/sessions/<session id>/` | Moves or removes a date. |
+| `POST /api/v1/classes/manage/<id>/faqs/` | Adds a question and answer at the end of the class's FAQ. |
+| `PATCH` or `DELETE /api/v1/classes/manage/<id>/faqs/<faq id>/` | Changes or removes an FAQ row. |
+| `POST /api/v1/classes/manage/<id>/faqs/reorder/` | Puts the FAQ in a new order: `{"ids": [...]}`, every row once. |
+| `/api/v1/classes/manage/questions/` | The registration questions: `GET`, `POST`, and `GET`, `PATCH` or `DELETE` on `<id>/`, plus `POST reorder/`. |
+
+Every write is checked and saved exactly as the portal's admin class composer saves, so what the
+composer refuses comes back as a `400` naming the field with the composer's own words, for example
+`{"price_cents": ["Classes cost at least $1.00."]}` or, for a date that ends before it starts,
+`{"non_field_errors": ["Session end time must be after start time.", ...]}`. A field the class
+cannot take is a `400` too. The description takes the composer's HTML, cleaned the same way
+(a `<script>` is dropped), or plain text kept as typed.
+
+A few names differ from the portal's boxes: `category` and `also_listed_under` take Class Type
+slugs (from `/api/v1/classes/categories/`), `instructors` takes member ids in order, `area` a
+location id, `price_cents` whole cents, and `registration_cutoff_hours: null` turns the cutoff
+off. A create needs `title`, `category`, `instructors` and `price_cents`, as the composer does;
+the rest start where the composer starts them.
+
+What the API does not do: a new class is a draft until someone submits and publishes it in the
+portal, it is never put on Eventbrite, and photos are added in the portal. On a live class the
+rules stay the composer's: once its registration has closed its `minimum_signups` is locked, and
+a second date added to a live single class becomes its own run of the class. Answers for a class,
+a date or an FAQ row are the whole class as saved; a delete answers `204`.
+
+This script, run from a server, makes a draft and gives it a date. The data shown is made up.
+
+```js
+const API = "https://members.pastlives.space/api/v1/classes/manage";
+const headers = { Authorization: `Token ${process.env.PL_API_TOKEN}`, "Content-Type": "application/json" };
+
+async function call(method, path, body) {
+  const response = await fetch(`${API}${path}`, { method, headers, body: JSON.stringify(body) });
+  const answer = response.status === 204 ? null : await response.json();
+  if (!response.ok) throw new Error(`${response.status}: ${JSON.stringify(answer)}`);
+  return answer;
+}
+
+const draft = await call("POST", "/", {
+  title: "Intro to Woodturning",
+  category: "woodworking",
+  instructors: [42],
+  price_cents: 9500,
+  description: "<p>Learn the lathe from mounting a blank to the last cut.</p>",
+});
+await call("POST", `/${draft.id}/sessions/`, {
+  starts_at: "2027-01-16T10:00:00-08:00",
+  ends_at: "2027-01-16T13:00:00-08:00",
+});
+```
+
+The same create with curl:
+
+```
+curl -X POST https://members.pastlives.space/api/v1/classes/manage/ \
+  -H "Authorization: Token <key>" -H "Content-Type: application/json" \
+  -d '{"title": "Intro to Woodturning", "category": "woodworking", "instructors": [42], "price_cents": 9500}'
+```
+
+It answers `201` with the class:
+
+```json
+{
+  "id": 101,
+  "status": "draft",
+  "slug": "intro-to-woodturning-2026-12-20",
+  "title": "Intro to Woodturning",
+  "category": "woodworking",
+  "also_listed_under": [],
+  "instructors": [42],
+  "price_cents": 9500,
+  "capacity": 6,
+  "minimum_signups": 1,
+  "registration_cutoff_hours": 48,
+  "sessions": [],
+  "faqs": [],
+  "...": "every other field the docs page lists"
+}
+```

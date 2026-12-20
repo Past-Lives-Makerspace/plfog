@@ -7,6 +7,7 @@ from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 from rest_framework.routers import DefaultRouter
 
 from classes.api_views import PublicClassCategoryViewSet, PublicClassInstructorViewSet, PublicClassViewSet
+from classes.authoring_api_views import ManagedClassViewSet, ManagedQuestionViewSet
 from core.api_views import FeedbackRequestViewSet, SpotlightViewSet
 from membership.api_views import (
     CommunityEventViewSet,
@@ -41,6 +42,10 @@ router.register("feedback", FeedbackRequestViewSet, basename="feedback")
 router.register("spotlight", SpotlightViewSet, basename="spotlight")
 router.register("wiki", WikiPageViewSet, basename="wiki")
 router.register("tour-credits", TourCreditViewSet, basename="tour-credit")
+# Authoring classes, admin tokens only (#1793), before the public classes read: its class route
+# would otherwise read "manage" as a class's slug. Questions first; a class's id is digits only.
+router.register("classes/manage/questions", ManagedQuestionViewSet, basename="class-question")
+router.register("classes/manage", ManagedClassViewSet, basename="managed-class")
 # The public classes read pastlives.space draws its class pages from, no token (#1756). Categories
 # and instructors first: the class route would otherwise read their names as a class's slug.
 router.register("classes/categories", PublicClassCategoryViewSet, basename="class-category")
