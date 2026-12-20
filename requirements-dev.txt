@@ -114,7 +114,7 @@ django==6.0.11
     #   djangorestframework
     #   drf-spectacular
     #   drf-spectacular-sidecar
-django-allauth==65.23.1
+django-allauth==65.23.2
     # via
     #   -c requirements.txt
     #   -r requirements.in
@@ -152,7 +152,7 @@ djangorestframework==3.18.3
     #   -c requirements.txt
     #   -r requirements.in
     #   drf-spectacular
-drf-spectacular==0.29.0
+drf-spectacular==0.30.0
     # via
     #   -c requirements.txt
     #   -r requirements.in
@@ -164,7 +164,7 @@ execnet==2.1.2
     # via pytest-xdist
 factory-boy==3.3.3
     # via -r requirements-dev.in
-faker==40.69.0
+faker==40.77.0
     # via
     #   -r requirements-dev.in
     #   factory-boy
@@ -177,11 +177,11 @@ google-api-core==2.45.0
     # via
     #   -c requirements.txt
     #   google-api-python-client
-google-api-python-client==2.204.0
+google-api-python-client==2.204.1
     # via
     #   -c requirements.txt
     #   -r requirements.in
-google-auth==2.63.4
+google-auth==2.63.7
     # via
     #   -c requirements.txt
     #   -r requirements.in
@@ -279,7 +279,7 @@ multidict==7.2.1
     #   -c requirements.txt
     #   aiohttp
     #   yarl
-mypy==2.4.1
+mypy==2.5.0
     # via -r requirements-dev.in
 mypy-extensions==1.2.0
     # via
@@ -310,7 +310,7 @@ pillow-heif==1.9.0
     # via
     #   -c requirements.txt
     #   -r requirements.in
-playwright==1.65.3
+playwright==1.66.0
     # via
     #   -r requirements-dev.in
     #   axe-playwright-python
@@ -320,6 +320,7 @@ pluggy==1.7.0
     #   diff-cover
     #   pytest
     #   pytest-cov
+    #   pytest-xdist
 propcache==0.5.4
     # via
     #   -c requirements.txt
@@ -403,7 +404,7 @@ pytest-playwright==0.10.0
     # via -r requirements-dev.in
 pytest-split==0.11.0
     # via -r requirements-dev.in
-pytest-xdist==3.8.0
+pytest-xdist==3.9.0
     # via -r requirements-dev.in
 python-dateutil==2.9.0.post0
     # via
