@@ -12093,13 +12093,18 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
     def delete_ends_series(self) -> bool:
         """Whether Delete ends this event rather than removing it (#1781).
 
-        True for a repeating event with no end date whose first date has begun: a date already
-        happened, so Delete keeps it and ends the series. A one-off, a series not yet started
-        and a series already ended are removed for good.
+        True for a repeating event with no end date one of whose dates, not skipped, has begun:
+        a date already happened, so Delete keeps it and ends the series. A one-off, a series not
+        yet started (every date so far skipped counts as not started) and a series already ended
+        are removed for good.
         """
-        return (
-            self.recurrence != self.Recurrence.NONE and self.series_ends_on is None and self.starts_at < timezone.now()
-        )
+        if self.recurrence == self.Recurrence.NONE or self.series_ends_on is not None:
+            return False
+        now = timezone.now()
+        if self.starts_at > now:
+            return False
+        so_far = self.occurrences_in(timezone.localdate(self.starts_at), timezone.localdate(now))
+        return any(start <= now for start in so_far)
 
     def delete_ends_on(self) -> date_type:
         """The end date Delete gives a started series: today when today's date has already begun,

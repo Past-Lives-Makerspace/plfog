@@ -15,7 +15,7 @@ from core.integrations.discord_events import DiscordEventsConfig, DiscordEventsE
 from core.integrations.google_calendar import _build_event_body
 from hub.calendar_entries import community_event_entries
 from membership.events import event_happening_now_occurrences, event_reminder_occurrences
-from membership.models import CommunityEvent, EventRSVP
+from membership.models import CommunityEvent, CommunityEventSkip, EventRSVP
 from tests.membership.factories import CommunityEventFactory, EventRSVPFactory
 
 pytestmark = pytest.mark.django_db
@@ -168,6 +168,19 @@ def describe_delete_or_end():
         assert event.series_ends_on == date(2026, 12, 19)
         assert EventRSVP.objects.filter(pk=rsvp.pk).exists()
         assert _dates(event, date(2026, 12, 1), date(2027, 1, 31)) == [date(2026, 12, 19)]
+
+    def it_removes_a_series_whose_every_date_so_far_is_skipped():
+        start = _at(2026, 12, 19, 8)  # began this morning, but that date is skipped
+        event = CommunityEventFactory(recurrence=WEEKLY, starts_at=start, ends_at=start + timedelta(hours=2))
+        CommunityEventSkip.objects.create(event=event, date=date(2026, 12, 19))
+        with (
+            _clock(),
+            patch.object(CommunityEvent, "remove_from_google"),
+            patch.object(CommunityEvent, "remove_from_discord"),
+        ):
+            assert not event.delete_ends_series
+            assert event.delete_or_end() is False
+        assert not CommunityEvent.objects.filter(pk=event.pk).exists()
 
     @pytest.mark.parametrize(
         ("hour", "ends_on"),

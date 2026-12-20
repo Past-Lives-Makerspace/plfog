@@ -3,7 +3,7 @@ cross-guild isolation), and the admin authoring endpoints + the Events tab."""
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -1280,10 +1280,35 @@ def describe_edit_page_delete_button():
         assert "This removes the whole series." not in html
 
 
+@pytest.mark.django_db
+def describe_delete_copy_for_a_series_with_every_date_so_far_skipped():
+    def it_keeps_the_whole_series_copy(client: Client):
+        from membership.models import CommunityEventSkip
+
+        _user_with_role("dele8", fog_role=Member.FogRole.ADMIN)
+        event = CommunityEventFactory(
+            community=True,
+            recurrence=CommunityEvent.Recurrence.WEEKLY,
+            starts_at=timezone.make_aware(datetime(2026, 12, 19, 8, 0)),
+            ends_at=timezone.make_aware(datetime(2026, 12, 19, 10, 0)),
+            moderation_state=CommunityEvent.ModerationState.PUBLISHED,
+        )
+        CommunityEventSkip.objects.create(event=event, date=date(2026, 12, 19))
+        client.login(username="dele8", password="pass")
+        with patch("django.utils.timezone.now", return_value=_END_NOW):
+            html = client.get(reverse("hub_event_edit", args=[event.pk])).content.decode()
+        assert "This removes the whole series." in html
+        assert "the dates that have begun stay" not in html
+
+
+#: A frozen clock for the Delete specs (STANDARDS section 8): Saturday, December 19, 2026, 9 AM.
+_END_NOW = timezone.make_aware(datetime(2026, 12, 19, 9, 0))
+
+
 def _started_series(**fields: object) -> CommunityEvent:
-    """A live weekly series whose first date was two weeks ago, an hour later in the day than now,
-    so today's date has not begun and Delete ends it yesterday (#1781)."""
-    starts = timezone.now() - timedelta(days=14) + timedelta(hours=1)
+    """A live Saturday 6 PM weekly series that began December 5, 2026: at :data:`_END_NOW` today's
+    date has not begun, so Delete ends it on Friday the 18th (#1781)."""
+    starts = timezone.make_aware(datetime(2026, 12, 5, 18, 0))
     return CommunityEventFactory(
         recurrence=CommunityEvent.Recurrence.WEEKLY,
         starts_at=starts,
@@ -1301,11 +1326,15 @@ def describe_deleting_a_series_that_already_started():
         _user_with_role("end1", fog_role=Member.FogRole.ADMIN)
         event = _started_series(community=True)
         client.login(username="end1", password="pass")
-        with patch.object(CommunityEvent, "push_to_google"), patch.object(CommunityEvent, "push_to_discord"):
+        with (
+            patch("django.utils.timezone.now", return_value=_END_NOW),
+            patch.object(CommunityEvent, "push_to_google"),
+            patch.object(CommunityEvent, "push_to_discord"),
+        ):
             resp = client.post(reverse("hub_event_delete", args=[event.pk]))
         assert resp.status_code == 302
         event.refresh_from_db()
-        assert event.series_ends_on == timezone.localdate() - timedelta(days=1)
+        assert event.series_ends_on == date(2026, 12, 18)
         assert [m.message for m in get_messages(resp.wsgi_request)] == [
             "Series ended. The dates that have begun stay on the calendar."
         ]
@@ -1315,11 +1344,15 @@ def describe_deleting_a_series_that_already_started():
         guild = GuildFactory(guild_lead=user.member)
         event = _started_series(guild=guild)
         client.login(username="end2", password="pass")
-        with patch.object(CommunityEvent, "push_to_google"), patch.object(CommunityEvent, "push_to_discord"):
+        with (
+            patch("django.utils.timezone.now", return_value=_END_NOW),
+            patch.object(CommunityEvent, "push_to_google"),
+            patch.object(CommunityEvent, "push_to_discord"),
+        ):
             resp = client.post(reverse("hub_guild_event_delete", args=[guild.pk, event.pk]))
         assert resp.status_code == 302
         event.refresh_from_db()
-        assert event.series_ends_on == timezone.localdate() - timedelta(days=1)
+        assert event.series_ends_on == date(2026, 12, 18)
 
     def it_removes_an_ended_series_for_good(client: Client):
         _user_with_role("end3", fog_role=Member.FogRole.ADMIN)

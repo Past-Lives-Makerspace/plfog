@@ -8,7 +8,7 @@ and every already-handled / authority-lost / malformed reply.
 from __future__ import annotations
 
 import json
-from datetime import timedelta
+from datetime import date, datetime, timedelta
 from unittest.mock import patch
 
 import httpx
@@ -104,7 +104,7 @@ def describe_the_confirm_card():
 
     def it_says_past_dates_stay_for_a_series_that_already_started(linked_member):
         admin = linked_member(fog_role=Member.FogRole.ADMIN)
-        started = timezone.now() - timedelta(days=14) + timedelta(hours=1)  # today's date not begun
+        started = timezone.make_aware(datetime(2026, 12, 5, 18, 0))  # a Saturday 6 PM series
         event = _published(
             recurrence=CommunityEvent.Recurrence.WEEKLY, starts_at=started, ends_at=started + timedelta(hours=1)
         )
@@ -149,12 +149,13 @@ def describe_confirming():
         _discord_settings(settings)
         followup = _mock_discord()
         admin = linked_member(fog_role=Member.FogRole.ADMIN)
-        started = timezone.now() - timedelta(days=14) + timedelta(hours=1)  # today's date not begun
+        started = timezone.make_aware(datetime(2026, 12, 5, 18, 0))  # a Saturday 6 PM series
         event = _published(
             recurrence=CommunityEvent.Recurrence.WEEKLY, starts_at=started, ends_at=started + timedelta(hours=1)
         )
 
         with (
+            patch("django.utils.timezone.now", return_value=timezone.make_aware(datetime(2026, 12, 19, 9, 0))),
             patch.object(CommunityEvent, "push_to_google") as google,
             patch.object(CommunityEvent, "push_to_discord") as discord,
         ):
@@ -162,7 +163,7 @@ def describe_confirming():
 
         assert google.called and discord.called
         event.refresh_from_db()
-        assert event.series_ends_on == timezone.localdate() - timedelta(days=1)
+        assert event.series_ends_on == date(2026, 12, 18)  # frozen on Saturday the 19th, before 6 PM
         assert "Series ended" in json.loads(followup.calls.last.request.content)["content"]
 
     @respx.mock
