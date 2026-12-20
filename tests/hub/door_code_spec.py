@@ -1,7 +1,8 @@
 """BDD specs for #813: the Door Code on Home and its admin only Change save.
 
-Covers who sees the code (active members and admins only; never an unlinked account, a guest,
-an invited, former or suspended member, nor an admin previewing as Guest), the Change control
+Covers who sees the code (active members, signed in invited members (#1776) and admins only;
+never an unlinked account, a guest, a former or suspended member, a signed out visitor, nor an
+admin previewing as Guest), the Change control
 for admins alone, the save recording who and when, a crafted POST from anyone else, the 1 to 20
 character trimmed validation and the no code state. Home renders the code twice, a one line chip in
 the utility row above the greeting (wide screens) and a card under the quick links (narrower
@@ -24,6 +25,7 @@ from django.utils import timezone
 
 from core.models import SiteConfiguration
 from hub.door_code import BLANK_MESSAGE, DoorCodeView
+from hub.view_as import ROLE_GUEST, compute_actual_roles
 from membership.models import AnnouncementDraft, Member
 from tests.membership.factories import AnnouncementDraftFactory, GuildFactory, MembershipPlanFactory
 
@@ -378,7 +380,7 @@ def describe_who_never_sees_the_code():
 
     @pytest.mark.parametrize(
         "status",
-        [Member.Status.GUEST, Member.Status.FORMER, Member.Status.SUSPENDED, Member.Status.INVITED],
+        [Member.Status.GUEST, Member.Status.FORMER, Member.Status.SUSPENDED],
     )
     def it_hides_it_from_a_member_who_is_not_active(client: Client, status: str):
         _set_code()
@@ -389,17 +391,74 @@ def describe_who_never_sees_the_code():
         assert FAKE_CODE.encode() not in response.content
         assert BOX not in response.content
 
-    def it_hides_it_on_home_itself_from_an_invited_member_the_lockout_lets_in(client: Client):
+    def it_hides_it_from_a_signed_out_visitor(client: Client):
         _set_code()
-        status = Member.Status.INVITED
-        _login(client, f"door{status}", status=status)
+
+        response = client.get(MY_HOME, follow=True)
+
+        assert FAKE_CODE.encode() not in response.content
+        assert BOX not in response.content
+
+
+def describe_an_invited_member():
+    """#1776: an INVITED member who has signed in sees the code as a member does, and gains nothing else."""
+
+    def _invited(client: Client) -> User:
+        return _login(client, "doorinvited", status=Member.Status.INVITED)
+
+    def it_reaches_home_and_sees_the_code_in_both_boxes(client: Client):
+        _set_code(by=_setter())
+        _invited(client)
 
         response = client.get(MY_HOME)
 
         assert response.status_code == 200
         assert b"Welcome back" in response.content
-        assert FAKE_CODE.encode() not in response.content
-        assert BOX not in response.content
+        assert response.content.count(CODE_MARKUP) == 2
+        assert response.content.count(b"data-door-code-changed>Changed Oct 3, 2026</p>") == 1
+
+    @pytest.mark.parametrize("variant", ["chip", "card"])
+    def it_can_reveal_the_masked_code_in_each(client: Client, variant: str):
+        _set_code()
+        _invited(client)
+
+        box = _box(client.get(MY_HOME).content.decode(), variant)
+
+        assert 'x-show="open"' in _element(box, "data-door-code>")
+        assert FAKE_CODE not in _element(box, "pl-door-code__mask")
+        assert ">Tap to reveal</span>" in _element(box, "data-door-code-toggle")
+
+    def it_gets_no_change_control_or_changers_name(client: Client):
+        _set_code(by=_setter())
+        _invited(client)
+
+        content = client.get(MY_HOME).content
+
+        assert CHANGE not in content
+        assert b'id="door-code-change-title"' not in content
+        assert b"data-door-code-form" not in content
+        assert b"Quillon Setter" not in content
+
+    def it_sees_no_door_code_while_no_code_is_set(client: Client):
+        _invited(client)
+
+        content = client.get(MY_HOME).content
+
+        assert BOX not in content
+        assert b"data-door-code-empty" not in content
+
+    def it_still_holds_no_member_role(client: Client):
+        user = _invited(client)
+
+        assert compute_actual_roles(user) == frozenset({ROLE_GUEST})
+
+    def it_cannot_save_a_code(client: Client):
+        _set_code()
+        _invited(client)
+
+        client.post(SAVE, {"door_code": "9999*"})
+
+        assert SiteConfiguration.load().door_code == FAKE_CODE
 
 
 def describe_saving_a_new_code():

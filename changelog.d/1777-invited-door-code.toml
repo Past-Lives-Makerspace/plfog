@@ -1,0 +1,8 @@
+bump = "patch"
+date = "2026-12-19"
+title = "New members see the Door Code while their membership is Pending"
+changes = [
+  "If your membership still reads Pending, the Door Code now shows on your Home page once you sign in, tucked behind Tap to reveal like everyone else's.",
+]
+feature = "home.door-code"
+guidance = "none"
