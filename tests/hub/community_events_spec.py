@@ -1260,14 +1260,30 @@ def describe_edit_page_delete_button():
         event = _started_series(community=True)
         client.login(username="dele6", password="pass")
         html = client.get(reverse("hub_event_edit", args=[event.pk])).content.decode()
-        assert "its past dates stay on the calendar and in Google Calendar with their RSVPs" in html
-        assert "Every date from today on is removed" in html
+        assert "the dates that have begun stay on the calendar and in Google Calendar with their RSVPs" in html
+        assert "Every date still to come is removed" in html
+        assert "This removes the whole series." not in html
+
+    def it_says_the_same_for_a_series_whose_first_date_began_earlier_today(client: Client):
+        _user_with_role("dele7", fog_role=Member.FogRole.ADMIN)
+        starts = timezone.now() - timedelta(minutes=30)
+        event = CommunityEventFactory(
+            community=True,
+            recurrence=CommunityEvent.Recurrence.WEEKLY,
+            starts_at=starts,
+            ends_at=starts + timedelta(hours=2),
+            moderation_state=CommunityEvent.ModerationState.PUBLISHED,
+        )
+        client.login(username="dele7", password="pass")
+        html = client.get(reverse("hub_event_edit", args=[event.pk])).content.decode()
+        assert "the dates that have begun stay on the calendar" in html
         assert "This removes the whole series." not in html
 
 
 def _started_series(**fields: object) -> CommunityEvent:
-    """A live weekly series whose first date was two weeks ago (#1781)."""
-    starts = timezone.now() - timedelta(days=14)
+    """A live weekly series whose first date was two weeks ago, an hour later in the day than now,
+    so today's date has not begun and Delete ends it yesterday (#1781)."""
+    starts = timezone.now() - timedelta(days=14) + timedelta(hours=1)
     return CommunityEventFactory(
         recurrence=CommunityEvent.Recurrence.WEEKLY,
         starts_at=starts,
@@ -1291,7 +1307,7 @@ def describe_deleting_a_series_that_already_started():
         event.refresh_from_db()
         assert event.series_ends_on == timezone.localdate() - timedelta(days=1)
         assert [m.message for m in get_messages(resp.wsgi_request)] == [
-            "Series ended. Its past dates stay on the calendar."
+            "Series ended. The dates that have begun stay on the calendar."
         ]
 
     def it_ends_it_from_the_guild_events_tab_and_keeps_the_row(client: Client):

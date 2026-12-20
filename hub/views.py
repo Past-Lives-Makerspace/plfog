@@ -8421,9 +8421,9 @@ def _event_delete_confirm_message(event: CommunityEvent) -> str:
     """
     if event.delete_ends_series:
         return (
-            "This series has already started, so its past dates stay on the calendar and in "
-            "Google Calendar with their RSVPs. Every date from today on is removed, and it comes "
-            "off Discord. This can't be undone."
+            "This series has already started, so the dates that have begun stay on the calendar "
+            "and in Google Calendar with their RSVPs. Every date still to come is removed, and it "
+            "comes off Discord. This can't be undone."
         )
     if event.moderation_state == CommunityEvent.ModerationState.PUBLISHED:
         message = (
@@ -8444,7 +8444,7 @@ def _event_delete_confirm_message(event: CommunityEvent) -> str:
 
 def _event_deleted_message(ended: bool) -> str:
     """The flash after Delete: an ended series says its past dates stayed (#1781)."""
-    return "Series ended. Its past dates stay on the calendar." if ended else "Event deleted."
+    return "Series ended. The dates that have begun stay on the calendar." if ended else "Event deleted."
 
 
 def _event_photo_context() -> dict[str, Any]:

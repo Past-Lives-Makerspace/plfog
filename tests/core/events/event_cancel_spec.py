@@ -104,13 +104,13 @@ def describe_the_confirm_card():
 
     def it_says_past_dates_stay_for_a_series_that_already_started(linked_member):
         admin = linked_member(fog_role=Member.FogRole.ADMIN)
-        started = timezone.now() - timedelta(days=14)
+        started = timezone.now() - timedelta(days=14) + timedelta(hours=1)  # today's date not begun
         event = _published(
             recurrence=CommunityEvent.Recurrence.WEEKLY, starts_at=started, ends_at=started + timedelta(hours=1)
         )
         content = _confirm_card(admin, event.pk)["data"]["content"]
-        assert "past dates stay on the Calendar and Google Calendar with their RSVPs" in content
-        assert "Every date from today on is removed" in content
+        assert "the dates that have begun stay on the Calendar and Google Calendar with their RSVPs" in content
+        assert "Every date still to come is removed" in content
         assert "removes the whole repeating series" not in content
 
 
@@ -149,7 +149,7 @@ def describe_confirming():
         _discord_settings(settings)
         followup = _mock_discord()
         admin = linked_member(fog_role=Member.FogRole.ADMIN)
-        started = timezone.now() - timedelta(days=14)
+        started = timezone.now() - timedelta(days=14) + timedelta(hours=1)  # today's date not begun
         event = _published(
             recurrence=CommunityEvent.Recurrence.WEEKLY, starts_at=started, ends_at=started + timedelta(hours=1)
         )

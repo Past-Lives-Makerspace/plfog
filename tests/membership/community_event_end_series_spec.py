@@ -157,6 +157,31 @@ def describe_delete_or_end():
             date(2026, 12, 16),
         ]
 
+    def it_ends_today_a_series_whose_first_date_began_this_morning_and_keeps_its_rsvp():
+        start = _at(2026, 12, 19, 8)  # Saturday 8 AM; the clock reads 9 AM
+        event = CommunityEventFactory(recurrence=WEEKLY, starts_at=start, ends_at=start + timedelta(hours=2))
+        rsvp = EventRSVPFactory(event=event)
+        with _clock(), patch.object(CommunityEvent, "push_to_google"), patch.object(CommunityEvent, "push_to_discord"):
+            assert event.delete_ends_series
+            assert event.delete_or_end() is True
+        event.refresh_from_db()
+        assert event.series_ends_on == date(2026, 12, 19)
+        assert EventRSVP.objects.filter(pk=rsvp.pk).exists()
+        assert _dates(event, date(2026, 12, 1), date(2027, 1, 31)) == [date(2026, 12, 19)]
+
+    @pytest.mark.parametrize(
+        ("hour", "ends_on"),
+        [(8, date(2026, 12, 19)), (18, YESTERDAY)],
+        ids=["today's date already began", "today's date not yet begun"],
+    )
+    def it_ends_a_long_running_series_today_only_once_todays_date_began(hour, ends_on):
+        start = _at(2026, 11, 7, hour)  # a Saturday series, so December 19 is one of its dates
+        event = CommunityEventFactory(recurrence=WEEKLY, starts_at=start, ends_at=start + timedelta(hours=2))
+        with _clock(), patch.object(CommunityEvent, "push_to_google"), patch.object(CommunityEvent, "push_to_discord"):
+            assert event.delete_or_end() is True
+        event.refresh_from_db()
+        assert event.series_ends_on == ends_on
+
     def it_pushes_nothing_for_a_draft_series():
         event = _work_party(moderation_state=CommunityEvent.ModerationState.DRAFT)
         with (
@@ -172,10 +197,11 @@ def describe_delete_or_end():
         "make",
         [
             lambda: CommunityEventFactory(recurrence=WEEKLY, starts_at=_at(2026, 12, 23)),
+            lambda: CommunityEventFactory(recurrence=WEEKLY, starts_at=_at(2026, 12, 19)),
             lambda: CommunityEventFactory(starts_at=_at(2026, 11, 4)),
             lambda: _ended(),
         ],
-        ids=["never-started series", "one-off", "ended series"],
+        ids=["never-started series", "first date later today", "one-off", "ended series"],
     )
     def it_removes_anything_else_from_google_discord_and_the_database(make):
         with _clock():

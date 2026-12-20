@@ -12093,29 +12093,36 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
     def delete_ends_series(self) -> bool:
         """Whether Delete ends this event rather than removing it (#1781).
 
-        True for a repeating event with no end date whose first date is before today: its past
-        dates happened, so Delete keeps them and ends the series. A one-off, a series not yet
-        started and a series already ended are removed for good.
+        True for a repeating event with no end date whose first date has begun: a date already
+        happened, so Delete keeps it and ends the series. A one-off, a series not yet started
+        and a series already ended are removed for good.
         """
         return (
-            self.recurrence != self.Recurrence.NONE
-            and self.series_ends_on is None
-            and timezone.localdate(self.starts_at) < timezone.localdate()
+            self.recurrence != self.Recurrence.NONE and self.series_ends_on is None and self.starts_at < timezone.now()
         )
+
+    def delete_ends_on(self) -> date_type:
+        """The end date Delete gives a started series: today when today's date has already begun,
+        so the date that happened stays, otherwise yesterday (#1781)."""
+        now = timezone.now()
+        today = timezone.localdate(now)
+        if any(start <= now for start in self.occurrences_in(today, today)):
+            return today
+        return today - timedelta(days=1)
 
     def delete_or_end(self) -> bool:
         """What Delete does, from every path (the guild Events tab, Manage Events, Discord's cancel).
 
-        A started series (:attr:`delete_ends_series`) ends yesterday: the row, its past dates and
-        their RSVPs stay, Google is re-pushed with the end date and Discord's copy is removed
-        (:func:`core.integrations.discord_events.push_community_event` never keeps an ended series).
-        Anything else leaves Google and Discord, then the row goes.
+        A started series (:attr:`delete_ends_series`) ends on :meth:`delete_ends_on`: the row, the
+        dates that began and their RSVPs stay, Google is re-pushed with the end date and Discord's
+        copy is removed (:func:`core.integrations.discord_events.push_community_event` never keeps
+        an ended series). Anything else leaves Google and Discord, then the row goes.
 
         Returns:
             True when the series was ended and kept; False when the event was removed.
         """
         if self.delete_ends_series:
-            self.series_ends_on = timezone.localdate() - timedelta(days=1)
+            self.series_ends_on = self.delete_ends_on()
             self.save(update_fields=["series_ends_on", "updated_at"])
             if self.is_published:  # a draft or proposal has nothing out there to change
                 self.push_to_google()

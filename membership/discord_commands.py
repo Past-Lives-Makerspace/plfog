@@ -310,8 +310,8 @@ _CANCEL_NO_AUTH = "You can no longer cancel that event from here. Ask a lead or 
 _CANCEL_KEPT = "Kept. Nothing changed."
 _CANCEL_DELETED = "Event cancelled and removed from the calendar, Google Calendar, and Discord."
 _CANCEL_ENDED = (
-    "Series ended. Its past dates stay on the calendar and in Google Calendar; "
-    "every date from today on is removed, and it is off Discord."
+    "Series ended. The dates that have begun stay on the calendar and in Google Calendar; "
+    "every date still to come is removed, and it is off Discord."
 )
 _CANCEL_FAILED = (
     "Something went wrong on our side and the event was not fully removed. Please check the calendar or try again."
@@ -381,8 +381,9 @@ def _cancel_confirm_card(event: CommunityEvent) -> dict:
     if event.delete_ends_series:
         content = (
             f"Cancel **{truncate(event.title, 100)}** ({format_local(event.starts_at)})? This series has "
-            "already started, so its past dates stay on the Calendar and Google Calendar with their RSVPs. "
-            "Every date from today on is removed, and it comes off Discord. Members will not be notified automatically."
+            "already started, so the dates that have begun stay on the Calendar and Google Calendar with their "
+            "RSVPs. Every date still to come is removed, and it comes off Discord. Members will not be notified "
+            "automatically."
         )
     else:
         content = (
