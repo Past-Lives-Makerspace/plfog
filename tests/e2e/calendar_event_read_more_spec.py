@@ -39,6 +39,9 @@ def _open(page: Any, live_server: Any, login_via_code: Any, *, width: int) -> An
     page.set_viewport_size({"width": width, "height": 900})
     page.goto(f"{live_server.url}{reverse('hub_community_calendar')}")
     page.wait_for_function(CALENDAR_READY)
+    # The calendar opens on this Monday to Sunday week, so on a Sunday tomorrow is next week's.
+    if timezone.localdate(start).isocalendar()[:2] != timezone.localdate().isocalendar()[:2]:
+        page.get_by_role("button", name="Next week").click()
     return page.locator(".pl-calendar-list__item:visible", has_text=TITLE).first
 
 
