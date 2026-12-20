@@ -50,7 +50,7 @@ def _entry(run: ClassOffering, request: HttpRequest) -> dict[str, Any]:
         "image_alt": "",
         "image_position": run.hero_object_position,
         # A book-any-time class has no first date, whatever session rows it still carries.
-        "starts_at": None if flexible else timezone.localtime(run.first_session_at).isoformat(),
+        "starts_at": None if flexible else timezone.localtime(run.first_session_at).isoformat(),  # type: ignore[attr-defined]  # bookable() annotates it
         # So a card reads "6:30 to 8:30 PM", and a time moved on the same date reaches the website (WEBSITE QC, 2026-12-18).
         "ends_at": None if first is None else timezone.localtime(first.ends_at).isoformat(),
         "sessions": 1 if flexible else len(run.sessions.all()),
