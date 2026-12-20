@@ -12,7 +12,7 @@ day), and only the summary (the sentence, the next three dates, the note when th
 not fit, or what is refused) when a control in it changes, so focus stays where it is.
 {% endcomment %}
 {% with b=picker.builder %}
-<div class="pl-form-group" id="event-repeat"
+<div class="pl-form-group" id="event-repeat" data-guidance-target="events.repeat"
      x-data="{ pick: '{{ picker.pick }}', unit: '{{ b.freq }}', interval: {{ b.interval }}, monthly: '{{ b.monthly }}' }"
      hx-get="{% url 'hub_event_repeat' %}"
      hx-trigger="change from:#id_starts_at"
