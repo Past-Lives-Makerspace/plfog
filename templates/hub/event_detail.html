@@ -58,7 +58,7 @@ data-hero-position and the script at the end lands it.
         {% endif %}
         {# One property decides this: who it is for, or its own name for a type that has one. #}
         <span class="pl-event-page__type">{{ event.badge_label }}</span>
-        {% if is_recurring %}<span class="pl-event-page__pill" data-recurrence-pill>{{ event.get_recurrence_display }}</span>{% endif %}
+        {% if is_recurring %}<span class="pl-event-page__pill" data-recurrence-pill>{{ event.recurrence_label }}</span>{% endif %}
       </p>
       <h1 class="pl-event-page__title">{{ event.title }}</h1>
       <p class="pl-event-page__line pl-event-page__when">

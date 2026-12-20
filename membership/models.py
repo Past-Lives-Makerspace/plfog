@@ -11211,6 +11211,7 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
         WEEKLY = "weekly", "Every week"
         SEMI_MONTHLY = "semi_monthly", "Twice a month"
         MONTHLY = "monthly", "Every month"
+        MONTHLY_LAST = "monthly_last", "Every month on the last weekday"
         EVERY_2_MONTHS = "every_2_months", "Every 2 months"
         EVERY_3_MONTHS = "every_3_months", "Every 3 months"
         EVERY_6_MONTHS = "every_6_months", "Every 6 months"
@@ -11261,6 +11262,7 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
     _MONTH_INTERVALS: dict[str, int] = {
         Recurrence.SEMI_MONTHLY.value: 1,
         Recurrence.MONTHLY.value: 1,
+        Recurrence.MONTHLY_LAST.value: 1,
         Recurrence.EVERY_2_MONTHS.value: 2,
         Recurrence.EVERY_3_MONTHS.value: 3,
         Recurrence.EVERY_6_MONTHS.value: 6,
@@ -11384,7 +11386,8 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
         help_text=(
             "Whether and how often this event repeats. 'Every week' repeats on the same weekday; "
             "the monthly options recur on the same weekday-of-month as the start (e.g. the 2nd "
-            "Saturday); 'Twice a month' adds the same weekday two weeks later."
+            "Saturday); 'Every month on the last weekday' recurs on the last one of every month; "
+            "'Twice a month' adds the same weekday two weeks later."
         ),
     )
     created_by = models.ForeignKey(
@@ -11760,9 +11763,38 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
     # --- Recurrence (virtual expansion, reusing _nth_weekday) -----------------
 
     def _occurrence_ordinal(self) -> int:
-        """Which weekday-of-month the start falls on: 1–4, or -1 for a 5th (treated as 'last')."""
+        """Which weekday-of-month the start falls on: 1–4, or -1 for a 5th (treated as 'last').
+
+        Always -1 for "Every month on the last weekday" (#1780), whose first date the composer
+        holds to the last such weekday of its month (:meth:`last_weekday_of_month`).
+        """
+        if self.recurrence == self.Recurrence.MONTHLY_LAST:
+            return -1
         n = (timezone.localtime(self.starts_at).day - 1) // 7 + 1
         return -1 if n == 5 else n
+
+    @staticmethod
+    def last_weekday_of_month(on: date_type) -> date_type:
+        """The last date of ``on``'s month that falls on ``on``'s weekday (#1780).
+
+        ``on`` itself when it already is; otherwise the date the composer tells an officer to
+        start a last-weekday series on.
+        """
+        from dateutil.relativedelta import relativedelta
+
+        month_end = on + relativedelta(day=31)
+        return on + timedelta(weeks=(month_end.day - on.day) // 7)
+
+    @property
+    def recurrence_label(self) -> str:
+        """How the app names the repeat: the pill, Manage Events, the Calendar, the guild's Events list.
+
+        The choice's own label, except "Every month on the last weekday", which names the
+        start's weekday: "Last Wednesday of every month" (#1780).
+        """
+        if self.recurrence == self.Recurrence.MONTHLY_LAST:
+            return f"Last {timezone.localtime(self.starts_at):%A} of every month"
+        return self.get_recurrence_display()
 
     def occurrences_in(self, frm: date_type, to: date_type) -> list[datetime_type]:
         """Start datetimes of every occurrence whose start-date is within ``[frm, to]``.
@@ -12095,7 +12127,7 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
         """
         when = self.when_display_for(self.starts_at)
         if self.recurrence != self.Recurrence.NONE:
-            when += f" · {self.get_recurrence_display()}"
+            when += f" · {self.recurrence_label}"
         return when
 
     @property
@@ -12153,7 +12185,7 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
         return FlyerWhen(
             date=local_start.strftime("%A, %B %-d"),
             time=f"{local_start.strftime('%-I:%M %p')} to {local_end.strftime('%-I:%M %p')}",
-            cadence=self.get_recurrence_display() if self.recurrence != self.Recurrence.NONE else "",
+            cadence=self.recurrence_label if self.recurrence != self.Recurrence.NONE else "",
         )
 
     def enabled_reminder_offsets(self) -> list[int]:
@@ -13410,7 +13442,7 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
         if self.location:
             fields.append({"name": "Location", "value": self.location})
         if self.recurrence != self.Recurrence.NONE:
-            fields.append({"name": "Repeats", "value": self.get_recurrence_display()})
+            fields.append({"name": "Repeats", "value": self.recurrence_label})
         fields.append(self.attendees_field())
         embed: dict[str, Any] = {
             "title": self.title,

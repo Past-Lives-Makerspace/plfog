@@ -1153,6 +1153,16 @@ def describe_the_eyebrow():
         assert "data-recurrence-pill>Every week<" in _page_url_body(client, event)
         assert "data-recurrence-pill" not in _page_url_body(client, CommunityEventFactory(community=True))
 
+    def it_names_the_weekday_on_a_last_weekday_pill(client: Client):
+        start = timezone.make_aware(datetime(2026, 12, 30, 18, 0))
+        event = CommunityEventFactory(
+            community=True,
+            recurrence=CommunityEvent.Recurrence.MONTHLY_LAST,
+            starts_at=start,
+            ends_at=start + timedelta(hours=2),
+        )
+        assert "data-recurrence-pill>Last Wednesday of every month<" in _page_url_body(client, event)
+
 
 def describe_the_share_button():
     def it_renders_the_class_page_share_wrapper_and_script(client: Client):

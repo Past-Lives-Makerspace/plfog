@@ -1,0 +1,11 @@
+bump = "minor"
+date = "2026-12-19"
+audience = ["guild-staff"]
+feature = "guild.events"
+guidance = "link"
+title = "An event can repeat on the last weekday of every month"
+changes = [
+  "Repeats on the event form has a new choice, Every month on the last weekday, for meetings like \"the last Wednesday of every month\". Start it on that month's last Wednesday and it lands on the last one every month, including months with five.",
+  "The event page, the Calendar and your guild's Events list call it Last Wednesday of every month, with the event's own weekday.",
+  "A monthly event that starts on a 5th weekday now shows the same dates on Discord as on the Calendar.",
+]

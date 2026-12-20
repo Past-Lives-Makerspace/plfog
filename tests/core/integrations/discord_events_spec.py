@@ -497,14 +497,14 @@ def describe__recurrence_rule_for():
         winter = timezone.make_aware(datetime(2026, 11, 19, 16, 30))
         assert de._recurrence_rule_for(event, winter)["by_weekday"] == [4]
 
-    def it_keeps_a_last_weekday_series_at_week_5_whatever_week_the_pushed_start_lands_in() -> None:
+    def it_sends_no_rule_for_a_last_weekday_series_even_from_a_4th_week_date() -> None:
         # Anchored Fri 2026-07-31 noon, the 5th Friday: FOG projects the last Friday of each
-        # month (Aug 28 is the 4th). The rule follows the anchor's calendar position, so a
-        # push from Aug 28 still says week 5, Friday, not week 4.
+        # month (Aug 28 is the 4th). Discord's n=5 would skip August, and n=4 would miss the
+        # 5th Fridays, so no rule matches and the series takes the single next date (#1780).
         anchor = timezone.make_aware(datetime(2026, 7, 31, 12, 0))
         event = _event(CommunityEvent.Recurrence.MONTHLY, starts_at=anchor, ends_at=anchor + timedelta(hours=1))
         pushed = timezone.make_aware(datetime(2026, 8, 28, 12, 0))
-        assert de._recurrence_rule_for(event, pushed)["by_n_weekday"] == [{"n": 5, "day": 4}]
+        assert de._recurrence_rule_for(event, pushed) is None
 
     def it_returns_none_for_a_monthly_event_that_crosses_the_date_line_only_in_winter() -> None:
         # Fri 2026-07-10 16:30 PDT is 23:30 UTC the same day, but 16:30 PST is 00:30 UTC the
@@ -532,7 +532,6 @@ def describe__recurrence_rule_for():
             (8, 2, 2),  # Wed 2026-07-08 — the 2nd Wednesday
             (15, 3, 2),  # Wed 2026-07-15 — the 3rd Wednesday
             (22, 4, 2),  # Wed 2026-07-22 — the 4th Wednesday
-            (29, 5, 2),  # Wed 2026-07-29 — the 5th Wednesday: model ordinal -1 → Discord n=5
         ],
     )
     def it_maps_monthly_to_an_nth_weekday_rule(day: int, expected_n: int, expected_weekday: int) -> None:
@@ -543,14 +542,20 @@ def describe__recurrence_rule_for():
             "by_n_weekday": [{"n": expected_n, "day": expected_weekday}],
         }
 
-    def it_maps_a_last_weekday_ordinal_to_discord_5() -> None:
-        # Wed 2026-07-29 is the 5th (and last) Wednesday — the model calls that ordinal -1,
-        # but Discord documents by_n_weekday.n as an int in 1–5 with no negative "last"
-        # form; the rule (computed from the UTC calendar day) must land on 5, never -1
-        # (which would be a hard 400).
+    def it_sends_a_5th_week_start_as_single_dates_since_discord_has_no_last() -> None:
+        # Wed 2026-07-29 is the 5th Wednesday, which FOG repeats as the last Wednesday of every
+        # month. Discord documents by_n_weekday.n as "the week to reoccur on. 1 - 5", with no
+        # "last", and n=5 would skip every four-Wednesday month, so it takes the fallback.
         event = _anchored(CommunityEvent.Recurrence.MONTHLY, 2026, 7, 29)
         assert event._occurrence_ordinal() == -1
-        assert de._recurrence_rule_for(event, event.starts_at)["by_n_weekday"][0]["n"] == 5
+        assert not de.pushes_as_native_series(event)
+        assert de._recurrence_rule_for(event, event.starts_at) is None
+
+    def it_sends_every_month_on_the_last_weekday_as_single_dates() -> None:
+        # Mon 2026-07-27 is the 4th and last Monday; "last" never maps to a Discord rule (#1780).
+        event = _anchored(CommunityEvent.Recurrence.MONTHLY_LAST, 2026, 7, 27)
+        assert not de.pushes_as_native_series(event)
+        assert de._recurrence_rule_for(event, event.starts_at) is None
 
     def it_maps_a_4th_weekday_that_is_also_the_months_last_to_discord_4() -> None:
         # The other side of "last": Sat 2026-02-28 is both the 4th AND the final Saturday of
@@ -561,11 +566,14 @@ def describe__recurrence_rule_for():
         assert de._recurrence_rule_for(event, event.starts_at)["by_n_weekday"][0]["n"] == 4
 
     def it_keeps_every_calendar_anchor_inside_discords_1_to_5_range() -> None:
-        # Every day of a 31-day month — no calendar position may produce an n Discord rejects.
+        # Every day of a 31-day month: a 1st to 4th week start maps inside 1 to 4, a 5th takes the fallback.
         for day in range(1, 32):
             event = _anchored(CommunityEvent.Recurrence.MONTHLY, 2026, 7, day)
             rule = de._recurrence_rule_for(event, event.starts_at)
-            assert 1 <= rule["by_n_weekday"][0]["n"] <= 5
+            if day >= 29:
+                assert rule is None
+            else:
+                assert 1 <= rule["by_n_weekday"][0]["n"] <= 4
 
     @pytest.mark.parametrize(
         "recurrence",
@@ -681,6 +689,28 @@ def describe_what_discord_shows():
             november = _discord_series(update.call_args.args[2], 3)
         assert _local_dates(november) == ["Tue 2026-11-03 18:00", "Tue 2026-11-10 18:00", "Tue 2026-11-17 18:00"]
         assert event.discord_pushed_start == timezone.make_aware(datetime(2026, 11, 3, 18, 0))
+
+
+@pytest.mark.django_db
+def describe_a_last_weekday_series():
+    def it_shows_the_last_wednesday_not_the_4th_week_date() -> None:
+        # Every month on the last Wednesday from Nov 25 (the 4th and last), at noon so no
+        # date line is crossed. On Dec 1 Discord is sent Dec 30, never the 4th Wednesday Dec 23 (#1780).
+        _enable_config()
+        start = timezone.make_aware(datetime(2026, 11, 25, 12, 0))
+        event = CommunityEventFactory(
+            recurrence=CommunityEvent.Recurrence.MONTHLY_LAST, starts_at=start, ends_at=start + timedelta(hours=2)
+        )
+        insert = MagicMock(return_value={"id": "occ1"})
+        client = _fake_client(insert_event=insert)
+        with (
+            patch.object(de.DiscordScheduledEventsClient, "from_settings", return_value=client),
+            patch("django.utils.timezone.now", return_value=timezone.make_aware(datetime(2026, 12, 1, 9, 0))),
+        ):
+            event.push_to_discord()
+        body = insert.call_args.args[1]
+        assert "recurrence_rule" not in body
+        assert _local_dates(_discord_series(body, 3)) == ["Wed 2026-12-30 12:00"]
 
 
 @pytest.mark.django_db

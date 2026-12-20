@@ -274,8 +274,16 @@ def pushes_as_native_series(event: CommunityEvent) -> bool:
     opposed to the single-next-occurrence fallback.
 
     Weekly always can. Monthly can when the start stays on its local calendar day in UTC all
-    year (see :func:`_crosses_utc_date_line`); the other cadences (every-2/3/6-months,
-    twice-a-month, yearly-by-weekday) never can. The cron uses this to catch a series that
+    year (see :func:`_crosses_utc_date_line`) and is not FOG's "last weekday"; the other
+    cadences (every-2/3/6-months, twice-a-month, yearly-by-weekday, and every month on the
+    last weekday, #1780) never can.
+
+    "Last" never maps: Discord documents ``by_n_weekday.n`` as "the week to reoccur on. 1 - 5",
+    with no negative or "last" form, and its rule follows iCal ``RRULE`` semantics, under which
+    ``n=5`` is the 5th weekday and skips every month that has only four. FOG gives a series
+    whose first date is a 5th weekday the last one of every month
+    (:meth:`~membership.models.CommunityEvent._occurrence_ordinal`), so Discord would drop
+    most of its dates; such a series takes the fallback, whose dates are FOG's. The cron uses this to catch a series that
     was pushed as a rule before the map tightened.
 
     Nor can a series with a skipped date today or later (#1760): Discord's public API has no
@@ -292,7 +300,11 @@ def pushes_as_native_series(event: CommunityEvent) -> bool:
         return False
     if event.recurrence == CE.Recurrence.WEEKLY:
         return True
-    return event.recurrence == CE.Recurrence.MONTHLY and not _crosses_utc_date_line(event)
+    return (
+        event.recurrence == CE.Recurrence.MONTHLY
+        and event._occurrence_ordinal() != -1
+        and not _crosses_utc_date_line(event)
+    )
 
 
 def _recurrence_rule_for(event: CommunityEvent, start: datetime) -> dict[str, Any] | None:
@@ -320,9 +332,9 @@ def _recurrence_rule_for(event: CommunityEvent, start: datetime) -> dict[str, An
 
     The **monthly** rule is the one exception to "from the pushed start": its week and weekday
     come from the anchor's local calendar position, which under the gate below is its UTC
-    position in every month, so a 5th-week anchor (FOG's "last Friday") stays ``n=5`` rather
-    than following whichever week the pushed occurrence happens to land in (a last-Friday
-    series pushed from Aug 28, the 4th Friday, would otherwise tell Discord "4th Friday").
+    position in every month, so a 2nd-Friday series stays ``n=2`` whichever occurrence is
+    pushed. A 5th-week anchor (FOG's "last Friday") never gets here: Discord has no "last",
+    and its ``n=5`` skips four-week months (see :func:`pushes_as_native_series`).
 
     A monthly series that crosses the date line has no rule at all. Discord counts the nth
     weekday on the UTC calendar, and "the nth Saturday in UTC" is not "the nth Friday in

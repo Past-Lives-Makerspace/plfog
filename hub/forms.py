@@ -4448,6 +4448,8 @@ class CommunityEventForm(_HeroCropMixin, forms.ModelForm):
         ends = cleaned.get("ends_at")
         if starts and ends and ends <= starts:
             self.add_error("ends_at", "End time must be after the start.")
+        if starts and cleaned.get("recurrence") == CommunityEvent.Recurrence.MONTHLY_LAST:
+            self._check_last_weekday_start(starts)
         event_type = self.resolved_event_type()
         # Set both: ``construct_instance`` drives the field when it is on the form, and the
         # instance carries the answer when it is not (it raises on a cleaned_data key whose
@@ -4482,6 +4484,19 @@ class CommunityEventForm(_HeroCropMixin, forms.ModelForm):
             except forms.ValidationError as exc:
                 self.add_error(None, exc.messages[0])
         return cleaned
+
+    def _check_last_weekday_start(self, starts: datetime) -> None:
+        """Refuse a last-weekday series whose first date is not the last such weekday of its month (#1780).
+
+        The message names the date to start on instead, so the officer can fix it in one go.
+        """
+        on = timezone.localtime(starts).date()
+        last = CommunityEvent.last_weekday_of_month(on)
+        if on != last:
+            self.add_error(
+                "starts_at",
+                f"{on:%b} {on.day} is not the last {on:%A} of {on:%B}. Start on {last:%b} {last.day}.",
+            )
 
     def send_rows(self) -> list[tuple[forms.BoundField, str]]:
         """The reminder and happening-now toggles, each with when it would go out.
