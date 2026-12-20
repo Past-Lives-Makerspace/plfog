@@ -22,7 +22,7 @@ an x-show element; the one allowed inline nudge is the bound `:style="width:…"
     {% for row in release_form.line_rows %}
     <div class="pl-release-card" data-monthly-line="{{ row.line.slug }}">
       <div class="pl-release-card__meta">
-        {% include "components/form_field.html" with field=row.text field_label=row.line.kind_label %}
+        {% include "components/form_field.html" with field=row.text %}
         <p class="pl-release-card__who">{{ row.line.who }}{% if row.line.link_label %} · links to {{ row.line.link_label }}{% endif %}</p>
       </div>
       <div class="pl-release-card__controls">
@@ -44,7 +44,9 @@ an x-show element; the one allowed inline nudge is the bound `:style="width:…"
   <div class="pl-release-actions">
     <button type="submit" name="action" value="announce_preview" class="hub-btn hub-btn--ghost">Preview Email</button>
     <button type="submit" name="action" value="announce_test" class="hub-btn hub-btn--ghost">Send Test to Me</button>
-    {% if release_preview %}
+    {% if monthly_sent %}
+    <p class="pl-release-form__warn" data-monthly-sent>{{ monthly_sent.sentence }}</p>
+    {% elif release_preview %}
     <button type="submit" name="action" value="announce_send" class="hub-btn hub-btn--primary"
             onclick="return confirm('Send the Monthly Update to {{ release_preview.count }} member{{ release_preview.count|pluralize }}? This cannot be undone.')">
       Send to {{ release_preview.count }} Member{{ release_preview.count|pluralize }}

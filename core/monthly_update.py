@@ -104,11 +104,6 @@ class Line:
     show_picture: bool = False
 
     @property
-    def kind_label(self) -> str:
-        """ "Feature" or "Fix", as the composer labels the line."""
-        return str(Kind(self.kind).label)
-
-    @property
     def who(self) -> str:
         """Who gets the line, by What's New tab label: "For Members", "For Instructors, For Guild Staff"."""
         return ", ".join(TAB_LABELS[tab] for tab in EMAIL_TABS if tab in self.tabs)
@@ -407,7 +402,7 @@ class MonthlyUpdate:
         """Email every group its own lines, one emit per group; returns how many members it reached.
 
         The email's stop link turns off this event's row for its recipient. ``period`` is the
-        press of Send, so a rerun of the same task delivers nothing twice.
+        month it reports (:func:`send_period`), so a second send of that month delivers nothing.
         """
         from core.email_prefs import StopLink
         from core.events.channels import Channel, Message
@@ -468,9 +463,50 @@ class MonthlyUpdate:
         )
 
 
+def send_period(today: dt.date | None = None) -> str:
+    """The ledger period of last month's update: one send per month, however many times Send is pressed."""
+    start, _end = month_bounds(today)
+    return f"monthly-update:{start:%Y-%m}"
+
+
+@dataclass(frozen=True)
+class SentRecord:
+    """Last month's update as the delivery ledger has it: when it first went out and to how many.
+
+    Attributes:
+        month: The first day of the month it reported.
+        first_sent: When its first email went out.
+        count: How many members it reached.
+    """
+
+    month: dt.date
+    first_sent: dt.datetime
+    count: int
+
+    @property
+    def sentence(self) -> str:
+        """What the page says in place of Send: "November's update went out on December 1 to 120 members"."""
+        when = dateformat.format(timezone.localtime(self.first_sent), "F j")
+        return f"{self.month:%B}'s update went out on {when} to {self.count} member{'' if self.count == 1 else 's'}."
+
+
+def sent_record(today: dt.date | None = None) -> SentRecord | None:
+    """Last month's update from the delivery ledger, in one query, or ``None`` when it has not gone out."""
+    from django.db.models import Count, Min
+
+    from core.models import EventDelivery
+
+    found = EventDelivery.objects.filter(
+        event_key=MONTHLY_UPDATE, period=send_period(today), status=EventDelivery.Status.SENT
+    ).aggregate(first=Min("created_at"), count=Count("pk"))
+    if not found["count"]:
+        return None
+    return SentRecord(month=month_bounds(today)[0], first_sent=found["first"], count=found["count"])
+
+
 @task
 def send_monthly_update(update: dict[str, Any], period: str) -> None:
-    """Send the Monthly Update an admin pressed Send on. Safe to run twice: ``period`` names the press."""
+    """Send the Monthly Update an admin pressed Send on. Safe to run twice: ``period`` names the month it reports."""
     MonthlyUpdate.from_json(update).send(period)
 
 

@@ -89,6 +89,7 @@ def _data(action: str, **overrides: str) -> dict[str, str]:
         data[f"text_{slug}"] = f"Line {slug}."
     for slug in ("one", "two", "teach"):
         data[f"place_{slug}"] = "also"
+    data["place_fix"] = "fixed"
     data.update(overrides)
     return {key: value for key, value in data.items() if value is not None}
 
@@ -106,7 +107,8 @@ def describe_the_page():
         for slug in ("one", "two", "teach", "fix"):
             assert f'data-monthly-line="{slug}"' in html
         assert 'data-monthly-line="admin"' not in html
-        assert 'name="place_one"' in html and 'name="place_fix"' not in html
+        assert 'name="place_one"' in html and 'name="place_fix"' in html
+        assert '<option value="fixed" selected>' in html and '<option value="also" selected>' in html
         assert f'value="{default_subject()}"' in html.replace("&#x27;", "'")
 
     def it_prefills_tell_us_what_you_think_with_the_next_roundtable(client, people, changelog):
@@ -184,6 +186,22 @@ def describe_the_page():
             html = client.post(reverse(PAGE), data=_data("announce_preview")).context["release_preview"]["html"]
             assert f'{reverse("hub_event_detail", args=[event.pk])}" style' in html and "Join the Roundtable" in html
 
+        def it_moves_a_line_guessed_as_a_feature_to_fixed(client, people, changelog):
+            _login(client)
+            html = client.post(reverse(PAGE), data=_data("announce_preview", place_two="fixed")).context[
+                "release_preview"
+            ]["html"]
+            fixed = html.split("data-monthly-fixed")[1]
+            assert "Line two." in fixed and "Line one." not in fixed
+            assert "Line two." not in html.split("data-monthly-also")[1].split("data-monthly-fixed")[0]
+
+        def it_puts_a_line_guessed_as_a_fix_in_the_big_three(client, people, changelog):
+            _login(client)
+            html = client.post(reverse(PAGE), data=_data("announce_preview", place_fix="big")).context[
+                "release_preview"
+            ]["html"]
+            assert "Line fix." in html.split("The Big Three")[1].split("data-monthly-also")[0]
+
         def it_leaves_out_a_dropped_line(client, people, changelog):
             _login(client)
             data = _data("announce_preview")
@@ -212,7 +230,7 @@ def describe_the_page():
             response = client.post(reverse(PAGE), data=data)
             html = response.content.decode().replace("&#x27;", "'").replace("&quot;", '"')
             assert response.context["release_preview"] is None
-            assert "The Big Three holds 3 features, and 4 are in it" in html
+            assert "The Big Three holds 3 lines, and 4 are in it" in html
             assert "Move one back to Also New." in html
 
         def it_refuses_a_line_over_160_characters_and_names_it(client, people, changelog):
@@ -263,6 +281,44 @@ def describe_the_page():
             assert "Line teach." in by_address["teacher@example.com"]
             follow = client.get(response["Location"]).content.decode()
             assert "Sending the Monthly Update to 3 members." in follow
+
+        def it_sends_each_month_once_and_says_when_it_went_out(
+            client, people, changelog, django_capture_on_commit_callbacks
+        ):
+            _login(client)
+            with django_capture_on_commit_callbacks(execute=True):
+                client.post(reverse(PAGE), data=_data("announce_send"))
+            assert len(mail.outbox) == 3
+            month = f"{month_bounds()[0]:%B}"
+            page = client.get(reverse(PAGE)).content.decode().replace("&#x27;", "'")
+            assert f"{month}'s update went out on " in page and " to 3 members." in page
+            assert 'value="announce_send"' not in page
+            preview = client.post(reverse(PAGE), data=_data("announce_preview")).content.decode()
+            assert "data-monthly-sent" in preview and 'value="announce_send"' not in preview
+            with django_capture_on_commit_callbacks(execute=True):
+                again = client.post(reverse(PAGE), data=_data("announce_send"))
+            assert again.status_code == 302
+            assert len(mail.outbox) == 3
+            assert f"{month}'s update went out on " in client.get(again["Location"]).content.decode().replace(
+                "&#x27;", "'"
+            )
+
+        def it_still_sends_the_next_month(client, people, changelog, django_capture_on_commit_callbacks):
+            _login(client)
+            with django_capture_on_commit_callbacks(execute=True):
+                client.post(reverse(PAGE), data=_data("announce_send"))
+            assert len(mail.outbox) == 3
+
+            def next_month(today: object = None) -> str:
+                return "monthly-update:2099-01"
+
+            with (
+                patch("core.monthly_update.send_period", next_month),
+                patch("hub.monthly_update_views.send_period", next_month),
+                django_capture_on_commit_callbacks(execute=True),
+            ):
+                client.post(reverse(PAGE), data=_data("announce_send"))
+            assert len(mail.outbox) == 6
 
 
 def describe_the_stop_page():

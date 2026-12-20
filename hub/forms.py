@@ -7294,7 +7294,8 @@ class MonthlyUpdateForm(forms.Form):
 
     The lines are last month's changelog entries (:func:`core.monthly_update.draft_lines`), not made
     or deleted here. Each line gets fields named by its entry's slug: a ``keep_`` toggle, its
-    ``text_`` and, for a feature, a ``place_`` choice between Also New and The Big Three. A kept
+    ``text_`` and a ``place_`` choice of Also New, Fixed or The Big Three, starting where the
+    changelog's feature or fix suggests (the guess is wrong after an internal minor release). A kept
     line must say something in at most :data:`~core.monthly_update.MAX_LINE_CHARS` characters,
     The Big Three holds at most :data:`~core.monthly_update.BIG_THREE`, and at least one line is
     kept (:meth:`clean`). :meth:`update` hands back the composed :class:`~core.monthly_update.MonthlyUpdate`.
@@ -7341,13 +7342,14 @@ class MonthlyUpdateForm(forms.Form):
                 label="Line",
                 help_text=f"At most {MAX_LINE_CHARS} characters, in plain words.",
             )
-            if line.kind == Kind.FEATURE:
-                self.fields[f"place_{line.slug}"] = forms.ChoiceField(
-                    choices=[(Placement.ALSO, Placement.ALSO.label), (Placement.BIG, Placement.BIG.label)],
-                    initial=Placement.ALSO,
-                    label="Section",
-                    help_text=f"Up to {BIG_THREE} features go in The Big Three.",
-                )
+            # The guess from the changelog (feature or fix) is only where the line starts.
+            self.fields[f"place_{line.slug}"] = forms.ChoiceField(
+                choices=[(Placement.ALSO, Placement.ALSO.label), (Placement.FIXED, Placement.FIXED.label)]
+                + [(Placement.BIG, Placement.BIG.label)],
+                initial=line.placement,
+                label="Section",
+                help_text=f"Move it to Also New or Fixed. Up to {BIG_THREE} lines go in The Big Three.",
+            )
             if line.picture_url:
                 self.fields[f"picture_{line.slug}"] = forms.BooleanField(
                     required=False,
@@ -7362,7 +7364,7 @@ class MonthlyUpdateForm(forms.Form):
         return cls(initial={"subject": default_subject(), "feedback": feedback_text(), "preview_role": "members"})
 
     def line_rows(self) -> list[dict[str, Any]]:
-        """``{line, keep, text, place, picture}`` per line, features first; ``place`` and ``picture`` are None where absent."""
+        """``{line, keep, text, place, picture}`` per line, features first; ``picture`` is None with no shot."""
         ordered = [line for line in self.lines if line.kind == Kind.FEATURE] + [
             line for line in self.lines if line.kind == Kind.FIX
         ]
@@ -7371,16 +7373,11 @@ class MonthlyUpdateForm(forms.Form):
                 "line": line,
                 "keep": self[f"keep_{line.slug}"],
                 "text": self[f"text_{line.slug}"],
-                "place": self[f"place_{line.slug}"] if line.kind == Kind.FEATURE else None,
+                "place": self[f"place_{line.slug}"],
                 "picture": self[f"picture_{line.slug}"] if line.picture_url else None,
             }
             for line in ordered
         ]
-
-    @property
-    def has_features(self) -> bool:
-        """Whether last month added any feature."""
-        return any(line.kind == Kind.FEATURE for line in self.lines)
 
     def clean(self) -> dict[str, Any]:
         cleaned = cast(dict[str, Any], super().clean())
@@ -7399,8 +7396,7 @@ class MonthlyUpdateForm(forms.Form):
         if len(big) > BIG_THREE:
             names = ", ".join(f"“{cleaned[f'text_{line.slug}'][:40]}”" for line in big)
             raise forms.ValidationError(
-                f"The Big Three holds {BIG_THREE} features, and {len(big)} are in it: {names}. "
-                "Move one back to Also New."
+                f"The Big Three holds {BIG_THREE} lines, and {len(big)} are in it: {names}. Move one back to Also New."
             )
         return cleaned
 
@@ -7410,7 +7406,7 @@ class MonthlyUpdateForm(forms.Form):
             replace(
                 line,
                 text=self.cleaned_data[f"text_{line.slug}"],
-                placement=self.cleaned_data[f"place_{line.slug}"] if line.kind == Kind.FEATURE else Placement.FIXED,
+                placement=self.cleaned_data[f"place_{line.slug}"],
                 show_picture=bool(line.picture_url) and self.cleaned_data[f"picture_{line.slug}"],
             )
             for line in self.lines

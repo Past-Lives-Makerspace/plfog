@@ -204,10 +204,9 @@ def describe_draft_lines():
 
 
 def describe_Line():
-    def it_names_who_gets_it_and_its_kind():
+    def it_names_who_gets_it():
         line = _line("x", {"guild-staff", "members"})
         assert line.who == "For Members, For Guild Staff"
-        assert line.kind_label == "Feature"
 
     def it_round_trips_through_json():
         line = _line("x", {"instructors"}, link_label="Open it", link_url="https://x/")

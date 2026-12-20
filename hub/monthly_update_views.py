@@ -3,7 +3,8 @@
 The page opens a draft of last month's lines (:class:`hub.forms.MonthlyUpdateForm`). A POST with one
 of :data:`hub.views._RELEASE_ACTIONS` previews the email as one role gets it, sends that copy to the
 admin as a test, or queues the send to every activated member whose roles match a kept line; anything
-else opens a fresh draft. The send is a task (:func:`core.monthly_update.send_monthly_update`), so a
+else opens a fresh draft. One send per month: once last month's update is in the delivery ledger, the
+page says when it went out in place of Send, and a Send posted anyway queues nothing. The send is a task (:func:`core.monthly_update.send_monthly_update`), so a
 fan out to every member never runs inside the request.
 
 The stop page is where the email's footer link and the one click ``List-Unsubscribe`` header go. The
@@ -22,13 +23,12 @@ from typing import TYPE_CHECKING, Any, cast
 from django.contrib import messages
 from django.http import Http404
 from django.shortcuts import redirect, render
-from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods
 
 from core.email_prefs import StopLink, read_event_stop_token, user_for_email
 from core.events.registry import MONTHLY_UPDATE, get_event
-from core.monthly_update import PREVIEW_ROLES, preview_tabs, send_monthly_update
+from core.monthly_update import PREVIEW_ROLES, preview_tabs, send_monthly_update, send_period, sent_record
 from core.tasks import enqueue_on_commit
 from hub.forms import MonthlyUpdateForm
 from hub.view_as import fog_admin_required
@@ -45,8 +45,13 @@ def _act(request: HttpRequest, form: MonthlyUpdateForm, action: str) -> HttpResp
 
     update = form.update()
     if action == "announce_send":
+        sent = sent_record()
+        if sent is not None:
+            # Already out for this month: a second send would deliver nothing, so it is not queued.
+            messages.info(request, sent.sentence)
+            return redirect("hub_announcements")
         count = update.audience_count()
-        enqueue_on_commit(send_monthly_update, update.as_json(), f"monthly-update:{timezone.now():%Y%m%d%H%M%S%f}")
+        enqueue_on_commit(send_monthly_update, update.as_json(), send_period())
         messages.success(request, f"Sending the Monthly Update to {count} member{'' if count == 1 else 's'}.")
         return redirect("hub_announcements")
     role = form.cleaned_data["preview_role"]
@@ -96,7 +101,7 @@ def monthly_update(request: HttpRequest) -> HttpResponse:
     return render(
         request,
         "hub/email_members_release.html",
-        {**_get_hub_context(request), "release_form": form, "release_preview": preview},
+        {**_get_hub_context(request), "release_form": form, "release_preview": preview, "monthly_sent": sent_record()},
     )
 
 
