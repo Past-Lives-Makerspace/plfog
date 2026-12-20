@@ -234,21 +234,43 @@ cross origin headers. Bodies are JSON.
 Every write is checked and saved exactly as the portal's admin class composer saves, so what the
 composer refuses comes back as a `400` naming the field with the composer's own words, for example
 `{"price_cents": ["Classes cost at least $1.00."]}` or, for a date that ends before it starts,
-`{"non_field_errors": ["Session end time must be after start time.", ...]}`. A field the class
-cannot take is a `400` too. The description takes the composer's HTML, cleaned the same way
+`{"non_field_errors": ["Session end time must be after start time."]}`. A field the class
+cannot take, or a value of the wrong JSON type (a number where a date goes, one id where a list
+goes), is a `400` too, and nothing is saved. The description takes the composer's HTML, cleaned the same way
 (a `<script>` is dropped), or plain text kept as typed.
 
 A few names differ from the portal's boxes: `category` and `also_listed_under` take Class Type
 slugs (from `/api/v1/classes/categories/`), `instructors` takes member ids in order, `area` a
 location id, `price_cents` whole cents, and `registration_cutoff_hours: null` turns the cutoff
-off. A create needs `title`, `category`, `instructors` and `price_cents`, as the composer does;
+off. Times are ISO 8601; a time sent with no UTC offset (`2027-01-16T10:00:00`) is read as
+Pacific time, the space's own. A create needs `title`, `category`, `instructors` and `price_cents`, as the composer does;
 the rest start where the composer starts them.
 
 What the API does not do: a new class is a draft until someone submits and publishes it in the
-portal, it is never put on Eventbrite, and photos are added in the portal. On a live class the
-rules stay the composer's: once its registration has closed its `minimum_signups` is locked, and
-a second date added to a live single class becomes its own run of the class. Answers for a class,
+portal, it is never put on Eventbrite, and photos are added in the portal. Answers for a class,
 a date or an FAQ row are the whole class as saved; a delete answers `204`.
+
+A registration question someone has already answered cannot be deleted: that `DELETE` answers
+`409`. Send `{"is_active": false}` instead, which keeps its answers and stops Register asking it.
+
+### Editing a live class
+
+An admin token changes a published class exactly as the admin composer does, with no extra
+guards, so a change reaches the people already signed up:
+
+- Every field above can change, title, price, capacity and Class Type included. A live, public
+  class renamed or redescribed is updated on the Public Google Calendar.
+- Dates can be added, moved or removed, past ones and ones people hold seats on included. When
+  the dates change, everyone holding a seat is emailed the new dates and the guild lead (the class
+  administrators when the guild has none) is told,
+  as the page does, and the people signed up before the change may cancel for a full refund.
+- A second date added to a live single class becomes its own run of the class, with its own
+  seats; the class keeps its first date.
+- Switching it to `flexible` removes its dates, as the composer does.
+- Once its registration has closed, `minimum_signups` is locked: sending a different value is a
+  `400`. A change that would close registration now while the class is under its minimum is
+  refused too.
+- Its Eventbrite listing is managed in the portal, on the class's Eventbrite tab.
 
 This script, run from a server, makes a draft and gives it a date. The data shown is made up.
 

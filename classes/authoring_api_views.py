@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, ClassVar, cast
 
+from django.db.models import ProtectedError
 from django.shortcuts import get_object_or_404
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiExample, OpenApiParameter, extend_schema_view, inline_serializer
@@ -24,7 +25,15 @@ from api.permissions import IsFogAdmin
 from api.schema import ADMIN_TOKEN, operation
 from classes import authoring_api
 from classes.models import ClassOffering, ClassOfferingQuerySet, RegistrationQuestion
-from classes.serializers import ManagedClassSerializer, ManagedQuestionSerializer
+from classes.serializers import (
+    ManagedClassSerializer,
+    ManagedClassWriteSerializer,
+    ManagedFaqWriteSerializer,
+    ManagedQuestionSerializer,
+    ManagedQuestionWriteSerializer,
+    ManagedReorderSerializer,
+    ManagedSessionWriteSerializer,
+)
 
 if TYPE_CHECKING:
     from django.contrib.auth.models import User
@@ -56,73 +65,11 @@ _CATEGORY = OpenApiParameter(
     description="Only classes filed or also listed under this Class Type's slug.",
 )
 
-_CLASS_WRITE = inline_serializer(
-    "ManagedClassWrite",
-    {
-        "title": serializers.CharField(required=False),
-        "subtitle": serializers.CharField(required=False, allow_blank=True),
-        "category": serializers.CharField(required=False, help_text="The Class Type's slug."),
-        "also_listed_under": serializers.ListField(
-            child=serializers.CharField(), required=False, help_text="More Class Type slugs it is listed under."
-        ),
-        "instructors": serializers.ListField(
-            child=serializers.IntegerField(), required=False, help_text="Member ids, first one paid."
-        ),
-        "area": serializers.IntegerField(required=False, allow_null=True, help_text="A location id, or null."),
-        "description": serializers.CharField(
-            required=False, allow_blank=True, help_text="HTML, cleaned as the composer cleans it, or plain text."
-        ),
-        "prerequisites": serializers.CharField(required=False, allow_blank=True),
-        "materials_included": serializers.CharField(required=False, allow_blank=True),
-        "materials_to_bring": serializers.CharField(required=False, allow_blank=True),
-        "safety_requirements": serializers.CharField(required=False, allow_blank=True),
-        "age_minimum": serializers.IntegerField(required=False, allow_null=True),
-        "age_guardian_note": serializers.CharField(required=False, allow_blank=True),
-        "price_cents": serializers.IntegerField(required=False, help_text="Whole cents; at least 100."),
-        "capacity": serializers.IntegerField(required=False),
-        "minimum_signups": serializers.IntegerField(required=False, allow_null=True),
-        "scheduling_model": serializers.ChoiceField(ClassOffering.SchedulingModel.choices, required=False),
-        "scheduling_type": serializers.ChoiceField(ClassOffering.SchedulingType.choices, required=False),
-        "flexible_note": serializers.CharField(required=False, allow_blank=True),
-        "flexible_booking_text": serializers.CharField(required=False, allow_blank=True),
-        "flexible_starts_on": serializers.DateField(required=False, allow_null=True),
-        "flexible_ends_on": serializers.DateField(required=False, allow_null=True),
-        "registration_cutoff_hours": serializers.IntegerField(
-            required=False, allow_null=True, help_text="Hours before the first date sign-up closes; null never closes."
-        ),
-        "space_open": serializers.BooleanField(required=False),
-        "space_note": serializers.CharField(required=False, allow_blank=True),
-        "is_private": serializers.BooleanField(required=False),
-        "private_for_name": serializers.CharField(required=False, allow_blank=True),
-        "video_url": serializers.CharField(required=False, allow_blank=True),
-        "search_title": serializers.CharField(required=False, allow_blank=True),
-        "search_description": serializers.CharField(required=False, allow_blank=True),
-    },
-)
-_SESSION_WRITE = inline_serializer(
-    "ManagedSessionWrite",
-    {"starts_at": serializers.DateTimeField(required=False), "ends_at": serializers.DateTimeField(required=False)},
-)
-_FAQ_WRITE = inline_serializer(
-    "ManagedFaqWrite",
-    {"question": serializers.CharField(required=False), "answer": serializers.CharField(required=False)},
-)
-_REORDER = inline_serializer(
-    "ManagedReorder",
-    {"ids": serializers.ListField(child=serializers.IntegerField(), help_text="Every row's id once, in order.")},
-)
-_QUESTION_WRITE = inline_serializer(
-    "ManagedQuestionWrite",
-    {
-        "prompt": serializers.CharField(required=False),
-        "question_type": serializers.ChoiceField(RegistrationQuestion.QuestionType.choices, required=False),
-        "choices": serializers.ListField(child=serializers.CharField(), required=False),
-        "is_required": serializers.BooleanField(required=False),
-        "is_active": serializers.BooleanField(required=False),
-        "sort_order": serializers.IntegerField(required=False),
-        "mailchimp_tag": serializers.CharField(required=False, allow_blank=True),
-    },
-)
+_CLASS_WRITE = ManagedClassWriteSerializer
+_SESSION_WRITE = ManagedSessionWriteSerializer
+_FAQ_WRITE = ManagedFaqWriteSerializer
+_REORDER = ManagedReorderSerializer
+_QUESTION_WRITE = ManagedQuestionWriteSerializer
 
 # Made-up example data for the docs page; no real class or person.
 _CREATE_EXAMPLE = {
@@ -140,7 +87,8 @@ _CREATE_EXAMPLE = {
 _CLASS_EXAMPLE = {
     "id": 101,
     "status": "draft",
-    "slug": "intro-to-woodturning",
+    # A new class's slug is its title and the day it was made, as the composer stamps it.
+    "slug": "intro-to-woodturning-2026-12-20",
     "title": "Intro to Woodturning",
     "subtitle": "Turn your first bowl",
     "category": "woodworking",
@@ -437,7 +385,9 @@ class ManagedClassViewSet(viewsets.GenericViewSet):
     destroy=operation(
         "Delete a registration question.",
         ADMIN_TOKEN,
-        "Deletes it as the Registration Questions page does. Retiring it (`is_active: false`) keeps its answers.",
+        "Only a question nobody has answered yet can be deleted. One with answers is a 409: retire it with "
+        "`is_active: false` instead, which keeps its answers and stops Register asking it.",
+        responses={204: None, 409: inline_serializer("ManagedQuestionInUse", {"detail": serializers.CharField()})},
     ),
 )
 class ManagedQuestionViewSet(viewsets.GenericViewSet):
@@ -466,7 +416,11 @@ class ManagedQuestionViewSet(viewsets.GenericViewSet):
         return Response(self.get_serializer(question).data)
 
     def destroy(self, request: Request, pk: str | None = None) -> Response:
-        self.get_object().delete()
+        try:
+            self.get_object().delete()
+        except ProtectedError:
+            # Its answers are kept (RegistrationAnswer.question is PROTECT), so only an unanswered one goes.
+            return Response({"detail": authoring_api.QUESTION_HAS_ANSWERS}, status=status.HTTP_409_CONFLICT)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
     @operation(

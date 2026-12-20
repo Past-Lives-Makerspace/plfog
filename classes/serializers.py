@@ -256,3 +256,74 @@ class ManagedQuestionSerializer(serializers.ModelSerializer):
             "created_at",
         ]
         read_only_fields = fields
+
+
+# What a write sends. These document the request on the docs page and check the body's JSON types
+# before the composer's forms see it (``authoring_api.typed``): a wrong type is a 400 here, never a
+# 500 or a value misread. Every field is optional and blank text passes, because what a class or
+# question needs is the forms' rule, refused there with the portal's own words.
+
+
+class ManagedClassWriteSerializer(serializers.Serializer):
+    title = serializers.CharField(required=False, allow_blank=True)
+    subtitle = serializers.CharField(required=False, allow_blank=True)
+    category = serializers.CharField(required=False, help_text="The Class Type's slug.")
+    also_listed_under = serializers.ListField(
+        child=serializers.CharField(), required=False, help_text="More Class Type slugs it is listed under."
+    )
+    instructors = serializers.ListField(
+        child=serializers.IntegerField(), required=False, help_text="Member ids, first one paid."
+    )
+    area = serializers.IntegerField(required=False, allow_null=True, help_text="A location id, or null.")
+    description = serializers.CharField(
+        required=False, allow_blank=True, help_text="HTML, cleaned as the composer cleans it, or plain text."
+    )
+    prerequisites = serializers.CharField(required=False, allow_blank=True)
+    materials_included = serializers.CharField(required=False, allow_blank=True)
+    materials_to_bring = serializers.CharField(required=False, allow_blank=True)
+    safety_requirements = serializers.CharField(required=False, allow_blank=True)
+    age_minimum = serializers.IntegerField(required=False, allow_null=True)
+    age_guardian_note = serializers.CharField(required=False, allow_blank=True)
+    price_cents = serializers.IntegerField(required=False, help_text="Whole cents; at least 100.")
+    capacity = serializers.IntegerField(required=False)
+    minimum_signups = serializers.IntegerField(required=False, allow_null=True)
+    scheduling_model = serializers.ChoiceField(ClassOffering.SchedulingModel.choices, required=False)
+    scheduling_type = serializers.ChoiceField(ClassOffering.SchedulingType.choices, required=False)
+    flexible_note = serializers.CharField(required=False, allow_blank=True)
+    flexible_booking_text = serializers.CharField(required=False, allow_blank=True)
+    flexible_starts_on = serializers.DateField(required=False, allow_null=True)
+    flexible_ends_on = serializers.DateField(required=False, allow_null=True)
+    registration_cutoff_hours = serializers.IntegerField(
+        required=False, allow_null=True, help_text="Hours before the first date sign-up closes; null never closes."
+    )
+    space_open = serializers.BooleanField(required=False)
+    space_note = serializers.CharField(required=False, allow_blank=True)
+    is_private = serializers.BooleanField(required=False)
+    private_for_name = serializers.CharField(required=False, allow_blank=True)
+    video_url = serializers.CharField(required=False, allow_blank=True)
+    search_title = serializers.CharField(required=False, allow_blank=True)
+    search_description = serializers.CharField(required=False, allow_blank=True)
+
+
+class ManagedSessionWriteSerializer(serializers.Serializer):
+    starts_at = serializers.DateTimeField(required=False, help_text="With no UTC offset, read as Pacific time.")
+    ends_at = serializers.DateTimeField(required=False, help_text="With no UTC offset, read as Pacific time.")
+
+
+class ManagedFaqWriteSerializer(serializers.Serializer):
+    question = serializers.CharField(required=False, allow_blank=True)
+    answer = serializers.CharField(required=False, allow_blank=True)
+
+
+class ManagedReorderSerializer(serializers.Serializer):
+    ids = serializers.ListField(child=serializers.IntegerField(), help_text="Every row's id once, in order.")
+
+
+class ManagedQuestionWriteSerializer(serializers.Serializer):
+    prompt = serializers.CharField(required=False, allow_blank=True)
+    question_type = serializers.ChoiceField(RegistrationQuestion.QuestionType.choices, required=False)
+    choices = serializers.ListField(child=serializers.CharField(), required=False)
+    is_required = serializers.BooleanField(required=False)
+    is_active = serializers.BooleanField(required=False)
+    sort_order = serializers.IntegerField(required=False)
+    mailchimp_tag = serializers.CharField(required=False, allow_blank=True)

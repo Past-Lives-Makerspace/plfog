@@ -25,57 +25,32 @@ from typing import TYPE_CHECKING, Any
 from django import forms
 from django.core.exceptions import NON_FIELD_ERRORS
 from django.db.models import Max
+from rest_framework import serializers
 from rest_framework.exceptions import ValidationError
 
 from classes.composer_saves import accepts_class_edit, accepts_new_class, save_class_edit, save_new_class
 from classes.forms import ClassOfferingForm, ClassSessionFormSet, RegistrationQuestionForm, build_class_faq_formset
-from classes.models import Category, ClassFaq, ClassOffering, RegistrationQuestion, is_locked_class_faq
+from classes.serializers import (
+    ManagedClassWriteSerializer,
+    ManagedFaqWriteSerializer,
+    ManagedQuestionWriteSerializer,
+    ManagedReorderSerializer,
+    ManagedSessionWriteSerializer,
+)
+from classes.models import Category, ClassFaq, ClassOffering, ClassSession, RegistrationQuestion, is_locked_class_faq
 
 if TYPE_CHECKING:
     from django.contrib.auth.models import User
     from django.db.models import QuerySet
     from django.forms import BaseForm
 
-#: The class fields a create or edit takes, by their names in the read shape.
-CLASS_FIELDS = (
-    "title",
-    "subtitle",
-    "category",
-    "also_listed_under",
-    "instructors",
-    "area",
-    "description",
-    "prerequisites",
-    "materials_included",
-    "materials_to_bring",
-    "safety_requirements",
-    "age_minimum",
-    "age_guardian_note",
-    "price_cents",
-    "capacity",
-    "minimum_signups",
-    "scheduling_model",
-    "scheduling_type",
-    "flexible_note",
-    "flexible_booking_text",
-    "flexible_starts_on",
-    "flexible_ends_on",
-    "registration_cutoff_hours",
-    "space_open",
-    "space_note",
-    "is_private",
-    "private_for_name",
-    "video_url",
-    "search_title",
-    "search_description",
-)
-SESSION_FIELDS = ("starts_at", "ends_at")
-FAQ_FIELDS = ("question", "answer")
-QUESTION_FIELDS = ("prompt", "question_type", "choices", "is_required", "is_active", "sort_order", "mailchimp_tag")
-
 NOT_WRITABLE = "This field cannot be set here."
 NOT_AN_OBJECT = "Send a JSON object."
 WHOLE_CENTS = "Send the price as a whole number of cents."
+QUESTION_HAS_ANSWERS = (
+    "This question has answers from past registrations, so it cannot be deleted. "
+    "Retire it instead: send is_active false, which keeps its answers and stops asking it."
+)
 REORDER_MISMATCH = "Send every id once, in the order you want: {ids}."
 NON_FIELD = "non_field_errors"
 
@@ -85,12 +60,30 @@ def _refuse(errors: dict[str, list[str]]) -> None:
         raise ValidationError(errors)
 
 
-def _checked(body: Any, allowed: tuple[str, ...]) -> Mapping[str, Any]:
-    """``body`` as an object holding only ``allowed`` keys, else a 400 naming each other key."""
+def typed(body: Any, shape: type[serializers.Serializer]) -> dict[str, Any]:
+    """``body``'s fields with their JSON types checked by ``shape``, else a 400 naming each bad one.
+
+    A key ``shape`` does not have is refused too. Only the keys sent come back, typed: lists as
+    lists, dates as dates. What a value may be beyond its type is the forms' rule, checked after.
+    """
     if not isinstance(body, Mapping):
         raise ValidationError({NON_FIELD: [NOT_AN_OBJECT]})
-    _refuse({key: [NOT_WRITABLE] for key in body if key not in allowed})
-    return body
+    _refuse({key: [NOT_WRITABLE] for key in body if key not in shape().fields})
+    if "price_cents" in body and shape is ManagedClassWriteSerializer:
+        price = body["price_cents"]
+        # Checked before the serializer, which would read "95.00" as 95 cents.
+        if not isinstance(price, int) or isinstance(price, bool):
+            raise ValidationError({"price_cents": [WHOLE_CENTS]})
+    checked = shape(data=body, partial=True)
+    checked.is_valid(raise_exception=True)
+    return dict(checked.validated_data)
+
+
+#: A date's database constraint's own message, which Django adds beside the form's plainer one for
+#: the same refusal ("Session end time must be after start time."); the API answers the form's alone.
+_CONSTRAINT_REPEATS = frozenset(
+    str(constraint.get_violation_error_message()) for constraint in ClassSession._meta.constraints
+)
 
 
 def _errors(form: BaseForm, *formsets: Any) -> dict[str, list[str]]:
@@ -98,7 +91,8 @@ def _errors(form: BaseForm, *formsets: Any) -> dict[str, list[str]]:
     errors: dict[str, list[str]] = {}
 
     def add(field: str, messages: list[str]) -> None:
-        errors.setdefault(NON_FIELD if field == NON_FIELD_ERRORS else field, []).extend(messages)
+        kept = [message for message in messages if message not in _CONSTRAINT_REPEATS]
+        errors.setdefault(NON_FIELD if field == NON_FIELD_ERRORS else field, []).extend(kept)
 
     for field, messages in form.errors.items():
         add(field, [str(message) for message in messages])
@@ -143,8 +137,6 @@ def _class_changes(body: Mapping[str, Any]) -> dict[str, Any]:
     changes: dict[str, Any] = {}
     for name, value in body.items():
         if name == "price_cents":
-            if not isinstance(value, int) or isinstance(value, bool):
-                raise ValidationError({name: [WHOLE_CENTS]})
             changes[name] = Decimal(value) / 100
         elif name == "registration_cutoff_hours":
             changes["registration_cutoff_enabled"] = value is not None
@@ -228,7 +220,7 @@ def create_class(user: User, body: Any) -> ClassOffering:
     Raises:
         ValidationError: Whatever the composer refuses, by field, with its messages.
     """
-    form = class_form(None, _checked(body, CLASS_FIELDS))
+    form = class_form(None, typed(body, ManagedClassWriteSerializer))
     sessions = ClassSessionFormSet(_formset_data("sessions", [], 0), prefix="sessions")
     if not accepts_new_class(form, sessions, user):
         raise ValidationError(_errors(form, sessions))
@@ -260,7 +252,7 @@ def save_class(
         ValidationError: Whatever the composer refuses, by field, with its messages.
     """
     dates_before = offering.date_lines
-    form = class_form(offering, {} if body is None else _checked(body, CLASS_FIELDS))
+    form = class_form(offering, {} if body is None else typed(body, ManagedClassWriteSerializer))
     saved_sessions = offering.sessions.count()
     session_formset = _wanted(
         ClassSessionFormSet(
@@ -288,14 +280,14 @@ def _row(rows: list[dict[str, Any]], pk: int) -> dict[str, Any]:
 
 def add_session(offering: ClassOffering, user: User, body: Any) -> None:
     """Add one date, as the composer's scheduler adds a row and saves."""
-    rows = [*session_rows(offering), dict(_checked(body, SESSION_FIELDS))]
+    rows = [*session_rows(offering), (typed(body, ManagedSessionWriteSerializer))]
     save_class(offering, user, sessions=rows)
 
 
 def edit_session(offering: ClassOffering, user: User, session_pk: int, body: Any) -> None:
     """Move one date: the fields sent change, the rest stay."""
     rows = session_rows(offering)
-    _row(rows, session_pk).update(_checked(body, SESSION_FIELDS))
+    _row(rows, session_pk).update(typed(body, ManagedSessionWriteSerializer))
     save_class(offering, user, sessions=rows)
 
 
@@ -308,7 +300,7 @@ def delete_session(offering: ClassOffering, user: User, session_pk: int) -> None
 
 def add_faq(offering: ClassOffering, user: User, body: Any) -> None:
     """Add one FAQ row at the end of the class's list."""
-    rows = [*faq_rows(offering), dict(_checked(body, FAQ_FIELDS))]
+    rows = [*faq_rows(offering), (typed(body, ManagedFaqWriteSerializer))]
     last = offering.faqs.aggregate(last=Max("sort_order"))["last"]
     for faq in save_class(offering, user, faqs=rows):
         faq.sort_order = 0 if last is None else last + 1
@@ -318,7 +310,7 @@ def add_faq(offering: ClassOffering, user: User, body: Any) -> None:
 def edit_faq(offering: ClassOffering, user: User, faq_pk: int, body: Any) -> None:
     """Change one FAQ row's question or answer."""
     rows = faq_rows(offering)
-    _row(rows, faq_pk).update(_checked(body, FAQ_FIELDS))
+    _row(rows, faq_pk).update(typed(body, ManagedFaqWriteSerializer))
     save_class(offering, user, faqs=rows)
 
 
@@ -335,9 +327,9 @@ def renumber(rows: QuerySet[Any], body: Any) -> None:
     Raises:
         ValidationError: When ``ids`` is not every row's id exactly once.
     """
-    ids = _checked(body, ("ids",)).get("ids")
+    ids: list[int] = typed(body, ManagedReorderSerializer)["ids"]
     current = list(rows.values_list("pk", flat=True))
-    if not isinstance(ids, list) or sorted(map(str, ids)) != sorted(map(str, current)):
+    if sorted(ids) != sorted(current):
         raise ValidationError({"ids": [REORDER_MISMATCH.format(ids=", ".join(map(str, current)) or "none")]})
     for index, pk in enumerate(ids):
         rows.filter(pk=pk).update(sort_order=index)
@@ -345,11 +337,11 @@ def renumber(rows: QuerySet[Any], body: Any) -> None:
 
 def question_form(question: RegistrationQuestion | None, body: Any) -> RegistrationQuestionForm:
     """The admin page's question form, posted with ``body``'s changes over the question as saved."""
-    changes = dict(_checked(body, QUESTION_FIELDS))
+    changes = typed(body, ManagedQuestionWriteSerializer)
     data = composer_post(RegistrationQuestionForm(instance=question))
     if "choices" in changes:
         choices = changes.pop("choices")
-        data["choices_text"] = "\n".join(map(str, choices)) if isinstance(choices, list) else choices
+        data["choices_text"] = "\n".join(choices)
     data.update(changes)
     return RegistrationQuestionForm(data, instance=question)
 

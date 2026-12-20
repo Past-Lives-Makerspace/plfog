@@ -11,6 +11,7 @@ from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
 from unittest.mock import MagicMock, patch
+from zoneinfo import ZoneInfo
 
 import pytest
 from django.contrib.auth import get_user_model
@@ -20,7 +21,7 @@ from factory.django import mute_signals
 from rest_framework.authtoken.models import Token
 from rest_framework.test import APIClient
 
-from classes.authoring_api import NOT_AN_OBJECT, NOT_WRITABLE, REORDER_MISMATCH, WHOLE_CENTS
+from classes.authoring_api import NOT_AN_OBJECT, NOT_WRITABLE, QUESTION_HAS_ANSWERS, REORDER_MISMATCH, WHOLE_CENTS
 from classes.factories import (
     CategoryFactory,
     ClassFaqFactory,
@@ -38,7 +39,6 @@ from classes.forms import (
     MINIMUM_SIGNUPS_LOCKED_NOTE,
     MINIMUM_SIGNUPS_OVER_CAPACITY_MESSAGE,
     PRICE_FLOOR_MESSAGE,
-    ClassSessionForm,
     no_teaching_access_message,
 )
 from classes.models import (
@@ -46,6 +46,7 @@ from classes.models import (
     ClassFaq,
     ClassOffering,
     ClassSession,
+    RegistrationAnswer,
     RegistrationQuestion,
     RegistrationStatus,
 )
@@ -62,6 +63,8 @@ User = get_user_model()
 LIST = "/api/v1/classes/manage/"
 QUESTIONS = "/api/v1/classes/manage/questions/"
 REQUIRED = "This field is required."
+#: The composer's refusal of a date ending before it starts, alone: never the database constraint's text too.
+SESSION_ORDER = {"non_field_errors": ["Session end time must be after start time."]}
 
 
 def _one(pk: int) -> str:
@@ -87,13 +90,6 @@ def _with_user(member: Member, suffix: str) -> Member:
 def _at(days: int, hours: int = 0) -> Any:
     """Ten in the morning ``days`` from today, plus ``hours``: never near a cutoff or a clock change."""
     return daytime(timezone.now() + timedelta(days=days)) + timedelta(hours=hours)
-
-
-def _session_refusal(starts_at: Any, ends_at: Any) -> list[str]:
-    """What the composer's date form says to a date ending before it starts."""
-    form = ClassSessionForm({"starts_at": starts_at, "ends_at": ends_at})
-    form.is_valid()
-    return list(form.non_field_errors())
 
 
 def _syncs(enqueue: MagicMock, pk: int) -> int:
@@ -387,6 +383,39 @@ def describe_creating_a_class():
         assert any(text.startswith(message) for text in response.json()[field]), response.json()
         assert not ClassOffering.objects.exists()
 
+    @pytest.mark.parametrize(
+        "change",
+        [
+            {"instructors": 5},
+            {"instructors": None},
+            {"instructors": "12"},
+            {"instructors": ["x"]},
+            {"also_listed_under": "woodworking"},
+            {"flexible_starts_on": 5},
+            {"title": {"a": 1}},
+            {"title": ["Two", "titles"]},
+            {"capacity": "six"},
+            {"is_private": "maybe"},
+            {"scheduling_model": "sometimes"},
+        ],
+    )
+    def it_refuses_a_value_of_the_wrong_json_type(
+        admin_client: APIClient, body: dict[str, Any], change: dict[str, Any]
+    ):
+        response = admin_client.post(LIST, {**body, **change}, format="json")
+
+        assert response.status_code == 400
+        assert set(response.json()) == set(change)
+        assert not ClassOffering.objects.exists()
+
+    def it_refuses_a_wrong_type_on_an_edit_and_keeps_the_class(admin_client: APIClient, draft: ClassOffering):
+        response = admin_client.patch(_one(draft.pk), {"title": {"a": 1}, "instructors": "12"}, format="json")
+
+        assert response.status_code == 400
+        assert set(response.json()) == {"title", "instructors"}
+        draft.refresh_from_db()
+        assert draft.title == "Bowl Turning"
+
     def it_refuses_a_missing_title_category_or_price(admin_client: APIClient, teacher: Member):
         response = admin_client.post(LIST, {"instructors": [teacher.pk]}, format="json")
 
@@ -550,8 +579,7 @@ def describe_dates():
         response = admin_client.post(f"{_one(draft.pk)}sessions/", sent, format="json")
 
         assert response.status_code == 400
-        assert response.json() == {"non_field_errors": _session_refusal(_at(6, 3), _at(6))}
-        assert "Session end time must be after start time." in response.json()["non_field_errors"]
+        assert response.json() == SESSION_ORDER
         assert not draft.sessions.exists()
 
     def it_refuses_a_date_with_no_end(admin_client: APIClient, draft: ClassOffering):
@@ -564,6 +592,24 @@ def describe_dates():
 
         assert response.status_code == 400
         assert set(response.json()) == {"starts_at", "ends_at"}
+
+    @pytest.mark.parametrize("sent", [{"starts_at": 5, "ends_at": 6}, {"starts_at": "soon", "ends_at": "later"}])
+    def it_refuses_a_date_that_is_not_a_time(admin_client: APIClient, draft: ClassOffering, sent: dict[str, Any]):
+        response = admin_client.post(f"{_one(draft.pk)}sessions/", sent, format="json")
+
+        assert response.status_code == 400
+        assert set(response.json()) == {"starts_at", "ends_at"}
+        assert not draft.sessions.exists()
+
+    def it_reads_a_time_with_no_offset_as_pacific(admin_client: APIClient, draft: ClassOffering):
+        day = (timezone.localdate() + timedelta(days=6)).isoformat()
+
+        admin_client.post(
+            f"{_one(draft.pk)}sessions/", {"starts_at": f"{day}T10:00:00", "ends_at": f"{day}T12:00:00"}, format="json"
+        )
+
+        starts = timezone.localtime(draft.sessions.get().starts_at, ZoneInfo("America/Los_Angeles"))
+        assert (starts.date().isoformat(), starts.hour) == (day, 10)
 
     def it_refuses_a_field_a_date_does_not_have(admin_client: APIClient, draft: ClassOffering):
         response = admin_client.post(f"{_one(draft.pk)}sessions/", {"room": "B"}, format="json")
@@ -588,7 +634,7 @@ def describe_dates():
             f"{_one(draft.pk)}sessions/{session.pk}/", {"ends_at": _at(5).isoformat()}, format="json"
         )
 
-        assert response.json() == {"non_field_errors": _session_refusal(_at(6), _at(5))}
+        assert response.json() == SESSION_ORDER
         session.refresh_from_db()
         assert session.ends_at == _at(6, 2)
 
@@ -688,6 +734,12 @@ def describe_faq():
 
         assert response.json() == {"question": [REQUIRED], "answer": [REQUIRED]}
 
+    def it_refuses_a_question_that_is_not_text(admin_client: APIClient, draft: ClassOffering):
+        response = admin_client.post(f"{_one(draft.pk)}faqs/", {"question": {"a": 1}, "answer": "x"}, format="json")
+
+        assert set(response.json()) == {"question"}
+        assert not draft.faqs.exists()
+
     def it_changes_a_row(admin_client: APIClient, draft: ClassOffering):
         faq = ClassFaqFactory(class_offering=draft, question="Parking?")
 
@@ -711,9 +763,7 @@ def describe_faq():
         assert response.status_code == 200
         assert [row["id"] for row in response.json()["faqs"]] == [c.pk, a.pk, b.pk]
 
-    @pytest.mark.parametrize(
-        "ids", [lambda a, b: [a], lambda a, b: [a, a, b], lambda a, b: [a, b, 987654], lambda a, b: "1,2"]
-    )
+    @pytest.mark.parametrize("ids", [lambda a, b: [a], lambda a, b: [a, a, b], lambda a, b: [a, b, 987654]])
     def it_refuses_a_reorder_that_is_not_every_row_once(
         admin_client: APIClient, draft: ClassOffering, ids: Callable[[int, int], Any]
     ):
@@ -722,6 +772,13 @@ def describe_faq():
         response = admin_client.post(f"{_one(draft.pk)}faqs/reorder/", {"ids": ids(a.pk, b.pk)}, format="json")
 
         assert response.json() == {"ids": [REORDER_MISMATCH.format(ids=f"{a.pk}, {b.pk}")]}
+
+    @pytest.mark.parametrize("ids", ["1,2", None, [None]])
+    def it_refuses_ids_that_are_not_a_list_of_numbers(admin_client: APIClient, draft: ClassOffering, ids: Any):
+        response = admin_client.post(f"{_one(draft.pk)}faqs/reorder/", {"ids": ids}, format="json")
+
+        assert response.status_code == 400
+        assert set(response.json()) == {"ids"}
 
     def it_names_no_ids_when_the_class_has_no_rows(admin_client: APIClient, draft: ClassOffering):
         response = admin_client.post(f"{_one(draft.pk)}faqs/reorder/", {"ids": [1]}, format="json")
@@ -772,15 +829,18 @@ def describe_registration_questions():
         question.refresh_from_db()
         assert (question.is_active, question.choices_json, question.sort_order) == (False, ["Yes", "No"], 3)
 
-    def it_takes_choices_as_lines_too(admin_client: APIClient):
+    @pytest.mark.parametrize("choices", ["B\nC", [None], [["A"]]])
+    def it_refuses_choices_that_are_not_a_list_of_text(admin_client: APIClient, choices: Any):
         question = RegistrationQuestion.objects.create(
             prompt="Pick one", question_type="single_choice", choices_json=["A"]
         )
 
-        admin_client.patch(f"{QUESTIONS}{question.pk}/", {"choices": "B\nC"}, format="json")
+        response = admin_client.patch(f"{QUESTIONS}{question.pk}/", {"choices": choices}, format="json")
 
+        assert response.status_code == 400
+        assert set(response.json()) == {"choices"}
         question.refresh_from_db()
-        assert question.choices_json == ["B", "C"]
+        assert question.choices_json == ["A"]
 
     def it_lists_and_reads_them_in_order(admin_client: APIClient):
         later = RegistrationQuestion.objects.create(prompt="Second", sort_order=2)
@@ -797,6 +857,17 @@ def describe_registration_questions():
         response = admin_client.post(f"{QUESTIONS}reorder/", {"ids": [b.pk, a.pk]}, format="json")
 
         assert [row["id"] for row in response.json()] == [b.pk, a.pk]
+
+    def it_refuses_to_delete_an_answered_question_and_says_to_retire_it(admin_client: APIClient):
+        question = RegistrationQuestion.objects.create(prompt="Answered")
+        RegistrationAnswer.objects.create(registration=RegistrationFactory(), question=question, answer_text="Yes")
+
+        response = admin_client.delete(f"{QUESTIONS}{question.pk}/")
+
+        assert response.status_code == 409
+        assert response.json() == {"detail": QUESTION_HAS_ANSWERS}
+        assert "is_active false" in response.json()["detail"]
+        assert RegistrationQuestion.objects.filter(pk=question.pk).exists()
 
     def it_deletes_one(admin_client: APIClient):
         question = RegistrationQuestion.objects.create(prompt="Gone soon")
@@ -825,6 +896,39 @@ def describe_schema():
     def it_describes_every_authoring_route_as_admin_only(operations: list[tuple[str, str, dict[str, Any]]]):
         assert len(operations) == 17
         assert all(op["description"].startswith("Auth: an admin token.") for _method, _path, op in operations)
+
+    def it_documents_each_write_with_the_shape_that_checks_it():
+        schema = APIClient().get("/api/v1/schema/", {"format": "json"}).json()
+        paths = schema["paths"]
+
+        def body_of(path: str, method: str) -> str:
+            return paths[path][method]["requestBody"]["content"]["application/json"]["schema"]["$ref"]
+
+        assert body_of("/api/v1/classes/manage/", "post") == "#/components/schemas/ManagedClassWriteRequest"
+        assert (
+            body_of("/api/v1/classes/manage/{id}/sessions/", "post")
+            == "#/components/schemas/ManagedSessionWriteRequest"
+        )
+        assert body_of("/api/v1/classes/manage/{id}/faqs/", "post") == "#/components/schemas/ManagedFaqWriteRequest"
+        assert (
+            body_of("/api/v1/classes/manage/questions/", "post") == "#/components/schemas/ManagedQuestionWriteRequest"
+        )
+        assert (
+            body_of("/api/v1/classes/manage/questions/reorder/", "post") == "#/components/schemas/ManagedReorderRequest"
+        )
+        instructors = schema["components"]["schemas"]["ManagedClassWriteRequest"]["properties"]["instructors"]
+        assert instructors["type"] == "array"
+        assert instructors["items"]["type"] == "integer"
+        assert "409" in paths["/api/v1/classes/manage/questions/{id}/"]["delete"]["responses"]
+
+    def it_shows_a_new_class_slug_as_a_create_makes_it(admin_client: APIClient, body: dict[str, Any]):
+        paths = APIClient().get("/api/v1/schema/", {"format": "json"}).json()["paths"]
+        example = paths["/api/v1/classes/manage/{id}/"]["get"]["responses"]["200"]["content"]["application/json"]
+        made = admin_client.post(LIST, body, format="json").json()["slug"]
+
+        shown = example["examples"]["AClass"]["value"]["slug"]
+        assert shown.rsplit("-", 3)[0] == made.rsplit("-", 3)[0] == "intro-to-woodturning"
+        assert len(shown) == len(made)
 
     def it_gives_every_operation_with_a_body_an_example(operations: list[tuple[str, str, dict[str, Any]]]):
         def has_example(op: dict[str, Any]) -> bool:
