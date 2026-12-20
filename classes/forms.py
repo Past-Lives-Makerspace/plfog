@@ -2074,7 +2074,8 @@ class ClassReviewDecisionForm(forms.Form):
         super().__init__(*args, **kwargs)
         if decisions is not None:
             decision_field = cast(forms.ChoiceField, self.fields["decision"])
-            decision_field.choices = [c for c in decision_field.choices if c[0] in decisions]
+            offered = cast(list[tuple[str, str]], decision_field.choices)
+            decision_field.choices = [c for c in offered if c[0] in decisions]
 
     def clean(self) -> dict:
         data = super().clean() or {}
