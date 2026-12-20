@@ -23,7 +23,7 @@ Those thirteen plus `plfog/` are the whole of `INSTALLED_APPS` for this project.
 
 | Directory | What it is |
 |-----------|-----------|
-| `api/` | DRF permission classes (`IsFogAdmin`, `IsFogAdminOrReadOnly`) used by `membership/api_views.py` and `core/api_views.py`, and `schema.py`'s `operation()`, which gives every endpoint its summary and auth line in the OpenAPI schema at `/api/v1/schema/` and `/api/v1/docs/` (#1791; guide in `docs/api/README.md`). Not an installed app. |
+| `api/` | DRF permission classes (`IsFogAdmin`, `IsFogAdminOrReadOnly`) used by `membership/api_views.py` and `core/api_views.py` (the public classes read, `classes/api_views.py`, takes no auth, #1756), and `schema.py`'s `operation()`, which gives every endpoint its summary and auth line in the OpenAPI schema at `/api/v1/schema/` and `/api/v1/docs/` (#1791; guide in `docs/api/README.md`). Not an installed app. |
 | `mobile/` | The Capacitor shell that wraps the live site for the App Store and Google Play. Nothing in it renders UI; see `mobile/README.md`. |
 | `assets/` | One showcase hero image that `demo_data` seeds. Not served as static. |
 | `scripts/` | Developer and CI helpers: the pre-push hook source, screenshot capture, the email gallery build, demo seeding. |
