@@ -1,0 +1,17 @@
+bump = "minor"
+date = "2026-12-20"
+title = "Your own API token on Settings"
+audience = ["admins"]
+feature = "account.api-token"
+guidance = "shots"
+target = "account.api-token"
+changes = [
+  "Admins have a new API tab on Settings where they can make a token for the Member Portal API, to build an app or website on it.",
+  "The full token shows once; after that you see only its last five characters, and you can replace or revoke it from its menu.",
+]
+
+[[shots]]
+caption = "On the API tab of Settings, press Create Token."
+
+[[shots]]
+caption = "Copy your token now. It is shown only this once."

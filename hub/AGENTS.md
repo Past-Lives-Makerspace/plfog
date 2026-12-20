@@ -60,6 +60,7 @@ Rules:
 | `door_code.py`, `door_code_views.py` | Door Code read model and Change save |
 | `leadership_views.py`, `location_views.py`, `notification_views.py`, `notification_forms.py` | Leadership Directory, Locations, notification copy admin |
 | `permission_setup_views.py`, `staff_onboarding_views.py`, `tutorial.py`, `day_off_views.py` | Get Set Up card, guild staff walkthrough, self serve tutorial, old Days Off redirects |
+| `api_token.py` | Settings > API (#1792): an admin's own DRF token; create, replace and revoke post to `user_settings` by `form_id`, the key shows once in that answer |
 | `view_as.py`, `context_processors.py`, `autosave.py`, `toast.py` | View As preview, `hub_sidebar` context, autosave JSON, HTMX toasts |
 | `wiki_views.py` | member wiki; every view `@login_required` except the sticker route, and never gated on the wiki switch |
 

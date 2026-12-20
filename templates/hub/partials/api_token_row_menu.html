@@ -1,0 +1,3 @@
+{# The "..." menu on Settings > API's token row (#1792): each item opens its confirm, rendered beside the row. #}
+<button type="button" class="pl-row-menu__item" role="menuitem" @click="closeAndRefocus(); $dispatch('open-confirm', 'api-token-replace')">Replace Token</button>
+<button type="button" class="pl-row-menu__item pl-row-menu__item--danger" role="menuitem" @click="closeAndRefocus(); $dispatch('open-confirm', 'api-token-revoke')">Revoke Token</button>

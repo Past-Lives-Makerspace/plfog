@@ -4110,6 +4110,15 @@ def user_settings(request: HttpRequest) -> HttpResponse:
     from allauth.account.forms import AddEmailForm
     from allauth.account.models import EmailAddress
 
+    from hub import api_token
+
+    # The API tab's create, revoke and replace (#1792). A create or replace renders the key in this
+    # one response, so it is never stored to show later.
+    new_api_key, api_response = api_token.handle_post(request)
+    if api_response is not None:
+        return api_response
+    api_tab = api_token.api_tab_allowed(request)
+
     ctx = _get_hub_context(request)
     member = _get_member(request)
 
@@ -4167,10 +4176,9 @@ def user_settings(request: HttpRequest) -> HttpResponse:
     from billing import payouts
 
     payouts_tab = payouts.settings_tab(request, member)
-    active_tab = _settings_active_tab(request, member, payouts_tab_shown=payouts_tab is not None)
+    active_tab = _settings_active_tab(request, member, payouts_tab_shown=payouts_tab is not None, api_tab_shown=api_tab)
 
-    if member is None and request.method == "GET" and not request.GET.get("tab"):
-        messages.info(request, "Your account is not linked to a membership.")
+    _note_unlinked_account(request, member)
 
     from core.events import settings_matrix
     from core.events.channels import push_device_count
@@ -4193,11 +4201,12 @@ def user_settings(request: HttpRequest) -> HttpResponse:
         else None
     )
 
-    return render(
+    response = render(
         request,
         "hub/user_settings.html",
         {
             **ctx,
+            **api_token.tab_context(request, allowed=api_tab, new_key=new_api_key),
             **page_setups(
                 request,
                 AdminCapability.Capability.DISCOUNT_APPROVER,
@@ -4230,6 +4239,13 @@ def user_settings(request: HttpRequest) -> HttpResponse:
             ),
         },
     )
+    return api_token.keep_key_out_of_caches(response, new_key=new_api_key)
+
+
+def _note_unlinked_account(request: HttpRequest, member: Member | None) -> None:
+    """Tell an account with no Member row, once on a bare Settings load, that it is not linked."""
+    if member is None and request.method == "GET" and not request.GET.get("tab"):
+        messages.info(request, "Your account is not linked to a membership.")
 
 
 def _notification_email_form(
@@ -4271,7 +4287,9 @@ def _settings_include_staff(request: HttpRequest) -> bool:
     return not (previewing_down and va.actual_is_admin)
 
 
-def _settings_active_tab(request: HttpRequest, member: Member | None, *, payouts_tab_shown: bool) -> str:
+def _settings_active_tab(
+    request: HttpRequest, member: Member | None, *, payouts_tab_shown: bool, api_tab_shown: bool
+) -> str:
     """Resolve the active settings tab for a request.
 
     On POST, derive the tab from the submitted ``form_id`` so a failed save re-renders on the
@@ -4279,15 +4297,23 @@ def _settings_active_tab(request: HttpRequest, member: Member | None, *, payouts
     landing the user didn't navigate to. The mapping covers all three save forms so any future
     validating handler inherits the right tab for free. On GET, defer to
     :func:`_resolve_settings_tab` (which whitelists the param and stamps a Guilds landing). (§5.3)
+    The API tab's create and replace render their key on the API tab (#1792); only a viewer
+    with the tab reaches that render.
     """
     if request.method == "POST":
-        return {"profile": "profile", "tours": "notifications", "notifications": "notifications"}.get(
-            request.POST.get("form_id", ""), "guilds"
-        )
-    return _resolve_settings_tab(request, member, payouts_tab_shown=payouts_tab_shown)
+        return {
+            "profile": "profile",
+            "tours": "notifications",
+            "notifications": "notifications",
+            "api_token_create": "api",
+            "api_token_replace": "api",
+        }.get(request.POST.get("form_id", ""), "guilds")
+    return _resolve_settings_tab(request, member, payouts_tab_shown=payouts_tab_shown, api_tab_shown=api_tab_shown)
 
 
-def _resolve_settings_tab(request: HttpRequest, member: Member | None, *, payouts_tab_shown: bool) -> str:
+def _resolve_settings_tab(
+    request: HttpRequest, member: Member | None, *, payouts_tab_shown: bool, api_tab_shown: bool
+) -> str:
     """Whitelist the settings ``tab`` param and record a Guilds-tab landing.
 
     The whitelist matters because the tab flows into an Alpine x-data JS expression —
@@ -4296,7 +4322,8 @@ def _resolve_settings_tab(request: HttpRequest, member: Member | None, *, payout
     Guilds is now the default (and unknown-value fallback) tab. The legacy ``?tab=emails``
     deep link resolves to ``account`` — its Manage Email Addresses card moved there — so old
     links keep working. ``?tab=payouts`` (#662) is honoured only for someone who gets the
-    Payouts tab; anyone else falls back to Guilds like any unknown value.
+    Payouts tab; anyone else falls back to Guilds like any unknown value. ``?tab=api`` (#1792)
+    is the same: only a viewer with the API tab (an admin, not previewing below admin) gets it.
 
     Landing on the Guilds tab counts as having seen and chosen your guild updates — the
     checklist step, the prompt's Skip fallback, and every cross-link arrive this way. With
@@ -4307,7 +4334,11 @@ def _resolve_settings_tab(request: HttpRequest, member: Member | None, *, payout
     tab_param = request.GET.get("tab", "guilds")
     if tab_param == "emails":  # legacy deep links land on the email card's new home
         tab_param = "account"
-    allowed = {"profile", "notifications", "guilds", "account"} | ({"payouts"} if payouts_tab_shown else set())
+    allowed = (
+        {"profile", "notifications", "guilds", "account"}
+        | ({"payouts"} if payouts_tab_shown else set())
+        | ({"api"} if api_tab_shown else set())
+    )
     active_tab = tab_param if tab_param in allowed else "guilds"
     if active_tab == "guilds" and member is not None:
         member.mark_guild_updates_answered()

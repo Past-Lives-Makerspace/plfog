@@ -2304,6 +2304,10 @@ class SiteActivity(models.Model):
         GIFT_CERTIFICATE_REDEEMED = "gift_certificate_redeemed", "Gift certificate redeemed"
         # A Shopper bought a member's piece (#1584), written by sell.models.Sale.record; posts to the activity log.
         PIECE_SOLD = "piece_sold", "Piece sold"
+        # An admin's own API token on Settings > API (#1792). The row names the admin and never the key.
+        API_TOKEN_CREATED = "api_token_created", "API token created"
+        API_TOKEN_REVOKED = "api_token_revoked", "API token revoked"
+        API_TOKEN_REPLACED = "api_token_replaced", "API token replaced"
 
     actor = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -2500,6 +2504,9 @@ SITE_ACTIVITY_CATEGORIES: dict[str, tuple[str, tuple[SiteActivity.Kind, ...]]] =
             _Kind.INVITE_ACCEPTED,
             _Kind.MEMBER_SIGNUP,
             _Kind.ACCOUNT_DELETED,
+            _Kind.API_TOKEN_CREATED,
+            _Kind.API_TOKEN_REVOKED,
+            _Kind.API_TOKEN_REPLACED,
         ),
     ),
     "voting": (

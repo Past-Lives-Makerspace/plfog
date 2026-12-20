@@ -1,0 +1,39 @@
+{# Settings > API (#1792): an admin's own API token. The full key shows only in the answer to a create or replace; hx-history="false" keeps that page out of htmx's history cache. #}
+<div class="hub-card pl-api-card" data-guidance-target="account.api-token">
+    <h2 class="pl-api-card__title">API Token</h2>
+    <p class="hub-text-muted pl-api-card__lead">Lets an app or website you build read and change classes as you, through the Member Portal API. Keep it secret, like a password.</p>
+
+    {% if api_token_new_key %}
+    {# The personal discount code card's box and Copy (classes/_components/personal_code_card.html), reading a code element rather than an input. #}
+    <section class="pl-personal-code" hx-history="false" data-api-token-key
+             x-data="{ copied: false, copy() { const box = this.$refs.code; const pick = () => { const range = document.createRange(); range.selectNodeContents(box); const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(range); }; if (window.isSecureContext && navigator.clipboard) { navigator.clipboard.writeText(box.textContent.trim()).then(() => { this.copied = true; }, pick); return; } pick(); if (document.execCommand('copy')) { this.copied = true; } } }">
+        <div class="pl-personal-code__actions">
+            <code class="pl-personal-code__code pl-api-key" x-ref="code" aria-label="Your API token">{{ api_token_new_key }}</code>
+            <button type="button" class="hub-btn hub-btn--sm hub-btn--primary" @click="copy()" x-text="copied ? 'Copied!' : 'Copy'">Copy</button>
+        </div>
+    </section>
+    <p class="pl-api-warn">Copy it now. Once you leave this page it won't be shown again.</p>
+    {% elif api_token %}
+    <div class="pl-api-token" data-api-token-row>
+        <div class="pl-api-token__main">
+            <div class="pl-api-token__key">Token ending in {{ api_token_tail }}</div>
+            <div class="hub-text-muted pl-api-token__meta">Created {{ api_token.created|date:"M j, Y" }}</div>
+        </div>
+        {% include "components/row_actions.html" with menu_include="hub/partials/api_token_row_menu.html" menu_label="Token actions" %}
+    </div>
+    {% include "components/confirm_modal.html" with confirm_id="api-token-replace" confirm_title="Replace your token?" confirm_message="Your current token stops working right away. Any app using it will need the new one." confirm_action_url=api_token_post_url confirm_button_text="Replace Token" confirm_field_name="form_id" confirm_field_value="api_token_replace" %}
+    {% include "components/confirm_modal.html" with confirm_id="api-token-revoke" confirm_title="Revoke your token?" confirm_message="Any app using it stops working right away. You can create a new one after." confirm_action_url=api_token_post_url confirm_button_text="Revoke Token" confirm_field_name="form_id" confirm_field_value="api_token_revoke" %}
+    {% else %}
+    <p class="hub-text-muted pl-api-card__lead">You don't have a token yet.</p>
+    <form method="post" action="{{ api_token_post_url }}">
+        {% csrf_token %}
+        <input type="hidden" name="form_id" value="api_token_create">
+        <button type="submit" class="pl-btn pl-btn--primary">Create Token</button>
+    </form>
+    {% endif %}
+
+    <div class="pl-api-links">
+        <a href="{% url 'api-docs' %}" class="pl-card-link">API Docs →</a>
+        <a href="{{ api_guide_url }}" class="pl-card-link">Guide to Building a Frontend →</a>
+    </div>
+</div>
