@@ -363,7 +363,6 @@ SPECTACULAR_SETTINGS = {
     "COMPONENT_SPLIT_REQUEST": True,
     "SWAGGER_UI_DIST": "SIDECAR",
     "SWAGGER_UI_FAVICON_HREF": "SIDECAR",
-    "REDOC_DIST": "SIDECAR",
     "SWAGGER_UI_SETTINGS": {"supportedSubmitMethods": ["get"]},
     # Several models call a choice set ``Status``; each gets its own name in the schema.
     "ENUM_NAME_OVERRIDES": {

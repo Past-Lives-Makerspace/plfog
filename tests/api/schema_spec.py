@@ -95,8 +95,8 @@ def describe_docs_route():
         assert f"{settings.STATIC_URL}drf_spectacular_sidecar/swagger-ui-dist/swagger-ui-bundle.js" in body
 
     def it_lets_try_it_out_send_reads_only():
-        script = APIClient().get(DOCS_URL, {"script": ""}).content.decode()
-        swagger_settings = script.split("const swaggerSettings = ", 1)[1].split(";\n", 1)[0]
+        page = APIClient().get(DOCS_URL).content.decode()
+        swagger_settings = page.split("const swaggerSettings = ", 1)[1].split(";\n", 1)[0]
 
         assert json.loads(swagger_settings)["supportedSubmitMethods"] == ["get"]
 
