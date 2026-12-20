@@ -189,6 +189,11 @@ def describe_the_migration():
         rules = dict(CommunityEvent.objects.values_list("pk", "rrule"))
         assert rules == {monthly.pk: "FREQ=MONTHLY;BYDAY=-1WE", weekly.pk: "FREQ=WEEKLY;BYDAY=WE", one_off.pk: ""}
 
+    def it_blanks_every_rule_when_reversed():
+        _series(Recurrence.WEEKLY, _at(2026, 12, 2))
+        MIGRATION.clear_rules(apps, None)
+        assert set(CommunityEvent.objects.values_list("rrule", flat=True)) == {""}
+
 
 def describe_expand():
     def it_repeats_every_2_weeks():

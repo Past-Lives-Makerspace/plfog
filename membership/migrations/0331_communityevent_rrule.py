@@ -40,6 +40,12 @@ def store_rules(apps, schema_editor):
     CommunityEvent.objects.bulk_update(changed, ["rrule"], batch_size=500)
 
 
+def clear_rules(apps, schema_editor):
+    """Reverse: blank every rule, so a re-run of the forward step rebuilds them from Repeats."""
+    CommunityEvent = apps.get_model("membership", "CommunityEvent")
+    CommunityEvent.objects.exclude(rrule="").update(rrule="")
+
+
 class Migration(migrations.Migration):
     dependencies = [
         ("membership", "0330_communityeventskip"),
@@ -57,5 +63,5 @@ class Migration(migrations.Migration):
                 max_length=200,
             ),
         ),
-        migrations.RunPython(store_rules, migrations.RunPython.noop),
+        migrations.RunPython(store_rules, clear_rules),
     ]
