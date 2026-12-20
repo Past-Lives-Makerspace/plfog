@@ -12,8 +12,8 @@ says so (in_review), since its times hold only if it is approved by then.
 {% endcomment %}
 <div id="event-send-toggles"
      hx-get="{% url 'hub_event_send_toggles' %}"
-     hx-trigger="change from:#id_starts_at, change from:#id_recurrence, change from:#id_publish_at"
-     hx-include="#id_starts_at, #id_recurrence, #id_publish_at, #event-send-toggles"
+     hx-trigger="change from:#id_starts_at, change from:#event-repeat-host, change from:#id_publish_at"
+     hx-include="#id_starts_at, #event-repeat-host, #id_publish_at, #event-send-toggles"
      hx-target="this"
      hx-swap="outerHTML"
      hx-sync="this:replace"{% if in_review %}

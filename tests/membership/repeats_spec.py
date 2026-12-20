@@ -17,7 +17,21 @@ from core.integrations import discord_events as de
 from core.integrations import google_calendar as gc
 from membership.events import event_reminder_occurrences
 from membership.models import CommunityEvent
-from membership.repeats import RepeatRule, expand, next_starts, rule_for_choice, sentence_for
+from membership.repeats import (
+    Builder,
+    Pick,
+    Preview,
+    RepeatRule,
+    expand,
+    first_fitting_start,
+    next_starts,
+    pick_for_rule,
+    preview,
+    quick_picks,
+    rule_for_choice,
+    rule_for_pick,
+    sentence_for,
+)
 from tests.membership.factories import CommunityEventFactory
 
 pytestmark = pytest.mark.django_db
@@ -110,7 +124,7 @@ _ANCHORS = [
     _at(2026, 11, 1, 1, 30),
     _at(2026, 12, 30, 18),
 ]
-_REPEATING = [choice for choice in Recurrence.values if choice != Recurrence.NONE]
+_REPEATING = [choice for choice in Recurrence.values if choice not in (Recurrence.NONE, Recurrence.CUSTOM)]
 
 
 def describe_the_stored_rule():
@@ -175,7 +189,7 @@ def describe_the_migration():
         assert event.occurrences_in(frm, to) == _old_dates(choice, local, frm, to)
 
     def it_froze_the_same_mapping_the_model_uses():
-        for choice in Recurrence.values:
+        for choice in [Recurrence.NONE, *_REPEATING]:
             for start in _ANCHORS:
                 local = timezone.localtime(start)
                 assert MIGRATION._rule_for_choice(choice, local) == rule_for_choice(choice, local)
@@ -266,8 +280,8 @@ def describe_the_sentence():
             ("FREQ=MONTHLY;BYDAY=1MO,3WE", "Every month on the 1st Monday and the 3rd Wednesday"),
             ("FREQ=MONTHLY;INTERVAL=3;BYDAY=4SA", "Every 3 months on the 4th Saturday"),
             ("FREQ=MONTHLY;BYDAY=WE", "Every month"),
-            ("FREQ=MONTHLY;BYMONTHDAY=15", "Every month on day 15"),
-            ("FREQ=MONTHLY;BYMONTHDAY=1,15", "Every month on days 1 and 15"),
+            ("FREQ=MONTHLY;BYMONTHDAY=15", "Every month on the 15th"),
+            ("FREQ=MONTHLY;BYMONTHDAY=1,15", "Every month on the 1st and 15th"),
             ("FREQ=YEARLY;BYMONTH=12;BYDAY=-1WE", "Every year on the last Wednesday of December"),
             ("FREQ=YEARLY;BYMONTH=12;BYMONTHDAY=30", "Every year on December 30"),
             ("FREQ=YEARLY", "Every year"),
@@ -343,3 +357,184 @@ def describe_reminders():
         CommunityEvent.objects.filter(pk=event.pk).update(remind_1d=True)
         found = list(event_reminder_occurrences(_at(2026, 12, 9, 0), _at(2026, 12, 10, 0)))
         assert [timezone.localdate(occ.anchor) for occ in found] == [date(2026, 12, 10)]
+
+
+# --- The composer's picker (#1780 part 2) ------------------------------------------------------
+
+# Wednesday, December 30 2037: the 5th, and so the last, Wednesday of its month.
+_LAST_WED = _at(2037, 12, 30)
+
+
+def describe_a_rule_the_picker_wrote():
+    def it_is_kept_by_a_save_that_changes_the_start():
+        event = _series(Recurrence.CUSTOM, _LAST_WED, rrule="FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,TH")
+        event.starts_at, event.ends_at = _at(2037, 12, 31), _at(2037, 12, 31, 20)
+        event.save(update_fields=["starts_at", "ends_at"])
+        event.refresh_from_db()
+        assert event.rrule == "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,TH"
+
+
+def describe_quick_picks():
+    def it_names_the_starts_day_and_offers_only_the_last_for_a_fifth_week():
+        assert quick_picks(_LAST_WED.date()) == [
+            (Pick.NONE, "Does not repeat", ""),
+            (Pick.WEEKLY, "Weekly on Wednesday", "FREQ=WEEKLY;BYDAY=WE"),
+            (Pick.MONTHLY_LAST, "Monthly on the last Wednesday", "FREQ=MONTHLY;BYDAY=-1WE"),
+            (Pick.YEARLY, "Annually on December 30", "FREQ=YEARLY;BYMONTH=12;BYMONTHDAY=30"),
+        ]
+
+    def it_offers_the_nth_and_the_last_for_a_fourth_week_that_is_the_last():
+        values = [value for value, _label, _rule in quick_picks(date(2037, 2, 25))]
+        assert values == [Pick.NONE, Pick.WEEKLY, Pick.MONTHLY, Pick.MONTHLY_LAST, Pick.YEARLY]
+
+    def it_offers_only_the_nth_mid_month():
+        picks = quick_picks(date(2037, 12, 9))
+        assert (Pick.MONTHLY, "Monthly on the 2nd Wednesday", "FREQ=MONTHLY;BYDAY=2WE") in picks
+        assert Pick.MONTHLY_LAST not in [value for value, _label, _rule in picks]
+
+    def it_names_no_day_before_there_is_a_start():
+        assert [label for _value, label, _rule in quick_picks(None)] == [
+            "Does not repeat",
+            "Weekly",
+            "Monthly",
+            "Annually",
+        ]
+
+
+def describe_the_builder():
+    @pytest.mark.parametrize(
+        ("builder", "rule"),
+        [
+            (Builder(freq="WEEKLY", interval=2, days=(3, 0)), "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,TH"),
+            (Builder(freq="MONTHLY", monthly="day", month_day=15), "FREQ=MONTHLY;BYMONTHDAY=15"),
+            (Builder(freq="MONTHLY", monthly="weekday", ordinal=-1, weekday=2), "FREQ=MONTHLY;BYDAY=-1WE"),
+            (
+                Builder(freq="MONTHLY", interval=3, monthly="weekday", ordinal=2, weekday=1),
+                "FREQ=MONTHLY;INTERVAL=3;BYDAY=2TU",
+            ),
+            (Builder(freq="YEARLY", interval=2), "FREQ=YEARLY;INTERVAL=2;BYMONTH=12;BYMONTHDAY=30"),
+        ],
+    )
+    def it_writes_a_rule_and_reads_it_back(builder: Builder, rule: str):
+        assert builder.rule(_LAST_WED.date()) == rule
+        restored = Builder.from_rule(rule, _LAST_WED.date())
+        assert restored is not None
+        assert restored.rule(_LAST_WED.date()) == rule
+
+    def it_opens_on_the_starts_weekday_day_and_week():
+        assert Builder.for_start(_LAST_WED.date()) == Builder(days=(2,), month_day=30, ordinal=-1, weekday=2)
+        assert Builder.for_start(date(2037, 12, 9)).ordinal == 2
+
+    @pytest.mark.parametrize(
+        "rule",
+        [
+            "FREQ=MONTHLY;BYDAY=1WE,3WE",
+            "FREQ=MONTHLY;BYMONTHDAY=1,15",
+            "FREQ=YEARLY;BYMONTH=12;BYDAY=-1WE",
+            "FREQ=YEARLY;BYMONTH=6;BYMONTHDAY=30",
+            "FREQ=WEEKLY;BYDAY=1WE",
+            "FREQ=WEEKLY;BYMONTH=6;BYDAY=WE",
+            "FREQ=MONTHLY;BYMONTH=6;BYDAY=2WE",
+            "FREQ=MONTHLY;BYDAY=5WE",
+        ],
+    )
+    def it_cannot_say_some_rules(rule: str):
+        assert Builder.from_rule(rule, _LAST_WED.date()) is None
+
+    @pytest.mark.parametrize(
+        ("builder", "problem"),
+        [
+            (Builder(freq="WEEKLY", days=()), "Pick at least one day of the week."),
+            (Builder(freq="MONTHLY", monthly="day", month_day=32), "Pick a day of the month from 1 to 31."),
+            (Builder(freq="MONTHLY", monthly="day", month_day=0), "Pick a day of the month from 1 to 31."),
+            (Builder(freq="WEEKLY", interval=0, days=(1,)), "Repeat every 1 to 99."),
+            (Builder(freq="YEARLY", interval=100), "Repeat every 1 to 99."),
+            (Builder(freq="MONTHLY", monthly="weekday"), ""),
+        ],
+    )
+    def it_names_what_makes_no_rule(builder: Builder, problem: str):
+        assert builder.problem() == problem
+
+
+def describe_pick_for_rule():
+    @pytest.mark.parametrize(
+        ("rule", "pick"),
+        [
+            ("", Pick.NONE),
+            ("FREQ=WEEKLY;BYDAY=WE", Pick.WEEKLY),
+            ("FREQ=MONTHLY;BYDAY=-1WE", Pick.MONTHLY_LAST),
+            ("FREQ=YEARLY;BYMONTH=12;BYMONTHDAY=30", Pick.YEARLY),
+            ("FREQ=MONTHLY;BYMONTHDAY=15", Pick.CUSTOM),
+            ("FREQ=MONTHLY;BYDAY=1WE,3WE", Pick.CURRENT),
+        ],
+    )
+    def it_reopens_a_stored_rule_on_its_pick(rule: str, pick: str):
+        assert pick_for_rule(rule, _LAST_WED.date()) == pick
+
+
+def describe_rule_for_pick():
+    def it_rebuilds_a_quick_pick_from_the_start():
+        assert rule_for_pick(Pick.WEEKLY, _LAST_WED, Builder()) == ("FREQ=WEEKLY;BYDAY=WE", "")
+
+    def it_swaps_the_nth_and_the_last_when_a_moved_start_offers_only_the_other():
+        assert rule_for_pick(Pick.MONTHLY, _LAST_WED, Builder()) == ("FREQ=MONTHLY;BYDAY=-1WE", "")
+        assert rule_for_pick(Pick.MONTHLY_LAST, _at(2037, 12, 9), Builder()) == ("FREQ=MONTHLY;BYDAY=2WE", "")
+
+    def it_keeps_the_current_rule_and_makes_none_for_does_not_repeat():
+        assert rule_for_pick(Pick.CURRENT, _LAST_WED, Builder(), current="FREQ=MONTHLY;BYDAY=1WE,3WE") == (
+            "FREQ=MONTHLY;BYDAY=1WE,3WE",
+            "",
+        )
+        assert rule_for_pick(Pick.NONE, _LAST_WED, Builder()) == ("", "")
+
+    def it_refuses_a_custom_rule_the_builder_cannot_make():
+        assert rule_for_pick(Pick.CUSTOM, _LAST_WED, Builder(days=())) == ("", "Pick at least one day of the week.")
+
+    def it_refuses_a_custom_rule_that_never_lands():
+        never = Builder(freq="MONTHLY", interval=12, monthly="day", month_day=31)
+        rule, problem = rule_for_pick(Pick.CUSTOM, _at(2037, 4, 1), never)
+        assert rule == ""
+        assert problem.startswith("This repeat never lands on a date.")
+
+
+def describe_preview():
+    def it_says_the_rule_the_next_three_dates_and_where_a_misfit_start_begins():
+        found = preview("FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,TH", timezone.localtime(_LAST_WED), date(2037, 12, 1))
+        assert found == Preview(
+            sentence="Every 2 weeks on Monday and Thursday",
+            next_dates=("Thu, Dec 31", "Mon, Jan 11", "Thu, Jan 14"),
+            note="Wed, Dec 30 is not a Monday or Thursday, so the series starts Thu, Dec 31.",
+        )
+
+    def it_names_the_day_of_the_month_a_start_misses():
+        found = preview("FREQ=MONTHLY;BYMONTHDAY=15", timezone.localtime(_LAST_WED), date(2037, 12, 1))
+        assert found.sentence == "Every month on the 15th"
+        assert found.note == "Dec 30 is not the 15th, so the series starts Fri, Jan 15."
+
+    def it_names_the_weekday_of_the_month_a_start_misses():
+        found = preview("FREQ=MONTHLY;BYDAY=2WE", timezone.localtime(_LAST_WED), date(2037, 12, 1))
+        assert found.note == "Wed, Dec 30 is not the 2nd Wednesday, so the series starts Wed, Jan 13."
+
+    def it_adds_no_note_when_the_start_fits():
+        found = preview("FREQ=MONTHLY;BYDAY=-1WE", timezone.localtime(_LAST_WED), date(2037, 12, 1))
+        assert found == Preview("Every month on the last Wednesday", ("Wed, Dec 30", "Wed, Jan 27", "Wed, Feb 24"))
+
+    def it_lists_the_next_dates_from_today_for_a_start_long_past():
+        found = preview("FREQ=WEEKLY;BYDAY=WE", timezone.localtime(_at(2030, 1, 2)), date(2037, 12, 28))
+        assert found.next_dates[0] == "Wed, Dec 30"
+
+    def it_says_only_the_sentence_without_a_start_and_nothing_without_a_rule():
+        assert preview("FREQ=WEEKLY;BYDAY=WE", None, date(2037, 12, 1)) == Preview("Every week on Wednesday")
+        assert preview("", None, date(2037, 12, 1)) == Preview("")
+
+
+def describe_first_fitting_start():
+    def it_keeps_a_start_that_fits_and_moves_one_that_does_not():
+        local = timezone.localtime(_LAST_WED)
+        assert first_fitting_start("FREQ=WEEKLY;BYDAY=WE", local) == local
+        moved = first_fitting_start("FREQ=WEEKLY;BYDAY=TH", local)
+        assert (moved.date(), moved.hour) == (date(2037, 12, 31), 18)
+
+    def it_refuses_a_rule_with_no_date():
+        with pytest.raises(ValueError, match="has no date"):
+            first_fitting_start("FREQ=MONTHLY;INTERVAL=12;BYMONTHDAY=31", timezone.localtime(_at(2037, 4, 1)))

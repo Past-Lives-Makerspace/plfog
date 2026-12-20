@@ -19,11 +19,17 @@ from django.utils.html import escape
 
 from hub.forms import CommunityEventForm, EventSendTogglesForm, event_send_hints
 from membership.models import CommunityEvent, Member
+from membership.repeats import WEEKDAY_CODES
 from tests.hub.community_event_scheduling_spec import _payload, _user_with_role
 from tests.membership.factories import CommunityEventFactory, GuildFactory
 
 State = CommunityEvent.ModerationState
-Weekly = CommunityEvent.Recurrence.WEEKLY
+
+
+def _weekly(start: datetime) -> str:
+    return f"FREQ=WEEKLY;BYDAY={WEEKDAY_CODES[timezone.localtime(start).weekday()]}"
+
+
 TOGGLES = ["remind_7d", "remind_3d", "remind_1d", "notify_happening_now"]
 
 
@@ -48,7 +54,7 @@ def _save_label(content: bytes) -> str:
 
 def describe_event_send_hints():
     def it_says_only_what_each_toggle_is_for_without_a_start():
-        hints = event_send_hints(starts_at=None, recurrence=None, publish_at=None)
+        hints = event_send_hints(starts_at=None, rrule="", publish_at=None)
         assert list(hints) == TOGGLES
         assert hints["remind_7d"] == "Send members a reminder 7 days before it starts."
         assert hints["remind_1d"] == "Send members a reminder 1 day before it starts."
@@ -56,7 +62,7 @@ def describe_event_send_hints():
 
     def it_names_when_a_one_off_reminder_goes_out():
         start = _evening(10)
-        hints = event_send_hints(starts_at=start, recurrence="none", publish_at=None)
+        hints = event_send_hints(starts_at=start, rrule="", publish_at=None)
         assert (
             hints["remind_7d"]
             == f"Send members a reminder 7 days before it starts: {_time(start - timedelta(days=7))}."
@@ -64,7 +70,7 @@ def describe_event_send_hints():
         assert hints["notify_happening_now"] == f"A single ping to members when it begins: {_time(start)}."
 
     def it_says_a_reminder_too_close_to_the_start_will_not_send():
-        hints = event_send_hints(starts_at=_evening(2), recurrence="none", publish_at=None)
+        hints = event_send_hints(starts_at=_evening(2), rrule="", publish_at=None)
         assert (
             hints["remind_7d"]
             == "Send members a reminder 7 days before it starts. Too late for this event, so it won't send."
@@ -73,7 +79,7 @@ def describe_event_send_hints():
 
     def it_names_the_next_send_and_its_date_for_a_series():
         first = _evening(2)
-        hints = event_send_hints(starts_at=first, recurrence=Weekly, publish_at=None)
+        hints = event_send_hints(starts_at=first, rrule=_weekly(first), publish_at=None)
         # The first date is too close for a week's notice, so the next one goes before the second.
         second = first + timedelta(days=7)
         assert hints["remind_7d"] == (
@@ -83,7 +89,7 @@ def describe_event_send_hints():
 
     def it_counts_from_a_future_announce_time_because_nothing_sends_before_it():
         start = _evening(10)
-        hints = event_send_hints(starts_at=start, recurrence="none", publish_at=_evening(5))
+        hints = event_send_hints(starts_at=start, rrule="", publish_at=_evening(5))
         assert hints["remind_7d"].endswith("Too late for this event, so it won't send.")
         assert hints["remind_3d"].endswith(f"{_time(start - timedelta(days=3))}.")
 
@@ -91,10 +97,10 @@ def describe_event_send_hints():
         # At 5:50 the 5:45 tick has run, and it was the one that checked a 5:55 send.
         start = timezone.make_aware(datetime(2026, 10, 3, 17, 55))
         at_550 = event_send_hints(
-            starts_at=start, recurrence="none", publish_at=None, now=timezone.make_aware(datetime(2026, 10, 3, 17, 50))
+            starts_at=start, rrule="", publish_at=None, now=timezone.make_aware(datetime(2026, 10, 3, 17, 50))
         )
         at_544 = event_send_hints(
-            starts_at=start, recurrence="none", publish_at=None, now=timezone.make_aware(datetime(2026, 10, 3, 17, 44))
+            starts_at=start, rrule="", publish_at=None, now=timezone.make_aware(datetime(2026, 10, 3, 17, 44))
         )
         assert at_550["notify_happening_now"].endswith("Too late for this event, so it won't send.")
         assert at_544["notify_happening_now"].endswith(f"{_time(start)}.")
@@ -104,7 +110,7 @@ def describe_event_send_hints():
         start = timezone.make_aware(datetime(2026, 10, 10, 18, 20))
         hints = event_send_hints(
             starts_at=start,
-            recurrence="none",
+            rrule="",
             publish_at=timezone.make_aware(datetime(2026, 10, 3, 18, 7)),
             now=timezone.make_aware(datetime(2026, 10, 1, 12, 0)),
         )
@@ -113,24 +119,22 @@ def describe_event_send_hints():
     def it_calls_a_send_due_at_the_announce_time_too_late():
         # That send is checked in the tick before, while the event is still scheduled.
         start = _evening(10)
-        at_announce = event_send_hints(starts_at=start, recurrence="none", publish_at=start - timedelta(days=7))
-        before_it = event_send_hints(
-            starts_at=start, recurrence="none", publish_at=start - timedelta(days=7, minutes=30)
-        )
+        at_announce = event_send_hints(starts_at=start, rrule="", publish_at=start - timedelta(days=7))
+        before_it = event_send_hints(starts_at=start, rrule="", publish_at=start - timedelta(days=7, minutes=30))
         assert at_announce["remind_7d"].endswith("Too late for this event, so it won't send.")
         assert before_it["remind_7d"].endswith(f"{_time(start - timedelta(days=7))}.")
 
     def it_says_a_proposals_times_hold_only_if_it_is_approved_by_then():
         start = _evening(10)
-        hints = event_send_hints(starts_at=start, recurrence="none", publish_at=None, in_review=True)
+        hints = event_send_hints(starts_at=start, rrule="", publish_at=None, in_review=True)
         assert hints["remind_7d"].endswith(f"{_time(start - timedelta(days=7))}, if it's approved by then.")
-        series = event_send_hints(starts_at=start, recurrence=Weekly, publish_at=None, in_review=True)
+        series = event_send_hints(starts_at=start, rrule=_weekly(start), publish_at=None, in_review=True)
         assert series["notify_happening_now"].endswith("if it's approved by then.")
         assert series["remind_7d"].endswith("if it's approved by then.")
 
     def it_ignores_an_announce_time_that_has_passed():
         start = _evening(10)
-        hints = event_send_hints(starts_at=start, recurrence="none", publish_at=timezone.now() - timedelta(days=1))
+        hints = event_send_hints(starts_at=start, rrule="", publish_at=timezone.now() - timedelta(days=1))
         assert hints["remind_7d"].endswith(f"{_time(start - timedelta(days=7))}.")
 
 
@@ -251,7 +255,7 @@ def describe_the_send_toggles():
         start = _evening(9)
         resp = client.get(
             reverse("hub_event_send_toggles"),
-            {"starts_at": _field(start), "recurrence": "none", "remind_1d": "on"},
+            {"starts_at": _field(start), "remind_1d": "on"},
         )
         assert resp.status_code == 200
         content = resp.content
@@ -266,7 +270,7 @@ def describe_the_send_toggles():
         client.login(username="send_partial_review", password="pass")
         resp = client.get(
             reverse("hub_event_send_toggles"),
-            {"starts_at": _field(_evening(9)), "recurrence": "none", "in_review": "on"},
+            {"starts_at": _field(_evening(9)), "in_review": "on"},
         )
         assert escape("if it's approved by then.").encode() in resp.content
         assert b'hx-vals=\'{"in_review": "on"}\'' in resp.content
@@ -284,7 +288,7 @@ def describe_the_send_toggles():
     def it_says_only_what_each_is_for_when_the_start_does_not_parse(client: Client):
         _user_with_role("send_partial_bad")
         client.login(username="send_partial_bad", password="pass")
-        resp = client.get(reverse("hub_event_send_toggles"), {"starts_at": "soon", "recurrence": "none"})
+        resp = client.get(reverse("hub_event_send_toggles"), {"starts_at": "soon"})
         assert b"Send members a reminder 7 days before it starts.</" in resp.content
 
     def it_needs_a_signed_in_member(client: Client):

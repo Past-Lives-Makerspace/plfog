@@ -1,0 +1,9 @@
+bump = "minor"
+audience = ["members", "guild-staff", "admins"]
+date = "2026-12-20"
+feature = "calendar.events"
+title = "Pick exactly how an event repeats"
+changes = [
+  "Repeats now sits under the start and end times and offers picks built from the start date, such as \"Weekly on Wednesday\", \"Monthly on the last Wednesday\" or \"Annually on December 30\".",
+  "Custom opens a builder for every 2 weeks, several weekdays, a day of the month or the 1st to 4th or last weekday, and shows the next three dates as you go.",
+]
