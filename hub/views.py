@@ -8417,7 +8417,14 @@ def _event_delete_confirm_message(event: CommunityEvent) -> str:
 
     A draft taken down after its announcement went out (#831) was announced; the
     announcement stays where it was posted, so the copy must not promise otherwise.
+    A started series is ended, not removed (#1781), so its copy says what stays.
     """
+    if event.delete_ends_series:
+        return (
+            "This series has already started, so the dates that have begun stay on the calendar "
+            "and in Google Calendar with their RSVPs. Every date still to come is removed, and it "
+            "comes off Discord. This can't be undone."
+        )
     if event.moderation_state == CommunityEvent.ModerationState.PUBLISHED:
         message = (
             "Members will no longer see it on the calendar, and it will be removed from "
@@ -8433,6 +8440,11 @@ def _event_delete_confirm_message(event: CommunityEvent) -> str:
     if event.recurrence != CommunityEvent.Recurrence.NONE:
         message += " This removes the whole series."
     return message
+
+
+def _event_deleted_message(ended: bool) -> str:
+    """The flash after Delete: an ended series says its past dates stayed (#1781)."""
+    return "Series ended. The dates that have begun stay on the calendar." if ended else "Event deleted."
 
 
 def _event_photo_context() -> dict[str, Any]:
@@ -8622,10 +8634,7 @@ def guild_event_delete(request: HttpRequest, pk: int, event_pk: int) -> HttpResp
     if forbidden is not None:
         return forbidden
     event = get_object_or_404(CommunityEvent, pk=event_pk, guild=guild)
-    event.remove_from_google()  # best-effort; must run before the FOG row is gone
-    event.remove_from_discord()  # best-effort; must run before the FOG row is gone
-    event.delete()
-    messages.success(request, "Event deleted.")
+    messages.success(request, _event_deleted_message(event.delete_or_end()))
     return redirect(f"{reverse('hub_guild_edit', args=[guild.pk])}?tab=events")
 
 
@@ -8835,10 +8844,7 @@ def event_delete(request: HttpRequest, event_pk: int) -> HttpResponse:
     if not can_administer_events(request):
         return HttpResponse("Forbidden", status=403)
     event = get_object_or_404(CommunityEvent, pk=event_pk)
-    event.remove_from_google()  # best-effort; must run before the FOG row is gone
-    event.remove_from_discord()  # best-effort; must run before the FOG row is gone
-    event.delete()
-    messages.success(request, "Event deleted.")
+    messages.success(request, _event_deleted_message(event.delete_or_end()))
     return _events_tab_or_next(request)
 
 
@@ -9879,9 +9885,9 @@ def _render_event_page(
             "date_query": date_query,
             "page_query": _event_page_query(request, date_query),
             "hq_back_hub": hq_back_hub,
-            # A non-recurring event that has already ended is still viewable; show an honest
-            # "already taken place" note. A recurring series is ongoing, so never flag it.
-            "show_past_note": not is_recurring and event.ends_at < dj_timezone.now(),
+            # An event that has already ended is still viewable; show an honest "already taken
+            # place" note. A series is ongoing until its end date passes (#1781).
+            "show_past_note": event.has_ended,
             "rsvps": rsvps,
             "member_rsvps": member_rsvps,
             "people_count": people_count,

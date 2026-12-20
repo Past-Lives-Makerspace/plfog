@@ -80,6 +80,7 @@ class DiscordEventsConfig:
 
     SYNC_OFF = "Discord Events sync is off."
     STUDIO_HOURS = "Studio hours are not pushed to Discord."
+    SERIES_ENDED = "An ended series is not kept on Discord."
 
 
 class DiscordScheduledEventsClient:
@@ -586,6 +587,9 @@ def push_community_event(event: CommunityEvent, *, actor: User | None = None) ->
         _mark(event, CE.SyncState.PENDING, DiscordEventsConfig.SYNC_OFF)
         return
 
+    if event.series_ends_on is not None:
+        _remove_ended_series(client, event)
+        return
     if event.recurrence != CE.Recurrence.NONE and not pushes_as_native_series(event):
         _push_single_occurrence(client, event)
         return
@@ -596,6 +600,19 @@ def push_community_event(event: CommunityEvent, *, actor: User | None = None) ->
         if not _retire_single_occurrence(client, event):
             return
     _push_body(client, event, occurrence=None)
+
+
+def _remove_ended_series(client: DiscordScheduledEventsClient, event: CommunityEvent) -> None:
+    """Take a series ended by Delete off Discord (#1781): its past dates are over there, and a
+    Discord rule cannot stop on a date. A failed delete keeps the id and marks the row FAILED
+    (:func:`_retire_native_series`), so the retry cron tries again."""
+    from membership.models import CommunityEvent as CE
+
+    if event.discord_event_id and not _retire_native_series(client, event):
+        return
+    event.discord_pushed_occurrence = None
+    event.discord_pushed_start = None
+    _mark(event, CE.SyncState.IDLE, DiscordEventsConfig.SERIES_ENDED)
 
 
 def _push_single_occurrence(client: DiscordScheduledEventsClient, event: CommunityEvent) -> None:
