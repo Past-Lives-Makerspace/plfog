@@ -1,5 +1,6 @@
 bump = "patch"
-audience = ["guild-leads", "admins"]
+audience = ["members", "guild-leads", "admins"]
+feature = "guild.events"
 date = "2026-12-19"
 title = "Deleting a repeating event keeps the dates that already happened"
 changes = [
