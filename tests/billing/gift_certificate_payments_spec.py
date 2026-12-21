@@ -17,14 +17,20 @@ from django.contrib.auth.models import User
 from django.test import Client
 from django.utils import timezone
 
-from billing.models import GiftCertificate, PaymentRefund, TabCharge
+from billing.models import GiftCertificate, PaymentRefund, TabCharge, TabEntrySplit
 from billing.payments_panel import PanelWindow, build_payments_ledger, stream_payments_csv
 from billing.scope import PaymentsScope
 from classes.factories import RegistrationFactory
 from classes.models import Registration
 from membership.models import AdminCapability, EquipmentReservation, Member
 from sell.models import Sale
-from tests.billing.factories import PaymentRefundFactory, TabChargeFactory
+from tests.billing.factories import (
+    PaymentRefundFactory,
+    TabChargeFactory,
+    TabEntryFactory,
+    TabEntrySplitFactory,
+    TabFactory,
+)
 from tests.membership.factories import (
     EquipmentReservationFactory,
     GuildFactory,
@@ -263,3 +269,72 @@ def describe_who_sees_certificates():
         assert list(PaymentsScope(everything=True).restrict("certificate", GiftCertificate.objects.all())) == [
             certificate
         ]
+
+
+def describe_a_tab_charge_s_credit_split_across_its_purchases():
+    def it_rounds_each_share_and_gives_the_largest_purchase_the_remainder():
+        tab = TabFactory()
+        charge = TabChargeFactory(tab=tab, status=TabCharge.Status.SUCCEEDED, amount=Decimal("31.00"), credit_cents=100)
+        first = TabEntryFactory(tab=tab, tab_charge=charge, amount=Decimal("10.00"))
+        second = TabEntryFactory(tab=tab, tab_charge=charge, amount=Decimal("11.00"))
+        third = TabEntryFactory(tab=tab, tab_charge=charge, amount=Decimal("10.00"))
+        TabEntryFactory(tab=tab, tab_charge=charge, amount=Decimal("5.00"), voided_at=timezone.now())
+        assert charge.credit_cents_by_entry() == {first.pk: 32, second.pk: 36, third.pk: 32}
+
+    def it_splits_nothing_without_credit():
+        tab = TabFactory()
+        charge = TabChargeFactory(tab=tab, status=TabCharge.Status.SUCCEEDED, amount=Decimal("10.00"))
+        TabEntryFactory(tab=tab, tab_charge=charge, amount=Decimal("10.00"))
+        assert charge.credit_cents_by_entry() == {}
+
+    def it_gives_a_guild_lead_s_purchase_row_its_share_of_the_credit():
+        guild = GuildFactory(name="Credit Split Guild")
+        tab = TabFactory()
+        charge = TabChargeFactory(
+            tab=tab, status=TabCharge.Status.SUCCEEDED, amount=Decimal("70.00"), credit_cents=1000
+        )
+        TabCharge.objects.filter(pk=charge.pk).update(charged_at=_days_ago(1))
+        mine = TabEntryFactory(tab=tab, tab_charge=charge, amount=Decimal("20.00"), description="Split Glue")
+        TabEntrySplitFactory(
+            entry=mine,
+            recipient_type=TabEntrySplit.RecipientType.GUILD,
+            guild=guild,
+            percent=Decimal("100"),
+            amount=Decimal("20.00"),
+        )
+        TabEntryFactory(tab=tab, tab_charge=charge, amount=Decimal("50.00"), description="Other Rod")
+        scope = PaymentsScope(everything=False, guild_ids=frozenset({guild.pk}))
+        ledger = build_payments_ledger(window=_window(), scope=scope)
+        [row] = ledger.rows
+        assert (row.source_pk, row.credit_cents) == (mine.pk, 286)
+        assert ledger.collected_cents == 2000 - 286
+
+
+def describe_a_refund_with_a_credit_part():
+    def it_says_how_much_went_back_to_credit(client: Client):
+        registration = _paid_registration(credit_cents=2000)
+        PaymentRefundFactory(
+            registration=registration, amount_cents=5000, credit_cents=2000, status=PaymentRefund.Status.SUCCEEDED
+        )
+        _admin(client)
+        content = client.get(_PAYMENTS).content.decode()
+        assert "− $20.00 refunded to credit" in content
+        assert "− $30.00 refunded" in content
+
+    def it_puts_the_credit_part_in_the_csv_so_the_card_parts_sum_to_refunded():
+        credit_paid = _paid_registration(credit_cents=2000)
+        PaymentRefundFactory(
+            registration=credit_paid, amount_cents=5000, credit_cents=2000, status=PaymentRefund.Status.SUCCEEDED
+        )
+        card_paid = _paid_registration(stripe_payment_id="pi_class_1826_b")
+        PaymentRefundFactory(registration=card_paid, amount_cents=1000, status=PaymentRefund.Status.SUCCEEDED)
+        ledger = build_payments_ledger(window=_window())
+        header, *rows = csv.reader(StringIO(b"".join(stream_payments_csv(ledger).streaming_content).decode()))
+        status, amount, credit = (header.index(name) for name in ("Refund Status", "Refund Amount", "Refund Credit"))
+        assert sorted(row[credit] for row in rows) == ["0.00", "20.00"]
+        card_parts = sum(
+            round(float(row[amount]) * 100) - round(float(row[credit]) * 100)
+            for row in rows
+            if row[status] == "Succeeded"
+        )
+        assert card_parts == ledger.refunded_cents == 3000 + 1000

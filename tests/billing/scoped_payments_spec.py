@@ -640,7 +640,7 @@ def describe_review_round():
         ledger = client.get(_PAYMENTS).context["ledger"]
         rows = _csv(client, _PAYMENTS_CSV)
         cubby = [row for row in rows if row[1] == "Cubby"]
-        assert [row[6:] for row in cubby] == [["Refunded", "Succeeded", "20.00", "", "Cubbies", ""]]
+        assert [row[6:] for row in cubby] == [["Refunded", "Succeeded", "20.00", "", "Cubbies", "", ""]]
         refunded = sum(round(float(row[8]) * 100) for row in rows[1:] if row[7] == "Succeeded")
         assert refunded == ledger.refunded_cents
 

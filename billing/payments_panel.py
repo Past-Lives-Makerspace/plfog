@@ -64,6 +64,7 @@ CSV_HEADERS = [
     "Refund Attempt",
     "Refund Source",
     "Refund Settled",
+    "Refund Credit",
 ]
 
 
@@ -116,7 +117,7 @@ class PaymentRow:
     @property
     def refunded_cents(self) -> int:
         """What went back to the card, for Refunded: a refund's credit part went back to the credit, not to money (#1826)."""
-        sent_back = sum(refund.amount_cents - refund.credit_cents for refund in self.succeeded_refunds)
+        sent_back = sum(refund.card_cents for refund in self.succeeded_refunds)
         return sent_back + self.direct_refunded_cents
 
 
@@ -243,7 +244,8 @@ def _tab_entry_rows(window: PanelWindow, scope: PaymentsScope) -> list[PaymentRo
     A tab charge bundles everything a member bought, so a guild lead or staffer sees the
     purchases of their guild's products instead of the charge: each dated, and paid or failed,
     by the charge that carried it. Pending purchases have not been charged and are not ledger
-    rows, as pending charges are not. No tab detail link: that modal shows the whole tab.
+    rows, as pending charges are not. No tab detail link: that modal shows the whole tab. A charge
+    paid partly with credit gives each purchase its share of the credit (#1826).
     """
     from django.db.models.functions import Coalesce
 
@@ -255,7 +257,10 @@ def _tab_entry_rows(window: PanelWindow, scope: PaymentsScope) -> list[PaymentRo
         .annotate(effective_charged_at=Coalesce("tab_charge__charged_at", "tab_charge__created_at"))
         .filter(effective_charged_at__gte=window.start_dt, effective_charged_at__lt=window.end_dt)
         .select_related("tab__member", "tab_charge")
+        .prefetch_related("tab_charge__entries")
     )
+    charges = {entry.tab_charge_id: cast("TabCharge", entry.tab_charge) for entry in entries}
+    credit_shares = {pk: charge.credit_cents_by_entry() for pk, charge in charges.items()}
     rows: list[PaymentRow] = []
     for entry in entries:
         charge = cast("TabCharge", entry.tab_charge)
@@ -269,6 +274,7 @@ def _tab_entry_rows(window: PanelWindow, scope: PaymentsScope) -> list[PaymentRo
                 amount_cents=int(round(entry.amount * 100)),
                 status="paid" if charge.status == TabCharge.Status.SUCCEEDED else "charge_failed",
                 date=entry.effective_charged_at,
+                credit_cents=credit_shares[charge.pk].get(entry.pk, 0),
             )
         )
     return rows
@@ -650,10 +656,10 @@ def _csv_lines(ledger: PaymentsLedger, writer: Any) -> Iterator[str]:
         if row.direct_refunded_cents:
             # A cubby refund (#1294) or a certificate's (#1826) is on the payment itself, not a PaymentRefund row.
             made_in = "Stripe" if row.source_kind == "certificate" else "Cubbies"
-            yield writer.writerow([*base, "Succeeded", f"{row.direct_refunded_cents / 100:.2f}", "", made_in, ""])
+            yield writer.writerow([*base, "Succeeded", f"{row.direct_refunded_cents / 100:.2f}", "", made_in, "", ""])
             continue
         if not row.refund_rows:
-            yield writer.writerow([*base, "", "", "", "", ""])
+            yield writer.writerow([*base, "", "", "", "", "", ""])
             continue
         for refund in row.refund_rows:
             yield writer.writerow(
@@ -664,6 +670,7 @@ def _csv_lines(ledger: PaymentsLedger, writer: Any) -> Iterator[str]:
                     str(refund.attempt),
                     refund.get_source_display(),
                     timezone.localtime(refund.settled_at).date().isoformat() if refund.settled_at else "",
+                    f"{refund.credit_cents / 100:.2f}",
                 ]
             )
 

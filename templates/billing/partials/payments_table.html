@@ -52,7 +52,8 @@ initial render and the post-refund HTMX refresh (refund-done).
           {{ row.amount_cents|cents_as_dollars }}
           {% if row.credit_cents %}<span class="pl-refund-line" data-payments-credit>{{ row.credit_cents|cents_as_dollars }} paid with credit, not in Collected</span>{% endif %}
           {% for refund in row.succeeded_refunds %}
-          <span class="pl-refund-line">− {{ refund.amount_cents|cents_as_dollars }} refunded{% if refund.settled_at %} {{ refund.settled_at|date:"M j" }}{% endif %}</span>
+          {% if refund.card_cents %}<span class="pl-refund-line">− {{ refund.card_cents|cents_as_dollars }} refunded{% if refund.settled_at %} {{ refund.settled_at|date:"M j" }}{% endif %}</span>{% endif %}
+          {% if refund.credit_cents %}<span class="pl-refund-line" data-payments-refund-credit>− {{ refund.credit_cents|cents_as_dollars }} refunded to credit</span>{% endif %}
           {% endfor %}
           {% if row.direct_refunded_cents %}<span class="pl-refund-line">− {{ row.direct_refunded_cents|cents_as_dollars }} refunded</span>{% endif %}
         </td>
