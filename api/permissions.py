@@ -4,6 +4,7 @@ from collections.abc import Hashable, Mapping
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.fields import BooleanField
 from rest_framework.permissions import SAFE_METHODS, BasePermission
 from rest_framework.request import Request
@@ -15,12 +16,35 @@ if TYPE_CHECKING:
     from django.http import HttpRequest
 
 
+def refuse_locked_out(request: Request) -> None:
+    """Refuse a token whose account the portal locks out (#1794): a Former, Guest or Suspended member.
+
+    ``MemberLockoutMiddleware`` keeps those accounts off every members page, staff and superusers
+    included, but it runs before DRF authenticates a token, so it never sees a token call. This is
+    the same rule (:func:`core.member_lockout.lockout_reason`), applied once the token has named
+    the user. A user with no Member row, a superuser's included, is not locked out.
+
+    Raises:
+        PermissionDenied: The account is locked out.
+    """
+    from core.member_lockout import lockout_reason
+
+    reason = lockout_reason(request.user)
+    if reason is not None:
+        raise PermissionDenied(LOCKED_OUT.format(status=reason))
+
+
+#: Why a locked-out account's token is refused.
+LOCKED_OUT = "This account's membership is {status}, so the portal locks it out, and its API token is refused too."
+
+
 class IsFogAdmin(BasePermission):
-    """Grants access only to members with the admin fog role or Django superusers."""
+    """Grants access only to members with the admin fog role or Django superusers, never a locked-out account."""
 
     def has_permission(self, request: Request, view: APIView) -> bool:
         if not request.user or not request.user.is_authenticated:
             return False
+        refuse_locked_out(request)
         if request.user.is_superuser:
             return True
         try:
@@ -30,11 +54,15 @@ class IsFogAdmin(BasePermission):
 
 
 class IsFogAdminOrReadOnly(BasePermission):
-    """Authentication required for all methods. Reads for any member; writes for fog admins only."""
+    """Authentication required for all methods. Reads for any member; writes for fog admins only.
+
+    A locked-out account (:func:`refuse_locked_out`) is refused reads too, as the portal refuses it every page.
+    """
 
     def has_permission(self, request: Request, view: APIView) -> bool:
         if not request.user or not request.user.is_authenticated:
             return False
+        refuse_locked_out(request)
         if request.method in SAFE_METHODS:
             return True
         if request.user.is_superuser:

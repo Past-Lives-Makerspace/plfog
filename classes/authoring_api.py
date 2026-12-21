@@ -13,7 +13,8 @@ and its dates and FAQ post as saved with that one row added, changed or deleted.
 questions are site wide, saved through :class:`RegistrationQuestionForm` as the admin page saves them.
 
 Nothing here submits, approves or publishes a class, and a new class is never put on Eventbrite:
-both follow publish (#1794).
+both follow publish. The lifecycle steps (#1794) are :mod:`classes.lifecycle_actions`, the code
+the class screens' buttons run; only Cancel class has a body to check, in :func:`cancel_class`.
 """
 
 from __future__ import annotations
@@ -26,11 +27,19 @@ from django import forms
 from django.core.exceptions import NON_FIELD_ERRORS
 from django.db.models import Max
 from rest_framework import serializers
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import PermissionDenied, ValidationError
 
+from classes import lifecycle_actions
 from classes.composer_saves import accepts_class_edit, accepts_new_class, save_class_edit, save_new_class
-from classes.forms import ClassOfferingForm, ClassSessionFormSet, RegistrationQuestionForm, build_class_faq_formset
+from classes.forms import (
+    ClassCancelForm,
+    ClassOfferingForm,
+    ClassSessionFormSet,
+    RegistrationQuestionForm,
+    build_class_faq_formset,
+)
 from classes.serializers import (
+    ManagedCancelSerializer,
     ManagedClassWriteSerializer,
     ManagedFaqWriteSerializer,
     ManagedQuestionWriteSerializer,
@@ -53,6 +62,10 @@ QUESTION_HAS_ANSWERS = (
 )
 REORDER_MISMATCH = "Send every id once, in the order you want: {ids}."
 NON_FIELD = "non_field_errors"
+NO_REFUND_AUTHORITY = (
+    "This account may not issue refunds, so it cannot cancel with refund_paid true. Nothing was cancelled. "
+    "Send refund_paid false to cancel and leave the refunds to an admin, or ask someone who issues refunds."
+)
 
 
 def _refuse(errors: dict[str, list[str]]) -> None:
@@ -360,3 +373,48 @@ def save_question(question: RegistrationQuestion | None, body: Any) -> Registrat
             errors["choices"] = errors.pop("choices_text")
         raise ValidationError(errors)
     return form.save()
+
+
+def cancel_class(offering: ClassOffering, user: User, body: Any) -> lifecycle_actions.Cancelled:
+    """Cancel a live class as the Cancel class box does, checked by that box's form.
+
+    ``refund_paid`` is the box's Refund all paid students, and is required: the box is ticked by
+    default, but over the API silence never moves money, so a cancel always says which. Refund all
+    queues a full refund for each site signup paid by card or credit; an Eventbrite ticket or money
+    paid by hand is left to the refunders, as on the page.
+
+    Who may refund is the portal's rule, read from the token's user
+    (:func:`hub.view_as.user_has_class_refund_authority`): an admin whose membership is active, a
+    superuser, a ``REFUNDS`` holder, or the class's instructor. An admin token is not enough on its
+    own: an admin whose membership is suspended, former or still invited keeps the token but not the
+    authority, and asking them to refund is refused before anything is cancelled. The refunders are
+    told what the cancel left them, since nobody is on a page to see it.
+
+    Returns:
+        What the cancel did about money.
+
+    Raises:
+        ValidationError: ``refund_paid`` left out, or the form's refusal, by field (a blank reason:
+            "Please tell people why."). Nothing is cancelled.
+        PermissionDenied: ``refund_paid`` true from someone who may not refund this class. Nothing
+            is cancelled.
+        LifecycleRefused: The class is not live, or has already happened.
+    """
+    from hub.view_as import user_has_class_refund_authority, user_has_refund_authority
+
+    changes = typed(body, ManagedCancelSerializer, partial=False)
+    form = ClassCancelForm({"reason": changes.get("reason", ""), "refund_paid": changes["refund_paid"]})
+    if not form.is_valid():
+        raise ValidationError(_errors(form))
+    may_refund = user_has_class_refund_authority(user, offering)
+    if form.cleaned_data["refund_paid"] and not may_refund:
+        raise PermissionDenied(NO_REFUND_AUTHORITY)
+    return lifecycle_actions.cancel(
+        offering,
+        user,
+        form.cleaned_data["reason"],
+        refund_ticked=form.cleaned_data["refund_paid"],
+        may_refund=may_refund,
+        full_refunder=user_has_refund_authority(user),
+        tell_refunders=True,
+    )

@@ -1573,6 +1573,15 @@ def readiness_error_text(items: list[ReadinessItem], verb: str) -> str:
     return f"Not ready to {verb}: {hints}"
 
 
+class LifecycleRefused(ValueError):
+    """A lifecycle step the class's state does not allow, carrying the message the portal shows (#1794).
+
+    Raised by the status guards of submit, approve, cancel, archive, restore and unpublish, and by
+    :mod:`classes.lifecycle_actions`. A ``ValueError``, so every caller that catches one still does;
+    the class screens and the API catch this alone, so any other ``ValueError`` still fails loudly.
+    """
+
+
 class ClassNotReadyError(ValidationError):
     """A submit or publish refused by the readiness checklist.
 
@@ -3060,7 +3069,7 @@ class ClassOffering(HeroCropMixin, models.Model):
             actor: Who submitted, recorded on the activity row so the activity log names them.
         """
         if self.status != self.Status.DRAFT:
-            raise ValueError(f"Only draft classes can be submitted; got {self.status}.")
+            raise LifecycleRefused(f"Only draft classes can be submitted; got {self.status}.")
         items = self.readiness()
         if not all(item.ok for item in items):
             raise ClassNotReadyError(items, "submit")
@@ -3170,7 +3179,7 @@ class ClassOffering(HeroCropMixin, models.Model):
         the decided row so callers can email the instructor the outcome.
         """
         if self.status != self.Status.PENDING:
-            raise ValueError(f"Only pending classes can be approved; got {self.status}.")
+            raise LifecycleRefused(f"Only pending classes can be approved; got {self.status}.")
         if not self.is_ready:
             # Refuse BEFORE minting the admin row, so an unready class never strands an
             # open ADMIN row beside the guild lead's gate.
@@ -3188,7 +3197,7 @@ class ClassOffering(HeroCropMixin, models.Model):
             # a separate ClassOffering instance, leaving self.status stale.
             row.class_offering = self
             if not row.decide(ClassApproval.Decision.APPROVED, user=admin_user):
-                raise ValueError("This class was already decided by another reviewer.")
+                raise LifecycleRefused("This class was already decided by another reviewer.")
         return row
 
     def record_review_decision(
@@ -3385,14 +3394,14 @@ class ClassOffering(HeroCropMixin, models.Model):
                 is blank.
         """
         if self.status != self.Status.PUBLISHED:
-            raise ValueError(f"Only published classes can be cancelled; got {self.status}.")
+            raise LifecycleRefused(f"Only published classes can be cancelled; got {self.status}.")
         if self.lifecycle == self.Lifecycle.COMPLETED:
             # Still PUBLISHED, but every session has ended: cancelling would email people
             # about a class they already took. Guard here so the admin path is covered too.
-            raise ValueError("This class has already happened.")
+            raise LifecycleRefused("This class has already happened.")
         reason = reason.strip()
         if not reason:
-            raise ValueError("A cancellation reason is required.")
+            raise LifecycleRefused("A cancellation reason is required.")
         from classes import activity
         from core.events.emit import emit
 
@@ -3842,7 +3851,7 @@ class ClassOffering(HeroCropMixin, models.Model):
         """
         blocker = self.archive_blocker
         if blocker:
-            raise ValueError(blocker)
+            raise LifecycleRefused(blocker)
         self.status = self.Status.ARCHIVED
         self.save(update_fields=["status", "updated_at"])
         from classes import activity
@@ -3857,7 +3866,7 @@ class ClassOffering(HeroCropMixin, models.Model):
             ValueError: If the class is not ARCHIVED.
         """
         if self.status != self.Status.ARCHIVED:
-            raise ValueError(f"Only archived classes can be restored; got {self.status}.")
+            raise LifecycleRefused(f"Only archived classes can be restored; got {self.status}.")
         from classes import activity
 
         self.approvals.all().delete()
@@ -3886,7 +3895,7 @@ class ClassOffering(HeroCropMixin, models.Model):
             ValueError: If the class is not currently PUBLISHED.
         """
         if self.status != self.Status.PUBLISHED:
-            raise ValueError(f"Only a published class can be taken back to draft; got {self.status}.")
+            raise LifecycleRefused(f"Only a published class can be taken back to draft; got {self.status}.")
         from classes import activity
 
         self.approvals.all().delete()

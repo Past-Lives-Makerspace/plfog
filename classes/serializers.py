@@ -334,3 +334,41 @@ class ManagedQuestionWriteSerializer(serializers.Serializer):
     is_active = serializers.BooleanField(required=False)
     sort_order = serializers.IntegerField(required=False)
     mailchimp_tag = serializers.CharField(required=False, allow_blank=True)
+
+
+class ManagedCancelSerializer(serializers.Serializer):
+    reason = serializers.CharField(
+        required=False, allow_blank=True, help_text="Required. Emailed to everyone registered; at most 300 characters."
+    )
+    refund_paid = serializers.BooleanField(
+        help_text=(
+            "Required, with no default. True refunds in full every site signup paid by card or credit (the "
+            "Cancel class box's Refund all); an Eventbrite ticket or money paid by hand is left to the "
+            "refunders. False leaves every refund to the refunders. True needs refund authority."
+        ),
+    )
+
+
+class ManagedRefundsSerializer(serializers.Serializer):
+    refunded = serializers.IntegerField(
+        help_text="Paid signups queued for a full refund with the cancel: site signups paid by card or credit."
+    )
+    left_for_refunders = serializers.IntegerField(
+        help_text=(
+            "Paid signups the cancel did not refund (an Eventbrite ticket, money paid by hand, or every paid one "
+            "with refund_paid false). The refunders are told."
+        )
+    )
+
+
+class ManagedCancelledClassSerializer(ManagedClassSerializer):
+    """A class just cancelled, with what the cancel did about its paid signups."""
+
+    refunds = serializers.SerializerMethodField()
+
+    class Meta(ManagedClassSerializer.Meta):
+        fields = [*ManagedClassSerializer.Meta.fields, "refunds"]
+
+    @extend_schema_field(ManagedRefundsSerializer)
+    def get_refunds(self, offering: ClassOffering) -> dict[str, int]:
+        return dict(ManagedRefundsSerializer(self.context["refunds"]).data)

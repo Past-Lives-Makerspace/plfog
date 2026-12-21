@@ -417,13 +417,23 @@ def has_refund_authority(request: "HttpRequest") -> bool:
     once so templates can gate Refund/Retry buttons without granting anything —
     the endpoints stay decorator-gated regardless.
     """
-    from membership.models import AdminCapability
-
     view_as = getattr(request, "view_as", None)
     if view_as is not None and view_as.has_actual(ROLE_ADMIN):
         return True
-    member = getattr(request.user, "member", None)
+    return _holds_refunds(request.user)
+
+
+def _holds_refunds(user: "AbstractBaseUser | AnonymousUser") -> bool:
+    """Whether ``user``'s member holds the ``REFUNDS`` capability."""
+    from membership.models import AdminCapability
+
+    member = getattr(user, "member", None)
     return member is not None and member.has_admin_capability(AdminCapability.Capability.REFUNDS)
+
+
+def _teaches(user: "AbstractBaseUser | AnonymousUser", offering: "ClassOffering") -> bool:
+    member = getattr(user, "member", None)
+    return member is not None and offering.teaches(member)
 
 
 def has_class_refund_authority(request: "HttpRequest", offering: "ClassOffering") -> bool:
@@ -434,10 +444,32 @@ def has_class_refund_authority(request: "HttpRequest", offering: "ClassOffering"
     teaching it get nothing here. Only :func:`has_refund_authority` may choose that
     Past Lives covers a sent share; an instructor's refund always takes it back.
     """
-    if has_refund_authority(request):
-        return True
-    member = getattr(request.user, "member", None)
-    return member is not None and offering.teaches(member)
+    return has_refund_authority(request) or _teaches(request.user, offering)
+
+
+def user_has_refund_authority(user: "AbstractBaseUser | AnonymousUser") -> bool:
+    """:func:`has_refund_authority` for a user with no browser request: an API token's (#1794).
+
+    The same rule: an actual admin (:func:`compute_actual_roles`, which the middleware puts on
+    ``request.view_as``: an ACTIVE member with the admin role, or a superuser) or a ``REFUNDS``
+    holder. An admin whose membership is suspended, former or still invited is neither. An account
+    the portal locks out (:func:`core.member_lockout.lockout_reason`: Former, Guest, Suspended)
+    has none, whatever its roles, as it reaches no members page to refund from.
+    """
+    from core.member_lockout import lockout_reason
+
+    if lockout_reason(user) is not None:
+        return False
+    return ROLE_ADMIN in compute_actual_roles(user) or _holds_refunds(user)
+
+
+def user_has_class_refund_authority(user: "AbstractBaseUser | AnonymousUser", offering: "ClassOffering") -> bool:
+    """:func:`has_class_refund_authority` for a user with no browser request (#1794); none for a locked-out account."""
+    from core.member_lockout import lockout_reason
+
+    if lockout_reason(user) is not None:
+        return False
+    return user_has_refund_authority(user) or _teaches(user, offering)
 
 
 def _class_refund_gate(
