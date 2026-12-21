@@ -41,11 +41,14 @@ def describe_delete_question():
         assert not RegistrationQuestion.objects.filter(pk=question.pk).exists()
         assert [str(m) for m in response.context["messages"]] == ["Registration question deleted."]
 
-    def it_no_longer_promises_answers_survive_a_delete(admin_user, client):
+    def it_says_up_front_which_questions_cannot_be_deleted(admin_user, client):
+        answered = RegistrationQuestion.objects.create(prompt="How did you hear about us?")
+        RegistrationAnswer.objects.create(registration=RegistrationFactory(), question=answered, answer_text="A friend")
         RegistrationQuestion.objects.create(prompt="Any allergies?")
         client.force_login(admin_user)
 
         page = client.get(reverse("classes:admin_registration_questions")).content.decode()
 
         assert "Existing answers from past registrations will be kept" not in page
-        assert "cannot be deleted; uncheck Active on it instead" in page
+        assert page.count("People have already answered this question, so it cannot be deleted.") == 1
+        assert page.count("The question will be permanently removed.") == 1

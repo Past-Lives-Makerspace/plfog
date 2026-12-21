@@ -33,7 +33,11 @@
                     <button type="button"
                             class="hub-btn hub-btn--sm hub-btn--danger"
                             @click="$dispatch('open-confirm', '{{ q_modal_id }}')">Delete</button>
-                    {% include "components/confirm_modal.html" with confirm_id=q_modal_id confirm_title="Delete this question?" confirm_message="The question will be permanently removed. A question people have already answered cannot be deleted; uncheck Active on it instead to stop asking it." confirm_action_url=q_delete_url confirm_button_text="Delete Question" %}
+                    {% if question.has_answers %}
+                        {% include "components/confirm_modal.html" with confirm_id=q_modal_id confirm_title="Delete this question?" confirm_message="People have already answered this question, so it cannot be deleted. Uncheck Active on it instead to stop asking it; its answers are kept." confirm_action_url=q_delete_url confirm_button_text="Delete Question" %}
+                    {% else %}
+                        {% include "components/confirm_modal.html" with confirm_id=q_modal_id confirm_title="Delete this question?" confirm_message="The question will be permanently removed." confirm_action_url=q_delete_url confirm_button_text="Delete Question" %}
+                    {% endif %}
                 </div>
             </td>
         </tr>

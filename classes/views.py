@@ -154,6 +154,7 @@ from classes.models import (
     PastStudentOptOut,
     ReadinessItem,
     Registration,
+    RegistrationAnswer,
     RegistrationQuestion,
     Waiver,
     flexible_window_has_ended,
@@ -7086,7 +7087,10 @@ def admin_discount_code_approve(request: HttpRequest, pk: int) -> HttpResponse:
 def admin_registration_questions(request: HttpRequest) -> HttpResponse:
     table = prepare_table(
         request,
-        RegistrationQuestion.objects.all(),
+        # Delete's confirm says up front when answers keep a question in place (#1808).
+        RegistrationQuestion.objects.annotate(
+            has_answers=Exists(RegistrationAnswer.objects.filter(question=OuterRef("pk")))
+        ),
         search_fields=["prompt"],
         default_sort="sort_order",
     )
