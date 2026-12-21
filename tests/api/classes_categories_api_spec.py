@@ -324,8 +324,11 @@ def describe_the_hero():
     def it_removes_the_photo_it_replaces(admin_client: APIClient, woodworking: Category):
         admin_client.put(_hero(woodworking), {"image": _upload()}, format="multipart")
         old = Category.objects.get(pk=woodworking.pk).hero_image.name
+        # The old file is deleted before the new one lands, so a same named upload could take its
+        # storage name back; a different name keeps the check about the old file alone.
+        renamed = SimpleUploadedFile("bench.png", _picture(), content_type="image/png")
 
-        admin_client.put(_hero(woodworking), {"image": _upload()}, format="multipart")
+        admin_client.put(_hero(woodworking), {"image": renamed}, format="multipart")
 
         assert not default_storage.exists(old)
         assert Category.objects.get(pk=woodworking.pk).hero_image.name != old
