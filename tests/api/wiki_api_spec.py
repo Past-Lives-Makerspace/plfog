@@ -386,3 +386,22 @@ def describe_store_body_image():
         upload.size = None
         with pytest.raises(WikiError, match="or smaller"):
             WikiPage.store_body_image(upload)
+
+
+def describe_the_wiki_in_the_admins_and_chosen_people_state():
+    """#1815: the API answers a caller the state leaves out with its usual 403 JSON; admins still read."""
+
+    def it_still_answers_an_admin():
+        from tests.features import for_chosen_people
+
+        for_chosen_people("wiki")
+        WikiPageFactory()
+        assert _superuser_client().get(URL).status_code == status.HTTP_200_OK
+
+    def it_refuses_a_member_token_with_403_json(member_client):
+        from tests.features import for_chosen_people
+
+        for_chosen_people("wiki")
+        response = member_client.get(URL)
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert "detail" in response.json()

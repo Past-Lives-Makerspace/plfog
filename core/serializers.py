@@ -1,4 +1,4 @@
-"""REST serializers for the FOG API's ``/api/v1/feedback/`` (#1220) and ``/api/v1/spotlight/`` (#1509)."""
+"""REST serializers for the FOG API's ``/api/v1/feedback/`` (#1220), ``/api/v1/spotlight/`` (#1509) and ``/api/v1/features/`` (#1815)."""
 
 from __future__ import annotations
 
@@ -103,3 +103,25 @@ class SpotlightSerializer(serializers.ModelSerializer):
 
     def get_status(self, announcement: Announcement) -> str:
         return announcement.status(self.context["now"]).value
+
+
+class ChosenPersonSerializer(serializers.Serializer):
+    """One member chosen for a feature (#1815): their member id, their name as staff screens show it, when added."""
+
+    member = serializers.IntegerField(source="member_id", read_only=True)
+    name = serializers.CharField(source="member.staff_label", read_only=True)
+    added_at = serializers.DateTimeField(source="created_at", read_only=True)
+
+
+class FeatureSerializer(serializers.Serializer):
+    """One registry feature as Manage Features shows it (#1815): its state and its chosen people. Read only.
+
+    Takes a mapping with ``key``, ``name``, ``state``, ``message`` and ``people`` (``FeatureAccess`` rows).
+    ``message`` is the stored Coming soon text, blank when the default shows.
+    """
+
+    key = serializers.CharField(read_only=True)
+    name = serializers.CharField(read_only=True)
+    state = serializers.CharField(read_only=True)
+    message = serializers.CharField(read_only=True)
+    people = ChosenPersonSerializer(many=True, read_only=True)

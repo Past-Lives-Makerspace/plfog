@@ -13,7 +13,7 @@ from classes.authoring_api_views import (
     ManagedDiscountCodeViewSet,
     ManagedQuestionViewSet,
 )
-from core.api_views import FeedbackRequestViewSet, SpotlightViewSet
+from core.api_views import FeatureViewSet, FeedbackRequestViewSet, SpotlightViewSet
 from membership.api_views import (
     CommunityEventViewSet,
     GuildAnnouncementViewSet,
@@ -45,6 +45,7 @@ router.register("announcements", GuildAnnouncementViewSet, basename="announcemen
 router.register("plans", MembershipPlanViewSet, basename="plan")
 router.register("feedback", FeedbackRequestViewSet, basename="feedback")
 router.register("spotlight", SpotlightViewSet, basename="spotlight")
+router.register("features", FeatureViewSet, basename="feature")
 router.register("wiki", WikiPageViewSet, basename="wiki")
 router.register("tour-credits", TourCreditViewSet, basename="tour-credit")
 # Authoring classes, admin tokens only (#1793), before the public classes read: its class route

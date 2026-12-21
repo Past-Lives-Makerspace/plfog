@@ -63,14 +63,16 @@ def theme(request: HttpRequest) -> dict[str, str]:
 def feature_flags(request: HttpRequest) -> dict[str, Any]:
     """Expose the Manage Features toggles site-wide (members + public).
 
-    ``features`` is every three-state member feature (``core.features``), keyed by feature
-    key: templates read ``features.voting.is_on`` / ``.is_soon`` / ``.is_hidden`` / ``.message``.
-    It costs ONE query for the whole registry, which is why ``as_context`` exists rather than a
-    lookup per key — a sidebar renders every key on every page in the app.
+    ``features`` is every member feature (``core.features``) as this visitor sees it, keyed by
+    feature key: templates read ``features.voting.is_on`` / ``.is_soon`` / ``.is_hidden`` /
+    ``.message``. It costs ONE query for the whole registry, which is why ``as_context`` exists
+    rather than a lookup per key — a sidebar renders every key on every page in the app.
 
-    The switch applies to everyone, with no viewer-role branch: hiding a feature hides it from
-    the sidebar for whoever is looking, and (for every feature but My Tab, which is functional)
-    its pages stay reachable by URL. That is the whole mechanism.
+    On, Coming soon and Hidden apply to everyone, with no viewer-role branch: hiding a feature
+    hides it from the sidebar for whoever is looking, and (for every feature but My Tab, which is
+    functional) its pages stay reachable by URL. The one per visitor state is Admins and chosen
+    people (#1815): ``core.features.features_for`` turns it into On or Hidden for this visitor,
+    reading their chosen features in at most one more query.
 
     The flat booleans below are the switches that stay flat by design (class registration, Help,
     the demo toggles). ``wiki_enabled``, ``equipment_page_enabled``, ``host_a_workshop_enabled``
@@ -80,11 +82,12 @@ def feature_flags(request: HttpRequest) -> dict[str, Any]:
     ``spotlight_crawl_speed`` (#942) rides here because this processor already loads the row:
     Home's ticker and the Spotlight admin page's preview read it with no query of their own.
     """
-    from core.models import FeatureSwitch, SiteConfiguration
+    from core.features import features_for
+    from core.models import SiteConfiguration
 
     config = SiteConfiguration.load()
     return {
-        "features": FeatureSwitch.objects.as_context(),
+        "features": features_for(request),
         "class_registration_enabled": config.class_registration_enabled,
         "class_registration_disabled_note": config.class_registration_disabled_note,
         "help_page_enabled": config.help_page_enabled,

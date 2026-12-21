@@ -159,7 +159,7 @@
     {% if show_reservations %}<button type="button" class="vote-tab" :class="section === 'reservations' ? 'vote-tab--active' : ''" @click="section = 'reservations'">Reservations{% new_badge "guild.reservations" %}</button>{% endif %}
     {% if cubby_tab %}<button type="button" class="vote-tab" :class="section === 'cubbies' ? 'vote-tab--active' : ''" @click="section = 'cubbies'" data-guild-tab="cubbies">Cubbies{% new_badge "guild.cubbies" %}</button>{% endif %}
     {% if wiki_tab_enabled %}<button type="button" class="vote-tab" :class="section === 'wiki' ? 'vote-tab--active' : ''" @click="section = 'wiki'">Wiki{% new_badge "guild.wiki" %}</button>{% endif %}
-    {% if features.my_tab.is_on %}<button type="button" class="vote-tab" :class="section === 'buyables' ? 'vote-tab--active' : ''" @click="section = 'buyables'">Buyables</button>{% endif %}
+    {% if features.my_tab.site_is_on %}<button type="button" class="vote-tab" :class="section === 'buyables' ? 'vote-tab--active' : ''" @click="section = 'buyables'">Buyables</button>{% endif %}
     {% if faq_items %}<button type="button" class="vote-tab" :class="section === 'faq' ? 'vote-tab--active' : ''" @click="section = 'faq'">{{ guild.faq_label|default:"FAQ" }}</button>{% endif %}
     {% if guild.wishlist or guild.donate_url %}<button type="button" class="vote-tab" :class="section === 'wishlist' ? 'vote-tab--active' : ''" @click="section = 'wishlist'">Wishlist</button>{% endif %}
     {% if guild_roster %}<button type="button" class="vote-tab" :class="section === 'members' ? 'vote-tab--active' : ''" @click="section = 'members'" data-guild-tab="members" data-guidance-target="guild.members-tab">Members</button>{% endif %}
@@ -507,7 +507,7 @@
 </div>
 {% endif %}
 
-{% if features.my_tab.is_on %}
+{% if features.my_tab.site_is_on %}
 <div x-show="section === 'buyables'" x-cloak>
     {# Products card #}
     <div class="hub-card">

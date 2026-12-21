@@ -20,7 +20,7 @@ from tests.billing.factories import (
     TabFactory,
 )
 from tests.membership.factories import GuildFactory, MemberFactory
-from tests.features import coming_soon, hide
+from tests.features import coming_soon, for_chosen_people, hide
 
 pytestmark = pytest.mark.django_db
 
@@ -39,9 +39,10 @@ def describe_bill_tabs():
             assert "Another billing run" in output
 
     def describe_schedule():
-        @pytest.mark.parametrize("turn_off", [hide, coming_soon])
+        @pytest.mark.parametrize("turn_off", [hide, coming_soon, for_chosen_people])
         def it_exits_while_my_tab_is_hidden_or_coming_soon(turn_off):
-            # Both off states are today's off (#416); only the sidebar tells them apart.
+            # Both off states are today's off (#416); only the sidebar tells them apart. Admins and
+            # chosen people is not On for billing either (#1815).
             BillingSettingsFactory()
             turn_off("my_tab")
             output = _call_bill_tabs(force=True)

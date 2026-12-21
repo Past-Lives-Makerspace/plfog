@@ -1153,6 +1153,16 @@ urlpatterns = [
     path("manage/member-agreement/", views.admin_member_agreement, name="hub_admin_member_agreement"),
     path("manage/automations/", views.admin_automations, name="hub_admin_automations"),
     path("manage/features/", views.admin_manage_features, name="hub_admin_features"),
+    path(
+        "manage/features/<slug:key>/people/add/",
+        views.admin_feature_people_add,
+        name="hub_admin_feature_people_add",
+    ),
+    path(
+        "manage/features/<slug:key>/people/<int:member_pk>/remove/",
+        views.admin_feature_people_remove,
+        name="hub_admin_feature_people_remove",
+    ),
     path("manage/cms/", views.admin_manage_cms, name="hub_admin_cms"),
     path(
         "manage/site-settings/automations/<slug:key>/",

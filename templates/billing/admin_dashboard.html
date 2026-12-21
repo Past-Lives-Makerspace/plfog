@@ -12,7 +12,7 @@
     <div style="display:flex;align-items:center;gap:0.625rem;"><h1 class="pl-card__title">Payments Dashboard</h1>{% if active_tab == "reconciliation" and not reconciliation_scoped %}{% whats_new_button "admin.reconciliation" %}{% else %}{% whats_new_button "billing.payments" %}{% endif %}</div>
     {% if payments_scoped %}
     <p class="pl-text-muted" data-payments-scoped>Payments for the guilds you run and the classes you teach, and your share of them under Reports.</p>
-    {% elif features.my_tab.is_on %}
+    {% elif features.my_tab.site_is_on %}
     <p class="pl-text-muted">Tab billing, charge history, and Stripe configuration.</p>
     {% elif viewer_is_fog_admin %}
     <p class="pl-text-muted">Payment history and Stripe configuration.</p>
@@ -643,7 +643,7 @@
     </div>
     {# Footer only when it can hold something: the admin link (fog-admins) or the injected #}
     {# "+ Add Charge" button (My Tab on). Both gone → no empty strip under a border. #}
-    {% if features.my_tab.is_on or viewer_is_fog_admin %}
+    {% if features.my_tab.site_is_on or viewer_is_fog_admin %}
     <div class="pl-modal__footer">
       <div style="display:flex;gap:0.5rem" id="tdm-actions"></div>
       {% if viewer_is_fog_admin %}
@@ -658,7 +658,7 @@
 {# ADD CHARGE MODAL (only with My Tab on — adding tab entries makes  #}
 {# no sense when members can't see or pay them)                      #}
 {# ================================================================ #}
-{% if features.my_tab.is_on %}
+{% if features.my_tab.site_is_on %}
 <div id="add-charge-modal" class="pl-modal-overlay" style="display:none"
      onclick="if(event.target===this)this.style.display='none'">
   <div class="pl-modal" style="max-width:480px">
@@ -700,7 +700,7 @@
 
 <script>
   {# When My Tab is off the add-charge modal is not rendered, so the tab-detail footer must not inject its opener. #}
-  const TABS_ON = {{ features.my_tab.is_on|yesno:"true,false" }};
+  const TABS_ON = {{ features.my_tab.site_is_on|yesno:"true,false" }};
   let _currentTabPk = null;
 
   function getCsrfToken() {

@@ -403,6 +403,8 @@ MIDDLEWARE = [
     "core.middleware.MemberAgreementMiddleware",
     # After the lockout: an event, calendar or Help page on the classes host 301s to the members host (#1259).
     "core.middleware.CanonicalHostMiddleware",
+    # A feature in the Admins and chosen people state closes its own pages to everyone else (#1815).
+    "hub.feature_gate.FeatureGateMiddleware",
     "plfog.service_worker_middleware.ServiceWorkerAllowedMiddleware",
     # Last, so it sees the final response: one usage row per signed in page view (#1078).
     "core.middleware.PageViewMiddleware",
