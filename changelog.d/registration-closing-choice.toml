@@ -1,0 +1,11 @@
+bump = "minor"
+audience = ["instructors", "guild-staff", "admins"]
+date = "2026-12-21"
+title = "Choose when registration closes, and change it any time"
+feature = "classes.teach"
+guidance = "link"
+changes = [
+  "When you set up a class, one choice now covers when sign-ups close and whether the class cancels itself if too few sign up: close registration a set number of hours before class, or keep it open until class starts.",
+  "On a live class you can change that choice yourself at any time, even after registration has closed, and status chips show whether registration is open and if the minimum is met.",
+  "A change that would cancel the class on the spot is refused, with the reason.",
+]
