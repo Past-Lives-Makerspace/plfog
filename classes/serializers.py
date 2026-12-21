@@ -3,7 +3,9 @@
 Each public serializer reads a dict built in :mod:`classes.public_api`; the fields there are the
 whole answer, so the schema on the docs page and a spec's exact key set agree with what is sent.
 The ``Managed*`` serializers read the models for ``/api/v1/classes/manage/`` and only read: every
-write goes through the composer's forms (:mod:`classes.authoring_api`).
+write goes through the composer's forms (:mod:`classes.authoring_api`). Part 7 (#1796) adds the Class
+Types, discount codes, a class's sale and its registrations, read the same way and written through
+the admin screens' own forms.
 """
 
 from __future__ import annotations
@@ -14,10 +16,14 @@ from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from classes.models import (
+    Category,
     ClassFaq,
     ClassImage,
     ClassOffering,
     ClassSession,
+    DiscountCode,
+    Registration,
+    RegistrationAnswer,
     RegistrationQuestion,
     is_locked_class_faq,
 )
@@ -388,6 +394,9 @@ class ManagedQuestionSerializer(serializers.ModelSerializer):
 
 
 class ManagedClassWriteSerializer(serializers.Serializer):
+    #: Fields that take whole cents only (``authoring_api.typed``): "95.00" or 95.5 is refused rather than read.
+    CENTS_FIELDS = ("price_cents",)
+
     title = serializers.CharField(required=False, allow_blank=True)
     subtitle = serializers.CharField(required=False, allow_blank=True)
     category = serializers.CharField(required=False, help_text="The Class Type's slug.")
@@ -520,3 +529,230 @@ class ManagedCancelledClassSerializer(ManagedClassSerializer):
     @extend_schema_field(ManagedRefundsSerializer)
     def get_refunds(self, offering: ClassOffering) -> dict[str, int]:
         return dict(ManagedRefundsSerializer(self.context["refunds"]).data)
+
+
+# --- Part 7 (#1796): Class Types, discount codes, a class's sale and its registrations -------------
+
+
+def _crop_box(owner: Any) -> dict[str, int] | None:
+    """A hero's crop box as the API answers it, or None when it has none."""
+    if not (owner.hero_crop_w and owner.hero_crop_h):
+        return None
+    return {"x": owner.hero_crop_x or 0, "y": owner.hero_crop_y or 0, "w": owner.hero_crop_w, "h": owner.hero_crop_h}
+
+
+class ManagedCategoryHeroSerializer(serializers.Serializer):
+    """A Class Type's hero photo: the upload and its crop box."""
+
+    image = serializers.SerializerMethodField(help_text="Absolute address of the photo, or null.")
+    hero_crop = serializers.SerializerMethodField(
+        help_text="The crop box; its pages centre the photo on it. Null centres the whole photo."
+    )
+
+    @extend_schema_field(serializers.URLField(allow_null=True))
+    def get_image(self, category: Category) -> str | None:
+        return _photo_url(self, category.hero_image)
+
+    @extend_schema_field(ManagedCropBoxSerializer(allow_null=True))
+    def get_hero_crop(self, category: Category) -> dict[str, int] | None:
+        return _crop_box(category)
+
+
+class ManagedCategorySerializer(serializers.ModelSerializer):
+    """A Class Type ("Guild" on the class pages) as the admin Class Types screen holds it."""
+
+    guild = serializers.SlugRelatedField(
+        slug_field="slug", read_only=True, help_text="The slug of the guild it belongs to, or null."
+    )
+    classes = serializers.IntegerField(
+        source="class_count", read_only=True, help_text="Classes filed under it. One with any cannot be deleted."
+    )
+    hero = serializers.SerializerMethodField(help_text="The hero photo; change it under `hero/`.")
+
+    class Meta:
+        model = Category
+        fields = ["id", "name", "slug", "sort_order", "guild", "classes", "hero", "created_at"]
+        read_only_fields = fields
+
+    @extend_schema_field(ManagedCategoryHeroSerializer)
+    def get_hero(self, category: Category) -> dict[str, Any]:
+        return dict(ManagedCategoryHeroSerializer(category, context=self.context).data)
+
+
+class ManagedDiscountCodeSerializer(serializers.ModelSerializer):
+    """A discount code as the admin Discount Codes screen holds it."""
+
+    scope = serializers.ChoiceField(
+        DiscountCode.Scope.choices,
+        read_only=True,
+        help_text="Where it works: everywhere, one class (`class_offering`) or an instructor's classes (`instructor`).",
+    )
+    class_offering = serializers.PrimaryKeyRelatedField(read_only=True, help_text="The one class it works on, or null.")
+    instructor = serializers.PrimaryKeyRelatedField(
+        read_only=True, help_text="The member whose classes it works on, or null."
+    )
+
+    class Meta:
+        model = DiscountCode
+        fields = [
+            "id",
+            "code",
+            "description",
+            "discount_pct",
+            "discount_fixed_cents",
+            "valid_from",
+            "valid_until",
+            "max_uses",
+            "use_count",
+            "is_active",
+            "is_approved",
+            "members_only",
+            "auto_apply",
+            "is_personal",
+            "scope",
+            "class_offering",
+            "instructor",
+            "created_at",
+        ]
+        read_only_fields = fields
+
+
+class ManagedSaleSerializer(serializers.ModelSerializer):
+    """A class's sale, as the Put This Class On Sale modal holds it."""
+
+    on_sale = serializers.BooleanField(
+        source="sale_is_active", read_only=True, help_text="True while the sale is on and charging the sale price."
+    )
+    sale_price_cents = serializers.IntegerField(
+        read_only=True, help_text="What the class sells for now; equals `price_cents` with no sale."
+    )
+    savings = serializers.CharField(
+        source="sale_savings_display", read_only=True, help_text='"20% off" or "$15 off"; blank with no sale.'
+    )
+
+    class Meta:
+        model = ClassOffering
+        fields = [
+            "on_sale",
+            "sale_kind",
+            "sale_percent",
+            "sale_amount_cents",
+            "sale_banner_text",
+            "sale_allow_discount_codes",
+            "price_cents",
+            "sale_price_cents",
+            "savings",
+        ]
+        read_only_fields = fields
+
+
+class ManagedAnswerSerializer(serializers.ModelSerializer):
+    """One answer to a registration question."""
+
+    question = serializers.PrimaryKeyRelatedField(read_only=True, help_text="The question's id.")
+    prompt = serializers.CharField(source="question.prompt", read_only=True)
+    answer = serializers.CharField(source="answer_text", read_only=True)
+
+    class Meta:
+        model = RegistrationAnswer
+        fields = ["question", "prompt", "answer"]
+        read_only_fields = fields
+
+
+class ManagedRegistrationSerializer(serializers.ModelSerializer):
+    """One registration on a class's roster: one seat, or one place on its waitlist."""
+
+    holds_seat = serializers.BooleanField(
+        source="consumes_seat",
+        read_only=True,
+        help_text="Each registration is one seat. True while this one takes it out of the class's capacity "
+        "(pending or confirmed); a waitlisted, cancelled or refunded one holds none.",
+    )
+    member = serializers.PrimaryKeyRelatedField(read_only=True, help_text="The member it is linked to, or null.")
+    paid_cents = serializers.IntegerField(
+        source="net_paid_cents",
+        read_only=True,
+        help_text="What it paid and kept, refunds taken off, as the admin Registrations page shows it.",
+    )
+    answers = ManagedAnswerSerializer(
+        source="custom_answers", many=True, read_only=True, help_text="Its answers to the registration questions."
+    )
+
+    class Meta:
+        model = Registration
+        fields = [
+            "id",
+            "order_number",
+            "status",
+            "holds_seat",
+            "first_name",
+            "last_name",
+            "email",
+            "member",
+            "paid_cents",
+            "answers",
+            "registered_at",
+        ]
+        read_only_fields = fields
+
+
+# The write shapes, checked before the admin screens' forms see the body, as above.
+
+
+@extend_schema_field({"type": "integer", "minimum": 0, "maximum": MAX_ID, "nullable": True})
+class _WholeCents(serializers.IntegerField):
+    """An amount in whole cents; how large is the form's rule, refused there with its words."""
+
+
+@extend_schema_field({"type": "integer", "minimum": 1, "maximum": 100, "nullable": True})
+class _PercentOff(serializers.IntegerField):
+    """A code's percent off; the range is the form's rule."""
+
+
+@extend_schema_field({"type": "integer", "minimum": 1, "maximum": 99, "nullable": True})
+class _SalePercent(serializers.IntegerField):
+    """A sale's percent off; the range is the form's rule."""
+
+
+class ManagedCategoryWriteSerializer(serializers.Serializer):
+    name = serializers.CharField(required=False, allow_blank=True)
+    slug = serializers.CharField(required=False, allow_blank=True, help_text="Letters, numbers, hyphens, underscores.")
+    sort_order = serializers.IntegerField(required=False, help_text="Lower shows first.")
+
+
+class ManagedCategoryHeroWriteSerializer(serializers.Serializer):
+    hero_crop = ManagedCropBoxSerializer(help_text="The crop box, in the uploaded photo's pixels.")
+
+
+class ManagedDiscountCodeWriteSerializer(serializers.Serializer):
+    #: Fields that take whole cents only: "15.00" or 15.5 is refused rather than read.
+    CENTS_FIELDS = ("discount_fixed_cents",)
+
+    code = serializers.CharField(required=False, allow_blank=True, help_text="Stored in capitals.")
+    description = serializers.CharField(required=False, allow_blank=True, help_text="Only admins see it.")
+    discount_pct = _PercentOff(required=False, allow_null=True, help_text="Percent off, 1 to 100.")
+    discount_fixed_cents = _WholeCents(required=False, allow_null=True, help_text="Whole cents off.")
+    valid_from = serializers.DateField(required=False, allow_null=True)
+    valid_until = serializers.DateField(required=False, allow_null=True)
+    max_uses = serializers.IntegerField(required=False, allow_null=True, help_text="Null is unlimited.")
+    is_active = serializers.BooleanField(required=False)
+    members_only = serializers.BooleanField(required=False)
+    class_offering = serializers.IntegerField(
+        required=False,
+        allow_null=True,
+        min_value=1,
+        max_value=MAX_ID,
+        help_text="On create only: the one class it works on. Left out or null, it works everywhere.",
+    )
+
+
+class ManagedSaleWriteSerializer(serializers.Serializer):
+    CENTS_FIELDS = ("sale_amount_cents",)
+
+    sale_kind = serializers.ChoiceField(ClassOffering.SaleKind.choices, required=False)
+    sale_percent = _SalePercent(required=False, allow_null=True, help_text="Percent off, 1 to 99.")
+    sale_amount_cents = _WholeCents(required=False, allow_null=True, help_text="Whole cents off; less than the price.")
+    sale_banner_text = serializers.CharField(
+        required=False, allow_blank=True, help_text="Blank uses the standard sale banner."
+    )
+    sale_allow_discount_codes = serializers.BooleanField(required=False)

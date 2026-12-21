@@ -26,6 +26,7 @@ from django.db import IntegrityError, models, transaction
 from django.db.models import (
     Case,
     CheckConstraint,
+    Count,
     DurationField,
     Exists,
     ExpressionWrapper,
@@ -204,6 +205,19 @@ MINIMUM_SIGNUPS_WARNING_LEAD = timedelta(hours=24)
 MAX_GALLERY_IMAGES = 10
 
 
+class CategoryInUse(Exception):
+    """A Class Type delete refused because classes are still filed under it (#1796), with the words to show."""
+
+    def __init__(self, count: int) -> None:
+        noun = "class is" if count == 1 else "classes are"
+        self.count = count
+        self.message = (
+            f"{count} {noun} filed under this Class Type, so it cannot be deleted. "
+            "Move them to another Class Type first."
+        )
+        super().__init__(self.message)
+
+
 class Category(HeroCropMixin, models.Model):
     name = models.CharField(max_length=100, unique=True, help_text="Display name (e.g. Woodworking).")
     slug = models.SlugField(max_length=100, unique=True, help_text="URL slug.")
@@ -272,6 +286,39 @@ class Category(HeroCropMixin, models.Model):
         guild_written = update_fields is None or bool({"guild", "guild_id"} & set(update_fields))
         if self.pk and old_guild_id != self.guild_id and guild_written:
             self._repoint_pending_classes()
+
+    @classmethod
+    def with_class_count(cls) -> "models.QuerySet[Category]":
+        """Class Types with ``class_count``, how many classes are filed under each, in one query (#1796).
+
+        The one count behind both the API's ``classes`` and :meth:`delete_unused`: the runs filed
+        under it (``ClassOffering.category``), or, with none, the classes (``ClassRecord.category``),
+        since both protect it. A class whose runs all moved or went keeps its record only until they
+        do (#1260), so a record here with no run here is rare, but it still blocks a delete and so it
+        counts. A class only also listed under it does not.
+        """
+
+        def filed(model: type[models.Model]) -> Coalesce:
+            rows = model._default_manager.filter(category=OuterRef("pk")).order_by().values("category")
+            return Coalesce(Subquery(rows.annotate(n=Count("pk")).values("n")), 0)
+
+        return cls.objects.alias(_runs=filed(ClassOffering), _records=filed(ClassRecord)).annotate(
+            class_count=Case(When(_runs__gt=0, then=F("_runs")), default=F("_records"))
+        )
+
+    def delete_unused(self) -> None:
+        """Delete this Class Type, refused while any class is filed under it: the admin screen's and the API's delete.
+
+        Counted by :meth:`with_class_count`. A class only also listed under it loses that listing.
+
+        Raises:
+            CategoryInUse: Classes are filed under it, with how many. Nothing is deleted.
+        """
+        # The count is an annotation the type checker cannot see through the classmethod.
+        in_use: int = getattr(type(self).with_class_count().get(pk=self.pk), "class_count")
+        if in_use:
+            raise CategoryInUse(in_use)
+        self.delete()
 
     @classmethod
     def with_classes_to_book(cls) -> "models.QuerySet[Category]":

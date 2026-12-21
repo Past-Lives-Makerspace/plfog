@@ -1558,10 +1558,15 @@ class ClassSaleForm(_SaleMixin, forms.ModelForm):
         return data
 
     def save(self, commit: bool = True) -> ClassOffering:
+        """Switch the sale on with these amounts; a committed save sends a listed class's new price to Eventbrite.
+
+        The sale modal and ``PUT /api/v1/classes/manage/<id>/sale/`` (#1796) both save through here.
+        """
         offering = super().save(commit=False)
         offering.sale_enabled = True
         if commit:
             offering.save()
+            offering.mark_eventbrite_edit_saved()
         return offering
 
 
@@ -2096,6 +2101,12 @@ class ClassGuildMoveForm(forms.Form):
         return None if value == self.NO_GUILD else self.guilds_by_value[value]
 
 
+#: A code with no discount, refused by :class:`DiscountCodeForm`.
+NO_DISCOUNT_MESSAGE = "Set either a percent OR a fixed-cents discount."
+#: A code with a percent and a dollar amount, refused by :class:`DiscountCodeForm`: checkout reads only the percent.
+BOTH_DISCOUNTS_MESSAGE = "Pick a percent or a dollar amount off, not both."
+
+
 class DiscountCodeForm(forms.ModelForm):
     discount_fixed_cents = CentsAsDollarsField(
         required=False,
@@ -2156,6 +2167,17 @@ class DiscountCodeForm(forms.ModelForm):
         self._scoped_to = scoped_to
         self._created_by = created_by
 
+    def clean_discount_pct(self) -> int | None:
+        """A percent is 1 to 100: zero takes nothing off and more than 100 is not a price.
+
+        Every code's rule, the admin's (and the API's, #1796) as well as an instructor's: over 100 would
+        take a price below nothing, and a zero percent is read before a dollar amount, so it would hide one.
+        """
+        pct = self.cleaned_data["discount_pct"]
+        if pct is not None and not 1 <= pct <= 100:
+            raise forms.ValidationError("Percent off must be from 1 to 100.")
+        return pct
+
     def clean_code(self) -> str:
         """Uppercase the code and refuse one already taken, in any case (#1184).
 
@@ -2168,9 +2190,16 @@ class DiscountCodeForm(forms.ModelForm):
         return code
 
     def clean(self) -> dict:
+        """One discount: a percent or a dollar amount, never neither and never both.
+
+        Both was refused only for instructors until #1796: ``DiscountCode.apply_to`` reads the percent
+        first, so a dollar amount saved beside it was silently ignored at checkout.
+        """
         data = super().clean() or {}
         if not data.get("discount_pct") and not data.get("discount_fixed_cents"):
-            raise forms.ValidationError("Set either a percent OR a fixed-cents discount.")
+            raise forms.ValidationError(NO_DISCOUNT_MESSAGE)
+        if data.get("discount_pct") and data.get("discount_fixed_cents"):
+            raise forms.ValidationError(BOTH_DISCOUNTS_MESSAGE)
         return data
 
     def save(self, commit: bool = True) -> DiscountCode:
@@ -2279,19 +2308,6 @@ class InstructorDiscountCodeForm(DiscountCodeForm):
                 applies_to.initial = str(current)
         elif self.initial_offering is not None:
             applies_to.initial = str(self.initial_offering.pk)
-
-    def clean_discount_pct(self) -> int | None:
-        """A percent is 1 to 100: zero takes nothing off and more than 100 is not a price."""
-        pct = self.cleaned_data["discount_pct"]
-        if pct is not None and not 1 <= pct <= 100:
-            raise forms.ValidationError("Percent off must be from 1 to 100.")
-        return pct
-
-    def clean(self) -> dict:
-        data = super().clean()
-        if data.get("discount_pct") and data.get("discount_fixed_cents"):
-            raise forms.ValidationError("Pick a percent or a dollar amount off, not both.")
-        return data
 
     def save(self, commit: bool = True) -> DiscountCode:
         """Aim the code where Class says, and make a new one live; ``commit=False`` is not supported.

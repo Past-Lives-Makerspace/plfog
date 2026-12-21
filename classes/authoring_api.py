@@ -15,6 +15,11 @@ questions are site wide, saved through :class:`RegistrationQuestionForm` as the 
 Nothing here submits, approves or publishes a class, and a new class is never put on Eventbrite:
 both follow publish. The lifecycle steps (#1794) are :mod:`classes.lifecycle_actions`, the code
 the class screens' buttons run; only Cancel class has a body to check, in :func:`cancel_class`.
+
+Part 7 (#1796) writes Class Types, discount codes and a class's sale the same way, through the admin
+screens' own forms (:class:`CategoryForm`, :class:`DiscountCodeForm`, :class:`ClassSaleForm`), and
+reads a class's registrations as the admin Registrations page lists them. Nothing here changes a
+registration.
 """
 
 from __future__ import annotations
@@ -33,20 +38,27 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from classes import class_images, lifecycle_actions
 from classes.composer_saves import accepts_class_edit, accepts_new_class, save_class_edit, save_new_class
 from classes.forms import (
+    CategoryForm,
     ClassCancelForm,
     ClassOfferingForm,
+    ClassSaleForm,
     ClassSessionFormSet,
+    DiscountCodeForm,
     RegistrationQuestionForm,
     build_class_faq_formset,
 )
 from classes.serializers import (
     ManagedCancelSerializer,
+    ManagedCategoryHeroWriteSerializer,
+    ManagedCategoryWriteSerializer,
     ManagedClassWriteSerializer,
+    ManagedDiscountCodeWriteSerializer,
     ManagedFaqWriteSerializer,
     ManagedHeroWriteSerializer,
     ManagedImageWriteSerializer,
     ManagedQuestionWriteSerializer,
     ManagedReorderSerializer,
+    ManagedSaleWriteSerializer,
     ManagedSessionWriteSerializer,
 )
 from classes.models import (
@@ -55,6 +67,8 @@ from classes.models import (
     ClassImage,
     ClassOffering,
     ClassSession,
+    DiscountCode,
+    Registration,
     RegistrationQuestion,
     is_locked_class_faq,
 )
@@ -68,7 +82,7 @@ if TYPE_CHECKING:
 
 NOT_WRITABLE = "This field cannot be set here."
 NOT_AN_OBJECT = "Send a JSON object."
-WHOLE_CENTS = "Send the price as a whole number of cents."
+WHOLE_CENTS = "Send a whole number of cents."
 QUESTION_HAS_ANSWERS = (
     "This question has answers from past registrations, so it cannot be deleted. "
     "Retire it instead: send is_active false, which keeps its answers and stops asking it."
@@ -95,21 +109,30 @@ def typed(body: Any, shape: type[serializers.Serializer], *, partial: bool = Tru
     """
     if not isinstance(body, Mapping):
         raise ValidationError({NON_FIELD: [NOT_AN_OBJECT]})
-    _refuse({key: [NOT_WRITABLE] for key in body if key not in shape().fields})
-    if "price_cents" in body and shape is ManagedClassWriteSerializer:
-        price = body["price_cents"]
-        # Checked before the serializer, which would read "95.00" as 95 cents.
-        if not isinstance(price, int) or isinstance(price, bool):
-            raise ValidationError({"price_cents": [WHOLE_CENTS]})
+    fields = shape().fields
+    _refuse({key: [NOT_WRITABLE] for key in body if key not in fields})
+    # Checked before the serializer, which would read "95.00" as 95 cents. Null passes where the field takes it.
+    _refuse(
+        {
+            name: [WHOLE_CENTS]
+            for name in getattr(shape, "CENTS_FIELDS", ())
+            if name in body
+            and not (body[name] is None and fields[name].allow_null)
+            and (not isinstance(body[name], int) or isinstance(body[name], bool))
+        }
+    )
     checked = shape(data=body, partial=partial)
     checked.is_valid(raise_exception=True)
     return dict(checked.validated_data)
 
 
-#: A date's database constraint's own message, which Django adds beside the form's plainer one for
-#: the same refusal ("Session end time must be after start time."); the API answers the form's alone.
+#: A database constraint's own message, which Django adds beside the form's plainer one for the same
+#: refusal ("Session end time must be after start time.", "Set either a percent OR a fixed-cents
+#: discount."); the API answers the form's alone.
 _CONSTRAINT_REPEATS = frozenset(
-    str(constraint.get_violation_error_message()) for constraint in ClassSession._meta.constraints
+    str(constraint.get_violation_error_message())
+    for model in (ClassSession, DiscountCode)
+    for constraint in model._meta.constraints
 )
 
 
@@ -371,14 +394,14 @@ def reorder_ids(rows: QuerySet[Any], body: Any) -> list[int]:
     return ids
 
 
-def upload_hero(offering: ClassOffering, file: UploadedFile | None) -> None:
-    """Store ``file`` as the class's hero, as the composer's upload does.
+def upload_hero(owner: class_images.HeroOwner, file: UploadedFile | None) -> None:
+    """Store ``file`` as the hero of a class or a Class Type, as the composer's upload does.
 
     Raises:
         ValidationError: The composer's refusal, under ``image``.
     """
     try:
-        class_images.replace_hero(offering, file)
+        class_images.replace_hero(owner, file)
     except class_images.PhotoRefused as exc:
         raise ValidationError({"image": [exc.message]}) from None
 
@@ -508,3 +531,158 @@ def cancel_class(offering: ClassOffering, user: User, body: Any) -> lifecycle_ac
         full_refunder=user_has_refund_authority(user),
         tell_refunders=True,
     )
+
+
+# --- Part 7 (#1796): Class Types, discount codes, a class's sale and its registrations --------------
+
+SCOPE_SET_ON_CREATE = (
+    "A code's class is set when it is made. Change where it works with Re-assign on the Discount Codes page."
+)
+NO_SUCH_CLASS = "No class has id {pk}."
+UNKNOWN_STATUS = "Unknown status {status!r}. Use one of: {choices}."
+NO_APPROVAL_AUTHORITY = "You don't have permission to approve this discount code."
+
+
+def _form_with(form: BaseForm, changes: Mapping[str, Any]) -> dict[str, Any]:
+    """What ``form`` posts for its row as saved, with ``changes`` laid over it."""
+    data = composer_post(form)
+    data.update(changes)
+    return data
+
+
+def _as_dollars(changes: dict[str, Any], name: str) -> None:
+    """Turn whole cents under ``name`` into the dollars the form's :class:`CentsAsDollarsField` reads."""
+    if changes.get(name) is not None:
+        changes[name] = Decimal(changes[name]) / 100
+
+
+def _saved(form: BaseForm) -> Any:
+    """``form`` saved, or a 400 with its refusals by field."""
+    if not form.is_valid():
+        raise ValidationError(_errors(form))
+    return form.save()  # type: ignore[attr-defined]
+
+
+def save_category(category: Category | None, body: Any) -> Category:
+    """Create or change a Class Type as the admin Class Types screen does; its hero has its own route.
+
+    Raises:
+        ValidationError: Whatever the screen refuses, by field, with its messages.
+    """
+    changes = typed(body, ManagedCategoryWriteSerializer)
+    data = _form_with(CategoryForm(instance=category), changes)
+    saved: Category = _saved(CategoryForm(data, instance=category))
+    return saved
+
+
+def frame_category_hero(category: Category, body: Any) -> None:
+    """Save a Class Type's crop box, checked by the class composer's rule and to fit inside its photo.
+
+    Raises:
+        ValidationError: The box left out, one the composer refuses, no photo, or a box past the
+            photo's edges, under ``hero_crop``. Nothing is saved.
+    """
+    changes = typed(body, ManagedCategoryHeroWriteSerializer, partial=False)
+    try:
+        crop = class_images.hero_crop_box(changes["hero_crop"])
+    except DjangoValidationError as exc:
+        raise ValidationError({"hero_crop": exc.messages}) from None
+    refusal = class_images.category_crop_refusal(category, crop)
+    if refusal is not None:
+        raise ValidationError({"hero_crop": [refusal]})
+    class_images.frame_category_hero(category, crop)
+
+
+def save_discount_code(code: DiscountCode | None, user: User, body: Any) -> DiscountCode:
+    """Create or change a discount code as the admin Discount Codes screen does.
+
+    A new code starts unapproved, made by ``user``, as there; ``class_offering`` makes it work on that
+    one class only, as the screen's create from a class does. A class id that names no class is
+    refused rather than read as "everywhere", and an edit keeps where the code works.
+
+    Raises:
+        ValidationError: Whatever the screen refuses, by field, with its messages.
+    """
+    changes = typed(body, ManagedDiscountCodeWriteSerializer)
+    scoped_to: ClassOffering | None = None
+    if "class_offering" in changes:
+        pk = changes.pop("class_offering")
+        if code is not None:
+            raise ValidationError({"class_offering": [SCOPE_SET_ON_CREATE]})
+        if pk is not None:
+            scoped_to = ClassOffering.objects.filter(pk=pk).first()
+            if scoped_to is None:
+                raise ValidationError({"class_offering": [NO_SUCH_CLASS.format(pk=pk)]})
+    _switch_discount(changes)
+    _as_dollars(changes, "discount_fixed_cents")
+    data = _form_with(DiscountCodeForm(instance=code, offers_members_only=True), changes)
+    form = DiscountCodeForm(
+        data,
+        instance=code,
+        scoped_to=scoped_to,
+        created_by=user if code is None else None,
+        offers_members_only=True,
+    )
+    saved: DiscountCode = _saved(form)
+    return saved
+
+
+#: A code's two kinds of discount; it holds one (``DiscountCodeForm.clean``).
+_DISCOUNT_KINDS = ("discount_pct", "discount_fixed_cents")
+
+
+def _switch_discount(changes: dict[str, Any]) -> None:
+    """A body sending one kind of discount alone switches the code to it: the other is cleared.
+
+    So ``{"discount_fixed_cents": 5000}`` turns a percent code into $50 off. Sending both, each with a
+    value, is left for the form to refuse; sending one as null clears nothing.
+    """
+    sent = [name for name in _DISCOUNT_KINDS if name in changes]
+    if len(sent) == 1 and changes[sent[0]] is not None:
+        other = next(name for name in _DISCOUNT_KINDS if name != sent[0])
+        changes[other] = None
+
+
+def approve_discount_code(code: DiscountCode, user: User) -> None:
+    """Approve ``code`` as the Discount Codes screen's Approve does: only someone who may approve codes.
+
+    Raises:
+        PermissionDenied: ``user`` may not approve codes (an admin whose membership is not active). Nothing changes.
+    """
+    if not code.can_be_approved_by(user):
+        raise PermissionDenied(NO_APPROVAL_AUTHORITY)
+    code.approve(user)
+
+
+def save_sale(offering: ClassOffering, body: Any) -> ClassOffering:
+    """Start or change the class's sale as the Put This Class On Sale modal does; fields left out stay as saved.
+
+    Raises:
+        ValidationError: Whatever the modal refuses, by field, with its messages (a class with no
+            price under ``non_field_errors``). Nothing is saved.
+    """
+    changes = typed(body, ManagedSaleWriteSerializer)
+    _as_dollars(changes, "sale_amount_cents")
+    data = _form_with(ClassSaleForm(instance=offering), changes)
+    saved: ClassOffering = _saved(ClassSaleForm(data, instance=offering))
+    return saved
+
+
+def class_registrations(offering: ClassOffering, status: str = "") -> QuerySet[Registration]:
+    """The class's registrations, every status, as the admin Registrations page lists them for this class.
+
+    In sign-up order, oldest first, which on ``status`` waitlisted is waitlist order
+    (:attr:`Registration.waitlist_position`). Read with their answers and refunds in a fixed number of queries.
+
+    Raises:
+        ValidationError: ``status`` is not a registration status.
+    """
+    rows = offering.registrations.prefetch_related("custom_answers__question", "refunds").order_by(
+        "registered_at", "pk"
+    )
+    if not status:
+        return rows
+    if status not in Registration.Status.values:
+        choices = ", ".join(Registration.Status.values)
+        raise ValidationError({"status": [UNKNOWN_STATUS.format(status=status, choices=choices)]})
+    return rows.filter(status=status)
