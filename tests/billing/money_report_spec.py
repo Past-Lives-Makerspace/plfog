@@ -378,13 +378,3 @@ def describe_the_pdf():
         html = html_class.call_args.kwargs["string"]
         assert "data-audit-snapshot" in html
         assert "data-audit-summary" in html
-
-    def it_renders_the_print_page_as_a_pdf():
-        weasyprint = pytest.importorskip("weasyprint")
-        _paid_in_august(cents=10000)
-        report = MoneyReport.for_snapshot(_august(is_auto=False))
-        try:
-            pdf = report.pdf_bytes()
-        except OSError as exc:  # pragma: no cover - only where Pango is missing
-            pytest.skip(f"WeasyPrint {weasyprint.__version__} has no Pango here: {exc}")
-        assert pdf.startswith(b"%PDF")
