@@ -576,16 +576,20 @@ def save_category(category: Category | None, body: Any) -> Category:
 
 
 def frame_category_hero(category: Category, body: Any) -> None:
-    """Save a Class Type's crop box, checked by the class composer's rule.
+    """Save a Class Type's crop box, checked by the class composer's rule and to fit inside its photo.
 
     Raises:
-        ValidationError: The box left out, or one the composer refuses, under ``hero_crop``. Nothing is saved.
+        ValidationError: The box left out, one the composer refuses, no photo, or a box past the
+            photo's edges, under ``hero_crop``. Nothing is saved.
     """
     changes = typed(body, ManagedCategoryHeroWriteSerializer, partial=False)
     try:
         crop = class_images.hero_crop_box(changes["hero_crop"])
     except DjangoValidationError as exc:
         raise ValidationError({"hero_crop": exc.messages}) from None
+    refusal = class_images.category_crop_refusal(category, crop)
+    if refusal is not None:
+        raise ValidationError({"hero_crop": [refusal]})
     class_images.frame_category_hero(category, crop)
 
 
@@ -609,6 +613,7 @@ def save_discount_code(code: DiscountCode | None, user: User, body: Any) -> Disc
             scoped_to = ClassOffering.objects.filter(pk=pk).first()
             if scoped_to is None:
                 raise ValidationError({"class_offering": [NO_SUCH_CLASS.format(pk=pk)]})
+    _switch_discount(changes)
     _as_dollars(changes, "discount_fixed_cents")
     data = _form_with(DiscountCodeForm(instance=code, offers_members_only=True), changes)
     form = DiscountCodeForm(
@@ -620,6 +625,22 @@ def save_discount_code(code: DiscountCode | None, user: User, body: Any) -> Disc
     )
     saved: DiscountCode = _saved(form)
     return saved
+
+
+#: A code's two kinds of discount; it holds one (``DiscountCodeForm.clean``).
+_DISCOUNT_KINDS = ("discount_pct", "discount_fixed_cents")
+
+
+def _switch_discount(changes: dict[str, Any]) -> None:
+    """A body sending one kind of discount alone switches the code to it: the other is cleared.
+
+    So ``{"discount_fixed_cents": 5000}`` turns a percent code into $50 off. Sending both, each with a
+    value, is left for the form to refuse; sending one as null clears nothing.
+    """
+    sent = [name for name in _DISCOUNT_KINDS if name in changes]
+    if len(sent) == 1 and changes[sent[0]] is not None:
+        other = next(name for name in _DISCOUNT_KINDS if name != sent[0])
+        changes[other] = None
 
 
 def approve_discount_code(code: DiscountCode, user: User) -> None:

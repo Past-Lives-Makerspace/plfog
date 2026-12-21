@@ -36,6 +36,9 @@ NO_FILE = "No file provided."
 GALLERY_FULL = f"A class can have at most {MAX_GALLERY_IMAGES} images."
 CROP_MALFORMED = "Crop box is malformed; clear it and try again."
 CROP_NOT_POSITIVE = "Crop box must be a positive rectangle."
+CROP_NO_PHOTO = "Upload a photo before setting its crop box."
+CROP_UNREADABLE_PHOTO = "The photo could not be read. Upload it again, then set the crop box."
+CROP_PAST_PHOTO = "The crop box must fit inside the photo, which is {width} by {height} pixels."
 FOCUS_MALFORMED = "Focal point is malformed; clear it and try again."
 FOCUS_OUT_OF_RANGE = "Focal point must be between 0 and 100."
 #: The largest value a crop box column holds (``PositiveIntegerField``); a bigger one would fail the row's write.
@@ -169,8 +172,29 @@ def frame_hero(offering: ClassOffering, changes: dict[str, Any]) -> None:
         offering.save(update_fields=fields)
 
 
+def category_crop_refusal(category: Category, crop: dict[str, int]) -> str | None:
+    """Why ``crop`` cannot go on this Class Type's photo, or None when it fits inside it.
+
+    A Class Type has no cropped copy to clamp a box to the photo's edges, as a class's has
+    (:func:`core.images.cut_hero_crop`): its pages centre the photo on the box itself
+    (``hero_object_position``), so a box past the photo would push the photo off its frame.
+    """
+    if not category.hero_image:
+        return CROP_NO_PHOTO
+    try:
+        width, height = category.hero_image.width, category.hero_image.height
+    except (OSError, ValueError):
+        return CROP_UNREADABLE_PHOTO
+    if crop["x"] + crop["w"] > width or crop["y"] + crop["h"] > height:
+        return CROP_PAST_PHOTO.format(width=width, height=height)
+    return None
+
+
 def frame_category_hero(category: Category, crop: dict[str, int]) -> None:
-    """Save a checked crop box on a Class Type's hero. Its pages centre the photo on the box (``hero_object_position``)."""
+    """Save a crop box :func:`category_crop_refusal` passed on a Class Type's hero.
+
+    Its pages centre the photo on the box (``hero_object_position``).
+    """
     apply_hero_crop(category, crop)
     category.save(update_fields=list(HERO_CROP_FIELDS))
 

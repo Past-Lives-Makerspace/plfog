@@ -28,7 +28,9 @@ from classes.authoring_api import NOT_WRITABLE, UNKNOWN_STATUS, WHOLE_CENTS
 from classes.factories import ClassOfferingFactory, RegistrationFactory
 from classes.forms import ClassSaleForm
 from classes.models import ClassOffering, Registration, RegistrationAnswer, RegistrationQuestion
+from core.integrations.eventbrite import EventbriteClient, EventbriteSync
 from membership.models import Member
+from tests.classes.eventbrite_listing_spec import FakeEventbrite, _listed
 
 pytestmark = pytest.mark.django_db
 
@@ -136,12 +138,23 @@ def describe_the_sale():
         offering.refresh_from_db()
         assert (offering.sale_percent, offering.sale_banner_text, offering.sale_kind) == (30, "Spring", "percent")
 
-    def it_sends_a_listed_class_back_to_eventbrite_as_the_modal_does(admin_client: APIClient, offering: ClassOffering):
-        with patch.object(ClassOffering, "mark_eventbrite_edit_saved", autospec=True) as marked:
-            admin_client.put(_sale(offering), {"sale_kind": "percent", "sale_percent": 20}, format="json")
-            admin_client.delete(_sale(offering))
+    @pytest.mark.parametrize("step", ["start", "end"])
+    def it_leaves_a_listed_class_for_the_eventbrite_retry_tick_as_the_modal_does(admin_client: APIClient, step: str):
+        fake = FakeEventbrite()
+        listed = _listed(price_cents=9500, sale_enabled=step == "end", sale_percent=20)
 
-        assert [call.args[0].pk for call in marked.call_args_list] == [offering.pk, offering.pk]
+        with patch.object(EventbriteClient, "from_settings", return_value=fake):
+            if step == "start":
+                response = admin_client.put(_sale(listed), {"sale_kind": "percent", "sale_percent": 20}, format="json")
+            else:
+                response = admin_client.delete(_sale(listed))
+
+        assert response.status_code in (200, 204)
+        listed.refresh_from_db()
+        assert fake.calls == []
+        assert listed.eventbrite_sync_state == ClassOffering.EventbriteSyncState.PENDING
+        assert listed.eventbrite_sync_error == EventbriteSync.EDIT_SAVED
+        assert listed.sale_enabled is (step == "start")
 
     @pytest.mark.parametrize(
         ("body", "field", "modal"),

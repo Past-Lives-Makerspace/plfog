@@ -18,7 +18,7 @@ from rest_framework.test import APIClient
 
 from classes.authoring_api import NO_APPROVAL_AUTHORITY, NO_SUCH_CLASS, NOT_WRITABLE, SCOPE_SET_ON_CREATE, WHOLE_CENTS
 from classes.factories import ClassOfferingFactory, DiscountCodeFactory, InstructorFactory, RegistrationFactory
-from classes.forms import DiscountCodeForm
+from classes.forms import BOTH_DISCOUNTS_MESSAGE, DiscountCodeForm
 from classes.models import DiscountCode, Registration
 from classes.serializers import MAX_ID
 from membership.models import Member
@@ -292,6 +292,73 @@ def describe_changing():
         assert response.json() == {"non_field_errors": [NO_DISCOUNT]}
         code.refresh_from_db()
         assert code.discount_pct == 20
+
+
+def describe_one_kind_of_discount():
+    """A code holds a percent or a dollar amount, never both: checkout reads only the percent (``apply_to``)."""
+
+    def it_switches_a_percent_code_to_a_dollar_amount_sent_alone(admin_client: APIClient):
+        code = DiscountCodeFactory(code="SPRING5", discount_pct=5)
+
+        response = admin_client.patch(_one(code), {"discount_fixed_cents": 5000}, format="json")
+
+        assert response.status_code == 200
+        code.refresh_from_db()
+        assert (code.discount_pct, code.discount_fixed_cents) == (None, 5000)
+        assert code.apply_to(9500) == 4500
+
+    def it_switches_a_dollar_code_to_a_percent_sent_alone(admin_client: APIClient):
+        code = DiscountCodeFactory(code="FIFTY", discount_pct=None, discount_fixed_cents=5000)
+
+        response = admin_client.patch(_one(code), {"discount_pct": 10}, format="json")
+
+        assert response.status_code == 200
+        code.refresh_from_db()
+        assert (code.discount_pct, code.discount_fixed_cents) == (10, None)
+
+    def it_clears_nothing_when_the_one_sent_is_null(admin_client: APIClient):
+        code = DiscountCodeFactory(code="FIFTY", discount_pct=None, discount_fixed_cents=5000)
+
+        response = admin_client.patch(_one(code), {"discount_pct": None}, format="json")
+
+        assert response.status_code == 200
+        code.refresh_from_db()
+        assert code.discount_fixed_cents == 5000
+
+    def it_refuses_both_in_one_edit_and_keeps_the_code_as_it_was(admin_client: APIClient):
+        code = DiscountCodeFactory(code="SPRING5", discount_pct=5)
+
+        response = admin_client.patch(_one(code), {"discount_pct": 5, "discount_fixed_cents": 5000}, format="json")
+
+        assert response.status_code == 400
+        assert response.json() == {"non_field_errors": [BOTH_DISCOUNTS_MESSAGE]}
+        code.refresh_from_db()
+        assert (code.discount_pct, code.discount_fixed_cents) == (5, None)
+
+    def it_refuses_both_on_create(admin_client: APIClient):
+        response = admin_client.post(
+            LIST, {"code": "BOTH", "discount_pct": 5, "discount_fixed_cents": 5000}, format="json"
+        )
+
+        assert response.status_code == 400
+        assert response.json() == {"non_field_errors": [BOTH_DISCOUNTS_MESSAGE]}
+        assert not DiscountCode.objects.exists()
+
+    def it_refuses_both_on_the_admin_screens_create_and_edit(portal: Client):
+        both = {"code": "BOTH", "discount_pct": "5", "discount_fixed_cents": "50.00", "is_active": "on"}
+
+        created = portal.post(reverse("classes:admin_discount_code_create"), both)
+        code = DiscountCodeFactory(code="SPRING5", discount_pct=5)
+        edited = portal.post(
+            reverse("classes:admin_discount_code_edit", kwargs={"pk": code.pk}), {**both, "code": "SPRING5"}
+        )
+
+        for response in (created, edited):
+            assert response.status_code == 200
+            assert BOTH_DISCOUNTS_MESSAGE in response.content.decode()
+        assert not DiscountCode.objects.filter(code="BOTH").exists()
+        code.refresh_from_db()
+        assert code.discount_fixed_cents is None
 
 
 def describe_approving():

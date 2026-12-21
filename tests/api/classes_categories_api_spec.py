@@ -15,7 +15,9 @@ import pytest
 from django.contrib.messages import get_messages
 from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import connection
 from django.test import Client
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from PIL import Image
 from rest_framework.test import APIClient
@@ -106,6 +108,38 @@ def describe_listing():
         assert admin_client.patch(f"{LIST}987654/", {"name": "x"}, format="json").status_code == 404
         assert admin_client.delete(f"{LIST}987654/").status_code == 404
         assert admin_client.delete(f"{LIST}987654/hero/").status_code == 404
+
+
+def describe_the_class_count():
+    """``classes`` is the count the delete refuses on, so 0 always means a delete will go through."""
+
+    def it_counts_a_class_whose_record_alone_is_filed_under_it(admin_client: APIClient, woodworking: Category):
+        ClassRecord.objects.create(slug="lone-record", title="Lone Record", category=woodworking)
+
+        assert admin_client.get(_one(woodworking)).json()["classes"] == 1
+        assert admin_client.delete(_one(woodworking)).status_code == 409
+
+    def it_counts_runs_not_also_listed_classes(admin_client: APIClient, woodworking: Category):
+        ClassOfferingFactory(category=woodworking)
+        ClassOfferingFactory(category=woodworking)
+        ClassOfferingFactory().also_listed_under.add(woodworking)
+
+        assert admin_client.get(_one(woodworking)).json()["classes"] == 2
+
+    def it_lists_in_the_same_number_of_queries_however_many_class_types(admin_client: APIClient):
+        def add(count: int) -> None:
+            for _ in range(count):
+                ClassOfferingFactory(category=CategoryFactory(guild=GuildFactory()))
+
+        add(2)
+        with CaptureQueriesContext(connection) as few:
+            admin_client.get(LIST)
+        add(5)
+        with CaptureQueriesContext(connection) as many:
+            response = admin_client.get(LIST)
+
+        assert response.status_code == 200
+        assert len(many) == len(few)
 
 
 def describe_creating():
@@ -382,6 +416,59 @@ def describe_the_hero():
 
         assert response.status_code == 400
         assert response.json() == {"card_focus": [NOT_WRITABLE]}
+
+    def it_takes_a_box_the_size_of_the_whole_photo(admin_client: APIClient, woodworking: Category):
+        admin_client.put(_hero(woodworking), {"image": _upload()}, format="multipart")
+
+        response = admin_client.patch(
+            _hero(woodworking), {"hero_crop": {"x": 0, "y": 0, "w": 40, "h": 30}}, format="json"
+        )
+
+        assert response.status_code == 200
+        assert Category.objects.get(pk=woodworking.pk).hero_object_position == "50.0% 50.0%"
+
+    @pytest.mark.parametrize(
+        "box",
+        [
+            {"x": 0, "y": 0, "w": 41, "h": 10},
+            {"x": 0, "y": 0, "w": 10, "h": 31},
+            {"x": 35, "y": 0, "w": 10, "h": 10},
+            {"x": 0, "y": 25, "w": 10, "h": 10},
+            {"x": 0, "y": 0, "w": 1400, "h": 1400},
+        ],
+    )
+    def it_refuses_a_box_past_the_photos_edges_and_keeps_the_one_it_had(
+        admin_client: APIClient, woodworking: Category, box: dict[str, int]
+    ):
+        admin_client.put(_hero(woodworking), {"image": _upload()}, format="multipart")
+        admin_client.patch(_hero(woodworking), {"hero_crop": {"x": 1, "y": 1, "w": 5, "h": 5}}, format="json")
+
+        response = admin_client.patch(_hero(woodworking), {"hero_crop": box}, format="json")
+
+        assert response.status_code == 400
+        assert response.json() == {"hero_crop": [class_images.CROP_PAST_PHOTO.format(width=40, height=30)]}
+        woodworking.refresh_from_db()
+        assert woodworking.hero_crop_box == (1, 1, 5, 5)
+
+    def it_refuses_a_box_on_a_class_type_with_no_photo(admin_client: APIClient, woodworking: Category):
+        response = admin_client.patch(
+            _hero(woodworking), {"hero_crop": {"x": 0, "y": 0, "w": 5, "h": 5}}, format="json"
+        )
+
+        assert response.status_code == 400
+        assert response.json() == {"hero_crop": [class_images.CROP_NO_PHOTO]}
+        woodworking.refresh_from_db()
+        assert woodworking.hero_crop_box == (None, None, None, None)
+
+    def it_refuses_a_box_on_a_photo_that_cannot_be_read(admin_client: APIClient, woodworking: Category):
+        Category.objects.filter(pk=woodworking.pk).update(hero_image="classes/categories/gone-1796.png")
+
+        response = admin_client.patch(
+            _hero(woodworking), {"hero_crop": {"x": 0, "y": 0, "w": 5, "h": 5}}, format="json"
+        )
+
+        assert response.status_code == 400
+        assert response.json() == {"hero_crop": [class_images.CROP_UNREADABLE_PHOTO]}
 
     def it_removes_the_photo_and_its_box(admin_client: APIClient, woodworking: Category):
         admin_client.put(_hero(woodworking), {"image": _upload()}, format="multipart")

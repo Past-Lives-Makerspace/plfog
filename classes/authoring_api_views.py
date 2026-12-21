@@ -21,7 +21,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db.models import Count, ProtectedError
+from django.db.models import ProtectedError
 from django.shortcuts import get_object_or_404
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiExample, OpenApiParameter, extend_schema_view, inline_serializer
@@ -1039,11 +1039,7 @@ class ManagedCategoryViewSet(viewsets.GenericViewSet):
         return super().get_parsers()
 
     def get_queryset(self) -> Any:
-        return (
-            Category.objects.select_related("guild")
-            .annotate(class_count=Count("classes"))
-            .order_by("sort_order", "name", "pk")
-        )
+        return Category.with_class_count().select_related("guild").order_by("sort_order", "name", "pk")
 
     def _answer(self, pk: int, code: int = status.HTTP_200_OK) -> Response:
         return Response(self.get_serializer(self.get_queryset().get(pk=pk)).data, status=code)
@@ -1093,7 +1089,8 @@ class ManagedCategoryViewSet(viewsets.GenericViewSet):
         "Set a Class Type's hero crop box.",
         ADMIN_TOKEN,
         "`hero_crop` is a box in the uploaded photo's pixels, required, checked as the class composer checks "
-        "a class's box; the Class Type's pages centre the photo on it.",
+        "a class's box, and it must fit inside the photo: a Class Type with no photo, or a box past the photo's "
+        "edges, is a 400 under `hero_crop`. The Class Type's pages centre the photo on it.",
         request=ManagedCategoryHeroWriteSerializer,
         responses=ManagedCategoryHeroSerializer,
         examples=[
@@ -1164,8 +1161,8 @@ _DISCOUNT_SCREEN = (
     create=operation(
         "Make a discount code.",
         ADMIN_TOKEN,
-        f"{_DISCOUNT_SCREEN} It needs a `code` and either `discount_pct` (1 to 100) or `discount_fixed_cents`. "
-        "It starts unapproved, as an admin's code does, so checkout refuses it until it is approved with "
+        f"{_DISCOUNT_SCREEN} It needs a `code` and one discount: `discount_pct` (1 to 100) or "
+        "`discount_fixed_cents`, never both, since checkout would read only the percent. It starts unapproved, as an admin's code does, so checkout refuses it until it is approved with "
         "`approve/`. `class_offering` makes it work on that one class only; left out it works everywhere.",
         request=ManagedDiscountCodeWriteSerializer,
         responses={201: ManagedDiscountCodeSerializer},
@@ -1181,15 +1178,22 @@ _DISCOUNT_SCREEN = (
     partial_update=operation(
         "Change a discount code.",
         ADMIN_TOKEN,
-        f"{_DISCOUNT_SCREEN} Fields left out keep their saved value. Send `is_active: false` to stop a code "
-        "without deleting it. Where a code works is set when it is made: `class_offering` here is a 400.",
+        f"{_DISCOUNT_SCREEN} Fields left out keep their saved value. Sending one kind of discount alone "
+        "switches the code to it: `discount_fixed_cents` on a percent code clears its percent, and "
+        "`discount_pct` on a dollar code clears its amount. Sending both, each with a value, is a 400. Send "
+        "`is_active: false` to stop a code without deleting it. Where a code works is set when it is made: "
+        "`class_offering` here is a 400.",
         request=ManagedDiscountCodeWriteSerializer,
-        examples=[OpenApiExample("Switch it off", value={"is_active": False}, request_only=True)],
+        examples=[
+            OpenApiExample("Switch it off", value={"is_active": False}, request_only=True),
+            OpenApiExample("Make it $50 off", value={"discount_fixed_cents": 5000}, request_only=True),
+        ],
     ),
     destroy=operation(
         "Delete a discount code.",
         ADMIN_TOKEN,
-        "As the screen's Delete. Registrations that used it keep what they paid.",
+        "As the screen's Delete. Registrations that used it keep what they paid, but lose the record of which "
+        "code they used. To stop a code and keep that record, send `is_active: false` instead.",
         responses={204: None},
     ),
 )

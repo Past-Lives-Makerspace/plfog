@@ -26,6 +26,7 @@ from django.db import IntegrityError, models, transaction
 from django.db.models import (
     Case,
     CheckConstraint,
+    Count,
     DurationField,
     Exists,
     ExpressionWrapper,
@@ -286,25 +287,38 @@ class Category(HeroCropMixin, models.Model):
         if self.pk and old_guild_id != self.guild_id and guild_written:
             self._repoint_pending_classes()
 
+    @classmethod
+    def with_class_count(cls) -> "models.QuerySet[Category]":
+        """Class Types with ``class_count``, how many classes are filed under each, in one query (#1796).
+
+        The one count behind both the API's ``classes`` and :meth:`delete_unused`: the runs filed
+        under it (``ClassOffering.category``), or, with none, the classes (``ClassRecord.category``),
+        since both protect it. A class whose runs all moved or went keeps its record only until they
+        do (#1260), so a record here with no run here is rare, but it still blocks a delete and so it
+        counts. A class only also listed under it does not.
+        """
+
+        def filed(model: type[models.Model]) -> Coalesce:
+            rows = model._default_manager.filter(category=OuterRef("pk")).order_by().values("category")
+            return Coalesce(Subquery(rows.annotate(n=Count("pk")).values("n")), 0)
+
+        return cls.objects.alias(_runs=filed(ClassOffering), _records=filed(ClassRecord)).annotate(
+            class_count=Case(When(_runs__gt=0, then=F("_runs")), default=F("_records"))
+        )
+
     def delete_unused(self) -> None:
         """Delete this Class Type, refused while any class is filed under it: the admin screen's and the API's delete.
 
-        A class run (``ClassOffering.category``) and the class it belongs to (``ClassRecord.category``)
-        both protect it. A class only also listed under it does not: that listing goes with it.
+        Counted by :meth:`with_class_count`. A class only also listed under it loses that listing.
 
         Raises:
             CategoryInUse: Classes are filed under it, with how many. Nothing is deleted.
         """
-        in_use = self.classes.count()
+        # The count is an annotation the type checker cannot see through the classmethod.
+        in_use: int = getattr(type(self).with_class_count().get(pk=self.pk), "class_count")
         if in_use:
             raise CategoryInUse(in_use)
-        try:
-            with transaction.atomic():
-                self.delete()
-        except models.ProtectedError:
-            # A class whose runs all moved or went keeps its record only until they do (#1260), so a
-            # record filed here with no run here is rare; it still blocks, and is counted.
-            raise CategoryInUse(self.class_records.count()) from None
+        self.delete()
 
     @classmethod
     def with_classes_to_book(cls) -> "models.QuerySet[Category]":

@@ -2101,6 +2101,12 @@ class ClassGuildMoveForm(forms.Form):
         return None if value == self.NO_GUILD else self.guilds_by_value[value]
 
 
+#: A code with no discount, refused by :class:`DiscountCodeForm`.
+NO_DISCOUNT_MESSAGE = "Set either a percent OR a fixed-cents discount."
+#: A code with a percent and a dollar amount, refused by :class:`DiscountCodeForm`: checkout reads only the percent.
+BOTH_DISCOUNTS_MESSAGE = "Pick a percent or a dollar amount off, not both."
+
+
 class DiscountCodeForm(forms.ModelForm):
     discount_fixed_cents = CentsAsDollarsField(
         required=False,
@@ -2184,9 +2190,16 @@ class DiscountCodeForm(forms.ModelForm):
         return code
 
     def clean(self) -> dict:
+        """One discount: a percent or a dollar amount, never neither and never both.
+
+        Both was refused only for instructors until #1796: ``DiscountCode.apply_to`` reads the percent
+        first, so a dollar amount saved beside it was silently ignored at checkout.
+        """
         data = super().clean() or {}
         if not data.get("discount_pct") and not data.get("discount_fixed_cents"):
-            raise forms.ValidationError("Set either a percent OR a fixed-cents discount.")
+            raise forms.ValidationError(NO_DISCOUNT_MESSAGE)
+        if data.get("discount_pct") and data.get("discount_fixed_cents"):
+            raise forms.ValidationError(BOTH_DISCOUNTS_MESSAGE)
         return data
 
     def save(self, commit: bool = True) -> DiscountCode:
@@ -2295,12 +2308,6 @@ class InstructorDiscountCodeForm(DiscountCodeForm):
                 applies_to.initial = str(current)
         elif self.initial_offering is not None:
             applies_to.initial = str(self.initial_offering.pk)
-
-    def clean(self) -> dict:
-        data = super().clean()
-        if data.get("discount_pct") and data.get("discount_fixed_cents"):
-            raise forms.ValidationError("Pick a percent or a dollar amount off, not both.")
-        return data
 
     def save(self, commit: bool = True) -> DiscountCode:
         """Aim the code where Class says, and make a new one live; ``commit=False`` is not supported.

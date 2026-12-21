@@ -484,7 +484,7 @@ the admin Class Types screen saves them:
 | `GET` or `PATCH .../categories/<id>/` | Reads or changes one. Fields you leave out keep their saved value. |
 | `DELETE .../categories/<id>/` | Deletes one no class is filed under. Answers `204`. |
 | `PUT .../categories/<id>/hero/` | Uploads its photo, replacing the one it had. Multipart, the file in `image`. It starts with no crop box. |
-| `PATCH .../categories/<id>/hero/` | Sets the crop box, `hero_crop: {"x", "y", "w", "h"}` in the uploaded photo's pixels; its pages centre the photo on it. JSON. |
+| `PATCH .../categories/<id>/hero/` | Sets the crop box, `hero_crop: {"x", "y", "w", "h"}` in the uploaded photo's pixels; its pages centre the photo on it. The box must fit inside the photo, and a Class Type with no photo takes none. JSON. |
 | `DELETE .../categories/<id>/hero/` | Removes the photo and its box. |
 
 What the screen refuses is a `400` naming the field with its words, for example a name or slug
@@ -514,10 +514,13 @@ as the admin Discount Codes screen saves them:
 | `POST .../discount-codes/` | Makes a code. Answers `201`. |
 | `GET` or `PATCH .../discount-codes/<id>/` | Reads or changes one. Fields you leave out keep their saved value. |
 | `POST .../discount-codes/<id>/approve/` | Approves it, so checkout takes it. No body. |
-| `DELETE .../discount-codes/<id>/` | Deletes it. Registrations that used it keep what they paid. |
+| `DELETE .../discount-codes/<id>/` | Deletes it. Registrations that used it keep what they paid, but lose the record of which code they used; `is_active: false` stops a code and keeps that record. |
 
-A code needs `code` (stored in capitals) and either `discount_pct`, 1 to 100, or
-`discount_fixed_cents`, whole cents. `valid_from` and `valid_until` are dates, `max_uses` null is
+A code needs `code` (stored in capitals) and one discount: `discount_pct`, 1 to 100, or
+`discount_fixed_cents`, whole cents, never both, since checkout would read only the percent. A
+`PATCH` sending one kind alone switches the code to it: `{"discount_fixed_cents": 5000}` on a
+percent code clears the percent and makes it $50 off. Sending both, each with a value, is a `400`,
+`{"non_field_errors": ["Pick a percent or a dollar amount off, not both."]}`. `valid_from` and `valid_until` are dates, `max_uses` null is
 unlimited, `is_active: false` stops a code without deleting it, and `members_only` takes it only
 from a signed in member whose membership is active. What the screen refuses is a `400` with its
 words, for example `{"code": ["That code is already taken. Pick another."]}` or, with neither a
