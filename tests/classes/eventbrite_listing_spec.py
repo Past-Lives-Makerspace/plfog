@@ -58,9 +58,13 @@ _EVENTBRITE_LOCKED = [
 
 
 def _publish(offering: ClassOffering, actor: User | None = None) -> None:
-    """Publish and run what it queues on commit, as the task worker does right after the request."""
+    """Publish and run what it queues on commit, as the task worker does right after the request.
+
+    The task syncs its own copy of the row, so ``offering`` is read back to hold what it saved.
+    """
     with TestCase.captureOnCommitCallbacks(execute=True):
         offering.publish(actor)
+    offering.refresh_from_db()
 
 
 class FakeEventbrite:
