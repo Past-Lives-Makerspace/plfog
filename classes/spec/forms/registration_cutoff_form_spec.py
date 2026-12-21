@@ -53,10 +53,10 @@ def describe_the_fields():
         assert form.fields["registration_cutoff_enabled"].initial is False
         assert form.fields["registration_cutoff_hours"].initial == 48
 
-    def it_binds_the_toggle_to_the_composer_state_and_bounds_the_box(form_class):
+    def it_binds_the_hours_to_the_cards_state_and_bounds_the_box(form_class):
         form = form_class()
-        assert form.fields["registration_cutoff_enabled"].widget.attrs["x-model"] == "registrationCutoff"
         attrs = form.fields["registration_cutoff_hours"].widget.attrs
+        assert attrs["x-model"] == "hours"
         assert (attrs["min"], attrs["max"]) == (1, 720)
         assert form.fields["registration_cutoff_hours"].required is False
 
@@ -64,9 +64,9 @@ def describe_the_fields():
         assert step_for_field("registration_cutoff_enabled") == 3
         assert step_for_field("registration_cutoff_hours") == 3
 
-    def it_is_not_on_the_published_class_light_edit():
+    def it_is_on_the_published_class_edit_for_everyone_since_1827():
         fields = set(TeachPublishedClassForm().fields)
-        assert {"registration_cutoff_enabled", "registration_cutoff_hours"}.isdisjoint(fields)
+        assert {"registration_cutoff_enabled", "registration_cutoff_hours"} <= fields
 
 
 def describe_clean():

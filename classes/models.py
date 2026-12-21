@@ -4738,21 +4738,47 @@ class ClassOffering(HeroCropMixin, models.Model):
     def close_would_cancel_for_minimum(
         self, *, first_session_at: datetime | None, cutoff_hours: int | None, minimum: int | None, now: datetime
     ) -> bool:
-        """Whether saving these dates on this saved row would close registration on a class under its minimum (#1182).
+        """Whether saving these settings on this saved row would cancel a live class right away (#1182, #1827).
 
-        True when this live class's registration is still open, the new first session and
-        cutoff put the close at or before ``now`` with the session still ahead, and its
-        confirmed signups are under ``minimum``: the sweep would cancel it on its next run.
-        Call it on the row as the database holds it, never on a form's instance, which
-        ``is_valid`` has already overwritten with the posted values.
+        True when the new first session and cutoff put the close at or before ``now`` with the
+        session still ahead (registration closing on this save, or already closed), and its
+        confirmed signups are under ``minimum``: the sweep would cancel it on its next run. A
+        class whose registration has already closed counts too, since its own instructors may
+        raise the minimum after the close. Call it on the row as the database holds it, never
+        on a form's instance, which ``is_valid`` has already overwritten with the posted values.
         """
         if self.status != self.Status.PUBLISHED or not minimum or cutoff_hours is None or first_session_at is None:
             return False
-        if self.minimum_signups_locked or first_session_at <= now:
+        if first_session_at <= now:
             return False
         if first_session_at - timedelta(hours=cutoff_hours) > now:
             return False
-        return self.registrations.filter(status=RegistrationStatus.CONFIRMED).count() < minimum
+        return self.confirmed_signup_count < minimum
+
+    @property
+    def confirmed_signup_count(self) -> int:
+        """How many signups are confirmed: what the minimum is checked against."""
+        return self.registrations.filter(status=RegistrationStatus.CONFIRMED).count()
+
+    def registration_status_chips(self) -> list[tuple[str, str]]:
+        """The live edit page's status chips (#1827): registration open or closed, seats, minimum.
+
+        Returns:
+            ``(text, modifier)`` pairs; the modifier is the chip's colour, empty for none.
+        """
+        closes_at = self.registration_closes_at
+        closed = closes_at is not None and closes_at <= timezone.now()
+        chips = [
+            ("Registration closed", "closed") if closed else ("Registration open", "open"),
+            (f"{self.seats_taken} of {self.capacity} signed up", ""),
+        ]
+        if self.minimum_signups and closes_at is not None:
+            if self.confirmed_signup_count >= self.minimum_signups:
+                runs = ": the class runs" if closed else ""
+                chips.append((f"Minimum of {self.minimum_signups} met{runs}", "met"))
+            else:
+                chips.append((f"Minimum of {self.minimum_signups} not met yet", ""))
+        return chips
 
     @property
     def shows_minimum_signups(self) -> bool:

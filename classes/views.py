@@ -3383,6 +3383,7 @@ def _teach_published_class_edit(request: HttpRequest, offering: ClassOffering, t
         and (formset is None or formset.is_valid())
         and faq_formset.is_valid()
         and form.accepts_eventbrite_listing(cast("User", request.user), faq_formset)
+        and form.accepts_registration_close(formset)
     ):
         saved = form.save()
         if formset is not None:
@@ -3424,6 +3425,12 @@ def _teach_published_class_edit(request: HttpRequest, offering: ClassOffering, t
             "initial_forms": formset.initial_form_count() if formset is not None else 0,
             "is_own_class": is_own_class,
             "registrant_count": offering.active_registration_count,
+            # Read from the row as saved, never the bound form's instance, which a failed POST has overwritten.
+            "registration_chips": (
+                ClassOffering.objects.get(pk=offering.pk).registration_status_chips()
+                if "registration_cutoff_enabled" in form.fields
+                else []
+            ),
             **_teach_gallery_context(offering),
         },
     )

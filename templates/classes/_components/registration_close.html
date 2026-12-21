@@ -1,0 +1,65 @@
+{% comment %}
+"When registration closes" (#1827): one choice tying the cutoff and the minimum together, on the
+composer's step 3 and the live edit page alike. Parameters: form (with registration_cutoff_enabled,
+registration_cutoff_hours, minimum_signups_enabled and minimum_signups), live (True on the live edit
+page: the close time reads from the class's side), first_session (the saved first date, for a
+viewer with no session scheduler on the page), chips (the live page's status chips, from
+ClassOffering.registration_status_chips). The two radios post registration_cutoff_enabled ("on" or
+blank); the cancel switch and the minimum are disabled while hidden so a hidden box posts nothing.
+The close time follows the hours box and the first date the session scheduler announces
+(pl-first-session, static/js/session_calendar.js).
+{% endcomment %}
+<div class="pl-form-group pl-reg-close__heading"><span class="pl-form-label" id="registration-close-label">When registration closes</span></div>
+{% if chips %}<div class="pl-reg-close__status" data-registration-chips>{% for text, modifier in chips %}<span class="pl-reg-close__chip{% if modifier %} pl-reg-close__chip--{{ modifier }}{% endif %}">{{ text }}</span>{% endfor %}</div>{% endif %}
+<div class="pl-radio-group pl-reg-close" role="radiogroup" aria-labelledby="registration-close-label" data-registration-cutoff data-guidance-target="classes.registration-close"
+     x-data="{
+       on: {% if form.registration_cutoff_enabled.value %}true{% else %}false{% endif %},
+       cancel: {% if form.minimum_signups_enabled.value %}true{% else %}false{% endif %},
+       hours: '{{ form.registration_cutoff_hours.value|default_if_none:''|escapejs }}',
+       first: '{{ first_session|date:"Y-m-d\TH:i" }}',
+       live: {% if live %}true{% else %}false{% endif %},
+       stamp(d) {
+         return d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }) + ' at ' + d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+       },
+       when() {
+         const hours = parseInt(this.hours, 10);
+         if (!this.first) { return 'Add a date to see when sign-ups close.'; }
+         if (!(hours > 0)) { return 'Enter the hours to see when sign-ups close.'; }
+         const first = new Date(this.first);
+         const close = new Date(first.getTime() - hours * 3600000);
+         if (close <= new Date()) { return 'Sign-ups closed <strong>' + this.stamp(close) + '</strong>. Lower the hours, or keep registration open until class starts, to take more sign-ups.'; }
+         if (this.live) { return 'Sign-ups close <strong>' + this.stamp(close) + '</strong>, ' + hours + ' hours before the first session.'; }
+         return 'With your first session on <strong>' + this.stamp(first) + '</strong>, sign-ups close <strong>' + this.stamp(close) + '</strong>.';
+       }
+     }"
+     @pl-first-session.window="first = $event.detail.startsAt">
+    <div class="pl-radio-option">
+        <label class="pl-reg-close__choice">
+            <input type="radio" name="{{ form.registration_cutoff_enabled.html_name }}" value="on" data-registration-close="close"{% if form.registration_cutoff_enabled.value %} checked{% endif %} @change="on = true">
+            <span class="pl-radio-option__label">Close registration before class
+                <span class="pl-radio-option__hint">Gives you a fixed moment to know your numbers and to cancel a class that is too small.</span>
+            </span>
+        </label>
+        <div class="pl-reg-close__body" x-show="on" x-cloak>
+            <div class="pl-reg-close__row"><div class="pl-form-group">{{ form.registration_cutoff_hours }}</div><span>hours before the first session</span></div>
+            {% if form.registration_cutoff_hours.errors %}<ul class="pl-field-errors">{% for error in form.registration_cutoff_hours.errors %}<li class="pl-field-error">{{ error }}</li>{% endfor %}</ul>{% endif %}
+            <p class="pl-reg-close__when" data-registration-close-when x-html="when()"></p>
+            <div class="pl-reg-close__minimum" data-guidance-target="classes.minimum-signups">
+                {% include "components/toggle.html" with field=form.minimum_signups_enabled toggle_label=form.minimum_signups_enabled.label toggle_description=form.minimum_signups_enabled.help_text %}
+                <div class="pl-reg-close__row" x-show="cancel" x-cloak><div class="pl-form-group">{{ form.minimum_signups }}</div><span>sign-ups needed for the class to run</span></div>
+                {% if form.minimum_signups.errors %}<ul class="pl-field-errors" data-minimum-errors>{% for error in form.minimum_signups.errors %}<li class="pl-field-error">{{ error }}</li>{% endfor %}</ul>{% endif %}
+            </div>
+        </div>
+    </div>
+    <div class="pl-radio-option">
+        <label class="pl-reg-close__choice">
+            <input type="radio" name="{{ form.registration_cutoff_enabled.html_name }}" value="" data-registration-close="open"{% if not form.registration_cutoff_enabled.value %} checked{% endif %} @change="on = false">
+            <span class="pl-radio-option__label">Keep registration open until class starts
+                <span class="pl-radio-option__hint">Students can sign up right up to the start. The class runs however many sign up.</span>
+            </span>
+        </label>
+        <div class="pl-reg-close__body" x-show="!on" x-cloak>
+            <p class="pl-reg-close__off">Automatic cancellation is off: it needs a closing time to count sign-ups at. Choose "Close registration before class" to use it.</p>
+        </div>
+    </div>
+</div>
