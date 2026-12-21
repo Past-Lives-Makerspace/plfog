@@ -413,7 +413,7 @@ def _picked_member(lookup: dict[str, Member], posted: str) -> Member:
     return member
 
 
-def _member_field(list_id: str) -> forms.CharField:
+def member_picker_field(list_id: str) -> forms.CharField:
     """The member picker's search box (``inquiryMemberPicker``): typing narrows the list ``list_id``."""
     return forms.CharField(
         label="Member",
@@ -454,7 +454,7 @@ class CubbyAssignForm(forms.Form):
         CubbyRental.Source.OUTSIDE: "Cash or a check to the guild. Recorded here for your totals, never charged.",
     }
 
-    member = _member_field(MEMBER_LIST_ID)
+    member = member_picker_field(MEMBER_LIST_ID)
     cubby = forms.TypedChoiceField(
         label="Cubby",
         coerce=int,
@@ -551,7 +551,7 @@ class CubbyLinkForm(forms.Form):
     MEMBER_LIST_ID = "cubby-link-members"
 
     subscription = forms.CharField(widget=forms.HiddenInput, max_length=255)
-    member = _member_field(MEMBER_LIST_ID)
+    member = member_picker_field(MEMBER_LIST_ID)
 
     def __init__(self, *args: Any, guild: Guild, linkable: set[str], **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)

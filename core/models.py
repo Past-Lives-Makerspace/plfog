@@ -3907,7 +3907,7 @@ class FeatureSwitch(models.Model):
         choices=FeatureState.choices,
         default=FeatureState.ON,
         help_text=(
-            "On is normal behaviour. Coming soon leaves the sidebar entry visible but inert, showing the message below on hover and on keyboard focus. Hidden removes the entry. For every feature but My Tab, both off states change the sidebar only: every page in the feature stays reachable by its own link, for everyone. My Tab is the exception: both off states turn tab billing off."
+            "On is normal behaviour. Coming soon leaves the sidebar entry visible but inert, showing the message below on hover and on keyboard focus. Hidden removes the entry. For every feature but My Tab, both off states change the sidebar only: every page in the feature stays reachable by its own link, for everyone. My Tab is the exception: both off states turn tab billing off. Admins and chosen people is On for admins and the members chosen for the feature, and Hidden with its pages closed for everyone else; for My Tab's billing it is off."
         ),
     )
     message = models.CharField(
@@ -3970,6 +3970,51 @@ class FeatureSwitch(models.Model):
     def describe_activity_log(self, activity: SiteActivity) -> ActivityLine:
         """:meth:`describe_activity` for the Discord activity log: it names no member, so the same line."""
         return self.describe_activity(activity)
+
+
+class FeatureAccessManager(models.Manager["FeatureAccess"]):
+    """Reads of the chosen people per feature (#1815)."""
+
+    def keys_for_user(self, user: Any) -> set[str]:
+        """The feature keys ``user``'s member was chosen for, in one query."""
+        return set(self.filter(member__user_id=user.pk).values_list("feature_key", flat=True))
+
+
+class FeatureAccess(models.Model):
+    """One member chosen for one feature in the Admins and chosen people state (#1815).
+
+    Rows outlive a state change on purpose: switching a feature back to Admins and chosen people
+    brings the same people back. Written only through ``core.feature_access`` (``grant`` and
+    ``revoke``), which Manage Features and the admin API share.
+    """
+
+    member = models.ForeignKey(
+        "membership.Member",
+        on_delete=models.CASCADE,
+        related_name="feature_accesses",
+        help_text="The member who has the feature while it is in the Admins and chosen people state.",
+    )
+    feature_key = models.CharField(max_length=64, help_text="Registry key of the feature (core.features).")
+    granted_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+        help_text="The admin who added this member to the feature.",
+    )
+    created_at = models.DateTimeField(auto_now_add=True, help_text="When the member was added.")
+
+    objects = FeatureAccessManager()
+
+    class Meta:
+        ordering = ["feature_key", "member__full_legal_name", "pk"]
+        constraints = [
+            models.UniqueConstraint(fields=["member", "feature_key"], name="uniq_feature_access_member"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.feature_key}: member {self.member_id}"
 
 
 class FeedbackRequestError(Exception):
