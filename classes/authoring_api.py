@@ -83,9 +83,9 @@ if TYPE_CHECKING:
 NOT_WRITABLE = "This field cannot be set here."
 NOT_AN_OBJECT = "Send a JSON object."
 WHOLE_CENTS = "Send a whole number of cents."
+QUESTION_ANSWERED = "This question has answers from past registrations, so it cannot be deleted."
 QUESTION_HAS_ANSWERS = (
-    "This question has answers from past registrations, so it cannot be deleted. "
-    "Retire it instead: send is_active false, which keeps its answers and stops asking it."
+    f"{QUESTION_ANSWERED} Retire it instead: send is_active false, which keeps its answers and stops asking it."
 )
 REORDER_MISMATCH = "Send every id once, in the order you want: {ids}."
 NON_FIELD = "non_field_errors"
