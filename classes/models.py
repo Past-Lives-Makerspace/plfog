@@ -2032,7 +2032,9 @@ class ClassOffering(HeroCropMixin, models.Model):
         if not replaced:
             return
         self._replaced_hero_copy = ""
-        transaction.on_commit(partial(delete_if_unreferenced, type(self), "hero_cropped", replaced, exclude_pk=self.pk))
+        transaction.on_commit(
+            partial(delete_if_unreferenced, type(self), "hero_cropped", replaced, exclude_pk=self.pk), robust=True
+        )
 
     # The catalog card is a 150px strip, not the 16:9 banner, so it gets its own focal
     # point. Null on both means "follow the banner" (see ``card_object_position``), which
