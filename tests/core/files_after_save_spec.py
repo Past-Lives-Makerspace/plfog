@@ -13,11 +13,14 @@ import logging
 from datetime import timedelta
 
 import pytest
+from django.core.exceptions import ValidationError
 from django.core.files.storage import FileSystemStorage, default_storage
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import IntegrityError, transaction
 from PIL import Image
 
+from classes.factories import ClassOfferingFactory
+from classes.models import ClassOffering
 from membership.models import AnnouncementDraft, CommunityEvent, Guild, GuildAnnouncement
 from tests.membership.factories import (
     AnnouncementDraftFactory,
@@ -211,6 +214,20 @@ def describe_with_no_transaction_open():
 
         assert not default_storage.exists(old)
 
+    def it_keeps_the_old_banner_when_the_database_refuses_the_save():
+        # No savepoint here: a delete scheduled before the write would run at once and be caught.
+        taken = GuildFactory(name="Taken Name")
+        guild = _bannered()
+        old = guild.banner_image.name
+
+        guild.banner_image = _upload("new-banner.png")
+        guild.name = taken.name
+        with pytest.raises(IntegrityError):
+            guild.save()
+
+        assert default_storage.exists(old)
+        assert Guild.objects.get(pk=guild.pk).banner_image.name == old
+
     def it_logs_a_storage_error_and_the_save_still_succeeds(monkeypatch, caplog):
         guild = _bannered()
         old = guild.banner_image.name
@@ -261,3 +278,20 @@ def describe_the_announcement_draft_image():
             draft.save()
 
         assert default_storage.exists(shared)
+
+
+@pytest.mark.django_db
+def describe_a_class_save_refused_before_the_write():
+    def it_keeps_the_banner_when_the_new_title_is_another_classes(django_capture_on_commit_callbacks):
+        taken = ClassOfferingFactory(title="Wheel Throwing 101", slug="wheel-throwing")
+        run = ClassOfferingFactory(title="Hand Building", slug="hand-building", category=taken.category)
+        old = run.image.name
+
+        run.image = _upload("new-banner.png")
+        run.title = "wheel throwing 101"
+        # Executed, so a delete scheduled before the refusal would run and be caught.
+        with django_capture_on_commit_callbacks(execute=True), pytest.raises(ValidationError):
+            run.save()
+
+        assert default_storage.exists(old)
+        assert ClassOffering.objects.get(pk=run.pk).image.name == old

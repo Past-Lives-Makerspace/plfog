@@ -347,9 +347,8 @@ def describe_the_hero_upload_route():
         assert not default_storage.exists(old_photo)
         assert not default_storage.exists(old_copy)
 
-    def it_drops_the_box_even_when_the_upload_takes_the_old_name_back(client: Client):
-        # Once a replaced file has left storage, a same named upload can get its storage key
-        # back; the route clears the box itself rather than trusting a rename.
+    def it_drops_the_box_for_a_same_named_upload(client: Client):
+        # The route clears the box itself, whatever name the new upload is stored under.
         _admin(client, "hero_admin2")
         event = _cropped(community=True)
         resp = client.post(reverse("hub_event_hero_upload", args=[event.pk]), {"image": _upload("flyer.png")})

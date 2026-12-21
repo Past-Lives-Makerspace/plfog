@@ -11917,10 +11917,9 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
     def replace_photo(self, file: UploadedFile) -> None:
         """Store a photo uploaded from the composer's hero field, dropping the crop box.
 
-        ``save()`` clears the box when the stored name changes, but a same named upload can
-        get the old key back once the replaced file is deleted, so it is cleared here too,
-        as the class hero route does. The event page shows the new photo whole until the
-        composer's next save brings a box.
+        ``save()`` clears the box when the stored name changes; the box is cleared here as well
+        regardless of the name the upload is stored under, as the class hero route does. The
+        event page shows the new photo whole until the composer's next save brings a box.
         """
         self.photo = file
         self.hero_crop_x = self.hero_crop_y = self.hero_crop_w = self.hero_crop_h = None
