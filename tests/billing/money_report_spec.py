@@ -1,20 +1,22 @@
-"""The monthly money report email (#1830): the month end snapshot, emailed to admins and Billing Administrators."""
+"""The monthly money report email (#1830): the month end snapshot, emailed to the admins once per month."""
 
 from __future__ import annotations
 
 import logging
+import sys
+from types import SimpleNamespace
 from datetime import date, datetime
 from datetime import timezone as dt_timezone
 from io import StringIO
 from typing import Any
-from unittest.mock import PropertyMock, patch
+from unittest.mock import MagicMock, PropertyMock, patch
 
 import pytest
 from django.contrib.auth.models import User
 from django.core import mail
 from django.core.management import call_command
 
-from billing.models import ReconciliationSnapshot
+from billing.models import MoneyReportSend, ReconciliationSnapshot
 from billing.money_report import (
     TRIGGER_KIND,
     MoneyReportNotDeliveredError,
@@ -88,17 +90,14 @@ def fake_pdf():
 
 @pytest.fixture
 def leadership() -> list[User]:
-    """An admin, a Billing Administrator and someone who is both, plus a member who is neither."""
+    """The two admins, one also a Billing Administrator; a Billing Administrator and a member get nothing."""
     _person("plainmember")
-    return [
-        _person("treasurer", admin=True),
-        _person("biller", billing=True),
-        _person("both", admin=True, billing=True),
-    ]
+    _person("biller", billing=True)
+    return [_person("treasurer", admin=True), _person("both", admin=True, billing=True)]
 
 
 def describe_the_automatic_snapshot():
-    def it_emails_every_admin_and_billing_administrator_once(leadership, fake_pdf, django_capture_on_commit_callbacks):
+    def it_emails_every_admin_once(leadership, fake_pdf, django_capture_on_commit_callbacks):
         _paid_in_august(cents=10000)
         with django_capture_on_commit_callbacks(execute=True):
             _august()
@@ -109,20 +108,31 @@ def describe_the_automatic_snapshot():
             call_command("take_reconciliation_snapshot", stdout=StringIO())
         snapshot = ReconciliationSnapshot.objects.get()
         assert snapshot.is_auto
-        assert snapshot.report_emailed_at is not None
-        assert len(mail.outbox) == 3
+        assert MoneyReportSend.objects.filter(period_start=snapshot.period_start).exists()
+        assert len(mail.outbox) == 2
 
     def it_sends_nothing_more_when_the_job_runs_again(leadership, fake_pdf, django_capture_on_commit_callbacks):
         with django_capture_on_commit_callbacks(execute=True):
             call_command("take_reconciliation_snapshot", stdout=StringIO())
             call_command("take_reconciliation_snapshot", stdout=StringIO())
-        assert len(mail.outbox) == 3
+        assert len(mail.outbox) == 2
 
     def it_sends_nothing_more_when_the_task_runs_again(leadership, fake_pdf, django_capture_on_commit_callbacks):
         with django_capture_on_commit_callbacks(execute=True):
             snapshot = _august()
         send_money_report.call(snapshot.pk)
-        assert len(mail.outbox) == 3
+        assert len(mail.outbox) == 2
+
+    def it_sends_nothing_when_the_snapshot_is_deleted_and_taken_again(
+        leadership, fake_pdf, django_capture_on_commit_callbacks
+    ):
+        with django_capture_on_commit_callbacks(execute=True):
+            first = _august()
+        first.delete()
+        with django_capture_on_commit_callbacks(execute=True):
+            _august()
+        assert ReconciliationSnapshot.objects.filter(is_auto=True).count() == 1
+        assert len(mail.outbox) == 2
 
     def it_logs_each_copy_in_the_email_log(leadership, fake_pdf, django_capture_on_commit_callbacks):
         with django_capture_on_commit_callbacks(execute=True):
@@ -137,8 +147,7 @@ def describe_a_snapshot_taken_by_hand():
         with django_capture_on_commit_callbacks(execute=True):
             snapshot = _august(is_auto=False)
         assert mail.outbox == []
-        snapshot.refresh_from_db()
-        assert snapshot.report_emailed_at is None
+        assert not MoneyReportSend.objects.filter(period_start=snapshot.period_start).exists()
 
     def it_sends_nothing_from_the_command_given_a_month(leadership, fake_pdf, django_capture_on_commit_callbacks):
         with django_capture_on_commit_callbacks(execute=True):
@@ -231,15 +240,18 @@ def describe_the_figures():
         assert "data-money-report-gift-sold>$230.00<" in html
         assert "3 certificates" in html
         assert "data-money-report-gift-spent>$135.00<" in html
-        assert "On classes and reservations, not counted again in Collected" in html
-        assert "Spent: $135.00 (on classes and reservations, not counted again in Collected)" in mail.outbox[0].body
+        assert "3 certificates, not in Collected until spent" in html
+        assert "On classes and reservations, already in Collected" in html
+        body = mail.outbox[0].body
+        assert "Sold: $230.00 (3 certificates, not in Collected until spent)" in body
+        assert "Spent: $135.00 (on classes and reservations, already in Collected)" in body
 
     def it_says_one_certificate(leadership, fake_pdf):
         snapshot = _august(is_auto=False)
         snapshot.results["gift_credit"] = _gift(sold_count=1)
         snapshot.save(update_fields=["results"])
         send_money_report.call(snapshot.pk)
-        assert "1 certificate<" in mail.outbox[0].alternatives[0][0]
+        assert "1 certificate, not in" in mail.outbox[0].alternatives[0][0]
 
 
 def describe_a_pdf_that_does_not_render():
@@ -255,7 +267,7 @@ def describe_a_pdf_that_does_not_render():
 
     def it_still_sends_every_copy_with_the_csv(sent):
         outbox, _log = sent
-        assert len(outbox) == 3
+        assert len(outbox) == 2
         assert [name for name, _content, _mimetype in outbox[0].attachments] == ["money-report-2026-08.csv"]
 
     def it_says_the_pdf_is_on_the_snapshot_page(sent):
@@ -279,28 +291,38 @@ def describe_a_copy_that_fails_to_send():
         real_deliver = email._deliver
 
         def deliver(**kwargs: Any) -> None:
-            if kwargs["recipients"] == ["biller@example.com"]:
+            if kwargs["recipients"] == ["both@example.com"]:
                 raise ConnectionError("smtp down")
             real_deliver(**kwargs)
 
         with (
             patch("core.email._deliver", side_effect=deliver),
-            pytest.raises(MoneyReportNotDeliveredError, match="1 of 3"),
+            pytest.raises(MoneyReportNotDeliveredError, match="1 of 2"),
         ):
             send_money_report.call(snapshot.pk)
-        assert len(mail.outbox) == 2
+        assert len(mail.outbox) == 1
         failed = TransactionalEmailLog.objects.get(status=TransactionalEmailLog.Status.FAILED)
-        assert failed.to_email == "biller@example.com"
+        assert failed.to_email == "both@example.com"
 
 
 def describe_report_recipients():
-    def it_counts_someone_both_admin_and_billing_administrator_once():
+    def it_counts_an_admin_who_is_also_a_billing_administrator_once():
         _person("both", admin=True, billing=True)
         assert report_recipients() == ["both@example.com"]
 
+    def it_leaves_out_a_billing_administrator_who_is_not_an_admin():
+        _person("biller", billing=True)
+        assert report_recipients() == []
+
+    def it_leaves_out_an_admin_whose_membership_is_not_active():
+        lapsed = _person("lapsed", admin=True).member  # type: ignore[attr-defined]
+        lapsed.status = Member.Status.FORMER
+        lapsed.save(update_fields=["status"])
+        assert report_recipients() == []
+
     def it_skips_accounts_with_no_address_or_switched_off():
         _person("noaddress", admin=True, email="")
-        gone = _person("gone", billing=True)
+        gone = _person("gone", admin=True)
         gone.is_active = False
         gone.save(update_fields=["is_active"])
         MemberFactory(fog_role=Member.FogRole.ADMIN)  # no account at all
@@ -314,14 +336,28 @@ def describe_report_recipients():
         assert report_recipients() == []
 
 
-def describe_claim_report_send():
-    def it_is_won_once():
-        snapshot = _august(is_auto=False)
-        assert snapshot.claim_report_send() is True
-        assert snapshot.claim_report_send() is False
+def describe_money_report_send_claim():
+    def it_is_won_once_per_month():
+        assert MoneyReportSend.claim(AUGUST_START) is True
+        assert MoneyReportSend.claim(AUGUST_START) is False
+        assert MoneyReportSend.claim(date(2026, 9, 1)) is True
+        assert str(MoneyReportSend.objects.get(period_start=AUGUST_START)) == "Money report August 2026"
 
 
 def describe_the_pdf():
+    def it_hands_the_snapshots_print_page_to_weasyprint():
+        """Runs without Pango: WeasyPrint is stubbed, so CI covers the render path wherever it runs."""
+        _paid_in_august(cents=10000)
+        snapshot = _august(is_auto=False)
+        html_class = MagicMock()
+        html_class.return_value.write_pdf.return_value = FAKE_PDF
+        with patch.dict(sys.modules, {"weasyprint": SimpleNamespace(HTML=html_class)}):
+            pdf = MoneyReport.for_snapshot(snapshot).pdf_bytes()
+        assert pdf == FAKE_PDF
+        html = html_class.call_args.kwargs["string"]
+        assert "data-audit-snapshot" in html
+        assert "data-audit-summary" in html
+
     def it_renders_the_print_page_as_a_pdf():
         weasyprint = pytest.importorskip("weasyprint")
         _paid_in_august(cents=10000)

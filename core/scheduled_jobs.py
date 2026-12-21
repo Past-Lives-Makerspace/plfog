@@ -233,7 +233,7 @@ SCHEDULED_JOBS: list[ScheduledJob] = [
     ScheduledJob(
         key="take_reconciliation_snapshot",
         name="Reconciliation month-end snapshots",
-        description="Freezes the prior month's per-recipient payout allocation once, at month end, and emails it to admins and Billing Administrators.",
+        description="Freezes the prior month's per-recipient payout allocation once, at month end, and emails it to the admins.",
         command="take_reconciliation_snapshot",
         schedule_label="Every 15 min",
         cadence=Cadence.ALWAYS,

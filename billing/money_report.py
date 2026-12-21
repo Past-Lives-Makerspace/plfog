@@ -1,10 +1,10 @@
-"""The monthly money report email (#1830): the month end Reconciliation snapshot, sent to leadership.
+"""The monthly money report email (#1830): the month end Reconciliation snapshot, sent to the admins.
 
 When ``take_reconciliation_snapshot`` takes a month's automatic snapshot, :meth:`ReconciliationSnapshot.take`
 enqueues :func:`send_money_report` on commit. The task runs in the ``db_worker`` process (the Docker
 background worker on Render, so WeasyPrint's Pango and HarfBuzz are there; the 15 minute cron is a native
-Python service without them). It claims the snapshot (``report_emailed_at``) and then emails every admin and
-Billing Administrator once: the headline numbers, a button to the snapshot page, the print page as a PDF and
+Python service without them). It claims the month (``MoneyReportSend``) and then emails every admin
+once: the headline numbers, a button to the snapshot page, the print page as a PDF and
 the snapshot's CSV. A PDF that fails to render is logged and the email still goes, with the CSV and a line
 that the PDF is on the snapshot page. A snapshot taken by hand sends nothing.
 """
@@ -17,7 +17,6 @@ from functools import cached_property
 from typing import TYPE_CHECKING
 
 from django.conf import settings
-from django.db.models import Q
 from django.tasks import task
 from django.template.loader import render_to_string
 from django.urls import reverse
@@ -38,24 +37,23 @@ class MoneyReportNotDeliveredError(Exception):
 
 
 def report_recipients() -> list[str]:
-    """Every admin and Billing Administrator's email address, each person once (#1830).
+    """Every admin's email address, each person once (#1830).
 
-    Admins are the Admin FOG role; Billing Administrators hold ``BILLING_APPROVER``; someone who is both is one
-    account, so one address (allauth keeps addresses unique). One query. A member
-    with no account, an account without an address, or a deactivated account has nowhere to deliver to.
+    An admin is an Active member with the Admin FOG role, as ``hub.view_as`` grants the role; Felix narrowed
+    the report to admins on 2026-12-21, so a Billing Administrator who is not an admin gets none. One query.
+    An admin with no account, an account without an address, or a deactivated account has nowhere to deliver to.
     """
     from django.contrib.auth.models import User
 
-    from membership.models import AdminCapability, Member
+    from membership.models import Member
 
     users = (
         User.objects.filter(
-            Q(member__fog_role=Member.FogRole.ADMIN)
-            | Q(member__admin_capabilities__capability=AdminCapability.Capability.BILLING_APPROVER),
+            member__fog_role=Member.FogRole.ADMIN,
+            member__status=Member.Status.ACTIVE,
             is_active=True,
         )
         .exclude(email="")
-        .distinct()
         .order_by("pk")
     )
     return list(users.values_list("email", flat=True))
@@ -195,17 +193,17 @@ class MoneyReport:
 
 @task
 def send_money_report(snapshot_id: int) -> None:
-    """Email ``snapshot_id``'s money report to every admin and Billing Administrator, once.
+    """Email ``snapshot_id``'s money report to every admin, once per month.
 
-    Claimed first (:meth:`ReconciliationSnapshot.claim_report_send`), so a second enqueue or a rerun sends
-    nothing. Each copy sends on its own: one address failing still sends the rest, and then the task fails so
+    Claimed first (:meth:`MoneyReportSend.claim`, by the month), so a second enqueue, a rerun, or the month's
+    automatic snapshot deleted and taken again sends nothing. Each copy sends on its own: one address failing still sends the rest, and then the task fails so
     the Webmasters are alerted, the failed copies standing in the Email Log.
     """
-    from billing.models import ReconciliationSnapshot
+    from billing.models import MoneyReportSend, ReconciliationSnapshot
     from core.email import send
 
     snapshot = ReconciliationSnapshot.objects.get(pk=snapshot_id)
-    if not snapshot.claim_report_send():
+    if not MoneyReportSend.claim(snapshot.period_start):
         return
     report = MoneyReport.for_snapshot(snapshot)
     attachments, pdf_attached = report.attachments()

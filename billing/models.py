@@ -1856,8 +1856,8 @@ class ReconciliationSnapshot(models.Model):
     Deliberately simpler than ``FundingSnapshot``: taking one emits no event and
     touches no Airtable. It is a plain internal bookkeeping record of what was owed
     to whom for a closed month. The automatic month end one is emailed to the admins
-    and Billing Administrators as the money report (#1830, ``billing.money_report``);
-    one taken by hand sends nothing.
+    as the money report (#1830, ``billing.money_report``), once per month
+    (:class:`MoneyReportSend`); one taken by hand sends nothing.
     """
 
     title = models.CharField(
@@ -1889,14 +1889,6 @@ class ReconciliationSnapshot(models.Model):
         help_text="Who took the snapshot. Null for the automated month-end job.",
     )
     taken_at = models.DateTimeField(auto_now_add=True, help_text="When this snapshot was taken (ordering key).")
-    report_emailed_at = models.DateTimeField(
-        null=True,
-        blank=True,
-        help_text=(
-            "When the monthly money report email for this snapshot started going out (#1830); set once, before "
-            "the first send, so a rerun sends nothing. Empty for a snapshot taken by hand, which sends no report."
-        ),
-    )
 
     class Meta:
         verbose_name = "Reconciliation Snapshot"
@@ -1975,18 +1967,6 @@ class ReconciliationSnapshot(models.Model):
             enqueue_on_commit(send_money_report, snapshot.pk)
         return snapshot
 
-    def claim_report_send(self) -> bool:
-        """Mark the money report as going out (#1830); True only for the one caller that set it.
-
-        A conditional update, so two runs of the task racing each other, a rerun of the job and a
-        retry all find it set and send nothing. Claimed before the first send: a crash mid fan out
-        leaves the rest unsent rather than sending anyone the report twice.
-        """
-        claimed = ReconciliationSnapshot.objects.filter(pk=self.pk, report_emailed_at__isnull=True).update(
-            report_emailed_at=timezone.now()
-        )
-        return claimed == 1
-
     @classmethod
     def latest_for(cls, *, period_start: Any, period_end: Any) -> ReconciliationSnapshot:
         """The snapshot that currently stands for a window: the newest one, as Reconciliation reads it.
@@ -2020,6 +2000,39 @@ class ReconciliationSnapshot(models.Model):
             )
             self.delete()
         return replacement
+
+
+class MoneyReportSend(models.Model):
+    """The monthly money report went out for one month (#1830): one row per month, never deleted with a snapshot.
+
+    Claimed before the first copy is sent (:meth:`claim`), so a rerun of the job, a second enqueue, or an
+    automatic snapshot deleted and taken again for the same month sends nothing more.
+    """
+
+    period_start = models.DateField(
+        unique=True,
+        help_text="First day of the month whose money report was emailed; unique, so each month sends once.",
+    )
+    claimed_at = models.DateTimeField(
+        auto_now_add=True,
+        help_text="When the report started going out, set before the first copy is sent.",
+    )
+
+    class Meta:
+        verbose_name = "Money Report Send"
+        verbose_name_plural = "Money Report Sends"
+
+    def __str__(self) -> str:
+        return f"Money report {self.period_start:%B %Y}"
+
+    @classmethod
+    def claim(cls, period_start: Any) -> bool:
+        """True only for the one caller that recorded this month; every later caller gets False.
+
+        A crash mid fan out leaves the rest unsent rather than sending anyone the report twice.
+        """
+        _row, created = cls.objects.get_or_create(period_start=period_start)
+        return created
 
 
 # ---------------------------------------------------------------------------

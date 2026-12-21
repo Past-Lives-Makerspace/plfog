@@ -11,8 +11,8 @@ Payments
   Owed to payees (guilds, instructors, orientors and equipment managers): {{ report.owed_to_payees_cents|cents_as_dollars }}
 {% if report.gift %}
 Gift Credit
-  Sold: {{ report.gift.sold_cents|cents_as_dollars }} ({{ report.gift.sold_count }} certificate{{ report.gift.sold_count|pluralize }})
-  Spent: {{ report.gift.spent_cents|cents_as_dollars }} (on classes and reservations, not counted again in Collected)
+  Sold: {{ report.gift.sold_cents|cents_as_dollars }} ({{ report.gift.sold_count }} certificate{{ report.gift.sold_count|pluralize }}, not in Collected until spent)
+  Spent: {{ report.gift.spent_cents|cents_as_dollars }} (on classes and reservations, already in Collected)
 {% endif %}
 Open the {{ report.month_name }} report: {{ report.snapshot_url }}
 
