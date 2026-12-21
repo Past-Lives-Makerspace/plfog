@@ -6,7 +6,7 @@ from classes.models import ClassOffering
 
 
 def live_facts(offering: ClassOffering, **overrides: str) -> dict[str, str]:
-    """The title, class type, price, capacity, location, age minimum and window ``offering`` holds, as POST values.
+    """The title, class type, price, capacity, cutoff, location, age minimum and window ``offering`` holds, as POST values.
 
     The live class edit page renders these filled in, so a save that changes none of them posts
     them back unchanged. Capacity is left out for a flexible class, whose form has no such field.
@@ -24,6 +24,11 @@ def live_facts(offering: ClassOffering, **overrides: str) -> dict[str, str]:
     }
     if not offering.is_flexible:
         facts["capacity"] = str(offering.capacity)
+        # The cutoff posts from its own instructors' page (#1827): the box always, the switch only when on.
+        hours = offering.registration_cutoff_hours
+        facts["registration_cutoff_hours"] = "48" if hours is None else str(hours)
+        if hours is not None:
+            facts["registration_cutoff_enabled"] = "on"
     else:
         # A flexible class's window posts from its own instructors' page (#1186); nobody else reads it.
         facts["flexible_starts_on"] = offering.flexible_starts_on.isoformat() if offering.flexible_starts_on else ""

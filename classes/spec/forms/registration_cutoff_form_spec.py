@@ -53,10 +53,10 @@ def describe_the_fields():
         assert form.fields["registration_cutoff_enabled"].initial is False
         assert form.fields["registration_cutoff_hours"].initial == 48
 
-    def it_binds_the_toggle_to_the_composer_state_and_bounds_the_box(form_class):
+    def it_binds_the_hours_to_the_cards_state_and_bounds_the_box(form_class):
         form = form_class()
-        assert form.fields["registration_cutoff_enabled"].widget.attrs["x-model"] == "registrationCutoff"
         attrs = form.fields["registration_cutoff_hours"].widget.attrs
+        assert attrs["x-model"] == "hours"
         assert (attrs["min"], attrs["max"]) == (1, 720)
         assert form.fields["registration_cutoff_hours"].required is False
 

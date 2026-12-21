@@ -322,9 +322,18 @@ def describe_published_light_edit():
         assert "data-live-dates" in html
         assert 'value="Live Lathe"' in html and 'value="80"' in html and 'value="4"' in html
         assert 'name="materials_to_bring"' in html
-        for name in ("title", "category", "price_cents", "capacity", "area", "age_minimum"):
+        # The closing choice is its own instructor's too since #1827.
+        for name in (
+            "title",
+            "category",
+            "price_cents",
+            "capacity",
+            "area",
+            "age_minimum",
+            "registration_cutoff_hours",
+        ):
             assert f'name="{name}"' in html
-        for name in ("scheduling_model", "scheduling_type", "registration_cutoff_hours", "flexible_starts_on"):
+        for name in ("scheduling_model", "scheduling_type", "flexible_starts_on"):
             assert f'name="{name}"' not in html
         assert "sessions-TOTAL_FORMS" in html
         assert "Save &amp; Submit for Review" not in html

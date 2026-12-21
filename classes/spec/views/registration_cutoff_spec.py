@@ -335,33 +335,41 @@ def _management() -> dict:
     }
 
 
+def _choice(html: str, which: str) -> str:
+    """The "When registration closes" radio for ``which`` (close or open), as rendered (#1827)."""
+    found = re.search(rf'<input[^>]*data-registration-close="{which}"[^>]*>', html)
+    assert found is not None
+    return found.group(0)
+
+
 def describe_the_composer():
     @pytest.fixture
     def instructor(db):
         user = UserFactory(username="cutoff-teacher@example.com")
         return InstructorFactory(user=user, full_legal_name="Cutoff Teacher", instructor_slug="cutoff-teacher")
 
-    def it_opens_with_the_toggle_on_and_the_hours_box_under_it(client, instructor):
+    def it_opens_on_close_before_class_with_the_hours_box_under_it(client, instructor):
         client.force_login(instructor.user)
         html = client.get(reverse("classes:teach_class_create")).content.decode()
-        assert "registrationCutoff: true," in html
-        assert 'x-model="registrationCutoff"' in html
-        assert 'data-registration-cutoff-hours x-show="registrationCutoff"' in html
+        assert "checked" in _choice(html, "close")
+        assert "checked" not in _choice(html, "open")
+        assert '<div class="pl-reg-close__body" x-show="on" x-cloak>' in html
         hours_box = re.search(r'<input[^>]*id="id_registration_cutoff_hours"[^>]*>', html)
         assert hours_box is not None
         assert 'value="48"' in hours_box.group(0)
 
-    def it_opens_with_the_toggle_off_for_a_class_saved_without_a_cutoff(client, instructor):
+    def it_opens_on_keep_open_for_a_class_saved_without_a_cutoff(client, instructor):
         client.force_login(instructor.user)
         offering = ClassOfferingFactory(instructor=instructor, registration_cutoff_hours=None)
         html = client.get(reverse("classes:teach_class_edit", kwargs={"pk": offering.pk})).content.decode()
-        assert "registrationCutoff: false," in html
+        assert "checked" in _choice(html, "open")
+        assert "checked" not in _choice(html, "close")
 
     def it_renders_the_same_fields_for_an_admin(client, admin_user):
         client.force_login(admin_user)
         html = client.get(reverse("classes:admin_class_create")).content.decode()
-        assert "registrationCutoff: true," in html
-        assert 'data-registration-cutoff-hours x-show="registrationCutoff"' in html
+        assert "checked" in _choice(html, "close")
+        assert 'x-model="hours"' in html
 
     def it_saves_null_when_the_toggle_is_off(client, instructor):
         client.force_login(instructor.user)

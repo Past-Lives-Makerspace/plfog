@@ -553,10 +553,11 @@ REGISTRATION_CUTOFF_REQUIRED_MESSAGE = "Enter how many hours before the class re
 
 
 class _RegistrationCutoffMixin:
-    """The registration cutoff on both composer forms: a toggle and an hours box.
+    """The registration cutoff on both composer forms and the live edit form: a toggle and an hours box.
 
-    ``registration_cutoff_enabled`` is a form-only switch bound to the composer's Alpine state so
-    the hours box shows only while it is on; the row stores just ``registration_cutoff_hours``,
+    ``registration_cutoff_enabled`` is a form-only choice, posted by the "When registration closes"
+    card's two radios (``templates/classes/_components/registration_close.html``, #1827), whose
+    Alpine state shows the hours box only while it is on; the row stores just ``registration_cutoff_hours``,
     where null is "off". ``clean_registration_cutoff`` writes that null when the switch is off
     and refuses an empty box when it is on; the bounds live on the field as attributes so the
     browser refuses them first.
@@ -575,7 +576,6 @@ class _RegistrationCutoffMixin:
                 "Students cannot register once this many hours remain before the first session. "
                 "Turn it off to take sign-ups right up to the start."
             ),
-            widget=forms.CheckboxInput(attrs={"x-model": "registrationCutoff"}),
         )
         hours = fields["registration_cutoff_hours"]
         hours.label = "Hours before the first session"
@@ -586,7 +586,15 @@ class _RegistrationCutoffMixin:
             MinValueValidator(REGISTRATION_CUTOFF_MIN_HOURS),
             MaxValueValidator(REGISTRATION_CUTOFF_MAX_HOURS),
         ]
-        hours.widget.attrs.update({"min": REGISTRATION_CUTOFF_MIN_HOURS, "max": REGISTRATION_CUTOFF_MAX_HOURS})
+        hours.widget.attrs.update(
+            {
+                "min": REGISTRATION_CUTOFF_MIN_HOURS,
+                "max": REGISTRATION_CUTOFF_MAX_HOURS,
+                "class": "pl-reg-close__num",
+                "aria-label": "Hours before the first session",
+                "x-model": "hours",
+            }
+        )
 
     def clean_registration_cutoff(self) -> None:
         data = self.cleaned_data  # type: ignore[attr-defined]
@@ -609,38 +617,74 @@ MINIMUM_SIGNUPS_NEEDS_CUTOFF_MESSAGE = (
 )
 MINIMUM_SIGNUPS_LOCKED_NOTE = "Registration has closed, so the minimum is locked."
 MINIMUM_SIGNUPS_CLOSE_WOULD_CANCEL_MESSAGE = (
-    "This change closes registration now, and the class is under its minimum signups, so it would "
-    "be cancelled. Clear or lower the minimum first."
+    "{signed_up} and registration {closes}, so a minimum of {minimum} would cancel the class right away. "
+    "Lower the minimum, or turn cancelling off."
 )
 
 
-class _MinimumSignupsMixin:
-    """The Minimum signups box beside Capacity, on both composers and the live edit form (#1182).
+def close_would_cancel_message(*, signed_up: int, minimum: int, already_closed: bool) -> str:
+    """The refusal of a save that would cancel a live class right away (#1182, #1827).
 
-    A new class starts at 1. Blank (or 0) stores no minimum. The box refuses a minimum over the
-    capacity and one on a class with the registration cutoff off, each on the field, except the
-    starting 1 left untouched on a cutoff off class, which stores none. On a live class whose
-    registration has closed the box is disabled, so a crafted POST cannot move it either: a
-    disabled field keeps its saved value whatever is posted. A flexible class stores none.
+    Args:
+        signed_up: The class's confirmed signups.
+        minimum: The minimum the save asks for.
+        already_closed: Whether registration had closed before this save, else this save closes it.
+    """
+    people = "1 person is signed up" if signed_up == 1 else f"{signed_up} people are signed up"
+    return MINIMUM_SIGNUPS_CLOSE_WOULD_CANCEL_MESSAGE.format(
+        signed_up=people,
+        closes="has closed" if already_closed else "closes on this save",
+        minimum=minimum,
+    )
+
+
+class _MinimumSignupsMixin:
+    """The minimum signups in the "When registration closes" card, on both composers and the live edit form (#1182, #1827).
+
+    "Cancel the class if too few sign up" (``minimum_signups_enabled``, a form-only switch the
+    server never reads) shows the box; switched off, the card disables the box so it posts nothing,
+    which stores no minimum. A new class starts with it on at 1. Blank (or 0) stores no minimum. The box refuses
+    a minimum over the capacity and one on a class with the registration cutoff off, each on the
+    field, except the starting 1 left untouched on a cutoff off class, which stores none. With
+    ``locks``, a live class whose registration has closed has the box disabled, so a crafted POST
+    cannot move it either: a disabled field keeps its saved value whatever is posted. The class's
+    own instructors are never locked (#1827); :meth:`accepts_registration_close` keeps their late
+    change from cancelling the class. A flexible class stores none.
     """
 
-    def setup_minimum_signups_field(self) -> None:
-        """Shape the box and lock it once a live class's registration has closed."""
+    def setup_minimum_signups_field(self, *, locks: bool = True) -> None:
+        """Shape the box and its switch, and lock both once a live class's registration has closed.
+
+        Args:
+            locks: Whether a closed registration locks the minimum; False for the class's own instructors.
+        """
         fields = self.fields  # type: ignore[attr-defined]
         instance: ClassOffering = self.instance  # type: ignore[attr-defined]
+        fields["minimum_signups_enabled"] = forms.BooleanField(
+            required=False,
+            initial=instance.pk is None or bool(instance.minimum_signups),
+            label="Cancel the class if too few sign up",
+            help_text="Checked when registration closes. Everyone signed up is refunded in full.",
+            widget=forms.CheckboxInput(attrs={"x-model": "cancel"}),
+        )
         field = fields["minimum_signups"]
         field.label = "Minimum signups"
         field.help_text = (
             "The fewest signups this class needs to run. If fewer are signed up once registration closes, "
             "the class is cancelled and everyone is refunded. Leave blank for no minimum."
         )
-        field.widget.attrs.update({"min": 0})
+        field.widget.attrs.update({"min": 0, "class": "pl-reg-close__num", "aria-label": "Minimum signups"})
         if instance.pk is None:
             # A new class starts at one signup, so a class nobody books calls itself off.
             self.initial["minimum_signups"] = NEW_CLASS_MINIMUM_SIGNUPS  # type: ignore[attr-defined]
-        if instance.minimum_signups_locked:
+        if locks and instance.minimum_signups_locked:
             field.disabled = True
             field.help_text = MINIMUM_SIGNUPS_LOCKED_NOTE
+            fields["minimum_signups_enabled"].disabled = True
+        else:
+            # A box the card hides is not posted: "keep open", or cancelling off, stores no minimum.
+            fields["minimum_signups_enabled"].widget.attrs[":disabled"] = "!on"
+            field.widget.attrs[":disabled"] = "!on || !cancel"
 
     def clean_minimum_signups_rules(self, *, capacity: int | None, cutoff_on: bool, flexible: bool) -> None:
         """Normalise and refuse the minimum against the class's capacity and cutoff.
@@ -666,42 +710,64 @@ class _MinimumSignupsMixin:
         elif not cutoff_on:
             self.add_error("minimum_signups", MINIMUM_SIGNUPS_NEEDS_CUTOFF_MESSAGE)  # type: ignore[attr-defined]
 
-    def accepts_registration_close(self, session_formset: BaseInlineFormSet) -> bool:
+    def accepts_registration_close(self, session_formset: "BaseInlineFormSet[Any, Any, Any] | None") -> bool:
         """After ``is_valid``: refuse dates that would close a live class under its minimum right now (#1182).
 
-        Raising the cutoff or moving the first session earlier can put the registration close in
-        the past, and the sweep would cancel the class on its next run. The refusal sits on the
-        hours box when the cutoff changed, else on the minimum.
+        Raising the cutoff, moving the first session earlier, or raising the minimum after the
+        close (#1827) can leave a closed class under its minimum, and the sweep would cancel it on
+        its next run. The refusal sits on the hours box when the cutoff changed, else on the minimum. The class as posted is read from
+        the form's instance, which ``is_valid`` filled: the live edit form (#1827) has no
+        scheduling model field, and keeps the saved cutoff for the guild's staff.
 
         Args:
-            session_formset: The posted, valid sessions; the earliest kept start is the new first session.
+            session_formset: The posted, valid sessions; the earliest kept start is the new first
+                session. None when the save leaves the dates alone, so the saved first session counts.
 
         Returns:
             True when the save may go ahead.
         """
         instance: ClassOffering = self.instance  # type: ignore[attr-defined]
-        data = self.cleaned_data  # type: ignore[attr-defined]
-        if instance.pk is None or data["scheduling_model"] == ClassOffering.SchedulingModel.FLEXIBLE:
+        if instance.pk is None or instance.is_flexible:
             return True
-        starts = [
-            form.cleaned_data["starts_at"]
-            for form in session_formset.forms
-            if form.cleaned_data and not form.cleaned_data["DELETE"]
-        ]
         saved = ClassOffering.objects.get(pk=instance.pk)
-        if not saved.close_would_cancel_for_minimum(
-            first_session_at=min(starts) if starts else None,
-            cutoff_hours=data["registration_cutoff_hours"],
-            minimum=data["minimum_signups"],
-            now=timezone.now(),
+        if session_formset is None:
+            first_session_at = saved.earliest_session_at
+        else:
+            starts = [
+                form.cleaned_data["starts_at"]
+                for form in session_formset.forms
+                if form.cleaned_data and not form.cleaned_data["DELETE"]
+            ]
+            first_session_at = min(starts) if starts else None
+        minimum = instance.minimum_signups
+        now = timezone.now()
+        if not minimum or not saved.close_would_cancel_for_minimum(
+            first_session_at=first_session_at,
+            cutoff_hours=instance.registration_cutoff_hours,
+            minimum=minimum,
+            now=now,
+        ):
+            return True
+        # Only a save that brings the cancel about is refused: a class already in that state (one
+        # live only after its close, which the sweep leaves alone) keeps taking unrelated edits.
+        if saved.close_would_cancel_for_minimum(
+            first_session_at=saved.earliest_session_at,
+            cutoff_hours=saved.registration_cutoff_hours,
+            minimum=saved.minimum_signups,
+            now=now,
         ):
             return True
         field = (
             "registration_cutoff_hours"
-            if data["registration_cutoff_hours"] != saved.registration_cutoff_hours
+            if instance.registration_cutoff_hours != saved.registration_cutoff_hours
             else "minimum_signups"
         )
-        self.add_error(field, MINIMUM_SIGNUPS_CLOSE_WOULD_CANCEL_MESSAGE)  # type: ignore[attr-defined]
+        message = close_would_cancel_message(
+            signed_up=saved.confirmed_signup_count,
+            minimum=minimum,
+            already_closed=saved.minimum_signups_locked,
+        )
+        self.add_error(field, message)  # type: ignore[attr-defined]
         return False
 
     def clean_minimum_signups_on_composer(self) -> None:
@@ -1836,12 +1902,13 @@ class TeachPublishedClassForm(
     _PricingRulesMixin,
     _LiveSaleGuardMixin,
     _MinimumSignupsMixin,
+    _RegistrationCutoffMixin,
     _GuildTeachersMixin,
     forms.ModelForm,
 ):
     """What may be edited on a LIVE class without re-review.
 
-    The title, class type, price, capacity, minimum signups (#1182), location and age minimum (#1067), the subtitle
+    The title, class type, price, capacity, location and age minimum (#1067), the subtitle
     (#563), description, prep notes, materials, safety, guardian note, the flexible-scheduling
     note, the video, and the banner photo's crop box (the photo itself saves instantly through
     the hero upload route). The price runs the composer's rules: the $1.00 floor
@@ -1851,9 +1918,10 @@ class TeachPublishedClassForm(
 
     The class's own instructors also change its dates here (#1186): the sessions, through
     :data:`LiveClassSessionFormSet` which the view binds for them alone, and a flexible class's
-    window, the two day fields this form keeps only for them (``can_edit_dates``). The guild's
-    staff get neither, and a crafted POST carrying them is simply ignored: a ModelForm saves
-    only its declared fields. The scheduling model and type and the registration cutoff stay
+    window, the two day fields this form keeps only for them (``can_edit_dates``). On a dated
+    class they also get the composer's "When registration closes" card (#1827): the cutoff, the
+    cancel switch and the minimum, unlocked after the close. The guild's staff get none of these, and a crafted POST carrying them is simply
+    ignored: a ModelForm saves only its declared fields. The scheduling model and type stay
     as published. Capacity is dropped on a flexible class, which has no seat cap, as the
     composer hides it there, and cannot go below the seats already held.
     Eventbrite is the class's own tab (#725); a save of a class on Eventbrite still runs the
@@ -1893,6 +1961,7 @@ class TeachPublishedClassForm(
             "video_url",
             "flexible_starts_on",
             "flexible_ends_on",
+            "registration_cutoff_hours",
         ]
         widgets = {
             "video_url": _video_url_widget(),
@@ -1924,7 +1993,6 @@ class TeachPublishedClassForm(
             del self.fields["minimum_signups"]
         else:
             del self.fields["flexible_booking_text"]
-            self.setup_minimum_signups_field()
         # The window is a flexible class's dates: its own instructors move it (#1186), nobody else.
         if self.instance.is_flexible and can_edit_dates:
             self.fields["flexible_starts_on"].label = "First day"
@@ -1932,6 +2000,15 @@ class TeachPublishedClassForm(
         else:
             del self.fields["flexible_starts_on"]
             del self.fields["flexible_ends_on"]
+        # "When registration closes" counts back from a dated class's first session, so like the
+        # dates it is its own instructors' to change, at any time (#1827); the guild's staff get neither.
+        if can_edit_dates and not self.instance.is_flexible:
+            self.setup_registration_cutoff_fields()
+            self.setup_minimum_signups_field(locks=False)
+        else:
+            del self.fields["registration_cutoff_hours"]
+            if not self.instance.is_flexible:
+                del self.fields["minimum_signups"]
         self.add_hero_crop_field()
         self.setup_instructors_fields(author=None, can_edit=can_edit_instructors)
         self.setup_search_text_fields()
@@ -1960,12 +2037,15 @@ class TeachPublishedClassForm(
     def clean(self) -> dict:
         data = super().clean() or {}
         self.clean_price_against_live_sale()
-        # The cutoff stays admin-only after publish, so the minimum is checked against the saved one.
-        self.clean_minimum_signups_rules(
-            capacity=data["capacity"] if "capacity" in data else None,
-            cutoff_on=self.instance.registration_cutoff_hours is not None,
-            flexible=self.instance.is_flexible,
-        )
+        # The class's own instructors post the cutoff and the minimum together (#1827).
+        if "registration_cutoff_hours" in self.fields:
+            self.clean_registration_cutoff()
+            self.clean_minimum_signups_rules(
+                capacity=data["capacity"] if "capacity" in data else None,
+                # A box that failed its own bounds is absent and carries its error; it is not the switch off.
+                cutoff_on="registration_cutoff_hours" not in data or data["registration_cutoff_hours"] is not None,
+                flexible=False,
+            )
         starts_on, ends_on = data.get("flexible_starts_on"), data.get("flexible_ends_on")
         if starts_on is not None and ends_on is not None and ends_on < starts_on:
             self.add_error("flexible_ends_on", FLEXIBLE_WINDOW_ORDER_MESSAGE)

@@ -33,6 +33,7 @@ from classes.factories import (
 )
 from classes.forms import (
     MINIMUM_SIGNUPS_LOCKED_NOTE,
+    close_would_cancel_message,
     MINIMUM_SIGNUPS_NEEDS_CUTOFF_MESSAGE,
     ClassOfferingForm,
     TeachClassOfferingForm,
@@ -218,7 +219,9 @@ def describe_setting_the_minimum():
 
     def it_saves_on_a_live_class():
         offering = _live_class(starts_in=timedelta(days=10), minimum=None)
-        form = TeachPublishedClassForm(data=_live_data(offering, minimum_signups="2"), instance=offering)
+        form = TeachPublishedClassForm(
+            data=_live_data(offering, minimum_signups="2"), instance=offering, can_edit_dates=True
+        )
         assert form.is_valid(), form.errors
         form.save()
         offering.refresh_from_db()
@@ -230,20 +233,28 @@ def describe_setting_the_minimum():
         )
         assert "minimum_signups" not in TeachPublishedClassForm(instance=offering).fields
 
-    def it_renders_beside_capacity_in_the_composer(client: Client):
+    def it_renders_in_the_closing_choice_under_capacity_in_the_composer(client: Client):
         instructor = _instructor()
         client.force_login(instructor.user)
         html = client.get(reverse("classes:teach_class_create")).content.decode()
-        pair = html[html.index('<div class="pl-seats-pair"') : html.index('data-seats-block="flexible"')]
-        assert pair.index('name="capacity"') < pair.index('name="minimum_signups"')
+        seats = html[html.index('data-seats-block="fixed"') : html.index('data-seats-block="flexible"')]
+        assert (
+            seats.index('name="capacity"')
+            < seats.index("data-registration-cutoff")
+            < seats.index('name="minimum_signups"')
+        )
+        assert "pl-seats-pair" not in html
 
-    def it_renders_beside_capacity_on_the_live_edit_page(client: Client):
+    def it_renders_in_the_closing_choice_under_capacity_on_the_live_edit_page(client: Client):
         instructor = _instructor()
         offering = _live_class(starts_in=timedelta(days=10), instructor=instructor)
         client.force_login(instructor.user)
         html = client.get(reverse("classes:teach_class_edit", kwargs={"pk": offering.pk})).content.decode()
-        pair = html[html.index('<div class="pl-seats-pair"') :]
-        assert pair.index('name="capacity"') < pair.index('name="minimum_signups"')
+        assert (
+            html.index('name="capacity"')
+            < html.index("data-registration-cutoff")
+            < html.index('name="minimum_signups"')
+        )
         assert html.count('name="minimum_signups"') == 1
 
 
@@ -274,42 +285,52 @@ def describe_refusing_a_minimum():
 
     def it_refuses_more_than_the_capacity_on_a_live_class():
         offering = _live_class(starts_in=timedelta(days=10), minimum=None)
-        form = TeachPublishedClassForm(data=_live_data(offering, capacity="3", minimum_signups="4"), instance=offering)
+        form = TeachPublishedClassForm(
+            data=_live_data(offering, capacity="3", minimum_signups="4"), instance=offering, can_edit_dates=True
+        )
         assert not form.is_valid()
         assert form.errors["minimum_signups"] == ["The minimum cannot be more than the class's 3 seats."]
 
     def it_refuses_a_minimum_on_a_live_class_with_the_cutoff_off():
         offering = _live_class(starts_in=timedelta(days=10), minimum=None, cutoff=None)
-        form = TeachPublishedClassForm(data=_live_data(offering, minimum_signups="2"), instance=offering)
+        form = TeachPublishedClassForm(
+            data=_live_data(offering, minimum_signups="2"), instance=offering, can_edit_dates=True
+        )
         assert not form.is_valid()
         assert form.errors["minimum_signups"] == [MINIMUM_SIGNUPS_NEEDS_CUTOFF_MESSAGE]
 
     def describe_once_registration_has_closed():
-        def it_disables_the_box_with_the_locked_note():
-            field = TeachPublishedClassForm(instance=_closed_class(minimum=2)).fields["minimum_signups"]
+        def it_disables_the_admin_composers_box_and_switch_with_the_locked_note():
+            form = ClassOfferingForm(instance=_closed_class(minimum=2))
+            field = form.fields["minimum_signups"]
             assert field.disabled is True
             assert field.help_text == MINIMUM_SIGNUPS_LOCKED_NOTE
+            assert form.fields["minimum_signups_enabled"].disabled is True
 
-        def it_keeps_the_saved_minimum_whatever_is_posted():
-            offering = _closed_class(minimum=2, confirmed=3)
-            form = TeachPublishedClassForm(data=_live_data(offering, minimum_signups="5"), instance=offering)
-            assert form.is_valid(), form.errors
-            form.save()
-            offering.refresh_from_db()
-            assert offering.minimum_signups == 2
-
-        def it_shows_the_note_on_the_live_edit_page(client: Client):
+        def it_leaves_the_box_open_for_the_classs_own_instructors(client: Client):
+            # #1827: the class's own instructors change the minimum at any time; the guard refuses only a cancel.
             instructor = _instructor()
-            offering = _closed_class(minimum=2, instructor=instructor)
+            offering = _closed_class(minimum=2, confirmed=3, instructor=instructor)
+            form = TeachPublishedClassForm(instance=offering, can_edit_dates=True)
+            assert form.fields["minimum_signups"].disabled is False
             client.force_login(instructor.user)
             html = client.get(reverse("classes:teach_class_edit", kwargs={"pk": offering.pk})).content.decode()
-            box = html[html.index('name="minimum_signups"') - 300 : html.index('name="minimum_signups"') + 300]
-            assert "disabled" in box
-            assert MINIMUM_SIGNUPS_LOCKED_NOTE in html
+            assert MINIMUM_SIGNUPS_LOCKED_NOTE not in html
+
+        def it_saves_a_lower_minimum_after_the_close():
+            offering = _closed_class(minimum=2, confirmed=3)
+            form = TeachPublishedClassForm(
+                data=_live_data(offering, minimum_signups="1"), instance=offering, can_edit_dates=True
+            )
+            assert form.is_valid(), form.errors
+            assert form.accepts_registration_close(None)
+            form.save()
+            offering.refresh_from_db()
+            assert offering.minimum_signups == 1
 
         def it_leaves_the_box_open_before_the_close():
             offering = _live_class(starts_in=timedelta(days=10), minimum=2)
-            assert TeachPublishedClassForm(instance=offering).fields["minimum_signups"].disabled is False
+            assert ClassOfferingForm(instance=offering).fields["minimum_signups"].disabled is False
 
         def it_never_locks_a_draft():
             offering = _closed_class(minimum=2)
@@ -810,13 +831,18 @@ def describe_a_date_change_that_would_close_registration():
         first = offering.sessions.get().starts_at
         form, formset = _admin_post(offering, cutoff="72", starts_at=first)
         assert form.accepts_registration_close(formset) is False
-        assert "would be cancelled" in form.errors["registration_cutoff_hours"][0]
+        assert form.errors["registration_cutoff_hours"] == [
+            close_would_cancel_message(signed_up=1, minimum=4, already_closed=False)
+        ]
 
     def it_refuses_moving_the_first_session_earlier_on_the_minimum():
         offering = _open_class()
         form, formset = _admin_post(offering, cutoff="48", starts_at=timezone.now() + timedelta(hours=30))
         assert form.accepts_registration_close(formset) is False
-        assert "Clear or lower the minimum first" in form.errors["minimum_signups"][0]
+        assert form.errors["minimum_signups"] == [
+            "1 person is signed up and registration closes on this save, so a minimum of 4 would cancel "
+            "the class right away. Lower the minimum, or turn cancelling off."
+        ]
 
     def it_accepts_the_same_move_with_the_minimum_cleared():
         offering = _open_class()
@@ -867,10 +893,8 @@ def describe_a_date_change_that_would_close_registration():
         payload.update({"action": "save", "faq-TOTAL_FORMS": "0", "faq-INITIAL_FORMS": "0"})
         response = client.post(reverse("classes:teach_class_edit", kwargs={"pk": offering.pk}), payload)
         assert response.status_code == 200
-        from classes.forms import MINIMUM_SIGNUPS_CLOSE_WOULD_CANCEL_MESSAGE
-
         assert response.context["form"].errors["registration_cutoff_hours"] == [
-            MINIMUM_SIGNUPS_CLOSE_WOULD_CANCEL_MESSAGE
+            close_would_cancel_message(signed_up=1, minimum=4, already_closed=False)
         ]
         offering.refresh_from_db()
         assert offering.registration_cutoff_hours == 48
@@ -899,8 +923,12 @@ def describe_a_date_change_that_would_close_registration():
             assert _check(offering, cutoff_hours=None) is False
             assert _check(offering, first_session_at=None) is False
 
-        def it_is_false_once_registration_has_closed():
-            assert _check(_closed_class(minimum=4, confirmed=1)) is False
+        def it_is_true_after_registration_has_closed_under_the_minimum():
+            # #1827: the class's own instructors may raise the minimum after the close.
+            assert _check(_closed_class(minimum=4, confirmed=1)) is True
+
+        def it_is_false_after_registration_has_closed_at_the_minimum():
+            assert _check(_closed_class(minimum=4, confirmed=4)) is False
 
         def it_is_false_for_a_session_already_started():
             assert _check(_open_class(), first_session_at=timezone.now() - timedelta(minutes=5)) is False

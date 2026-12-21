@@ -63,6 +63,15 @@
                     locked: !!s.locked,
                 });
             });
+            // The "When registration closes" card counts back from the first date (#1827). A tick
+            // later, so a card further down the page has bound its listener first.
+            this.$watch('sessions', () => this.announceFirstSession());
+            setTimeout(() => this.announceFirstSession(), 0);
+        },
+
+        announceFirstSession() {
+            const first = this.activeSessions[0];
+            window.dispatchEvent(new CustomEvent('pl-first-session', { detail: { startsAt: first ? first.starts_at : '' } }));
         },
 
         // Read the inline fields, compute ends_at = start + duration, append a

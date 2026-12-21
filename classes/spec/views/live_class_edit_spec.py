@@ -143,7 +143,7 @@ def describe_a_price_edit_while_a_sale_runs():
 
 
 def describe_what_stays_as_published():
-    def it_ignores_a_crafted_post_of_the_scheduling_model_type_and_cutoff(instructor, client):
+    def it_ignores_a_crafted_post_of_the_scheduling_model_and_type(instructor, client):
         offering = _live(instructor, registration_cutoff_hours=48)
         session = offering.sessions.get()
         client.force_login(instructor.user)
@@ -154,8 +154,8 @@ def describe_what_stays_as_published():
                 **_post(offering),
                 "scheduling_model": ClassOffering.SchedulingModel.FLEXIBLE,
                 "scheduling_type": ClassOffering.SchedulingType.SERIES_PACKAGE,
-                "registration_cutoff_enabled": "",
-                "registration_cutoff_hours": "1",
+                "registration_cutoff_enabled": "on",
+                "registration_cutoff_hours": "48",
                 "flexible_starts_on": "2030-01-01",
                 "flexible_ends_on": "2030-02-01",
             },

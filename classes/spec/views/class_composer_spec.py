@@ -260,6 +260,7 @@ def _full_payload(category, **extra) -> dict:
         "price_cents": "80.00",
         "capacity": "8",
         "minimum_signups": "",
+        "minimum_signups_enabled": "on",
         "scheduling_model": "flexible",
         "scheduling_type": "series_package",
         "flexible_note": "We will find a time together.",
@@ -2218,6 +2219,9 @@ def describe_the_composer_draft_notice():
         # Django opens every textarea with a newline the HTML spec tells the browser to drop,
         # so the DOM value, which is what the browser compares, is the text after it.
         rendered = {name: value.removeprefix("\n") for name, value in _untouched_form_values(edit_html).items()}
+        # The draft script never keeps a radio (composer_draft.js), and the closing choice (#1827)
+        # is the step's one radio pair, so it has no baseline to match.
+        rendered.pop("registration_cutoff_enabled")
         refused = client.post(edit_url, _full_payload(offering.category, video_url="https://vimeo.com/12345"))
         baseline = json.loads(_draft_baseline(refused.content.decode()))
 

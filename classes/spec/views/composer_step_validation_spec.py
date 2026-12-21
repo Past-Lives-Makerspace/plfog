@@ -616,7 +616,7 @@ def describe_the_seats_section_for_a_flexible_class():
 
     def _seats(html: str) -> str:
         step_three = html[html.index('data-composer-step="3"') : html.index('data-composer-step="4"')]
-        return step_three[step_three.index('pl-compose-section__title">Seats</h3>') :]
+        return step_three[step_three.index('pl-compose-section__title">Seats And Registration</h3>') :]
 
     def it_wraps_the_capacity_field_and_swaps_the_note_on_the_scheduling_model(composer):
         for mode, html in composer.pages.items():
@@ -624,7 +624,8 @@ def describe_the_seats_section_for_a_flexible_class():
             fixed = seats.split('data-seats-block="fixed"')[1].split('data-seats-block="flexible"')[0]
             assert "x-show=\"schedulingModel === 'fixed'\" x-cloak" in fixed.split(">")[0], mode
             assert 'name="capacity"' in fixed, mode
-            assert "How many can attend" in fixed, mode
+            # The closing choice rides with the capacity (#1827): neither means anything for a flexible class.
+            assert "data-registration-cutoff" in fixed, mode
             flexible = seats.split('data-seats-block="flexible"')[1].split("</p>")[0]
             assert "x-show=\"schedulingModel === 'flexible'\" x-cloak" in flexible, mode
             assert "Flexible classes have no seat cap. Students book one at a time with you." in flexible, mode
