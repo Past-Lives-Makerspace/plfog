@@ -92,23 +92,26 @@ def _span(hour: int, end_hour: int) -> tuple[datetime, datetime]:
     return (_at(hour), _at(end_hour))
 
 
-WHOLE_DAY = (_at(0), _at(23, 59))
+def _whole_day() -> tuple[datetime, datetime]:
+    """The spec day's whole span, read when a spec runs: a module constant went stale when the
+    suite was collected before midnight Pacific and ran after it, and every span came back empty."""
+    return (_at(0), _at(23, 59))
 
 
 def describe_busy_spans():
     def it_answers_nothing_for_nobody():
-        assert busy_spans([], *WHOLE_DAY) == {}
+        assert busy_spans([], *_whole_day()) == {}
 
     def it_gives_each_person_a_list_even_when_free():
         person = MemberFactory()
-        assert busy_spans([person.pk], *WHOLE_DAY) == {person.pk: []}
+        assert busy_spans([person.pk], *_whole_day()) == {person.pk: []}
 
     def it_counts_a_tour_holding_seats_and_not_a_cancelled_one():
         guide = MemberFactory()
         TourBookingFactory(guide=guide, starts_at=_at(10), ends_at=_at(11))
         TourBookingFactory(guide=guide, starts_at=_at(14), ends_at=_at(15), status=TourBooking.Status.CANCELLED)
-        assert busy_spans([guide.pk], *WHOLE_DAY)[guide.pk] == [_span(10, 11)]
-        assert busy_spans([guide.pk], *WHOLE_DAY, tours=False)[guide.pk] == []
+        assert busy_spans([guide.pk], *_whole_day())[guide.pk] == [_span(10, 11)]
+        assert busy_spans([guide.pk], *_whole_day(), tours=False)[guide.pk] == []
 
     def it_counts_a_seat_holding_slot_once_and_leaves_out_the_one_being_booked():
         orientor = MemberFactory()
@@ -117,8 +120,8 @@ def describe_busy_spans():
         _slot(orientor, 12)
         declined = _slot(orientor, 14)
         OrientationBookingFactory(slot=declined, status=OrientationBooking.Status.DECLINED)
-        assert busy_spans([orientor.pk], *WHOLE_DAY)[orientor.pk] == [_span(10, 11)]
-        assert busy_spans([orientor.pk], *WHOLE_DAY, except_slot=slot.pk)[orientor.pk] == []
+        assert busy_spans([orientor.pk], *_whole_day())[orientor.pk] == [_span(10, 11)]
+        assert busy_spans([orientor.pk], *_whole_day(), except_slot=slot.pk)[orientor.pk] == []
 
     def it_counts_every_teacher_of_a_live_class_and_no_draft_or_cancelled_one():
         teacher, partner = MemberFactory(), MemberFactory()
@@ -126,7 +129,7 @@ def describe_busy_spans():
         session.class_offering.instructor_rows.create(member=partner)
         _class(teacher, 14, status=ClassOffering.Status.DRAFT)
         _class(teacher, 17, status=ClassOffering.Status.CANCELLED)
-        found = busy_spans([teacher.pk, partner.pk], *WHOLE_DAY)
+        found = busy_spans([teacher.pk, partner.pk], *_whole_day())
         assert found == {teacher.pk: [_span(10, 12)], partner.pk: [_span(10, 12)]}
 
     def it_counts_google_busy_only_from_a_connected_read_calendar_once_google_is_set_up(google_on: None, settings: Any):
@@ -134,25 +137,25 @@ def describe_busy_spans():
         _google(person, 9)
         _google(unread, 9, busy_checked_at=None)
         _google(broken, 9, status=TourCalendarConnection.Status.BROKEN)
-        found = busy_spans([person.pk, unread.pk, broken.pk], *WHOLE_DAY)
+        found = busy_spans([person.pk, unread.pk, broken.pk], *_whole_day())
         assert found == {person.pk: [_span(9, 10)], unread.pk: [], broken.pk: []}
-        assert busy_spans([person.pk], *WHOLE_DAY, google_busy=False)[person.pk] == []
+        assert busy_spans([person.pk], *_whole_day(), google_busy=False)[person.pk] == []
         settings.GOOGLE_OAUTH_CLIENT_ID = ""
-        assert busy_spans([person.pk], *WHOLE_DAY)[person.pk] == []
+        assert busy_spans([person.pk], *_whole_day())[person.pk] == []
 
     def it_counts_a_day_off_as_every_whole_local_day_it_covers():
         person = MemberFactory()
         DayOff.objects.create(member=person, starts_on=_day(5), ends_on=_day(6))
         DayOff.objects.create(member=person, starts_on=_day(9), ends_on=_day(9))
         midnight = timezone.make_aware(datetime.combine(_day(7), time.min))
-        assert busy_spans([person.pk], *WHOLE_DAY)[person.pk] == [(_at(0), midnight)]
+        assert busy_spans([person.pk], *_whole_day())[person.pk] == [(_at(0), midnight)]
 
     def it_merges_what_overlaps_or_touches():
         guide = MemberFactory()
         TourBookingFactory(guide=guide, starts_at=_at(10), ends_at=_at(11))
         _booked_slot(guide, 11)
         _booked_slot(guide, 11, minutes=30)
-        assert busy_spans([guide.pk], *WHOLE_DAY)[guide.pk] == [_span(10, 12)]
+        assert busy_spans([guide.pk], *_whole_day())[guide.pk] == [_span(10, 12)]
 
 
 def describe_is_busy():
