@@ -334,3 +334,15 @@ class ManagedQuestionWriteSerializer(serializers.Serializer):
     is_active = serializers.BooleanField(required=False)
     sort_order = serializers.IntegerField(required=False)
     mailchimp_tag = serializers.CharField(required=False, allow_blank=True)
+
+
+class ManagedCancelSerializer(serializers.Serializer):
+    reason = serializers.CharField(
+        required=False, allow_blank=True, help_text="Required. Emailed to everyone registered; at most 300 characters."
+    )
+    refund_paid = serializers.BooleanField(
+        help_text=(
+            "Required, with no default: true refunds every paid student in full with the cancel (the Cancel "
+            "class box's Refund all), false leaves refunds to the roster."
+        ),
+    )

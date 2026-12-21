@@ -98,6 +98,7 @@ from classes.composer import (
 from classes.composer_saves import accepts_class_edit, accepts_new_class, save_class_edit, save_new_class
 from classes.grouping import CatalogGroup, admin_group_rows, catalog_key, grouped_catalog
 from classes.lifecycle import ADMIN_FACETS, INSTRUCTOR_FACETS, facet_rows, resolve_facet
+from classes import lifecycle_actions
 from classes.questions import prefill_answers
 from classes.table import prepare_table, table_search
 from classes.forms import (
@@ -3456,14 +3457,14 @@ def teach_class_submit(request: HttpRequest, pk: int) -> HttpResponse:
     if not access.can_submit:
         raise Http404("This class is not this viewer's to submit.")
     offering: ClassOffering = request.class_offering  # type: ignore[attr-defined]
-    if offering.status != ClassOffering.Status.DRAFT:
-        messages.info(request, _already_submitted_message(offering))
-        return redirect("classes:teach_class_detail", pk=offering.pk)
     try:
-        offering.submit_for_review(cast("User", request.user))
+        lifecycle_actions.submit(offering, cast("User", request.user))
     except ClassNotReadyError as exc:
         messages.error(request, exc.messages[0])
         return _unready_redirect("classes:teach_class_edit", offering, exc.items)
+    except ValueError as exc:
+        messages.info(request, str(exc))
+        return redirect("classes:teach_class_detail", pk=offering.pk)
     messages.success(request, _submitted_message(offering))
     if offering.needs_photo_nudge:
         messages.info(request, _PHOTO_NUDGE_MESSAGE)
@@ -3473,13 +3474,6 @@ def teach_class_submit(request: HttpRequest, pk: int) -> HttpResponse:
 def _submitted_message(offering: ClassOffering) -> str:
     """The honest submit message, naming who actually reviews first (create, edit, and submit paths)."""
     return f"Submitted “{offering.title}” for review by {offering.first_gate_label}."
-
-
-def _already_submitted_message(offering: ClassOffering) -> str:
-    """Why a quick submit did nothing: the class is past draft already (a double click lands here)."""
-    if offering.status == ClassOffering.Status.PENDING:
-        return "This class has already been submitted and is waiting for review."
-    return f"Only a draft can be submitted for review. This class is {offering.get_status_display().lower()}."
 
 
 @teaching_member_required
@@ -4037,27 +4031,24 @@ def teach_class_cancel(request: HttpRequest, pk: int) -> HttpResponse:
     form = ClassCancelForm(request.POST)
     if not form.is_valid():
         return _render_class_overview(request, offering, cancel_form=form)
-    from billing.models import PaymentRefund
     from hub.view_as import has_class_refund_authority, has_refund_authority
 
-    had_paid = offering.paid_registration_count > 0
-    refund_paid = had_paid and form.cleaned_data["refund_paid"] and has_class_refund_authority(request, offering)
-    # An instructor's own refund always takes their sent share back; only a full refunder leaves it to the ledger.
-    share_decision = "" if has_refund_authority(request) else PaymentRefund.ShareDecision.TAKE_BACK
     try:
-        offering.cancel(
+        cancelled = lifecycle_actions.cancel(
+            offering,
             cast("User", request.user),
             form.cleaned_data["reason"],
-            refund_paid=refund_paid,
-            share_decision=share_decision,
+            refund_ticked=form.cleaned_data["refund_paid"],
+            may_refund=has_class_refund_authority(request, offering),
+            full_refunder=has_refund_authority(request),
         )
     except ValueError as exc:
         messages.error(request, str(exc))
         return redirect("classes:teach_class_detail", pk=offering.pk)
     message = "Class cancelled. Everyone registered has been told."
-    if refund_paid:
+    if cancelled.refunded:
         message += " Their refunds are on the way."
-    elif had_paid and not access.can_administer:
+    elif cancelled.had_paid and not access.can_administer:
         message += " An admin will handle refunds."
     messages.success(request, message)
     return redirect("classes:teach_class_detail", pk=offering.pk)
@@ -5257,17 +5248,14 @@ def _admin_composer(request: HttpRequest, pk: int) -> HttpResponse:
         runs = save_class_edit(form, session_formset, faq_formset, actor=user, dates_before=dates_before)
         _mark_composer_saved(request, offering)
         if request.POST.get("action") == "publish":
-            # publish() checks readiness, not status: a crafted publish on a live class would
-            # re-stamp published_at and announce again, and one on a class still in review
-            # would strand the open guild lead row. Only a draft publishes from here.
-            if offering.status != ClassOffering.Status.DRAFT:
-                messages.error(request, "Only a draft can be published from here.")
-                return _composer_redirect("classes:teach_class_edit", offering.pk, request)
             try:
-                offering.publish(cast("User", request.user))
+                lifecycle_actions.publish_draft(offering, user)
             except ClassNotReadyError as exc:
                 messages.error(request, exc.messages[0])
                 return _unready_redirect("classes:teach_class_edit", offering, exc.items)
+            except ValueError as exc:
+                messages.error(request, str(exc))
+                return _composer_redirect("classes:teach_class_edit", offering.pk, request)
             messages.success(request, f"{offering.title} is published.")
             return redirect("classes:teach_class_detail", pk=offering.pk)
         messages.success(request, _split_save_message(len(runs)))
@@ -5432,7 +5420,7 @@ def admin_class_approve(request: HttpRequest, pk: int) -> HttpResponse:
     offering: ClassOffering = request.class_offering  # type: ignore[attr-defined]
     if request.method == "POST":
         try:
-            row = offering.approve(request.user)
+            lifecycle_actions.approve(offering, cast("User", request.user))
         except ValueError as exc:
             messages.error(request, str(exc))
             return redirect("classes:teach_class_detail", pk=offering.pk)
@@ -5440,7 +5428,6 @@ def admin_class_approve(request: HttpRequest, pk: int) -> HttpResponse:
             # An unready class (no dates, no photos, ...) never publishes; say why.
             messages.error(request, exc.messages[0])
             return redirect("classes:teach_class_detail", pk=offering.pk)
-        send_class_review_decision(offering, row)
         messages.success(request, f"{offering.title} is published.")
     return redirect("classes:teach_class_detail", pk=offering.pk)
 
@@ -5943,20 +5930,14 @@ def admin_class_delete(request: HttpRequest, pk: int) -> HttpResponse:
     if not _may_delete(access, offering):
         raise Http404("This class is not this viewer's to delete.")
     if request.method == "POST":
-        if offering.registrations.exists():
-            remedy = "Archive it instead." if access.can_administer else "Ask an admin to archive it."
-            messages.error(request, f"Can't delete — this class has registrations. {remedy}")
-            return redirect("classes:teach_class_detail", pk=offering.pk)
-        # Ended first and synchronously: a deleted row leaves nothing for the retry command (#652).
-        if not offering.end_eventbrite_listing():
-            messages.error(
-                request,
-                f"Can't delete yet: the Eventbrite listing could not be ended ({offering.eventbrite_sync_error}). "
-                "Try again, or archive the class.",
-            )
-            return redirect("classes:teach_class_detail", pk=offering.pk)
         title = offering.title
-        offering.delete()
+        try:
+            lifecycle_actions.delete(
+                offering, remedy="Archive it instead." if access.can_administer else "Ask an admin to archive it."
+            )
+        except ValueError as exc:
+            messages.error(request, str(exc))
+            return redirect("classes:teach_class_detail", pk=offering.pk)
         messages.success(request, f"Deleted ‘{title}’.")
         return redirect("classes:admin_classes" if access.can_administer else "classes:teach_dashboard")
     return redirect("classes:teach_class_detail", pk=offering.pk)

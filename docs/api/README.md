@@ -229,6 +229,7 @@ cross origin headers. Bodies are JSON.
 | `POST /api/v1/classes/manage/<id>/faqs/` | Adds a question and answer at the end of the class's FAQ. |
 | `PATCH` or `DELETE /api/v1/classes/manage/<id>/faqs/<faq id>/` | Changes or removes an FAQ row. |
 | `POST /api/v1/classes/manage/<id>/faqs/reorder/` | Puts the FAQ in a new order: `{"ids": [...]}`, every row once. |
+| `POST /api/v1/classes/manage/<id>/<step>/`, `DELETE /api/v1/classes/manage/<id>/` | Moves a class through its life: see [Publishing a class](#publishing-a-class). |
 | `/api/v1/classes/manage/questions/` | The registration questions: `GET`, `POST`, and `GET`, `PATCH` or `DELETE` on `<id>/`, plus `POST reorder/`. |
 
 Every write is checked and saved exactly as the portal's admin class composer saves, so what the
@@ -246,9 +247,10 @@ off. Times are ISO 8601; a time sent with no UTC offset (`2027-01-16T10:00:00`) 
 Pacific time, the space's own. A create needs `title`, `category`, `instructors` and `price_cents`, as the composer does;
 the rest start where the composer starts them.
 
-What the API does not do: a new class is a draft until someone submits and publishes it in the
-portal, it is never put on Eventbrite, and photos are added in the portal. Answers for a class,
-a date or an FAQ row are the whole class as saved; a delete answers `204`.
+What the API does not do: a new class is a draft until it is submitted and published (see
+[Publishing a class](#publishing-a-class)), it is never put on Eventbrite, and photos are added in
+the portal. Answers for a class, a date or an FAQ row are the whole class as saved; a delete
+answers `204`.
 
 A registration question someone has already answered cannot be deleted: that `DELETE` answers
 `409`. Send `{"is_active": false}` instead, which keeps its answers and stops Register asking it.
@@ -327,3 +329,71 @@ It answers `201` with the class:
   "...": "every other field the docs page lists"
 }
 ```
+
+## Publishing a class
+
+An admin token moves a class from draft to live and on to its end with
+`POST /api/v1/classes/manage/<id>/<step>/`. Each step runs the code the portal's button runs, so
+it sends the same emails and makes the same Eventbrite sync, and answers with the class as it now
+stands.
+
+```
+          submit               approve
+  draft ──────────▶ pending ───────────▶ published ── cancel ──▶ cancelled
+   │ ▲                                    ▲     │
+   │ └─────────────── unpublish ──────────┼─────┘
+   └──────────── publish (no review) ─────┘
+
+  any status ── archive ──▶ archived ── restore ──▶ draft
+```
+
+| Step | From | What happens |
+|------|------|--------------|
+| `submit` | draft | Goes to its one reviewer: the guild lead when its Class Type's guild has one, else the admins, who are emailed. |
+| `approve` | pending | An admin's approval: the class goes live, an open guild lead review closes, every instructor is emailed that the class is live. |
+| `publish` | draft | Live with no review, as the admin composer's Publish. Nobody is emailed. |
+| `cancel` | published, not yet happened | Everyone registered is emailed the `reason` and refunded (see below); every member gets the notice. |
+| `unpublish` | published | Back to draft, quietly: registrations stand and nobody is emailed. Needs review again to go live. |
+| `archive` | any | Out of every list and the catalog; nobody is told, registrations stay. |
+| `restore` | archived | Back to draft, needing review again. |
+| `duplicate` | any | A separate new draft class titled "(copy)", with the instructors, photos and FAQ and no dates. Answers `201` with the copy. |
+| `duplicate-as-new-run` | any | A new draft run of the same class (same title and class card) with no dates. Answers `201` with the run. |
+| `DELETE /api/v1/classes/manage/<id>/` | never registered | Deletes the class for good. Answers `204`. |
+
+`publish`, `approve`, `cancel`, `unpublish` and `archive` also bring the class's Eventbrite listing
+in line, as the portal does; a deleted class has its listing ended first. A new class is not on
+Eventbrite; an admin puts it there on the class's Eventbrite tab. Members hear about a newly live
+class from the portal's regular #classes post, not from the step itself.
+
+A class must be ready before `submit`, `publish` or `approve`: a hero photo, a gallery photo, a
+real description, a date ahead (or an open flexible window) and a capacity. Photos are added in the
+portal. A class that is not ready answers `409` with each item it still owes:
+
+```json
+{
+  "detail": "Not ready to submit: Add one gallery photo. Add at least one date.",
+  "readiness": [
+    {"label": "Gallery photo", "hint": "Add one gallery photo."},
+    {"label": "Dates", "hint": "Add at least one date."}
+  ]
+}
+```
+
+Any other step its status does not allow answers `409` with the portal's words, for example
+`{"detail": "Only published classes can be cancelled; got draft."}`.
+
+`cancel` takes a body: `reason` (required, at most 300 characters, emailed to everyone registered)
+and `refund_paid` (required): send `true` to refund every paid student in full, `false` to handle
+refunds one by one from the roster; there is no default, so a cancel always says which. A blank
+reason is a `400`, `{"reason": ["Please tell people why."]}`, and a cancel without `refund_paid` is
+a `400`, `{"refund_paid": ["This field is required."]}`; neither cancels anything.
+
+```
+curl -X POST https://members.pastlives.space/api/v1/classes/manage/101/cancel/ \
+  -H "Authorization: Token <key>" -H "Content-Type: application/json" \
+  -d '{"reason": "The instructor is unwell and we could not find a date.", "refund_paid": true}'
+```
+
+`DELETE` refuses a class that has ever had a registration, cancelled ones included:
+`409` with `{"detail": "Can't delete — this class has registrations. Archive it instead."}`. When
+Eventbrite will not end its listing, the class is kept and the `409` says why.

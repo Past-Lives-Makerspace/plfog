@@ -13,7 +13,8 @@ and its dates and FAQ post as saved with that one row added, changed or deleted.
 questions are site wide, saved through :class:`RegistrationQuestionForm` as the admin page saves them.
 
 Nothing here submits, approves or publishes a class, and a new class is never put on Eventbrite:
-both follow publish (#1794).
+both follow publish. The lifecycle steps (#1794) are :mod:`classes.lifecycle_actions`, the code
+the class screens' buttons run; only Cancel class has a body to check, in :func:`cancel_class`.
 """
 
 from __future__ import annotations
@@ -28,9 +29,17 @@ from django.db.models import Max
 from rest_framework import serializers
 from rest_framework.exceptions import ValidationError
 
+from classes import lifecycle_actions
 from classes.composer_saves import accepts_class_edit, accepts_new_class, save_class_edit, save_new_class
-from classes.forms import ClassOfferingForm, ClassSessionFormSet, RegistrationQuestionForm, build_class_faq_formset
+from classes.forms import (
+    ClassCancelForm,
+    ClassOfferingForm,
+    ClassSessionFormSet,
+    RegistrationQuestionForm,
+    build_class_faq_formset,
+)
 from classes.serializers import (
+    ManagedCancelSerializer,
     ManagedClassWriteSerializer,
     ManagedFaqWriteSerializer,
     ManagedQuestionWriteSerializer,
@@ -360,3 +369,30 @@ def save_question(question: RegistrationQuestion | None, body: Any) -> Registrat
             errors["choices"] = errors.pop("choices_text")
         raise ValidationError(errors)
     return form.save()
+
+
+def cancel_class(offering: ClassOffering, user: User, body: Any) -> None:
+    """Cancel a live class as the Cancel class box does, checked by that box's form.
+
+    ``refund_paid`` is the box's Refund all paid students, and is required: the box is ticked by
+    default, but over the API silence never moves money, so a cancel always says which. An admin
+    token belongs to an admin, who may refund any class and whose refund leaves a sent instructor
+    share to the ledger, as an admin's click on the box does.
+
+    Raises:
+        ValidationError: ``refund_paid`` left out, or the form's refusal, by field (a blank reason:
+            "Please tell people why."). Nothing is cancelled.
+        ValueError: The class is not live, or has already happened.
+    """
+    changes = typed(body, ManagedCancelSerializer, partial=False)
+    form = ClassCancelForm({"reason": changes.get("reason", ""), "refund_paid": changes["refund_paid"]})
+    if not form.is_valid():
+        raise ValidationError(_errors(form))
+    lifecycle_actions.cancel(
+        offering,
+        user,
+        form.cleaned_data["reason"],
+        refund_ticked=form.cleaned_data["refund_paid"],
+        may_refund=True,
+        full_refunder=True,
+    )
