@@ -12,7 +12,7 @@ Payments
 {% if report.gift %}
 Gift Credit
   Sold: {{ report.gift.sold_cents|cents_as_dollars }} ({{ report.gift.sold_count }} certificate{{ report.gift.sold_count|pluralize }}, not in Collected until spent)
-  Spent: {{ report.gift.spent_cents|cents_as_dollars }} (on classes and reservations, already in Collected)
+  Spent: {{ report.gift.spent_cents|cents_as_dollars }} (on classes, reservations, tabs and piece sales, already in Collected)
 {% endif %}
 Open the {{ report.month_name }} report: {{ report.snapshot_url }}
 

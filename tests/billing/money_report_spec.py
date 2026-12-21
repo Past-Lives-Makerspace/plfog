@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import sys
 from types import SimpleNamespace
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from datetime import timezone as dt_timezone
 from io import StringIO
 from typing import Any
@@ -15,6 +15,7 @@ import pytest
 from django.contrib.auth.models import User
 from django.core import mail
 from django.core.management import call_command
+from django.utils import timezone
 
 from billing.models import MoneyReportSend, ReconciliationSnapshot
 from billing.money_report import (
@@ -154,6 +155,27 @@ def describe_a_snapshot_taken_by_hand():
             call_command("take_reconciliation_snapshot", "--month", "2026-08", stdout=StringIO())
         assert mail.outbox == []
 
+    def it_is_emailed_once_by_the_next_tick_when_it_is_the_just_ended_month(
+        leadership, fake_pdf, django_capture_on_commit_callbacks
+    ):
+        just_ended = timezone.localdate().replace(day=1) - timedelta(days=1)
+        with django_capture_on_commit_callbacks(execute=True):
+            call_command("take_reconciliation_snapshot", "--month", f"{just_ended:%Y-%m}", stdout=StringIO())
+        assert mail.outbox == []
+        with django_capture_on_commit_callbacks(execute=True):
+            call_command("take_reconciliation_snapshot", stdout=StringIO())
+            call_command("take_reconciliation_snapshot", stdout=StringIO())
+        assert len(mail.outbox) == 2
+        assert ReconciliationSnapshot.objects.get().is_auto is False
+
+    def it_is_never_emailed_for_an_older_month(leadership, fake_pdf, django_capture_on_commit_callbacks):
+        with django_capture_on_commit_callbacks(execute=True):
+            _august(is_auto=False)
+            call_command("take_reconciliation_snapshot", stdout=StringIO())
+        # The tick takes and sends the just-ended month on its own; August, snapshotted by hand, stays silent.
+        assert "Past Lives money report: August 2026" not in {message.subject for message in mail.outbox}
+        assert not MoneyReportSend.objects.filter(period_start=AUGUST_START).exists()
+
     def it_sends_nothing_on_a_retake(leadership, fake_pdf, django_capture_on_commit_callbacks):
         snapshot = _august(is_auto=False)
         with django_capture_on_commit_callbacks(execute=True):
@@ -241,10 +263,10 @@ def describe_the_figures():
         assert "3 certificates" in html
         assert "data-money-report-gift-spent>$135.00<" in html
         assert "3 certificates, not in Collected until spent" in html
-        assert "On classes and reservations, already in Collected" in html
+        assert "On classes, reservations, tabs and piece sales, already in Collected" in html
         body = mail.outbox[0].body
         assert "Sold: $230.00 (3 certificates, not in Collected until spent)" in body
-        assert "Spent: $135.00 (on classes and reservations, already in Collected)" in body
+        assert "Spent: $135.00 (on classes, reservations, tabs and piece sales, already in Collected)" in body
 
     def it_says_one_certificate(leadership, fake_pdf):
         snapshot = _august(is_auto=False)
