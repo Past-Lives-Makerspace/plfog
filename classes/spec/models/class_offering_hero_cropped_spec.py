@@ -8,13 +8,12 @@ from __future__ import annotations
 
 import io
 import re
-from unittest.mock import patch
 
 import pytest
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.db import DatabaseError
+from django.db import IntegrityError, transaction
 from PIL import Image
 
 from classes.factories import ClassOfferingFactory
@@ -211,10 +210,12 @@ def describe_the_copy_on_save():
         offering = _cropped((1000, 600), (0, 0, 400, 225))
         first = offering.hero_cropped.name
         _box(offering, 300, 100, 640, 360)
+        # A negative price breaks the column's CHECK, so the database itself refuses the row.
+        offering.price_cents = -1
         with (
-            patch("django.db.models.Model.save", side_effect=DatabaseError("value out of range")),
             django_capture_on_commit_callbacks(execute=True) as callbacks,
-            pytest.raises(DatabaseError),
+            pytest.raises(IntegrityError),
+            transaction.atomic(),
         ):
             offering.save()
         assert callbacks == []
