@@ -1,0 +1,93 @@
+name: Dependabot relock
+
+# Dependabot rewrites requirements.txt and requirements-dev.txt in its own style: it copies extras
+# into the pins (`psycopg[binary]==3.3.10`) and writes its own `# via` comments. The lint step
+# "Compiled requirements match the .in files" then fails, and `pip install -c requirements-dev.txt`
+# fails with "Constraints cannot have extras" (#1802). This reruns `make lock` on every Dependabot
+# pip PR and pushes the result, so the checks run on lockfiles that match (#1809).
+#
+# pull_request_target, because a Dependabot-triggered pull_request run gets no Actions secrets, and
+# a push made with the workflow's own GITHUB_TOKEN starts no other workflow, so the required checks
+# would never run on the relocked commit. It pushes with BOT_PAT (PastLivesReviewBot), the way
+# migration-merge.yml does. Holding that token safely:
+#   1. Only Dependabot's own PRs from this repository, and only when every changed file is a
+#      requirements .in or .txt, so the Makefile it runs is main's.
+#   2. The checkout keeps no credential, and BOT_PAT reaches only the push step, so no package
+#      build code `make lock` may run ever sees it.
+#
+# The bot cannot approve a PR it pushed to; Felix approves Dependabot PRs. Once the bot has pushed,
+# Dependabot stops rebasing the PR on its own: comment `@dependabot recreate` to get a fresh one,
+# which this relocks again.
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+    paths:
+      - 'requirements*.in'
+      - 'requirements*.txt'
+
+concurrency:
+  group: dependabot-relock-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  relock:
+    if: github.event.pull_request.user.login == 'dependabot[bot]' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    env:
+      REPO: ${{ github.repository }}
+      PR: ${{ github.event.pull_request.number }}
+      BRANCH: ${{ github.event.pull_request.head.ref }}
+    steps:
+      - name: Only dependency files changed
+        id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$REPO/pulls/$PR/files" --paginate --jq '.[].filename' > "$RUNNER_TEMP/files.txt"
+          if grep -vE '^requirements(-dev)?\.(in|txt)$' "$RUNNER_TEMP/files.txt"; then
+            echo "::notice::This PR changes more than requirements files; left alone."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v7
+        if: steps.scope.outputs.ok == 'true'
+        with:
+          ref: ${{ github.event.pull_request.head.ref }}
+          persist-credentials: false
+
+      - name: Set up Python
+        if: steps.scope.outputs.ok == 'true'
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+
+      # The same uv ci.yml's lock check pins, so both write byte-identical files.
+      - name: make lock
+        if: steps.scope.outputs.ok == 'true'
+        run: |
+          pip install uv==0.11.21
+          make lock
+
+      - name: Push the relock
+        if: steps.scope.outputs.ok == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.BOT_PAT }}
+        run: |
+          if git diff --quiet requirements.txt requirements-dev.txt; then
+            echo "Lockfiles already match make lock."
+            exit 0
+          fi
+          git config user.name "PastLivesReviewBot"
+          git config user.email "PastLivesReviewBot@users.noreply.github.com"
+          git commit -m "Relock with make lock" -m "Pushed by dependabot-relock.yml (#1809)." requirements.txt requirements-dev.txt
+          git push "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git" "HEAD:refs/heads/${BRANCH}"
