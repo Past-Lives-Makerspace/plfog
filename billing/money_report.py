@@ -29,8 +29,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-TRIGGER_KIND = "billing.money_report"
-
 
 class MoneyReportNotDeliveredError(Exception):
     """Some recipients' copies failed to send; each failure is in the Email Log. Raised so the task alerts."""
@@ -216,7 +214,7 @@ def send_money_report(snapshot_id: int) -> None:
         log = send(
             to=address,
             subject=report.subject,
-            trigger_kind=TRIGGER_KIND,
+            trigger_kind="billing.money_report",
             text_body=text_body,
             html_body=html_body,
             attachments=attachments,

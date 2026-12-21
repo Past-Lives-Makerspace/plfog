@@ -83,6 +83,7 @@ EXPECTED_PAIRS = {
     "receipt",
     "gift_certificate",
     "gift_certificate_receipt",
+    "monthly_money_report",
     # account (allauth overrides)
     "login_code",
     "unknown_account",
@@ -126,7 +127,7 @@ def describe_email_gallery_completeness():
     def it_discovers_the_expected_pairs():
         """Pins the discovery rule so it never silently sweeps in (or drops) templates."""
         assert discover_template_pairs() == EXPECTED_PAIRS
-        assert len(EXPECTED_PAIRS) == 74
+        assert len(EXPECTED_PAIRS) == 75
 
     def it_excludes_shells_and_partials():
         discovered = discover_template_pairs()
@@ -159,6 +160,7 @@ def describe_email_gallery_completeness():
             "hub.beta_feedback",
             "wiki.page_archived",
             "wiki.proposal_declined",
+            "billing.money_report",
         }
         assert set(dynamic_sites) == {"plfog/adapters.py"}
 

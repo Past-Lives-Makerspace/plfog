@@ -1417,6 +1417,23 @@ STRUCTURAL_EMAILS: list[GalleryEmail] = [
         context_builder="gift_certificate_receipt_context",
     ),
     GalleryEmail(
+        key="monthly_money_report",
+        name="Monthly money report (to admins)",
+        section="Billing",
+        renderer=Renderer.SHELL_TEMPLATE,
+        trigger_note=(
+            "Sent once per month when the month end job takes the just ended month's Reconciliation snapshot, "
+            "or finds it taken by hand (#1830): the headline numbers, gift credit sold and spent, a button to the "
+            "snapshot, and the report attached as a PDF and a CSV."
+        ),
+        edit_pointer=_tpl("billing/email", "monthly_money_report"),
+        audience="Every admin (Active, Admin role), one email each.",
+        event_keys=frozenset({"billing.money_report"}),
+        text_template="billing/email/monthly_money_report.txt",
+        html_template="billing/email/monthly_money_report.html",
+        context_builder="monthly_money_report_context",
+    ),
+    GalleryEmail(
         key="charge_failed_admin",
         name="Tab charge failed (admin notice)",
         section="Billing",
@@ -1826,6 +1843,7 @@ _REGISTERED_INLINE_KINDS: dict[str, str] = {
     "classes.eventbrite_rules_failed": "the eventbrite_rules_failed INLINE_STRING card",
     "wiki.page_archived": "the wiki_page_archived card",
     "wiki.proposal_declined": "the wiki_proposal_declined card",
+    "billing.money_report": "the monthly_money_report card (this is the real send, #1830)",
 }
 
 # trigger_kinds deliberately NOT carded, each with the reason.

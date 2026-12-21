@@ -19,7 +19,6 @@ from django.utils import timezone
 
 from billing.models import MoneyReportSend, ReconciliationSnapshot
 from billing.money_report import (
-    TRIGGER_KIND,
     MoneyReportNotDeliveredError,
     MoneyReport,
     report_recipients,
@@ -138,7 +137,7 @@ def describe_the_automatic_snapshot():
     def it_logs_each_copy_in_the_email_log(leadership, fake_pdf, django_capture_on_commit_callbacks):
         with django_capture_on_commit_callbacks(execute=True):
             _august()
-        logs = TransactionalEmailLog.objects.filter(trigger_kind=TRIGGER_KIND)
+        logs = TransactionalEmailLog.objects.filter(trigger_kind="billing.money_report")
         assert sorted(logs.values_list("to_email", flat=True)) == sorted(user.email for user in leadership)
         assert {log.status for log in logs} == {TransactionalEmailLog.Status.SENT}
 
