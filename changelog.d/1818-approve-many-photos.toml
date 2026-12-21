@@ -1,5 +1,6 @@
 bump = "patch"
 audience = ["class-reviewers", "admins"]
+feature = "classes.review"
 date = "2026-12-20"
 title = "Approving a class with many photos works again"
 changes = [
