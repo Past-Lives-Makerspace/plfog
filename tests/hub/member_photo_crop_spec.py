@@ -160,6 +160,31 @@ def describe_settings():
             assert member.preferred_name == "Kept"
             assert any("Crop box is malformed" in str(m) for m in response.context["messages"])
 
+        def it_refuses_a_box_larger_than_any_photo_and_keeps_the_saved_frame(client: Client):
+            member = _framed(_signed_in(client))
+            cut, box = member.profile_photo_cropped.name, member.hero_crop_box
+
+            response = _post_settings(
+                client, preferred_name="Kept", hero_crop='{"x": 0, "y": 0, "w": 3000000000, "h": 3000000000}'
+            )
+
+            member.refresh_from_db()
+            assert member.preferred_name == "Kept"
+            assert member.hero_crop_box == box
+            assert default_storage.exists(cut)
+            assert any("larger than any photo" in str(m) for m in response.context["messages"])
+
+        def it_refuses_a_box_that_is_not_square(client: Client):
+            member = _framed(_signed_in(client))
+            box = member.hero_crop_box
+
+            response = _post_settings(client, preferred_name="Kept", hero_crop='{"x": 0, "y": 0, "w": 200, "h": 120}')
+
+            member.refresh_from_db()
+            assert member.preferred_name == "Kept"
+            assert member.hero_crop_box == box
+            assert any("must be square" in str(m) for m in response.context["messages"])
+
 
 def describe_instructor_profile():
     def it_offers_the_same_frame_and_saves_the_same_way(client: Client):

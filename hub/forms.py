@@ -510,6 +510,9 @@ class GuildEditForm(forms.ModelForm):
         return guild
 
 
+HERO_CROP_MAX_PX = 100_000
+
+
 class _HeroCropMixin:
     """Adds a hidden ``hero_crop`` JSON field bound to a row's four ``hero_crop_*`` ints.
 
@@ -558,6 +561,9 @@ class _HeroCropMixin:
             raise forms.ValidationError("Crop box is malformed; clear it and try again.") from None
         if w <= 0 or h <= 0 or x < 0 or y < 0:
             raise forms.ValidationError("Crop box must be a positive rectangle.")
+        # No photo is this large; a crafted box past it would overflow the integer columns (#1814).
+        if max(x, y, w, h) > HERO_CROP_MAX_PX:
+            raise forms.ValidationError("Crop box is larger than any photo; clear it and try again.")
         return {"x": x, "y": y, "w": w, "h": h}
 
     def apply_hero_crop_to_instance(self, event: CommunityEvent) -> None:
@@ -600,6 +606,13 @@ class MemberPhotoFormBase(_HeroCropMixin, forms.ModelForm):
         if crop is not None:
             self.instance.set_photo_crop(crop)
         return super().save(commit=commit)
+
+    def clean_hero_crop(self) -> dict[str, int] | None:
+        """The shared box checks, plus square: a member photo is always cut square (#1814)."""
+        crop = super().clean_hero_crop()
+        if crop is not None and crop["w"] != crop["h"]:
+            raise forms.ValidationError("A member photo's crop must be square; clear it and try again.")
+        return crop
 
     def _apply_photo_safe_extras(self, member: Member) -> None:
         """Hook: fold in any non-model-field state before the rescue save. No-op by default."""
