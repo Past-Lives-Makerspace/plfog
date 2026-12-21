@@ -9,11 +9,13 @@ switch too, so "who last changed this feature" answers for the people as well as
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from collections import defaultdict
+from collections.abc import Iterable
+from typing import TYPE_CHECKING, Any
 
 from django.db import transaction
 
-from core.features import FEATURES_BY_KEY, FeatureState
+from core.features import FEATURES, FEATURES_BY_KEY, FeatureState
 from core.models import FeatureAccess, FeatureSwitch
 
 if TYPE_CHECKING:
@@ -89,3 +91,31 @@ def revoke(key: str, member: Member, *, by: User) -> bool:
         if deleted:
             _switch(key).save_change(by=by)
     return bool(deleted)
+
+
+def feature_rows(keys: Iterable[str]) -> list[dict[str, Any]]:
+    """Each of ``keys``'s features in registry order with its state, stored message and chosen people.
+
+    Two queries whatever the number of keys. A feature with no switch row reads On, with no message.
+    The admin API answers with these (``core.serializers.FeatureSerializer``).
+    """
+    wanted = set(keys)
+    switches = {row.feature_key: row for row in FeatureSwitch.objects.filter(feature_key__in=wanted)}
+    people: dict[str, list[FeatureAccess]] = defaultdict(list)
+    for access in FeatureAccess.objects.filter(feature_key__in=wanted).select_related("member"):
+        people[access.feature_key].append(access)
+    rows = []
+    for feature in FEATURES:
+        if feature.key not in wanted:
+            continue
+        switch = switches.get(feature.key)
+        rows.append(
+            {
+                "key": feature.key,
+                "name": feature.name,
+                "state": switch.state if switch is not None else FeatureState.ON,
+                "message": switch.message if switch is not None else "",
+                "people": people[feature.key],
+            }
+        )
+    return rows

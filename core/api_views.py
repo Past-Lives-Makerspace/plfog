@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from collections import defaultdict
-from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 from django.forms import BaseForm
@@ -19,8 +17,8 @@ from rest_framework.response import Response
 from api.permissions import IsFogAdmin
 from api.schema import ADMIN_TOKEN, operation
 from core import feature_access
-from core.features import FEATURES, FEATURES_BY_KEY, FeatureState
-from core.forms import FeedbackApiCommentForm, FeedbackApiUpdateForm
+from core.features import FEATURES_BY_KEY, FeatureState
+from core.forms import FeatureApiPersonForm, FeatureApiStateForm, FeedbackApiCommentForm, FeedbackApiUpdateForm
 from core.models import (
     Announcement,
     AnnouncementQuerySet,
@@ -217,45 +215,21 @@ class SpotlightViewSet(viewsets.ModelViewSet):
         return self._saved(form, request, status.HTTP_200_OK)
 
 
-class FeatureStateWriteSerializer(serializers.Serializer):
-    """What a state change sends: the state, and the Coming soon message when it changes."""
+#: What a feature's state change sends (:class:`core.forms.FeatureApiStateForm`).
+_FEATURE_STATE_WRITE = inline_serializer(
+    "FeatureStateWrite",
+    {
+        "state": serializers.ChoiceField(FeatureState.choices),
+        "message": serializers.CharField(max_length=200, allow_blank=True, required=False),
+    },
+)
 
-    state = serializers.ChoiceField(FeatureState.choices)
-    message = serializers.CharField(max_length=200, allow_blank=True, required=False)
-
-
-class ChosenPersonWriteSerializer(serializers.Serializer):
-    """Who to add: an active member, the same people the Manage Features search offers."""
-
-    member = serializers.PrimaryKeyRelatedField(queryset=Member.objects.active().without_hidden())
+#: What adding a chosen person sends (:class:`core.forms.FeatureApiPersonForm`).
+_FEATURE_PERSON_WRITE = inline_serializer("FeaturePersonWrite", {"member": serializers.IntegerField()})
 
 
 #: A remove that names a member who is not on the feature's list.
 NOT_CHOSEN = "That member is not one of this feature's chosen people."
-
-
-def _feature_rows(keys: Iterable[str]) -> list[dict[str, Any]]:
-    """Each of ``keys``'s features in registry order, with its state and chosen people, in two queries."""
-    wanted = set(keys)
-    switches = {row.feature_key: row for row in FeatureSwitch.objects.filter(feature_key__in=wanted)}
-    people: dict[str, list[FeatureAccess]] = defaultdict(list)
-    for access in FeatureAccess.objects.filter(feature_key__in=wanted).select_related("member"):
-        people[access.feature_key].append(access)
-    rows = []
-    for feature in FEATURES:
-        if feature.key not in wanted:
-            continue
-        switch = switches.get(feature.key)
-        rows.append(
-            {
-                "key": feature.key,
-                "name": feature.name,
-                "state": switch.state if switch is not None else FeatureState.ON,
-                "message": switch.message if switch is not None else "",
-                "people": people[feature.key],
-            }
-        )
-    return rows
 
 
 @extend_schema_view(
@@ -271,7 +245,7 @@ def _feature_rows(keys: Iterable[str]) -> list[dict[str, Any]]:
         ADMIN_TOKEN,
         "Saved as Manage Features saves it, as the token's account. `message` is the Coming soon hover text; "
         "left out, it keeps its saved value. The chosen people are kept whatever the state.",
-        request=FeatureStateWriteSerializer,
+        request=_FEATURE_STATE_WRITE,
     ),
 )
 class FeatureViewSet(viewsets.GenericViewSet):
@@ -296,11 +270,11 @@ class FeatureViewSet(viewsets.GenericViewSet):
         return cast(str, key)
 
     def _one(self, key: str) -> dict[str, Any]:
-        return cast(dict, FeatureSerializer(_feature_rows([key])[0]).data)
+        return cast(dict, FeatureSerializer(feature_access.feature_rows([key])[0]).data)
 
     def list(self, request: Request) -> Response:
         """Every registry feature, paged like every other list."""
-        page = self.paginate_queryset(_feature_rows(FEATURES_BY_KEY))
+        page = self.paginate_queryset(feature_access.feature_rows(FEATURES_BY_KEY))
         return self.get_paginated_response(FeatureSerializer(page, many=True).data)
 
     def retrieve(self, request: Request, key: str) -> Response:
@@ -310,13 +284,10 @@ class FeatureViewSet(viewsets.GenericViewSet):
     def partial_update(self, request: Request, key: str) -> Response:
         """Set ``state`` (required) and, when sent, ``message``, stamping the caller as the admin who changed it."""
         feature_key = self._key()
-        given = FeatureStateWriteSerializer(data=request.data)
-        given.is_valid(raise_exception=True)
+        form = FeatureApiStateForm(request.data)
+        data = _cleaned(form)
         feature_access.set_state(
-            feature_key,
-            given.validated_data["state"],
-            by=cast("User", request.user),
-            message=given.validated_data.get("message"),
+            feature_key, data["state"], by=cast("User", request.user), message=form.message_or_none
         )
         return Response(self._one(feature_key))
 
@@ -325,16 +296,14 @@ class FeatureViewSet(viewsets.GenericViewSet):
         ADMIN_TOKEN,
         "`member` is an active member's id. Answers `201` with the feature, or `200` when they were already chosen. "
         "They have the feature while it is in the `chosen` state.",
-        request=ChosenPersonWriteSerializer,
+        request=_FEATURE_PERSON_WRITE,
         responses={201: FeatureSerializer, 200: FeatureSerializer},
     )
     @action(detail=True, methods=["post"])
     def people(self, request: Request, key: str) -> Response:
         """Add ``member`` to the feature's chosen people as the caller."""
         feature_key = self._key()
-        given = ChosenPersonWriteSerializer(data=request.data)
-        given.is_valid(raise_exception=True)
-        member = given.validated_data["member"]
+        member = _cleaned(FeatureApiPersonForm(request.data))["member"]
         already = FeatureAccess.objects.filter(feature_key=feature_key, member=member).exists()
         feature_access.grant(feature_key, member, by=cast("User", request.user))
         code = status.HTTP_200_OK if already else status.HTTP_201_CREATED
