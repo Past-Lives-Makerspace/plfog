@@ -209,7 +209,7 @@ def describe_late_fee_rows_on_the_dashboard():
         fee = _paid_fee()
         response = client.get(reverse("billing_admin_payments_csv"), {"source": "late_fee"})
         body = b"".join(response.streaming_content).decode()
-        assert f'Late fee,{fee.member.display_name},"Late fee: {fee.item_label}",15.00,Paid' in body
+        assert f'Late fee,{fee.member.display_name},"Late fee: {fee.item_label}",15.00,0.00,Paid' in body
 
 
 def describe_late_fee_refund_endpoints():

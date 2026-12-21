@@ -357,7 +357,7 @@ def describe_late_fee_rows():
         lines = _csv_lines(build_payments_ledger(window=_WINDOW, source="late_fee"))
         # The item carries a comma (the date), so the CSV writer quotes it.
         assert lines[1].startswith(
-            f'2026-08-14,Late fee,{fee.member.display_name},"Late fee: {fee.item_label}",15.00,Paid'
+            f'2026-08-14,Late fee,{fee.member.display_name},"Late fee: {fee.item_label}",15.00,0.00,Paid'
         )
 
 
